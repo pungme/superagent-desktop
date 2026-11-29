@@ -544,21 +544,27 @@
 .of.narrow .of-sum {
   gap: 7px;
 }
-.oa-short {
-  display: none;
+/* The row above the card: Back on the left, one quiet icon on the right. */
+.cd-insp-head .oa-full {
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
 }
-.oa-narrow .oa-short {
-  display: inline;
+.cd-insp-head .oa-full:hover {
+  background: var(--hover);
+  color: var(--text-primary);
 }
-.oa-narrow .oa-long {
-  display: none;
-}
-.oa-narrow .cd-insp-acts {
-  margin-left: 0;
-  gap: 4px;
-}
-.oa-narrow .cd-insp-head button {
-  padding: 3px 8px;
+.cd-insp-head .oa-full:focus-visible,
+.cd-insp-back:focus-visible {
+  outline: 2px solid var(--accent, #5b8def);
+  outline-offset: 1px;
 }
 .oa-narrow .oa-card {
   padding: 8px 10px 8px 8px;

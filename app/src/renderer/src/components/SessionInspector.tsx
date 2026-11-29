@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
-import { useStore } from '../state'
 import { Markdown } from './Markdown'
 import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
@@ -58,8 +57,6 @@ export function SessionInspector({
   onSwitch,
   onBack,
   onOpenChat,
-  onClose,
-  onDetach,
   onImage
 }: {
   workspaceId: string
@@ -72,8 +69,6 @@ export function SessionInspector({
   onSwitch: (chatId: string) => void
   onBack: () => void
   onOpenChat: () => void
-  onClose: () => void
-  onDetach: () => void
   /** A picture in a message was clicked: the panel's lightbox shows it. */
   onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element {
@@ -158,33 +153,35 @@ export function SessionInspector({
           lit={cue.lit}
           head={
             <div className="cd-insp-head">
-              <button className="cd-insp-back" onClick={onBack} title="Back to the agents">
+              <button
+                className="cd-insp-back"
+                onClick={onBack}
+                title="Back to the agents"
+                data-testid="conductor-inspector-back"
+              >
                 ‹ Agents
               </button>
-              <span className="cd-insp-acts">
-                <button
-                  data-testid="conductor-inspector-live"
-                  title="The agent's own chat, live, beside the Conductor"
-                  onClick={() => {
-                    if (!useStore.getState().openBeside(workspaceId, session.chatId)) onOpenChat()
-                  }}
+              <button
+                className="oa-full"
+                onClick={onOpenChat}
+                title="Open as full chat"
+                aria-label="Open as full chat"
+                data-testid="conductor-inspector-full"
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="14"
+                  height="14"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
                 >
-                  <span className="oa-long">Live beside the Conductor</span>
-                  <span className="oa-short">Live</span>
-                </button>
-                <button onClick={onOpenChat}>
-                  <span className="oa-long">Open chat</span>
-                  <span className="oa-short">Open</span>
-                </button>
-                {session.status !== 'closed' && (
-                  <>
-                    <button onClick={onDetach} title="Keep the chat, but not under the Conductor">
-                      Detach
-                    </button>
-                    <button onClick={onClose}>Close</button>
-                  </>
-                )}
-              </span>
+                  <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+                </svg>
+              </button>
             </div>
           }
         />

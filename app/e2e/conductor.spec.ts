@@ -491,9 +491,14 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await expect
       .poll(() => readFileSync(log, 'utf8'), { timeout: 20_000 })
       .toContain('And the logo size, please.')
-    // Its own live chat, beside Main: two conversations on screen.
-    await insp.getByTestId('conductor-inspector-live').click()
-    await expect(page.locator('textarea.easy-input:visible')).toHaveCount(2, { timeout: 10_000 })
+    // One quiet way out to the agent's own full chat; the old button row is gone.
+    for (const gone of ['Live beside the Conductor', 'Detach', 'Close', 'Open chat'])
+      await expect(insp.getByRole('button', { name: gone, exact: true })).toHaveCount(0)
+    const full = insp.getByTestId('conductor-inspector-full')
+    await expect(full).toHaveAttribute('title', 'Open as full chat')
+    await full.click()
+    await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 10_000 })
+    await expect(page.locator('textarea.easy-input:visible')).toHaveCount(1, { timeout: 10_000 })
     expect(await tool('conductor_forget', { key: 'campaign table' })).toContain('Forgot')
     expect(await tool('conductor_recall', { query: 'deleted' })).toContain('Nothing saved')
   } finally {

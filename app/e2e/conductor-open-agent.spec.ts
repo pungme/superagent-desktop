@@ -206,10 +206,7 @@ for (const [label, count] of [
       await page.setViewportSize({ width: 1440, height: 900 })
 
       // Back to the list.
-      await page
-        .getByRole('button', { name: /Agents$/ })
-        .first()
-        .click()
+      await page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back').click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
       await page.getByTestId('conductor-approve').click()
       await ask

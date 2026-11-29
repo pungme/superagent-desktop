@@ -848,14 +848,6 @@ export function ConductorPanel({
           onBack={() => setInspecting(null)}
           onOpenChat={() => open(id)}
           onImage={(src, origin) => setShown({ src, origin })}
-          onClose={() => {
-            void window.cove.conductorClose(workspaceId, id)
-            setInspecting(null)
-          }}
-          onDetach={() => {
-            void window.cove.conductorDisconnect(workspaceId, id)
-            setInspecting(null)
-          }}
         />
       ) : (
         <div className={`cd-list ${mini ? 'mini' : 'cards'}`}>
@@ -1075,8 +1067,8 @@ export function ConductorPanel({
         <p className="cd-behind" data-testid="conductor-main-behind">
           <span>
             {state.mainBehind.branch} is {state.mainBehind.behind} commit
-            {state.mainBehind.behind === 1 ? '' : 's'} behind {state.mainBehind.remote.split('/')[0]}.
-            Counts are against {state.mainBehind.remote}.
+            {state.mainBehind.behind === 1 ? '' : 's'} behind{' '}
+            {state.mainBehind.remote.split('/')[0]}. Counts are against {state.mainBehind.remote}.
           </span>
           <button
             disabled={pulling}
