@@ -1,0 +1,116 @@
+/* The agents list's filter (AgentFilters.tsx): All · Working · Waiting · Needs you · Done · Closed.
+   The segments keep the .cd-seg look; this file adds the counts, the measuring copy and the
+   compact dropdown it collapses to when the row is too narrow (and in the compact column). */
+
+/* Takes the room the header leaves after AGENTS n, so the segments can measure against it. */
+.cd-listhead .af {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+/* No room beside the title: a row of their own under it, from the left. */
+.cd-listhead .af.below {
+  flex: 1 0 100%;
+  justify-content: flex-start;
+}
+.cd-list.compact .cd-listhead .af {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* One line always: when it does not fit, it becomes the dropdown instead of wrapping. */
+.af .af-seg,
+.cd-list.cards .af .af-seg {
+  flex-wrap: nowrap;
+  max-width: none;
+  margin: 0;
+  align-self: auto;
+}
+.af .af-seg button {
+  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.af .af-seg button:focus-visible {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: -2px;
+}
+
+/* The invisible copy whose width says whether the segments fit. */
+.af .af-ghost {
+  position: absolute;
+  top: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+}
+
+/* The count: small, quiet, ticks in when it changes. */
+.af-n {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+  animation: af-tick 220ms ease-out;
+}
+.af .af-seg button.on .af-n {
+  color: var(--text-secondary);
+}
+@keyframes af-tick {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .af-n {
+    animation: none;
+  }
+}
+
+/* The dropdown: a pill in the segments' colours, with a real <select> laid over it. */
+.af-menu {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+.af-menu select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 12px;
+}
+.af-menu-face {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.af-menu.set .af-menu-face {
+  color: var(--text-primary);
+}
+.af-menu-face svg {
+  opacity: 0.7;
+}
+.af-menu:has(select:focus-visible) .af-menu-face {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 1px;
+}
+.af.compact .af-menu-face {
+  padding: 3px 8px;
+  font-size: 11px;
+}

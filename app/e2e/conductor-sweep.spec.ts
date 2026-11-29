@@ -164,7 +164,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     await page.getByTestId('conductor-filter-closed').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(1)
     await page.getByRole('button', { name: 'Reopen' }).click({ force: true })
-    await expect(page.getByTestId('conductor-filter-closed')).toContainText('0')
+    await expect(page.getByTestId('conductor-filter-closed')).toHaveText('Closed')
     await page.getByTestId('conductor-filter-active').click()
     await expect(panel).toContainText('Agents 3')
 

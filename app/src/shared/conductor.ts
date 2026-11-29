@@ -703,11 +703,79 @@ export function groupSessions(
     .filter((g) => g.items.length > 0)
 }
 
-export type AgentFilter = 'active' | 'needs' | 'closed'
+/**
+ * The list's filter. `active` is shown as "All": every agent that is not closed (Closed has its
+ * own segment, so thirty finished agents never bury the live ones). The others are one state each,
+ * read from `groupOf`, the same state the card's pill shows (Waiting covers every reason).
+ */
+export type AgentFilter = 'active' | 'working' | 'waiting' | 'needs' | 'done' | 'closed'
+
+export const AGENT_FILTERS: AgentFilter[] = ['active', 'working', 'waiting', 'needs', 'done', 'closed']
+
+export const FILTER_LABEL: Record<AgentFilter, string> = {
+  active: 'All',
+  working: GROUP_LABEL.working,
+  waiting: GROUP_LABEL.waiting,
+  needs: GROUP_LABEL['needs-you'],
+  done: GROUP_LABEL.done,
+  closed: GROUP_LABEL.closed
+}
+
+/** The calm line an empty segment shows. */
+export const FILTER_EMPTY: Record<AgentFilter, string> = {
+  active: 'No agents yet. Tell the Conductor what you want done.',
+  working: 'Nothing working right now.',
+  waiting: 'Nothing waiting right now.',
+  needs: 'Nothing needs you right now.',
+  done: 'Nothing done yet.',
+  closed: 'No closed agents.'
+}
+
+export function isAgentFilter(v: unknown): v is AgentFilter {
+  return typeof v === 'string' && (AGENT_FILTERS as string[]).includes(v)
+}
+
+const isClosed = (s: Pick<ConductorSession, 'status' | 'state'>): boolean =>
+  s.status === 'closed' || groupOf(s) === 'closed'
+
+/** Whether a session belongs in a segment. */
+export function inFilter(s: Pick<ConductorSession, 'status' | 'state'>, f: AgentFilter): boolean {
+  if (f === 'closed') return isClosed(s)
+  if (isClosed(s)) return false
+  if (f === 'active') return true
+  const g = groupOf(s)
+  return f === 'needs' ? g === 'needs-you' : g === f
+}
+
+/** How many agents each segment holds (before any search). */
+export function filterCounts(
+  sessions: Pick<ConductorSession, 'status' | 'state'>[]
+): Record<AgentFilter, number> {
+  const out = { active: 0, working: 0, waiting: 0, needs: 0, done: 0, closed: 0 }
+  for (const s of sessions) for (const f of AGENT_FILTERS) if (inFilter(s, f)) out[f]++
+  return out
+}
+
+/** "2 build slot · 1 CI": what the Waiting agents wait on, for the segment's tooltip. */
+export function waitingReasons(
+  sessions: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>[]
+): string {
+  const n = new Map<string, number>()
+  for (const s of sessions) {
+    if (!inFilter(s, 'waiting')) continue
+    const why = s.stateWhy?.trim() || 'not finished'
+    n.set(why, (n.get(why) ?? 0) + 1)
+  }
+  return [...n.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([why, k]) => `${k} ${why}`)
+    .join(' · ')
+}
 
 /**
  * The cards list: one flat order. Needs you first, then Working, then the rest by recency.
- * Active hides Closed; Needs you and Closed show just those; a search looks through all of them.
+ * A search narrows the chosen segment; under All it also looks through Closed, so a finished
+ * agent can be found without switching.
  */
 export function orderAgents(
   sessions: ConductorSession[],
@@ -726,10 +794,9 @@ export function orderAgents(
   const rank = (s: ConductorSession): number => RANK[groupOf(s)]
   return sessions
     .filter((s) => {
-      if (q) return `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
-      if (filter === 'closed') return s.status === 'closed'
-      if (filter === 'needs') return groupOf(s) === 'needs-you'
-      return s.status !== 'closed'
+      if (q && !`${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)) return false
+      if (q && filter === 'active') return true
+      return inFilter(s, filter)
     })
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
 }

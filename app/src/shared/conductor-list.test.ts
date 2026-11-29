@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   orderAgents,
+  filterCounts,
+  inFilter,
+  waitingReasons,
+  AGENT_FILTERS,
+  FILTER_LABEL,
+  isAgentFilter,
+  type AgentFilter,
   groupSessions,
   humanApproval,
   plainText,
@@ -240,10 +247,71 @@ describe('orderAgents', () => {
       'idle old'
     ])
   })
-  it('filters Needs you and Closed, and a search looks through everything', () => {
+  it('filters Needs you and Closed, and a search under All looks through everything', () => {
     expect(orderAgents(list, 'needs').map((x) => x.title)).toEqual(['ask'])
     expect(orderAgents(list, 'closed').map((x) => x.title)).toEqual(['gone'])
     expect(orderAgents(list, 'active', 'gon').map((x) => x.title)).toEqual(['gone'])
+  })
+  it('a search inside a segment stays inside it', () => {
+    expect(orderAgents(list, 'waiting', 'idle').map((x) => x.title)).toEqual([
+      'idle new',
+      'idle old'
+    ])
+    expect(orderAgents(list, 'working', 'gon')).toEqual([])
+    expect(orderAgents(list, 'waiting', 'new').map((x) => x.title)).toEqual(['idle new'])
+  })
+})
+
+describe('agent filters', () => {
+  const list = [
+    s({ title: 'w1', status: 'working', state: 'working' }),
+    s({ title: 'slot', status: 'idle', state: 'waiting', stateWhy: 'build slot' }),
+    s({ title: 'slot2', status: 'idle', state: 'waiting', stateWhy: 'build slot' }),
+    s({ title: 'ci', status: 'idle', state: 'waiting', stateWhy: 'CI' }),
+    s({ title: 'old idle', status: 'idle' }),
+    s({ title: 'ask', status: 'needs-you', state: 'needs-you' }),
+    s({ title: 'fin', status: 'idle', state: 'done' }),
+    s({ title: 'gone', status: 'closed', state: 'closed' })
+  ]
+  it('counts each segment by the card state, All without Closed', () => {
+    expect(filterCounts(list)).toEqual({
+      active: 7,
+      working: 1,
+      waiting: 4,
+      needs: 1,
+      done: 1,
+      closed: 1
+    })
+  })
+  it('each segment shows just its state', () => {
+    const t = (f: AgentFilter): string[] => orderAgents(list, f).map((x) => x.title)
+    expect(t('working')).toEqual(['w1'])
+    expect(t('needs')).toEqual(['ask'])
+    expect(t('done')).toEqual(['fin'])
+    expect(t('closed')).toEqual(['gone'])
+    expect(t('waiting').sort()).toEqual(['ci', 'old idle', 'slot', 'slot2'])
+    expect(t('active')).not.toContain('gone')
+  })
+  it('a closed row never counts as another state', () => {
+    const c = s({ status: 'closed', state: 'done' })
+    expect(inFilter(c, 'closed')).toBe(true)
+    expect(inFilter(c, 'done')).toBe(false)
+    expect(inFilter(c, 'active')).toBe(false)
+  })
+  it('sums what Waiting waits on, most first', () => {
+    expect(waitingReasons(list)).toBe('2 build slot · 1 CI · 1 not finished')
+  })
+  it('knows its own keys', () => {
+    expect(AGENT_FILTERS.map((f) => FILTER_LABEL[f])).toEqual([
+      'All',
+      'Working',
+      'Waiting',
+      'Needs you',
+      'Done',
+      'Closed'
+    ])
+    expect(isAgentFilter('waiting')).toBe(true)
+    expect(isAgentFilter('nope')).toBe(false)
   })
 })
 

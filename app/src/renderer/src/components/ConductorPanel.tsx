@@ -19,7 +19,10 @@ import {
   humanApproval,
   sameLine,
   orderAgents,
-  type AgentFilter,
+  filterCounts,
+  waitingReasons,
+  FILTER_EMPTY,
+  FILTER_LABEL,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -43,6 +46,8 @@ import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import './conductor-watches.css'
+import { AgentFilters } from './AgentFilters'
+import { useAgentFilter } from '../lib/agent-filter'
 
 interface Pulse {
   id: number
@@ -87,7 +92,7 @@ export function ConductorPanel({
     void window.cove.conductorCleanupView(workspaceId).then((v) => setCleanDays(v.days || 30))
   }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
-  const [filter, setFilter] = useState<AgentFilter>('active')
+  const [filter, setFilter] = useAgentFilter(workspaceId)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
@@ -410,9 +415,8 @@ export function ConductorPanel({
       </div>
     )
 
-  const flat = orderAgents(state.sessions, filter, query)
-  // The compact column shows the live agents; Closed stays in the full list.
-  const compactFlat = mini ? orderAgents(state.sessions, 'active', '') : flat
+  const flat = orderAgents(state.sessions, filter, mini ? '' : query)
+  const counts = filterCounts(state.sessions)
   const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
   const open = (chatId: string): void => selectChat(workspaceId, chatId)
@@ -1064,24 +1068,13 @@ export function ConductorPanel({
                 ↪ Connect agent
               </button>
             )}
-            {!mini && (
-              <span className="cd-seg cd-filters-row" data-testid="conductor-filters">
-                {(['active', 'needs', 'closed'] as const).map((f) => (
-                  <button
-                    key={f}
-                    className={filter === f ? 'on' : ''}
-                    onClick={() => setFilter(f)}
-                    data-testid={`conductor-filter-${f}`}
-                  >
-                    {f === 'active'
-                      ? 'Active'
-                      : f === 'needs'
-                        ? 'Needs you'
-                        : `Closed (${state.sessions.filter((x) => x.status === 'closed').length})`}
-                  </button>
-                ))}
-              </span>
-            )}
+            <AgentFilters
+              value={filter}
+              onChange={setFilter}
+              counts={counts}
+              waitingWhy={waitingReasons(state.sessions)}
+              compact={mini}
+            />
           </div>
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
@@ -1163,18 +1156,18 @@ export function ConductorPanel({
                 </div>
               )
             })()}
-          {(mini ? compactFlat.length === 0 : flat.length === 0) && (
-            <p className="cd-hint">
-              {searching
-                ? 'No agent matches.'
-                : filter === 'needs' && !mini
-                  ? 'Nothing needs you.'
-                  : filter === 'closed' && !mini
-                    ? 'No closed agents.'
-                    : 'No agents yet. Tell the Conductor what you want done.'}
+          {flat.length === 0 && (
+            <p className="cd-hint" data-testid="conductor-empty">
+              {searching && !mini
+                ? filter === 'active'
+                  ? 'No agent matches.'
+                  : `No match in ${FILTER_LABEL[filter]}.`
+                : filter === 'active' && counts.closed > 0
+                  ? 'Nothing open right now.'
+                  : FILTER_EMPTY[filter]}
             </p>
           )}
-          {(mini ? compactFlat.length > 0 : flat.length > 0) && (
+          {flat.length > 0 && (
             <div
               ref={treeRef}
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
@@ -1216,7 +1209,7 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {(mini ? compactFlat : flat).map(row)}
+              {flat.map(row)}
             </div>
           )}
         </div>

@@ -15,7 +15,8 @@ const FILES = [
   '../components/agent-state.css',
   '../components/approval-ask.css',
   '../components/conductor-watches.css',
-  '../components/mac-status.css'
+  '../components/mac-status.css',
+  '../components/agent-filters.css'
 ]
 
 /** Strip comments and strings so braces inside them do not count. */
