@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOverlayLock } from '../state'
 import {
@@ -268,7 +269,9 @@ export function Lightbox({
   }
   const name =
     at >= 0 && gallery[at] ? imageName(gallery[at]) : image.origin ? baseName(image.origin) : ''
-  return (
+  // On document.body: inside a chat desk it sat in the desk's stacking context, so a docked
+  // agent's "↓" button (and anything else the desk layers) drew over the open picture.
+  return createPortal(
     <div
       className={`easy-lightbox${many ? ' gallery' : ''}`}
       data-testid="lightbox"
@@ -356,7 +359,8 @@ export function Lightbox({
         </button>
       </div>
       <img src={image.src} alt={name || 'attachment'} draggable={false} decoding="async" />
-    </div>
+    </div>,
+    document.body
   )
 }
 

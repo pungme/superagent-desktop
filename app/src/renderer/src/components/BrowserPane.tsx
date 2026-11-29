@@ -188,6 +188,17 @@ export function BrowserPane({
   const stopBrowsing = useStore((s) => s.stopBrowsing)
   const toggleBrowser = useStore((s) => s.toggleBrowser)
   const hostRef = useRef<HTMLDivElement>(null)
+  // The toolbar's own width: in a narrow pane (the Conductor's agents column leaves the page
+  // ~240px) the less-used controls step aside so ✕ never spills over the chat beside it.
+  const toolbarRef = useRef<HTMLDivElement>(null)
+  const [barW, setBarW] = useState(0)
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setBarW(Math.round(e.contentRect.width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
   // Paused for a Google sign-in (main/google-signin.ts): say so over the page.
   // The user's own browser, for the way out when Google refuses this one.
   const [yours, setYours] = useState<{ id: string; name: string } | null>(null)
@@ -1144,7 +1155,12 @@ export function BrowserPane({
 
   return (
     <div className={`browser-pane${mini ? ' mini' : ''}`}>
-      <div className={`browser-toolbar ${onCard ? 'on-card' : ''}`} style={toolbarStyle}>
+      <div
+        ref={toolbarRef}
+        className={`browser-toolbar ${onCard ? 'on-card' : ''}${barW > 0 && barW < 460 ? ' tight' : ''}${barW > 0 && barW < 360 ? ' tighter' : ''}${barW > 0 && barW < 220 ? ' tiny' : ''}`}
+        style={toolbarStyle}
+        data-testid="browser-toolbar"
+      >
         {state.loading && <span className="browser-loadbar" />}
         <span className="pane-source" title="Superagent's built-in browser">
           <span className="pane-source-dot" />
@@ -1161,7 +1177,7 @@ export function BrowserPane({
           </svg>
         </button>
         <button
-          className="browser-nav-btn"
+          className="browser-nav-btn browser-fwd"
           disabled={!state.canGoForward}
           onClick={() => window.cove.browserForward(paneId)}
           title="Forward"
@@ -1300,7 +1316,7 @@ export function BrowserPane({
           </div>
         )}
         <button
-          className="browser-nav-btn"
+          className="browser-nav-btn browser-extra"
           onClick={() => window.cove.browserOpenExternal(paneId)}
           title="Open in your browser"
         >
@@ -1313,7 +1329,7 @@ export function BrowserPane({
             underneath — in that case ✂ comes back into the omnibar too. */}
         {(!onCard || !dockFits) && (
           <button
-            className="browser-nav-btn"
+            className="browser-nav-btn browser-extra"
             onClick={() =>
               window.dispatchEvent(
                 new CustomEvent('cove:start-snip', { detail: { workspaceId, source: 'browser' } })

@@ -8433,6 +8433,19 @@ button {
   flex-shrink: 0;
 }
 
+/* A narrow pane: the label, then the screen-size and zoom controls give way, so the
+   address, ↗ and ✕ stay inside the pane. */
+.browser-toolbar.tight .pane-source {
+  display: none;
+}
+.browser-toolbar.tighter .browser-viewport,
+.browser-toolbar.tighter .browser-zoom {
+  display: none;
+}
+.browser-toolbar.tiny .browser-extra,
+.browser-toolbar.tiny .browser-fwd {
+  display: none;
+}
 .browser-nav-btn {
   width: 28px;
   height: 28px;

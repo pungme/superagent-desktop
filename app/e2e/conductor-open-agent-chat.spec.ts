@@ -48,6 +48,13 @@ process.stdin.on('data', (c) => {
         out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu' + i, content: 'ok ' + i }] } })
       })
     }
+    if (text.includes('RECEIPT')) {
+      const steps = [['Bash', { command: 'ls' }], ['mcp__cove__conductor_spawn_session', { title: 'Pricing page', task: 'Start it' }], ['Read', { file_path: '/p/a.ts' }]]
+      steps.forEach(([name, input], i) => {
+        out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tr' + i, name, input }] } })
+        out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tr' + i, content: i === 1 ? 'Started "Pricing page" [agent:abc123]' : 'ok ' + i }] } })
+      })
+    }
     const reply = text.includes('ASK')
       ? 'Which one?\\n\\n\\u0060\\u0060\\u0060ask\\n{"question":"Which one?","multiple":false,"options":[{"label":"Left"},{"label":"Right"}]}\\n\\u0060\\u0060\\u0060'
       : 'Done: ' + (text.trim().split('\\n').pop() || '').slice(0, 40)
@@ -149,6 +156,11 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await expect.poll(() => existsSync(urlFile)).toBe(true)
     const mcp = readFileSync(urlFile, 'utf8')
+    // A second Claude account: an agent shows its Account pill only when it has a choice.
+    await page.evaluate(
+      (t) => window.cove.accountsAddClaude('Second account', t),
+      'sk-ant-oat01-' + 'e2e'.repeat(12) + 'aaaaaa'
+    )
     const shown = join(proj, 'shots', 'header.png')
     const attached = `data:image/png;base64,${png(40, 40).toString('base64')}`
     // Two agents; the first has a long conversation with pictures, markdown, a link and code.
@@ -227,6 +239,19 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     })
     await shot(page, 'docked')
 
+    await check('the Account pill is back in the opened agent and opens the menu', async () => {
+      const row = page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-account')
+      await expect(row).toBeVisible()
+      const pill = row.getByTestId('agent-account-pill')
+      await expect(pill).toBeVisible()
+      await pill.click()
+      await expect(page.getByTestId('account-menu')).toBeVisible()
+      await expect(page.getByTestId('account-best')).toBeVisible()
+      await shot(page, 'account-menu')
+      await page.getByTestId('account-menu').press('Escape')
+      await expect(page.getByTestId('account-menu')).toHaveCount(0)
+    })
+
     await check('markdown: bold, lists, inline code, links', async () => {
       await expect(chat.locator('strong', { hasText: 'The header' })).toBeVisible()
       await expect(chat.locator('li', { hasText: 'two' })).toBeVisible()
@@ -239,6 +264,8 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
       const box = page.locator('.easy-lightbox')
       await expect(box.locator('img')).toBeVisible()
       await shot(page, 'image-viewer')
+      // The viewer sits on the page, not inside the desk, so it covers the chat's "↓" button.
+      expect(await box.evaluate((el) => el.parentElement === document.body)).toBe(true)
       await page.keyboard.press('Escape')
       await expect(box).toHaveCount(0)
     })
@@ -335,6 +362,24 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
       await shot(page, 'steps-open')
       await toggle.click()
       await expect(group.locator('.easy-toollist')).toHaveCount(0)
+    })
+
+    await check('an expanded step strip shows a routing receipt once, not twice', async () => {
+      await input.fill('RECEIPT please')
+      await input.press('Enter')
+      await expect(chat.locator('.easy-msg', { hasText: 'Done: RECEIPT please' })).toBeVisible({
+        timeout: 15_000
+      })
+      const group = chat.locator('.easy-toolgroup').last()
+      await expect(group.getByTestId('receipt')).toHaveCount(1)
+      await group.locator('.easy-tools-toggle').click()
+      await expect(group.locator('.easy-toollist')).toBeVisible()
+      // Still one "Started" receipt; the list holds only the other two steps.
+      await expect(group.getByTestId('receipt')).toHaveCount(1)
+      await expect(group.locator('.easy-toollist .easy-receipt')).toHaveCount(0)
+      await expect(group.locator('.easy-toollist .easy-toolrow')).toHaveCount(2)
+      await shot(page, 'receipt-open')
+      await group.locator('.easy-tools-toggle').click()
     })
 
     await check('ask options: click one and it is sent', async () => {

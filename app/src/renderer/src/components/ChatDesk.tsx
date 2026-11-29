@@ -600,9 +600,12 @@ export function ChatDesk({
   const [dragging, setDragging] = useState(false)
   // Where the chat sits relative to the pane: beside it (default) or below it,
   // for when a wide page matters more than a tall transcript. Per project.
-  const [layout, setLayout] = useState<'side' | 'bottom'>(
+  const [savedLayout, setLayout] = useState<'side' | 'bottom'>(
     () => (localStorage.getItem(`layout:${ws.id}`) as 'side' | 'bottom') || 'side'
   )
+  // The Conductor's columns are fixed (view | chat | agents): it is always beside, whatever the
+  // project's other chats chose, and it has no toggle to change that.
+  const layout = isMain ? 'side' : savedLayout
   const toggleLayout = (): void => {
     const next = layout === 'side' ? 'bottom' : 'side'
     localStorage.setItem(`layout:${ws.id}`, next)
@@ -1153,9 +1156,9 @@ export function ChatDesk({
               </button>
             </div>
           )}
-          {/* Not in the Conductor view: its columns are fixed (Main beside the agents), so
-            "move the chat below" did nothing there. */}
-          {paneOpen && !mini && !floating && !conductorView && (
+          {/* Not in the Conductor (the full view or beside a page): its columns are fixed (view |
+            chat | agents), so "move the chat below" does nothing there. */}
+          {paneOpen && !mini && !floating && !isMain && (
             <button
               className="toolbar-btn toolbar-icon tile-layout-toggle"
               onClick={toggleLayout}

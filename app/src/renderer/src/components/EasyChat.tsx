@@ -1553,7 +1553,7 @@ const ActivityStrip = memo(function ActivityStrip({
       {open && (
         <div className="easy-toollist">
           {entries.map((e, i) =>
-            e.kind === 'diff' ? (
+            e.kind === 'tool' && receipts.includes(e.tool) ? null : e.kind === 'diff' ? (
               <DiffCard key={'d' + i} diff={e.diff} />
             ) : e.kind === 'file' ? (
               <FileHandoffCard

@@ -483,7 +483,11 @@ export function ConductorPanel({
                 )}
                 {nudge && <NudgeChip chip={nudge} compact />}
                 {pics.length > 0 && (
-                  <i className="cr-img-dot" data-testid="conductor-img-dot" title="Pictures" />
+                  <i
+                    className="cr-img-dot"
+                    data-testid="conductor-img-dot"
+                    title={`${pics.length} picture${pics.length === 1 ? '' : 's'} in this agent's chat`}
+                  />
                 )}
                 <ProgressText progress={prog} />
                 {num && <span className="cr-num">{num}</span>}
