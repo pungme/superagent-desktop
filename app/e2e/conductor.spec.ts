@@ -153,6 +153,11 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await expect(appr.getByTestId('approval-careful')).toContainText('deletes recursively')
     await expect(appr.getByTestId('approval-command')).toHaveText('rm -rf build')
     await expect(appr.getByTestId('approval-show-all')).toHaveCount(0)
+    if (process.env.SHOT)
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        await page.screenshot({ path: join(process.env.SHOT, `approval-card-${theme}.png`) })
+      }
     await page.getByTestId('conductor-approve').click()
     expect(await asked).toContain('allow')
     await expect(page.getByTestId('conductor-approval')).toHaveCount(0)
@@ -235,8 +240,14 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         timeout: 10_000
       }
     )
-    if (process.env.SHOT)
+    if (process.env.SHOT) {
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-1-needs-you.png') })
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        await page.screenshot({ path: join(process.env.SHOT, `approval-banner-${theme}.png`) })
+      }
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    }
 
     await expect(page.getByTestId('conductor-escalations')).toContainText('Fix the header')
     await expect(
