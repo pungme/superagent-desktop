@@ -23,8 +23,17 @@ export interface ConductorSession {
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
   approval?: { requestId: string; preview: string }
   branch?: string
-  /** Commits on its branch not yet in the project's main branch. */
+  /**
+   * Commits on its branch not yet in the project's up-to-date main (origin/main when it is ahead of
+   * the local one; patch-equal and squash-merged work counts as landed). See session-git.ts.
+   */
   unmerged?: number
+  /** What `unmerged` and `files` are counted against, e.g. "origin/main". Absent on older Macs. */
+  base?: string
+  /** When that remote ref was last refreshed (ms since epoch); absent for a local base. */
+  baseAt?: number
+  /** The base may be stale or of unknown age: show the count as "~N", never as fact. */
+  unmergedApprox?: boolean
   /** Files it has changed against the main branch (commits and uncommitted work). */
   files?: string[]
   /** Messages in its conversation (the person's and the agent's). */
@@ -46,6 +55,36 @@ export interface ConductorSession {
    * reviewed, and ignored by older phones.
    */
   review?: ReviewInfo
+}
+
+/** The person's local main is this far behind its remote (shown quietly, with a Pull they ask for). */
+export interface MainBehind {
+  branch: string
+  remote: string
+  behind: number
+}
+
+/** "2 unmerged", "~2 unmerged vs origin/main (may be stale)": the count with what it is against. */
+export function unmergedWords(s: Pick<ConductorSession, 'unmerged' | 'base' | 'unmergedApprox'>): string {
+  const n = s.unmerged ?? 0
+  if (s.unmergedApprox) return `~${n} unmerged vs ${s.base ?? 'main'}, base may be stale`
+  return `${n} unmerged`
+}
+
+/** The chip tooltip: what the number is against and how fresh that is. */
+export function unmergedTitle(
+  s: Pick<ConductorSession, 'base' | 'baseAt' | 'unmergedApprox'>,
+  now = Date.now()
+): string {
+  const base = s.base ?? 'main'
+  let age = ''
+  if (s.baseAt) {
+    const m = Math.max(0, Math.round((now - s.baseAt) / 60_000))
+    age = m < 1 ? ' as of just now' : m < 60 ? ` as of ${m} min ago` : ` as of ${Math.round(m / 60)} h ago`
+  } else if (s.base?.startsWith('origin/')) age = ', last refresh unknown'
+  return `Commits on this branch that are not in ${base} (vs ${base}${age}).${
+    s.unmergedApprox ? ' The remote has not been refreshed lately, so this may be off.' : ''
+  } Work already merged (also squashed or rebased) is not counted.`
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */
@@ -255,6 +294,8 @@ export function buildManifest(input: {
   routing: ConductorRouting
   sessions: ConductorSession[]
   unlinked: { chatId: string; title: string }[]
+  /** The person's local main is behind its remote (a quiet note, and a Pull they can ask for). */
+  mainBehind?: MainBehind
 }): string {
   const live = input.sessions.filter((s) => s.status !== 'closed')
   const closed = input.sessions.length - live.length
@@ -267,7 +308,7 @@ export function buildManifest(input: {
       s.ticket != null ? ticketLabel(s.ticket) : '—',
       s.title || 'Untitled',
       STATUS_WORD[s.status],
-      s.branch ? `branch ${s.branch}${s.unmerged ? ` (${s.unmerged} unmerged)` : ''}` : '',
+      s.branch ? `branch ${s.branch}${s.unmerged ? ` (${unmergedWords(s)})` : ''}` : '',
       s.files?.length
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
         : '',
@@ -285,6 +326,11 @@ export function buildManifest(input: {
   for (const s of live.filter((x) => (x.messages ?? 0) >= LONG_QUEUE))
     lines.push(
       `Long queue: ${s.ticket != null ? ticketLabel(s.ticket) : s.title} has ${s.messages} messages; a new topic goes to a new session, not to it.`
+    )
+  if (input.mainBehind)
+    lines.push(
+      `Note: the person's local ${input.mainBehind.branch} is ${input.mainBehind.behind} commit${input.mainBehind.behind === 1 ? '' : 's'} behind ${input.mainBehind.remote}. ` +
+        `Unmerged counts are measured against ${input.mainBehind.remote}, so this does not inflate them; do not mention it as a problem and never pull for them (the panel offers Pull).`
     )
   if (closed)
     lines.push(`${closed} closed (conductor_list_sessions with includeClosed shows them).`)
@@ -397,7 +443,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'merge (conductor_merge_session keeps the session open, conductor_close_session with how ' +
       '"merge" lands and closes), report the result in one line, and close the session only if they ' +
       'chose that. Never ask twice for the same session unless something changed (more commits, ' +
-      "other files). Respect the project's own rules: if its CLAUDE.md has agents push to main " +
+      "other files). The unmerged number is commits not in the up-to-date main (origin/main when " +
+      'it is ahead of the local main; work already merged, squashed or rebased is not counted). A "~" ' +
+      'or "base may be stale" means it may be off, and a missing number means unknown: offer a merge ' +
+      'or a branch clean-up only on a plain number, never tell the person to clean up branches from ' +
+      'a ~ number, and if the local main is behind origin, say nothing: the panel offers Pull. ' +
+      "Respect the project's own rules: if its CLAUDE.md has agents push to main " +
       'themselves, there is no merge to ask about. Never merge a session that is working or waiting ' +
       'on the person. Closing a session with unmerged commits offers three choices: "Merge into ' +
       'main & close", "Close & keep branch", "Discard changes & close" (discard only if the person ' +

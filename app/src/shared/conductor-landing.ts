@@ -13,6 +13,8 @@ export interface LandingInput {
   ticket: number | null
   branch?: string
   unmerged: number
+  /** The count may be off (its base is stale): no landing proposal rests on it. */
+  approx?: boolean
   files: string[]
   /** The session is idle (not working, not waiting on the person). */
   idle: boolean
@@ -55,6 +57,7 @@ const TESTS_FAILING =
 export function landingAdvice(i: LandingInput): LandingAdvice {
   const no = (why: string): LandingAdvice => ({ ask: false, why })
   if (!i.unmerged) return no('nothing unmerged')
+  if (i.approx) return no('the unmerged count is approximate (stale base)')
   if (i.pushesToMain) return no('the project pushes to main itself')
   if (!i.idle) return no('still working or waiting on the person')
   if (i.verdict !== 'finished') return no('not clearly finished')

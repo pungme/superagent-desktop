@@ -433,6 +433,12 @@ e2e: `context-menu.spec.ts`.
   `session-git.ts` reads a Conductor session's branch / unmerged / files in the background (cache,
   4 at a time) and `sessionsOf` answers from the cache; tools that need fresh facts use
   `sessionsOfFresh` / `freshGit`. With 22 sessions the old sync version froze the app 1–5.5 s.
+- **"Unmerged" is against the up-to-date main** (`session-git.ts`, tests `session-git-base.test.ts`): origin/<default>
+  when it is ahead of the local main, else the local one; rebase merges (`git cherry`) and squash merges (touched files
+  equal in the base, or the same zero-context patch-id among the last 200 base commits) read 0; files are against the
+  merge-base. A background `git fetch origin` per repo at most every 5 min (4 at a time, off under vitest, quiet
+  offline); a remote ref older than 15 min gives `unmergedApprox` ("~N", no landing proposal). The Sessions tab shows
+  "main is N behind" with a Pull the person asks for (`conductor:pull-main`, fast-forward only, never automatic).
 - Project icons (`project:icon`) are kept between launches (kv `iconDetected:<path>`, a week) and
   found one at a time.
 - Opt-in perf specs: `PERF=1 npx playwright test e2e/perf` (22-session Conductor, idle cost), and

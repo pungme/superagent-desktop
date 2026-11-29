@@ -101,3 +101,10 @@ describe('landing: propose the merge once, as an ask block, never merge unasked'
     expect(projectPushesToMain('Open an MR into master.')).toBe(false)
   })
 })
+
+describe('landing: no proposal on an approximate count', () => {
+  it('stays quiet when the unmerged count rests on a stale base', () => {
+    expect(why({ approx: true })).toBe('the unmerged count is approximate (stale base)')
+    expect(why({ approx: false })).toBe('ASK')
+  })
+})

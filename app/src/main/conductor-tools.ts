@@ -17,7 +17,14 @@ import {
   agentMark,
   type ConductorSession
 } from '../shared/conductor'
-import { cachedGit, forgetGit, freshGit, setGitUpdateHandler } from './session-git'
+import {
+  cachedGit,
+  forgetGit,
+  freshGit,
+  pullMain,
+  setGitUpdateHandler,
+  type GitFacts
+} from './session-git'
 import {
   MEMORY_KINDS,
   forget,
@@ -206,13 +213,14 @@ export async function considerLanding(
       ticket: row.ticket,
       branch: git.branch,
       unmerged: git.unmerged ?? 0,
+      approx: git.approx,
       files: git.files ?? [],
       idle: !isGenerating(chatId) && !needsYou.has(chatId),
       verdict: judgeIdle(reply, { hasOpenApproval: needsYou.has(chatId) }).kind,
       reply,
       others: others.map((x) => ({ title: x.title, files: x.files ?? [] })),
       alsoReady: others
-        .filter((x) => x.status === 'idle' && (x.unmerged ?? 0) > 0)
+        .filter((x) => x.status === 'idle' && (x.unmerged ?? 0) > 0 && !x.unmergedApprox)
         .map((x) => x.title),
       mergeRunning: (merging.get(info.workspaceId) ?? 0) > 0,
       askedBefore: before?.text ?? null,
@@ -693,6 +701,34 @@ export function accountNameOf(chatId: string): string | undefined {
   }
 }
 
+/** The repository whose local main is behind its remote, from what the sessions' git facts say. */
+function behindFact(info: ConductorInfo): GitFacts | null {
+  const cwds = [getChat(info.chatId)?.cwd, ...listSessions(getDb(), info.workspaceId).map((r) => getChat(r.chatId)?.cwd)]
+  let best: GitFacts | null = null
+  for (const cwd of cwds) {
+    const g = cachedGit(cwd ?? null, 60_000)
+    if (g.behind && (!best || g.behind > (best.behind ?? 0))) best = g
+  }
+  return best
+}
+
+function mainBehindOf(info: ConductorInfo): MainBehind | undefined {
+  const g = behindFact(info)
+  return g?.behind && g.localBase && g.remoteBase
+    ? { branch: g.localBase, remote: g.remoteBase, behind: g.behind }
+    : undefined
+}
+
+/** Pull (fast-forward) the project's local main from its remote, when the person asks. */
+export async function conductorPullMain(workspaceId: string): Promise<{ ok: boolean; error?: string }> {
+  const info = getConductor(getDb(), workspaceId)
+  const g = info ? behindFact(info) : null
+  if (!g?.repo || !g.localBase) return { ok: false, error: 'main is not behind' }
+  const r = await pullMain(g.repo, g.localBase)
+  changed(workspaceId)
+  return r.ok ? { ok: true } : { ok: false, error: r.error }
+}
+
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
   const db = getDb()
@@ -724,6 +760,9 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       // From the cache, at once; a read in the background tells the windows when it finds more.
       branch: git.branch,
       unmerged: git.unmerged,
+      base: git.base,
+      baseAt: git.baseAt,
+      unmergedApprox: git.approx || undefined,
       files: git.files,
       messages: messageCount(r.chatId),
       keptGoing: r.nudges,
@@ -743,7 +782,8 @@ export function manifestFor(info: ConductorInfo): string {
     project: ws?.name ?? 'this project',
     routing: info.routing,
     sessions: sessionsOf(info),
-    unlinked: listUnlinked(getDb(), info.workspaceId)
+    unlinked: listUnlinked(getDb(), info.workspaceId),
+    mainBehind: mainBehindOf(info)
   })
 }
 
@@ -972,7 +1012,8 @@ export async function manifestForFresh(info: ConductorInfo): Promise<string> {
     project: ws?.name ?? 'this project',
     routing: info.routing,
     sessions: await sessionsOfFresh(info),
-    unlinked: listUnlinked(getDb(), info.workspaceId)
+    unlinked: listUnlinked(getDb(), info.workspaceId),
+    mainBehind: mainBehindOf(info)
   })
 }
 
@@ -1492,13 +1533,15 @@ import {
   setKeepOff,
   setRouting
 } from './conductor-store'
-import type { ConductorRouting } from '../shared/conductor'
+import type { ConductorRouting, MainBehind } from '../shared/conductor'
 
 export interface ConductorState {
   chatId: string
   routing: ConductorRouting
   sessions: ConductorSession[]
   unlinked: { chatId: string; title: string }[]
+  /** Local main is behind its remote (from the cached git facts; older phones ignore it). */
+  mainBehind?: MainBehind
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -1508,7 +1551,8 @@ function stateOf(workspaceId: string): ConductorState | null {
     chatId: info.chatId,
     routing: info.routing,
     sessions: sessionsOf(info, true),
-    unlinked: listUnlinked(getDb(), workspaceId)
+    unlinked: listUnlinked(getDb(), workspaceId),
+    mainBehind: mainBehindOf(info)
   }
 }
 
@@ -1759,6 +1803,7 @@ export function registerConductorIpc(): void {
     }
   )
   ipcMain.handle('conductor:get', (_e, ws: string) => stateOf(String(ws)))
+  ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
   ipcMain.handle('conductor:overview', () => conductorOverview())
   // Which chat is a project's Main (a lookup, no git): what every desk asks.
   ipcMain.handle(

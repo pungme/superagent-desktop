@@ -12,6 +12,7 @@ import {
   ticketLabel,
   titleWithoutKey,
   trackerKey,
+  unmergedTitle,
   type ConductorSession
 } from '../../../shared/conductor'
 import { useStore, useOverlayLock } from '../state'
@@ -103,6 +104,8 @@ export function ConductorPanel({
 }): React.JSX.Element {
   const [state, setState] = useState<ConductorState | null | undefined>(undefined)
   const [allUnlinked, setAllUnlinked] = useState(false)
+  const [pulling, setPulling] = useState(false)
+  const [pullError, setPullError] = useState('')
   // Closed starts folded; a search opens it. Which rows show their detail; which show their command.
   const [closedOpen, setClosedOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -504,7 +507,16 @@ export function ConductorPanel({
                     </svg>
                     <span className="cr-chip-t">{s.branch}</span>
                     {files.length > 0 && <em>{files.length} files</em>}
-                    {s.unmerged ? <em>{s.unmerged} unmerged</em> : null}
+                    {s.unmerged ? (
+                      <em
+                        className={s.unmergedApprox ? 'cr-approx' : undefined}
+                        title={unmergedTitle(s)}
+                        data-testid="conductor-unmerged"
+                      >
+                        {s.unmergedApprox ? '~' : ''}
+                        {s.unmerged} unmerged
+                      </em>
+                    ) : null}
                   </span>
                 )}
                 {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
@@ -989,6 +1001,29 @@ export function ConductorPanel({
               : 'Confirm: a clear task starts an agent at once; the Conductor asks which agent only when a message could belong to two.'}
           </p>
         </>
+      )}
+      {state.mainBehind && (
+        <p className="cd-behind" data-testid="conductor-main-behind">
+          <span>
+            {state.mainBehind.branch} is {state.mainBehind.behind} commit
+            {state.mainBehind.behind === 1 ? '' : 's'} behind {state.mainBehind.remote.split('/')[0]}.
+            Counts are against {state.mainBehind.remote}.
+          </span>
+          <button
+            disabled={pulling}
+            onClick={() => {
+              setPulling(true)
+              setPullError('')
+              void window.cove
+                .conductorPullMain(workspaceId)
+                .then((r) => setPullError(r.ok ? '' : (r.error ?? 'Could not pull')))
+                .finally(() => setPulling(false))
+            }}
+          >
+            {pulling ? 'Pulling…' : 'Pull'}
+          </button>
+          {pullError && <span className="cd-behind-err">{pullError}</span>}
+        </p>
       )}
       <div className="cd-views">
         {leaving && (

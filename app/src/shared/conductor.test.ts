@@ -323,3 +323,34 @@ describe('agent marks in routing results', () => {
     expect(agentIdOf('Sent to #101.')).toBeNull()
   })
 })
+
+describe('the unmerged number says what it is against', () => {
+  it('words and tooltip name the base and its age; a stale base is marked ~', async () => {
+    const { unmergedWords, unmergedTitle } = await import('./conductor')
+    expect(unmergedWords({ unmerged: 2 })).toBe('2 unmerged')
+    expect(unmergedWords({ unmerged: 2, base: 'origin/main', unmergedApprox: true })).toBe(
+      '~2 unmerged vs origin/main, base may be stale'
+    )
+    const now = 10_000_000
+    expect(unmergedTitle({ base: 'origin/main', baseAt: now - 5 * 60_000 }, now)).toContain(
+      'vs origin/main as of 5 min ago'
+    )
+    expect(unmergedTitle({ base: 'origin/main' }, now)).toContain('last refresh unknown')
+  })
+  it('the briefing carries the base, the stale mark and a quiet behind note', () => {
+    const text = buildManifest({
+      project: 'P',
+      routing: 'auto',
+      sessions: [
+        {
+          chatId: 'c', title: 'Fix', ticket: 101, summary: '', status: 'idle', updatedAt: 1,
+          branch: 'fix', unmerged: 3, base: 'origin/main', unmergedApprox: true
+        }
+      ],
+      unlinked: [],
+      mainBehind: { branch: 'main', remote: 'origin/main', behind: 94 }
+    })
+    expect(text).toContain('branch fix (~3 unmerged vs origin/main, base may be stale)')
+    expect(text).toContain('local main is 94 commits behind origin/main')
+  })
+})

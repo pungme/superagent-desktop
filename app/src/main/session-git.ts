@@ -1,4 +1,6 @@
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
+import { statSync } from 'fs'
+import { basename, dirname, join, resolve } from 'path'
 
 /**
  * What git says about a session's worktree (branch, commits not in main, files changed), kept in a
@@ -9,10 +11,22 @@ import { execFile } from 'child_process'
  */
 export interface GitFacts {
   branch?: string
-  /** Commits on the branch that the main branch lacks. */
+  /** Commits on the branch that the up-to-date main branch lacks (see "the base" below). */
   unmerged?: number
-  /** Files changed against the main branch, committed or not. */
+  /** Files changed against that base's merge-base, committed or not. */
   files?: string[]
+  /** What the count is against: "origin/main" (preferred) or "main". */
+  base?: string
+  /** When origin's refs were last refreshed (ms); only when the base is a remote ref. */
+  baseAt?: number
+  /** The base is a remote ref that is old or of unknown age: the count may be off ("~"). */
+  approx?: boolean
+  /** Local main is this many commits behind origin/main (absent when not behind). */
+  behind?: number
+  localBase?: string
+  remoteBase?: string
+  /** The repository's own checkout (where Pull acts); only set with `behind`. */
+  repo?: string
 }
 
 const cache = new Map<string, { at: number; facts: GitFacts }>()
@@ -61,6 +75,223 @@ function git(cwd: string, args: string[]): Promise<string | null> {
   })
 }
 
+// ---- the base the count is against ---------------------------------------------------------------
+//
+// "Unmerged" is the number of commits on the agent's branch that the project's UP-TO-DATE integration
+// branch lacks. That is origin/<default> when the remote-tracking branch exists and has anything the
+// local branch lacks (a local main that fell behind origin must never inflate every count: 94 commits
+// behind made every branch read 36 to 94 unmerged), otherwise the local branch. A commit counts only
+// when it is on the branch and in neither of the two (so a local main that is ahead of origin counts
+// too). Merge commits do not count (merging main into a branch is bookkeeping).
+//
+// Squash and rebase merges leave the branch's commits out of main under other ids:
+//  - rebase: `git cherry` marks commits whose patch is already in the base; those do not count.
+//  - squash: the branch reads 0 when every file it touched already has the branch's content in the
+//    base, or when the base has a commit with the same patch as the whole branch (patch-id, last 200
+//    base commits, zero-context so edits next to the lines do not matter).
+// Limits: a squash whose conflict resolution changed the patch, followed by other edits to the same
+// files, still reads as unmerged; the number then errs high, never low. A half-rebased branch counts
+// the commits that have no equal in the base.
+// Files are the branch's changes against the merge-base with that base; once something is known to
+// be landed, only the paths that still differ from the base are listed (plus uncommitted work).
+
+/** The remote refs are kept fresh by a background fetch at most this often per repository. */
+export const FETCH_EVERY = 5 * 60_000
+/** A remote-tracking ref older than this makes the number approximate ("~"). */
+export const STALE_AFTER = 15 * 60_000
+const MAX_PATHS = 300
+const PATCH_LOOKBACK = 200
+
+let fetchEnabled = !process.env.VITEST && !process.env.COVE_NO_GIT_FETCH
+/** Tests switch the background fetch on for their own repositories. */
+export function setGitFetchEnabled(on: boolean): void {
+  fetchEnabled = on
+}
+const fetched = new Map<string, number>() // common dir -> when we last fetched it (ms)
+const fetchTried = new Map<string, number>() // common dir -> when we last tried (ms)
+const fetching = new Map<string, Promise<boolean>>()
+
+function gitIn(cwd: string, args: string[], input: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawn('git', ['-C', cwd, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
+    let out = ''
+    const timer = setTimeout(() => child.kill(), 15_000)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (d: string) => (out += d))
+    child.on('error', () => resolve(null))
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve(code === 0 ? out : null)
+    })
+    child.stdin.on('error', () => undefined)
+    child.stdin.end(input)
+  })
+}
+
+/** Refresh origin's refs in the background (never awaited by a read); quiet when offline. */
+function fetchSoon(commonDir: string, cwd: string): void {
+  if (!fetchEnabled) return
+  const last = fetchTried.get(commonDir) ?? 0
+  if (fetching.has(commonDir) || Date.now() - last < FETCH_EVERY) return
+  fetchTried.set(commonDir, Date.now())
+  const p = slot(
+    () =>
+      new Promise<boolean>((resolve) => {
+        execFile(
+          'git',
+          ['-C', cwd, 'fetch', '--quiet', '--no-tags', '--no-auto-gc', 'origin'],
+          {
+            timeout: 60_000,
+            env: {
+              ...process.env,
+              GIT_TERMINAL_PROMPT: '0',
+              GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=10'
+            }
+          },
+          (err) => resolve(!err)
+        )
+      })
+  )
+    .then((ok) => {
+      if (ok) {
+        fetched.set(commonDir, Date.now())
+        // Every cached answer may have been counted against the old refs: read them again.
+        for (const e of cache.values()) e.at = 0
+        notifySoon()
+      }
+      return ok
+    })
+    .finally(() => fetching.delete(commonDir))
+  fetching.set(commonDir, p)
+}
+
+/** Fetch now and wait (Pull, and tests). Resolves false when it could not reach the remote. */
+export async function fetchNow(cwd: string): Promise<boolean> {
+  const dir = await commonDirOf(cwd)
+  if (!dir) return false
+  fetchTried.delete(dir)
+  const was = fetchEnabled
+  fetchEnabled = true
+  try {
+    fetchSoon(dir, cwd)
+    return (await fetching.get(dir)) ?? false
+  } finally {
+    fetchEnabled = was
+  }
+}
+
+async function commonDirOf(cwd: string): Promise<string | null> {
+  const out = await git(cwd, ['rev-parse', '--git-common-dir'])
+  return out ? resolve(cwd, out.trim()) : null
+}
+
+function remoteRefsAt(commonDir: string): number | undefined {
+  const own = fetched.get(commonDir)
+  let seen: number | undefined
+  try {
+    seen = statSync(join(commonDir, 'FETCH_HEAD')).mtimeMs
+  } catch {
+    // never fetched
+  }
+  const at = Math.max(own ?? 0, seen ?? 0)
+  return at || undefined
+}
+
+interface Base {
+  /** What the count is against, e.g. "origin/main" or "main". */
+  ref: string
+  localRef?: string
+  remoteRef?: string
+  /** Local branch is this many commits behind the remote one. */
+  behind?: number
+  /** Branch name without the remote, e.g. "main". */
+  name: string
+}
+
+async function findBase(cwd: string): Promise<Base | null> {
+  const refs = await git(cwd, [
+    'for-each-ref',
+    '--format=%(refname) %(symref)',
+    'refs/heads/main',
+    'refs/heads/master',
+    'refs/remotes/origin/main',
+    'refs/remotes/origin/master',
+    'refs/remotes/origin/HEAD'
+  ])
+  if (refs === null) return null
+  const have = new Set<string>()
+  let head: string | undefined
+  for (const line of refs.split('\n')) {
+    const [name, sym] = line.split(' ')
+    if (!name) continue
+    if (name === 'refs/remotes/origin/HEAD') {
+      if (sym?.startsWith('refs/remotes/origin/')) head = sym.slice('refs/remotes/origin/'.length)
+    } else have.add(name)
+  }
+  const exists = (n: string): boolean =>
+    have.has(`refs/heads/${n}`) || have.has(`refs/remotes/origin/${n}`)
+  const name = head && exists(head) ? head : exists('main') ? 'main' : exists('master') ? 'master' : null
+  if (!name) return null
+  const localRef = have.has(`refs/heads/${name}`) ? name : undefined
+  const remoteRef = have.has(`refs/remotes/origin/${name}`) ? `origin/${name}` : undefined
+  if (localRef && remoteRef) {
+    const lr = await git(cwd, ['rev-list', '--left-right', '--count', `${localRef}...${remoteRef}`])
+    const [ahead, behind] = (lr ?? '0 0').trim().split(/\s+/).map(Number)
+    // Prefer the remote unless local main alone is ahead of it (unpushed work on main).
+    const useRemote = (behind || 0) > 0 || !ahead
+    return { ref: useRemote ? remoteRef : localRef, localRef, remoteRef, behind: behind || 0, name }
+  }
+  return { ref: (remoteRef ?? localRef)!, localRef, remoteRef, name }
+}
+
+interface Counted {
+  unmerged: number
+  /** Paths still to land, when the commit count was reduced by an equivalent in the base. */
+  landedAdjusted?: string[]
+}
+
+async function countUnmerged(cwd: string, b: Base, touched: string[]): Promise<Counted | null> {
+  const not = [b.localRef, b.remoteRef].filter((x): x is string => !!x)
+  const listed = await git(cwd, ['rev-list', '--no-merges', 'HEAD', '--not', ...not])
+  if (listed === null) return null
+  const unmerged = new Set(listed.split('\n').filter(Boolean))
+  if (!unmerged.size) return { unmerged: 0 }
+  // Rebase merges: a commit whose patch the base already has does not count.
+  const cherry = await git(cwd, ['cherry', b.ref, 'HEAD'])
+  let remaining = unmerged
+  if (cherry !== null) {
+    remaining = new Set<string>()
+    for (const line of cherry.split('\n'))
+      if (line.startsWith('+ ') && unmerged.has(line.slice(2).trim())) remaining.add(line.slice(2).trim())
+  }
+  const rebased = remaining.size < unmerged.size
+  if (!remaining.size) return { unmerged: 0, landedAdjusted: [] }
+  // Squash merges: the whole branch is in the base as one commit, or its content is.
+  const mb = (await git(cwd, ['merge-base', b.ref, 'HEAD']))?.trim()
+  if (mb) {
+    if (touched.length && touched.length <= MAX_PATHS) {
+      const differs = await git(cwd, ['diff', '--name-only', b.ref, 'HEAD', '--', ...touched])
+      if (differs !== null) {
+        const still = differs.split('\n').filter(Boolean)
+        if (!still.length) return { unmerged: 0, landedAdjusted: [] }
+        if (rebased) return { unmerged: remaining.size, landedAdjusted: still }
+      }
+    } else if (!touched.length) return { unmerged: 0, landedAdjusted: [] }
+    const mine = await git(cwd, ['diff', '-U0', mb, 'HEAD'])
+    if (mine && mine.trim()) {
+      const id = (await gitIn(cwd, ['patch-id', '--stable'], mine))?.split(' ')[0]
+      const log = await git(cwd, [
+        'log', '-p', '-U0', '--no-merges', '--format=commit %H', `-n${PATCH_LOOKBACK}`, `${mb}..${b.ref}`
+      ])
+      if (id && log) {
+        const ids = await gitIn(cwd, ['patch-id', '--stable'], log)
+        if (ids?.split('\n').some((l) => l.startsWith(id + ' '))) return { unmerged: 0, landedAdjusted: [] }
+      }
+    }
+  }
+  return { unmerged: remaining.size }
+}
+
 async function read(cwd: string): Promise<GitFacts> {
   const head = await git(cwd, ['status', '--porcelain=v2', '--branch'])
   if (head === null) return {}
@@ -77,24 +308,32 @@ async function read(cwd: string): Promise<GitFacts> {
       dirty.push(path.split('\t')[0])
     } else if (line.startsWith('? ')) dirty.push(line.slice(2))
   }
-  let base: string | null = null
-  for (const b of ['main', 'master']) {
-    if ((await git(cwd, ['rev-parse', '--verify', '--quiet', b])) !== null) {
-      base = b
-      break
-    }
-  }
+  const [base, commonDir] = await Promise.all([findBase(cwd), commonDirOf(cwd)])
   if (!base) return { branch }
-  const [count, diff] = await Promise.all([
-    git(cwd, ['rev-list', '--count', `${base}..HEAD`]),
-    git(cwd, ['diff', '--name-only', `${base}...HEAD`])
-  ])
+  if (base.remoteRef && commonDir) fetchSoon(commonDir, cwd)
+  const diff = await git(cwd, ['diff', '--name-only', `${base.ref}...HEAD`])
   const committed = (diff ?? '').split('\n').filter(Boolean)
-  return {
+  const counted = diff === null ? null : await countUnmerged(cwd, base, committed)
+  const files = counted?.landedAdjusted ?? committed
+  const baseAt = base.remoteRef && commonDir ? remoteRefsAt(commonDir) : undefined
+  const usesRemote = base.ref === base.remoteRef
+  const facts: GitFacts = {
     branch,
-    unmerged: count === null ? undefined : Number(count.trim()) || 0,
-    files: [...new Set([...committed, ...dirty])].sort()
+    unmerged: counted ? counted.unmerged : undefined,
+    files: [...new Set([...files, ...dirty])].sort(),
+    base: base.ref
   }
+  if (usesRemote) {
+    facts.baseAt = baseAt
+    if (!baseAt || Date.now() - baseAt > STALE_AFTER) facts.approx = true
+  }
+  if (base.behind && base.localRef && base.remoteRef) {
+    facts.behind = base.behind
+    facts.localBase = base.localRef
+    facts.remoteBase = base.remoteRef
+    if (commonDir && basename(commonDir) === '.git') facts.repo = dirname(commonDir)
+  }
+  return facts
 }
 
 const same = (a: GitFacts, b: GitFacts): boolean => JSON.stringify(a) === JSON.stringify(b)
@@ -127,4 +366,29 @@ export function cachedGit(cwd: string | null, maxAge = DEFAULT_MAX_AGE): GitFact
 export function forgetGit(cwd?: string): void {
   if (cwd) cache.delete(cwd)
   else cache.clear()
+}
+
+/**
+ * Bring the local main up to origin/main, only when it can be a fast-forward. Fetches first. Never
+ * called by itself: the person asks (the "main is N behind" note's Pull button).
+ */
+export async function pullMain(
+  repo: string,
+  name: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await fetchNow(repo)
+  const upstream = `origin/${name}`
+  const cur = (await git(repo, ['symbolic-ref', '--short', '-q', 'HEAD']))?.trim()
+  const out = await new Promise<string | null>((res) =>
+    execFile(
+      'git',
+      ['-C', repo, ...(cur === name ? ['merge', '--ff-only', upstream] : ['fetch', '.', `${upstream}:${name}`])],
+      { timeout: 30_000, encoding: 'utf8' },
+      (err, _o, e) => res(err ? String(e || err.message).split('\n')[0] : null)
+    )
+  )
+  if (out !== null) return { ok: false, error: out }
+  forgetGit()
+  notifySoon()
+  return { ok: true }
 }

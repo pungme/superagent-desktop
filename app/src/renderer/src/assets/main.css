@@ -18378,6 +18378,36 @@ button.easy-run-agent {
   color: var(--text-tertiary);
 }
 
+/* Local main is behind its remote: a quiet note with a Pull the person asks for. */
+.cd-behind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+.cd-behind button {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cd-behind button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.cd-behind-err {
+  color: var(--text-secondary);
+}
+.cr-chip em.cr-approx {
+  font-style: italic;
+}
+
 /* The app's own right-click menu (components/ContextMenu.tsx). */
 .ctx-menu {
   position: fixed;
