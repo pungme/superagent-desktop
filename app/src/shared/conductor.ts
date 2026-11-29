@@ -30,6 +30,11 @@ export interface ConductorSession {
   state?: AgentState
   /** A few words on why it is in that state ("waiting on CI", "asks for a go"). */
   stateWhy?: string
+  /**
+   * Something says the person may be needed, but there is no action for the card (no ask, approval
+   * or question): a quiet "Check this agent" link, never the amber state (agentStatus `check`).
+   */
+  check?: string
   /** A heavy command of its (build, tests, install…) that holds or waits for a shared slot. */
   slot?: { state: 'running' | 'waiting'; kind: string; ahead: number }
   /** Started while the Mac was busy: created, its brief held until the load drops. */
@@ -389,8 +394,11 @@ export function buildManifest(input: {
         : '',
       s.summary,
       s.ask
-        ? `ASKS THE PERSON (relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
+        ? s.ask.fromText
+          ? `ASKS THE PERSON IN PLAIN WORDS (turn it into your own ask block with 2-4 options, best first, plus "Other", naming this agent, and send the click back to it): ${JSON.stringify(s.ask.question ?? '')}`
+          : `ASKS THE PERSON (relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
         : '',
+      s.check ? `may need the person, nothing to click on its card (${s.check}): check it` : '',
       s.images?.length
         ? `pictures it made (show with ![alt](path)): ${s.images.slice(0, 3).join(', ')}`
         : ''

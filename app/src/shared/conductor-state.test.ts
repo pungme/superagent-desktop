@@ -54,16 +54,18 @@ const MONITORING_REPLY =
   'Both guards have passed and both builds are running; they usually take 15–25 minutes.'
 
 describe('the first report: not Done', () => {
-  it('Recommendation score badge (WD-231): a proposal awaiting a go, flagged by Conductor → Needs you', () => {
+  it('Recommendation score badge (WD-231): a proposal awaiting a go is not Done', () => {
+    // It ends on "Tell me if you want…": a question the card shows with a Reply button.
     expect(judgeReply(BADGE_REPLY).state).toBe('needs-you')
-    expect(judgeReply(BADGE_SUMMARY).state).toBe('needs-you')
-    // The amber "Needs you: it needs a decision from you" line moves the card, whatever the reply said.
-    const c = card('WD-231 Recommendation score badge', {
+    // Only the proposal, nothing asked: Waiting for your go, never amber with nothing to click.
+    expect(judgeReply(BADGE_SUMMARY)).toMatchObject({ state: 'waiting', why: 'your go' })
+    // Conductor's "Needs you" note alone has no action for the card: Waiting, with a check link.
+    const c = agentStatus({
+      ...base,
       keepNote: 'Needs you: it needs a decision from you',
-      saved: { state: 'idle', by: 'agent' }
+      saved: { state: 'idle', why: 'not finished', by: 'agent' }
     })
-    expect(c.state).toBe('needs-you')
-    expect(groupSessions([c]).map((g) => g.key)).toEqual(['needs-you'])
+    expect(c).toMatchObject({ state: 'waiting', check: 'it needs a decision from you' })
   })
 
   it('monitoring: builds running → Waiting · build, with or without the background task', () => {
@@ -187,7 +189,7 @@ describe('not done, though it sounds close', () => {
     ['Merged. Want me to cut a beta too?', 'needs-you'],
     [
       '**Prod: waiting for your go.** The clean branches are ready.\n\nUser flow: skipped — backend only.',
-      'needs-you'
+      'waiting'
     ],
     ['Deployed to Hetzner dev; the deploy is still building (10–15 minutes).', 'waiting'],
     ['My chat id is c69eaae4, and it is now renamed.', 'idle'],
@@ -243,7 +245,7 @@ describe('every surface reads the same states', () => {
   const cards = [
     card('a', { generating: true }),
     card('b', { saved: { state: 'waiting', why: 'CI', by: 'agent' } }),
-    card('c', { keepNote: 'Needs you: it needs a decision from you' }),
+    card('c', { ask: true }),
     card('d', { saved: { state: 'done', by: 'agent' } }),
     card('e', { saved: { state: 'idle', by: 'agent' } })
   ]
@@ -271,5 +273,105 @@ describe('every surface reads the same states', () => {
       '1 working',
       '3 idle'
     ])
+  })
+})
+
+// 2026-11-29, "it says it needs me but i cant do anything? wtf": three finished agents sat under an
+// amber Needs you with nothing to click. Their real last replies.
+import REAL from './fixtures/needs-you-finished-2026-11-29.json'
+import { textAsk, openQuestion } from './ask-block'
+
+describe('Needs you only with its action on the card', () => {
+  it.each([
+    ['Foldable & iPad: Conductor split view', REAL.foldableSplitView],
+    [
+      'iPhone transcript jumps on scroll-up (TestFlight "needs your go")',
+      REAL.transcriptScrollJump
+    ],
+    [
+      'Agent status: stop marking unfinished as Done (quotes "waiting for your go")',
+      REAL.agentStatusDone
+    ]
+  ])('%s: finished → Done', (_name, reply) => {
+    expect(openQuestion(reply)).toBeNull()
+    expect(judgeReply(reply).state).toBe('done')
+    const s = agentStatus({ ...base, saved: { ...judgeReply(reply), by: 'agent' }, reply })
+    expect(s).toEqual({ state: 'done' })
+  })
+
+  it('a stale "Needs you" note from an earlier turn does not hang on a finished agent', () => {
+    const s = agentStatus({
+      ...base,
+      keepNote: 'Needs you: it needs a decision from you',
+      saved: { ...judgeReply(REAL.foldableSplitView), by: 'agent' }
+    })
+    expect(s).toEqual({ state: 'done' })
+  })
+
+  it('an old saved needs-you with its question gone is Waiting with a check link, not amber', () => {
+    const s = agentStatus({
+      ...base,
+      saved: { state: 'needs-you', why: 'waits for your go', by: 'agent' }
+    })
+    expect(s.state).toBe('waiting')
+    expect(s.check).toBe('waits for your go')
+  })
+
+  it('a pending approval → Needs you (Approve / Deny on the card)', () => {
+    expect(agentStatus({ ...base, approval: true, saved: { state: 'done', by: 'agent' } })).toEqual(
+      {
+        state: 'needs-you',
+        why: 'waiting for a permission'
+      }
+    )
+  })
+
+  it('an ask block → Needs you, its options for the card', () => {
+    const reply =
+      'Yes: the Conductor now watches the load.\n\n```ask\n{"question":"Wire in #129\'s gate myself as soon as it lands on main?","options":[{"label":"Yes, watch main and wire it in","hint":"I\'ll do the board item\'s steps"},{"label":"Leave it on the board"}]}\n```'
+    expect(judgeReply(reply).state).toBe('needs-you')
+    const q = openQuestion(reply)!
+    expect(q.fromText).toBeUndefined()
+    expect(q.options.map((o) => o.label)).toEqual([
+      'Yes, watch main and wire it in',
+      'Leave it on the board'
+    ])
+    expect(agentStatus({ ...base, ask: true }).state).toBe('needs-you')
+  })
+
+  it('a plain-text yes/no question becomes Yes / No buttons (and Reply)', () => {
+    const reply = 'Merged and pushed to main as 1a2b3c.\n\nShall I cut a beta with it?'
+    expect(judgeReply(reply)).toMatchObject({ state: 'needs-you', why: 'asks you a question' })
+    expect(textAsk(reply)).toEqual({
+      fromText: true,
+      question: 'Shall I cut a beta with it?',
+      options: [{ label: 'Yes, go ahead' }, { label: 'No' }]
+    })
+  })
+
+  it('an open plain-text question has no guessed options: the card offers Reply', () => {
+    const reply = 'Both layouts work.\n\nWhich spacing do you want for the cards, 8 or 12 px?'
+    expect(textAsk(reply)).toEqual({
+      fromText: true,
+      question: 'Which spacing do you want for the cards, 8 or 12 px?',
+      options: []
+    })
+  })
+
+  it('"Tell me if you want…" at the end is a question; a NEEDS YOU line asking for a go gets buttons', () => {
+    expect(textAsk(BADGE_REPLY)?.question).toBe(
+      'Tell me if you want different thresholds, or if you want it to start building.'
+    )
+    expect(textAsk('Ready on the branch.\n\nNEEDS YOU: your go to release 2.1.4-beta.1')).toEqual({
+      fromText: true,
+      question: 'Your go to release 2.1.4-beta.1',
+      options: [{ label: 'Yes, go ahead' }, { label: 'No, wait' }]
+    })
+  })
+
+  it('a question in the middle of a report, or a quoted one, is not left open', () => {
+    expect(textAsk('Should it wrap? I tried both.\n\nIt wraps now. Pushed to main.')).toBeNull()
+    expect(textAsk('Its last message says "Ready to ship?"')).toBeNull()
+    expect(textAsk('```ask\n{"question":"x","options":[{"label":"a"}]}\n```')).toBeNull()
   })
 })

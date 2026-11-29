@@ -260,9 +260,10 @@ export function rawEstimate(t: ProgressTrack, ctx: EstimateContext): AgentProgre
     }
   }
   if (t.phase === 0) return null
-  // A guess from phases and time alone says nothing once the agent has stopped (Waiting, Idle) or sat
-  // for hours: every such agent read "~12%", a 61-day-old one too. No number is more honest.
-  if (ctx.group === 'waiting' || ctx.group === 'idle') return null
+  // A guess from phases and time alone says nothing once the agent has stopped (Waiting, Idle, or
+  // asking you) or sat for hours: every such agent read "~12%", a 61-day-old one too, and finished
+  // agents showed "~12% · needs you". No number is more honest.
+  if (ctx.group === 'waiting' || ctx.group === 'idle' || ctx.group === 'needs-you') return null
   if (t.ended && t.endedAt != null && ctx.now - t.endedAt > STALE_GUESS_MS) return null
   let pct = PHASE_PCT[t.phase]
   if (ctx.typicalMs && ctx.typicalMs > 0 && t.startedAt != null) {

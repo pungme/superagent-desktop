@@ -53,9 +53,8 @@ export function ProgressText({
       data-testid="agent-progress"
       title={progressTitle(progress)}
     >
-      {words
-        ? progressWords(progress)
-        : `${progressLabel(progress)}${progress.needsYou ? ' · needs you' : ''}`}
+      {/* The card's pill already says Needs you: the number does not repeat it. */}
+      {words ? progressWords({ ...progress, needsYou: undefined }) : progressLabel(progress)}
     </span>
   )
 }

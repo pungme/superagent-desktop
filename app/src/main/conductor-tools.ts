@@ -57,6 +57,7 @@ import {
   setSessionIcon,
   setSummary,
   setState,
+  setKeepNote,
   clearMarks,
   type SessionRow,
   type ConductorInfo
@@ -121,7 +122,7 @@ function workerWorkspace(chatId: string): string | null {
   return ws
 }
 import { conductorPrompt } from '../shared/conductor'
-import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
+import { clipTail, forConductor, openQuestion, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
@@ -136,6 +137,7 @@ import {
   legacyStatus,
   STATE_RULES_VERSION,
   STATUS_LINE_RULE,
+  ASK_RULE,
   type AgentState
 } from '../shared/conductor-state'
 import {
@@ -226,7 +228,10 @@ let keeperPending: (chatId: string) => boolean = () => false
  * `unmerged` comes from the git cache when the caller has it (the list); the counts skip it, which
  * only changes the reason ("not on main yet"), never the state.
  */
-function statusOfRow(r: SessionRow, unmerged?: number): { state: AgentState; why?: string } {
+function statusOfRow(
+  r: SessionRow,
+  unmerged?: number
+): { state: AgentState; why?: string; check?: string } {
   const closed = r.closedAt != null
   const generating = !closed && isGenerating(r.chatId)
   const background = closed ? 0 : backgroundOf(r.chatId)
@@ -832,6 +837,8 @@ export function watchConductor(
         const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
         if (text && !isLimit && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
+          // Conductor's note was about the turn before; the keeper looks at this one afresh.
+          setKeepNote(getDb(), chatId, '')
           // Where it stands now, from what it said: done only when it reported the task finished.
           const j = judgeReply(text)
           setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
@@ -1038,7 +1045,8 @@ export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
       }
       if (d.kind === 'user') break
       if (d.kind === 'assistant' && d.text) {
-        ask = pendingAsk(d.text) ?? undefined
+        // Its ask block, else a question it ended on in plain words (the card adds buttons).
+        ask = openQuestion(d.text) ?? undefined
         break
       }
     }
@@ -1224,9 +1232,14 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
 function stateFields(
   r: SessionRow,
   unmerged?: number
-): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
-  const { state, why } = statusOfRow(r, unmerged)
-  return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
+): Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'check'> {
+  const { state, why, check } = statusOfRow(r, unmerged)
+  return {
+    status: legacyStatus(state),
+    state,
+    ...(why ? { stateWhy: why } : {}),
+    ...(check ? { check } : {})
+  }
 }
 
 /** A closed session's simulators go too (loaded lazily: simulator.ts is a big graph). */
@@ -1509,6 +1522,8 @@ export function guardDelegation(
   if (isUiWork(text) && !/real-shaped data/i.test(text)) out = `${out}\n\n${VERIFY_BRIEF}`
   // Every report ends with a status line, so the list knows Done from Waiting from Needs you.
   if (!/one status line of its own/i.test(text)) out = `${out}\n\n${STATUS_LINE_RULE}`
+  // Anything for the person comes as buttons on its card, never a question in prose.
+  if (!/Never ask in plain text/i.test(text)) out = `${out}\n\n${ASK_RULE}`
   return { ok: true, text: out }
 }
 

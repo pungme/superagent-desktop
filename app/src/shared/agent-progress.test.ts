@@ -183,7 +183,8 @@ describe('heuristics (nothing better)', () => {
     expect(rawEstimate(t, { group: 'idle', now: T0 })).toBeNull()
     expect(estimateProgress(t, { group: 'waiting', now: T0 + 61 * 86_400_000 })).toBeUndefined()
     expect(rawEstimate(t, { group: 'needs-you', now: T0 + 7 * 3600_000 })).toBeNull()
-    expect(rawEstimate(t, { group: 'needs-you', now: T0 })).toMatchObject({ source: 'phase' })
+    // A finished agent wrongly asking (or one really asking) is not "~12% done": no guess.
+    expect(rawEstimate(t, { group: 'needs-you', now: T0 })).toBeNull()
     // A real signal keeps its number when waiting
     const u = freshTrack()
     feedAll(u, [todo('completed', 'pending'), { kind: 'turn_end' }])

@@ -2,7 +2,7 @@ import { MacLoadLine } from './MacLoad'
 import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { ProgressEdge, ProgressText } from './AgentProgress'
-import { Choices } from './Choices'
+import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
@@ -134,6 +134,22 @@ export function ConductorPanel({
   const switchTo = useCallback((chatId: string) => {
     setPicked(chatId)
     setInspecting(chatId)
+  }, [])
+  // Reply on a card: open the agent and put the keys in ITS composer (not Main's), once docked.
+  const replyTo = useCallback((chatId: string) => {
+    setPicked(chatId)
+    setInspecting(chatId)
+    let tries = 0
+    const tick = (): void => {
+      const st = useStore.getState()
+      if (st.dock?.chatId === chatId) {
+        st.setDockFocused(true)
+        setTimeout(() => window.dispatchEvent(new CustomEvent('cove:command-focus-composer')), 60)
+        return
+      }
+      if (++tries < 40) setTimeout(tick, 50)
+    }
+    tick()
   }, [])
   useLayoutEffect(() => {
     const was = shownRef.current
@@ -418,7 +434,7 @@ export function ConductorPanel({
     const line = ask
       ? ask.line
       : summaryLine(step || s.summary || s.preview || '', pics.length) ||
-        (s.ask ? 'Asks you something' : '')
+        (s.ask ? s.ask.question || 'Asks you something' : '')
     const num = key ?? (s.ticket != null ? ticketLabel(s.ticket) : '')
     const title = titleWithoutKey(s.title) || 'Untitled'
     const inspect = (): void => {
@@ -770,15 +786,12 @@ export function ConductorPanel({
             </span>
           </div>
         )}
-        {s.ask && !s.approval && s.status !== 'closed' && (
-          <div className="cr-question" data-testid="conductor-card-ask">
-            <Choices
-              key={`${s.chatId}:${s.ask.question ?? ''}:${s.ask.options.length}`}
-              spec={s.ask}
-              onAnswer={(a) => void window.cove.conductorSend(s.chatId, a)}
-            />
-          </div>
-        )}
+        <ConductorCardAsk
+          s={s}
+          onAnswer={(a) => void window.cove.conductorSend(s.chatId, a)}
+          onReply={() => replyTo(s.chatId)}
+          onCheck={() => switchTo(s.chatId)}
+        />
         {s.account && s.status !== 'closed' && (
           <div
             className={s.stalledOnLimit ? 'cr-limit' : 'cr-account'}
@@ -809,7 +822,7 @@ export function ConductorPanel({
             />
           </div>
         )}
-        {s.keepNote && s.status !== 'closed' && (
+        {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
           <span className="cd-kept warn" data-testid="conductor-kept" title={s.keepNote}>
             {s.keepNote}
           </span>

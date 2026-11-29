@@ -418,7 +418,7 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   proposal awaiting a go, builds still running, and agents queued behind the load gate). Groups:
   Needs you · Working · Waiting · Done · Closed (no Idle group: stopped-but-unfinished is Waiting).
   `agentStatus` is the one place and returns a short reason: closed > open approval > turn running
-  > ask block > a person/Conductor mark > Conductor's "Needs you:" note > saved needs-you > live
+  > ask block or plain-text question > a person/Conductor mark > live
   background tasks/Monitors/sub-agents (`backgroundOfChat` in companion/reaper.ts via
   `setBackgroundProbe`; Waiting, never Done) > keeper about to nudge (`keeper.pending`) > review >
   the state judged from the last reply (`judgeReply`, saved at each turn end in
@@ -432,7 +432,21 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   note. `ConductorSession.state`/`stateWhy` are the truth; `status` keeps four values for older
   phones (`legacyStatus`); the overview (sidebar, phone, companion `conductor: 4`) counts the same
   states. Marks: `conductor_mark_session` (Main), `conductor:mark` (card's Mark done / Not done).
-  Waiting's look (calm cyan, hourglass, slow breath): `agent-state.css`. Real-data check:
+  Waiting's look (calm cyan, hourglass, slow breath): `agent-state.css`.
+  **Needs you only with its action on the card** (rules v3, 2026-11-29, after finished agents sat
+  amber with nothing to click): an open approval (Approve / Deny), an ask block (its options), or a
+  plain-text question the agent ENDED on / its "NEEDS YOU: <what>" line, which `textAsk`
+  (shared/ask-block.ts) turns into a choice (`fromText`: Yes / No for a yes-no question, always a
+  Reply that opens the agent with its composer focused; `ConductorCardAsk.tsx`; Main is told to
+  relay it as its own ask block). Words that only sound like the person is needed ("needs your
+  go", a proposal), an answered old ask, a saved needs-you and Conductor's "Needs you:" keep-going
+  note never make it amber: Done when finished (a report opening with "pushed … to main" counts),
+  else Waiting, with `check` putting a quiet "Check this agent" link on the card. Quoted words are
+  not the agent's own state. The keep-going note is cleared at every turn end. Every brief carries
+  `ASK_RULE` (asks as ask blocks, 2-4 options, best first, "Other"; permissions via the approval
+  card). Progress shows no phase guess for a stopped or asking agent, Done is 100%, and the card's
+  number does not repeat "needs you". Tests: `conductor-state.test.ts` (the three real replies in
+  `shared/fixtures/needs-you-finished-2026-11-29.json`), `conductor-card-ask.test.ts`. Real-data check:
   `e2e/conductor-states-real.spec.ts` (COVE_PERF_DATA, STATES_SHOTS).
 - Routing (Confirm / Auto) is a pill in Main's composer (`RoutingPill`); the mode is in the Main's briefing.
 - e2e: `conductor.spec.ts` (tools over HTTP; a stand-in `claude` for spawn/send/summary).

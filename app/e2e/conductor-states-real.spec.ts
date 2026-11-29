@@ -19,7 +19,8 @@ const [cmd, sub] = args
 if (cmd === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
 if (cmd === 'auth' && sub === 'status') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
 if (cmd === 'mcp' || cmd === 'update') process.exit(0)
-process.exit(0)
+// A turn: stays "running" for a while, so the list has a Working agent (STATES_RUN).
+setTimeout(() => process.exit(0), 90_000)
 `
 
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and STATES_SHOTS')
@@ -66,7 +67,9 @@ test('real data: no unfinished agent sits under Done', async () => {
             title: s.title,
             state: s.state,
             why: s.stateWhy ?? '',
-            note: s.keepNote ?? ''
+            note: s.keepNote ?? '',
+            action: !!(s.ask || s.approval),
+            check: s.check ?? ''
           }))
       }
     }, PROJECT)
@@ -78,9 +81,20 @@ test('real data: no unfinished agent sits under Done', async () => {
     // bare "idle", and every Waiting one says why.
     expect(info.sessions.every((s) => !!s.state && s.state !== 'idle')).toBe(true)
     for (const s of info.sessions) if (s.state === 'waiting') expect(s.why, s.title).not.toBe('')
-    // A "Needs you" note never sits on a Done (or any non-needs-you) card.
+    // Needs you only with its action on the card (an ask, a plain question, an approval); never
+    // because of a note or a word alone (2026-11-29).
     for (const s of info.sessions)
-      if (/^needs you\b/i.test(s.note)) expect(s.state, s.title).toBe('needs-you')
+      if (s.state === 'needs-you')
+        expect(s.action, `${s.title} is amber with nothing to click`).toBe(true)
+    // The three finished agents from that report.
+    for (const t of [
+      'Foldable & iPad: Conductor split view',
+      'iPhone transcript jumps on scroll-up',
+      'Agent status: stop marking unfinished as Done'
+    ]) {
+      const a = info.sessions.find((s) => s.title === t)
+      if (a) expect(a.state, t).toBe('done')
+    }
     // The two cards from the report.
     const monitoring = info.sessions.find((s) => s.title === 'monitoring')
     if (monitoring) expect(monitoring.state).not.toBe('done')
@@ -93,6 +107,13 @@ test('real data: no unfinished agent sits under Done', async () => {
     expect(info.overview.waiting).toBe(n('waiting'))
     expect(info.overview.idle).toBe(n('idle'))
     expect(info.overview.done).toBe(n('done'))
+
+    // A running agent beside the rest: one Waiting agent gets a message (in the copy only).
+    const run = info.sessions.find((s) => s.state === 'waiting')
+    if (run) {
+      await page.evaluate((id) => window.cove.conductorSend(id, 'status?'), run.id)
+      await page.waitForTimeout(1500)
+    }
 
     // The list.
     const rows = page.getByTestId('sidebar-conductor-row')
@@ -109,10 +130,22 @@ test('real data: no unfinished agent sits under Done', async () => {
       .locator('[data-testid=conductor-session][data-state=done] .cd-kept.warn')
       .allTextContents()
     expect(doneWithNote.filter((t) => /needs you/i.test(t))).toEqual([])
-    for (const s of info.sessions)
+    // Every amber card shows what to do, on the card.
+    const amber = panel.locator('[data-testid=conductor-session][data-state=needs-you]')
+    for (let i = 0; i < (await amber.count()); i++)
       await expect(
-        panel.locator(`[data-testid=conductor-session][data-chat="${s.id}"]`)
-      ).toHaveAttribute('data-state', s.state!)
+        amber.nth(i).locator('[data-testid=conductor-card-ask], [data-testid=conductor-approval]')
+      ).toHaveCount(1)
+    // The progress line never repeats the pill.
+    expect(await panel.getByTestId('agent-progress').allTextContents()).not.toContainEqual(
+      expect.stringMatching(/needs you/)
+    )
+    for (const s of info.sessions)
+      if (s.id !== run?.id)
+        await expect(
+          panel.locator(`[data-testid=conductor-session][data-chat="${s.id}"]`)
+        ).toHaveAttribute('data-state', s.state!)
+    console.log('WORKING', await panel.locator('[data-state=working]').count())
 
     mkdirSync(OUT!, { recursive: true })
     const theme = (dark: boolean): Promise<void> =>
@@ -133,6 +166,19 @@ test('real data: no unfinished agent sits under Done', async () => {
     await theme(false)
     await page.waitForTimeout(300)
     await page.screenshot({ path: join(OUT!, 'states-list-end-light.png') })
+
+    // A card the classifier thinks may need you but has nothing to click: the quiet link.
+    const check = panel.getByTestId('conductor-check').first()
+    if (await check.count()) {
+      const cardOf = check.locator('xpath=ancestor::*[@data-testid="conductor-session"][1]')
+      await cardOf.scrollIntoViewIfNeeded()
+      await theme(true)
+      await page.waitForTimeout(300)
+      await cardOf.screenshot({ path: join(OUT!, 'check-card-dark.png') })
+      await theme(false)
+      await page.waitForTimeout(300)
+      await cardOf.screenshot({ path: join(OUT!, 'check-card-light.png') })
+    }
 
     // The sidebar row: every count is there, in the order of the list.
     const row = page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first()
@@ -158,6 +204,33 @@ test('real data: no unfinished agent sits under Done', async () => {
     await theme(true)
     await page.waitForTimeout(300)
     await page.screenshot({ path: join(OUT!, 'states-open-dark.png') })
+
+    // A plain-text question's Reply opens that agent with the cursor in ITS composer.
+    await page.getByTestId('conductor-panel').first().isVisible()
+    const back = page
+      .locator('[data-testid=conductor-inspector]:visible [aria-label="Back to the agents"]')
+      .first()
+    if (await back.count()) await back.click()
+    const reply = page.locator('[data-testid=conductor-card-reply]:visible').first()
+    if (await reply.count()) {
+      const id = await reply
+        .locator('xpath=ancestor::*[@data-testid="conductor-session"][1]')
+        .getAttribute('data-chat')
+      await reply.click()
+      await expect(
+        page.locator(`[data-testid=conductor-inspector][data-chat="${id}"]`)
+      ).toBeVisible()
+      await expect
+        .poll(
+          () =>
+            page.evaluate((cid) => !!document.activeElement?.closest(`[data-desk="${cid}"]`), id),
+          { timeout: 5000 }
+        )
+        .toBe(true)
+      await theme(false)
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: join(OUT!, 'reply-opened-light.png') })
+    }
   } finally {
     await app.close()
   }

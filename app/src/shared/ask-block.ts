@@ -6,6 +6,8 @@ export interface ChoiceSpec {
   question?: string
   multiple?: boolean
   options: { label: string; hint?: string }[]
+  /** Made by the app from a plain-text question (`textAsk`), not an ask block the agent wrote. */
+  fromText?: true
 }
 
 export const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
@@ -108,4 +110,79 @@ export function pendingAsk(text: string): ChoiceSpec | null {
         ...(o.hint ? { hint: String(o.hint).slice(0, 200) } : {})
       }))
   }
+}
+
+/** A choice the app made from a plain-text question (no ask block): the card adds a Reply button. */
+export interface TextChoice extends ChoiceSpec {
+  /** Built from the agent's words, not an ask block it wrote. */
+  fromText: true
+}
+
+/** "Shall I…?", "Want me to…?", "Should I…?", "OK to…?": a question a yes or a no answers. */
+const YES_NO =
+  /^(?:so,? |ok(?:ay)?,? |and |then,? )?(?:shall|should|can|may|could) (?:i|we)\b|^(?:do you |would you )?(?:want|like) me to\b|^(?:is it |is that )?ok(?:ay)? (?:to|if)\b|^(?:go ahead|good to go|ready to (?:ship|push|merge|release|go))\b|^(?:do|would) you (?:want|like) (?:me|us) to\b|^(?:are you|is it) (?:ok|okay|fine|happy) (?:with|if|to)\b/i
+
+/** A go asked for in a NEEDS YOU line: "your go for…", "approval to…", "OK to push". */
+const GO_WORDS =
+  /\b(?:go(?:-ahead)?|approval|approve|ok(?:ay)?|confirm(?:ation)?|sign[- ]?off|yes)\b/i
+
+function plainForQuestion(text: string): string {
+  return withoutAsk(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/[`*_#>]+/g, '')
+    .trim()
+}
+
+/**
+ * The question a worker left open in plain words, as a choice the card can show with buttons:
+ * its "NEEDS YOU: <what>" status line, or a question its reply ENDS with. Yes/no questions get
+ * "Yes, go ahead" / "No"; any other question has no options (the card offers Reply). A question in
+ * the middle of a report, or a quoted one, is not left open. Null when nothing is asked.
+ */
+export function textAsk(text: string): TextChoice | null {
+  if (extractAsk(text)) return null
+  const body = plainForQuestion(text)
+  if (!body) return null
+  const lines = body
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  // The status line agents are asked to end with.
+  for (const raw of lines.slice(-3).reverse()) {
+    const m = /^(?:status\s*[:-]\s*)?NEEDS YOU\b\s*[:\-—–]?\s*(.*)$/.exec(raw)
+    if (!m) continue
+    const what = m[1].trim().replace(/[.]$/, '')
+    if (!what) return null
+    return {
+      fromText: true,
+      question: what.charAt(0).toUpperCase() + what.slice(1),
+      options: GO_WORDS.test(what) ? [{ label: 'Yes, go ahead' }, { label: 'No, wait' }] : []
+    }
+  }
+  // The last paragraph, ending with a question mark (quotes and brackets allowed after it), or
+  // with "Tell me if you want …" / "Let me know whether …", a question in all but its mark.
+  const last = lines[lines.length - 1].replace(/^[-•]\s+/, '')
+  const sentences = last.split(/(?<=[.!?])\s+(?=[A-Z"“'(])/)
+  const q = sentences[sentences.length - 1].trim()
+  // Strip quoted words first: "its message says \"Ready to ship?\"" asks the person nothing.
+  const unquoted = last.replace(/"[^"]*"|“[^”]*”/g, '').trim()
+  const asked =
+    /\?\s*[')\]]*\s*$/.test(unquoted) ||
+    /^(?:please )?(?:tell me|let me know|say)\b[^.?!]{0,30}\b(?:if|whether|which|what|how)\b[^.?!]{0,30}\byou\b/i.test(
+      q
+    )
+  if (!asked) return null
+  // A question that only quotes someone ("…its message says \"Ready?\"") is not one to the person.
+  if (/^["“'‘]/.test(q) || q.length < 8) return null
+  return {
+    fromText: true,
+    question: q.length > 240 ? q.slice(0, 237).trimEnd() + '…' : q,
+    options: YES_NO.test(q) ? [{ label: 'Yes, go ahead' }, { label: 'No' }] : []
+  }
+}
+
+/** What a worker leaves for the person to answer: its ask block, else a plain-text question. */
+export function openQuestion(text: string): ChoiceSpec | TextChoice | null {
+  return pendingAsk(text) ?? textAsk(text)
 }

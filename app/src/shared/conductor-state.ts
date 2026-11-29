@@ -3,8 +3,12 @@
  * cards, the compact column, the fleet strip, the sidebar counts, the phone) reads the same answer.
  *
  * - working:   its turn is running.
- * - needs-you: an open approval, an ask block, a question or proposal waiting for the person's go,
- *              or Conductor flagged that it needs a decision.
+ * - needs-you: ONLY when the card carries the action: an open approval (Approve / Deny), an ask
+ *              block (its options), or a plain-text question / "NEEDS YOU:" line the app turns into
+ *              buttons (`textAsk`: Yes / No and Reply). Words that only sound like the person is
+ *              needed ("needs your go", a proposal, Conductor's keep-going note) are never amber on
+ *              their own: the agent is Done or Waiting, and `check` puts a quiet "Check this agent"
+ *              link on its card.
  * - waiting:   its turn ended but its work is not finished: a live background task or Monitor, a
  *              build slot or the load, CI, a deploy, a review, a reply, Conductor about to send it
  *              on, or it simply stopped short. Always with a short reason ("build slot", "e2e run").
@@ -23,6 +27,8 @@ export type AgentState = 'working' | 'needs-you' | 'waiting' | 'idle' | 'done' |
 /** What the last reply says, judged when the turn ends and saved with the agent. */
 export type ReplyState = 'needs-you' | 'waiting' | 'idle' | 'done'
 
+import { textAsk } from './ask-block'
+
 export interface ReplyJudgement {
   state: ReplyState
   /** A few words on why ("waiting on CI", "status line: DONE", "asks for a go"). */
@@ -35,19 +41,32 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 2
+export const STATE_RULES_VERSION = 3
+
+/**
+ * How a worker asks the person anything: as buttons on its card, never a question in prose that
+ * leaves the card amber with nothing to click (2026-11-29, "it says it needs me but i cant do
+ * anything").
+ */
+export const ASK_RULE =
+  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first, plus "Other" where a free answer fits. Never ask in plain text. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing.'
 
 /** The line every worker is asked to end its report with. */
 export const STATUS_LINE_RULE =
   'End every report with one status line of its own, exactly one of: "DONE" (your task is finished and checked, and nothing is left open), "NEEDS YOU: <what you need>" (a decision, a go, an answer, access), or "WAITING ON <what>" (CI, a build, a review, someone\'s reply). Never write DONE while something still runs, is unchecked or waits for a go.'
 
 function plain(text: string): string {
-  return text
-    .replace(/```(?:ask|json)?[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/[`*_>#]+/g, '')
-    .replace(/[ \t]+/g, ' ')
-    .trim()
+  return (
+    text
+      .replace(/```(?:ask|json)?[\s\S]*?```/g, ' ')
+      // Quoted words are someone else's ("its last message says \"Prod: waiting for your go\""),
+      // not where this agent stands.
+      .replace(/"[^"\n]{1,200}"|“[^”\n]{1,200}”/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/[`*_>#]+/g, '')
+      .replace(/[ \t]+/g, ' ')
+      .trim()
+  )
 }
 
 /**
@@ -86,42 +105,49 @@ export function statusLine(reply: string): ReplyJudgement | null {
   return null
 }
 
-/** The person has to answer, decide or give a go. */
-const NEEDS_YOU: [RegExp, string][] = [
+/**
+ * Words that say the person may be needed, with no action the card can offer. Since rules v3 they
+ * no longer make an agent Needs you (a real question left open does, through `textAsk`): the agent
+ * is Done when its report says finished, else Waiting with this reason, and its card gets a quiet
+ * "Check this agent" link.
+ */
+const SOUNDS_NEEDED: [RegExp, string][] = [
   [
     /\b(need|needs|require|requires|missing|waiting (?:for|on)|awaiting)\b[^.?!]{0,70}\b(password|passcode|api[ -]?key|credentials?|secret|access token|2fa|one-time code|verification code|login|sign[ -]?in|captcha)\b/i,
-    'needs access'
+    'access'
   ],
   [
     /\b(need|needs|requires?|waiting (?:for|on)|awaiting|without)\b[^.?!]{0,40}\b(your (?:permission|approval|go[- ]ahead|go|ok(?:ay)?|sign[- ]off|decision|input|call|answer|confirmation|reply)|a go from you)\b/i,
-    'waits for your go'
+    'your go'
   ],
   [
     /\b(which (?:one|option|approach|of these|do you)|do you (?:prefer|want)|would you (?:prefer|like)|your (?:call|decision|choice)|up to you|you (?:decide|choose|pick))\b/i,
-    'needs a decision'
+    'your decision'
   ],
   [
     /\b(tell me|let me know|say)\b[^.?!]{0,30}\b(if|whether|which|when|once)\b[^.?!]{0,30}\b(you|want|go|ok|okay|agree|approve|prefer|start|proceed)\b/i,
-    'asks for a go'
+    'your go'
   ],
   [
     /\b(?:want|would you like|do you want|shall|should|can|may) (?:me|i|we)\b[^.?!]{0,140}\?/i,
-    'asks for a go'
+    'your go'
   ],
   [
     /\b(?:i(?:'d| would) (?:use|suggest|propose|recommend|go with)|my (?:proposal|suggestion|recommendation) is|i propose|i suggest|i recommend|proposed (?:plan|thresholds?|values?|change))\b/i,
-    'a proposal waiting for your go'
+    'your go'
   ],
   [
     /\b(?:once|when|after|if) you (?:approve|agree|confirm|say (?:go|yes|ok)|give the go|decide|pick|choose)\b/i,
-    'waits for your go'
+    'your go'
   ],
   [
     /\b(?:you can run|run (?:it|this|that|the (?:check|script|command)) yourself|(?:please|could you|can you) (?:run|try|check|test|look|open|sign in|log in|confirm))\b/i,
-    'asks you to do something'
-  ],
-  [/\?\s*["')\]]*\s*$/, 'asks you a question']
+    'your check'
+  ]
 ]
+
+/** The reasons above: an agent waiting with one of them gets the "Check this agent" link. */
+export const CHECK_WHYS = new Set(['access', 'your go', 'your decision', 'your check'])
 
 /** Its turn ended but its work goes on somewhere, or it will pick it up later. */
 const WAITING: RegExp[] = [
@@ -162,6 +188,10 @@ export function waitReason(text: string, fallback = 'not finished'): string {
 const DONE_WORDS =
   /\b(pushed|merged|released|deployed|shipped|landed|published|is (?:now )?live|are (?:now )?live|(?:is|are) (?:all )?(?:done|complete|finished|fixed)|all (?:done|set)|(?:task|work|job|fix) (?:is )?(?:done|complete|finished)|nothing (?:left|more|else|open)|answered|(?:tests?|checks?|ci) (?:pass(?:es|ed)?|(?:is|are) green))\b/i
 
+/** The opening of a report that says its work is on main. */
+const ON_MAIN =
+  /\b(?:pushed|merged|landed|committed)\b[^.!?]{0,60}\b(?:to|on|into|in)\s+(?:origin\/)?(?:main|master)\b/i
+
 /** It says itself the job is not over. */
 const NOT_DONE =
   /\b(?:not (?:yet|done|finished|complete|verified|tested|seen)|haven'?t (?:yet )?(?:seen|tested|verified|checked|finished|run|pushed|merged)|has(?:n'?t| not) (?:yet )?(?:been )?(?:seen|tested|verified|merged|deployed)|still (?:need|have) to|next,? i(?:'ll| will)|remaining|to do:|todo|left to do|half(?:way)?|blocked|could(?:n'?t| not)|unable to|didn'?t work|(?:still|now|is|are) (?:failing|broken|red)|(?:ci|build|tests?|deploy|checks?|pipeline)\b[^.?!]{0,20}\bfailed)\b/i
@@ -195,15 +225,23 @@ export function judgeReply(reply: string): ReplyJudgement {
   if (/```ask\b/.test(reply)) return { state: 'needs-you', why: 'asks you to choose' }
   const text = plain(reply)
   if (!text) return { state: 'idle', why: 'no report' }
-  // A go asked for anywhere near the end ("Prod: waiting for your go." above the notes) counts.
+  // A question it ENDS on is one the card can show with buttons (textAsk): that needs the person.
+  if (textAsk(reply)) return { state: 'needs-you', why: 'asks you a question' }
   const tail = text.slice(-600)
   const wide = text.slice(-1500)
-  for (const [re, why] of NEEDS_YOU)
-    if (re.test(re.source.endsWith('$') ? tail : wide)) return { state: 'needs-you', why }
-  if (WAITING.some((re) => re.test(tail)))
-    return { state: 'waiting', why: waitReason(text, 'later') }
-  if (DONE_WORDS.test(tail) && !NOT_DONE.test(tail) && !endsMidWork(text))
+  // Sounds like it needs the person, but there is nothing to click: never Needs you. A finished
+  // report is Done; otherwise Waiting with that reason (its card gets a "Check this agent" link).
+  const sounds = SOUNDS_NEEDED.find(([re]) => re.test(wide))
+  const waits = WAITING.some((re) => re.test(tail))
+  if (waits && !sounds) return { state: 'waiting', why: waitReason(text, 'later') }
+  if (DONE_WORDS.test(tail) && !NOT_DONE.test(tail) && !endsMidWork(text) && !waits)
     return { state: 'done', why: 'reported finished' }
+  // A long report often says it up front ("fixed and pushed to main as 4fa59ca") and lists gaps
+  // and notes below: work on main with nothing contradicting it at the end is Done.
+  if (ON_MAIN.test(text.slice(0, 500)) && !NOT_DONE.test(tail) && !endsMidWork(text) && !waits)
+    return { state: 'done', why: 'on main' }
+  if (sounds) return { state: 'waiting', why: sounds[1] }
+  if (waits) return { state: 'waiting', why: waitReason(text, 'later') }
   return { state: 'idle', why: 'not finished' }
 }
 
@@ -235,6 +273,11 @@ export interface AgentStatus {
   state: AgentState
   /** One short reason: "build slot", "e2e run", "not on main yet", "asks for a go". */
   why?: string
+  /**
+   * Something says the person may be needed (Conductor's "Needs you" note, words like "your go"),
+   * but the card has nothing to act on: it shows a quiet "Check this agent" link, never amber.
+   */
+  check?: string
 }
 
 /**
@@ -247,12 +290,35 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
   if (i.generating) return { state: 'working' }
-  if (i.ask) return { state: 'needs-you', why: 'asks you to choose' }
+  // `ask` is an open ask block OR a plain-text question the card shows with buttons (textAsk).
+  if (i.ask)
+    return {
+      state: 'needs-you',
+      why: saved === 'needs-you' && savedWhy ? savedWhy : 'asks you to choose'
+    }
+  const s = agentStatusQuiet(i, saved, savedWhy)
+  // Nothing on the card to act on: never Needs you. Say "check it" quietly instead.
+  const note =
+    i.keepNote && /^needs you\b/i.test(i.keepNote)
+      ? i.keepNote.replace(/^needs you:?\s*/i, '') || 'Conductor thinks it needs you'
+      : undefined
+  // A finished agent is just Done: an old note or a word in its report does not hang on it.
+  const check =
+    s.state !== 'waiting'
+      ? undefined
+      : (note ??
+        (saved === 'needs-you' ? savedWhy || 'it said it needs you' : undefined) ??
+        (s.why && CHECK_WHYS.has(s.why) ? s.why : undefined))
+  return check ? { ...s, check } : s
+}
+
+function agentStatusQuiet(
+  i: StateInput,
+  saved: ReplyState | undefined,
+  savedWhy: string | undefined
+): AgentStatus {
   const marked = i.saved?.by === 'person' || i.saved?.by === 'conductor'
   if (marked && saved === 'done') return { state: 'done' }
-  if (i.keepNote && /^needs you\b/i.test(i.keepNote))
-    return { state: 'needs-you', why: i.keepNote.replace(/^needs you:?\s*/i, '') || undefined }
-  if (saved === 'needs-you') return { state: 'needs-you', why: savedWhy }
   // Something of its is still alive or about to happen: not done, whatever the words say.
   if (i.background > 0) {
     const r =
@@ -270,6 +336,9 @@ export function agentStatus(i: StateInput): AgentStatus {
   }
   if (saved === 'waiting')
     return { state: 'waiting', why: savedWhy === 'later' ? 'later' : savedWhy }
+  // Saved as needs-you, but its question is gone (answered, or words only): not amber.
+  if (saved === 'needs-you')
+    return { state: 'waiting', why: savedWhy && savedWhy.length <= 40 ? savedWhy : 'your answer' }
   if (i.keepNote && /^stopped\b/i.test(i.keepNote)) return { state: 'waiting', why: 'stopped' }
   // Stopped without a finished report (or never judged): its work is not over.
   return { state: 'waiting', why: saved === 'idle' ? savedWhy || 'not finished' : 'not finished' }
