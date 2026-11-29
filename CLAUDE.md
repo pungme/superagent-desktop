@@ -383,7 +383,7 @@ Skipped in a test run (`COVE_USER_DATA`, `COVE_E2E_CLAUDE_BIN`).
 
 A project can have one **Main** chat that starts, routes to and closes **worker sessions**
 (`src/main/conductor-store.ts` rows, `conductor-tools.ts` tools and IPC, `shared/conductor.ts`
-pure helpers, `components/ConductorPanel.tsx` the Sessions tab). Plan and mockup:
+pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
 `.superagent/cto-mode/plan.md`, `mockup.html`.
 
 - Rows: `workspaces.conductorChatId / conductorNextTicket / conductorRouting`,
@@ -439,7 +439,7 @@ e2e: `context-menu.spec.ts`.
   when it is ahead of the local main, else the local one; rebase merges (`git cherry`) and squash merges (touched files
   equal in the base, or the same zero-context patch-id among the last 200 base commits) read 0; files are against the
   merge-base. A background `git fetch origin` per repo at most every 5 min (4 at a time, off under vitest, quiet
-  offline); a remote ref older than 15 min gives `unmergedApprox` ("~N", no landing proposal). The Sessions tab shows
+  offline); a remote ref older than 15 min gives `unmergedApprox` ("~N", no landing proposal). The Conductor's list shows
   "main is N behind" with a Pull the person asks for (`conductor:pull-main`, fast-forward only, never automatic).
 - Project icons (`project:icon`) are kept between launches (kv `iconDetected:<path>`, a week) and
   found one at a time.

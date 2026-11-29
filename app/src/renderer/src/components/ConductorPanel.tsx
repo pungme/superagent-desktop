@@ -421,17 +421,7 @@ export function ConductorPanel({
   const flat = orderAgents(state.sessions, filter, query)
   const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
-  // Opening a session keeps this panel beside it (the side panel is remembered per conversation),
-  // so going Main → #101 → #102 does not mean opening the Sessions tab again each time.
-  const open = (chatId: string): void => {
-    selectChat(workspaceId, chatId)
-    // Asked for by name, as an agent's app_open_view does: every desk opens it if it is closed.
-    setTimeout(
-      () =>
-        window.dispatchEvent(new CustomEvent('cove:app-pane', { detail: { pane: 'sessions' } })),
-      60
-    )
-  }
+  const open = (chatId: string): void => selectChat(workspaceId, chatId)
 
   const row = (s: ConductorSession): React.JSX.Element => {
     if (mini) {
@@ -1024,45 +1014,6 @@ export function ConductorPanel({
   return (
     <div className="cd" data-testid="conductor-panel" ref={rootRef}>
       {shown && <Lightbox image={shown} onClose={() => setShown(null)} />}
-      {activeChatId !== state.chatId && !mini && (
-        <>
-          <div className="cd-head">
-            {
-              <button
-                className="cd-main"
-                onClick={() => open(state.chatId)}
-                data-testid="conductor-main"
-              >
-                Open Conductor
-              </button>
-            }
-            {/* In Main, routing is a pill in its composer. */}
-            {activeChatId !== state.chatId && (
-              <label className="cd-routing" title="How the Conductor decides where a message goes">
-                Routing
-                <select
-                  value={state.routing}
-                  data-testid="conductor-routing"
-                  onChange={(e) =>
-                    void window.cove.conductorSetRouting(
-                      workspaceId,
-                      e.target.value as 'confirm' | 'auto'
-                    )
-                  }
-                >
-                  <option value="confirm">Confirm</option>
-                  <option value="auto">Auto</option>
-                </select>
-              </label>
-            )}
-          </div>
-          <p className="cd-mode" data-testid="conductor-mode-hint">
-            {state.routing === 'auto'
-              ? 'Auto: a clear task starts an agent at once; when unsure the Conductor picks the likeliest agent and tells you.'
-              : 'Confirm: a clear task starts an agent at once; the Conductor asks which agent only when a message could belong to two.'}
-          </p>
-        </>
-      )}
       {state.mainBehind && (
         <p className="cd-behind" data-testid="conductor-main-behind">
           <span>

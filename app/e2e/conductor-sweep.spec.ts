@@ -266,3 +266,62 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     t.cleanup()
   }
 })
+
+test('To-dos has Todo and Contacts only; a saved Agents tab opens on Todo', async () => {
+  test.setTimeout(90_000)
+  const t = await boot(['Fix the header', 'Pricing page'], false)
+  const { page } = t
+  try {
+    // The panel once had an Agents tab (a copy of the Conductor's list); a saved choice of it
+    // must land on Todo.
+    await page.evaluate((ws) => {
+      localStorage.setItem('cove.e2e', '1')
+      localStorage.setItem(`deskTab:${ws}`, 'sessions')
+    }, t.ws)
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 20_000 })
+    // Every mounted conversation keeps its desk; look at the one on screen.
+    const bar = (): ReturnType<Page['locator']> => page.locator('.board-tabs:visible')
+    const tabs = page.locator('.board-tabs:visible [role="tab"]')
+    const check = async (): Promise<void> => {
+      await expect(tabs).toHaveText(['Todo', 'Contacts'])
+      await expect(page.getByTestId('tab-sessions')).toHaveCount(0)
+      await expect(bar()).toHaveCount(1)
+      await expect(bar().locator('[aria-selected="true"]')).toHaveText('Todo')
+      await expect(page.getByTestId('conductor-routing')).toHaveCount(0)
+    }
+    // In the Conductor view, To-dos open on the left beside the narrow list.
+    await page.getByTestId('sidebar-conductor-row').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
+    await page.getByRole('button', { name: 'Todo' }).click()
+    await check()
+    await page.waitForTimeout(400)
+    await shot(page, 'todos-tabs-light')
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    await page.waitForTimeout(300)
+    await shot(page, 'todos-tabs-dark')
+    await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+    // In an agent's own chat, the panel is the same: no copy of the agents list in it.
+    await page.evaluate(
+      ([ws, id]) =>
+        (
+          window as unknown as {
+            __store: { getState: () => { selectChat: (w: string, c: string) => void } }
+          }
+        ).__store
+          .getState()
+          .selectChat(ws, id),
+      [t.ws, t.ids[0]]
+    )
+    await page.evaluate(() =>
+      window.dispatchEvent(new CustomEvent('cove:app-pane', { detail: { pane: 'board' } }))
+    )
+    await check()
+    await expect(page.locator('[data-testid="conductor-panel"]:visible')).toHaveCount(0)
+    await page.waitForTimeout(400)
+    await shot(page, 'todos-tabs-agent')
+  } finally {
+    await t.app.close()
+    t.cleanup()
+  }
+})

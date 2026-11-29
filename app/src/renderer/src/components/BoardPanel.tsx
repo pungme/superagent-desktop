@@ -4,7 +4,6 @@ import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
 import { ContactsPanel } from './ContactsPanel'
-import { ConductorPanel } from './ConductorPanel'
 import { when } from '../lib/relative-time'
 
 type Status = BoardCard['status']
@@ -29,7 +28,7 @@ const STAGES: { key: Status; label: string }[] = [
  * four you have to compare. Same table the board_* tools write, redrawn on
  * board:changed, so a card the agent moves moves here while you watch.
  */
-type Tab = 'todo' | 'contacts' | 'sessions'
+type Tab = 'todo' | 'contacts'
 
 export function BoardPanel({
   workspaceId,
@@ -40,8 +39,8 @@ export function BoardPanel({
 }): React.JSX.Element {
   const tabKey = `deskTab:${workspaceId}`
   const [tab, setTab] = useState<Tab>(() => {
-    const saved = localStorage.getItem(tabKey)
-    return saved === 'contacts' || saved === 'sessions' ? saved : 'todo'
+    // Anything else saved (the Agents tab this panel once had) falls back to Todo.
+    return localStorage.getItem(tabKey) === 'contacts' ? 'contacts' : 'todo'
   })
   const pickTab = (t: Tab): void => {
     localStorage.setItem(tabKey, t)
@@ -51,22 +50,10 @@ export function BoardPanel({
   useEffect(() => {
     const on = (e: Event): void => {
       const d = (e as CustomEvent<{ workspaceId: string; tab: Tab }>).detail
-      if (d?.workspaceId === workspaceId) setTab(d.tab)
+      if (d?.workspaceId === workspaceId) setTab(d.tab === 'contacts' ? 'contacts' : 'todo')
     }
     window.addEventListener('cove:desk-tab', on)
     return () => window.removeEventListener('cove:desk-tab', on)
-  }, [workspaceId])
-  // The Sessions tab belongs to a project that has a Conductor, and is offered once it does.
-  const [hasConductor, setHasConductor] = useState(false)
-  const [needsYou, setNeedsYou] = useState(0)
-  useEffect(() => {
-    const look = (): void =>
-      void window.cove.conductorGet(workspaceId).then((c) => {
-        setHasConductor(!!c)
-        setNeedsYou(c?.sessions.filter((x) => x.status === 'needs-you').length ?? 0)
-      })
-    look()
-    return window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && look())
   }, [workspaceId])
   const [cards, setCards] = useState<BoardCard[]>([])
   const [draft, setDraft] = useState('')
@@ -186,18 +173,6 @@ export function BoardPanel({
         >
           Contacts
         </button>
-        {hasConductor && (
-          <button
-            role="tab"
-            aria-selected={tab === 'sessions'}
-            className={`board-tab ${tab === 'sessions' ? 'on' : ''}`}
-            data-testid="tab-sessions"
-            onClick={() => pickTab('sessions')}
-          >
-            Agents
-            {needsYou > 0 && <i className="cd-tabdot" title="A session needs you" />}
-          </button>
-        )}
       </div>
       {tab === 'todo' && (
         <span className="board-sub">
@@ -212,13 +187,6 @@ export function BoardPanel({
       </button>
     </div>
   )
-  if (tab === 'sessions' && hasConductor)
-    return (
-      <div className="board-panel">
-        {head}
-        <ConductorPanel workspaceId={workspaceId} />
-      </div>
-    )
   if (tab === 'contacts')
     return (
       <div className="board-panel">
