@@ -1,4 +1,6 @@
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
+import { describeApproval } from '../../../shared/approval-words'
+import './approval-ask.css'
 import { GhostGlyph } from './GhostGlyph'
 import {
   currentStep,
@@ -239,6 +241,8 @@ interface ToolCall {
   outcome?: ReceiptOutcome
   /** Why a routing call failed, in the tool's words. */
   why?: string
+  /** A spawn held because the Mac was busy: its receipt says "Queued: Mac busy", not "Started". */
+  queued?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
 }
@@ -1412,7 +1416,8 @@ function Receipt({
   const ref = t.ref ?? {}
   const agent = agents ? findAgent(agents, ref) : undefined
   const isClose = /close_session$/.test(t.name)
-  const word = isClose && ref.how === 'merge' ? 'Merged' : receipt.word
+  const word =
+    isClose && ref.how === 'merge' ? 'Merged' : t.queued ? 'Queued: Mac busy ·' : receipt.word
   const isRename = /rename_session$/.test(t.name)
   const isSpawn = /spawn_session$/.test(t.name)
   const text = t.route?.text ?? ''
@@ -4322,6 +4327,7 @@ export function EasyChat({
                     ...it.tool,
                     outcome,
                     why,
+                    queued: outcome === 'ok' && /^Queued: Mac busy\b/.test(text) ? true : undefined,
                     ref: named ? { ...it.tool.ref, chatId: named, from: renamed?.[1] } : it.tool.ref
                   }
                 }
@@ -6751,7 +6757,10 @@ export function EasyChat({
       )}
     </div>
   )
-  const showMore = items.length > 0 && (!hideNewChat || imageRefs.length > 0)
+  // Not on the Conductor's Main: New chat there left the Conductor for a plain chat (the
+  // sidebar's + does that), and its pictures open from the transcript, where the viewer steps
+  // through all of them.
+  const showMore = !conductorMain && items.length > 0 && (!hideNewChat || imageRefs.length > 0)
 
   return (
     <div
@@ -7150,11 +7159,20 @@ export function EasyChat({
             <span className="easy-guard-shield" aria-hidden>
               🛡️
             </span>
-            <strong>
-              {myGuardrailAsk.kind === 'permission'
-                ? `${agentName} wants to use ${myGuardrailAsk.toolName}`
-                : 'Approve this action?'}
-            </strong>
+            {(() => {
+              // What it is about, in words, before Approve (shared with the Conductor's cards).
+              const words = describeApproval(myGuardrailAsk.preview)
+              return (
+                <strong data-testid="guard-line">
+                  {agentName} {words.line.replace(/^Wants/, 'wants')}
+                  {words.risk && (
+                    <span className="apx-careful" title={`Careful: ${words.risk}`}>
+                      careful · {words.risk}
+                    </span>
+                  )}
+                </strong>
+              )
+            })()}
           </div>
           <p className="easy-guard-why">
             {myGuardrailAsk.kind === 'permission'

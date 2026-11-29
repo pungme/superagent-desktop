@@ -1,0 +1,280 @@
+/* ── The compact agents column (ConductorCompactColumn) ──────────────────────────────────────
+   view | Conductor chat | agents, while a page, To-dos or Files take the desk. The same cards as
+   the full list (.cd-tree.cards: border, pill, needs-you amber, spine, wires, pulses), smaller:
+   one line of title, one line of summary + number, a thin progress bar. Its own file so the
+   other Conductor work in main.css does not collide with it. */
+
+.cd-compact-col {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 50%;
+  border-left: 1px solid var(--border);
+  background: var(--bg-content);
+  container-type: inline-size;
+}
+.cd-compact-col > .cd {
+  padding: 0;
+  gap: 0;
+}
+/* The chat beside it keeps a usable width; the view gives way first. */
+.split-side-chat.cd-beside {
+  min-width: min(300px, 75%);
+}
+/* Its needs-you cards wrap their buttons under the words in a narrow chat. */
+.split-side-chat.cd-beside .cd-esc {
+  flex-wrap: wrap;
+}
+.split-side-chat.cd-beside .cd-esc-text {
+  min-width: 140px;
+}
+
+/* Pull from main is for the full view; here it would wrap into a wall of text. */
+.cd-compact-col .cd-behind {
+  display: none;
+}
+
+/* The left edge drags. */
+.cd-compact-handle {
+  position: absolute;
+  z-index: 6;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.cd-compact-handle::before {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent, #4c8dff);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.cd-compact-handle:hover::before,
+.cd-compact-handle:focus-visible::before,
+.cd-compact-col.dragging .cd-compact-handle::before {
+  opacity: 0.7;
+}
+.cd-compact-col.dragging {
+  user-select: none;
+}
+
+/* Header: AGENTS and its count, on the cards' left edge. */
+.cd-list.compact {
+  --gut: 34px;
+  --wire: rgba(127, 127, 127, 0.62);
+  padding: 0 0 12px;
+  gap: 0;
+  scrollbar-gutter: stable;
+}
+.cd-list.compact .cd-listhead {
+  gap: 6px;
+  padding: 12px 10px 2px var(--gut);
+  flex-wrap: nowrap;
+}
+.cd-list.compact .cd-connect-btn {
+  margin-left: auto;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.cd-list.compact .cd-hint,
+.cd-list.compact .cd-connect-pop {
+  margin: 6px 10px 8px var(--gut);
+}
+
+/* The tree: the node on the column's left edge (the chat's right edge), a short curve into the
+   spine, cards from --gut. */
+.cd-tree.cards.compact {
+  padding: 14px 8px 4px var(--gut);
+}
+.cd-tree.cards.compact::before {
+  width: calc(var(--gut) - 15px - 9px + 0.75px);
+  height: 14px;
+  border-top-right-radius: 10px;
+}
+.cd-tree.cards.compact .cd-spine {
+  top: 22px;
+}
+.cd-tree.cards.compact .cr {
+  margin: 0 0 6px;
+  border-radius: 11px;
+}
+.cd-tree.cards.compact .cr-open {
+  align-items: stretch;
+  min-height: 0;
+  padding: 8px 9px 8px 11px;
+  border-radius: 11px;
+}
+.cd-tree.cards.compact .cr-main {
+  gap: 2px;
+  white-space: nowrap;
+}
+.cd-tree.cards.compact .cr-top {
+  gap: 8px;
+  min-width: 0;
+}
+.cd-tree.cards.compact .cr-top .cr-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.cd-tree.cards.compact .cr-top .cr-icon svg {
+  width: 13px;
+  height: 13px;
+}
+.cd-tree.cards.compact .cr-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+.cd-tree.cards.compact .cr-pill {
+  gap: 4px;
+  margin-left: 0;
+  padding: 1px 7px;
+  font-size: 10.5px;
+  opacity: 1;
+}
+.cd-tree.cards.compact .cr-pill i {
+  width: 5px;
+  height: 5px;
+}
+/* The pill keeps its place on hover: there are no hover actions here. */
+.cd-tree.cards.compact .cr:hover .cr-pill,
+.cd-tree.cards.compact .cr:focus-within .cr-pill {
+  opacity: 1;
+}
+
+/* Summary line under the title, lined up with it, the number on its right. */
+.cr-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 30px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.cd-tree.cards.compact .cr-sub .cr-line {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-secondary);
+}
+.cr-sub .cr-live {
+  flex: none;
+}
+.cr-sub .cr-img-dot {
+  flex: none;
+}
+.cr-num {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, 0.13);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 15px;
+}
+.cd-tree.cards.compact .cr.needs-you .cr-sub .cr-line {
+  color: #d08a1c;
+}
+
+/* Progress: the shared bar along the card's bottom edge (AgentProgress), and "56%" by the number. */
+.cr-sub .ap-text {
+  flex: none;
+  font-size: 10.5px;
+}
+
+/* Needs you: compact Approve / Deny, still a real answer. */
+.cr-ask-btns.compact {
+  display: flex;
+  gap: 6px;
+  margin: -2px 9px 8px 41px;
+}
+.cr-ask-btns.compact button {
+  padding: 2px 10px;
+  font-size: 11px;
+}
+
+/* The dot on the card's edge at the title's height; the wire bends into it. */
+.cd-tree.cards.compact .cr-dot {
+  top: 14.5px;
+}
+.cd-tree.cards.compact .cr::before {
+  top: -4px;
+  height: 23px;
+}
+.cd-tree.cards.compact .cr-bloom,
+.cd-tree.cards.compact .cr.needs-you::after {
+  border-radius: 10px;
+}
+.cd-tree.cards.compact .cr-flow {
+  animation-name: cr-flow-compact;
+}
+@keyframes cr-flow-compact {
+  0% { opacity: 0; transform: translate(0, 0); }
+  10% { opacity: 1; }
+  45% { opacity: 1; transform: translate(0, 22px); }
+  70% { opacity: 0.95; transform: translate(7px, 23px); }
+  85%, 100% { opacity: 0; transform: translate(17px, 23px); }
+}
+
+/* A narrow column: the pill keeps its colour dot, not its word. */
+@container (max-width: 250px) {
+  .cd-tree.cards.compact .cr-pill {
+    padding: 4px;
+  }
+  .cd-tree.cards.compact .cr-pill-t {
+    display: none;
+  }
+}
+
+/* Narrower than the minimum: tile and title only (never bare circles). The status is the dot on
+   the wire and the card's colour. */
+.cd-compact-col.slim .cd-list.compact {
+  --gut: 28px;
+}
+.cd-compact-col.slim .cr-sub,
+.cd-compact-col.slim .cr-pill {
+  display: none;
+}
+.cd-compact-col.slim .cr-ask-btns.compact {
+  margin: -2px 6px 7px 9px;
+  gap: 4px;
+}
+.cd-compact-col.slim .cr-ask-btns.compact button {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  font-size: 10.5px;
+}
+.cd-compact-col.slim .cd-connect-btn {
+  display: none;
+}
+
+/* The inspector opened in the column keeps to its width. */
+.cd-compact-col .cd-insp {
+  min-width: 0;
+}

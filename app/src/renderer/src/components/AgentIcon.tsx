@@ -10,8 +10,8 @@ const PATHS: Record<AgentTopic, React.JSX.Element> = {
   ),
   design: (
     <>
-      <rect x="2.5" y="3" width="11" height="10" rx="2" />
-      <path d="M2.5 6.5h11M5 4.8h.01" />
+      <path d="M8 2.5a5.5 5.5 0 1 0 0 11c.9 0 1.4-.6 1.4-1.3 0-.9-.8-1.2-.8-2 0-.7.6-1.2 1.4-1.2h1.4a2.1 2.1 0 0 0 2.1-2.1C13.5 4.5 11 2.5 8 2.5z" />
+      <path d="M5.2 8h.01M6.6 5.3h.01M9.6 5.1h.01" />
     </>
   ),
   backend: (
@@ -22,8 +22,8 @@ const PATHS: Record<AgentTopic, React.JSX.Element> = {
   ),
   test: (
     <>
-      <path d="M6 2.5h4M6.5 2.5v4L3.2 12.2a1.2 1.2 0 0 0 1 1.8h7.6a1.2 1.2 0 0 0 1-1.8L9.5 6.5v-4" />
-      <path d="M5 10h6" />
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M5.6 8.2l1.7 1.7 3.2-3.4" />
     </>
   ),
   release: (
@@ -44,6 +44,19 @@ const PATHS: Record<AgentTopic, React.JSX.Element> = {
       <path d="M9.5 2.5v3h3M6 8.5h4.5M6 10.8h4.5" />
     </>
   ),
+  performance: (
+    <>
+      <path d="M2.9 11.6a5.5 5.5 0 1 1 10.2 0" />
+      <path d="M8 9.6l2.4-3.1M8 9.6h.01" />
+    </>
+  ),
+  phone: (
+    <>
+      <rect x="4.5" y="1.8" width="7" height="12.4" rx="1.8" />
+      <path d="M7 12h2" />
+    </>
+  ),
+  feature: <path d="M8 2.2l1.5 3.9 3.9 1.5-3.9 1.5L8 13l-1.5-3.9-3.9-1.5 3.9-1.5z" />,
   chat: (
     <path d="M3 4.5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 13 4.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-3 2.5V11a1.5 1.5 0 0 1-1-1.4z" />
   ),
@@ -55,7 +68,23 @@ const PATHS: Record<AgentTopic, React.JSX.Element> = {
   )
 }
 
-/** A small rounded tile that says what an agent is about. */
+/** Said on hover, so a tile is never a riddle. */
+const NAMES: Record<AgentTopic, string> = {
+  bug: 'Bug fix',
+  design: 'Design',
+  release: 'Release',
+  test: 'Test / review',
+  research: 'Research',
+  docs: 'Docs',
+  performance: 'Performance',
+  phone: 'iPhone',
+  backend: 'Backend',
+  feature: 'Feature',
+  chat: 'Question',
+  default: 'Agent'
+}
+
+/** A small rounded tile that says what an agent is about, tinted per kind. */
 export function AgentIcon({
   topic,
   size = 18
@@ -64,7 +93,12 @@ export function AgentIcon({
   size?: number
 }): React.JSX.Element {
   return (
-    <span className={`cr-icon ${topic}`} style={{ width: size, height: size }} aria-hidden="true">
+    <span
+      className={`cr-icon ${topic}`}
+      style={{ width: size, height: size }}
+      title={NAMES[topic]}
+      aria-hidden="true"
+    >
       <svg
         viewBox="0 0 16 16"
         width={size >= 28 ? 17 : size - 6}

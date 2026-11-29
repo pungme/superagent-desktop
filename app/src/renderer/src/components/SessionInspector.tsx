@@ -3,6 +3,8 @@ import type { ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
+import { MacBusyLine } from './MacBusy'
+import type { ConductorLoad } from '../../../shared/conductor-load'
 
 /** The box an absolutely placed desk is measured against: the nearest positioned ancestor. */
 function containingBlock(el: HTMLElement | null): HTMLElement | null {
@@ -88,6 +90,7 @@ export function SessionInspector({
   workspaceId,
   session,
   sessions,
+  load,
   mini = false,
   ghost = false,
   onSwitch,
@@ -98,6 +101,8 @@ export function SessionInspector({
   session: ConductorSession
   /** Every agent of the Conductor, for the fleet strip. */
   sessions: ConductorSession[]
+  /** The Mac is busy or agents wait for a build slot: one line under the strip. */
+  load?: ConductorLoad
   /** The window is narrow (To-dos or Files are open): the strip is dots. */
   mini?: boolean
   /** The copy that slides out: it draws the frame only and never takes the chat. */
@@ -178,6 +183,7 @@ export function SessionInspector({
           }
         />
       </div>
+      <MacBusyLine load={load} compact />
       <FleetAsk sessions={sessions} openId={session.chatId} onSwitch={onSwitch} />
       <div className="oa-chat-slot" ref={slotRef} data-testid="agent-chat-slot" />
     </div>

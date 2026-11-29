@@ -1,0 +1,87 @@
+import {
+  progressLabel,
+  progressTitle,
+  progressWords,
+  type AgentProgress
+} from '../../../shared/agent-progress'
+import './agent-progress.css'
+
+/**
+ * An agent's estimated progress (shared/agent-progress.ts): a thin bar along the bottom edge of a
+ * card or the opened agent's header, and a ring around a fleet chip. Nothing when there is no
+ * honest number. Moves by CSS transition only when the number changes: no timers.
+ */
+
+function tone(p: AgentProgress): string {
+  if (p.detail === 'done') return 'done'
+  if (p.needsYou) return 'ask'
+  return p.approx ? 'approx' : 'sure'
+}
+
+/** The thin bar; its parent must be position: relative (it fills the parent's rounded edge). */
+export function ProgressEdge({
+  progress
+}: {
+  progress: AgentProgress | undefined
+}): React.JSX.Element | null {
+  if (!progress) return null
+  return (
+    <i className="ap-edge" aria-hidden="true">
+      <i
+        className={`ap-fill ${tone(progress)}`}
+        data-testid="agent-progress-bar"
+        data-pct={progress.pct}
+        style={{ width: `${progress.pct}%` }}
+      />
+    </i>
+  )
+}
+
+/** "56%" / "~30%" for a meta line, with what it is based on as its tooltip. */
+export function ProgressText({
+  progress,
+  words = false
+}: {
+  progress: AgentProgress | undefined
+  /** "56% done" rather than "56%". */
+  words?: boolean
+}): React.JSX.Element | null {
+  if (!progress) return null
+  return (
+    <span
+      className={`ap-text ${tone(progress)}`}
+      data-testid="agent-progress"
+      title={progressTitle(progress)}
+    >
+      {words
+        ? progressWords(progress)
+        : `${progressLabel(progress)}${progress.needsYou ? ' · needs you' : ''}`}
+    </span>
+  )
+}
+
+/** The ring around a fleet chip (a rounded square, like the chip). */
+export function ProgressRing({
+  progress
+}: {
+  progress: AgentProgress | undefined
+}): React.JSX.Element | null {
+  if (!progress) return null
+  return (
+    <svg className={`ap-ring ${tone(progress)}`} viewBox="0 0 34 34" aria-hidden="true">
+      <rect className="ap-ring-bg" x="1" y="1" width="32" height="32" rx="11" pathLength={100} />
+      <rect
+        className="ap-ring-fg"
+        data-testid="agent-progress-ring"
+        data-pct={progress.pct}
+        x="1"
+        y="1"
+        width="32"
+        height="32"
+        rx="11"
+        pathLength={100}
+        strokeDasharray={`${progress.pct} 100`}
+      />
+    </svg>
+  )
+}

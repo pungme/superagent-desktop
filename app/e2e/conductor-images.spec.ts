@@ -192,12 +192,10 @@ test('an agent that sent screenshots shows them in its row', async () => {
     await expect(lb.getByTestId('lightbox-next')).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(lb).toHaveCount(0)
-    // Narrow list: a dot on the row, the pictures in a card on hover.
+    // Compact column: a picture mark on the card; opening it shows the pictures.
     await page.getByRole('button', { name: 'Todo' }).click()
-    await expect(page.locator('.cd-tree.mini')).toBeVisible()
+    await expect(page.locator('.cd-tree.compact')).toBeVisible()
     await expect(page.getByTestId('conductor-img-dot')).toHaveCount(3)
-    await page.locator('.cr-mini', { hasText: 'Landing shots' }).hover()
-    await expect(page.getByTestId('conductor-mini-card').getByTestId('agent-thumb')).toHaveCount(2)
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'agent-images-mini.png') })
   } finally {

@@ -37,7 +37,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT,
-      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER);
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorIcon TEXT);
     INSERT INTO workspaces (id) VALUES ('w1');
     INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1), ('wk', 'w1', 'Fix header', 2);
   `)
@@ -69,7 +69,11 @@ describe('conductor: what the workers say without being asked', () => {
   it('shows Needs you, and what it asks, until the approval is answered', () => {
     hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', preview: 'Run: rm -rf build' })
     expect(sessions()[0].status).toBe('needs-you')
-    expect(sessions()[0].approval).toEqual({ requestId: 'r1', preview: 'Run: rm -rf build' })
+    expect(sessions()[0].approval).toMatchObject({ requestId: 'r1', preview: 'Run: rm -rf build' })
+    expect(sessions()[0].approval).toMatchObject({
+      line: 'Wants to remove build and everything in it',
+      risk: 'deletes recursively'
+    })
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(sessions()[0].status).toBe('idle')
     expect(sessions()[0].approval).toBeUndefined()

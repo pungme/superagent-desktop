@@ -19,6 +19,7 @@ import {
   nextTicket,
   reopenSession,
   setRouting,
+  setSessionIcon,
   setSummary
 } from './conductor-store'
 
@@ -41,7 +42,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT,
-      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER);
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorIcon TEXT);
     INSERT INTO workspaces (id) VALUES ('w1'), ('w2');
   `)
 })
@@ -72,6 +73,22 @@ describe('conductor rows', () => {
     ])
     expect(listSessions(db, 'w2')[0].ticket).toBe(101)
     expect(getConductor(db, 'w1')?.nextTicket).toBe(103)
+  })
+
+  it('keeps the icon the Conductor set, and clears it back to the guess', () => {
+    const x = addChat('w1', 'X')
+    enableConductor(db, 'w1', { adoptChatIds: [x], makeMain: () => addChat('w1') })
+    expect(listSessions(db, 'w1')[0].icon).toBeNull()
+    setSessionIcon(db, x, 'release')
+    expect(listSessions(db, 'w1')[0].icon).toBe('release')
+    setSessionIcon(db, x, null)
+    expect(listSessions(db, 'w1')[0].icon).toBeNull()
+    // Only a session's row: a chat that is not connected is left alone.
+    const loose = addChat('w1', 'Loose')
+    setSessionIcon(db, loose, 'bug')
+    expect(db.prepare('SELECT conductorIcon FROM chats WHERE id = ?').get(loose)).toEqual({
+      conductorIcon: null
+    })
   })
 
   it('refuses a chat of another project and the Main itself', () => {

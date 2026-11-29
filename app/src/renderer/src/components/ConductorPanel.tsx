@@ -1,13 +1,19 @@
+import { ProgressEdge, ProgressText } from './AgentProgress'
 import { Choices } from './Choices'
+import './conductor-compact.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
 import { ReviewChip } from './ReviewChip'
+import { NudgeChip } from './NudgeChip'
+import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
 import {
   agentTopic,
   groupSessions,
   groupOf,
+  GROUP_LABEL,
   stateLabel,
+  nudgeChip,
   humanApproval,
   sameLine,
   orderAgents,
@@ -21,67 +27,19 @@ import {
 import { useStore, useOverlayLock } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
+import { MacBusyLine } from './MacBusy'
+import { slotPill } from '../../../shared/conductor-load'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
-import { createPortal } from 'react-dom'
 import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './ConductorCleanup'
 import { removesIn } from '../../../shared/conductor-cleanup'
 import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import './conductor-watches.css'
-
-/** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
-function MiniImages({
-  images,
-  onOpen,
-  children
-}: {
-  images: string[]
-  onOpen: (src: string, all: string[]) => void
-  children: React.ReactNode
-}): React.JSX.Element {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
-  const t = useRef<number | null>(null)
-  const hold = (): void => {
-    if (t.current !== null) window.clearTimeout(t.current)
-    t.current = null
-  }
-  const leave = (): void => {
-    hold()
-    t.current = window.setTimeout(() => setAt(null), 160)
-  }
-  return (
-    <span
-      className="cr-mini-wrap"
-      style={{ display: 'contents' }}
-      onMouseEnter={(e) => {
-        hold()
-        const r = (e.currentTarget.firstElementChild ?? e.currentTarget).getBoundingClientRect()
-        setAt({ x: r.left + 8, y: r.bottom + 4 })
-      }}
-      onMouseLeave={leave}
-    >
-      {children}
-      {at &&
-        createPortal(
-          <div
-            className="cr-mini-card"
-            style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 64) }}
-            onMouseEnter={hold}
-            onMouseLeave={leave}
-            data-testid="conductor-mini-card"
-          >
-            <AgentThumbs images={images} onOpen={onOpen} />
-          </div>,
-          document.body
-        )}
-    </span>
-  )
-}
 
 interface Pulse {
   id: number
@@ -110,15 +68,14 @@ export function ConductorPanel({
   mini = false
 }: {
   workspaceId: string
-  /** Narrow: a status dot and a short title per agent, the spine kept (To-dos or Files are open). */
+  /** Compact cards in the column right of the chat (a page, To-dos or Files are open). */
   mini?: boolean
 }): React.JSX.Element {
   const [state, setState] = useState<ConductorState | null | undefined>(undefined)
   const [allUnlinked, setAllUnlinked] = useState(false)
   const [pulling, setPulling] = useState(false)
   const [pullError, setPullError] = useState('')
-  // Closed starts folded; a search opens it. Which rows show their detail; which show their command.
-  const [closedOpen, setClosedOpen] = useState(false)
+  // The clean-up preview under Closed. Which rows show their detail; which show their command.
   const [cleanOpen, setCleanOpen] = useState(false)
   // Clean up now uses the saved days; with auto Off it previews the default.
   const [cleanDays, setCleanDays] = useState(30)
@@ -129,7 +86,6 @@ export function ConductorPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [cmdOpen, setCmdOpen] = useState<Set<string>>(new Set())
   const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
@@ -329,13 +285,10 @@ export function ConductorPanel({
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduce || document.hidden) return 0
     const y =
-      rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + (mini ? 20 : 26) - 9
+      rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + (mini ? 19 : 26) - 9
     const dur = Math.round(Math.min(900, 560 + Math.max(0, y) * 0.9))
     const id = ++pulseId.current
-    setPulses((p) => [
-      ...p.slice(-40),
-      { id, dir, y: Math.max(0, y), dur, delay, color, x: mini ? 14 : 15 }
-    ])
+    setPulses((p) => [...p.slice(-40), { id, dir, y: Math.max(0, y), dur, delay, color, x: 15 }])
     window.setTimeout(() => setPulses((p) => p.filter((q) => q.id !== id)), delay + dur + 400)
     return dur
   }
@@ -438,55 +391,131 @@ export function ConductorPanel({
       </div>
     )
 
-  const groups = groupSessions(state.sessions, query)
   const flat = orderAgents(state.sessions, filter, query)
+  // The compact column shows the live agents; Closed stays in the full list.
+  const compactFlat = mini ? orderAgents(state.sessions, 'active', '') : flat
   const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
   const open = (chatId: string): void => selectChat(workspaceId, chatId)
 
-  const row = (s: ConductorSession): React.JSX.Element => {
-    if (mini) {
-      const key = trackerKey(s.title)
-      const pics = s.images ?? []
-      const miniRow = (
-        <button
-          key={s.chatId}
-          className={`cr cr-mini ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
-          style={
-            cued[s.chatId]
-              ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
-              : undefined
-          }
-          data-chat={s.chatId}
-          data-status={s.status}
-          data-testid="conductor-session"
-          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${stateLabel(s)}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}`}
-          onClick={() => {
-            setPicked(s.chatId)
-            setInspecting(s.chatId)
-          }}
-        >
-          <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
-          <AgentIcon topic={agentTopic(s)} size={16} />
-          <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
-          <ReviewChip review={s.review} />
-          {pics.length > 0 && (
-            <i
-              className="cr-img-dot"
-              data-testid="conductor-img-dot"
-              title={`${pics.length} picture${pics.length === 1 ? '' : 's'} in this agent's chat`}
-            />
-          )}
-        </button>
-      )
-      return pics.length > 0 ? (
-        <MiniImages key={s.chatId} images={pics} onOpen={openImage}>
-          {miniRow}
-        </MiniImages>
-      ) : (
-        miniRow
-      )
+  /**
+   * The compact card, for the column beside the Conductor chat while a page, To-dos or Files are
+   * open: the same card as the full list (tile, title, pill, summary, number, progress, needs-you
+   * amber, the wire into its dot), on one line each. Approvals keep a compact Approve / Deny.
+   */
+  const compactRow = (s: ConductorSession): React.JSX.Element => {
+    const key = trackerKey(s.title)
+    const grp = groupOf(s)
+    const pics = s.images ?? []
+    const b = busy[s.chatId]
+    const prog = s.status !== 'closed' ? s.progress : undefined
+    const step = grp === 'working' || b?.generating ? b?.step : undefined
+    const ask = s.approval ? humanApproval(s.approval.preview, s.approval.root) : null
+    const nudge = s.status !== 'closed' ? nudgeChip(s) : null
+    const line = ask
+      ? ask.line
+      : summaryLine(step || s.summary || s.preview || '', pics.length) ||
+        (s.ask ? 'Asks you something' : '')
+    const num = key ?? (s.ticket != null ? ticketLabel(s.ticket) : '')
+    const title = titleWithoutKey(s.title) || 'Untitled'
+    const inspect = (): void => {
+      setPicked(s.chatId)
+      setInspecting(s.chatId)
     }
+    return (
+      <div
+        key={s.chatId}
+        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
+        style={
+          cued[s.chatId]
+            ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
+            : undefined
+        }
+        data-chat={s.chatId}
+        data-status={s.status}
+        data-state={grp}
+        data-testid="conductor-session"
+      >
+        <i className="cr-bloom" aria-hidden="true" />
+        {grp === 'working' && <i className="cr-flow" aria-hidden="true" />}
+        <ProgressEdge progress={prog} />
+        <button
+          className="cr-open"
+          onClick={inspect}
+          title={`${num ? num + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
+        >
+          <i
+            className={`cr-dot ${grp}${reported[s.chatId] ? ' shift' : ''}`}
+            style={
+              reported[s.chatId]
+                ? ({
+                    '--from': reported[s.chatId].from,
+                    '--cue-delay': `${reported[s.chatId].delay}ms`
+                  } as React.CSSProperties)
+                : undefined
+            }
+          />
+          <span className="cr-main">
+            <span className="cr-top">
+              <AgentIcon topic={agentTopic(s)} size={22} />
+              <span className="cr-title">{title}</span>
+              <span
+                className={`cd-pill cr-pill ${grp}`}
+                data-testid="conductor-pill"
+                title={stateLabel(s)}
+              >
+                <i />
+                <span className="cr-pill-t">{GROUP_LABEL[grp]}</span>
+              </span>
+            </span>
+            {(line || num || prog) && (
+              <span className="cr-sub">
+                {step && !ask && <i className="cr-live" />}
+                {s.approval ? (
+                  <span className="cr-line">
+                    <ApprovalLine approval={s.approval} />
+                  </span>
+                ) : (
+                  <span className="cr-line">{line}</span>
+                )}
+                {nudge && <NudgeChip chip={nudge} compact />}
+                {pics.length > 0 && (
+                  <i className="cr-img-dot" data-testid="conductor-img-dot" title="Pictures" />
+                )}
+                <ProgressText progress={prog} />
+                {num && <span className="cr-num">{num}</span>}
+              </span>
+            )}
+          </span>
+        </button>
+        {ask && s.approval && (
+          <span className="cr-ask-btns compact" data-testid="conductor-approval">
+            <button
+              className="cr-approve"
+              data-testid="conductor-approve"
+              title={ask.command || ask.line}
+              onClick={() =>
+                void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, true)
+              }
+            >
+              Approve
+            </button>
+            <button
+              className="cr-deny"
+              onClick={() =>
+                void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, false)
+              }
+            >
+              Deny
+            </button>
+          </span>
+        )}
+      </div>
+    )
+  }
+
+  const row = (s: ConductorSession): React.JSX.Element => {
+    if (mini) return compactRow(s)
     const b = busy[s.chatId]
     const working = groupSessions([s])[0]?.key === 'working'
     const todo = todos[s.chatId] ?? []
@@ -496,12 +525,15 @@ export function ConductorPanel({
     const agents = b?.what ?? []
     const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
-    const ask = s.approval ? humanApproval(s.approval.preview) : null
     const pics = s.images ?? []
     const fallback = summaryLine(s.summary || s.preview || '', pics.length)
     const doing = step && !sameLine(step, fallback) ? step : undefined
     const files = s.files ?? []
+    const nudge = s.status !== 'closed' ? nudgeChip(s) : null
+    const keepOff = !!s.keepOff && s.status !== 'closed'
     const hasChips =
+      !!nudge ||
+      keepOff ||
       !!s.branch ||
       browserOpen[s.chatId] ||
       agents.length > 0 ||
@@ -522,6 +554,7 @@ export function ConductorPanel({
       >
         <i className="cr-bloom" aria-hidden="true" />
         {working && <i className="cr-flow" aria-hidden="true" />}
+        <ProgressEdge progress={s.progress} />
         <button
           className="cr-open"
           onClick={() => {
@@ -546,15 +579,40 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={32} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               <span
-                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}`}
+                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
                 data-testid="conductor-pill"
                 title={s.stateWhy || undefined}
               >
                 <i />
-                {stateLabel(s)}
+                {slotPill(s) ?? stateLabel(s)}
               </span>
             </span>
             {fallback && !s.approval && <span className="cr-line">{fallback}</span>}
+            {s.queued && (
+              <span className="cr-line" data-testid="conductor-held">
+                Starts when the Mac is less busy
+                {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="cr-held-start"
+                  data-testid="conductor-held-start"
+                  title="Start this agent now, busy or not"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.cove.conductorStartHeld(s.chatId)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void window.cove.conductorStartHeld(s.chatId)
+                  }}
+                >
+                  Start now
+                </span>
+              </span>
+            )}
             {doing && (
               <span className="cr-line live">
                 <i className="cr-live" />
@@ -605,6 +663,16 @@ export function ConductorPanel({
                     {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
                   </span>
                 )}
+                {nudge && <NudgeChip chip={nudge} />}
+                {keepOff && (
+                  <span
+                    className="cr-chip cr-nudge off"
+                    data-testid="conductor-nudge-off"
+                    title="You switched this off: the Conductor will not tell it to continue when it stops early."
+                  >
+                    nudges off
+                  </span>
+                )}
                 {todo.length > 0 && b?.generating && (
                   <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
                     <span className="cr-bar">
@@ -616,6 +684,12 @@ export function ConductorPanel({
               </span>
             )}
             <span className="cr-when">
+              {s.progress && s.status !== 'closed' && (
+                <>
+                  <ProgressText progress={s.progress} />
+                  {' · '}
+                </>
+              )}
               {[
                 key,
                 s.ticket != null ? ticketLabel(s.ticket) : '',
@@ -639,21 +713,9 @@ export function ConductorPanel({
             <AgentThumbs images={pics} onOpen={openImage} />
           </div>
         )}
-        {ask && s.approval && (
+        {s.approval && (
           <div className="cr-ask" data-testid="conductor-approval">
-            <span className="cr-ask-line">{ask.line}</span>
-            {ask.command && (
-              <button
-                className="cr-ask-toggle"
-                aria-expanded={cmdOpen.has(s.chatId)}
-                onClick={() => setCmdOpen((c) => toggle(c, s.chatId))}
-              >
-                {cmdOpen.has(s.chatId) ? 'Hide command' : 'Show command'}
-              </button>
-            )}
-            {ask.command && cmdOpen.has(s.chatId) && (
-              <pre className="cr-ask-cmd">{ask.command}</pre>
-            )}
+            <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
             <span className="cr-ask-btns">
               <button
                 className="cr-approve"
@@ -714,18 +776,9 @@ export function ConductorPanel({
             />
           </div>
         )}
-        {(s.keptGoing || s.keepNote || s.keepOff) && s.status !== 'closed' && (
-          <span
-            className={`cd-kept${s.keepNote ? ' warn' : ''}`}
-            data-testid="conductor-kept"
-            title={s.keepNote || undefined}
-          >
-            {s.keepNote
-              ? s.keepNote
-              : s.keepOff
-                ? 'Conductor will not keep it going'
-                : `Conductor kept it going (${s.keptGoing})`}
-            {s.keepNote && s.keptGoing ? ` · kept it going (${s.keptGoing})` : ''}
+        {s.keepNote && s.status !== 'closed' && (
+          <span className="cd-kept warn" data-testid="conductor-kept" title={s.keepNote}>
+            {s.keepNote}
           </span>
         )}
         {full && (
@@ -939,6 +992,7 @@ export function ConductorPanel({
           workspaceId={workspaceId}
           session={state.sessions.find((x) => x.chatId === id)!}
           sessions={state.sessions}
+          load={state.load}
           ghost={ghost}
           mini={mini}
           onSwitch={switchTo}
@@ -946,7 +1000,7 @@ export function ConductorPanel({
           onOpenChat={() => open(id)}
         />
       ) : (
-        <div className={`cd-list ${mini ? 'mini' : 'cards'}`}>
+        <div className={`cd-list ${mini ? 'compact' : 'cards'}`}>
           <div className="cd-listhead">
             <span
               className="cd-h2"
@@ -982,6 +1036,7 @@ export function ConductorPanel({
               </span>
             )}
           </div>
+          <MacBusyLine load={state.load} />
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
@@ -1063,7 +1118,7 @@ export function ConductorPanel({
                 </div>
               )
             })()}
-          {(mini ? groups.length === 0 : flat.length === 0) && (
+          {(mini ? compactFlat.length === 0 : flat.length === 0) && (
             <p className="cd-hint">
               {searching
                 ? 'No agent matches.'
@@ -1074,10 +1129,10 @@ export function ConductorPanel({
                     : 'No agents yet. Tell the Conductor what you want done.'}
             </p>
           )}
-          {(mini ? groups.length > 0 : flat.length > 0) && (
+          {(mini ? compactFlat.length > 0 : flat.length > 0) && (
             <div
               ref={treeRef}
-              className={`cd-tree${mini ? ' mini' : ' cards'}${fresh.length ? ' spawning' : ''}`}
+              className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
               data-testid="conductor-tree"
             >
               <span className="cd-root" title="Conductor" />
@@ -1116,46 +1171,7 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {!mini && flat.map(row)}
-              {mini &&
-                groups.map((g) => {
-                  const folded = g.key === 'closed' && !closedOpen && !searching
-                  return (
-                    <section key={g.key} className={`cd-grp ${g.key}`}>
-                      {g.key === 'closed' ? (
-                        <button
-                          className="cd-grp-head fold"
-                          aria-expanded={!folded}
-                          onClick={() => setClosedOpen((v) => !v)}
-                        >
-                          <i className="cd-grp-dot" />
-                          {g.label}
-                          <em>{g.items.length}</em>
-                          <svg
-                            viewBox="0 0 16 16"
-                            width="11"
-                            height="11"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
-                          >
-                            <path d="M4 6l4 4 4-4" />
-                          </svg>
-                        </button>
-                      ) : (
-                        <div className="cd-grp-head">
-                          <i className="cd-grp-dot" />
-                          {g.label}
-                          <em>{g.items.length}</em>
-                        </div>
-                      )}
-                      {!folded && g.items.map(row)}
-                    </section>
-                  )
-                })}
+              {(mini ? compactFlat : flat).map(row)}
             </div>
           )}
         </div>

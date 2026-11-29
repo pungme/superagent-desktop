@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 /**
  * The Conductor is woken when what it waits for comes true, without the person asking "status?".
- * A watch on "load < 30" with a fake load source (COVE_E2E_LOAD_FILE, a test-only variable) shows in
+ * A watch on "load < 30" with a fake load source (COVE_E2E_LOAD, conductor-load's test-only stand-in) shows in
  * the Conductor view as "⏱ waiting for: load < 30", and when the load drops Main gets ONE
  * "[Superagent] Watch … fired" message, drawn as a quiet notice row; the watch line goes away.
  */
@@ -94,7 +94,7 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
   const home = mkdtempSync(join(tmpdir(), 'cove-watch-home-'))
   const log = join(fake, 'messages.log')
   const loadFile = join(fake, 'load.txt')
-  writeFileSync(loadFile, '45')
+  writeFileSync(loadFile, '45 18')
   mkdirSync(join(home, '.claude'), { recursive: true })
   writeFileSync(join(home, '.claude', 'settings.json'), '{}')
   writeFileSync(join(home, '.claude.json'), '{}')
@@ -111,7 +111,7 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
       COVE_E2E_PROJECT: proj,
       COVE_E2E_MCP_URL_FILE: urlFile,
       COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
-      COVE_E2E_LOAD_FILE: loadFile,
+      COVE_E2E_LOAD: loadFile,
       COVE_E2E_WATCH_MS: '700',
       FAKE_LOG: log,
       HOME: home,
@@ -183,7 +183,7 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
     expect(fired()).toBe(0)
 
     // The load drops: Main is woken once, naming the watch and what it said it would do.
-    writeFileSync(loadFile, '13')
+    writeFileSync(loadFile, '13 18')
     await expect.poll(fired, { timeout: 20_000 }).toBe(1)
     expect(readFileSync(log, 'utf8')).toContain(
       'the load is 13.0. You said you would: tell #101 to run its e2e suite'

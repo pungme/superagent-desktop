@@ -145,11 +145,19 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         content:
           'html[data-theme="dark"] .sidebar{background:#26272e!important}html:not([data-theme="dark"]) .sidebar{background:#f1f1f4!important}'
       })
-    // A short line first; the raw command only behind "Show command".
-    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run a command')
-    await expect(page.getByTestId('conductor-approval')).not.toContainText('rm -rf build')
-    await page.getByRole('button', { name: 'Show command' }).click()
-    await expect(page.getByTestId('conductor-approval')).toContainText('rm -rf build')
+    // What it is about before Approve: a plain line, the careful tag, the command itself.
+    const appr = page.getByTestId('conductor-approval')
+    await expect(appr.getByTestId('approval-line')).toHaveText(
+      'Wants to remove build and everything in it'
+    )
+    await expect(appr.getByTestId('approval-careful')).toContainText('deletes recursively')
+    await expect(appr.getByTestId('approval-command')).toHaveText('rm -rf build')
+    await expect(appr.getByTestId('approval-show-all')).toHaveCount(0)
+    if (process.env.SHOT)
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        await page.screenshot({ path: join(process.env.SHOT, `approval-card-${theme}.png`) })
+      }
     await page.getByTestId('conductor-approve').click()
     expect(await asked).toContain('allow')
     await expect(page.getByTestId('conductor-approval')).toHaveCount(0)
@@ -159,9 +167,12 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'git push' } },
       made.a
     )
-    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run a command', {
+    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run: git push', {
       timeout: 10_000
     })
+    await expect(
+      page.getByTestId('conductor-approval').getByTestId('approval-careful')
+    ).toContainText('pushes')
     await page.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
     expect(await refused2).toContain('deny')
 
@@ -226,15 +237,27 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     )
     asked3.catch(() => undefined) // a failure below must not be hidden by this one
     await expect(page.getByTestId('conductor-escalations')).toContainText(
-      'wants to run a command',
+      'wants to run: make deploy',
       {
         timeout: 10_000
       }
     )
-    if (process.env.SHOT)
+    if (process.env.SHOT) {
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-1-needs-you.png') })
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+        await page.screenshot({ path: join(process.env.SHOT, `approval-banner-${theme}.png`) })
+      }
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+    }
 
     await expect(page.getByTestId('conductor-escalations')).toContainText('Fix the header')
+    await expect(
+      page.getByTestId('conductor-escalations').getByTestId('approval-careful')
+    ).toContainText('publishes')
+    await expect(
+      page.getByTestId('conductor-escalations').getByTestId('approval-command')
+    ).toHaveText('make deploy')
     // Inspect opens that session in the column beside Main.
     await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Inspect' }).click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()

@@ -6,10 +6,9 @@ import { ExternalBrowserPane } from './ExternalBrowserPane'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import { SimulatorPane } from './SimulatorPane'
 import { BoardPanel } from './BoardPanel'
-import { ConductorMiniRail } from './ConductorMiniRail'
+import { ConductorCompactColumn } from './ConductorCompactColumn'
 import { FileTree } from './FileTree'
 import { ConductorPanel } from './ConductorPanel'
-import { openConductor } from '../lib/open-conductor'
 import { ConductorSplitHandle } from './ConductorSplitHandle'
 import {
   AGENTS_MIN,
@@ -184,17 +183,11 @@ export function ChatDesk({
   const [boardOpen, setBoardOpen] = useState(
     () => localStorage.getItem(`boardOpen:${deskKey}`) === '1'
   )
-  // In Main the agents list is the right-hand surface. A page you open in the browser takes that
-  // place and the agents shrink to a rail beside Main; To-dos and a file open on the left instead
-  // (see cdLeft below) and the list goes narrow.
-  const conductorView = isMain && !browserOpen
-  const showSessions = (): void => {
-    if (!isMain) {
-      void openConductor(ws.id)
-      return
-    }
-    if (browserOpen) toggleBrowser(ws.id, true, chatId)
-  }
+  // In Main the agents list is the right-hand surface. A page, To-dos, a file or the file tree
+  // takes the desk like in any chat, and the agents move to a compact column right of the chat:
+  // view | Conductor | agents (`cdCompact`). Closing them brings the full layout back.
+  const conductorView = isMain && !browserOpen && !boardOpen && !openFilePath && !filesOpen
+  const cdCompact = isMain && !conductorView
   // WorkspaceView stays mounted while you switch chats, so the local surface
   // state (sim/board) has to be re-seeded from the chat you moved to — otherwise
   // it would keep showing the previous conversation's setup. React's "adjust
@@ -246,13 +239,8 @@ export function ChatDesk({
   const fileEl = openFilePath ? (
     <FileViewer path={openFilePath} cwd={filesRoot} onClose={() => closeFile(ws.id, chatId)} />
   ) : null
-  // In the Conductor view, To-dos and an opened file take the left side in place of the chat, and
-  // the agents list beside them shrinks to a narrow one; the file tree sits left of the chat, which
-  // still fits, with the list narrow too. Closing them brings the full layout back.
-  const cdLeft = conductorView && (boardOpen || !!openFilePath)
-  const cdMini = conductorView && (cdLeft || filesOpen)
   const surface = conductorView ? (
-    <ConductorPanel workspaceId={ws.id} mini={cdMini} />
+    <ConductorPanel workspaceId={ws.id} />
   ) : boardOpen ? (
     boardEl
   ) : openFilePath ? (
@@ -632,8 +620,6 @@ export function ChatDesk({
             : 0.55
     )
   }
-  // Main with a page, file or board on the big surface: the sessions shrink to a rail beside it.
-  const miniRailWanted = isMain && !conductorView
   const floating =
     !dock &&
     browserFirst &&
@@ -727,7 +713,6 @@ export function ChatDesk({
     },
     [ws.id, filesWidth]
   )
-  const miniRail = miniRailWanted && !floating && !dock
 
   const onDeskDividerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -1168,7 +1153,9 @@ export function ChatDesk({
               </button>
             </div>
           )}
-          {paneOpen && !mini && !floating && (
+          {/* Not in the Conductor view: its columns are fixed (Main beside the agents), so
+            "move the chat below" did nothing there. */}
+          {paneOpen && !mini && !floating && !conductorView && (
             <button
               className="toolbar-btn toolbar-icon tile-layout-toggle"
               onClick={toggleLayout}
@@ -1218,9 +1205,9 @@ export function ChatDesk({
                         transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
                       }
                     : {
-                        flexBasis: conductorView ? (cdMini ? '264px' : 0) : `${(1 - ratio) * 100}%`,
+                        flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
                         // The agents take what the chat leaves, never less than their minimum.
-                        ...(conductorView && !cdMini
+                        ...(conductorView
                           ? {
                               flexGrow: 1,
                               // 360, but in a window too small for both columns the agents give way
@@ -1231,7 +1218,7 @@ export function ChatDesk({
                       }
                 }
               >
-                {conductorView && !cdMini && !floating && (
+                {conductorView && !floating && (
                   <ConductorSplitHandle
                     chatRef={chatColRef}
                     splitRef={splitRef}
@@ -1293,57 +1280,29 @@ export function ChatDesk({
               )}
             </>
           )}
-          {conductorView && (
-            <div
-              className="split-side cd-leftpane"
-              style={cdLeft ? { flexBasis: 'calc(100% - 264px)' } : { flexBasis: 0 }}
-              aria-hidden={!cdLeft}
-            >
-              {cdLeft && <div className="desk-card">{boardOpen ? boardEl : fileEl}</div>}
-            </div>
-          )}
           <div
             ref={chatColRef}
-            className={`split-side split-side-chat ${floating ? 'floating' : ''}${miniRail ? ' with-rail' : ''}${conductorView && !cdMini ? ' cd-wide' : ''}`}
+            className={`split-side split-side-chat ${floating ? 'floating' : ''}${conductorView ? ' cd-wide' : ''}${cdCompact ? ' cd-beside' : ''}`}
             style={
               floating
                 ? // Still mounted (its agent lives here), out of the way.
                   { flexBasis: 0, width: 0, minWidth: 0, overflow: 'hidden' }
-                : cdLeft
-                  ? { flexBasis: 0, width: 0, minWidth: 0, overflow: 'hidden' }
-                  : {
-                      flexBasis: conductorView
-                        ? cdMini
-                          ? 'calc(100% - 264px)'
-                          : chatPx !== null
-                            ? `${chatPx}px`
-                            : '42%'
-                        : paneOpen && !hidden && !mini
-                          ? `${ratio * 100}%`
-                          : '100%'
-                    }
+                : {
+                    flexBasis: conductorView
+                      ? chatPx !== null
+                        ? `${chatPx}px`
+                        : '42%'
+                      : paneOpen && !hidden && !mini
+                        ? `${ratio * 100}%`
+                        : '100%'
+                  }
             }
           >
             {/* Each chat keeps its own mounted <EasyChat> (and its agent). Only the
               active one is shown; busy siblings stay mounted but hidden so their
               turn keeps streaming. Stable key per chat → switching never remounts,
               so it never tears down a running session. */}
-            {miniRail && (
-              <ConductorMiniRail
-                workspaceId={ws.id}
-                onOpen={(id) => {
-                  showSessions()
-                  window.setTimeout(
-                    () =>
-                      window.dispatchEvent(
-                        new CustomEvent('cove:conductor-inspect', { detail: { chatId: id } })
-                      ),
-                    120
-                  )
-                }}
-              />
-            )}
-            {conductorView && (
+            {isMain && (
               <div className="cd-mainhead" data-testid="conductor-mainhead">
                 <b>Conductor</b>
               </div>
@@ -1378,6 +1337,7 @@ export function ChatDesk({
             {activeRun && focused && <RoutineRunView routine={activeRun} />}
           </div>
         </div>
+        {cdCompact && !hidden && !dock && <ConductorCompactColumn workspaceId={ws.id} />}
       </div>
       {mini && tile && (
         <MiniPane

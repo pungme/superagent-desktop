@@ -1,0 +1,109 @@
+/* An agent's estimated progress (components/AgentProgress.tsx): the thin bar along the bottom of a
+   Conductor card and of the opened agent's header, the "56%" in a meta line, the ring around a
+   fleet chip. Its own file, away from the shared stylesheet. Colours: blue while it works, amber
+   when it needs you, green when done; a guess ("~") is fainter. */
+:root {
+  --ap-sure: #5b8def;
+  --ap-ask: #e0912f;
+  --ap-done: #3ecf8e;
+  --ap-track: color-mix(in srgb, var(--text-tertiary, #8b8f99) 16%, transparent);
+}
+
+/* Fills its parent's rounded box and clips to it, so the bar follows the corners. */
+.ap-edge {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+.ap-edge::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--ap-track);
+}
+.ap-fill {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  max-width: 100%;
+  border-radius: 0 2px 2px 0;
+  background: var(--ap-sure);
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1), background-color 0.3s;
+}
+.ap-fill.approx {
+  background: color-mix(in srgb, var(--ap-sure) 55%, transparent);
+}
+.ap-fill.ask {
+  background: var(--ap-ask);
+}
+.ap-fill.done {
+  background: var(--ap-done);
+  border-radius: 0;
+}
+
+.ap-text {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--ap-sure);
+}
+.ap-text.approx {
+  font-weight: 500;
+  color: var(--text-secondary, inherit);
+}
+.ap-text.ask {
+  color: var(--ap-ask);
+}
+.ap-text.done {
+  color: var(--ap-done);
+}
+
+/* Around a 28px fleet chip: 3px outside it, same rounded square. */
+.ap-ring {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  pointer-events: none;
+  overflow: visible;
+}
+.ap-ring rect {
+  fill: none;
+  stroke-width: 2;
+}
+.ap-ring-bg {
+  stroke: var(--ap-track);
+}
+.ap-ring-fg {
+  stroke: var(--ap-sure);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.ap-ring.approx .ap-ring-fg {
+  stroke: color-mix(in srgb, var(--ap-sure) 55%, transparent);
+}
+.ap-ring.ask .ap-ring-fg {
+  stroke: var(--ap-ask);
+}
+.ap-ring.done .ap-ring-fg {
+  stroke: var(--ap-done);
+}
+
+/* The opened agent's header: the bar sits on its bottom edge like a card's. */
+.oa-card .ap-edge::before,
+.oa-card .ap-fill {
+  height: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ap-fill,
+  .ap-ring-fg {
+    transition: none;
+  }
+}

@@ -15,8 +15,15 @@ import {
   ticketOfNewWork,
   ticketLabel,
   agentMark,
+  guessTopic,
+  isAgentTopic,
+  PICKABLE_TOPICS,
+  type AgentTopic,
+  groupOf,
   type ConductorSession
 } from '../shared/conductor'
+import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
+import { createProgress } from './agent-progress'
 import {
   cachedGit,
   forgetGit,
@@ -45,6 +52,7 @@ import {
   listSessions,
   listUnlinked,
   reopenSession,
+  setSessionIcon,
   setSummary,
   setState,
   clearMarks,
@@ -57,6 +65,7 @@ import {
   getChatProvider,
   getDb,
   getWorkspace,
+  firstUserText,
   lastChatPreview,
   recentChatTexts,
   listChatEvents,
@@ -67,9 +76,52 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
+import { kvByPrefix, kvDel, kvGet, kvSet } from './store'
+import {
+  agentJobs,
+  createSpawnQueue,
+  gateJobs,
+  heavyProcs,
+  holdBackOn,
+  loadSample
+} from './conductor-load'
+import {
+  busyLine,
+  EXCLUSIVE_KINDS,
+  isBusy,
+  loadStateLines,
+  queuedReceipt,
+  spawnDecision,
+  workerLoadNote,
+  type ConductorLoad
+} from '../shared/conductor-load'
+
+/** Each agent's estimated progress, fed by its events (watchConductor), read by sessionsOf. */
+const progress = createProgress({
+  tail: (chatId, n) => tailChatEvents(chatId, n),
+  kvGet: (k) => kvGet(k),
+  kvSet: (k, v) => kvSet(k, v),
+  changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
+})
+/** Which project a worker belongs to, remembered briefly: events come many to a second. */
+const workerOf = new Map<string, { ws: string | null; at: number }>()
+function workerWorkspace(chatId: string): string | null {
+  const hit = workerOf.get(chatId)
+  const t = Date.now()
+  if (hit && t - hit.at < 10_000) return hit.ws
+  let ws: string | null = null
+  try {
+    ws = conductorOfWorker(getDb(), chatId)?.workspaceId ?? null
+  } catch {
+    ws = null
+  }
+  workerOf.set(chatId, { ws, at: t })
+  return ws
+}
 import { conductorPrompt } from '../shared/conductor'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
+import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
@@ -119,8 +171,7 @@ import {
   type WatchAgent,
   type Watcher
 } from './conductor-watches'
-import { describeCond, parseTime, SLOT_LOAD_BELOW, type WatchCond } from '../shared/conductor-watch'
-import { loadavg } from 'node:os'
+import { describeCond, parseTime, type WatchCond } from '../shared/conductor-watch'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
@@ -624,23 +675,6 @@ export function summaryOf(text: string): string {
  */
 let watcher: Watcher | null = null
 
-/**
- * The load the watches read: the Mac's 1-minute load average, or (test runs only; harden.ts strips
- * COVE_E2E_* from a packaged app) a number in the file COVE_E2E_LOAD_FILE.
- */
-function currentLoad(): number {
-  const f = process.env.COVE_E2E_LOAD_FILE
-  if (f) {
-    try {
-      const n = Number(readFileSync(f, 'utf8').trim())
-      if (Number.isFinite(n)) return n
-    } catch {
-      // no file yet: the real load
-    }
-  }
-  return loadavg()[0]
-}
-
 /** The open agents of a project as the watches need them: cheap, no previews or images. */
 function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
   return listSessions(getDb(), workspaceId).map((r) => {
@@ -666,7 +700,11 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
   watcher = createWatcher({
     db: getDb,
     now: () => Date.now(),
-    load: currentLoad,
+    // #141's view of the Mac: the same load (and test stand-in) and the same gate.
+    load: () => loadSample().load1,
+    slotOpen: () =>
+      !isBusy(loadSample()) &&
+      !gateJobs().some((j) => j.state === 'running' && EXCLUSIVE_KINDS.includes(j.kind)),
     conductors: () =>
       getDb()
         .prepare('SELECT id AS workspaceId, conductorChatId AS chatId FROM workspaces WHERE conductorChatId IS NOT NULL')
@@ -683,7 +721,7 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
   if (!process.env.VITEST) watcher.start(ms)
 }
 
-/** The watches for the Conductor view: "⏱ waiting for: load < 30", and who waits for the build slot. */
+/** The watches for the Conductor view: "⏱ waiting for: load < 30" (the load lines are conductor-load's). */
 export function watchesFor(workspaceId: string): { id: string; label: string; then: string }[] {
   try {
     const list = listWatches(getDb(), workspaceId).map((w) => ({
@@ -691,24 +729,20 @@ export function watchesFor(workspaceId: string): { id: string; label: string; th
       label: describeCond(w.cond),
       then: w.then
     }))
-    const slot = watcher?.slot(workspaceId)
-    if (slot?.waiting.length) {
-      const rows = listSessions(getDb(), workspaceId)
-      const name = (id: string): string => {
-        const r = rows.find((x) => x.chatId === id)
-        return r?.ticket != null ? `#${r.ticket}` : (r?.title ?? 'an agent')
-      }
-      list.push({
-        id: 'slot',
-        label: `load < ${SLOT_LOAD_BELOW} for ${slot.waiting.map(name).join(', ')}`,
-        then: 'Superagent sends them on, oldest first, one at a time'
-      })
-    }
     return list
   } catch {
     return []
   }
 }
+const PROGRESS_KINDS = new Set([
+  'user',
+  'assistant',
+  'tool',
+  'tool_result',
+  'diff',
+  'file',
+  'turn_end'
+])
 
 export function watchConductor(
   logBus: EventEmitter,
@@ -732,7 +766,9 @@ export function watchConductor(
     db: getDb,
     isGenerating: (id) => isGenerating(id),
     hasOpenApproval: (id) => needsYou.has(id) || openApproval(id) !== undefined,
-    send,
+    // A nudge to an agent with no task list also asks it to say where it is.
+    send: (chatId, text) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) =>
@@ -761,6 +797,10 @@ export function watchConductor(
       // the store is gone (quitting)
     }
     if (data.kind === 'assistant' || data.kind === 'user') askCache.delete(chatId)
+    if (PROGRESS_KINDS.has(data.kind)) {
+      const ws = workerWorkspace(chatId)
+      if (ws) progress.onEvent(ws, chatId, data)
+    }
     if (data.kind === 'user') {
       // It works again: a mark and Conductor's "Needs you" note no longer hold.
       try {
@@ -813,7 +853,7 @@ export function watchConductor(
     preview?: string
   }) => {
     approvalChat.set(requestId, sessionId)
-    approvalInfo.set(requestId, { chatId: sessionId, preview: String(preview ?? '').slice(0, 400) })
+    approvalInfo.set(requestId, { chatId: sessionId, preview: String(preview ?? '').slice(0, 4000) })
     needsYou.add(sessionId)
     touch(sessionId)
   }) as never)
@@ -862,11 +902,19 @@ export function recomputeStates(): number {
   return n
 }
 
-function openApproval(chatId: string): { requestId: string; preview: string } | undefined {
+function openApproval(chatId: string, root?: string): ConductorSession['approval'] {
   let found: { requestId: string; preview: string } | undefined
   for (const [requestId, a] of approvalInfo)
     if (a.chatId === chatId) found = { requestId, preview: a.preview }
-  return found
+  if (!found) return undefined
+  // Said once here, so the phone (and any older window) gets the same words as the cards.
+  const words = describeApproval(found.preview, root)
+  return {
+    ...found,
+    ...(root ? { root } : {}),
+    line: words.line,
+    ...(words.risk ? { risk: words.risk } : {})
+  }
 }
 
 const countCache = new Map<string, { at: number; n: number }>()
@@ -904,6 +952,41 @@ export async function sessionsOfFresh(
 
 /** A session's last message, read at most every 30 s: the list is asked for every few seconds and
  *  a chat's events table can be large. */
+/**
+ * Each session's brief (its first message) never changes once written, so it is read once; the
+ * guess from it is kept until the title changes. A list of 20 agents costs no query after the first.
+ */
+const briefs = new Map<string, string>()
+const briefMisses = new Map<string, number>()
+const topics = new Map<string, { title: string; topic: AgentTopic }>()
+function briefOf(chatId: string): string {
+  const hit = briefs.get(chatId)
+  if (hit !== undefined) return hit
+  // Nothing written yet (a brief on its way): look again in a while, not on every list.
+  if (Date.now() - (briefMisses.get(chatId) ?? 0) < 30_000) return ''
+  let text: string | null = null
+  try {
+    text = firstUserText(chatId)
+  } catch {
+    text = null
+  }
+  if (text) briefs.set(chatId, text)
+  else briefMisses.set(chatId, Date.now())
+  return text ?? ''
+}
+
+/** The icon a session shows: the Conductor's choice, else the guess from its title and brief. */
+export function topicOf(chatId: string, title: string, set: string | null): AgentTopic {
+  if (isAgentTopic(set)) return set
+  const hit = topics.get(chatId)
+  if (hit && hit.title === title) return hit.topic
+  const brief = briefOf(chatId)
+  const topic = guessTopic(title, brief)
+  // Cache only a guess made with the brief, so a brief arriving later still counts.
+  if (brief) topics.set(chatId, { title, topic })
+  return topic
+}
+
 const previews = new Map<string, { at: number; text: string | undefined }>()
 const imageCache = new Map<string, { at: number; summary: string; images: string[] }>()
 /** The pictures a session sent or saved lately: found in its last few messages, read at most every 30 s. */
@@ -1076,17 +1159,21 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
     // A limit line is not where the work stands (the card says so with its own chip).
     const summary = r.summary && !limitLine(r.summary) ? r.summary : ''
     const preview = summary ? undefined : previewOf(r.chatId)
+    const state = stateFields(r, git.unmerged)
     return {
       chatId: r.chatId,
       title: r.title,
       ticket: r.ticket,
       summary,
+      // Always a key, worked out again on every launch unless the Conductor set one.
+      icon: topicOf(r.chatId, r.title, r.icon),
+      progress: progress.progressOf(info.workspaceId, r.chatId, groupOf(state)),
       // Sessions from before summaries were kept still say something: their last message.
       preview: preview && !limitLine(preview) ? preview : undefined,
       images: imagesOf(r.chatId, r.summary),
-      approval: openApproval(r.chatId),
+      approval: openApproval(r.chatId, cwd || undefined),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
-      ...stateFields(r, git.unmerged),
+      ...state,
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.
       branch: git.branch,
@@ -1097,6 +1184,9 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       files: git.files,
       messages: messageCount(r.chatId),
       keptGoing: r.nudges,
+      slot: slotOf(r.chatId),
+      queued: r.closedAt == null && spawnQueue.isHeld(r.chatId) ? true : undefined,
+      keptGoingAt: r.nudgedAt ?? undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
       account: accountNameOf(r.chatId),
@@ -1115,6 +1205,137 @@ function stateFields(
 ): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
   const { state, why } = statusOfRow(r, unmerged)
   return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
+}
+
+/** This agent's heavy job, from the gate: running, or waiting with N ahead of it. */
+function slotOf(chatId: string): ConductorSession['slot'] {
+  const jobs = gateJobs()
+  const mine = jobs.find((j) => j.chatId === chatId && j.state === 'running')
+  if (mine) return { state: 'running', kind: mine.kind, ahead: 0 }
+  const waiting = jobs.filter((j) => j.state === 'waiting')
+  const i = waiting.findIndex((j) => j.chatId === chatId)
+  return i < 0 ? undefined : { state: 'waiting', kind: waiting[i].kind, ahead: i }
+}
+
+// ---- the Mac's load: held spawns, Main's lines, a worker's note ----------------------------------
+
+/** A held spawn's brief, kept in the store so a restart does not lose it. */
+const HELD_KEY = 'conductor.held:'
+
+async function startHeld(chatId: string, workspaceId: string): Promise<void> {
+  let task = ''
+  try {
+    task = (JSON.parse(kvGet(HELD_KEY + chatId) ?? '{}') as { task?: string }).task ?? ''
+    kvDel(HELD_KEY + chatId)
+  } catch {
+    // the store is gone (quitting)
+  }
+  if (!task) return
+  const row = getChat(chatId)
+  if (!row || !conductorOfWorker(getDb(), chatId)) return
+  changed(workspaceId)
+  cue(workspaceId, chatId, 'spawn')
+  const { askFromDot } = await import('./companion/rpc')
+  const sent = await askFromDot(chatId, task)
+  const main = getConductor(getDb(), workspaceId)?.chatId
+  const t = listSessions(getDb(), workspaceId).find((r) => r.chatId === chatId)?.ticket
+  if (!sent.ok && main) {
+    void askFromDot(
+      main,
+      `[Superagent] "${row.title || 'Untitled'}"${t != null ? ` (#${t})` : ''} was held while the Mac was busy, and its brief could not be sent now: ${sent.error}. Send it again with conductor_send_to_session.`,
+      [],
+      'superagent'
+    )
+  }
+}
+
+export const spawnQueue = createSpawnQueue({
+  sample: loadSample,
+  holdBack: holdBackOn,
+  start: (q) => startHeld(q.chatId, q.workspaceId),
+  changed: (ws) => changed(ws)
+})
+
+/** After a restart: the spawns that were held still are, in the order they were held. */
+export function restoreHeldSpawns(): number {
+  let n = 0
+  try {
+    for (const [k, v] of kvByPrefix(HELD_KEY)) {
+      const chatId = k.slice(HELD_KEY.length)
+      const info = conductorOfWorker(getDb(), chatId)
+      const held = JSON.parse(v) as { since?: number }
+      if (!info) {
+        kvDel(k)
+        continue
+      }
+      spawnQueue.hold({ chatId, workspaceId: info.workspaceId, since: held.since })
+      n++
+    }
+  } catch {
+    // nothing kept
+  }
+  return n
+}
+
+function forgetHeld(chatId: string): void {
+  spawnQueue.drop(chatId)
+  try {
+    kvDel(HELD_KEY + chatId)
+  } catch {
+    // the store is gone
+  }
+}
+
+/** "#103" for an agent of this project, else null (another project's, or not an agent). */
+function agentNamer(workspaceId: string): (chatId: string) => string | null {
+  const rows = new Map(listSessions(getDb(), workspaceId).map((r) => [r.chatId, r]))
+  return (chatId) => {
+    const r = rows.get(chatId)
+    if (!r) return null
+    return r.ticket != null ? ticketLabel(r.ticket) : `"${r.title || 'Untitled'}"`
+  }
+}
+
+/** The Mac's lines in Main's state block (none while it is calm and nothing heavy runs). */
+export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
+  const sample = loadSample()
+  const namer = agentNamer(workspaceId)
+  const agents = agentJobs(namer)
+  const procs = heavyProcs(sample, namer)
+  for (const s of procs.agentSims)
+    if (s.cpu >= 50) agents.push({ who: s.who, kind: 'simulator', state: 'running', since: now })
+  const queued = spawnQueue
+    .held(workspaceId)
+    .map((q) => namer(q.chatId))
+    .filter((x): x is string => !!x)
+  return loadStateLines({
+    sample,
+    agents: agents.map((a) => (a.kind === 'simulator' ? { ...a, since: now } : a)),
+    outside: procs.outside,
+    queued,
+    holdBack: holdBackOn(),
+    now
+  })
+}
+
+/** The person's line: "Mac busy · 3 agents waiting for a build slot" (null when there is nothing to say). */
+export function loadStateFor(workspaceId: string): ConductorLoad | undefined {
+  const sample = loadSample()
+  const namer = agentNamer(workspaceId)
+  const waiting = gateJobs().filter((j) => j.state === 'waiting' && namer(j.chatId)).length
+  const queued = spawnQueue.held(workspaceId).length
+  const busy = isBusy(sample)
+  const line = busyLine({ busy, waiting, queued })
+  return line
+    ? {
+        busy,
+        waiting,
+        queued,
+        line,
+        load1: Math.round(sample.load1 * 10) / 10,
+        cores: sample.cores
+      }
+    : undefined
 }
 
 /** The compact picture of a project's sessions, for the Conductor's briefing. */
@@ -1287,7 +1508,14 @@ export function attachmentLines(workspaceId: string): string[] {
  */
 export function conductorTurnPrefix(chatId: string, message = ''): string {
   const info = conductorOfMain(getDb(), chatId)
-  if (!info) return ''
+  if (!info) {
+    // A worker of a Conductor: a short note while the Mac is busy, nothing otherwise.
+    try {
+      return conductorOfWorker(getDb(), chatId) ? workerLoadNote(loadSample()) : ''
+    } catch {
+      return ''
+    }
+  }
   const ws = getWorkspace(info.workspaceId)
   // Sessions connected from existing chats have no record yet: give each one before Main reads.
   try {
@@ -1296,6 +1524,11 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     // memory is a help, never a blocker
   }
   const parts = [manifestFor(info)]
+  try {
+    parts.push(...loadLinesFor(info.workspaceId))
+  } catch {
+    // the load is a help, never a blocker
+  }
   if (ws?.path) {
     // From the cache: this runs in front of every message, and git must never hold one up.
     const g = cachedGit(ws.path, 15_000)
@@ -1458,14 +1691,29 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .string()
           .max(80)
           .optional()
-          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"')
+          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"'),
+        now: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start it even though the Mac is busy. Only when the person asked for it now; otherwise a spawn on a busy Mac is held until the load drops.'
+          ),
+        icon: z
+          .enum(PICKABLE_TOPICS)
+          .optional()
+          .describe(
+            "The agent's topic icon: bug (fix, crash, regression), design (UI, layout, style, animation, icons), release (beta, TestFlight, publish), test (verify, review, QA), research (investigate, why, compare), docs, performance (CPU, memory, slow), phone (iOS app, simulator), backend (API, database, server), feature (anything else). Pick one."
+          )
       }
     },
-    async ({ task: rawTask, title }) => {
+    async ({ task: rawTask, title, now: startNow, icon }) => {
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
-      const task = guarded.text
+      // Every worker is asked for something its progress can be read from.
+      const task = /\bProgress: keep a task list\b/.test(guarded.text)
+        ? guarded.text
+        : `${guarded.text}\n\n${PROGRESS_BRIEF}`
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
@@ -1484,8 +1732,32 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       markPendingBranch(chatId)
       setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      if (icon) setSessionIcon(getDb(), chatId, icon)
       recordSession(chatId, { task })
       refresh()
+      // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
+      const sample = loadSample()
+      const ahead = spawnQueue.held(c.workspaceId).length
+      if (
+        spawnDecision({ sample, holdBack: holdBackOn(), now: startNow, queuedAhead: ahead }) ===
+        'queue'
+      ) {
+        try {
+          kvSet(HELD_KEY + chatId, JSON.stringify({ task, since: Date.now() }))
+          spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
+          return said(
+            queuedReceipt(
+              `${ticket != null ? ticketLabel(ticket) : 'The session'} (id ${chatId})`,
+              sample,
+              ahead
+            ),
+            false,
+            chatId
+          )
+        } catch {
+          // could not keep the brief: start it now rather than lose it
+        }
+      }
       cue(c.workspaceId, chatId, 'spawn')
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, task)
@@ -1516,6 +1788,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const guarded = guardDelegation(now().chatId, rawText)
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
+      // Held for the load: Main means it now. Its brief goes first, then this.
+      if (spawnQueue.isHeld(s.chatId)) await spawnQueue.release(s.chatId)
       // Work for a finished session goes to it: bring it back first rather than refuse.
       if (s.closedAt != null) {
         reopenSession(getDb(), s.chatId)
@@ -1615,6 +1889,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         }
       }
       closeSession(getDb(), s.chatId)
+      forgetHeld(s.chatId)
       // What it did stays known after it is gone from the list: its record, plus how it ended.
       recordSession(s.chatId)
       const prev = recall(getDb(), ws, { kind: 'history', limit: 1000 }).find(
@@ -1936,6 +2211,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_set_session_icon',
+    {
+      description:
+        "Change an agent's topic icon when its work turned out to be another kind (a 'feature' that is really a bug fix, research that became a release). 'auto' goes back to Superagent's guess from its title and brief. Do it quietly, without asking.",
+      inputSchema: { ...sessionRef, icon: z.enum([...PICKABLE_TOPICS, 'auto']) }
+    },
+    async ({ ticket, chatId, icon }) => {
+      const s = find({ ticket, chatId })
+      if (!s) return notFound()
+      setSessionIcon(getDb(), s.chatId, icon === 'auto' ? null : icon)
+      refresh()
+      return said(
+        `${s.ticket != null ? ticketLabel(s.ticket) : s.title} now shows the ${icon === 'auto' ? 'guessed' : icon} icon.`,
+        false,
+        s.chatId
+      )
+    }
+  )
+
+  server.registerTool(
     'conductor_note_session',
     {
       description:
@@ -2009,6 +2304,8 @@ export interface ConductorState {
   mainBehind?: MainBehind
   /** What the Conductor waits for, checked by Superagent ("load < 30"); older phones ignore it. */
   watches?: { id: string; label: string; then: string }[]
+  /** The Mac is busy, or agents wait for a build slot / to start (older phones ignore it). */
+  load?: ConductorLoad
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -2020,7 +2317,14 @@ function stateOf(workspaceId: string): ConductorState | null {
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
     mainBehind: mainBehindOf(info),
-    watches: watchesFor(workspaceId)
+    watches: watchesFor(workspaceId),
+    load: (() => {
+      try {
+        return loadStateFor(workspaceId)
+      } catch {
+        return undefined
+      }
+    })()
   }
 }
 
@@ -2062,8 +2366,10 @@ export function conductorSessionAction(
     recordSession(chatId)
   } else {
     if (!conductorOfWorker(db, chatId)) return false
-    if (action === 'close') closeSession(db, chatId)
-    else if (action === 'reopen') reopenSession(db, chatId)
+    if (action === 'close') {
+      closeSession(db, chatId)
+      forgetHeld(chatId)
+    } else if (action === 'reopen') reopenSession(db, chatId)
     else disconnectChat(db, chatId)
   }
   changed(workspaceId)
@@ -2138,6 +2444,16 @@ export interface ConductorOverview {
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
    *  conductor.send. Absent when none; older phones ignore it. */
   asks?: { chatId: string; title: string; ticket: number | null; ask: ChoiceSpec }[]
+  /** Live agents' estimated progress (only those with an honest number). Absent when none; older
+   *  phones ignore it. */
+  progress?: {
+    chatId: string
+    title: string
+    ticket: number | null
+    pct: number
+    approx?: boolean
+    needsYou?: boolean
+  }[]
 }
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
@@ -2152,11 +2468,23 @@ export function conductorOverview(): ConductorOverview[] {
     const states = live.map(stateOfRow)
     const count = (k: AgentState): number => states.filter((x) => x === k).length
     const asks: NonNullable<ConductorOverview['asks']> = []
-    for (const r of live) {
-      if (isGenerating(r.chatId)) continue
+    const moving: NonNullable<ConductorOverview['progress']> = []
+    live.forEach((r, i) => {
+      // The same state the cards use, so the hover and the phone read the same number.
+      const p = progress.progressOf(w.id, r.chatId, states[i])
+      if (p)
+        moving.push({
+          chatId: r.chatId,
+          title: r.title,
+          ticket: r.ticket,
+          pct: p.pct,
+          ...(p.approx ? { approx: true } : {}),
+          ...(p.needsYou ? { needsYou: true } : {})
+        })
+      if (isGenerating(r.chatId)) return
       const ask = pendingAskOf(r.chatId)
       if (ask) asks.push({ chatId: r.chatId, title: r.title, ticket: r.ticket, ask })
-    }
+    })
     out.push({
       workspaceId: w.id,
       name: w.name,
@@ -2169,7 +2497,8 @@ export function conductorOverview(): ConductorOverview[] {
       done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
       needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
-      ...(asks.length ? { asks } : {})
+      ...(asks.length ? { asks } : {}),
+      ...(moving.length ? { progress: moving } : {})
     })
   }
   return out
@@ -2389,8 +2718,11 @@ export function registerConductorIpc(): void {
     disconnectChat(getDb(), String(chatId))
     changed(String(ws))
   })
+  // "Start now" on a card held for the load.
+  ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
   ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {
     closeSession(getDb(), String(chatId))
+    forgetHeld(String(chatId))
     changed(String(ws))
   })
   ipcMain.handle('conductor:reopen', (_e, ws: string, chatId: string) => {

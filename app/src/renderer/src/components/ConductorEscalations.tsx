@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ConductorState } from '../../../preload'
-import { humanApproval, ticketLabel, titleWithoutKey, trackerKey } from '../../../shared/conductor'
+import { ticketLabel, titleWithoutKey, trackerKey } from '../../../shared/conductor'
+import { ApprovalWhat } from './ApprovalAsk'
 
 /**
  * Inside a project's Main chat: the sessions that are waiting on you, with what they ask and
@@ -26,13 +27,21 @@ export function ConductorEscalations({
   return (
     <div className="cd-escalations" data-testid="conductor-escalations">
       {asking.map((s) => (
-        <div key={s.chatId} className="cd-esc">
-          <span className="cd-esc-text">
-            {trackerKey(s.title) && <b className="cd-esc-key">{trackerKey(s.title)}</b>}{' '}
-            <b>{titleWithoutKey(s.title) || 'An agent'}</b>
-            {s.ticket != null && <span className="cd-num"> {ticketLabel(s.ticket)}</span>}{' '}
-            {humanApproval(s.approval!.preview).line.replace(/^Wants/, 'wants')}
-          </span>
+        <div key={s.chatId} className="cd-esc has-what">
+          <div className="cd-esc-text">
+            <ApprovalWhat
+              compact
+              approval={s.approval!}
+              lead={
+                <>
+                  {trackerKey(s.title) && <b className="cd-esc-key">{trackerKey(s.title)}</b>}
+                  {trackerKey(s.title) ? ' ' : ''}
+                  <b>{titleWithoutKey(s.title) || 'An agent'}</b>
+                  {s.ticket != null && <span className="cd-num"> {ticketLabel(s.ticket)}</span>}
+                </>
+              }
+            />
+          </div>
           <span className="cd-esc-btns">
             <button
               onClick={() =>

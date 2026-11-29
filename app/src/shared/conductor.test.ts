@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  nudgeChip,
   autoTitle,
   agentMark,
   agentIdOf,
@@ -352,5 +353,32 @@ describe('the unmerged number says what it is against', () => {
     })
     expect(text).toContain('branch fix (~3 unmerged vs origin/main, base may be stale)')
     expect(text).toContain('local main is 94 commits behind origin/main')
+  })
+})
+
+describe('nudgeChip', () => {
+  const now = new Date(2026, 10, 29, 15, 0).getTime()
+  it('is absent when the Conductor never sent it on', () => {
+    expect(nudgeChip({}, now)).toBeNull()
+    expect(nudgeChip({ keptGoing: 0 }, now)).toBeNull()
+  })
+  it('counts, and says what happened and when', () => {
+    const c = nudgeChip(
+      { keptGoing: 2, keptGoingAt: new Date(2026, 10, 29, 14, 32).getTime() },
+      now
+    )!
+    expect(c.label).toBe('nudged 2×')
+    expect(c.title).toMatch(
+      /^Stopped early, so the Conductor told it to continue \(2×\)\. Last: .*32.*\.$/
+    )
+    expect(c.title).not.toMatch(/Nov/)
+  })
+  it('names the day for an older nudge, and leaves the time out when it is unknown', () => {
+    expect(
+      nudgeChip({ keptGoing: 1, keptGoingAt: new Date(2026, 10, 27, 9, 5).getTime() }, now)!.title
+    ).toMatch(/Last: .*27.*, \d/)
+    expect(nudgeChip({ keptGoing: 1 }, now)!.title).toBe(
+      'Stopped early, so the Conductor told it to continue (1×).'
+    )
   })
 })

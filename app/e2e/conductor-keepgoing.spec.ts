@@ -14,7 +14,7 @@ import { join } from 'node:path'
 /**
  * Conductor keeps worker sessions going, in the real app with a stand-in `claude`: a session that
  * stops on "want me to continue?" is sent "continue" by itself and finishes; one that needs an API
- * key is left alone and Main is told; the card says "Conductor kept it going (1)"; the per-session
+ * key is left alone and Main is told; the card shows a "nudged 1×" chip; the per-session
  * switch turns it off.
  */
 const FAKE = `#!${process.execPath}
@@ -166,7 +166,11 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     await page.getByTestId('sidebar-conductor-row').first().click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const header = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
-    await expect(header.getByTestId('conductor-kept')).toContainText('Conductor kept it going (1)')
+    await expect(header.getByTestId('conductor-nudged')).toHaveText('nudged 1×')
+    await expect(header.getByTestId('conductor-nudged')).toHaveAttribute(
+      'title',
+      /^Stopped early, so the Conductor told it to continue \(1×\)\. Last: /
+    )
     await expect(
       page
         .locator('[data-testid="conductor-session"]', { hasText: 'Mail provider' })
@@ -178,7 +182,7 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     })
     const footer = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix footer' })
     await footer.getByTestId('conductor-keepgoing-toggle').click({ force: true })
-    await expect(footer.getByTestId('conductor-kept')).toContainText('will not keep it going')
+    await expect(footer.getByTestId('conductor-nudge-off')).toHaveText('nudges off')
     await page.waitForTimeout(6000)
     expect((await sessions()).find((s) => s.ticket === 103)?.keptGoing ?? 0).toBe(0)
     expect(readFileSync(log, 'utf8').match(/\[Conductor\] Yes, continue\./g)).toHaveLength(1)

@@ -7,6 +7,8 @@
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { STATE_WORD, type AgentState } from './conductor-state'
+import type { AgentProgress } from './agent-progress'
+import { describeApproval, type ApprovalWords } from './approval-words'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -28,10 +30,23 @@ export interface ConductorSession {
   state?: AgentState
   /** A few words on why it is in that state ("waiting on CI", "asks for a go"). */
   stateWhy?: string
+  /** A heavy command of its (build, tests, install…) that holds or waits for a shared slot. */
+  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number }
+  /** Started while the Mac was busy: created, its brief held until the load drops. */
+  queued?: boolean
   /** Last used (ms). */
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
-  approval?: { requestId: string; preview: string }
+  approval?: {
+    requestId: string
+    preview: string
+    /** The agent's folder, so paths read relative to it. Absent on older Macs. */
+    root?: string
+    /** What it is about in one line ("Wants to run: git status"). Absent on older Macs. */
+    line?: string
+    /** Why it deserves a careful look ("force push"), when it does. Absent on older Macs. */
+    risk?: string
+  }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered
    * it. Absent on older builds; the phone ignores it when it does not know it.
@@ -53,13 +68,18 @@ export interface ConductorSession {
   files?: string[]
   /** Messages in its conversation (the person's and the agent's). */
   messages?: number
-  /** How many times Conductor sent it on by itself ("Conductor kept it going (N)"). */
+  /** How many times Conductor sent it on by itself (the "nudged N×" chip, `nudgeChip`). */
   keptGoing?: number
+  /** When it last did (ms). Absent for nudges counted before this was kept. */
+  keptGoingAt?: number
   /** Conductor keeping it going is switched off for this session. */
   keepOff?: boolean
   /** Why Conductor stopped pushing it or left it to the person. */
   keepNote?: string
-  /** What the agent is about (an AgentTopic). Set by the Conductor to override the guess made from the title. */
+  /**
+   * What the agent is about (an AgentTopic key): the Conductor's choice, else the Mac's guess from
+   * the title and the brief. Phones that do not know a key fall back to their own guess.
+   */
   icon?: string
   /** Pictures it sent or saved lately (absolute paths or web addresses), newest first. */
   images?: string[]
@@ -82,6 +102,11 @@ export interface ConductorSession {
   keptReason?: string
   /** Its worktree folder was cleaned up after it finished; its next message cuts a fresh one. */
   folderGone?: boolean
+  /**
+   * Estimated progress ("56% done", "~30%" when guessed; shared/agent-progress.ts). Absent when there
+   * is no honest number; older phones ignore it.
+   */
+  progress?: AgentProgress
 }
 
 /** The person's local main is this far behind its remote (shown quietly, with a Pull they ask for). */
@@ -132,6 +157,35 @@ export function overlaps(
 export const FIRST_TICKET = 101
 /** Messages in one session after which the list says new topics go elsewhere. */
 export const LONG_QUEUE = 40
+
+/** "14:32" (or "2:32 PM") today, "Nov 28, 14:32" on another day. */
+function clockOf(at: number, now: number): string {
+  const d = new Date(at)
+  const t = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return d.toDateString() === new Date(now).toDateString()
+    ? t
+    : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${t}`
+}
+
+/**
+ * The quiet chip on an agent that the Conductor sent on after it stopped early: "nudged 2×", and the
+ * sentence for its tooltip and screen readers. Null when it was never nudged.
+ */
+export function nudgeChip(
+  s: Pick<ConductorSession, 'keptGoing' | 'keptGoingAt'>,
+  now = Date.now()
+): { label: string; title: string; last?: string } | null {
+  const n = s.keptGoing ?? 0
+  if (n <= 0) return null
+  const last = s.keptGoingAt ? clockOf(s.keptGoingAt, now) : undefined
+  return {
+    label: `nudged ${n}×`,
+    title:
+      `Stopped early, so the Conductor told it to continue (${n}×).` +
+      (last ? ` Last: ${last}.` : ''),
+    last
+  }
+}
 
 export function ticketLabel(n: number): string {
   return `#${n}`
@@ -420,6 +474,18 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "Main sent the ticket's session a planning request and told it to move WD-231 from doing back " +
       'to todo because no code existed. Nobody asked for that. The right answer was the status, plus ' +
       'an ask option "Move WD-231 to todo" if the mismatch was worth raising.',
+    // 1d. The Mac is shared: schedule heavy work (load 89 on 18 cores with six agents building at once).
+    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no such ' +
+      'line means the Mac is calm. While it says busy: start no new agent unless the person wants it now ' +
+      '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
+      'and carry on, it starts by itself when the load drops; pass now: true only when they ask for it anyway), ' +
+      'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
+      'verifying goes before one just starting). Never have two agents run e2e tests, an app build or an iOS build ' +
+      'at the same time: when one is running such a job ("Heavy now: running #103 e2e"), tell the next to wait for ' +
+      'it. In every brief and follow-up, tell workers to run targeted tests (the files they changed) while they ' +
+      'iterate and the full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not ' +
+      'stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
+      'from Xcode), tell the person once what it is, since only they can stop it.',
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
@@ -462,7 +528,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'same message the title alone. Never write a number the list above does not give you, and ' +
       'never a number in place of the title the first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
-      'redundant), and mention it in one short line.',
+      'redundant), and mention it in one short line. Give every new session its topic icon with ' +
+      "conductor_spawn_session's icon (bug, design, release, test, research, docs, performance, " +
+      'phone, backend or feature: the kind of work, judged from the whole request, a bug report is ' +
+      'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +
+      'it with conductor_set_session_icon without asking. Without one Superagent guesses from the ' +
+      'title and the brief.',
     // 5. Merging and closing.
     'Merging into main is in the ask-first class, like a release, a deploy or deleting: you propose ' +
       'it, the person says yes, then you do it. Notice when work is ready to land: a session is ' +
@@ -499,7 +570,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
     // 7. Superagent's own nudging.
     'Superagent keeps your sessions going by itself: when a worker stops early on a question it ' +
       'could answer, a "want me to continue?" or "next I will…", it sends "continue" (its card says ' +
-      '"Conductor kept it going"), so you do not nudge for that. When a worker truly needs the ' +
+      'the "nudged N×" chip), so you do not nudge for that. When a worker truly needs the ' +
       'person (a decision, a permission, a payment, missing credentials) it leaves the worker alone ' +
       'and sends you a message starting with [Superagent]: tell the person plainly what the ' +
       'session is waiting for, and do not message that session to push it on. A permission ' +
@@ -570,26 +641,12 @@ export function plainText(md: string): string {
 }
 
 /**
- * What an open approval asks, in a short human line, and the raw command behind it when there
- * is one (shown only on request). The preview text comes from the gate (`toolPreview`).
+ * What an open approval asks, in a short human line, the raw text behind it, and why it needs a
+ * careful look when it does (`shared/approval-words.ts`). The preview comes from the gate
+ * (`toolPreview`); `root` is the agent's folder, for relative paths and "outside the project".
  */
-export function humanApproval(preview: string): { line: string; command?: string } {
-  const p = preview.trim()
-  const file = /^(Edit|Write)\s+(\S.*)$/.exec(p)
-  if (file && !p.includes('\n')) {
-    const name = file[2].split('/').pop() || file[2]
-    return { line: `Wants to ${file[1] === 'Edit' ? 'edit' : 'write'} ${name}`, command: p }
-  }
-  if (/^Send email\b/.test(p)) return { line: 'Wants to send an email', command: p }
-  if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
-  if (/^Upload to the page\b/.test(p)) return { line: 'Wants to upload files', command: p }
-  const tool = /^((?:mcp__)?[A-Za-z][\w-]*): /.exec(p)
-  if (tool && !p.includes('\n')) {
-    const t = tool[1].replace(/^mcp__[^_]+(?:-[^_]+)*__/, '').replace(/_/g, ' ')
-    return { line: `Wants to use ${t}`, command: p }
-  }
-  if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
-  return { line: 'Wants to run a command', command: p }
+export function humanApproval(preview: string, root?: string): ApprovalWords {
+  return describeApproval(preview, root)
 }
 
 export type SessionGroupKey = AgentState
@@ -670,44 +727,190 @@ export function orderAgents(
 }
 
 export type AgentTopic =
-  'bug' | 'design' | 'backend' | 'test' | 'release' | 'research' | 'docs' | 'chat' | 'default'
+  | 'bug'
+  | 'design'
+  | 'release'
+  | 'test'
+  | 'research'
+  | 'docs'
+  | 'performance'
+  | 'phone'
+  | 'backend'
+  | 'feature'
+  | 'chat'
+  | 'default'
 
-const TOPICS: AgentTopic[] = [
+/** Every icon an agent can carry; `chat` and `default` are only ever set, never guessed. */
+export const AGENT_TOPICS: AgentTopic[] = [
   'bug',
   'design',
-  'backend',
-  'test',
   'release',
+  'test',
   'research',
   'docs',
+  'performance',
+  'phone',
+  'backend',
+  'feature',
   'chat',
   'default'
 ]
 
-/** Simple keyword rules, first match wins; the order puts the sharper words first. */
+/** The kinds the Conductor picks from when it starts an agent (its tool's enum). */
+export const PICKABLE_TOPICS = [
+  'bug',
+  'design',
+  'release',
+  'test',
+  'research',
+  'docs',
+  'performance',
+  'phone',
+  'backend',
+  'feature'
+] as const
+
+export function isAgentTopic(v: unknown): v is AgentTopic {
+  return typeof v === 'string' && (AGENT_TOPICS as string[]).includes(v)
+}
+
+/**
+ * Keywords per kind, in tie-break order (a tie goes to the earlier kind: "Fix the release script"
+ * is a bug, "Release notes" a release, "Verify main before the beta" a check). Whole words only; plurals and -ing forms included.
+ */
 const TOPIC_RULES: [AgentTopic, RegExp][] = [
-  ['bug', /\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b/i],
-  ['test', /\b(tests?|e2e|spec|coverage|qa|check)\b/i],
-  ['release', /\b(release|deploy|ship|publish|version|rollout|migration)\b/i],
-  ['design', /\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b/i],
   [
-    'backend',
-    /\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b/i
+    'bug',
+    /\b(bugs?|fix(?:es|ed|ing)?|hotfix|broken|breaks?|regressions?|regressed|crash(?:es|ed|ing)?|errors?|fails?|failing|failures?|wrong|glitch(?:es)?|defects?|not working|doesn'?t work|stuck|missing)\b/gi
   ],
-  ['docs', /\b(docs?|readme|notes|changelog|requirements|spec(?:ification)?)\b/i],
+  [
+    'test',
+    /\b(tests?|testing|e2e|verify|verif(?:ies|ied|ication)|review(?:s|ed|ing)?|qa|coverage|playwright|vitest|unit tests?)\b/gi
+  ],
+  [
+    'release',
+    /\b(releases?|releasing|beta|testflight|publish(?:es|ed|ing)?|ship(?:s|ped|ping)?|deploy(?:s|ed|ing|ment)?|rollout|roll out|version bump|bump the version|notari[sz]e|app store|play store|go live|launch(?:es|ed|ing)?)\b/gi
+  ],
+  [
+    'performance',
+    /\b(performance|perf|cpu|memory|ram|slow(?:er|ness|ly)?|lag(?:s|gy)?|latency|speed(?:\s?up)?|faster|freez(?:e|es|ing)|frozen|hangs?|jank(?:y)?|fps|leaks?|battery|throttl(?:e|ing))\b/gi
+  ],
+  [
+    'design',
+    /\b(design(?:s|ed|ing|ers?)?|redesign|motion|ui|ux|layout|styl(?:e|es|ing)|css|animat(?:e|es|ed|ion|ions)|icons?|mockups?|polish|theme|dark mode|light mode|spacing|colou?rs?|typography|fonts?|visual|looks?(?! into| at| for)|look and feel|pixel|header|button|sidebar|onboarding|screen)\b/gi
+  ],
   [
     'research',
-    /\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b/i
+    /\b(research|investigat(?:e|es|ed|ing|ion)|why|compare|comparison|explor(?:e|ing|ation)|spike|audit|analy[sz](?:e|is|ing)|look into|find out|figure out|evaluat(?:e|ion)|discovery|understand|options)\b/gi
   ],
-  ['chat', /\b(question|how|why|what|help|discuss|chat|idea)\b/i]
+  [
+    'docs',
+    /\b(docs?|documentation|document(?:ed|ing)?|readme|notes|changelog|guide|write-?up|claude\.md|wiki|spec(?:ification)?s?)\b/gi
+  ],
+  ['phone', /\b(ios|iphone|ipad|simulator|swift(?:ui)?|xcode|android|watchos|companion app)\b/gi],
+  [
+    'backend',
+    /\b(api|apis|backend|back-end|server|database|db|sql|sqlite|postgres|mysql|endpoints?|migrations?|schema|queue|webhooks?|lambda|relay|cron|payouts?|invoices?|payments?|wallet|downpayment|analytics|monitoring|targeting)\b/gi
+  ],
+  [
+    'feature',
+    /\b(add(?:s|ed|ing)?|build(?:s|ing)?|implement(?:s|ed|ing)?|new|support|create|introduce|allow|enable|feature|let|make|shows?|turn into|wire up)\b/gi
+  ]
 ]
 
-/** What an agent is about: the Conductor's own choice when it set one, else a guess from its words. */
-export function agentTopic(s: Pick<ConductorSession, 'title' | 'summary' | 'icon'>): AgentTopic {
-  if (s.icon && (TOPICS as string[]).includes(s.icon)) return s.icon as AgentTopic
-  const title = titleWithoutKey(s.title)
-  for (const [topic, re] of TOPIC_RULES) if (re.test(title)) return topic
-  return 'default'
+/** Strip what carries no meaning for the kind: paths, links, markdown, a leading tracker key. */
+function topicText(text: string): string {
+  return (
+    titleWithoutKey(text)
+      // A quote inside a quote (another agent's title in a notice) is not this work.
+      .replace(/\\"[^"]*\\"/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      // A path or a link says nothing ("…/superagent-desktop/app"); "UI/UX" or "Next/previous" does.
+      .replace(/\S*[/\\]\S*/g, (w) =>
+        /^[~/\\.("']/.test(w) || /[/\\].*[/\\]/.test(w) || /\.\w/.test(w)
+          ? ' '
+          : w.replace(/[/\\]/g, ' ')
+      )
+      .replace(/[`*_#>~[\]()]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
+}
+
+/** The first sentence of a brief (up to the first stop or line break), and the rest of its start. */
+function splitBrief(brief: string): { first: string; rest: string } {
+  // "e.g." and "i.e." do not end a sentence.
+  const t = brief.slice(0, 1500).replace(/\b(e\.g|i\.e|etc|vs)\./gi, '$1')
+  const m = /[.!?](?=\s)|\n/.exec(t)
+  const cut = m ? m.index + 1 : t.length
+  return { first: topicText(t.slice(0, cut)), rest: topicText(t.slice(cut, 1200)) }
+}
+
+/**
+ * Points per kind in one piece of text: distinct keywords (at most 2) times its weight, plus `lead`
+ * when the text opens with one (a brief that starts "Bug in …" or "Build …" says what it is).
+ */
+function score(into: Map<AgentTopic, number>, text: string, weight: number, lead = 0): void {
+  if (!text) return
+  const opening = text.slice(0, 40).toLowerCase()
+  for (const [topic, re] of TOPIC_RULES) {
+    const hits = new Set<string>()
+    let leads = false
+    for (const m of text.matchAll(re)) {
+      hits.add(m[0].toLowerCase())
+      // "Bug in …", "Fix the …", "Release 2.1": the opening word says the most.
+      if (m.index !== undefined && m.index <= 2 && opening.startsWith(m[0].toLowerCase()))
+        leads = true
+    }
+    if (!hits.size) continue
+    into.set(topic, (into.get(topic) ?? 0) + Math.min(2, hits.size) * weight + (leads ? lead : 0))
+  }
+}
+
+function best(points: Map<AgentTopic, number>): AgentTopic | null {
+  let top: AgentTopic | null = null
+  let n = 0
+  // TOPIC_RULES order breaks ties: Map iteration is insertion order, which follows it.
+  for (const [topic] of TOPIC_RULES) {
+    const p = points.get(topic) ?? 0
+    if (p > n) {
+      top = topic
+      n = p
+    }
+  }
+  return top
+}
+
+/**
+ * A guess at what an agent is about from its title and its brief (the first message it got).
+ * The title and the brief's first sentence decide; the rest of the brief only when they say
+ * nothing. Words with no keyword are a feature; the neutral icon is only for no words at all.
+ */
+export function guessTopic(title: string, brief = ''): AgentTopic {
+  // A placeholder title ("New chat") says nothing about the work.
+  const t = /^(new chat|untitled|new conversation)$/i.test(title.trim()) ? '' : topicText(title)
+  const { first, rest } = splitBrief(brief)
+  const strong = new Map<AgentTopic, number>()
+  score(strong, t, 3, 2)
+  score(strong, first, 4, 6)
+  const pick = best(strong)
+  if (pick) return pick
+  const weak = new Map<AgentTopic, number>()
+  score(weak, rest, 1)
+  const fallback = best(weak)
+  // One stray word deep in a brief is not enough to name it.
+  if (fallback && (weak.get(fallback) ?? 0) >= 2) return fallback
+  const words = `${t} ${first} ${rest}`
+  return /[a-z]{3}/i.test(words) ? 'feature' : 'default'
+}
+
+/** What an agent is about: the icon it carries (set or worked out by the Mac), else a guess. */
+export function agentTopic(
+  s: Pick<ConductorSession, 'title' | 'summary' | 'icon'>,
+  brief = ''
+): AgentTopic {
+  if (isAgentTopic(s.icon)) return s.icon
+  return guessTopic(s.title, brief)
 }
 
 /** A line reduced for comparing: no markdown, case, spacing or closing punctuation. */

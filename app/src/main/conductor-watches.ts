@@ -5,6 +5,7 @@ import {
   expiredMessage,
   heartbeatDecision,
   resumeMessage,
+  SLOT_LOAD_BELOW,
   stepSlotQueue,
   waitsOnLoad,
   watchKey,
@@ -39,6 +40,11 @@ export interface WatchDeps {
   now: () => number
   /** The 1-minute load average. */
   load: () => number
+  /**
+   * A heavy job may start now (the load is under the gate's threshold and no exclusive job such as
+   * an e2e run or an app build holds the Mac). Default: the load is under SLOT_LOAD_BELOW.
+   */
+  slotOpen?: (load1: number) => boolean
   /** Every project with a Conductor: its id and its Main chat. */
   conductors: () => { workspaceId: string; chatId: string }[]
   /** Its open agents as the watches need them; `withGit` when an "on main" watch needs commits. */
@@ -216,6 +222,9 @@ export function createWatcher(deps: WatchDeps): Watcher {
       load1,
       waitingNow,
       working: (id) => deps.isGenerating(id),
+      below: (deps.slotOpen ? deps.slotOpen(load1) : load1 < SLOT_LOAD_BELOW)
+        ? Infinity
+        : -Infinity,
       endedAfter: (id, t) => (lastTurnEnd.get(id) ?? 0) > t
     })
     queues.set(c.workspaceId, step.queue)

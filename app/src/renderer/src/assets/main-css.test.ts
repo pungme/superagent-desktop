@@ -9,7 +9,13 @@ import postcss from 'postcss'
  * buttons. A stylesheet that does not parse, or whose top-level at-rules do not start at depth 0,
  * fails the build here.
  */
-const FILES = ['main.css', 'polish.css', '../components/agent-state.css', '../components/conductor-watches.css']
+const FILES = [
+  'main.css',
+  'polish.css',
+  '../components/agent-state.css',
+  '../components/approval-ask.css',
+  '../components/conductor-watches.css'
+]
 
 /** Strip comments and strings so braces inside them do not count. */
 function bare(src: string): string {

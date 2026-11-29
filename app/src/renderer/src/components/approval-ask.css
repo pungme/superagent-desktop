@@ -1,0 +1,153 @@
+/* What an approval is about (components/ApprovalAsk.tsx): the plain line, the amber "careful"
+   tag, and the full command in monospace. Its own file, away from the shared stylesheet. Dark is
+   the default theme; :root[data-theme='light'] below. */
+.apx {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 100%;
+}
+.apx.compact {
+  flex: 1 1 220px;
+}
+.apx-line {
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.apx-say {
+  font-weight: 500;
+}
+.apx-careful {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 168, 64, 0.55);
+  background: rgba(240, 168, 64, 0.14);
+  color: #f0b45a;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 17px;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.apx-cmd-wrap {
+  position: relative;
+  min-width: 0;
+}
+.apx-cmd {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--bg-panel, rgba(0, 0, 0, 0.25));
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
+  color: var(--text-primary);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Two lines folded: the rest behind Show all. */
+  max-height: calc(2 * 1.5em + 12px);
+  overflow: hidden;
+}
+.apx-cmd-wrap.long:not(.open) .apx-cmd {
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+.apx-cmd-wrap.open .apx-cmd {
+  max-height: 260px;
+  overflow: auto;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.apx-toggle {
+  margin-top: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: default;
+}
+.apx-toggle:hover {
+  color: var(--text-primary);
+}
+
+/* Compact column row: one quiet line under the title. */
+.apx-mini {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.apx-mini-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apx-mini-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0a840;
+}
+
+/* Main's banner: the text and the command take the row, the buttons stay at its top right. */
+.cd-esc.has-what {
+  align-items: flex-start;
+}
+.cd-esc.has-what .cd-esc-text {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+/* The opened agent: the ask between the header and the transcript. */
+.cd-insp-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(224, 145, 47, 0.35);
+  background: rgba(224, 145, 47, 0.1);
+}
+.cd-insp-approval .cr-ask-btns {
+  margin-left: auto;
+}
+/* The compact column's row grows a second line for the ask. */
+.cr-mini .cr-mini-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.cr-mini .cr-mini-body .cr-title {
+  min-width: 0;
+}
+
+:root[data-theme='light'] .apx-careful {
+  border-color: rgba(176, 102, 10, 0.45);
+  background: rgba(224, 145, 47, 0.14);
+  color: #94570a;
+}
+:root[data-theme='light'] .apx-cmd {
+  background: rgba(255, 255, 255, 0.75);
+  border-color: rgba(0, 0, 0, 0.1);
+}
+:root[data-theme='light'] .apx-mini-dot {
+  background: #c27412;
+}

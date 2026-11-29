@@ -67,6 +67,14 @@ describe('system notices', () => {
     expect(o.kind).toBe('other')
     expect(o.label).toBe('Something new happened.')
   })
+
+  it('a spawn held for a busy Mac whose brief could not be sent', () => {
+    expect(
+      describeNotice(
+        '[Superagent] "Fix header" (#107) was held while the Mac was busy, and its brief could not be sent now: gone. Send it again.'
+      )
+    ).toMatchObject({ title: 'Fix header', ticket: 107, label: expect.stringContaining('held while the Mac was busy') })
+  })
 })
 
 describe('the mark survives the log and the saved transcript', () => {

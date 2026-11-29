@@ -43,6 +43,7 @@ import { listChats, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
 import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
+import { describeApproval } from '../../shared/approval-words'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -230,6 +231,11 @@ export function startCompanion(): void {
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // A browser handoff's preview is its reason, not a tool call: leave it as it is.
+      const words =
+        a.kind === 'browser' || a.kind === 'handoff'
+          ? null
+          : describeApproval(a.preview)
       if (chatId) {
         approvalChats.set(a.requestId, chatId)
         record(chatId, {
@@ -237,6 +243,7 @@ export function startCompanion(): void {
           id: a.requestId,
           toolName: a.toolName,
           preview: a.preview,
+          ...(words ? { line: words.line, ...(words.risk ? { risk: words.risk } : {}) } : {}),
           approvalKind: a.kind ?? 'guardrail',
           expiresAt: a.expiresAt
         })
@@ -253,7 +260,10 @@ export function startCompanion(): void {
         workspaceId: a.workspaceId,
         chatId,
         approvalId: a.requestId,
-        detail: a.preview,
+        // The plain line first, so the notification says what it is about before it is cut.
+        detail: words
+          ? `${words.line}${words.risk ? ` · careful: ${words.risk}` : ''}`
+          : a.preview,
         macOnly: a.macOnly
       })
     }

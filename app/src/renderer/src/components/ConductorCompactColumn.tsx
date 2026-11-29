@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from 'react'
+import { ConductorPanel } from './ConductorPanel'
+import {
+  COMPACT_DEFAULT,
+  COMPACT_FLOOR,
+  COMPACT_MAX,
+  COMPACT_WIDTH_KEY,
+  KEY_STEP,
+  clampCompact,
+  compactSlim,
+  readCompactWidth
+} from '../../../shared/conductor-split'
+
+/**
+ * The agents as compact cards, in a column right of the Conductor chat while a page, To-dos or
+ * Files take the desk (view | Conductor | agents). Its left edge drags (arrow keys, double-click
+ * resets); the width is kept per Mac. Narrower than COMPACT_MIN the cards show tile and title only.
+ */
+export function ConductorCompactColumn({
+  workspaceId
+}: {
+  workspaceId: string
+}): React.JSX.Element {
+  const [width, setWidth] = useState(() =>
+    readCompactWidth(localStorage.getItem(COMPACT_WIDTH_KEY))
+  )
+  const [dragging, setDragging] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  // The row it sits in (view + chat + this), so a small window holds it to a share of that.
+  const [rowW, setRowW] = useState(Infinity)
+  useEffect(() => {
+    const row = ref.current?.parentElement
+    if (!row) return
+    const ro = new ResizeObserver(() => setRowW(row.clientWidth || Infinity))
+    ro.observe(row)
+    return () => ro.disconnect()
+  }, [])
+
+  // Native views (the page, the simulator) follow the layout by measuring: tell them it moved.
+  const moved = (): void => {
+    window.dispatchEvent(new CustomEvent('cove:layout-moved'))
+    requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('cove:layout-moved')))
+  }
+  const set = (px: number, save: boolean): void => {
+    const w = clampCompact(px, rowW)
+    setWidth(w)
+    if (save) localStorage.setItem(COMPACT_WIDTH_KEY, String(w))
+    moved()
+  }
+  // Appearing and going changes the page's room too.
+  useEffect(() => {
+    moved()
+    return moved
+  }, [])
+
+  const onDown = (e: React.PointerEvent): void => {
+    e.preventDefault()
+    const x0 = e.clientX
+    const w0 = ref.current?.getBoundingClientRect().width ?? width
+    setDragging(true)
+    let last = w0
+    const move = (ev: PointerEvent): void => {
+      last = w0 - (ev.clientX - x0)
+      set(last, false)
+    }
+    const up = (): void => {
+      setDragging(false)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      set(last, true)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+  const onKey = (e: React.KeyboardEvent): void => {
+    const step = e.shiftKey ? KEY_STEP * 4 : KEY_STEP
+    if (e.key === 'ArrowLeft') set(width + step, true)
+    else if (e.key === 'ArrowRight') set(width - step, true)
+    else if (e.key === 'Home' || e.key === 'Enter') set(COMPACT_DEFAULT, true)
+    else return
+    e.preventDefault()
+  }
+  const shown = clampCompact(width, rowW)
+
+  return (
+    <div
+      ref={ref}
+      className={`cd-compact-col${compactSlim(shown) ? ' slim' : ''}${dragging ? ' dragging' : ''}`}
+      style={{ flexBasis: shown, width: shown }}
+      data-testid="conductor-compact"
+    >
+      <div
+        className="cd-compact-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the agents column"
+        aria-valuemin={COMPACT_FLOOR}
+        aria-valuemax={COMPACT_MAX}
+        aria-valuenow={shown}
+        tabIndex={0}
+        title="Drag to resize · double-click to reset"
+        data-testid="conductor-compact-handle"
+        onPointerDown={onDown}
+        onDoubleClick={() => set(COMPACT_DEFAULT, true)}
+        onKeyDown={onKey}
+      />
+      <ConductorPanel workspaceId={workspaceId} mini />
+    </div>
+  )
+}

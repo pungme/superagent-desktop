@@ -349,6 +349,7 @@ export interface ConductorState {
   mainBehind?: { branch: string; remote: string; behind: number }
   /** What the Conductor waits for, checked by Superagent itself ("load < 30"). */
   watches?: { id: string; label: string; then: string }[]
+  load?: import('../shared/conductor-load').ConductorLoad
 }
 
 export interface CoveApi {
@@ -1369,6 +1370,8 @@ export interface CoveApi {
   /** Fast-forward the local main from origin when it is behind (asked for, never automatic). */
   conductorPullMain: (workspaceId: string) => Promise<{ ok: boolean; error?: string }>
   conductorCancelWatch: (workspaceId: string, id: string) => Promise<boolean>
+  /** Start an agent held while the Mac was busy, now. */
+  conductorStartHeld: (chatId: string) => Promise<boolean>
   conductorMainId: (workspaceId: string) => Promise<string | null>
   conductorOverview: () => Promise<
     {
@@ -1381,6 +1384,15 @@ export interface CoveApi {
       waiting?: number
       idle?: number
       done?: number
+      /** Live agents' estimated progress, when they have an honest number. */
+      progress?: {
+        chatId: string
+        title: string
+        ticket: number | null
+        pct: number
+        approx?: boolean
+        needsYou?: boolean
+      }[]
     }[]
   >
   conductorPeek: (chatId: string) => Promise<string>
@@ -2188,6 +2200,7 @@ const cove: CoveApi = {
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorPullMain: (ws) => ipcRenderer.invoke('conductor:pull-main', ws),
   conductorCancelWatch: (ws, id) => ipcRenderer.invoke('conductor:cancel-watch', ws, id),
+  conductorStartHeld: (chatId) => ipcRenderer.invoke('conductor:start-held', chatId),
   conductorMainId: (ws) => ipcRenderer.invoke('conductor:main-id', ws),
   conductorOverview: () => ipcRenderer.invoke('conductor:overview'),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
