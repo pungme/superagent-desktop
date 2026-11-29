@@ -1168,7 +1168,9 @@ export function ChatDesk({
               </button>
             </div>
           )}
-          {paneOpen && !mini && !floating && (
+          {/* Not in the Conductor view: its columns are fixed (Main beside the agents), so
+            "move the chat below" did nothing there. */}
+          {paneOpen && !mini && !floating && !conductorView && (
             <button
               className="toolbar-btn toolbar-icon tile-layout-toggle"
               onClick={toggleLayout}

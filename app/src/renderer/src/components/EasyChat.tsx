@@ -6755,7 +6755,10 @@ export function EasyChat({
       )}
     </div>
   )
-  const showMore = items.length > 0 && (!hideNewChat || imageRefs.length > 0)
+  // Not on the Conductor's Main: New chat there left the Conductor for a plain chat (the
+  // sidebar's + does that), and its pictures open from the transcript, where the viewer steps
+  // through all of them.
+  const showMore = !conductorMain && items.length > 0 && (!hideNewChat || imageRefs.length > 0)
 
   return (
     <div
