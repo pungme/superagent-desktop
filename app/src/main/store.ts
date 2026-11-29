@@ -1014,6 +1014,22 @@ export function agentSaidInChat(chatId: string, text: string): boolean {
     .get(chatId, needle)
 }
 
+/** The texts of the last few messages of a chat (newest first), for finding the pictures in them. */
+export function recentChatTexts(chatId: string, n: number): string[] {
+  const rows = db
+    .prepare(
+      "SELECT data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT ?"
+    )
+    .all(chatId, n) as { data: string }[]
+  return rows.map((r) => {
+    try {
+      return String((JSON.parse(r.data) as { text?: string }).text ?? '')
+    } catch {
+      return ''
+    }
+  })
+}
+
 /** The last thing said in a chat, from the companion log, for list rows. */
 export function lastChatPreview(chatId: string): string | null {
   const row = db

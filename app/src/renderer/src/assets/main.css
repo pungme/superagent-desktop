@@ -19434,6 +19434,9 @@ button.easy-run-agent {
 @media (prefers-reduced-motion: reduce) {
   .cd-dot.working i,
   .cd-dot.needs-you i {
+    animation: none;
+  }
+}
 /* The session inspector (components/SessionInspector.tsx): header buttons, title, transcript, box. */
 .cd-insp {
   display: flex;
@@ -20084,3 +20087,79 @@ button.easy-run-agent {
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
+
+/* Pictures an agent sent: a thumbnail strip under its row's line (Conductor). */
+.at-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  margin-top: 3px;
+}
+.at-thumb {
+  flex: none;
+  width: 52px;
+  height: 36px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 7px;
+  background: var(--hover);
+  cursor: zoom-in;
+  opacity: 0.6;
+  transition: opacity 0.15s, transform 0.12s;
+}
+.at-thumb.ready { opacity: 1; }
+.at-thumb:hover { transform: translateY(-1px); }
+.at-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.at-more {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.at-big {
+  position: fixed;
+  z-index: 3000;
+  max-width: 330px;
+  padding: 4px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 10px;
+  background: var(--bg-elevated, var(--bg));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+.at-big img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: 7px;
+}
+/* Mini list: a tiny dot on the row, the pictures in a card on hover. */
+.cr-img-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 2px;
+  background: var(--text-tertiary);
+  opacity: 0.7;
+}
+.cr-mini-card {
+  position: fixed;
+  z-index: 2900;
+  padding: 6px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 10px;
+  background: var(--bg-elevated, var(--bg));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+.cr-mini-card .at-strip { margin-top: 0; }
+.cr-pics { padding: 0 8px 6px 34px; }
+.cr-pics .at-strip { margin-top: 0; }

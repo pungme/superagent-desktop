@@ -34,6 +34,7 @@ import {
   getDb,
   getWorkspace,
   lastChatPreview,
+  recentChatTexts,
   listChatEvents,
   tailChatEvents,
   openCards,
@@ -42,6 +43,8 @@ import {
 } from './store'
 import { broadcastToWindows } from './util'
 import { conductorPrompt } from '../shared/conductor'
+import { imagesInTexts } from '../shared/agent-images'
+import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { setAttachmentSink } from './attachment-log'
@@ -118,6 +121,7 @@ const approvalInfo = new Map<string, { chatId: string; preview: string }>()
 export function summaryOf(text: string): string {
   const plain = text
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\(\s*(?:<[^>]*>|[^)]*)\)/g, ' ')
     .replace(/[`*_>#]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -170,6 +174,7 @@ export function watchConductor(
     if (data.kind === 'turn_end') {
       const text = lastReply.get(chatId)
       lastReply.delete(chatId)
+      imageCache.delete(chatId)
       try {
         if (text && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
@@ -249,6 +254,19 @@ export async function sessionsOfFresh(
 /** A session's last message, read at most every 30 s: the list is asked for every few seconds and
  *  a chat's events table can be large. */
 const previews = new Map<string, { at: number; text: string | undefined }>()
+const imageCache = new Map<string, { at: number; summary: string; images: string[] }>()
+/** The pictures a session sent or saved lately: found in its last few messages, read at most every 30 s. */
+function imagesOf(chatId: string, summary = ''): string[] {
+  const hit = imageCache.get(chatId)
+  const now = Date.now()
+  if (hit && hit.summary === summary && now - hit.at < 30_000) return hit.images
+  const cwd = getChat(chatId)?.cwd
+  const images = imagesInTexts([summary, ...recentChatTexts(chatId, 8)]).map((s) =>
+    cwd && !/^(https?:|file:|~\/|\/)/i.test(s) ? resolve(cwd, s) : s
+  )
+  imageCache.set(chatId, { at: now, summary, images })
+  return images
+}
 function previewOf(chatId: string): string | undefined {
   const hit = previews.get(chatId)
   const now = Date.now()
@@ -275,6 +293,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       summary: r.summary,
       // Sessions from before summaries were kept still say something: their last message.
       preview: r.summary ? undefined : previewOf(r.chatId),
+      images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
       status:
         r.closedAt != null

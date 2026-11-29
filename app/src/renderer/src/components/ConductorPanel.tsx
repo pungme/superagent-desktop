@@ -5,15 +5,67 @@ import {
   agentTopic,
   groupSessions,
   humanApproval,
-  plainText,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
   type ConductorSession
 } from '../../../shared/conductor'
-import { useStore } from '../state'
+import { useStore, useOverlayLock } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
+import { AgentThumbs, openAgentImage } from './AgentThumbs'
+import { Lightbox, type Shown } from './ChatImages'
+import { summaryLine } from '../../../shared/agent-images'
+import { createPortal } from 'react-dom'
+
+/** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
+function MiniImages({
+  images,
+  onOpen,
+  children
+}: {
+  images: string[]
+  onOpen: (src: string) => void
+  children: React.ReactNode
+}): React.JSX.Element {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null)
+  const t = useRef<number | null>(null)
+  const hold = (): void => {
+    if (t.current !== null) window.clearTimeout(t.current)
+    t.current = null
+  }
+  const leave = (): void => {
+    hold()
+    t.current = window.setTimeout(() => setAt(null), 160)
+  }
+  return (
+    <span
+      className="cr-mini-wrap"
+      style={{ display: 'contents' }}
+      onMouseEnter={(e) => {
+        hold()
+        const r = (e.currentTarget.firstElementChild ?? e.currentTarget).getBoundingClientRect()
+        setAt({ x: r.left + 8, y: r.bottom + 4 })
+      }}
+      onMouseLeave={leave}
+    >
+      {children}
+      {at &&
+        createPortal(
+          <div
+            className="cr-mini-card"
+            style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 64) }}
+            onMouseEnter={hold}
+            onMouseLeave={leave}
+            data-testid="conductor-mini-card"
+          >
+            <AgentThumbs images={images} onOpen={onOpen} />
+          </div>,
+          document.body
+        )}
+    </span>
+  )
+}
 
 /**
  * A project's Conductor: the Main chat you keep writing to, and the worker sessions it has
@@ -46,6 +98,21 @@ export function ConductorPanel({
   const todos = useStore((s) => s.todos)
   const browserOpen = useStore((s) => s.browserOpen)
   const [picked, setPicked] = useState<string | null>(null)
+  // A picture an agent sent, opened full size.
+  const [shown, setShown] = useState<Shown | null>(null)
+  useOverlayLock(shown !== null)
+  useEffect(() => {
+    if (!shown) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setShown(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [shown])
+  const openImage = (src: string): void => void openAgentImage(src, setShown)
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
@@ -164,14 +231,15 @@ export function ConductorPanel({
   const row = (s: ConductorSession): React.JSX.Element => {
     if (mini) {
       const key = trackerKey(s.title)
-      return (
+      const pics = s.images ?? []
+      const miniRow = (
         <button
           key={s.chatId}
           className={`cr cr-mini ${s.status} ${s.chatId === activeChatId ? 'here' : ''}`}
           data-chat={s.chatId}
           data-status={s.status}
           data-testid="conductor-session"
-          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + plainText(s.summary) : ''}`}
+          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}`}
           onClick={() => {
             setPicked(s.chatId)
             setInspecting(s.chatId)
@@ -180,7 +248,15 @@ export function ConductorPanel({
           <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
           <AgentIcon topic={agentTopic(s)} size={16} />
           <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+          {pics.length > 0 && <i className="cr-img-dot" data-testid="conductor-img-dot" />}
         </button>
+      )
+      return pics.length > 0 ? (
+        <MiniImages key={s.chatId} images={pics} onOpen={openImage}>
+          {miniRow}
+        </MiniImages>
+      ) : (
+        miniRow
       )
     }
     const b = busy[s.chatId]
@@ -191,7 +267,8 @@ export function ConductorPanel({
     const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
     const ask = s.approval ? humanApproval(s.approval.preview) : null
-    const fallback = plainText(s.summary || s.preview || '')
+    const pics = s.images ?? []
+    const fallback = summaryLine(s.summary || s.preview || '', pics.length)
     const files = s.files ?? []
     const hasChips =
       !!s.branch ||
@@ -212,7 +289,7 @@ export function ConductorPanel({
             setPicked(s.chatId)
             setInspecting(s.chatId)
           }}
-          title={plainText(s.summary || s.title)}
+          title={summaryLine(s.summary || s.title, pics.length)}
         >
           <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
           <span className="cr-main">
@@ -233,7 +310,7 @@ export function ConductorPanel({
             {doing ? (
               <span className="cr-line live">
                 <i className="cr-live" />
-                {plainText(doing)}
+                {summaryLine(doing)}
               </span>
             ) : fallback && !s.approval ? (
               <span className="cr-line">{fallback}</span>
@@ -280,6 +357,11 @@ export function ConductorPanel({
             )}
           </span>
         </button>
+        {pics.length > 0 && (
+          <div className="cr-pics">
+            <AgentThumbs images={pics} onOpen={openImage} />
+          </div>
+        )}
         {ask && s.approval && (
           <div className="cr-ask" data-testid="conductor-approval">
             <span className="cr-ask-line">{ask.line}</span>
@@ -332,9 +414,7 @@ export function ConductorPanel({
         )}
         {full && (
           <div className="cr-more">
-            {plainText(s.summary || s.preview || '') && (
-              <p>{plainText(s.summary || s.preview || '')}</p>
-            )}
+            {fallback && <p>{fallback}</p>}
             {agents.length > 0 && (
               <ul className="cr-agents">
                 {agents.map((a) => (
@@ -507,6 +587,7 @@ export function ConductorPanel({
           session={state.sessions.find((x) => x.chatId === id)!}
           onBack={() => setInspecting(null)}
           onOpenChat={() => open(id)}
+          onImage={(src, origin) => setShown({ src, origin })}
           onClose={() => {
             void window.cove.conductorClose(workspaceId, id)
             setInspecting(null)
@@ -628,6 +709,7 @@ export function ConductorPanel({
 
   return (
     <div className="cd" data-testid="conductor-panel">
+      {shown && <Lightbox image={shown} onClose={() => setShown(null)} />}
       {activeChatId !== state.chatId && !mini && (
         <>
           <div className="cd-head">

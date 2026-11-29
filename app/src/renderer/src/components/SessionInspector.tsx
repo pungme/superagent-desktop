@@ -27,7 +27,8 @@ export function SessionInspector({
   onBack,
   onOpenChat,
   onClose,
-  onDetach
+  onDetach,
+  onImage
 }: {
   workspaceId: string
   session: ConductorSession
@@ -35,6 +36,8 @@ export function SessionInspector({
   onOpenChat: () => void
   onClose: () => void
   onDetach: () => void
+  /** A picture in a message was clicked: the panel's lightbox shows it. */
+  onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element {
   const [msgs, setMsgs] = useState<Msg[] | null>(null)
   const [draft, setDraft] = useState('')
@@ -143,7 +146,7 @@ export function SessionInspector({
                   {m.role === 'user' ? 'You / Conductor' : 'Agent'}
                 </span>
                 <div className="cd-insp-bubble">
-                  <Markdown text={m.text} />
+                  <Markdown text={m.text} onImage={onImage} />
                 </div>
               </div>
             )

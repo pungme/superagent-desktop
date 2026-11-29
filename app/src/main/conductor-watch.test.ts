@@ -18,6 +18,7 @@ vi.mock('./store', () => ({
   createChat: () => 'x',
   listChatEvents: () => [],
   lastChatPreview: () => null,
+  recentChatTexts: () => [],
   markPendingBranch: () => undefined,
   setChatTitle: () => undefined
 }))

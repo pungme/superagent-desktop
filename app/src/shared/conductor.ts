@@ -35,6 +35,8 @@ export interface ConductorSession {
   keepNote?: string
   /** What the agent is about (an AgentTopic). Set by the Conductor to override the guess made from the title. */
   icon?: string
+  /** Pictures it sent or saved lately (absolute paths or web addresses), newest first. */
+  images?: string[]
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */
@@ -228,7 +230,10 @@ export function buildManifest(input: {
       s.files?.length
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
         : '',
-      s.summary
+      s.summary,
+      s.images?.length
+        ? `pictures it made (show with ![alt](path)): ${s.images.slice(0, 3).join(', ')}`
+        : ''
     ].filter(Boolean)
     lines.push(`- ${bits.join(' · ')}`)
   }
