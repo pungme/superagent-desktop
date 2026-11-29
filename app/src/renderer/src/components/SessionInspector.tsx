@@ -8,7 +8,44 @@ import {
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
 
-type Msg = { role: 'user' | 'agent' | 'tool'; text: string; failed?: boolean }
+type Msg = {
+  role: 'user' | 'agent' | 'tool'
+  text: string
+  failed?: boolean
+  name?: string
+  detail?: string
+  result?: string
+  step?: 'tool' | 'diff' | 'file' | 'thinking'
+}
+
+/** One tool step: a single readable line (name + short preview) that opens to the full text in a
+ *  monospace block with its own max height and scroll. */
+export function InspectorStep({ m }: { m: Msg }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const full = [m.detail, m.result].filter(Boolean).join('\n\n')
+  const expandable = full.length > 0 && full !== m.text
+  const name = m.name ?? m.text.split(' ')[0]
+  const preview = m.name && m.text.startsWith(m.name) ? m.text.slice(m.name.length).trim() : m.text
+  return (
+    <div
+      className={`cd-insp-tool${m.failed ? ' failed' : ''}${open ? ' open' : ''}`}
+      data-testid="cd-insp-step"
+    >
+      <button
+        type="button"
+        className="cd-insp-tool-line"
+        aria-expanded={expandable ? open : undefined}
+        disabled={!expandable}
+        onClick={() => setOpen((o) => !o)}
+        title={m.text}
+      >
+        <span className="cd-insp-tool-name">{name}</span>
+        <span className="cd-insp-tool-prev">{preview}</span>
+      </button>
+      {open && <pre className="cd-insp-tool-full">{full}</pre>}
+    </div>
+  )
+}
 
 const STATUS: Record<ConductorSession['status'], string> = {
   working: 'Working',
@@ -137,9 +174,7 @@ export function SessionInspector({
         ) : (
           msgs.map((m, i) =>
             m.role === 'tool' ? (
-              <div key={i} className={`cd-insp-tool${m.failed ? ' failed' : ''}`}>
-                {m.text}
-              </div>
+              <InspectorStep key={i} m={m} />
             ) : (
               <div key={i} className={`cd-insp-msg ${m.role}`}>
                 <span className="cd-insp-who">

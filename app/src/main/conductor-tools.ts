@@ -1644,17 +1644,38 @@ export function conductorOverview(): ConductorOverview[] {
 /** A session's latest messages for the inspector: what was asked, what the agent said, its tools. */
 export interface InspectMessage {
   role: 'user' | 'agent' | 'tool'
+  /** For a step: one readable line (tool name + short preview). */
   text: string
   failed?: boolean
+  /** A step's parts, for the expandable row: the tool, what it was given, what came back. */
+  name?: string
+  detail?: string
+  result?: string
+  /** What sort of step: a tool call, a file edit/write, or the agent's thinking. */
+  step?: 'tool' | 'diff' | 'file' | 'thinking'
 }
+/** Tool output is arbitrary bytes: drop control characters and cap it, so a row stays text. */
+const printable = (s: unknown, max: number): string =>
+  String(s ?? '')
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/g, '')
+    .slice(0, max)
+const oneLine = (s: string, max: number): string => s.replace(/\s+/g, ' ').trim().slice(0, max)
+
 export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
   const out: InspectMessage[] = []
+  const stepOf = new Map<string, InspectMessage>()
   for (const e of tailChatEvents(chatId, max * 4)) {
     let d: {
       kind?: string
+      id?: string
+      toolId?: string
       text?: string
       name?: string
       detail?: string
+      about?: string
+      file?: string
+      hunks?: { removed?: string[]; added?: string[] }[]
       ok?: boolean
       summary?: string
     }
@@ -1666,13 +1687,55 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
     if (d.kind === 'user' && d.text) out.push({ role: 'user', text: d.text.slice(0, 4000) })
     else if (d.kind === 'assistant' && d.text)
       out.push({ role: 'agent', text: d.text.slice(0, 8000) })
-    else if (d.kind === 'tool')
+    else if (d.kind === 'tool') {
+      const name = printable(d.name ?? 'tool', 80)
+      const detail = printable(d.detail, 2000)
+      const m: InspectMessage = {
+        role: 'tool',
+        step: 'tool',
+        name,
+        detail,
+        text: `${name} ${oneLine(d.about || detail, 140)}`.trim()
+      }
+      out.push(m)
+      if (d.id) stepOf.set(d.id, m)
+    } else if (d.kind === 'diff' || d.kind === 'file') {
+      const lines = (d.hunks ?? []).flatMap((h) => [
+        ...(h.removed ?? []).map((l) => `- ${l}`),
+        ...(h.added ?? []).map((l) => `+ ${l}`)
+      ])
       out.push({
         role: 'tool',
-        text: `${d.name ?? 'tool'} ${(d.detail ?? '').slice(0, 140)}`.trim()
+        step: d.kind,
+        name: d.kind === 'diff' ? 'Edit' : 'Write',
+        detail: printable(d.file, 300),
+        result: printable(lines.join('\n'), 3000),
+        text: `${d.kind === 'diff' ? 'Edit' : 'Write'} ${printable(d.file, 200)}`.trim()
       })
-    else if (d.kind === 'tool_result' && d.ok === false)
-      out.push({ role: 'tool', text: `failed: ${(d.summary ?? '').slice(0, 200)}`, failed: true })
+    } else if (d.kind === 'thinking' && d.text) {
+      out.push({
+        role: 'tool',
+        step: 'thinking',
+        name: 'Thinking',
+        result: printable(d.text, 3000),
+        text: `Thinking ${oneLine(printable(d.text, 300), 140)}`
+      })
+    } else if (d.kind === 'tool_result') {
+      const step = d.toolId ? stepOf.get(d.toolId) : undefined
+      const summary = printable(d.summary, 3000)
+      if (step) {
+        step.result = summary
+        if (d.ok === false) step.failed = true
+      } else if (d.ok === false)
+        out.push({
+          role: 'tool',
+          step: 'tool',
+          name: 'failed',
+          result: summary,
+          failed: true,
+          text: `failed: ${oneLine(summary, 200)}`
+        })
+    }
   }
   return out.slice(-max)
 }

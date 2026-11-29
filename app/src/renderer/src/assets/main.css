@@ -19620,20 +19620,63 @@ button.easy-run-agent {
 .cd-insp-bubble .md > :last-child {
   margin-bottom: 0;
 }
+.cd-insp-body > * {
+  /* The body is a scrolling flex column: without this a row that can clip (overflow hidden) is
+     the one flex squeezes first, so tool steps became thin grey slivers. Rows keep their height. */
+  flex-shrink: 0;
+}
 .cd-insp-tool {
-  padding: 4px 9px;
   border-radius: 8px;
   background: var(--hover);
   color: var(--text-secondary);
   font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11.5px;
   line-height: 1.4;
+  min-width: 0;
+}
+.cd-insp-tool-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 24px;
+  padding: 4px 9px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cd-insp-tool-line:disabled {
+  cursor: default;
+}
+.cd-insp-tool-name {
+  flex: none;
+  font-weight: 600;
+  color: var(--text-primary, inherit);
+}
+.cd-insp-tool-prev {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.cd-insp-tool.failed {
-  color: #d9534f;
+.cd-insp-tool-full {
+  margin: 0;
+  padding: 6px 9px 8px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
+  font: inherit;
+  user-select: text;
+}
+.cd-insp-tool.failed,
+.cd-insp-tool.failed .cd-insp-tool-name {
+  color: var(--danger, #d9534f);
 }
 .cd-insp-send {
   display: flex;

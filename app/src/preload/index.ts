@@ -1343,7 +1343,17 @@ export interface CoveApi {
   conductorPeek: (chatId: string) => Promise<string>
   conductorMessages: (
     chatId: string
-  ) => Promise<{ role: 'user' | 'agent' | 'tool'; text: string; failed?: boolean }[]>
+  ) => Promise<
+    {
+      role: 'user' | 'agent' | 'tool'
+      text: string
+      failed?: boolean
+      name?: string
+      detail?: string
+      result?: string
+      step?: 'tool' | 'diff' | 'file' | 'thinking'
+    }[]
+  >
   conductorSend: (chatId: string, text: string) => Promise<{ ok: boolean; error?: string }>
   conductorAnswer: (workspaceId: string, requestId: string, approve: boolean) => Promise<boolean>
   conductorEnable: (workspaceId: string, adoptChatIds: string[]) => Promise<ConductorState | null>
