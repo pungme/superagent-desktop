@@ -9,6 +9,7 @@ let sent: { chatId: string; text: string }[]
 let toldMain: string[]
 let generating: Set<string>
 let stopped: Set<string>
+let tellOk = true
 let keeper: ReturnType<typeof createKeeper>
 
 beforeEach(() => {
@@ -28,6 +29,7 @@ beforeEach(() => {
   connectChat(db, 'w1', 'wk')
   sent = []
   toldMain = []
+  tellOk = true
   generating = new Set()
   stopped = new Set()
   keeper = createKeeper({
@@ -40,7 +42,10 @@ beforeEach(() => {
       keeper.onEvent(chatId, { kind: 'user', text })
       return { ok: true }
     },
-    tellMain: async (_m, text) => void toldMain.push(text),
+    tellMain: async (_m, text) => {
+      toldMain.push(text)
+      return { ok: tellOk }
+    },
     stopped: (id) => stopped.has(id),
     changed: () => undefined,
     delayMs: 1000
@@ -84,6 +89,25 @@ describe('Conductor keeps a worker session going', () => {
     expect(row().note).toMatch(/^Needs you: it needs credentials/)
     await turn('I still need your API key for the mail service.')
     expect(toldMain).toHaveLength(1)
+  })
+
+  it('tries again to tell Main when the first telling failed', async () => {
+    tellOk = false
+    await turn('I need your API key for the mail service before I can go on.')
+    tellOk = true
+    await turn('I still need your API key for the mail service.')
+    expect(toldMain).toHaveLength(2)
+    await turn('I still need your API key for the mail service.')
+    expect(toldMain).toHaveLength(2)
+  })
+
+  it('a lost echo of our nudge does not eat the next message from the person', async () => {
+    await turn('Want me to continue?')
+    vi.setSystemTime(Date.now() + 60_000)
+    keeper.onEvent('wk', { kind: 'user', text: 'a message from the person' })
+    // fresh run: the cap starts again
+    for (let i = 0; i < 6; i++) await turn(`Step ${'c'.repeat(i + 1)} done. Shall I proceed?`)
+    expect(sent.length).toBe(7)
   })
 
   it('respects the per-session switch', async () => {

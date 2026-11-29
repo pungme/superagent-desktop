@@ -25,7 +25,7 @@ export interface KeeperDeps {
   /** Deliver text to a session as if the person typed it. */
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** Say something to Main so it tells the person. */
-  tellMain: (mainChatId: string, text: string) => Promise<unknown>
+  tellMain: (mainChatId: string, text: string) => Promise<{ ok: boolean }>
   /** The session was stopped on purpose a moment ago. */
   stopped: (chatId: string) => boolean
   changed: (workspaceId: string) => void
@@ -46,7 +46,8 @@ export function createKeeper(deps: KeeperDeps): {
 } {
   const runs = new Map<string, KeepRun>()
   const turns = new Map<string, Turn>()
-  const nudging = new Set<string>()
+  /** Our own nudge on its way into a session, with when: a late or lost echo must not eat the person's message. */
+  const nudging = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const told = new Map<string, string>()
 
@@ -83,7 +84,7 @@ export function createKeeper(deps: KeeperDeps): {
     const name = row.title || label
 
     if (decision.act === 'nudge') {
-      nudging.add(chatId)
+      nudging.set(chatId, Date.now())
       const sent = await deps.send(chatId, decision.text)
       if (!sent.ok) {
         nudging.delete(chatId)
@@ -97,18 +98,18 @@ export function createKeeper(deps: KeeperDeps): {
     } else if (decision.act === 'stop' || decision.act === 'tell') {
       const note =
         decision.act === 'tell' ? `Needs you: ${decision.note}` : `Stopped: ${decision.note}`
-      // Say it once per stop, not on every idle check.
+      // Say it once per stop, not on every idle check; a telling that failed is tried again.
       if (told.get(chatId) !== note) {
-        told.set(chatId, note)
         setKeepNote(db, chatId, note)
         deps.changed(info.workspaceId)
-        await deps
+        const said = await deps
           .tellMain(
             info.chatId,
             `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
               `Tell the person in one or two plain sentences what it is waiting for, and do not start or message anything for it.`
           )
-          .catch(() => undefined)
+          .catch(() => ({ ok: false }))
+        if (said?.ok !== false) told.set(chatId, note)
       }
     }
     return decision
@@ -118,7 +119,9 @@ export function createKeeper(deps: KeeperDeps): {
     if (data.kind === 'user') {
       // Our own nudge arrives as a user message too; anything else is the person (or Main) writing,
       // which starts a new run with fresh limits.
-      if (nudging.delete(chatId)) return
+      const at = nudging.get(chatId)
+      nudging.delete(chatId)
+      if (at !== undefined && Date.now() - at < 30_000) return
       runs.delete(chatId)
       told.delete(chatId)
       return

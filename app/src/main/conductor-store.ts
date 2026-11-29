@@ -323,6 +323,12 @@ export function remember(
   now = Date.now()
 ): void {
   ensureMemory(db)
+  // "Sidebar" and "sidebar " are one topic: update the entry that is there, whatever its case.
+  const clean = key.trim().slice(0, 120)
+  const same = db
+    .prepare('SELECT key FROM conductor_memory WHERE workspaceId = ? AND lower(key) = lower(?)')
+    .get(workspaceId, clean) as { key: string } | undefined
+  if (same) key = same.key
   db.prepare(
     `INSERT INTO conductor_memory (workspaceId, key, kind, text, updatedAt) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(workspaceId, key) DO UPDATE SET kind = excluded.kind, text = excluded.text, updatedAt = excluded.updatedAt`
@@ -333,8 +339,8 @@ export function forget(db: Db, workspaceId: string, key: string): boolean {
   ensureMemory(db)
   return (
     db
-      .prepare('DELETE FROM conductor_memory WHERE workspaceId = ? AND key = ?')
-      .run(workspaceId, key).changes > 0
+      .prepare('DELETE FROM conductor_memory WHERE workspaceId = ? AND lower(key) = lower(?)')
+      .run(workspaceId, key.trim()).changes > 0
   )
 }
 

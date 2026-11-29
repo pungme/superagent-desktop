@@ -1,4 +1,5 @@
 import { ipcMain, WebContents } from 'electron'
+import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
 import { EventEmitter } from 'events'
 import { randomUUID } from 'crypto'
@@ -680,6 +681,9 @@ function notifyResumeLost(
  */
 export function replyPrefix(reply: { role: 'user' | 'assistant'; text: string }): string {
   const quoted = reply.text.replace(/\s+/g, ' ').trim().slice(0, 400)
+  // A message that was only a picture quotes as nothing: say so, so the agent looks for the picture.
+  if (!quoted && reply.role === 'user')
+    return `> Replying to my earlier message, which was a picture with no text. Find it under the recent attachments or the saved images and Read it before answering; do not say nothing is attached.\n\n`
   return `> Replying to ${reply.role === 'user' ? 'my' : 'your'} earlier message:\n> "${quoted}"\n\n`
 }
 
@@ -830,6 +834,7 @@ export function sendToAgent(
   if (images.length > 0) {
     paths = images.map((im) => saveImageForAgent(im)).filter((p): p is string => !!p)
     if (paths.length > 0) {
+      if (session.chatId) noteAttachments(session.chatId, origText, paths)
       // The inline image below is the fast path, but it does NOT survive a
       // mid-turn message or a resumed session (see saveImageForAgent) — which is
       // when the model would otherwise say "the image didn't come through". So

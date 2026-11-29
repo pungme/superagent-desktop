@@ -2,13 +2,16 @@ import { describe, it, expect } from 'vitest'
 import {
   autoTitle,
   cleanTitle,
+  closeGate,
+  ticketOfNewWork,
   sessionForTicket,
   ticketKeyIn,
   buildManifest,
   conductorPrompt,
   overlaps,
   parseTicketRef,
-  ticketLabel
+  ticketLabel,
+  type ConductorSession
 } from './conductor'
 
 describe('conductor helpers', () => {
@@ -94,7 +97,7 @@ describe('conductor helpers', () => {
       expect(p).not.toContain('talk it over first and ask before')
     }
     // Merging and discarding still wait for the person.
-    expect(conductorPrompt('confirm')).toContain('Merge only after the person says yes')
+    expect(conductorPrompt('confirm')).toContain('only after the person says yes')
     expect(conductorPrompt('confirm')).toContain('Discard changes & close')
   })
 })
@@ -150,7 +153,44 @@ describe('titles: name the work only', () => {
     expect(p).toContain('no "Conductor …" inside Conductor')
     expect(p).toContain('WD-231')
     expect(p).toContain('conductor_rename_session')
-    expect(p).toContain('Never end a message with "shall I…?"')
+    expect(p).toContain('never end a message with "shall I…?"')
+  })
+})
+
+describe('routing checklist', () => {
+  it('is explicit and in order, biased to more sessions, and names the wrong cases', () => {
+    const p = conductorPrompt('auto')
+    const marks = [
+      '(1) Reuse a session only when',
+      '(2) A different topic gets its own new session',
+      '(3) A session with a long queue',
+      '(4) When the owning session is busy',
+      '(5) Never ask which session'
+    ]
+    const at = marks.map((m) => p.indexOf(m))
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+    expect(p).toContain('The bias is toward MORE sessions')
+    expect(p).toContain('NOT a reason to reuse a session')
+    expect(p).toContain('WD-231')
+    expect(p).toContain('ten different topics queued behind one agent')
+    expect(p).not.toContain('never start a parallel session on the same files')
+  })
+
+  it('flags a long queue in the list', () => {
+    const s = (messages: number): ConductorSession => ({
+      chatId: 'c',
+      title: 'Sidebar',
+      ticket: 101,
+      summary: '',
+      status: 'working',
+      updatedAt: 0,
+      messages
+    })
+    const text = (n: number): string =>
+      buildManifest({ project: 'P', routing: 'auto', sessions: [s(n)], unlinked: [] })
+    expect(text(60)).toContain('Long queue: #101 has 60 messages')
+    expect(text(5)).not.toContain('Long queue')
   })
 })
 
@@ -167,5 +207,35 @@ describe('guard: a ticket that already has a session', () => {
   it('finds nothing for another ticket, or no ticket', () => {
     expect(sessionForTicket(sessions, 'WD-232')).toBeUndefined()
     expect(sessionForTicket(sessions, null)).toBeUndefined()
+  })
+})
+
+describe('closing: no unmerged work closed without the ask', () => {
+  const base = { hasCopy: true, generating: false }
+  it('asks when commits are unmerged, and when git said nothing at all', () => {
+    expect(closeGate({ ...base, unmerged: 3, branch: 'b' })).toEqual({ ok: false, why: 'unmerged' })
+    expect(closeGate({ ...base })).toEqual({ ok: false, why: 'unknown' })
+  })
+  it('closes a clean branch, or any session once `how` is given', () => {
+    expect(closeGate({ ...base, unmerged: 0, branch: 'b' })).toEqual({ ok: true })
+    expect(closeGate({ ...base, unmerged: 2, branch: 'b', how: 'keep' })).toEqual({ ok: true })
+    expect(closeGate({ ...base, how: 'keep' })).toEqual({ ok: true })
+    expect(closeGate({ hasCopy: false, generating: false })).toEqual({ ok: true })
+  })
+  it('never merges under a session that is still working', () => {
+    expect(
+      closeGate({ ...base, unmerged: 2, branch: 'b', how: 'merge', generating: true })
+    ).toEqual({
+      ok: false,
+      why: 'working'
+    })
+  })
+})
+
+describe('guard: only the work the task is about counts as that ticket', () => {
+  it('takes the title id, or an id the task opens with, not one it merely mentions', () => {
+    expect(ticketOfNewWork('WD-231 Plan it', 'x')).toBe('WD-231')
+    expect(ticketOfNewWork('Plan it', 'WD-231: build the thing')).toBe('WD-231')
+    expect(ticketOfNewWork('Pricing page', 'Redesign it. Related to WD-231.')).toBeNull()
   })
 })

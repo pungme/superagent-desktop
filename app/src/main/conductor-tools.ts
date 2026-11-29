@@ -5,8 +5,9 @@ import {
   buildManifest,
   autoTitle,
   cleanTitle,
+  closeGate,
   sessionForTicket,
-  ticketKeyIn,
+  ticketOfNewWork,
   ticketLabel,
   type ConductorSession
 } from '../shared/conductor'
@@ -40,6 +41,8 @@ import { broadcastToWindows } from './util'
 import { conductorPrompt } from '../shared/conductor'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
+import { setAttachmentSink } from './attachment-log'
+import { existsSync } from 'node:fs'
 
 /**
  * Whether a chat's agent is working. Handed in by index.ts rather than imported: the event log
@@ -331,6 +334,34 @@ export function recordSession(chatId: string, extra: { task?: string } = {}): vo
 }
 
 /**
+ * The pictures the person sent to Main, kept in its memory (one row, newest last) so they survive
+ * compaction and a restart: an image-only message arrives with no text, and a reply that quotes one
+ * quotes nothing. The turn prefix lists them with their paths so Main Reads them.
+ */
+const ATTACH_KEY = 'recent attachments'
+setAttachmentSink((chatId, text, paths) => {
+  const info = conductorOfMain(getDb(), chatId)
+  if (!info) return
+  const before = recall(getDb(), info.workspaceId, { limit: 500 }).find((r) => r.key === ATTACH_KEY)
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  const said = text.replace(/\s+/g, ' ').trim().slice(0, 80)
+  const lines = [
+    ...(before?.text.split('\n').filter(Boolean) ?? []),
+    `${stamp} ${paths.join(' ')}${said ? ` (with: "${said}")` : ' (no text)'}`
+  ].slice(-8)
+  remember(getDb(), info.workspaceId, ATTACH_KEY, 'fact', lines.join('\n'))
+})
+
+/** The saved pictures that still exist, newest last, as lines for the turn prefix. */
+export function attachmentLines(workspaceId: string): string[] {
+  const row = recall(getDb(), workspaceId, { limit: 500 }).find((r) => r.key === ATTACH_KEY)
+  return (row?.text.split('\n') ?? []).filter((l) => {
+    const paths = l.match(/\/\S+/g) ?? []
+    return paths.length > 0 && paths.every((p) => existsSync(p))
+  })
+}
+
+/**
  * What goes in front of each message to Main, for its agent only (never the transcript): the
  * session list as it is now, the project's git state and open to-dos, and the index of what it
  * has saved. So Main never works from a stale picture, and its own memory survives compaction.
@@ -372,6 +403,21 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
       `From your saved memory, matching this message:\n${relevant
         .map((r) => `[${r.kind}] ${r.key}\n${r.text.slice(0, 1200)}`)
         .join('\n\n')}`
+    )
+  // What the person decided, preferred or directed, newest first: short, so it survives compaction.
+  const decided = recall(getDb(), info.workspaceId, { limit: 500 })
+    .filter((r) => r.kind === 'decision' || r.kind === 'preference' || r.kind === 'plan')
+    .slice(0, 8)
+  if (decided.length)
+    parts.push(
+      `Recent decisions and directions (conductor_recall has the full text):\n${decided
+        .map((r) => `- ${r.key}: ${r.text.replace(/\s+/g, ' ').slice(0, 160)}`)
+        .join('\n')}`
+    )
+  const pics = attachmentLines(info.workspaceId)
+  if (pics.length)
+    parts.push(
+      `Pictures the person sent earlier (Read the path to see one; a message with no text, or a reply quoting one, is about these):\n${pics.join('\n')}`
     )
   const mem = memoryIndex(getDb(), info.workspaceId)
   parts.push(
@@ -496,13 +542,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
+      const wanted = ticketOfNewWork(title ?? '', task)
       const dup = sessionForTicket(
         listSessions(getDb(), c.workspaceId, { includeClosed: true }),
-        ticketKeyIn(title ?? '') ?? ticketKeyIn(task)
+        wanted
       )
       if (dup)
         return said(
-          `No new session started: ${ticketKeyIn(title ?? '') ?? ticketKeyIn(task)} already has one, "${dup.title}" (${dup.ticket != null ? ticketLabel(dup.ticket) : dup.chatId}${dup.closedAt != null ? ', closed' : ''}). ` +
+          `No new session started: ${wanted} already has one, "${dup.title}" (${dup.ticket != null ? ticketLabel(dup.ticket) : dup.chatId}${dup.closedAt != null ? ', closed' : ''}). ` +
             `${dup.closedAt != null ? 'Reopen it with conductor_reopen_session, then ' : ''}send the work to it with conductor_send_to_session instead. Start a new session only for a different ticket or topic.`,
           true
         )
@@ -534,7 +581,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     },
     async ({ ticket, chatId, text }) => {
       const s = find({ ticket, chatId })
-      if (!s || s.closedAt != null) return notFound()
+      if (!s) return notFound()
+      // Work for a finished session goes to it: bring it back first rather than refuse.
+      if (s.closedAt != null) {
+        reopenSession(getDb(), s.chatId)
+        refresh()
+      }
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(s.chatId, text)
       return sent.ok
@@ -586,10 +638,23 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const s = find({ ticket, chatId })
       if (!s) return notFound()
       const chat = getChat(s.chatId)
-      const unmerged = chat?.cwd ? ((await freshGit(chat.cwd)).unmerged ?? 0) : 0
-      if (unmerged && !how)
+      const git = chat?.cwd ? await freshGit(chat.cwd) : {}
+      const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+      const gate = closeGate({
+        // A folder that is gone (merged and removed) has nothing left to lose.
+        hasCopy: !!chat?.cwd && existsSync(chat.cwd),
+        unmerged: git.unmerged,
+        branch: git.branch,
+        how,
+        generating: isGenerating(s.chatId)
+      })
+      if (!gate.ok)
         return said(
-          `${s.ticket != null ? ticketLabel(s.ticket) : s.title} has ${unmerged} commit(s) not in the main branch. Ask the person: merge them and close, or close and keep the branch. Then call this again with how.`,
+          gate.why === 'working'
+            ? `${label} is still working, so it cannot be merged now. Wait for it to finish, or close it with how 'keep'.`
+            : gate.why === 'unmerged'
+              ? `${label} has ${git.unmerged} commit(s) not in the main branch. Ask the person: merge them and close, or close and keep the branch. Then call this again with how.`
+              : `Could not read ${label}'s git state, so it is not closed. If its work is safe, close it with how 'keep'; otherwise ask the person.`,
           true
         )
       if (how === 'merge' && chat?.cwd) {

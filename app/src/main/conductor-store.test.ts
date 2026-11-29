@@ -158,3 +158,16 @@ describe('conductor rows', () => {
     expect(memoryIndex(db, 'w3')).toBe('')
   })
 })
+
+describe('memory keys are one per topic', () => {
+  it('saving a key again in another case updates it instead of adding a copy', () => {
+    remember(db, 'w1', 'Sidebar', 'decision', 'own section', 1)
+    remember(db, 'w1', ' sidebar ', 'decision', 'own section, no tabs', 2)
+    const rows = recall(db, 'w1', { query: 'sidebar' })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].key).toBe('Sidebar')
+    expect(rows[0].text).toBe('own section, no tabs')
+    expect(forget(db, 'w1', 'SIDEBAR')).toBe(true)
+    expect(recall(db, 'w1', { query: 'sidebar' })).toHaveLength(0)
+  })
+})

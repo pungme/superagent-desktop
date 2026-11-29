@@ -201,6 +201,30 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
       title: 'Conductor: Header on every page'
     })
     expect(renamed).toContain('"Header on every page"')
+
+    // Closed Done session, new work for its ticket: refused as a new session, and a send brings it back.
+    await tool('conductor_close_session', { ticket: 104, how: 'keep' })
+    const closed = await page.evaluate(
+      async (id) =>
+        (await window.cove.conductorGet(id))!.sessions.find((x) => x.ticket === 104)?.status,
+      wsId
+    )
+    expect(closed).toBe('closed')
+    expect(
+      await tool('conductor_spawn_session', { task: 'Build it.', title: 'WD-231 Build it' })
+    ).toContain('Reopen it with conductor_reopen_session')
+    await tool('conductor_send_to_session', { ticket: 104, text: 'Now plan and build it.' })
+    await expect
+      .poll(
+        async () =>
+          page.evaluate(
+            async (id) =>
+              (await window.cove.conductorGet(id))!.sessions.find((x) => x.ticket === 104)?.status,
+            wsId
+          ),
+        { timeout: 20_000 }
+      )
+      .not.toBe('closed')
   } finally {
     await app.close()
     for (const d of [data, proj, fake, home]) rmSync(d, { recursive: true, force: true })
