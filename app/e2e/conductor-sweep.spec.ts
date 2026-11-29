@@ -162,12 +162,13 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     await page.getByTestId('conductor-session').first().hover()
     await page.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(2)
-    await expect(page.locator('.cd-grp-head.fold')).toContainText('1')
+    await expect(page.getByTestId('conductor-filter-closed')).toContainText('1')
     await expect(panel).toContainText('Agents 2')
-    await page.locator('.cd-grp-head.fold').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(3)
+    await page.getByTestId('conductor-filter-closed').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(1)
     await page.getByRole('button', { name: 'Reopen' }).click({ force: true })
-    await expect(page.locator('.cd-grp-head.fold')).toHaveCount(0)
+    await expect(page.getByTestId('conductor-filter-closed')).toContainText('0')
+    await page.getByTestId('conductor-filter-active').click()
     await expect(panel).toContainText('Agents 3')
 
     // A permission waiting: a short line, and Approve answers it.
@@ -197,7 +198,7 @@ test('empty Conductor: says what to do, no stray group headers', async () => {
     await t.page.getByTestId('sidebar-conductor-row').click()
     const panel = t.page.getByTestId('conductor-panel')
     await expect(panel).toContainText('No agents yet')
-    await expect(t.page.locator('.cd-grp')).toHaveCount(0)
+    await expect(t.page.locator('.cr')).toHaveCount(0)
     await shot(t.page, 'empty')
   } finally {
     await t.app.close()
@@ -234,9 +235,9 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     await expect(page.getByTestId('conductor-session')).toHaveCount(14)
     // Closed folds and unfolds; the header count leaves closed ones out.
     await expect(panel).toContainText('Agents 14')
-    await page.locator('.cd-grp-head.fold').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(17)
-    await page.locator('.cd-grp-head.fold').click()
+    await page.getByTestId('conductor-filter-closed').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(3)
+    await page.getByTestId('conductor-filter-active').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(14)
     await shot(page, 'many-light')
     // To-dos open on the left, the list goes narrow; an agent opens in the narrow column.

@@ -272,8 +272,9 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await panel.getByTestId('conductor-session').first().hover()
     await panel.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(1)
-    await panel.locator('.cd-grp-head.fold').click()
+    await panel.getByTestId('conductor-filter-closed').click()
     await panel.getByRole('button', { name: 'Reopen' }).click({ force: true })
+    await panel.getByTestId('conductor-filter-active').click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
 
     // Main spawns another: its row appears (fresh) and settles after a moment.
@@ -443,7 +444,10 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await expect(page.getByTestId('conductor-inspector')).toBeVisible({ timeout: 10_000 })
     await page.locator('.cd-insp-back').click()
     await expect(
-      page.getByTestId('conductor-session').filter({ hasText: /pricing/i }).first()
+      page
+        .getByTestId('conductor-session')
+        .filter({ hasText: /pricing/i })
+        .first()
     ).toBeVisible()
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-4-receipt.png') })

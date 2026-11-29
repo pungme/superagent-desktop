@@ -6,6 +6,9 @@ import {
   agentTopic,
   groupSessions,
   humanApproval,
+  orderAgents,
+  GROUP_LABEL,
+  type AgentFilter,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -103,6 +106,7 @@ export function ConductorPanel({
   // Closed starts folded; a search opens it. Which rows show their detail; which show their command.
   const [closedOpen, setClosedOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<AgentFilter>('active')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [cmdOpen, setCmdOpen] = useState<Set<string>>(new Set())
   const toggle = (set: Set<string>, id: string): Set<string> => {
@@ -251,7 +255,7 @@ export function ConductorPanel({
     const id = ++pulseId.current
     setPulses((p) => [
       ...p.slice(-40),
-      { id, dir, y: Math.max(0, y), dur, delay, color, x: mini ? 14 : 21 }
+      { id, dir, y: Math.max(0, y), dur, delay, color, x: mini ? 14 : 15 }
     ])
     window.setTimeout(() => setPulses((p) => p.filter((q) => q.id !== id)), delay + dur + 400)
     return dur
@@ -356,6 +360,7 @@ export function ConductorPanel({
     )
 
   const groups = groupSessions(state.sessions, query)
+  const flat = orderAgents(state.sessions, filter, query)
   const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
   // Opening a session keeps this panel beside it (the side panel is remembered per conversation),
@@ -462,29 +467,25 @@ export function ConductorPanel({
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
-              <ReviewChip review={s.review} />
-              <span className="cr-when">
-                {[
-                  key,
-                  s.ticket != null ? ticketLabel(s.ticket) : '',
-                  s.messages ? `${s.messages.toLocaleString()} msgs` : '',
-                  s.account ?? '',
-                  when(s.updatedAt)
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+              <span
+                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}`}
+                data-testid="conductor-pill"
+              >
+                <i />
+                {GROUP_LABEL[groupSessions([s])[0]?.key ?? 'idle']}
               </span>
             </span>
-            {doing ? (
+            {fallback && !s.approval && <span className="cr-line">{fallback}</span>}
+            {doing && (
               <span className="cr-line live">
                 <i className="cr-live" />
                 {summaryLine(doing)}
               </span>
-            ) : fallback && !s.approval ? (
-              <span className="cr-line">{fallback}</span>
-            ) : null}
-            {hasChips && (
+            )}
+            {(hasChips || s.account || s.review) && (
               <span className="cr-chips">
+                {s.account && <span className="cr-chip account">{s.account}</span>}
+                <ReviewChip review={s.review} />
                 {s.branch && (
                   <span className="cr-chip" title={s.branch}>
                     <svg
@@ -523,6 +524,16 @@ export function ConductorPanel({
                 )}
               </span>
             )}
+            <span className="cr-when">
+              {[
+                key,
+                s.ticket != null ? ticketLabel(s.ticket) : '',
+                s.messages ? `${s.messages.toLocaleString()} msgs` : '',
+                when(s.updatedAt)
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
           </span>
         </button>
         {pics.length > 0 && (
@@ -819,17 +830,39 @@ export function ConductorPanel({
               onChange={(e) => setQuery(e.target.value)}
             />
           )}
-          {groups.length === 0 && (
+          {!mini && (
+            <span className="cd-seg cd-filters-row" data-testid="conductor-filters">
+              {(['active', 'needs', 'closed'] as const).map((f) => (
+                <button
+                  key={f}
+                  className={filter === f ? 'on' : ''}
+                  onClick={() => setFilter(f)}
+                  data-testid={`conductor-filter-${f}`}
+                >
+                  {f === 'active'
+                    ? 'Active'
+                    : f === 'needs'
+                      ? 'Needs you'
+                      : `Closed (${state.sessions.filter((x) => x.status === 'closed').length})`}
+                </button>
+              ))}
+            </span>
+          )}
+          {(mini ? groups.length === 0 : flat.length === 0) && (
             <p className="cd-hint">
               {searching
                 ? 'No agent matches.'
-                : 'No agents yet. Tell the Conductor what you want done.'}
+                : filter === 'needs' && !mini
+                  ? 'Nothing needs you.'
+                  : filter === 'closed' && !mini
+                    ? 'No closed agents.'
+                    : 'No agents yet. Tell the Conductor what you want done.'}
             </p>
           )}
-          {groups.length > 0 && (
+          {(mini ? groups.length > 0 : flat.length > 0) && (
             <div
               ref={treeRef}
-              className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}
+              className={`cd-tree${mini ? ' mini' : ' cards'}${fresh.length ? ' spawning' : ''}`}
               data-testid="conductor-tree"
             >
               <span className="cd-root" title="Conductor" />
@@ -868,44 +901,46 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {groups.map((g) => {
-                const folded = g.key === 'closed' && !closedOpen && !searching
-                return (
-                  <section key={g.key} className={`cd-grp ${g.key}`}>
-                    {g.key === 'closed' ? (
-                      <button
-                        className="cd-grp-head fold"
-                        aria-expanded={!folded}
-                        onClick={() => setClosedOpen((v) => !v)}
-                      >
-                        <i className="cd-grp-dot" />
-                        {g.label}
-                        <em>{g.items.length}</em>
-                        <svg
-                          viewBox="0 0 16 16"
-                          width="11"
-                          height="11"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
+              {!mini && flat.map(row)}
+              {mini &&
+                groups.map((g) => {
+                  const folded = g.key === 'closed' && !closedOpen && !searching
+                  return (
+                    <section key={g.key} className={`cd-grp ${g.key}`}>
+                      {g.key === 'closed' ? (
+                        <button
+                          className="cd-grp-head fold"
+                          aria-expanded={!folded}
+                          onClick={() => setClosedOpen((v) => !v)}
                         >
-                          <path d="M4 6l4 4 4-4" />
-                        </svg>
-                      </button>
-                    ) : (
-                      <div className="cd-grp-head">
-                        <i className="cd-grp-dot" />
-                        {g.label}
-                        <em>{g.items.length}</em>
-                      </div>
-                    )}
-                    {!folded && g.items.map(row)}
-                  </section>
-                )
-              })}
+                          <i className="cd-grp-dot" />
+                          {g.label}
+                          <em>{g.items.length}</em>
+                          <svg
+                            viewBox="0 0 16 16"
+                            width="11"
+                            height="11"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
+                          >
+                            <path d="M4 6l4 4 4-4" />
+                          </svg>
+                        </button>
+                      ) : (
+                        <div className="cd-grp-head">
+                          <i className="cd-grp-dot" />
+                          {g.label}
+                          <em>{g.items.length}</em>
+                        </div>
+                      )}
+                      {!folded && g.items.map(row)}
+                    </section>
+                  )
+                })}
             </div>
           )}
         </div>

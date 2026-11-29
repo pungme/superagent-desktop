@@ -453,11 +453,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'told you to release it when the work is done; otherwise ask for that go with an ask block.',
     // 9. Verification.
     'Verify work, do not only route it. Several agents pushing into one file with nobody looking at the combined result once left a whole UI unstyled. So you check, with an INDEPENDENT reviewer (conductor_review), automatically and without asking the person: ' +
-      '(a) before you propose landing a finished agent\'s work (Superagent tells you with a [Superagent] message when one needs it); ' +
+      "(a) before you propose landing a finished agent's work (Superagent tells you with a [Superagent] message when one needs it); " +
       '(b) after two or more agents changed the same files or a shared stylesheet or schema: a check of the combined result on current main (target "main"); ' +
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
-      'Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person\'s own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author\'s summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. ' +
-      'Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer\'s screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent\'s row shows a chip (reviewing, verified, needs fixes).',
+      "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
+      "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes).",
     how
   ].join('\n\n')
 }
@@ -532,6 +532,30 @@ export function groupSessions(
         .sort((a, b) => b.updatedAt - a.updatedAt)
     }))
     .filter((g) => g.items.length > 0)
+}
+
+export type AgentFilter = 'active' | 'needs' | 'closed'
+
+/**
+ * The cards list: one flat order. Needs you first, then Working, then the rest by recency.
+ * Active hides Closed; Needs you and Closed show just those; a search looks through all of them.
+ */
+export function orderAgents(
+  sessions: ConductorSession[],
+  filter: AgentFilter,
+  query = ''
+): ConductorSession[] {
+  const q = query.trim().toLowerCase()
+  const rank = (s: ConductorSession): number =>
+    s.status === 'needs-you' ? 0 : s.status === 'working' ? 1 : s.status === 'closed' ? 3 : 2
+  return sessions
+    .filter((s) => {
+      if (q) return `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
+      if (filter === 'closed') return s.status === 'closed'
+      if (filter === 'needs') return s.status === 'needs-you'
+      return s.status !== 'closed'
+    })
+    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
 }
 
 export type AgentTopic =

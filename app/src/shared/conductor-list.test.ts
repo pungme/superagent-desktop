@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { groupSessions, humanApproval, plainText, type ConductorSession } from './conductor'
+import {
+  orderAgents,
+  groupSessions,
+  humanApproval,
+  plainText,
+  type ConductorSession
+} from './conductor'
 
 const s = (over: Partial<ConductorSession>): ConductorSession => ({
   chatId: Math.random().toString(36),
@@ -63,5 +69,28 @@ describe('agentTopic', () => {
   it('lets the Conductor override, and ignores an unknown override', () => {
     expect(t('Fix the header', 'docs')).toBe('docs')
     expect(t('Fix the header', 'nonsense')).toBe('bug')
+  })
+})
+
+describe('orderAgents', () => {
+  const list = [
+    s({ title: 'idle old', updatedAt: 1 }),
+    s({ title: 'work', status: 'working', updatedAt: 2 }),
+    s({ title: 'ask', status: 'needs-you', updatedAt: 0 }),
+    s({ title: 'idle new', updatedAt: 9 }),
+    s({ title: 'gone', status: 'closed' })
+  ]
+  it('puts Needs you, then Working, then the rest by recency', () => {
+    expect(orderAgents(list, 'active').map((x) => x.title)).toEqual([
+      'ask',
+      'work',
+      'idle new',
+      'idle old'
+    ])
+  })
+  it('filters Needs you and Closed, and a search looks through everything', () => {
+    expect(orderAgents(list, 'needs').map((x) => x.title)).toEqual(['ask'])
+    expect(orderAgents(list, 'closed').map((x) => x.title)).toEqual(['gone'])
+    expect(orderAgents(list, 'active', 'gon').map((x) => x.title)).toEqual(['gone'])
   })
 })

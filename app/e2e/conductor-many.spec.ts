@@ -140,8 +140,10 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
       await page.screenshot({ path: join(process.env.SHOT, 'many-full.png') })
     }
     // Closed is folded until opened.
-    await page.locator('.cd-grp-head.fold').click()
-    await expect(page.getByTestId('conductor-session')).toHaveCount(17)
+    await page.getByTestId('conductor-filter-closed').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(2)
+    await page.getByTestId('conductor-filter-active').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
     // To-dos open on the left; the list shrinks to the narrow one.
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.waitForTimeout(700)

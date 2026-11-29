@@ -27,7 +27,12 @@ export async function expectConductorStyled(
         height: act.height,
         radius: act.borderTopLeftRadius
       },
-      row: row && { position: row.position },
+      row: row && {
+        position: row.position,
+        radius: row.borderTopLeftRadius,
+        border: row.borderTopWidth,
+        shadow: row.boxShadow
+      },
       icon: icon && { display: icon.display, radius: icon.borderTopLeftRadius },
       search: search && { radius: search.borderTopLeftRadius, width: search.width },
       pill: pill && { display: pill.display, radius: pill.borderTopLeftRadius }
@@ -43,6 +48,12 @@ export async function expectConductorStyled(
     expect(r.act!.height, msg('.cr-act height')).toBe('24px')
   }
   expect(r.row?.position, msg('.cr row')).toBe('relative')
+  // Wide list: each agent is its own bordered, rounded card with a soft shadow.
+  if (!opts.mini) {
+    expect(r.row?.radius, msg('.cr card radius')).toBe('14px')
+    expect(r.row?.border, msg('.cr card border')).toBe('1px')
+    expect(r.row?.shadow, msg('.cr card shadow')).not.toBe('none')
+  }
   expect(r.icon?.display, msg('.cr-icon tile')).toMatch(/^(inline-)?flex$/)
   expect(r.icon?.radius, msg('.cr-icon tile')).toBe('6px')
   if (!opts.mini) expect(r.search?.radius, msg('.cd-search')).toBe('8px')
