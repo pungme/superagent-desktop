@@ -311,7 +311,7 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, text + '\\n---\\n')
-    if (text.includes('ROUTE-IT')) out({ type: 'assistant', message: { id: 'r' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + Date.now(), name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 101, text: 'Please also check the footer spacing.' } }] } })
+    if (text.includes('ROUTE-IT')) out({ type: 'assistant', message: { id: 'r' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + Date.now(), name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 101, text: 'Please also check the footer spacing.' } }, { type: 'tool_use', id: 'tv' + Date.now(), name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 102, text: 'Second note for the pricing page.' } }] } })
     out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'I fixed the header so it never wraps. Everything else is as it was.' }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
@@ -430,9 +430,28 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await input.press('Enter')
     const receipt = page.locator('.easy-receipt.sent:visible').first()
     await expect(receipt).toBeVisible({ timeout: 20_000 })
-    await expect(receipt).toContainText('Sent to an agent')
+    // The receipt names its target (title, number chip), and two in a row each name their own.
+    await expect(receipt).toContainText('Sent to')
+    await expect(receipt.getByTestId('receipt-agent')).toContainText('Fix the header')
+    await expect(receipt.getByTestId('receipt-agent')).toContainText('#101')
+    await expect(receipt.getByTestId('receipt-preview')).toContainText('footer spacing')
+    const second = page.locator('.easy-receipt.sent:visible').nth(1)
+    await expect(second.getByTestId('receipt-agent')).toContainText(/pricing/i)
+    await expect(second.getByTestId('receipt-agent')).toContainText('#102')
+    // Clicking the name opens that agent beside Main and pulses its row.
+    await second.getByTestId('receipt-agent').click()
+    await expect(page.getByTestId('conductor-inspector')).toBeVisible({ timeout: 10_000 })
+    await page.locator('.cd-insp-back').click()
+    await expect(
+      page.getByTestId('conductor-session').filter({ hasText: /pricing/i }).first()
+    ).toBeVisible()
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-4-receipt.png') })
+    if (process.env.SHOT) {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
+      await page.screenshot({ path: join(process.env.SHOT, 'conductor-4-receipt-dark.png') })
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+    }
 
     await receipt.getByTestId('receipt-move').click()
     if (process.env.SHOT)
@@ -444,7 +463,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
       .filter({ hasText: /pricing/i })
       .first()
       .click()
-    await expect(receipt).toContainText('Moved to')
+    await expect(receipt).toContainText('Moved from')
     await expect
       .poll(() => readFileSync(log, 'utf8'), { timeout: 20_000 })
       .toContain('Please also check the footer spacing.')

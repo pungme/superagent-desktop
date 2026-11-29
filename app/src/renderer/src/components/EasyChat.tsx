@@ -88,6 +88,14 @@ import {
 } from '../../../shared/agent-provider'
 import { bgLabel } from '../lib/bg-label'
 import {
+  AgentName,
+  ReceiptPreview,
+  findAgent,
+  useAgents,
+  type ReceiptRef
+} from './ConductorReceipt'
+import { agentIdOf } from '../../../shared/conductor'
+import {
   compactMentions,
   expandMentions,
   pillBefore,
@@ -212,6 +220,8 @@ interface ToolCall {
   imageCount?: number
   /** A Conductor routing call: what Main sent and to which session, so the receipt can move it. */
   route?: { text: string; ticket?: number; chatId?: string }
+  /** The agent a Conductor routing call points at: from its input, then its result. */
+  ref?: ReceiptRef
 }
 
 interface DiffHunk {
@@ -1239,11 +1249,26 @@ type Activity =
 
 /** The Conductor's routing, said as a receipt in Main ("✦ New agent · Fix the header"). */
 const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
-  conductor_spawn_session: { mark: '✦', word: 'New agent', kind: 'new' },
-  conductor_send_to_session: { mark: '↳', word: 'Sent to an agent', kind: 'sent' },
+  conductor_spawn_session: { mark: '✦', word: 'Started', kind: 'new' },
+  conductor_send_to_session: { mark: '↳', word: 'Sent to', kind: 'sent' },
   conductor_merge_session: { mark: '⇡', word: 'Merged', kind: 'merged' },
-  conductor_close_session: { mark: '✕', word: 'Closed an agent', kind: 'closed' },
-  conductor_adopt_session: { mark: '↪', word: 'Connected a chat', kind: 'sent' }
+  conductor_close_session: { mark: '✕', word: 'Closed', kind: 'closed' },
+  conductor_adopt_session: { mark: '↪', word: 'Connected', kind: 'sent' },
+  conductor_rename_session: { mark: '✎', word: 'Renamed', kind: 'renamed' },
+  conductor_reopen_session: { mark: '↺', word: 'Reopened', kind: 'new' }
+}
+
+/** The agent a routing call's input names (number, id, or a new agent's title). */
+function refOf(name: string, input: unknown): ReceiptRef | undefined {
+  if (!/conductor_[a-z_]+_session$/.test(name) || !input || typeof input !== 'object')
+    return undefined
+  const o = input as Record<string, unknown>
+  return {
+    chatId: typeof o.chatId === 'string' ? o.chatId : undefined,
+    ticket: typeof o.ticket === 'number' ? o.ticket : undefined,
+    title: typeof o.title === 'string' ? o.title : undefined,
+    how: typeof o.how === 'string' ? o.how : undefined
+  }
 }
 function receiptOf(name: string): { mark: string; word: string; kind: string } | null {
   const m = name.match(/^mcp__[a-z0-9-]+__(conductor_[a-z_]+)$/i)
@@ -1269,10 +1294,12 @@ function routeOf(name: string, input: unknown): ToolCall['route'] {
  */
 function MoveMenu({
   route,
-  workspaceId
+  workspaceId,
+  from
 }: {
   route: NonNullable<ToolCall['route']>
   workspaceId: string
+  from?: string
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<{ chatId: string; title: string; ticket: number | null }[]>([])
@@ -1290,7 +1317,12 @@ function MoveMenu({
       )
     )
   }, [open, workspaceId, route.chatId, route.ticket])
-  if (moved) return <span className="easy-receipt-moved">Moved to {moved}</span>
+  if (moved)
+    return (
+      <span className="easy-receipt-moved">
+        {from ? `Moved from ${from} to ${moved}` : `Moved to ${moved}`}
+      </span>
+    )
   const move = async (to: { chatId: string; title: string }): Promise<void> => {
     setOpen(false)
     const r = await window.cove.conductorSend(to.chatId, route.text)
@@ -1317,6 +1349,7 @@ function MoveMenu({
           setOpen((v) => !v)
         }}
         data-testid="receipt-move"
+        title={from ? `Move this message from ${from} to another agent` : 'Move to another agent'}
       >
         Move ▾
       </button>
@@ -1331,6 +1364,7 @@ function MoveMenu({
               style={{ left: at.x, top: at.y }}
               data-testid="receipt-move-menu"
             >
+              {from && <span className="easy-receipt-empty">Move from {from} to</span>}
               {list.length === 0 && <span className="easy-receipt-empty">No other session</span>}
               {list.map((x) => (
                 <button key={x.chatId} onClick={() => void move(x)}>
@@ -1345,19 +1379,55 @@ function MoveMenu({
   )
 }
 
+/** A routing receipt: what Main did, to which agent (named, with its icon and number). */
+function Receipt({
+  tool: t,
+  receipt,
+  workspaceId
+}: {
+  tool: ToolCall
+  receipt: { mark: string; word: string; kind: string }
+  workspaceId?: string
+}): React.JSX.Element {
+  const agents = useAgents(workspaceId ?? '')
+  const ref = t.ref ?? {}
+  const agent = agents ? findAgent(agents, ref) : undefined
+  const isClose = /close_session$/.test(t.name)
+  const word = isClose && ref.how === 'merge' ? 'Merged' : receipt.word
+  const isRename = /rename_session$/.test(t.name)
+  const isSpawn = /spawn_session$/.test(t.name)
+  const text = t.route?.text ?? ''
+  const involved = agent?.title || ref.title
+  return (
+    <span className={`easy-receipt ${receipt.kind}`} title={t.detail} data-testid="receipt">
+      <span className="easy-receipt-head">
+        <span className="easy-receipt-mark">{receipt.mark}</span>
+        <span className="easy-receipt-word">{word}</span>
+        {isRename && ref.from && (
+          <>
+            <span className="easy-receipt-old" title={ref.from}>
+              {ref.from}
+            </span>
+            <span className="easy-receipt-arrow">→</span>
+          </>
+        )}
+        <AgentName
+          agent={agent}
+          fallback={isSpawn || isRename ? ref.title : ref.ticket != null ? `#${ref.ticket}` : ''}
+        />
+        {receipt.kind === 'sent' && t.route && workspaceId && /send_to/.test(t.name) && (
+          <MoveMenu route={t.route} workspaceId={workspaceId} from={involved} />
+        )}
+      </span>
+      {text && <ReceiptPreview text={text} />}
+    </span>
+  )
+}
+
 function toolChip(t: ToolCall, cls: string, key: string, workspaceId?: string): React.JSX.Element {
   const receipt = receiptOf(t.name)
   if (receipt)
-    return (
-      <span key={key} className={`easy-receipt ${receipt.kind}`} title={t.detail}>
-        <span className="easy-receipt-mark">{receipt.mark}</span>
-        <span className="easy-receipt-word">{receipt.word}</span>
-        {t.detail && <span className="easy-receipt-detail">{t.detail}</span>}
-        {receipt.kind === 'sent' && t.route && workspaceId && (
-          <MoveMenu route={t.route} workspaceId={workspaceId} />
-        )}
-      </span>
-    )
+    return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
   const { icon, verb } = toolLabel(t.name)
   return (
     <span key={key} className={cls} title={t.detail}>
@@ -4089,7 +4159,8 @@ export function EasyChat({
                       name,
                       detail: toolDetail(block.input),
                       about: toolAbout(block.input),
-                      route: routeOf(name, block.input)
+                      route: routeOf(name, block.input),
+                      ref: refOf(name, block.input)
                     }
                   }
             // Keyed on the tool_use id, so a backend that re-states a call it
@@ -4162,6 +4233,26 @@ export function EasyChat({
             // says whether it has finished.
             const resultFor = typeof block.tool_use_id === 'string' ? block.tool_use_id : null
             if (resultFor) setStep((st) => (st && st.id === resultFor ? null : st))
+            // A Conductor routing result names the agent it acted on: the receipt reads it.
+            const named = agentIdOf(text)
+            if (resultFor && named) {
+              const renamed = /"([^"]*)" to "[^"]*"\.?/.exec(text)
+              setItems((prev) => {
+                const at = prev.findIndex((it) => it.kind === 'tool' && it.tool.id === resultFor)
+                if (at < 0) return prev
+                const next = [...prev]
+                const it = next[at]
+                if (it.kind === 'tool')
+                  next[at] = {
+                    ...it,
+                    tool: {
+                      ...it.tool,
+                      ref: { ...it.tool.ref, chatId: named, from: renamed?.[1] }
+                    }
+                  }
+                return next
+              })
+            }
             if (resultFor) {
               // A screenshot tool's own picture, or one Claude's Read opened.
               // The Mac keeps a thumbnail beside the log under this same tool

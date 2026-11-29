@@ -12,6 +12,7 @@ import {
   sessionForTicket,
   ticketOfNewWork,
   ticketLabel,
+  agentMark,
   type ConductorSession
 } from '../shared/conductor'
 import { cachedGit, forgetGit, freshGit, setGitUpdateHandler } from './session-git'
@@ -79,9 +80,11 @@ export function setStoppedProbe(fn: (chatId: string) => boolean): void {
 }
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
-const said = (text: string, isError = false): Result => ({
+const said = (text: string, isError = false, agent?: string): Result => ({
   ...(isError ? { isError } : {}),
-  content: [{ type: 'text', text }]
+  // The agent a routing call acted on rides in the result ("[agent:<chat id>]") so the receipt
+  // in Main's chat can name it (shared/conductor.ts agentIdOf).
+  content: [{ type: 'text', text: agent ? `${text} ${agentMark(agent)}` : text }]
 })
 
 /**
@@ -770,10 +773,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!sent.ok)
         return said(
           `Session ${ticket != null ? ticketLabel(ticket) : ''} was created (id ${chatId}) but the brief was not sent: ${sent.error}`,
-          true
+          true,
+          chatId
         )
       return said(
-        `Started ${ticket != null ? ticketLabel(ticket) : 'a session'} (id ${chatId}). Its agent is on it.`
+        `Started ${ticket != null ? ticketLabel(ticket) : 'a session'} (id ${chatId}). Its agent is on it.`,
+        false,
+        chatId
       )
     }
   )
@@ -800,8 +806,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const sent = await askFromDot(s.chatId, text)
       if (sent.ok) cue(ws, s.chatId, 'send')
       return sent.ok
-        ? said(`Sent to ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`)
-        : said(`Not sent: ${sent.error}`, true)
+        ? said(`Sent to ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`, false, s.chatId)
+        : said(`Not sent: ${sent.error}`, true, s.chatId)
     }
   )
 
@@ -833,7 +839,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       recordSession(chatId)
       if (t == null) return said('That chat is not in this project, or cannot be connected.', true)
       refresh()
-      return said(`Connected as ${ticketLabel(t)}.`)
+      return said(`Connected as ${ticketLabel(t)}.`, false, chatId)
     }
   )
 
@@ -903,7 +909,11 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
       )
       refresh()
-      return said(`Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`)
+      return said(
+        `Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`,
+        false,
+        s.chatId
+      )
     }
   )
 
@@ -1026,7 +1036,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!r.ok && r.reason !== 'nothing')
         return said(`Could not merge ${label} (${r.reason}).`, true)
       refresh()
-      return said(`Merged ${label} into the main branch. The session stays open.`)
+      return said(`Merged ${label} into the main branch. The session stays open.`, false, s.chatId)
     }
   )
 
@@ -1041,7 +1051,11 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!s) return notFound()
       reopenSession(getDb(), s.chatId)
       refresh()
-      return said(`Reopened ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`)
+      return said(
+        `Reopened ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`,
+        false,
+        s.chatId
+      )
     }
   )
 
@@ -1060,7 +1074,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       recordSession(s.chatId)
       refresh()
       return said(
-        `Renamed ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" to "${next}".`
+        `Renamed ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" to "${next}".`,
+        false,
+        s.chatId
       )
     }
   )

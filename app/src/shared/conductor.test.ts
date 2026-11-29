@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   autoTitle,
+  agentMark,
+  agentIdOf,
   cleanTitle,
   closeGate,
   stateChangeIn,
@@ -283,5 +285,14 @@ describe('guard: only the work the task is about counts as that ticket', () => {
     expect(ticketOfNewWork('WD-231 Plan it', 'x')).toBe('WD-231')
     expect(ticketOfNewWork('Plan it', 'WD-231: build the thing')).toBe('WD-231')
     expect(ticketOfNewWork('Pricing page', 'Redesign it. Related to WD-231.')).toBeNull()
+  })
+})
+
+describe('agent marks in routing results', () => {
+  it('round-trips a chat id', () => {
+    expect(agentIdOf(`Sent to #101. ${agentMark('c-123_x')}`)).toBe('c-123_x')
+  })
+  it('is null without a mark', () => {
+    expect(agentIdOf('Sent to #101.')).toBeNull()
   })
 })

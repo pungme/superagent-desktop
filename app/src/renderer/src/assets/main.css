@@ -18862,6 +18862,91 @@ button.easy-run-agent {
 .easy-receipt.merged .easy-receipt-mark {
   color: #8a6cf0;
 }
+.easy-receipt {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 0;
+}
+.easy-receipt-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.easy-receipt-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 6px 1px 3px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.easy-receipt-agent.plain {
+  cursor: default;
+  padding-left: 0;
+}
+.easy-receipt-agent:not(.plain):hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+}
+.easy-receipt-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.easy-receipt-chip {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+}
+.easy-receipt-closed {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.easy-receipt-old {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 30%;
+  color: var(--text-tertiary);
+  text-decoration: line-through;
+}
+.easy-receipt-arrow {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.easy-receipt-preview {
+  display: block;
+  max-width: 100%;
+  padding: 0 0 0 20px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.easy-receipt-preview.open {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .easy-receipt-word {
   font-weight: 600;
   flex: none;
@@ -18877,7 +18962,8 @@ button.easy-run-agent {
 }
 .easy-receipt-move {
   position: relative;
-  margin-left: 6px;
+  margin-left: auto;
+  flex: none;
 }
 .easy-receipt-movebtn {
   border: 1px solid var(--border);
@@ -18886,6 +18972,7 @@ button.easy-run-agent {
   border-radius: 6px;
   padding: 1px 7px;
   font-size: 11.5px;
+  white-space: nowrap;
 }
 .easy-receipt-scrim {
   position: fixed;
@@ -19751,6 +19838,18 @@ button.easy-run-agent {
 .cr.fresh {
   animation: cr-in 0.5s ease-out;
 }
+.cr.spot {
+  animation: cr-spot 1.4s ease-out;
+}
+@keyframes cr-spot {
+  0%,
+  40% {
+    background: color-mix(in srgb, var(--accent, #4c8dff) 28%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
 @keyframes cr-in {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: none; }
@@ -19837,7 +19936,7 @@ button.easy-run-agent {
   background: #5b8def;
   animation: cr-pulse 1.4s ease-in-out infinite;
 }
-@keyframes cr-pulse {
+@keyframes cr-spot {
   0%, 100% { opacity: 0.35; }
   50% { opacity: 1; }
 }

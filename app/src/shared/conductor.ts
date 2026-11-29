@@ -64,6 +64,17 @@ export function ticketLabel(n: number): string {
   return `#${n}`
 }
 
+/** The marker a routing tool's result ends with, naming the agent it acted on. */
+export function agentMark(chatId: string): string {
+  return `[agent:${chatId}]`
+}
+
+/** The agent id in a routing tool's result text, or null. */
+export function agentIdOf(text: string): string | null {
+  const m = /\[agent:([^\]\s]+)\]/.exec(text)
+  return m ? m[1] : null
+}
+
 /** "#101", "101", "ticket 101", "session #101" → 101; null for anything else. */
 export function parseTicketRef(text: string): number | null {
   const m = /^\s*(?:(?:ticket|session|worker)\s+)?#?(\d{1,6})\s*$/i.exec(text)

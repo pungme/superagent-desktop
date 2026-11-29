@@ -129,6 +129,7 @@ export function ConductorPanel({
     return () => window.removeEventListener('keydown', onKey, true)
   }, [shown])
   const openImage = (src: string): void => void openAgentImage(src, setShown)
+  const [spot, setSpot] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
@@ -176,6 +177,9 @@ export function ConductorPanel({
       if (id) {
         setPicked(id)
         setInspecting(id)
+        // A short pulse on its row, so a receipt's click shows where the agent is in the list.
+        setSpot(id)
+        window.setTimeout(() => setSpot((p) => (p === id ? null : p)), 1400)
       }
     }
     window.addEventListener('cove:conductor-inspect', on)
@@ -421,7 +425,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}`}
         style={
           cued[s.chatId]
             ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
