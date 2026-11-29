@@ -12,6 +12,7 @@ import {
 } from 'fs'
 import { basename, dirname, join, resolve, sep } from 'path'
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
+import { trackChild } from './cleanup-children'
 import { recall, remember } from './conductor-store'
 import {
   clockStart,
@@ -70,7 +71,16 @@ export interface Deps {
   wasCleaned?: (chatId: string) => boolean
   /** The fast layer took the folder: the next message must cut a fresh one. */
   detached?: (chatId: string, info: { branch: string | null; rescued: string | null }) => void
+  /**
+   * Set in the cleanup's own e2e (sandbox): only an agent whose folder and project pass it is even
+   * looked at; any other is refused before git runs or anything is measured.
+   */
+  allowPath?: (path: string) => boolean
 }
+
+/** The sandbox guard: every path the agent names must pass. */
+const allowed = (c: { cwd: string | null; projectPath: string }, deps: Deps): boolean =>
+  !deps.allowPath || ((!c.cwd || deps.allowPath(c.cwd)) && deps.allowPath(c.projectPath))
 
 export interface PlanItem {
   chatId: string
@@ -91,14 +101,16 @@ const GIT_TIMEOUT = 20_000
 
 function git(cwd: string, args: string[]): Promise<{ code: number | null; out: string }> {
   return new Promise((res) =>
-    execFile(
-      'git',
-      ['-C', cwd, ...args],
-      { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer: 8 * 1024 * 1024 },
-      (err, out) => {
-        const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
-        res({ code, out: out ?? '' })
-      }
+    trackChild(
+      execFile(
+        'git',
+        ['-C', cwd, ...args],
+        { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer: 8 * 1024 * 1024 },
+        (err, out) => {
+          const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
+          res({ code, out: out ?? '' })
+        }
+      )
     )
   )
 }
@@ -389,6 +401,14 @@ async function judge(
   deps: Deps
 ): Promise<{ c: Candidate; verdict: Verdict }[]> {
   if (!list.length) return []
+  // Sandbox: anything outside it is refused here, before lsof, git or a size.
+  const outside = list.filter((c) => !allowed(c, deps))
+  list = list.filter((c) => allowed(c, deps))
+  const refused = outside.map((c) => ({
+    c,
+    verdict: { safe: false, reason: 'outside-worktrees' } as Verdict
+  }))
+  if (!list.length) return refused
   const projects = projectPaths(db)
   // One look at every process's folder (lsof), only when some folder is there to judge.
   const cwds = list.some((c) => c.cwd && existsSync(c.cwd)) ? await deps.cwdsInUse() : []
@@ -403,7 +423,7 @@ async function judge(
       verdict = { safe: false, reason: 'unknown' }
     out.push({ c, verdict })
   }
-  return out
+  return [...refused, ...out]
 }
 
 /** What a run would do now (nothing is changed). Due agents only, with the disk each takes. */
@@ -558,6 +578,7 @@ export async function discardAgent(
   const all = candidates(db, 1, Number.MAX_SAFE_INTEGER, () => false)
   const c = all.find((x) => x.chatId === chatId)
   if (!c) return { ok: false, reason: 'unknown' }
+  if (!allowed(c, deps)) return { ok: false, reason: 'outside-worktrees' }
   const facts = await readFacts(c, {
     projects: projectPaths(db),
     cwds: await deps.cwdsInUse(),

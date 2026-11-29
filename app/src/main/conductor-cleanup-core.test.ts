@@ -617,3 +617,31 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     expect(slow.removed.map((x) => x.chatId)).toEqual([id])
   })
 })
+
+describe('the sandbox (the cleanup’s own e2e): nothing outside it is looked at', () => {
+  it('refuses before lsof, a size or removal when the folder is not allowed', async () => {
+    const wt = worktree('outside')
+    const id = agent(wt, { closedDaysAgo: 0 })
+    git(proj, 'merge', '-q', '--ff-only', 'outside')
+    let looked = 0
+    const d: Deps = {
+      ...deps(),
+      cwdsInUse: async () => {
+        looked++
+        return []
+      },
+      sizeOf: async () => {
+        looked++
+        return 1
+      },
+      allowPath: () => false
+    }
+    const r = await applyFolderCleanup(db, 0, d, null)
+    expect(r.cleaned).toEqual([])
+    expect(r.kept[0]).toMatchObject({ chatId: id, reason: 'outside-worktrees' })
+    expect(await discardAgent(db, id, d)).toEqual({ ok: false, reason: 'outside-worktrees' })
+    expect(looked).toBe(0)
+    expect(removed).toEqual([])
+    expect(existsSync(wt)).toBe(true)
+  })
+})

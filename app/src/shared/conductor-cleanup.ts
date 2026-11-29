@@ -12,9 +12,110 @@ export const DAY_MS = 86_400_000
 /** What the setting means: 0 is Off. */
 export const CLEANUP_CHOICES = [0, 7, 14, 30, 60, 90] as const
 export const DEFAULT_CLEANUP_DAYS = 30
-export const CLEANUP_EVERY_MS = 12 * 3_600_000
-/** First run after launch: late enough that start-up is done. */
-export const CLEANUP_FIRST_MS = 45_000
+/** The slow layer runs at most once a day (persisted, so a restart does not run it again). */
+export const CLEANUP_EVERY_MS = DAY_MS
+/** Never at start-up: the first look comes half an hour after launch. */
+export const CLEANUP_FIRST_MS = 30 * 60_000
+/** When a look finds the Mac busy or in use, it looks again this much later. */
+export const CLEANUP_RETRY_MS = 30 * 60_000
+/** "Idle": no keyboard or mouse for this long. */
+export const CLEANUP_IDLE_MS = 10 * 60_000
+
+/**
+ * Whether the cleanup may run in this process at all.
+ *
+ * - `off`: a test or e2e instance (any test flag), and ALWAYS with COVE_PERF_DATA (a copy of the
+ *   person's real stores, whose agents point at real folders). It does not measure, remove or run git.
+ * - `sandbox`: the cleanup's own e2e (COVE_E2E_CLEANUP, unpackaged, no real data): it runs, but only
+ *   on folders under the temp directory (`insideSandbox`).
+ * - `on`: the person's own app.
+ */
+export type CleanupMode = 'on' | 'off' | 'sandbox'
+export function cleanupMode(
+  env: Record<string, string | undefined>,
+  packaged: boolean
+): { mode: CleanupMode; why?: string } {
+  if (env.COVE_PERF_DATA) return { mode: 'off', why: 'COVE_PERF_DATA (a copy of real data)' }
+  if (env.COVE_E2E_CLEANUP && !packaged) return { mode: 'sandbox', why: 'COVE_E2E_CLEANUP' }
+  const flag = Object.keys(env).find(
+    (k) =>
+      !!env[k] &&
+      (k === 'COVE_USER_DATA' ||
+        k.startsWith('COVE_E2E') ||
+        k === 'VITEST' ||
+        k === 'PLAYWRIGHT_TEST' ||
+        k.startsWith('PW_TEST') ||
+        k === 'CLAUDE_LIVE' ||
+        (k === 'NODE_ENV' && env[k] === 'test'))
+  )
+  return flag ? { mode: 'off', why: flag } : { mode: 'on' }
+}
+
+/** In sandbox mode: only paths inside the temp directory (`tmp`, already resolved) are touched. */
+export function insideSandbox(path: string, tmps: readonly string[]): boolean {
+  const p = path.replace(/\/+$/, '')
+  return tmps.some((t) => {
+    const root = t.replace(/\/+$/, '')
+    return root.length > 1 && p.startsWith(root + '/')
+  })
+}
+
+/**
+ * Whether the scheduled slow run goes now. At most once a day, only while nobody has touched the Mac
+ * for a while, and never while it is busy (the same threshold as the heavy-job gate) or a heavy job
+ * (e2e, app build, xcodebuild) runs.
+ */
+export function scanDecision(i: {
+  now: number
+  lastRun: number | null
+  idleMs: number
+  load1: number
+  cores: number
+  heavyJobs: number
+}): 'run' | 'not-due' | 'busy' | 'in-use' {
+  if (i.lastRun != null && i.now - i.lastRun < CLEANUP_EVERY_MS) return 'not-due'
+  if (i.heavyJobs > 0 || loadHigh(i)) return 'busy'
+  if (i.idleMs < CLEANUP_IDLE_MS) return 'in-use'
+  return 'run'
+}
+
+/** The heavy-job gate's threshold: over one and a half times the cores. */
+export function loadHigh(s: { load1: number; cores: number }): boolean {
+  return s.cores > 0 && s.load1 > s.cores * 1.5
+}
+
+/**
+ * Folders a size never walks: what is rebuilt or fetched (it is most of a worktree's files) and git's
+ * own data. A size is shown only on demand and is the agent's own work, not its dependencies.
+ */
+export const SIZE_SKIPS = [
+  'node_modules',
+  '.git',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  '.venv',
+  'venv',
+  'Pods',
+  'DerivedData',
+  '.build',
+  'build',
+  'dist',
+  'out',
+  'target',
+  '.gradle'
+] as const
+/** Longest a size may take; past it the size is unknown (0). */
+export const SIZE_TIMEOUT_MS = 15_000
+
+/** The one command a size is measured with: lowest priority, skipping the heavy folders. */
+export function sizeCommand(path: string): { cmd: string; args: string[] } {
+  return {
+    cmd: '/usr/bin/nice',
+    args: ['-n', '19', '/usr/bin/du', '-sk', ...SIZE_SKIPS.flatMap((d) => ['-I', d]), path]
+  }
+}
 
 /** The setting as stored (a string) or typed (a number): one of the choices, else the default. */
 export function normalizeDays(raw: unknown): number {
@@ -70,7 +171,9 @@ const FOLDER_MS: Record<FolderChoice, number | null> = {
  */
 export const DONE_FLOOR_MS = 3 * 60_000
 /** How often the fast layer looks (it is also poked when an agent is closed or finishes). */
-export const FOLDER_EVERY_MS = 5 * 60_000
+export const FOLDER_EVERY_MS = 30 * 60_000
+/** Its first look after launch: never at start-up. */
+export const FOLDER_FIRST_MS = 10 * 60_000
 
 export function normalizeFolderChoice(raw: unknown): FolderChoice {
   return (FOLDER_CHOICES as readonly string[]).includes(String(raw))

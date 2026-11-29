@@ -20,6 +20,11 @@ import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
  */
 
 /** The cleanup's state for a project; refreshed when the Conductor changes or a run starts or ends. */
+/** A size, or nothing when it is not known (sizes are measured only in a dry run). */
+const sizeText = (b: number): string => (b > 0 ? formatBytes(b) : '')
+const sizeParen = (b: number): string => (b > 0 ? ` (${formatBytes(b)})` : '')
+const freedText = (b: number): string => (b > 0 ? `, freed ${formatBytes(b)}` : '')
+
 function useCleanupView(workspaceId: string): ConductorCleanupView | null {
   const [view, setView] = useState<ConductorCleanupView | null>(null)
   useEffect(() => {
@@ -95,7 +100,7 @@ export function CleanupPreview({
         safe.map((i) => i.chatId)
       )
       setResult(
-        `Cleaned up ${r.removed} agent${r.removed === 1 ? '' : 's'}, freed ${formatBytes(r.freed)}${
+        `Cleaned up ${r.removed} agent${r.removed === 1 ? '' : 's'}${freedText(r.freed)}${
           r.kept ? `; kept ${r.kept}` : ''
         }.`
       )
@@ -114,6 +119,9 @@ export function CleanupPreview({
         </button>
       </div>
       {items === null && <p className="cc-note">Looking…</p>}
+      {items !== null && items.some((i) => i.bytes > 0) && (
+        <p className="cc-note">Sizes leave out node_modules, build output and git&apos;s data.</p>
+      )}
       {items !== null && items.length === 0 && (
         <p className="cc-note">Nothing is old enough yet.</p>
       )}
@@ -127,7 +135,7 @@ export function CleanupPreview({
                   {i.project} · {i.state === 'closed' ? 'closed' : 'done'} {i.idleDays} days ago
                 </em>
               </span>
-              <span className="cc-size">{formatBytes(i.bytes)}</span>
+              <span className="cc-size">{sizeText(i.bytes)}</span>
               <span className="cc-state">{i.safe ? 'safe to remove' : i.label}</span>
             </li>
           ))}
@@ -148,7 +156,7 @@ export function CleanupPreview({
           >
             {busy
               ? 'Cleaning up…'
-              : `Clean up ${safe.length} agent${safe.length === 1 ? '' : 's'} (${formatBytes(bytes)})`}
+              : `Clean up ${safe.length} agent${safe.length === 1 ? '' : 's'}${sizeParen(bytes)}`}
           </button>
         </div>
       )}
@@ -183,9 +191,10 @@ export function ConductorCleanupNotices({
           <b>Clean up old agents?</b>
           <p>
             {ask.items.length} agent{ask.items.length === 1 ? ' has' : 's have'} been closed or done
-            for more than {ask.days} days. Removing {ask.items.length === 1 ? 'it' : 'them'} frees{' '}
-            {formatBytes(ask.bytes)}. Each agent&apos;s one-line history stays in the
-            Conductor&apos;s memory.
+            for more than {ask.days} days.
+            {ask.bytes > 0 &&
+              ` Removing ${ask.items.length === 1 ? 'it' : 'them'} frees ${formatBytes(ask.bytes)}.`}{' '}
+            Each agent&apos;s one-line history stays in the Conductor&apos;s memory.
           </p>
           <ul className="cc-list compact">
             {ask.items.slice(0, 8).map((i) => (
@@ -194,7 +203,7 @@ export function ConductorCleanupNotices({
                   {shortTitle(i.title)}
                   <em>{i.project}</em>
                 </span>
-                <span className="cc-size">{formatBytes(i.bytes)}</span>
+                <span className="cc-size">{sizeText(i.bytes)}</span>
               </li>
             ))}
             {ask.items.length > 8 && <li className="cc-more">and {ask.items.length - 8} more</li>}
@@ -387,7 +396,7 @@ export function FoldersPreview({ onClose }: { onClose: () => void }): React.JSX.
     try {
       const r = await window.cove.conductorFoldersRun(safe.map((i) => i.chatId))
       setResult(
-        `Removed ${r.cleaned} folder${r.cleaned === 1 ? '' : 's'}, freed ${formatBytes(r.freed)}. The agents stay; a new message gives one a fresh folder.`
+        `Removed ${r.cleaned} folder${r.cleaned === 1 ? '' : 's'}${freedText(r.freed)}. The agents stay; a new message gives one a fresh folder.`
       )
       setItems(await window.cove.conductorFoldersPreview())
     } finally {
@@ -403,6 +412,9 @@ export function FoldersPreview({ onClose }: { onClose: () => void }): React.JSX.
         </button>
       </div>
       {items === null && <p className="cc-note">Looking…</p>}
+      {items !== null && items.some((i) => i.bytes > 0) && (
+        <p className="cc-note">Sizes leave out node_modules, build output and git&apos;s data.</p>
+      )}
       {items !== null && items.length === 0 && (
         <p className="cc-note">No finished agent has a folder left.</p>
       )}
@@ -416,7 +428,7 @@ export function FoldersPreview({ onClose }: { onClose: () => void }): React.JSX.
                   {i.project} · {i.state === 'closed' ? 'closed' : 'done'}
                 </em>
               </span>
-              <span className="cc-size">{formatBytes(i.bytes)}</span>
+              <span className="cc-size">{sizeText(i.bytes)}</span>
               <span className="cc-state">{i.safe ? 'safe to remove' : i.label}</span>
             </li>
           ))}
@@ -437,7 +449,7 @@ export function FoldersPreview({ onClose }: { onClose: () => void }): React.JSX.
           >
             {busy
               ? 'Removing…'
-              : `Remove ${safe.length} folder${safe.length === 1 ? '' : 's'} (${formatBytes(bytes)})`}
+              : `Remove ${safe.length} folder${safe.length === 1 ? '' : 's'}${sizeParen(bytes)}`}
           </button>
         </div>
       )}
@@ -450,13 +462,14 @@ export function FoldersLine({ compact = false }: { compact?: boolean }): React.J
   const view = useFoldersView()
   const [open, setOpen] = useState(false)
   if (!view) return null
-  const size = view.bytes == null ? 'measuring…' : formatBytes(view.bytes)
+  // Known only after a dry run measured every folder; nothing is measured just to draw this line.
+  const size = view.bytes ? `, ${formatBytes(view.bytes)}` : ''
   return (
     <div className={`cc-folders${compact ? ' compact' : ''}`} data-testid="folders-line">
       <div className="cc-folders-row">
         <span>
           <b>Folders</b> {view.count} agent folder{view.count === 1 ? '' : 's'}
-          {view.count ? `, ${size}` : ''}
+          {view.count ? size : ''}
           {view.choice === 'off' ? ' · auto clean-up off' : ''}
         </span>
         <button className="cc-link" data-testid="folders-open" onClick={() => setOpen((v) => !v)}>
