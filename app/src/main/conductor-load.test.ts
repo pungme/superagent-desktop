@@ -17,9 +17,14 @@ describe('the fake load source', () => {
     process.env.COVE_E2E_LOAD = f
     expect(loadSample().load1).toBe(0) // no file yet: calm
     writeFileSync(f, '89 18')
-    expect(loadSample()).toEqual({ load1: 89, cores: 18 })
+    expect(loadSample()).toEqual({ load1: 89, cores: 18, busy: true })
+    // Between the lines it stays busy (hysteresis), below 1.5 × it is calm again.
+    writeFileSync(f, '35 18')
+    expect(loadSample().busy).toBe(true)
     writeFileSync(f, '3.5 18')
-    expect(loadSample().load1).toBe(3.5)
+    expect(loadSample()).toEqual({ load1: 3.5, cores: 18, busy: false })
+    writeFileSync(f, '35 18')
+    expect(loadSample().busy).toBe(false) // 1.9 × from calm: not busy yet
   })
 })
 

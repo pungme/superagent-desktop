@@ -125,7 +125,9 @@ describe('Main state block: the Mac lines', () => {
 describe('the queue decision', () => {
   it('busy Mac: a spawn is held; calm: it starts', () => {
     expect(isBusy(busy)).toBe(true)
-    expect(isBusy({ load1: 27, cores: 18 })).toBe(false) // exactly 1.5×: not yet
+    expect(isBusy({ load1: 44, cores: 18 })).toBe(false) // under 2.5×: not yet
+    expect(isBusy({ load1: 45, cores: 18 })).toBe(true)
+    expect(isBusy({ load1: 30, cores: 18, busy: true })).toBe(true) // the latch wins
     expect(spawnDecision({ sample: busy, holdBack: true, queuedAhead: 0 })).toBe('queue')
     expect(spawnDecision({ sample: calm, holdBack: true, queuedAhead: 0 })).toBe('start')
   })

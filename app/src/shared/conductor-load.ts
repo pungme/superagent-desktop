@@ -9,6 +9,8 @@
  * person sees.
  */
 
+import { LOAD_POLICY, isWarmLoad, overBusyLine } from './load-policy'
+
 /** The gate's kinds (shared/heavy-jobs.ts HeavyKind), plus a booted simulator. */
 export type HeavyJobKind =
   'typecheck' | 'build' | 'test' | 'e2e' | 'install' | 'xcode' | 'simulator'
@@ -36,25 +38,27 @@ export function jobWord(kind: string): string {
 }
 
 /**
- * Kinds that must never run twice at once across the fleet: each one alone can fill the Mac. The
- * gate counts them like any other heavy job; the Conductor is told to keep them one at a time.
+ * Kinds that never run twice at once across the fleet: each one alone can fill the Mac. The gate
+ * caps them (load-policy.ts kindCaps); the Conductor is told so too.
  */
-export const EXCLUSIVE_KINDS: readonly string[] = ['e2e', 'build', 'xcode']
+export const EXCLUSIVE_KINDS: readonly string[] = Object.keys(LOAD_POLICY.kindCaps)
 
 export interface LoadSample {
   /** One-minute load average. */
   load1: number
   cores: number
+  /** Busy as main's latch says (on at 2.5 × cores, off below 1.5 ×); by the load alone when absent. */
+  busy?: boolean
 }
 
-/** The same threshold as the gate (heavy-jobs.ts loadHigh): over one and a half times the cores. */
+/** The same rule as the gate (load-policy.ts): busy from 2.5 × the cores until it falls below 1.5 ×. */
 export function isBusy(s: LoadSample): boolean {
-  return s.cores > 0 && s.load1 > s.cores * 1.5
+  return s.busy ?? overBusyLine(s)
 }
 
 /** Worth a line in Main's state block even when not busy yet: over three quarters of the cores. */
 export function isWarm(s: LoadSample): boolean {
-  return s.cores > 0 && s.load1 > s.cores * 0.75
+  return isWarmLoad(s)
 }
 
 /** One agent's heavy job, as the state block names it. */
@@ -197,9 +201,10 @@ export function queuedReceipt(label: string, sample: LoadSample, ahead: number):
 export function workerLoadNote(sample: LoadSample): string {
   if (!isBusy(sample)) return ''
   return (
-    `[Superagent: the Mac is busy (load ${sample.load1.toFixed(1)} on ${sample.cores} cores, other agents are building). ` +
-    'Run targeted tests (the files you changed) while you iterate. A full suite, a typecheck of the whole project, e2e, ' +
-    'an app or iOS build waits for a build slot: run it once, at the end, and let it wait rather than working around it.]\n\n'
+    `[Superagent: the Mac is busy (load ${sample.load1.toFixed(1)} on ${sample.cores} cores). ` +
+    'Keep working: typechecks and targeted tests (the files you changed) run at once. A full suite, e2e or a build ' +
+    'may wait up to two minutes for a build slot; just run it when you need it and Superagent schedules it. Do not ' +
+    'wait for the load yourself.]\n\n'
   )
 }
 

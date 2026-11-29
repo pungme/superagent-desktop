@@ -3,11 +3,12 @@
  *
  * Eight agents each running a build or a test suite at once took a Mac's load average to 238. A heavy
  * command (a type check, a build, a test suite, an e2e run, an install, xcodebuild) waits for one of a
- * few shared slots before it runs; everything else runs at once. Fewer slots while the Mac is already
- * loaded, so a Mac that is busy with something else is not made busier.
+ * few shared slots before it runs; everything else runs at once (a typecheck and a run of named test
+ * files too). Fewer slots while the Mac is already busy. The numbers are in load-policy.ts.
  */
 
 import { shellParts } from './shell-parts'
+import { defaultSlots, overBusyLine, slotsFor, slotsUnderLoad } from './load-policy'
 
 export type HeavyKind = 'typecheck' | 'build' | 'test' | 'e2e' | 'install' | 'xcode'
 
@@ -85,7 +86,7 @@ function kindOfPart(words: string[]): HeavyKind | null {
   }
   // tools
   if (t === 'playwright' && a === 'test') return 'e2e'
-  if (t === 'cypress' && a === 'run') return 'e2e'
+  if (t === 'cypress' && (a === 'run' || a === 'open')) return 'e2e'
   if (t === 'xcodebuild')
     return w.some((x) => /^-(?:list|showsdks|version|showBuildSettings|showdestinations)$/.test(x))
       ? null
@@ -135,6 +136,16 @@ export function heavyKind(command: string): HeavyKind | null {
   return null
 }
 
+/**
+ * An e2e run that opens windows on the screen: Playwright headed / UI / debug, Cypress open, or this
+ * app's own suite with COVE_E2E_QUIET=0. Those go one at a time; a headless run (the default) does not.
+ */
+export function opensWindow(command: string): boolean {
+  return /(?:^|\s)--(?:headed|ui|debug)\b|\bPWDEBUG=(?!0)|\bHEADED=(?:1|true)\b|\bCOVE_E2E_QUIET=0\b|\bcypress\s+open\b/.test(
+    command
+  )
+}
+
 /** Short words for the card: "vitest", "a build". */
 export function heavyLabel(kind: HeavyKind): string {
   switch (kind) {
@@ -153,27 +164,26 @@ export function heavyLabel(kind: HeavyKind): string {
   }
 }
 
-/** How many heavy jobs may run at once on a Mac with this many cores: 2 by default, more on big Macs. */
-export function defaultSlots(cores: number): number {
-  if (cores < 6) return 1
-  return Math.min(4, Math.max(2, Math.floor(cores / 8)))
-}
+/** How many heavy jobs may run at once on a Mac with this many cores (load-policy.ts has the numbers). */
+export { defaultSlots }
 
-/** The Mac is loaded: the one-minute load average is over one and a half times its cores. */
+/** The Mac is busy by its load alone: the one-minute load average is at least LOAD_POLICY.busyRatio × cores. */
 export function loadHigh(load1: number, cores: number): boolean {
-  return load1 > cores * 1.5
+  return overBusyLine({ load1, cores })
 }
 
 /**
  * The person's two switches (Settings → Advanced, kept per Mac):
  *  - holdBack: "Hold back agents when the Mac is busy" (on by default). Off: the slots stay at the
  *    limit however loaded the Mac is, and the Conductor neither delays nudges nor warns on spawns.
- *  - slots: "Heavy jobs at once": 'auto' (the default for this Mac), 2, 3, 4, or 'none' (no limit:
- *    the gate queues nothing).
+ *  - slots: "Heavy jobs at once": 'auto' (the default for this Mac), 2, 3, 4, 6, 8, or 'none' (no
+ *    limit: the gate queues nothing but the one-at-a-time kinds).
  */
+export const SLOT_CHOICES = [2, 3, 4, 6, 8] as const
+export type SlotChoice = (typeof SLOT_CHOICES)[number]
 export interface GovernorSettings {
   holdBack: boolean
-  slots: 'auto' | 2 | 3 | 4 | 'none'
+  slots: 'auto' | SlotChoice | 'none'
 }
 export const DEFAULT_GOVERNOR: GovernorSettings = { holdBack: true, slots: 'auto' }
 
@@ -181,7 +191,7 @@ export const DEFAULT_GOVERNOR: GovernorSettings = { holdBack: true, slots: 'auto
 export function parseGovernor(raw: unknown): GovernorSettings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<GovernorSettings>
   const slots =
-    o.slots === 2 || o.slots === 3 || o.slots === 4 || o.slots === 'none' ? o.slots : 'auto'
+    o.slots === 'none' || SLOT_CHOICES.includes(o.slots as SlotChoice) ? o.slots! : 'auto'
   return { holdBack: o.holdBack !== false, slots }
 }
 
@@ -189,19 +199,26 @@ export function parseGovernor(raw: unknown): GovernorSettings {
 export function governorNow(
   settings: GovernorSettings,
   cores: number,
-  load1: number
+  load1: number,
+  /** Busy as main's latch says (hysteresis); by the load alone when not given. */
+  busy: boolean = loadHigh(load1, cores)
 ): { slots: number; holdBack: boolean } {
-  const holdBack = settings.holdBack && loadHigh(load1, cores)
+  const holdBack = settings.holdBack && busy
   if (settings.slots === 'none') return { slots: Infinity, holdBack }
   const base = settings.slots === 'auto' ? defaultSlots(cores) : settings.slots
-  return { slots: holdBack ? 1 : base, holdBack }
+  return { slots: slotsFor(base, { load1, cores }, holdBack), holdBack }
 }
 
-/** Slots right now: one while the Mac is loaded, else the setting (or the default). */
-export function slotsNow(opts: { cores: number; load1: number; setting?: number | null }): number {
+/** Slots while the Mac is busy: half the setting (or the default), 1 when overloaded; else the base. */
+export function slotsNow(opts: {
+  cores: number
+  load1: number
+  setting?: number | null
+  busy?: boolean
+}): number {
   const base =
     opts.setting && opts.setting > 0 ? Math.floor(opts.setting) : defaultSlots(opts.cores)
-  return loadHigh(opts.load1, opts.cores) ? 1 : base
+  return slotsUnderLoad(base, opts, opts.busy ?? loadHigh(opts.load1, opts.cores))
 }
 
 /** The card's line while a job waits: "Waiting for a build slot (tests, 1 ahead)". */
@@ -220,7 +237,7 @@ export interface MacLoad {
   superagentCpu: number
   /** Infinity is sent as null over IPC: no limit. */
   slots: number | null
-  /** "Hold back agents when the Mac is busy" is on and the Mac is busy: heavy jobs run one at a time. */
+  /** "Hold back agents when the Mac is busy" is on and the Mac is busy: fewer heavy jobs at once. */
   holdingBack: boolean
   settings: GovernorSettings
   heavy: { chatId: string; kind: HeavyKind; since: number }[]

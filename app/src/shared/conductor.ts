@@ -36,7 +36,8 @@ export interface ConductorSession {
    */
   check?: string
   /** A heavy command of its (build, tests, install…) that holds or waits for a shared slot. */
-  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number }
+  /** late: it waited the longest a job waits (2 min) and runs anyway; older phones ignore it. */
+  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number; late?: boolean }
   /** Started while the Mac was busy: created, its brief held until the load drops. */
   queued?: boolean
   /** Last used (ms). */
@@ -488,11 +489,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
       '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
       'and carry on, it starts by itself when the load drops; pass now: true only when they ask for it anyway), ' +
       'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
-      'verifying goes before one just starting). Never have two agents run e2e tests, an app build or an iOS build ' +
-      'at the same time: when one is running such a job ("Heavy now: running #103 e2e"), tell the next to wait for ' +
-      'it. In every brief and follow-up, tell workers to run targeted tests (the files they changed) while they ' +
-      'iterate and the full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not ' +
-      'stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
+      'verifying goes before one just starting). Superagent\'s gate runs one iOS build and one windowed e2e run at a time and ' +
+      'limits the rest only while the Mac is busy, so do not tell agents to wait for the load, a quiet slot or each ' +
+      'other yourself, and do not hold back spawns or work while the Mac is not marked busy: it has room. In every ' +
+      'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
+      'full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
       'from Xcode), tell the person once what it is, since only they can stop it.',
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
@@ -619,7 +620,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'conductor_promise for X. Superagent checks it itself and wakes you with a [Superagent] ' +
       'message naming the watch when Y comes true: then do X at once and tell the person. The same ' +
       'goes when agents wait on something outside them. Agents that wait for the load or a build ' +
-      'slot are sent on by Superagent itself (oldest first, one heavy job at a time), and a ' +
+      'slot are sent on by Superagent itself (oldest first, as build slots free up), and a ' +
       '"[Superagent] heartbeat" comes when things sit still for 10 minutes; answer it by checking ' +
       'what waits and acting, not by messaging the person.',
     // 9. Verification.

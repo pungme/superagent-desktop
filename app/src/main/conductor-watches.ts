@@ -41,10 +41,12 @@ export interface WatchDeps {
   /** The 1-minute load average. */
   load: () => number
   /**
-   * A heavy job may start now (the load is under the gate's threshold and no exclusive job such as
-   * an e2e run or an app build holds the Mac). Default: the load is under SLOT_LOAD_BELOW.
+   * A waiting agent may be sent on now (the Mac is not busy, shared/load-policy.ts). Default: the
+   * load is under SLOT_LOAD_BELOW.
    */
   slotOpen?: (load1: number) => boolean
+  /** How many waiting agents may be sent on at once (the gate's slots). Default 1. */
+  slotMax?: () => number
   /** Every project with a Conductor: its id and its Main chat. */
   conductors: () => { workspaceId: string; chatId: string }[]
   /** Its open agents as the watches need them; `withGit` when an "on main" watch needs commits. */
@@ -149,8 +151,8 @@ export interface Watcher {
   onEvent: (chatId: string, kind: string) => void
   start: (intervalMs?: number) => void
   stop: () => void
-  /** Agents queued for the build slot (oldest first) and the one holding it, per project. */
-  slot: (workspaceId: string) => { waiting: string[]; holder: string | null }
+  /** Agents queued for the build slot (oldest first) and the ones sent on, per project. */
+  slot: (workspaceId: string) => { waiting: string[]; holders: string[] }
 }
 
 export function createWatcher(deps: WatchDeps): Watcher {
@@ -210,13 +212,14 @@ export function createWatcher(deps: WatchDeps): Watcher {
       }
     }
 
-    // 2. The build-slot queue: agents that wait on the load are sent on, oldest first, one at a time.
+    // 2. The build-slot queue: agents that wait on the load are sent on, oldest first, one per tick,
+    // up to the gate's slots at a time.
     // One just sent on that stops on the load again waits a while before it is sent again.
     const waitingNow = agents
       .filter((a) => !a.closed && !a.working && waitsOnLoad(a.state, a.stateWhy))
       .filter((a) => now - (resumedAt.get(a.chatId) ?? 0) > RESUME_COOLDOWN_MS)
       .map((a) => a.chatId)
-    const q0 = queues.get(c.workspaceId) ?? { waiting: [], holder: null }
+    const q0 = queues.get(c.workspaceId) ?? { waiting: [], holders: [] }
     const step = stepSlotQueue(q0, {
       now,
       load1,
@@ -225,6 +228,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
       below: (deps.slotOpen ? deps.slotOpen(load1) : load1 < SLOT_LOAD_BELOW)
         ? Infinity
         : -Infinity,
+      max: deps.slotMax?.() ?? 1,
       endedAfter: (id, t) => (lastTurnEnd.get(id) ?? 0) > t
     })
     queues.set(c.workspaceId, step.queue)
@@ -297,7 +301,10 @@ export function createWatcher(deps: WatchDeps): Watcher {
     },
     slot(workspaceId) {
       const q = queues.get(workspaceId)
-      return { waiting: q?.waiting.map((w) => w.chatId) ?? [], holder: q?.holder?.chatId ?? null }
+      return {
+        waiting: q?.waiting.map((w) => w.chatId) ?? [],
+        holders: q?.holders.map((h) => h.chatId) ?? []
+      }
     }
   }
 }

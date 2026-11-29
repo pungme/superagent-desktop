@@ -707,6 +707,11 @@ export function ConductorPanel({
                     </span>
                   </span>
                 )}
+                {s.slot?.state === 'running' && s.slot.late && (
+                  <span className="cr-line cr-slot late" data-testid="conductor-slot-late">
+                    Waited 2 min for a build slot, running anyway
+                  </span>
+                )}
                 {s.slot?.state === 'waiting' && (
                   // The pill says it waits for a build slot; this lets the person run it anyway.
                   <span className="cr-line cr-slot waiting" data-testid="conductor-slot">

@@ -1,4 +1,4 @@
-import { defaultSlots } from '../../../shared/heavy-jobs'
+import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
 import { visiblePoll } from '../lib/sight'
 import type { ComputerStatus } from '../../../preload'
 import {
@@ -2232,7 +2232,7 @@ export function Settings({
               </Row>
               <Row
                 title="Hold back agents when the Mac is busy"
-                desc="While the Mac's load is high (over one and a half times its cores), builds and test runs go one at a time and the Conductor waits before keeping agents going (ten minutes at most). Off: agents run as they ask."
+                desc="Agents' builds and tests run at once unless the Mac is busy (load at two and a half times its cores, until it falls below one and a half times). Then only a few run at a time, nobody waits more than two minutes, and the Conductor waits before starting or keeping agents going. Type checks never wait. Off: agents run as they ask."
               >
                 <Toggle
                   checked={gov?.holdBack ?? true}
@@ -2242,8 +2242,8 @@ export function Settings({
                 />
               </Row>
               <Row
-                title="Heavy jobs at once"
-                desc="Builds, type checks, test suites, e2e runs and installs started by agents. More wait their turn, and the agent's card says so with Run now. Applies at once."
+                title="Heavy jobs at once while busy"
+                desc="How many builds, test suites and installs run at once while the Mac is busy; otherwise there is no limit. One Xcode build and one e2e run with windows at a time (unless the Mac is idle); type checks never wait; nothing waits more than two minutes, and Run now on the card skips the line. Applies at once."
               >
                 <select
                   className="settings-select"
@@ -2252,16 +2252,18 @@ export function Settings({
                   value={String(gov?.slots ?? 'auto')}
                   onChange={(e) => {
                     const v = e.target.value
-                    const slots = v === 'auto' || v === 'none' ? v : (Number(v) as 2 | 3 | 4)
+                    const slots = v === 'auto' || v === 'none' ? v : (Number(v) as SlotChoice)
                     if (gov) void window.cove.governorSet({ ...gov, slots }).then(setGov)
                   }}
                 >
                   <option value="auto">
                     Automatic{cores ? ` (${defaultSlots(cores)} on this Mac)` : ''}
                   </option>
-                  <option value="2">2</option>
-                  <option value="3">3</option>
-                  <option value="4">4</option>
+                  {SLOT_CHOICES.map((n) => (
+                    <option key={n} value={String(n)}>
+                      {n}
+                    </option>
+                  ))}
                   <option value="none">No limit</option>
                 </select>
               </Row>

@@ -6,16 +6,19 @@ import {
   DEFAULT_GOVERNOR,
   governorNow,
   heavyKind,
+  opensWindow,
   parseGovernor,
   type GovernorSettings,
   type MacLoad
 } from '../shared/heavy-jobs'
 import { createHeavyGate } from './heavy-gate'
+import { isIdle } from '../shared/load-policy'
 
 /**
  * Superagent's resource governor: it keeps a Mac with many agents usable.
  *  - the heavy-job gate (heavy-gate.ts): builds, test suites, e2e, installs and xcodebuild take one
- *    of a few shared slots (2 by default, 1 while the Mac is loaded) in the PreToolUse hook;
+ *    of a few shared slots (about cores / 5, fewer while the Mac is busy; one e2e and one Xcode build
+ *    at a time; a typecheck never waits) in the PreToolUse hook; numbers in shared/load-policy.ts;
  *  - the Mac's load, for the Conductor (it waits before spawning or nudging while the Mac is loaded)
  *    and for the "Mac load" line in the Conductor view.
  * Claude agents only: Codex and Antigravity run their commands without our hook and get the prompt
@@ -42,7 +45,7 @@ export function setGovernorSettings(next: GovernorSettings): void {
  */
 const now = (): { slots: number; holdBack: boolean } => {
   const l = loadSample()
-  return governorNow(settings, l.cores, l.load1)
+  return governorNow(settings, l.cores, l.load1, l.busy)
 }
 
 let onChange: (chatIds: string[]) => void = () => undefined
@@ -53,11 +56,13 @@ export function setGovernorChangeHandler(fn: (chatIds: string[]) => void): void 
 
 export const gate = createHeavyGate({
   slots: () => now().slots,
+  // An idle Mac (load under 1 × cores) lets queued jobs in past the slots.
+  idle: () => isIdle(loadSample()),
   onChange: (ids) => onChange(ids)
 })
 
 /**
- * The Mac is loaded right now (load average over cores × 1.5) and the person wants agents held back
+ * The Mac is busy right now (load reached 2.5 × cores and has not fallen below 1.5 × yet) and the person wants agents held back
  * then. False whenever "Hold back agents when the Mac is busy" is off.
  */
 export function macIsLoaded(): boolean {
@@ -68,7 +73,7 @@ export function macLoadLine(): string {
   const { load1: l, cores } = loadSample()
   const n = now()
   const limit = Number.isFinite(n.slots) ? `${n.slots} at once` : 'no limit'
-  return `Mac load ${l.toFixed(1)} on ${cores} cores${n.holdBack ? ' (busy: holding back)' : ''}; heavy jobs ${limit}, running ${gate.running().length}, waiting ${gate.waiting().length}`
+  return `Mac load ${l.toFixed(1)} on ${cores} cores${n.holdBack ? ' (busy: holding back)' : ''}; heavy jobs ${limit}, running ${gate.running().length}, waiting ${gate.shownWaiting().length}`
 }
 
 /**
@@ -85,7 +90,8 @@ export async function heavyBeforeTool(
 ): Promise<void> {
   if (toolName !== 'Bash' || !chatId) return
   const i = (input ?? {}) as { command?: unknown; run_in_background?: unknown }
-  const kind = heavyKind(typeof i.command === 'string' ? i.command : '')
+  const command = typeof i.command === 'string' ? i.command : ''
+  const kind = heavyKind(command)
   if (!kind) return
   const id = typeof toolUseId === 'string' && toolUseId ? toolUseId : `${chatId}:${Date.now()}`
   if (gone()) return
@@ -93,11 +99,12 @@ export async function heavyBeforeTool(
     chatId,
     toolUseId: id,
     kind,
-    background: i.run_in_background === true
+    background: i.run_in_background === true,
+    windowed: kind === 'e2e' && opensWindow(command)
   })
   // Died while it waited: the slot it was just given goes straight back.
   if (gone()) return gate.cancel(id)
-  if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited too long; let through`)
+  if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited 2 min; let through`)
 }
 
 /** Slots come back when the command's result arrives, the turn ends, or the agent exits. */
@@ -120,10 +127,12 @@ export function startGovernor(
           chatId: j.chatId,
           kind: j.kind,
           state: 'running' as const,
-          since: j.since
+          since: j.since,
+          ...(j.late ? { late: true } : {})
         })),
+      // Only waits past SHOW_WAIT_MS: a short queue never shows on a card or in the counts.
       ...gate
-        .waiting()
+        .shownWaiting()
         .map((j) => ({ chatId: j.chatId, kind: j.kind, state: 'waiting' as const, since: j.since }))
     ],
     holdBack: () => settings.holdBack
@@ -200,19 +209,19 @@ export function macLoad(): MacLoad {
     cpu = Math.round((1 - (c.idle - lastCpu.idle) / (c.total - lastCpu.total)) * 100)
   }
   lastCpu = { at: now, ...c }
-  const { load1, cores } = loadSample()
-  const n = governorNow(settings, cores, load1)
+  const { load1, cores, busy } = loadSample()
+  const n = governorNow(settings, cores, load1, busy)
   const load: MacLoad = {
     cpu,
     load1: Math.round(load1 * 10) / 10,
     cores,
-    high: load1 > cores * 1.5,
+    high: !!busy,
     superagentCpu: superagentCpu(),
     slots: Number.isFinite(n.slots) ? n.slots : null,
     holdingBack: n.holdBack,
     settings,
     heavy: gate.running().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
-    waiting: gate.waiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since }))
+    waiting: gate.shownWaiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since }))
   }
   cached = { at: now, load }
   return load

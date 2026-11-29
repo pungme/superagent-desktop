@@ -1,3 +1,4 @@
+import { LOAD_POLICY } from './load-policy'
 /**
  * Cleaning up old finished Conductor agents: the rules, with no I/O so they can be tested
  * without a disk, a clock or git. `main/conductor-cleanup.ts` reads the facts and acts on them.
@@ -79,9 +80,12 @@ export function scanDecision(i: {
   return 'run'
 }
 
-/** The heavy-job gate's threshold: over one and a half times the cores. */
+/**
+ * Too loaded for a background chore: over load-policy.ts calmRatio (1.5 × the cores). Stricter
+ * than the agents' "busy" on purpose: a cleanup can always wait, an agent's work should not.
+ */
 export function loadHigh(s: { load1: number; cores: number }): boolean {
-  return s.cores > 0 && s.load1 > s.cores * 1.5
+  return s.cores > 0 && s.load1 > s.cores * LOAD_POLICY.calmRatio
 }
 
 /**

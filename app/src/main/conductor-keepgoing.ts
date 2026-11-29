@@ -49,7 +49,7 @@ export interface KeeperDeps {
 }
 
 export const LOAD_RETRY_MS = 60_000
-/** Ten minutes at most: a Mac that stays loaded still gets its sessions kept going, one at a time. */
+/** Ten minutes at most: a Mac that stays busy still gets its sessions kept going. */
 export const MAX_LOAD_WAITS = 10
 
 interface Turn {

@@ -268,9 +268,12 @@ export function heartbeatDecision(
 
 // ── Build-slot queue (agents waiting on the load) ─────────────────────────────────────────────
 
-/** The load the Mac must be under before a waiting heavy job is sent on. */
+/**
+ * Fallback only (the app passes slotOpen: the Mac is not busy, shared/load-policy.ts): the load a
+ * waiting agent is sent on under when nothing better is known.
+ */
 export const SLOT_LOAD_BELOW = 30
-/** A resumed agent holds the slot at most this long if its turn never ends. */
+/** A resumed agent holds its place at most this long if its turn never ends. */
 export const SLOT_HOLD_MS = 30 * 60_000
 
 /** Its reply says it waits for the load or a build slot. */
@@ -289,17 +292,24 @@ export function waitsOnLoad(
   )
 }
 
+export interface SlotHolder {
+  chatId: string
+  since: number
+  started: boolean
+}
+
 export interface SlotQueue {
   /** chat id → when it joined, oldest first. */
   waiting: { chatId: string; since: number }[]
-  /** The agent sent on, and since when; null when the slot is free. */
-  holder: { chatId: string; since: number; started: boolean } | null
+  /** The agents sent on and still at it (at most `max`). */
+  holders: SlotHolder[]
 }
 
 /**
  * One step of the queue. `waitingNow` are the agents whose last turn says they wait on the load
- * (not working). Returns the new queue and, when the slot is free and the load is low, the agent
- * to send on (oldest first, one at a time).
+ * (not working). Returns the new queue and, when a place is free and the load is low, the agent to
+ * send on: oldest first, at most one per step (a tick, 30 s: the load lags what just started), and
+ * at most `max` at a time (the gate's slots; it schedules their heavy jobs from there).
  */
 export function stepSlotQueue(
   q: SlotQueue,
@@ -311,42 +321,48 @@ export function stepSlotQueue(
     /** A turn of this agent ended after this moment (catches a run shorter than one tick). */
     endedAfter?: (chatId: string, t: number) => boolean
     below?: number
+    /** Agents sent on at once (default 1). */
+    max?: number
   }
 ): { queue: SlotQueue; resume: string | null } {
   const below = input.below ?? SLOT_LOAD_BELOW
+  const max = Math.max(1, input.max ?? 1)
   const now = input.now
+  const held = (id: string): boolean => q.holders.some((h) => h.chatId === id)
   // Keep the order: those already queued stay where they are, newcomers go to the back.
   const still = q.waiting.filter((w) => input.waitingNow.includes(w.chatId))
   for (const id of input.waitingNow)
-    if (!still.some((w) => w.chatId === id) && q.holder?.chatId !== id)
-      still.push({ chatId: id, since: now })
-  let holder = q.holder
-  if (holder) {
-    const working = input.working(holder.chatId)
-    if (working && !holder.started) holder = { ...holder, started: true }
-    // Its turn ran and ended, or it never took the slot, or it held it too long: the slot is free.
-    const done =
-      (holder.started && !working) ||
-      (!working && !!input.endedAfter?.(holder.chatId, holder.since))
-    const stale = now - holder.since > SLOT_HOLD_MS
-    const neverStarted = !holder.started && now - holder.since > 3 * 60_000
-    if (done || stale || neverStarted) holder = null
+    if (!still.some((w) => w.chatId === id) && !held(id)) still.push({ chatId: id, since: now })
+  const holders: SlotHolder[] = []
+  for (const h0 of q.holders) {
+    const working = input.working(h0.chatId)
+    const h = working && !h0.started ? { ...h0, started: true } : h0
+    // Its turn ran and ended, or it never took the slot, or it held it too long: the place is free.
+    const done = (h.started && !working) || (!working && !!input.endedAfter?.(h.chatId, h.since))
+    const stale = now - h.since > SLOT_HOLD_MS
+    const neverStarted = !h.started && now - h.since > 3 * 60_000
+    if (!(done || stale || neverStarted)) holders.push(h)
   }
-  const waiting = still.filter((w) => w.chatId !== holder?.chatId)
-  if (!holder && waiting.length && Number.isFinite(input.load1) && input.load1 < below) {
+  const waiting = still.filter((w) => !holders.some((h) => h.chatId === w.chatId))
+  if (
+    holders.length < max &&
+    waiting.length &&
+    Number.isFinite(input.load1) &&
+    input.load1 < below
+  ) {
     const next = waiting[0]
     return {
       queue: {
         waiting: waiting.slice(1),
-        holder: { chatId: next.chatId, since: now, started: false }
+        holders: [...holders, { chatId: next.chatId, since: now, started: false }]
       },
       resume: next.chatId
     }
   }
-  return { queue: { waiting, holder }, resume: null }
+  return { queue: { waiting, holders }, resume: null }
 }
 
 /** What a resumed agent is told. Keep the opening: system-notice.ts reads it. */
 export function resumeMessage(load1: number): string {
-  return `[Superagent] The Mac is free now (load ${load1.toFixed(1)}): go ahead with your run. You have the build slot; other heavy jobs wait until your turn ends, so finish the run, then report.`
+  return `[Superagent] The Mac is free now (load ${load1.toFixed(1)}): go ahead with your run. Superagent's gate schedules heavy jobs from here, so do not wait for the load again; finish the run, then report.`
 }

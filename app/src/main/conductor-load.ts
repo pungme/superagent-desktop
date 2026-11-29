@@ -10,6 +10,7 @@ import {
   type OutsideJob
 } from '../shared/conductor-load'
 import { findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
+import { createBusyLatch } from '../shared/load-policy'
 
 /**
  * The Conductor's view of the Mac (shared/conductor-load.ts has the rules): the load, the agents'
@@ -25,7 +26,14 @@ const CORES = availableParallelism?.() ?? cpus().length
  * time, so a spec can make the Mac busy and then calm); any other test run (COVE_USER_DATA) reads as
  * calm. Test-only variables are stripped from a packaged build (harden.ts).
  */
+const latch = createBusyLatch()
+const latched = (s: LoadSample): LoadSample => ({ ...s, busy: latch(s) })
+
 export function loadSample(): LoadSample {
+  return latched(rawSample())
+}
+
+function rawSample(): LoadSample {
   const fake = process.env.COVE_E2E_LOAD
   if (fake) {
     try {
@@ -44,7 +52,14 @@ export function loadSample(): LoadSample {
 
 /** What the gate knows, handed in by its wiring (governor.ts): who holds or waits for a slot. */
 export interface GateView {
-  jobs: () => { chatId: string; kind: string; state: 'running' | 'waiting'; since: number }[]
+  jobs: () => {
+    chatId: string
+    kind: string
+    state: 'running' | 'waiting'
+    since: number
+    /** It waited the longest a job waits and was let through anyway. */
+    late?: boolean
+  }[]
   /** "Hold back agents when the Mac is busy" (Settings → Advanced); on when there is no gate. */
   holdBack: () => boolean
 }

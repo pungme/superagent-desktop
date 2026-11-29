@@ -49,7 +49,7 @@ const job = (
 
 describe('heavy gate', () => {
   it('runs two at once and queues the rest in order', async () => {
-    const { gate } = fake(2)
+    const { gate, tick } = fake(2)
     const order: string[] = []
     const all = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) =>
       gate.acquire(job(id)).then((v) => order.push(`${id}:${v}`))
@@ -57,6 +57,10 @@ describe('heavy gate', () => {
     await Promise.resolve()
     expect(gate.running().map((j) => j.chatId)).toEqual(['a', 'b'])
     expect(gate.waiting().map((j) => j.chatId)).toEqual(['c', 'd', 'e', 'f'])
+    // A short wait is not shown on the card: only after SHOW_WAIT_MS.
+    expect(gate.stateOf('e')).toBeNull()
+    expect(gate.shownWaiting()).toEqual([])
+    tick(10_000)
     expect(gate.stateOf('e')).toEqual({ slot: 'waiting', kind: 'build', ahead: 2 })
     gate.releaseTool('a-t')
     await Promise.resolve()
@@ -197,31 +201,34 @@ describe('heavy gate: failure paths', () => {
 })
 
 describe('heavy gate: the settings apply live', () => {
-  it('"no limit" or a larger limit lets the waiting jobs go at once; hold back off keeps the limit on a busy Mac', async () => {
+  it('a limit only while busy; a larger limit or hold back off lets the waiting jobs go at once', async () => {
     const { governorNow } = await import('../shared/heavy-jobs')
     let settings: import('../shared/heavy-jobs').GovernorSettings = {
       holdBack: true,
       slots: 'auto'
     }
-    const load = 238 // a busy 18-core Mac
+    let load = 50 // busy on 18 cores (2.8 ×), not overloaded
     const gate = createHeavyGate({ slots: () => governorNow(settings, 18, load).slots })
     await gate.acquire(job('a'))
-    let b = ''
+    await gate.acquire(job('b'))
     let c = ''
-    void gate.acquire(job('b')).then((v) => (b = v))
+    let d = ''
     void gate.acquire(job('c')).then((v) => (c = v))
+    void gate.acquire(job('d')).then((v) => (d = v))
     await Promise.resolve()
-    expect(gate.running().length).toBe(1) // busy and holding back: one at a time
-    settings = { holdBack: false, slots: 'auto' }
-    gate.recheck()
-    await Promise.resolve()
-    expect(b).toBe('granted') // the limit (2) again
-    expect(c).toBe('')
-    settings = { holdBack: false, slots: 'none' }
+    expect(gate.running().length).toBe(2) // busy: automatic is 2 on 18 cores
+    settings = { holdBack: true, slots: 3 }
     gate.recheck()
     await Promise.resolve()
     expect(c).toBe('granted')
-    expect(await gate.acquire(job('d'))).toBe('granted') // nothing queues
+    expect(d).toBe('')
+    load = 30 // 1.7 ×: not busy (no latch here): no limit
+    gate.recheck()
+    await Promise.resolve()
+    expect(d).toBe('granted')
+    load = 238
+    settings = { holdBack: false, slots: 'auto' }
+    expect(await gate.acquire(job('e'))).toBe('granted') // hold back off: nothing queues
   })
 })
 
@@ -249,5 +256,153 @@ describe('heavy gate: a permission prompt does not hold a slot', () => {
     await gate.acquire(job('a', 'fg'))
     expect(gate.pauseChat('a').map((j) => j.toolUseId)).toEqual(['fg'])
     expect(gate.running().map((j) => j.toolUseId)).toEqual(['bg'])
+  })
+})
+
+const kjob = (
+  chatId: string,
+  kind: import('../shared/heavy-jobs').HeavyKind,
+  windowed = kind === 'e2e'
+) => ({
+  chatId,
+  toolUseId: 'tu-' + chatId,
+  kind,
+  background: false,
+  windowed
+})
+
+describe('heavy gate: kind caps and ungated kinds (load-policy.ts)', () => {
+  it('headless e2e runs are ordinary jobs: no cap', async () => {
+    const { gate } = fake(Infinity)
+    expect(await gate.acquire(kjob('h1', 'e2e', false))).toBe('granted')
+    expect(await gate.acquire(kjob('h2', 'e2e', false))).toBe('granted')
+  })
+
+  it('one windowed e2e and one Xcode build at a time, while other kinds run', async () => {
+    const { gate } = fake(4)
+    expect(await gate.acquire(kjob('e1', 'e2e'))).toBe('granted')
+    let e2 = ''
+    void gate.acquire(kjob('e2', 'e2e')).then((v) => (e2 = v))
+    await Promise.resolve()
+    expect(e2).toBe('') // a second e2e waits, though 3 slots are free
+    // …and does not hold up the suite and the iOS build behind it.
+    expect(await gate.acquire(kjob('t1', 'test'))).toBe('granted')
+    expect(await gate.acquire(kjob('x1', 'xcode'))).toBe('granted')
+    let x2 = ''
+    void gate.acquire(kjob('x2', 'xcode')).then((v) => (x2 = v))
+    await Promise.resolve()
+    expect(x2).toBe('')
+    gate.releaseTool('tu-e1')
+    await Promise.resolve()
+    expect(e2).toBe('granted')
+    expect(x2).toBe('')
+  })
+
+  it('a typecheck never waits and takes no slot', async () => {
+    const { gate } = fake(1)
+    expect(await gate.acquire(kjob('a', 'test'))).toBe('granted')
+    expect(await gate.acquire(kjob('tc1', 'typecheck'))).toBe('granted')
+    expect(await gate.acquire(kjob('tc2', 'typecheck'))).toBe('granted')
+    let b = ''
+    void gate.acquire(kjob('b', 'build')).then((v) => (b = v))
+    await Promise.resolve()
+    expect(b).toBe('') // the one slot is the suite's; typechecks did not use it
+    gate.releaseTool('tu-tc1')
+    gate.releaseTool('tu-tc2')
+    await Promise.resolve()
+    expect(b).toBe('')
+    gate.releaseTool('tu-a')
+    await Promise.resolve()
+    expect(b).toBe('granted')
+  })
+})
+
+describe('heavy gate: an idle Mac never keeps a job waiting', () => {
+  const idleGate = (slots: number, idle: { v: boolean }) => {
+    let t = 0
+    let timers: { at: number; fn: () => void }[] = []
+    const gate = createHeavyGate({
+      slots: () => slots,
+      idle: () => idle.v,
+      now: () => t,
+      setTimer: (fn, ms) => {
+        const x = { at: t + ms, fn }
+        timers.push(x)
+        return x
+      },
+      clearTimer: (x) => (timers = timers.filter((y) => y !== x))
+    })
+    const tick = (ms: number): void => {
+      const end = t + ms
+      for (;;) {
+        const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]
+        if (!due) break
+        t = due.at
+        timers = timers.filter((x) => x !== due)
+        due.fn()
+      }
+      t = end
+    }
+    return { gate, tick }
+  }
+
+  it('low load and a full slot count still admit the job', async () => {
+    const idle = { v: true } // load 4 on 18 cores
+    const { gate } = idleGate(2, idle)
+    expect(await gate.acquire(kjob('a', 'test'))).toBe('granted')
+    expect(await gate.acquire(kjob('b', 'build'))).toBe('granted')
+    // Both slots are taken, the Mac is idle: the third goes in at once.
+    expect(await gate.acquire(kjob('c', 'test'))).toBe('granted')
+    expect(gate.running().length).toBe(3)
+    expect(gate.waiting().length).toBe(0)
+  })
+
+  it('past the slots, one more every few seconds while idle (the load lags), and none once it climbs', async () => {
+    const idle = { v: true }
+    const { gate, tick } = idleGate(1, idle)
+    await gate.acquire(kjob('a', 'test'))
+    expect(await gate.acquire(kjob('b', 'test'))).toBe('granted') // burst
+    let c = ''
+    let d = ''
+    void gate.acquire(kjob('c', 'test')).then((v) => (c = v))
+    void gate.acquire(kjob('d', 'test')).then((v) => (d = v))
+    await Promise.resolve()
+    expect(c).toBe('') // within the gap
+    tick(5_000)
+    await Promise.resolve()
+    expect(c).toBe('granted')
+    expect(d).toBe('')
+    idle.v = false // the load climbed over 1 × cores: back to the slots
+    tick(5_000)
+    await Promise.resolve()
+    expect(d).toBe('')
+  })
+
+  it('even the one-at-a-time kinds do not wait on an idle Mac', async () => {
+    const idle = { v: false }
+    const { gate, tick } = idleGate(Infinity, idle)
+    expect(await gate.acquire(kjob('x1', 'xcode'))).toBe('granted')
+    let x2 = ''
+    void gate.acquire(kjob('x2', 'xcode')).then((v) => (x2 = v))
+    await Promise.resolve()
+    expect(x2).toBe('') // load over 1 × cores: one iOS build at a time
+    idle.v = true // the load fell under the cores
+    tick(5_000)
+    await Promise.resolve()
+    expect(x2).toBe('granted')
+  })
+
+  it('never waits more than 2 minutes, and is marked late', async () => {
+    const { gate, tick } = idleGate(1, { v: false })
+    await gate.acquire(kjob('a', 'test'))
+    let b = ''
+    void gate.acquire(kjob('b', 'test')).then((v) => (b = v))
+    tick(115_000)
+    await Promise.resolve()
+    expect(b).toBe('')
+    tick(5_000)
+    await Promise.resolve()
+    expect(b).toBe('timeout')
+    expect(gate.stateOf('b')).toEqual({ slot: 'running', kind: 'test', ahead: 0, late: true })
   })
 })

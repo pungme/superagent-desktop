@@ -90,7 +90,6 @@ import {
 } from './conductor-load'
 import {
   busyLine,
-  EXCLUSIVE_KINDS,
   isBusy,
   loadStateLines,
   queuedReceipt,
@@ -709,9 +708,12 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
     now: () => Date.now(),
     // #141's view of the Mac: the same load (and test stand-in) and the same gate.
     load: () => loadSample().load1,
-    slotOpen: () =>
-      !isBusy(loadSample()) &&
-      !gateJobs().some((j) => j.state === 'running' && EXCLUSIVE_KINDS.includes(j.kind)),
+    // The gate caps e2e and Xcode builds itself; an agent sent on waits there if it must.
+    slotOpen: () => !isBusy(loadSample()),
+    slotMax: () => {
+      const n = macLoad().slots
+      return n == null ? 8 : Math.max(1, n)
+    },
     conductors: () =>
       getDb()
         .prepare('SELECT id AS workspaceId, conductorChatId AS chatId FROM workspaces WHERE conductorChatId IS NOT NULL')
@@ -1289,7 +1291,7 @@ function shutDownSimulatorsOf(chatId: string): Promise<unknown> {
 function slotOf(chatId: string): ConductorSession['slot'] {
   const jobs = gateJobs()
   const mine = jobs.find((j) => j.chatId === chatId && j.state === 'running')
-  if (mine) return { state: 'running', kind: mine.kind, ahead: 0 }
+  if (mine) return { state: 'running', kind: mine.kind, ahead: 0, ...(mine.late ? { late: true } : {}) }
   const waiting = jobs.filter((j) => j.state === 'waiting')
   const i = waiting.findIndex((j) => j.chatId === chatId)
   return i < 0 ? undefined : { state: 'waiting', kind: waiting[i].kind, ahead: i }

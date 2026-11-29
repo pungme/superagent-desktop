@@ -202,7 +202,7 @@ describe('build-slot queue', () => {
 
   it('sends the oldest on when the load is low, one at a time, the next after its turn ends', () => {
     const working = new Set<string>()
-    let q: SlotQueue = { waiting: [], holder: null }
+    let q: SlotQueue = { waiting: [], holders: [] }
     const step = (now: number, load1: number, waitingNow: string[]): string | null => {
       const r = stepSlotQueue(q, { now, load1, waitingNow, working: (id) => working.has(id) })
       q = r.queue
@@ -215,14 +215,14 @@ describe('build-slot queue', () => {
     expect(step(T0 + 2000, 13, ['a', 'b', 'c'])).toBe('a')
     working.add('a')
     expect(step(T0 + 3000, 13, ['b', 'c'])).toBeNull()
-    expect(q.holder?.chatId).toBe('a')
+    expect(q.holders.map((h) => h.chatId)).toEqual(['a'])
     // Its turn ends: the slot is free and the next goes.
     working.delete('a')
     expect(step(T0 + 4000, 13, ['b', 'c'])).toBe('b')
   })
 
   it('a run shorter than a tick still frees the slot', () => {
-    let q: SlotQueue = { waiting: [], holder: { chatId: 'a', since: T0, started: false } }
+    let q: SlotQueue = { waiting: [], holders: [{ chatId: 'a', since: T0, started: false }] }
     const r = stepSlotQueue(q, {
       now: T0 + 30_000,
       load1: 10,
@@ -232,6 +232,20 @@ describe('build-slot queue', () => {
     })
     q = r.queue
     expect(r.resume).toBe('b')
+  })
+
+  it('with several slots, sends one on per tick up to the limit', () => {
+    let q: SlotQueue = { waiting: [], holders: [] }
+    const step = (now: number): string | null => {
+      const r = stepSlotQueue(q, { now, load1: 13, waitingNow: ['a', 'b', 'c', 'd'], working: () => true, max: 3 })
+      q = r.queue
+      return r.resume
+    }
+    expect(step(T0)).toBe('a')
+    expect(step(T0 + 30_000)).toBe('b')
+    expect(step(T0 + 60_000)).toBe('c')
+    expect(step(T0 + 90_000)).toBeNull() // three are at it: d waits
+    expect(q.waiting.map((w) => w.chatId)).toEqual(['d'])
   })
 
   it('the resume message reads as a notice', () => {

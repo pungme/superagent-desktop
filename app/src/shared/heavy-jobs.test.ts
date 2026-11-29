@@ -59,21 +59,42 @@ describe('heavyKind', () => {
 })
 
 describe('slots', () => {
-  it('two by default, one on a small Mac, more on a big one', () => {
+  it('the busy limit is about cores / 9, one on a small Mac', () => {
     expect(defaultSlots(4)).toBe(1)
-    expect(defaultSlots(8)).toBe(2)
+    expect(defaultSlots(8)).toBe(1)
     expect(defaultSlots(18)).toBe(2)
     expect(defaultSlots(24)).toBe(3)
-    expect(defaultSlots(64)).toBe(4)
+    expect(defaultSlots(64)).toBe(7)
   })
-  it('one while the Mac is loaded (load over cores × 1.5)', () => {
-    expect(loadHigh(27, 18)).toBe(false)
-    expect(loadHigh(28, 18)).toBe(true)
-    expect(slotsNow({ cores: 18, load1: 4 })).toBe(2)
-    expect(slotsNow({ cores: 18, load1: 238 })).toBe(1)
-    expect(slotsNow({ cores: 18, load1: 4, setting: 3 })).toBe(3)
+  it('busy from load ≥ 2.5 × cores; the limit applies while busy, 1 when overloaded (≥ 4 ×)', () => {
+    expect(loadHigh(44, 18)).toBe(false)
+    expect(loadHigh(45, 18)).toBe(true)
+    expect(slotsNow({ cores: 18, load1: 50 })).toBe(2)
+    expect(slotsNow({ cores: 18, load1: 89 })).toBe(1) // the meltdown of 2026-11-29
+    expect(slotsNow({ cores: 18, load1: 50, setting: 3 })).toBe(3)
     expect(slotsNow({ cores: 18, load1: 238, setting: 3 })).toBe(1)
   })
+})
+
+describe('e2e runs that open windows', () => {
+  it.each([
+    'npx playwright test --headed',
+    'COVE_E2E_QUIET=0 npx playwright test e2e/smoke.spec.ts',
+    'npx playwright test --ui',
+    'PWDEBUG=1 npx playwright test',
+    'npx cypress open'
+  ])('%s opens windows', async (cmd) => {
+    const { opensWindow } = await import('./heavy-jobs')
+    expect(heavyKind(cmd)).toBe('e2e')
+    expect(opensWindow(cmd)).toBe(true)
+  })
+  it.each(['npx playwright test', 'npx playwright test e2e/conductor-load.spec.ts', 'npx cypress run'])(
+    '%s is headless',
+    async (cmd) => {
+      const { opensWindow } = await import('./heavy-jobs')
+      expect(opensWindow(cmd)).toBe(false)
+    }
+  )
 })
 
 describe('slotWaitingLine', () => {
@@ -85,27 +106,29 @@ describe('slotWaitingLine', () => {
 })
 
 describe('the two switches', () => {
-  it('defaults: hold back on, the slots for this Mac', async () => {
+  it('defaults: hold back on; no limit unless busy, then the slots for this Mac', async () => {
     const { governorNow, parseGovernor, DEFAULT_GOVERNOR } = await import('./heavy-jobs')
     expect(parseGovernor(undefined)).toEqual(DEFAULT_GOVERNOR)
     expect(parseGovernor({ slots: 7, holdBack: 'x' })).toEqual(DEFAULT_GOVERNOR)
-    expect(governorNow(DEFAULT_GOVERNOR, 18, 4)).toEqual({ slots: 2, holdBack: false })
+    expect(parseGovernor({ slots: 8, holdBack: false })).toEqual({ slots: 8, holdBack: false })
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 4)).toEqual({ slots: Infinity, holdBack: false })
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 40)).toEqual({ slots: Infinity, holdBack: false })
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 50)).toEqual({ slots: 2, holdBack: true })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 238)).toEqual({ slots: 1, holdBack: true })
+    // The latch says busy on the way down from a peak.
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 35, true)).toEqual({ slots: 2, holdBack: true })
   })
-  it('hold back off: a busy Mac keeps the limit and nothing is delayed', async () => {
+  it('hold back off: no limit, nothing delayed, whatever the load', async () => {
     const { governorNow } = await import('./heavy-jobs')
     expect(governorNow({ holdBack: false, slots: 'auto' }, 18, 238)).toEqual({
-      slots: 2,
-      holdBack: false
-    })
-    expect(governorNow({ holdBack: false, slots: 4 }, 18, 238)).toEqual({
-      slots: 4,
+      slots: Infinity,
       holdBack: false
     })
   })
-  it('no limit: nothing queues, whatever the load', async () => {
+  it('no limit: nothing queues, whatever the load; a number applies while busy', async () => {
     const { governorNow } = await import('./heavy-jobs')
     expect(governorNow({ holdBack: true, slots: 'none' }, 18, 238).slots).toBe(Infinity)
-    expect(governorNow({ holdBack: true, slots: 3 }, 18, 4).slots).toBe(3)
+    expect(governorNow({ holdBack: true, slots: 3 }, 18, 4).slots).toBe(Infinity)
+    expect(governorNow({ holdBack: true, slots: 3 }, 18, 50).slots).toBe(3)
   })
 })

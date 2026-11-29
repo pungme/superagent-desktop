@@ -1,16 +1,22 @@
 import type { HeavyKind } from '../shared/heavy-jobs'
+import { LOAD_POLICY, capKey, isUngated, kindCap } from '../shared/load-policy'
 
 /**
- * The heavy-job gate: a few shared slots that agents' heavy shell commands (builds, test suites, e2e,
- * installs, xcodebuild) take before they run. The rest wait in order, in the PreToolUse hook (which
- * Claude Code gives up to 600 s), and the card says "Waiting for a build slot". A slot is given back
- * when the command's result arrives in the agent's stream, when its turn ends, when the agent exits,
- * or after MAX_HOLD_MS whatever happens. A command sent to the background holds its slot until the
- * turn ends (its result comes back at once, while the work goes on).
+ * The heavy-job gate: agents' heavy shell commands (builds, test suites, e2e, installs, xcodebuild)
+ * pass through it in the PreToolUse hook before they run. The rules (numbers in shared/load-policy.ts):
+ *  - slots: how many gated jobs may run at once. No limit unless the Mac is busy (governor.ts).
+ *  - caps: one Xcode build and one e2e run that opens a window at a time, whatever the slots. A job
+ *    held only by its cap never holds up the jobs behind it.
+ *  - ungated kinds (a typecheck) never wait and take no slot; they are listed as running.
+ *  - an idle Mac (deps.idle) lets a job in past any limit, one per burstGapMs (the load lags).
+ * The rest wait in order, and the card says "Waiting for a build slot" once a job has waited
+ * showWaitMs (a short queue does not flash). A slot is given back when the command's result arrives
+ * in the agent's stream, when its turn ends, when the agent exits, or after MAX_HOLD_MS whatever
+ * happens. A command sent to the background holds its slot until the turn ends.
  *
- * Fail-open, like every other hook verdict: a job that waited MAX_WAIT_MS runs anyway, so the gate can
- * slow an agent down but never wedge it. Nothing is kept on disk: after a restart every slot is free
- * (the agents that held them were children of the app and are gone).
+ * Fail-open, like every other hook verdict: a job that waited MAX_WAIT_MS runs anyway (`late`, and
+ * its card says so), so the gate can slow an agent down but never wedge it. Nothing is kept on disk:
+ * after a restart every slot is free (the agents that held them were children of the app and are gone).
  *
  * Nobody waits for ever:
  *  - a crash or kill: the agent's exit gives back its slot and its place in the queue (releaseChat);
@@ -25,24 +31,36 @@ export interface HeavyJob {
   toolUseId: string
   kind: HeavyKind
   background: boolean
+  /** An e2e run that opens windows (shared/heavy-jobs.ts opensWindow): one at a time. */
+  windowed?: boolean
+  /** When it started running, or (while it waits) when it asked. */
   since: number
+  /** It waited MAX_WAIT_MS and was let through anyway. */
+  late?: boolean
+  /** How long it waited before it ran (0: at once). */
+  waitedMs?: number
 }
 
 export interface GateDeps {
-  /** How many may run now (the setting, fewer while the Mac is loaded). */
+  /** How many gated jobs may run now (Infinity unless the Mac is busy). */
   slots: () => number
+  /** The Mac is idle (load under LOAD_POLICY.idleRatio × cores): nothing waits. */
+  idle?: () => boolean
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
   onChange?: (chatIds: string[]) => void
 }
 
-export const MAX_WAIT_MS = 9 * 60_000
+export const MAX_WAIT_MS = LOAD_POLICY.maxWaitMs
 export const MAX_HOLD_MS = 20 * 60_000
+export const SHOW_WAIT_MS = LOAD_POLICY.showWaitMs
 const RECHECK_MS = 5_000
 
+type JobIn = Omit<HeavyJob, 'since' | 'late' | 'waitedMs'>
+
 export function createHeavyGate(deps: GateDeps): {
-  acquire: (job: Omit<HeavyJob, 'since'>) => Promise<'granted' | 'timeout'>
+  acquire: (job: JobIn) => Promise<'granted' | 'timeout'>
   releaseTool: (toolUseId: string) => void
   /** The hook's request went away (the agent was killed while it waited or ran): drop it, whatever it was. */
   cancel: (toolUseId: string) => void
@@ -52,27 +70,63 @@ export function createHeavyGate(deps: GateDeps): {
    * Returns the jobs taken out, to acquire again if the answer is yes.
    */
   pauseChat: (chatId: string) => HeavyJob[]
-  /** The limit may have changed (a setting): let through whoever now fits. */
+  /** The limit may have changed (a setting, the load): let through whoever now fits. */
   recheck: () => void
   /** The person said "run it now": this chat's waiting job runs at once, over the limit. */
   skip: (chatId: string) => boolean
   releaseChat: (chatId: string) => void
   turnEnded: (chatId: string) => void
   running: () => HeavyJob[]
+  /** Every job in the queue, however short its wait so far. */
   waiting: () => HeavyJob[]
+  /** The jobs that have waited long enough to be shown (SHOW_WAIT_MS): cards and counts use these. */
+  shownWaiting: () => HeavyJob[]
   stateOf: (
     chatId: string
-  ) => { slot: 'running' | 'waiting'; kind: HeavyKind; ahead: number } | null
+  ) => { slot: 'running' | 'waiting'; kind: HeavyKind; ahead: number; late?: boolean } | null
 } {
   const now = deps.now ?? Date.now
   const setT = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearT = deps.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>))
   const run: HeavyJob[] = []
   const queue: { job: HeavyJob; grant: (v: 'granted' | 'timeout') => void }[] = []
+  /** Waiting jobs already shown (crossed SHOW_WAIT_MS), so the cards are told once. */
+  const shown = new Set<string>()
   let ticker: unknown = null
+  /** When a job last went in past a limit on an idle Mac. */
+  let lastBurst = -Infinity
 
   const changed = (ids: string[]): void => {
     if (ids.length) deps.onChange?.([...new Set(ids)])
+  }
+
+  const isIdle = (): boolean => {
+    try {
+      return deps.idle?.() ?? false
+    } catch {
+      return false
+    }
+  }
+  /** Gated jobs running (what the slots count), and how many under a cap run. */
+  const used = (): number => run.filter((j) => !isUngated(j.kind)).length
+  const capUsed = (key: string): number => run.filter((j) => capKey(j) === key).length
+
+  /** May it run now, and does it need the idle allowance to? */
+  const admit = (job: HeavyJob, t: number): 'yes' | 'burst' | 'no' => {
+    if (isUngated(job.kind)) return 'yes'
+    const key = capKey(job)
+    const withinCap = !key || capUsed(key) < kindCap(key)
+    const withinSlots = used() < deps.slots()
+    if (withinCap && withinSlots) return 'yes'
+    return isIdle() && t - lastBurst >= LOAD_POLICY.burstGapMs ? 'burst' : 'no'
+  }
+
+  const start = (job: HeavyJob, t: number, late = false): void => {
+    job.waitedMs = Math.max(0, t - job.since)
+    job.since = t
+    if (late) job.late = true
+    shown.delete(job.toolUseId)
+    run.push(job)
   }
 
   const pump = (): void => {
@@ -82,26 +136,37 @@ export function createHeavyGate(deps: GateDeps): {
     for (let i = run.length - 1; i >= 0; i--) {
       if (t - run[i].since > MAX_HOLD_MS) touched.push(...run.splice(i, 1).map((j) => j.chatId))
     }
-    let free = Math.max(0, deps.slots() - run.length)
-    while (queue.length && free > 0) {
-      const next = queue.shift()!
-      next.job.since = t
-      run.push(next.job)
+    // First come, first served, but one held back by its cap lets the next through.
+    for (let i = 0; i < queue.length; ) {
+      const next = queue[i]
+      const a = admit(next.job, t)
+      if (a === 'no') {
+        i++
+        continue
+      }
+      if (a === 'burst') lastBurst = t
+      queue.splice(i, 1)
+      start(next.job, t)
       touched.push(next.job.chatId)
       next.grant('granted')
-      free--
     }
-    // Waited too long: run anyway (fail-open).
+    // Waited too long: run anyway (fail-open), and the card says so.
     for (let i = queue.length - 1; i >= 0; i--) {
-      if (t - queue[i].job.since > MAX_WAIT_MS) {
+      if (t - queue[i].job.since >= MAX_WAIT_MS) {
         const [late] = queue.splice(i, 1)
-        late.job.since = t
-        run.push(late.job)
+        start(late.job, t, true)
         touched.push(late.job.chatId)
         late.grant('timeout')
       }
     }
-    // Only while someone waits: the load may fall, or a job time out.
+    // A wait that just crossed SHOW_WAIT_MS: now the card says so.
+    for (const q of queue) {
+      if (!shown.has(q.job.toolUseId) && t - q.job.since >= SHOW_WAIT_MS) {
+        shown.add(q.job.toolUseId)
+        touched.push(q.job.chatId)
+      }
+    }
+    // Only while someone waits: the load may fall, a wait cross a line, or a job time out.
     if (queue.length && !ticker) {
       ticker = setT(() => {
         ticker = null
@@ -121,6 +186,7 @@ export function createHeavyGate(deps: GateDeps): {
     for (let i = queue.length - 1; i >= 0; i--) {
       if (pred(queue[i].job)) {
         const [q] = queue.splice(i, 1)
+        shown.delete(q.job.toolUseId)
         gone.push(q.job.chatId)
         q.grant('granted') // nothing will run it now; let the hook answer
       }
@@ -131,17 +197,25 @@ export function createHeavyGate(deps: GateDeps): {
     }
   }
 
+  const shownWaiting = (): HeavyJob[] =>
+    queue.filter((q) => now() - q.job.since >= SHOW_WAIT_MS).map((q) => ({ ...q.job }))
+
   return {
     acquire(j) {
-      const job: HeavyJob = { ...j, since: now() }
-      if (run.length < deps.slots() && !queue.length) {
-        run.push(job)
+      const t = now()
+      const job: HeavyJob = { ...j, since: t }
+      // Nobody that could run waits ahead of it (one held by its cap does not count).
+      const ahead = queue.some((q) => admit(q.job, t) !== 'no')
+      const a = admit(job, t)
+      if (a !== 'no' && (isUngated(job.kind) || !ahead)) {
+        if (a === 'burst') lastBurst = t
+        start(job, t)
         changed([job.chatId])
         return Promise.resolve('granted')
       }
       return new Promise((grant) => {
         queue.push({ job, grant })
-        changed([job.chatId])
+        // Not shown yet: a card says it waits only after SHOW_WAIT_MS.
         pump()
       })
     },
@@ -162,8 +236,7 @@ export function createHeavyGate(deps: GateDeps): {
       const i = queue.findIndex((q) => q.job.chatId === chatId)
       if (i < 0) return false
       const [q] = queue.splice(i, 1)
-      q.job.since = now()
-      run.push(q.job)
+      start(q.job, now())
       q.grant('granted')
       changed([chatId])
       pump()
@@ -177,12 +250,14 @@ export function createHeavyGate(deps: GateDeps): {
     },
     running: () => run.map((j) => ({ ...j })),
     waiting: () => queue.map((q) => ({ ...q.job })),
+    shownWaiting,
     stateOf(chatId) {
       const r = run.find((j) => j.chatId === chatId)
-      if (r) return { slot: 'running', kind: r.kind, ahead: 0 }
-      const i = queue.findIndex((q) => q.job.chatId === chatId)
+      if (r) return { slot: 'running', kind: r.kind, ahead: 0, ...(r.late ? { late: true } : {}) }
+      const shownQ = queue.filter((q) => now() - q.job.since >= SHOW_WAIT_MS)
+      const i = shownQ.findIndex((q) => q.job.chatId === chatId)
       if (i < 0) return null
-      return { slot: 'waiting', kind: queue[i].job.kind, ahead: i }
+      return { slot: 'waiting', kind: shownQ[i].job.kind, ahead: i }
     }
   }
 }

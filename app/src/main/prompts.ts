@@ -318,11 +318,13 @@ export const SCRATCH_PROMPT =
  * heavy-job gate (governor.ts) enforces the slots for Claude; this says why, for every agent.
  */
 export const RESOURCE_PROMPT =
-  'This Mac is shared with other agents. Heavy commands (type checks, builds, whole test suites, e2e runs, ' +
-  'installs, xcodebuild) take one of a few shared build slots and may wait for one first: that is normal, ' +
-  'do not work around it. Prefer targeted tests (the files you changed) over full suites, never run two ' +
-  'builds or suites at once, run e2e tests in their quiet mode (no windows on screen), and shut down any ' +
-  'simulator you booted when you are finished with it.'
+  'This Mac is shared with other agents, and Superagent schedules the heavy work for all of them: run your ' +
+  'type checks, tests, builds and installs whenever you need them, and never wait for the load to drop or ' +
+  'for a quiet moment yourself. They start at once unless the Mac is really busy; only one Xcode build and ' +
+  'one e2e run that opens windows run at a time, and nothing waits more than two minutes. A short wait for a ' +
+  'build slot is normal: do not work around it. Prefer targeted tests while you iterate and the full suite ' +
+  'once at the end, run e2e tests in their quiet mode (no windows on screen), and shut down any simulator ' +
+  'you booted when you are finished with it.'
 
 export const BACKGROUND_PROMPT =
   // The user's messages reach the agent only between steps: a ten-minute build
