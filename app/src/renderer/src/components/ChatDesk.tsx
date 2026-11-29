@@ -6,6 +6,7 @@ import { ExternalBrowserPane } from './ExternalBrowserPane'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import { SimulatorPane } from './SimulatorPane'
 import { BoardPanel } from './BoardPanel'
+import { ConductorMiniRail } from './ConductorMiniRail'
 import { FileTree } from './FileTree'
 import { ConductorPanel } from './ConductorPanel'
 import { openConductor } from '../lib/open-conductor'
@@ -99,7 +100,6 @@ export function ChatDesk({
   const [sessionsHidden, setSessionsHidden] = useState(
     () => localStorage.getItem(`conductorHidden:${ws.id}`) === '1'
   )
-  const conductorView = isMain && !sessionsHidden
   // Where the conversation on screen actually works. A chat on its own worktree
   // writes there and nowhere else, so Files rooted on the project showed main
   // and hid everything the agent had just made.
@@ -169,6 +169,26 @@ export function ChatDesk({
   const [boardOpen, setBoardOpen] = useState(
     () => localStorage.getItem(`boardOpen:${deskKey}`) === '1'
   )
+  // The sessions column is the right-hand surface of Main. A page, file or board you open takes that
+  // place (the browser button did nothing there before); the Conductor button brings the sessions
+  // back and puts those away.
+  const conductorView = isMain && !sessionsHidden && !browserOpen && !openFilePath && !boardOpen
+  const showSessions = (): void => {
+    if (!isMain) {
+      void openConductor(ws.id)
+      return
+    }
+    if (browserOpen) toggleBrowser(ws.id, true, chatId)
+    if (openFilePath) closeFile(ws.id, chatId)
+    if (boardOpen) {
+      localStorage.setItem(`boardOpen:${deskKey}`, '0')
+      setBoardOpen(false)
+    }
+    const covered = browserOpen || !!openFilePath || boardOpen
+    const next = covered ? false : !sessionsHidden
+    localStorage.setItem(`conductorHidden:${ws.id}`, next ? '1' : '0')
+    setSessionsHidden(next)
+  }
   // WorkspaceView stays mounted while you switch chats, so the local surface
   // state (sim/board) has to be re-seeded from the chat you moved to — otherwise
   // it would keep showing the previous conversation's setup. React's "adjust
@@ -596,6 +616,8 @@ export function ChatDesk({
             : 0.55
     )
   }
+  // Main with a page, file or board on the big surface: the sessions shrink to a rail beside it.
+  const miniRailWanted = isMain && !sessionsHidden && !conductorView
   const floating =
     browserFirst &&
     pageOnDesk &&
@@ -688,6 +710,7 @@ export function ChatDesk({
     },
     [ws.id, filesWidth]
   )
+  const miniRail = miniRailWanted && !floating
 
   const onDeskDividerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -856,15 +879,7 @@ export function ChatDesk({
               <button
                 className={`toolbar-btn toolbar-icon ${conductorView ? 'on' : ''}`}
                 data-testid="toolbar-conductor"
-                onClick={() => {
-                  if (!isMain) {
-                    void openConductor(ws.id)
-                    return
-                  }
-                  const next = !sessionsHidden
-                  localStorage.setItem(`conductorHidden:${ws.id}`, next ? '1' : '0')
-                  setSessionsHidden(next)
-                }}
+                onClick={showSessions}
                 title={
                   isMain
                     ? conductorView
@@ -975,15 +990,7 @@ export function ChatDesk({
             <button
               className={`toolbar-btn toolbar-icon ${conductorView ? 'on' : ''}`}
               data-testid="toolbar-conductor"
-              onClick={() => {
-                if (!isMain) {
-                  void openConductor(ws.id)
-                  return
-                }
-                const next = !sessionsHidden
-                localStorage.setItem(`conductorHidden:${ws.id}`, next ? '1' : '0')
-                setSessionsHidden(next)
-              }}
+              onClick={showSessions}
               title={
                 isMain
                   ? conductorView
@@ -1285,7 +1292,7 @@ export function ChatDesk({
             </>
           )}
           <div
-            className={`split-side split-side-chat ${floating ? 'floating' : ''}`}
+            className={`split-side split-side-chat ${floating ? 'floating' : ''}${miniRail ? ' with-rail' : ''}`}
             style={
               floating
                 ? // Still mounted (its agent lives here), out of the way.
@@ -1303,6 +1310,21 @@ export function ChatDesk({
               active one is shown; busy siblings stay mounted but hidden so their
               turn keeps streaming. Stable key per chat → switching never remounts,
               so it never tears down a running session. */}
+            {miniRail && (
+              <ConductorMiniRail
+                workspaceId={ws.id}
+                onOpen={(id) => {
+                  showSessions()
+                  window.setTimeout(
+                    () =>
+                      window.dispatchEvent(
+                        new CustomEvent('cove:conductor-inspect', { detail: { chatId: id } })
+                      ),
+                    120
+                  )
+                }}
+              />
+            )}
             {conductorView && (
               <div className="cd-mainhead" data-testid="conductor-mainhead">
                 <b>Main</b>

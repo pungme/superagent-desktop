@@ -78,6 +78,15 @@ test('a Conductor with many sessions shows their last message and a fanned-out t
       mkdirSync(join(process.env.SHOT, '..'), { recursive: true })
       await page.screenshot({ path: process.env.SHOT })
     }
+    // The browser button works in Main: the page takes the big surface and the sessions shrink to a
+    // rail of dots beside Main; a dot, or the Conductor button, brings the sessions back.
+    await page.locator('.toolbar-btn[title="Browser"]').first().click()
+    await expect(page.getByTestId('conductor-panel')).toHaveCount(0)
+    await expect(page.getByTestId('conductor-rail-dot')).toHaveCount(titles.length)
+    if (process.env.SHOT)
+      await page.screenshot({ path: process.env.SHOT.replace('.png', '-rail.png') })
+    await page.getByTestId('conductor-rail-dot').first().click()
+    await expect(page.getByTestId('conductor-panel')).toBeVisible()
     void ws
   } finally {
     await app.close()
