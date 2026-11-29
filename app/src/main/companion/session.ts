@@ -433,6 +433,8 @@ export function machineInfo(): WireMachine {
     protocol: PROTOCOL_VERSION,
     // Said only while Remote control is switched on here: a phone shows
     // "Control this Mac" from this and from nothing else.
-    ...(remoteControlOn() ? { remoteControl: true } : {})
+    ...(remoteControlOn() ? { remoteControl: true } : {}),
+    // The Conductor methods this build answers (see WireMachine.conductor).
+    conductor: 2
   }
 }

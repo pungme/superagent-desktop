@@ -224,6 +224,11 @@ const conductorMemory = z.object({
   workspaceId: z.string().min(1),
   forget: z.string().min(1).max(200).optional()
 })
+const conductorImage = z.object({
+  workspaceId: z.string().min(1),
+  chatId: z.string().min(1),
+  path: z.string().min(1).max(4000)
+})
 const conductorMerge = z.object({ workspaceId: z.string().min(1), chatId: z.string().min(1) })
 const todayGet = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) })
 const todayHand = z.object({ cardId: z.string().min(1) })
@@ -570,6 +575,25 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return entries
           ? { ok: true, result: { entries } }
           : fail('not-found', 'no Conductor in this project')
+      }
+      // Every project's Conductor row for the sidebar: how many agents, how many need you. No git.
+      case 'conductor.overview': {
+        const { conductorOverview } = await import('../conductor-tools')
+        return { ok: true, result: { projects: conductorOverview() } }
+      }
+      // A picture an agent sent, as a phone-sized JPEG. Only one the session's own list carries:
+      // this is not a way to read any file of the Mac.
+      case 'conductor.image': {
+        const p = conductorImage.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorStateFor } = await import('../conductor-tools')
+        const session = conductorStateFor(p.data.workspaceId)?.sessions.find(
+          (x) => x.chatId === p.data.chatId
+        )
+        if (!session?.images?.includes(p.data.path)) return fail('not-found', 'not one of its pictures')
+        if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()] || !existsSync(p.data.path))
+          return fail('not-found', 'that picture is not on this Mac')
+        return { ok: true, result: readForPhone(p.data.path, p.data.path) }
       }
       case 'conductor.merge': {
         const p = conductorMerge.safeParse(params)

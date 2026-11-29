@@ -145,6 +145,7 @@ export class TranscriptProjector {
         const task = taskInfo(name, block.input)
         const detail = toolDetail(block.input)
         const about = toolAbout(block.input, detail)
+        const route = conductorRoute(name, block.input)
         out.push(
           diff ?? {
             kind: 'tool',
@@ -152,7 +153,8 @@ export class TranscriptProjector {
             name,
             detail,
             ...(task ? { task } : {}),
-            ...(about ? { about } : {})
+            ...(about ? { about } : {}),
+            ...(route ? { route } : {})
           }
         )
       }
@@ -241,6 +243,24 @@ export function toolAbout(input: unknown, detail = toolDetail(input)): string | 
   if (typeof d !== 'string') return undefined
   const about = d.replace(/\s+/g, ' ').trim().slice(0, 100)
   return about && about !== detail ? about : undefined
+}
+
+/**
+ * Which session a Conductor routing call names, for the phone's receipt ("Sent to Fix the header #107").
+ * The call's own text stays in `detail`; this is the target. Undefined for every other tool.
+ */
+export function conductorRoute(
+  name: string,
+  input: unknown
+): { ticket?: number; chatId?: string; title?: string } | undefined {
+  if (!/^mcp__[a-z0-9-]+__conductor_(send_to|spawn|merge|close)_session$/i.test(name)) return undefined
+  if (!input || typeof input !== 'object') return undefined
+  const o = input as Record<string, unknown>
+  const route: { ticket?: number; chatId?: string; title?: string } = {}
+  if (typeof o.ticket === 'number') route.ticket = o.ticket
+  if (typeof o.chatId === 'string' && o.chatId) route.chatId = o.chatId.slice(0, 100)
+  if (typeof o.title === 'string' && o.title.trim()) route.title = o.title.trim().slice(0, 100)
+  return Object.keys(route).length ? route : undefined
 }
 
 /** The plan a planning tool call carries; undefined for every other tool. */

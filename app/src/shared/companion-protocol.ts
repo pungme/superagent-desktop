@@ -62,6 +62,11 @@ export type WireEventData =
       task?: TaskInfo
       /** The step in plain words ("List files"), when the agent gave one. */
       about?: string
+      /**
+       * On a Conductor routing call (send / spawn / merge / close): which session it names, so a
+       * receipt can say "Sent to <title> #107" and not only what was sent. Absent from older Macs.
+       */
+      route?: { ticket?: number; chatId?: string; title?: string }
     }
   | {
       kind: 'tool_result'
@@ -294,6 +299,12 @@ export interface WireMachine {
    * the phone shows no "Control this Mac".
    */
   remoteControl?: boolean
+  /**
+   * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
+   * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event.
+   * Absent from a Mac from before; a phone then asks nothing of the newer methods.
+   */
+  conductor?: number
 }
 
 // --- Frames: what travels over the (encrypted) socket -----------------------
@@ -443,6 +454,8 @@ export type RpcMethod =
   | 'conductor.session'
   | 'conductor.memory'
   | 'conductor.merge'
+  | 'conductor.overview'
+  | 'conductor.image'
   | 'today.get'
   | 'today.hand'
   | 'today.ask'

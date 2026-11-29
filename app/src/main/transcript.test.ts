@@ -5,6 +5,7 @@ import {
   toLegacyItems,
   toolDiff,
   taskInfo,
+  conductorRoute,
   userDisplayText
 } from './transcript'
 
@@ -74,6 +75,19 @@ describe('TranscriptProjector', () => {
     expect(
       p.project(assistant([{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }])).persist
     ).toEqual([])
+  })
+
+  it('names the session a Conductor routing call is about, beside the text it sent', () => {
+    const n = 'mcp__cove-browser__conductor_send_to_session'
+    expect(conductorRoute(n, { ticket: 107, text: 'x' })).toEqual({ ticket: 107 })
+    expect(conductorRoute('mcp__a__conductor_spawn_session', { title: ' Fix header ', task: 't' })).toEqual({
+      title: 'Fix header'
+    })
+    expect(conductorRoute('Bash', { ticket: 1 })).toBeUndefined()
+    const out = new TranscriptProjector().project(
+      assistant([{ type: 'tool_use', id: 'c1', name: n, input: { ticket: 107, text: 'hi' } }])
+    ).persist
+    expect(out).toEqual([{ kind: 'tool', id: 'c1', name: n, detail: 'hi', route: { ticket: 107 } }])
   })
 
   it('carries a step\'s plain description beside the command', () => {
