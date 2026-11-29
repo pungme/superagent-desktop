@@ -1,4 +1,6 @@
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
+import { describeApproval } from '../../../shared/approval-words'
+import './approval-ask.css'
 import { GhostGlyph } from './GhostGlyph'
 import {
   currentStep,
@@ -7157,11 +7159,20 @@ export function EasyChat({
             <span className="easy-guard-shield" aria-hidden>
               🛡️
             </span>
-            <strong>
-              {myGuardrailAsk.kind === 'permission'
-                ? `${agentName} wants to use ${myGuardrailAsk.toolName}`
-                : 'Approve this action?'}
-            </strong>
+            {(() => {
+              // What it is about, in words, before Approve (shared with the Conductor's cards).
+              const words = describeApproval(myGuardrailAsk.preview)
+              return (
+                <strong data-testid="guard-line">
+                  {agentName} {words.line.replace(/^Wants/, 'wants')}
+                  {words.risk && (
+                    <span className="apx-careful" title={`Careful: ${words.risk}`}>
+                      careful · {words.risk}
+                    </span>
+                  )}
+                </strong>
+              )
+            })()}
           </div>
           <p className="easy-guard-why">
             {myGuardrailAsk.kind === 'permission'

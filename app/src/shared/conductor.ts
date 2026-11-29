@@ -8,6 +8,7 @@ import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { STATE_WORD, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
+import { describeApproval, type ApprovalWords } from './approval-words'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -36,7 +37,16 @@ export interface ConductorSession {
   /** Last used (ms). */
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
-  approval?: { requestId: string; preview: string }
+  approval?: {
+    requestId: string
+    preview: string
+    /** The agent's folder, so paths read relative to it. Absent on older Macs. */
+    root?: string
+    /** What it is about in one line ("Wants to run: git status"). Absent on older Macs. */
+    line?: string
+    /** Why it deserves a careful look ("force push"), when it does. Absent on older Macs. */
+    risk?: string
+  }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered
    * it. Absent on older builds; the phone ignores it when it does not know it.
@@ -622,26 +632,12 @@ export function plainText(md: string): string {
 }
 
 /**
- * What an open approval asks, in a short human line, and the raw command behind it when there
- * is one (shown only on request). The preview text comes from the gate (`toolPreview`).
+ * What an open approval asks, in a short human line, the raw text behind it, and why it needs a
+ * careful look when it does (`shared/approval-words.ts`). The preview comes from the gate
+ * (`toolPreview`); `root` is the agent's folder, for relative paths and "outside the project".
  */
-export function humanApproval(preview: string): { line: string; command?: string } {
-  const p = preview.trim()
-  const file = /^(Edit|Write)\s+(\S.*)$/.exec(p)
-  if (file && !p.includes('\n')) {
-    const name = file[2].split('/').pop() || file[2]
-    return { line: `Wants to ${file[1] === 'Edit' ? 'edit' : 'write'} ${name}`, command: p }
-  }
-  if (/^Send email\b/.test(p)) return { line: 'Wants to send an email', command: p }
-  if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
-  if (/^Upload to the page\b/.test(p)) return { line: 'Wants to upload files', command: p }
-  const tool = /^((?:mcp__)?[A-Za-z][\w-]*): /.exec(p)
-  if (tool && !p.includes('\n')) {
-    const t = tool[1].replace(/^mcp__[^_]+(?:-[^_]+)*__/, '').replace(/_/g, ' ')
-    return { line: `Wants to use ${t}`, command: p }
-  }
-  if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
-  return { line: 'Wants to run a command', command: p }
+export function humanApproval(preview: string, root?: string): ApprovalWords {
+  return describeApproval(preview, root)
 }
 
 export type SessionGroupKey = AgentState

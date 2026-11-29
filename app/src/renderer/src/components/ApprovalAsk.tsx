@@ -1,0 +1,91 @@
+import { useMemo, useState } from 'react'
+import type { ConductorSession } from '../../../shared/conductor'
+import { humanApproval } from '../../../shared/conductor'
+import './approval-ask.css'
+
+/** More than this many lines, or characters, and the command folds behind "Show all". */
+const FOLD_LINES = 2
+const FOLD_CHARS = 160
+
+/**
+ * What an agent asks before it acts, said so the person can decide without opening it: a plain
+ * line ("Wants to run: git status"), an amber "careful" tag when it deletes, force-pushes,
+ * publishes or writes outside the project, and the full command in monospace (two lines, the rest
+ * behind "Show all"). One piece for the Main banner, the agent's card and the opened agent.
+ */
+export function ApprovalWhat({
+  approval,
+  lead,
+  compact = false
+}: {
+  approval: NonNullable<ConductorSession['approval']>
+  /** Who asks, before the line (the banner names the agent). */
+  lead?: React.ReactNode
+  /** The banner: the line reads on from the agent's name ("Marketing wants to run: …"). */
+  compact?: boolean
+}): React.JSX.Element {
+  const words = useMemo(
+    () => humanApproval(approval.preview, approval.root),
+    [approval.preview, approval.root]
+  )
+  const [all, setAll] = useState(false)
+  const command = words.command?.trim()
+  const long =
+    !!command && (command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS)
+  const line = lead ? words.line.replace(/^Wants/, 'wants') : words.line
+  return (
+    <div className={`apx${compact ? ' compact' : ''}`} data-testid="approval-what">
+      <div className="apx-line">
+        {lead}
+        {lead ? ' ' : ''}
+        <span className="apx-say" data-testid="approval-line">
+          {line}
+        </span>
+        {words.risk && (
+          <span className="apx-careful" title={`Careful: ${words.risk}`} data-testid="approval-careful">
+            careful · {words.risk}
+          </span>
+        )}
+      </div>
+      {command && (
+        <div className={`apx-cmd-wrap${all ? ' open' : ''}${long ? ' long' : ''}`}>
+          <pre className="apx-cmd" data-testid="approval-command">
+            {command}
+          </pre>
+          {long && (
+            <button
+              type="button"
+              className="apx-toggle"
+              aria-expanded={all}
+              onClick={(e) => {
+                e.stopPropagation()
+                setAll((v) => !v)
+              }}
+              data-testid="approval-show-all"
+            >
+              {all ? 'Show less' : 'Show all'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The one-line form for a row that has no room: the line and the careful tag, nothing to press. */
+export function ApprovalLine({
+  approval
+}: {
+  approval: NonNullable<ConductorSession['approval']>
+}): React.JSX.Element {
+  const words = useMemo(
+    () => humanApproval(approval.preview, approval.root),
+    [approval.preview, approval.root]
+  )
+  return (
+    <span className="apx-mini" data-testid="approval-mini" title={words.command ?? words.line}>
+      {words.risk && <i className="apx-mini-dot" aria-label={`Careful: ${words.risk}`} />}
+      <span className="apx-mini-t">{words.line}</span>
+    </span>
+  )
+}

@@ -5,12 +5,12 @@ import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
 import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
+import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
 import {
   agentTopic,
   groupSessions,
   groupOf,
   stateLabel,
-  humanApproval,
   nudgeChip,
   sameLine,
   orderAgents,
@@ -133,7 +133,6 @@ export function ConductorPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
-  const [cmdOpen, setCmdOpen] = useState<Set<string>>(new Set())
   const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
@@ -473,7 +472,14 @@ export function ConductorPanel({
         >
           <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
           <AgentIcon topic={agentTopic(s)} size={16} />
-          <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+          {s.approval ? (
+            <span className="cr-mini-body">
+              <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              <ApprovalLine approval={s.approval} />
+            </span>
+          ) : (
+            <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+          )}
           <ReviewChip review={s.review} />
           {miniNudge && <NudgeChip chip={miniNudge} compact />}
           {pics.length > 0 && (
@@ -502,7 +508,6 @@ export function ConductorPanel({
     const agents = b?.what ?? []
     const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
-    const ask = s.approval ? humanApproval(s.approval.preview) : null
     const pics = s.images ?? []
     const fallback = summaryLine(s.summary || s.preview || '', pics.length)
     const doing = step && !sameLine(step, fallback) ? step : undefined
@@ -691,21 +696,9 @@ export function ConductorPanel({
             <AgentThumbs images={pics} onOpen={openImage} />
           </div>
         )}
-        {ask && s.approval && (
+        {s.approval && (
           <div className="cr-ask" data-testid="conductor-approval">
-            <span className="cr-ask-line">{ask.line}</span>
-            {ask.command && (
-              <button
-                className="cr-ask-toggle"
-                aria-expanded={cmdOpen.has(s.chatId)}
-                onClick={() => setCmdOpen((c) => toggle(c, s.chatId))}
-              >
-                {cmdOpen.has(s.chatId) ? 'Hide command' : 'Show command'}
-              </button>
-            )}
-            {ask.command && cmdOpen.has(s.chatId) && (
-              <pre className="cr-ask-cmd">{ask.command}</pre>
-            )}
+            <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
             <span className="cr-ask-btns">
               <button
                 className="cr-approve"

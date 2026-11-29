@@ -120,6 +120,7 @@ function workerWorkspace(chatId: string): string | null {
 import { conductorPrompt } from '../shared/conductor'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
+import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
@@ -771,7 +772,7 @@ export function watchConductor(
     preview?: string
   }) => {
     approvalChat.set(requestId, sessionId)
-    approvalInfo.set(requestId, { chatId: sessionId, preview: String(preview ?? '').slice(0, 400) })
+    approvalInfo.set(requestId, { chatId: sessionId, preview: String(preview ?? '').slice(0, 4000) })
     needsYou.add(sessionId)
     touch(sessionId)
   }) as never)
@@ -820,11 +821,19 @@ export function recomputeStates(): number {
   return n
 }
 
-function openApproval(chatId: string): { requestId: string; preview: string } | undefined {
+function openApproval(chatId: string, root?: string): ConductorSession['approval'] {
   let found: { requestId: string; preview: string } | undefined
   for (const [requestId, a] of approvalInfo)
     if (a.chatId === chatId) found = { requestId, preview: a.preview }
-  return found
+  if (!found) return undefined
+  // Said once here, so the phone (and any older window) gets the same words as the cards.
+  const words = describeApproval(found.preview, root)
+  return {
+    ...found,
+    ...(root ? { root } : {}),
+    line: words.line,
+    ...(words.risk ? { risk: words.risk } : {})
+  }
 }
 
 const countCache = new Map<string, { at: number; n: number }>()
@@ -1081,7 +1090,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       // Sessions from before summaries were kept still say something: their last message.
       preview: preview && !limitLine(preview) ? preview : undefined,
       images: imagesOf(r.chatId, r.summary),
-      approval: openApproval(r.chatId),
+      approval: openApproval(r.chatId, cwd || undefined),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
       ...state,
       updatedAt: r.updatedAt,

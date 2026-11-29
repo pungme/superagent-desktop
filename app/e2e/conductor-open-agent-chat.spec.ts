@@ -382,6 +382,8 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
       const card = chat.locator('.easy-guard')
       await expect(card).toBeVisible({ timeout: 15_000 })
       await expect(card).toContainText('npm run build')
+      // The opened agent's own card says what it is about before Approve.
+      await expect(card.getByTestId('guard-line')).toContainText('wants to run: npm run build')
       await shot(page, 'approval')
       await card.getByRole('button', { name: 'Approve once' }).click()
       expect(await asked).toContain('allow')

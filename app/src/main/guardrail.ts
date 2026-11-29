@@ -92,7 +92,9 @@ export function gateDecision(sessionId: string, toolName: string): GateNeed {
 export function toolPreview(toolName: string, input: unknown): string {
   const o = (input ?? {}) as Record<string, unknown>
   const s = (v: unknown): string => (typeof v === 'string' ? v : '')
-  if (toolName === 'Bash') return s(o.command).slice(0, 400) || '(shell command)'
+  // The whole script (up to 4000 characters): the approval shows a plain line from its first real
+  // command and the full text behind "Show all".
+  if (toolName === 'Bash') return s(o.command).slice(0, 4000) || '(shell command)'
   if (toolName === 'Write') return `Write ${s(o.file_path) || '(file)'}`
   if (toolName === 'Edit' || toolName === 'MultiEdit') return `Edit ${s(o.file_path) || '(file)'}`
   if (toolName === 'NotebookEdit') return `Edit ${s(o.notebook_path) || '(notebook)'}`

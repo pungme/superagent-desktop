@@ -130,6 +130,11 @@ export type WireEventData =
       id: string
       toolName: string
       preview: string
+      /** What it is about in one plain line ("Wants to run: git status"); `preview` is the full
+       *  text. Absent from older Macs; a phone that does not know it shows `preview` as before. */
+      line?: string
+      /** Why it needs a careful look ("force push", "deletes recursively"), when it does. */
+      risk?: string
       /** 'browser': the agent asks to use the user's own browser (toolName is
        *  its name, preview the reason). Phones that don't know it show the
        *  plain yes/no card, which answers it correctly. */
