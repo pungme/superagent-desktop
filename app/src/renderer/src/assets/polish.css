@@ -1,0 +1,55 @@
+/* ===== UI polish pass (2026-11-29) =====================================================
+   Small alignment and spacing fixes found by walking every screen at 2x on real-shaped data,
+   light and dark, normal and narrow. Each block names what was off and by how much. Loaded
+   right after main.css so equal-specificity rules here win; main-css.test.ts parses this file
+   too. Keep additions in this file, one commented block per fix. */
+
+/* Conductor → agents column: the cards' tree keeps 8px on the right (room for the card shadow
+   under overflow-x: clip), but the header row and the search field ran to the column's edge,
+   so their right edges sat 8px past the cards'. */
+.split-main.conductor .cd-list.cards .cd-listhead {
+  padding-right: 8px;
+}
+.split-main.conductor .cd-list.cards .cd-search {
+  margin-right: 8px;
+}
+.split-main.conductor .cd-list.cards .cd-hint,
+.split-main.conductor .cd-list.cards .cd-connect-pop {
+  margin-right: 8px;
+}
+
+/* To-dos / Contacts panel: one inset for everything under the header. The header's tabs and close
+   button sat 16px in, the Todo field 14px, its cards 10px (plus a 10px scrollbar: they ended 4px
+   left and 6px right of the field above them) and the Contacts tab 20px. All 16px now, with the
+   scrollbar's room always reserved so the cards' right edge does not jump when the list starts to
+   scroll. The stage labels line up with the field's edge. */
+.board-add-row {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+.board-list {
+  padding: 0 6px 14px 16px;
+  scrollbar-gutter: stable;
+}
+.board-stage-head {
+  padding-left: 0;
+  padding-right: 0;
+}
+.cx {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+/* Project header in a narrow window: the rules that drop the path (below 820px) and the branch
+   and server chips (below 640px) only ran inside a split tile, the one place the `desk`
+   container was declared. A single narrow window showed "/Users/…" and squeezed the title. */
+.workspace-host:not(.in-split) .workspace-view {
+  container: desk / inline-size;
+}
+/* Files tree: a file's name started 2px left of a folder's (12px icon against the folders' 14px
+   caret, same gap), so a folder's children did not line up under each other. */
+.file-tree-icon {
+  width: 14px;
+}
+
+/* ===== end UI polish pass ===== */

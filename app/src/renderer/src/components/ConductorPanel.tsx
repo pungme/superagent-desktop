@@ -569,7 +569,11 @@ export function ConductorPanel({
                       <path d="M4.5 4.8v6.4M11.5 6.4c0 3.2-7 2.2-7 4.8" />
                     </svg>
                     <span className="cr-chip-t">{s.branch}</span>
-                    {files.length > 0 && <em>{files.length} files</em>}
+                    {files.length > 0 && (
+                      <em>
+                        {files.length} {files.length === 1 ? 'file' : 'files'}
+                      </em>
+                    )}
                     {s.unmerged ? (
                       <em
                         className={s.unmergedApprox ? 'cr-approx' : undefined}

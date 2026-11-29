@@ -190,9 +190,13 @@ export const Markdown = memo(function Markdown({
         components={{
           code({ className, children, ...props }) {
             const match = /language-(\w+)/.exec(className || '')
-            const raw = String(children).replace(/\n$/, '')
-            // Fenced blocks contain a newline or carry a language; inline code stays inline.
-            const isBlock = match || raw.includes('\n')
+            const text = String(children)
+            const raw = text.replace(/\n$/, '')
+            // Fenced blocks carry a language or end in a newline (even a one-line block with no
+            // language: markdown turns a line break inside inline code into a space, so inline
+            // code never has one). Testing `raw` missed the one-liners: they rendered as a bare
+            // <pre> with no box and no space before the next paragraph.
+            const isBlock = match || text.includes('\n')
             if (isBlock) return <CodeBlock code={raw} lang={match?.[1]} streaming={streaming} />
             return (
               <code className="md-inline-code" {...props}>

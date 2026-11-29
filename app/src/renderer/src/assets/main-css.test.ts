@@ -9,8 +9,7 @@ import postcss from 'postcss'
  * buttons. A stylesheet that does not parse, or whose top-level at-rules do not start at depth 0,
  * fails the build here.
  */
-const FILE = join(__dirname, 'main.css')
-const css = readFileSync(FILE, 'utf8')
+const FILES = ['main.css', 'polish.css']
 
 /** Strip comments and strings so braces inside them do not count. */
 function bare(src: string): string {
@@ -19,7 +18,10 @@ function bare(src: string): string {
     .replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, '""')
 }
 
-describe('main.css', () => {
+describe.each(FILES)('%s', (name) => {
+  const FILE = join(__dirname, name)
+  const css = readFileSync(FILE, 'utf8')
+
   it('parses as CSS (no unclosed block, no stray brace)', () => {
     expect(() => postcss.parse(css, { from: FILE })).not.toThrow()
   })
