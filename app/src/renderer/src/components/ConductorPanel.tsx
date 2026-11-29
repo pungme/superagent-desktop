@@ -219,7 +219,7 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               <span className="cr-when">
-                {[key, s.messages ? `${s.messages} msgs` : '', when(s.updatedAt)]
+                {[key, s.messages ? `${s.messages.toLocaleString()} msgs` : '', when(s.updatedAt)]
                   .filter(Boolean)
                   .join(' · ')}
               </span>
@@ -571,48 +571,50 @@ export function ConductorPanel({
                 : 'No agents yet. Tell the Conductor what you want done.'}
             </p>
           )}
-          <div className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}>
-            <span className="cd-root" title="Conductor" />
-            <span className="cd-spine" aria-hidden="true" />
-            {groups.map((g) => {
-              const folded = g.key === 'closed' && !closedOpen && !searching
-              return (
-                <section key={g.key} className={`cd-grp ${g.key}`}>
-                  {g.key === 'closed' ? (
-                    <button
-                      className="cd-grp-head fold"
-                      aria-expanded={!folded}
-                      onClick={() => setClosedOpen((v) => !v)}
-                    >
-                      <i className="cd-grp-dot" />
-                      {g.label}
-                      <em>{g.items.length}</em>
-                      <svg
-                        viewBox="0 0 16 16"
-                        width="11"
-                        height="11"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
+          {groups.length > 0 && (
+            <div className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}>
+              <span className="cd-root" title="Conductor" />
+              <span className="cd-spine" aria-hidden="true" />
+              {groups.map((g) => {
+                const folded = g.key === 'closed' && !closedOpen && !searching
+                return (
+                  <section key={g.key} className={`cd-grp ${g.key}`}>
+                    {g.key === 'closed' ? (
+                      <button
+                        className="cd-grp-head fold"
+                        aria-expanded={!folded}
+                        onClick={() => setClosedOpen((v) => !v)}
                       >
-                        <path d="M4 6l4 4 4-4" />
-                      </svg>
-                    </button>
-                  ) : (
-                    <div className="cd-grp-head">
-                      <i className="cd-grp-dot" />
-                      {g.label}
-                      <em>{g.items.length}</em>
-                    </div>
-                  )}
-                  {!folded && g.items.map(row)}
-                </section>
-              )
-            })}
-          </div>
+                        <i className="cd-grp-dot" />
+                        {g.label}
+                        <em>{g.items.length}</em>
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="11"
+                          height="11"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
+                        >
+                          <path d="M4 6l4 4 4-4" />
+                        </svg>
+                      </button>
+                    ) : (
+                      <div className="cd-grp-head">
+                        <i className="cd-grp-dot" />
+                        {g.label}
+                        <em>{g.items.length}</em>
+                      </div>
+                    )}
+                    {!folded && g.items.map(row)}
+                  </section>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
     </>

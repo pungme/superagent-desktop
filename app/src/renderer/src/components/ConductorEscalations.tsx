@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ConductorState } from '../../../preload'
-import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
+import { humanApproval, titleWithoutKey, trackerKey } from '../../../shared/conductor'
 
 /**
  * Inside a project's Main chat: the sessions that are waiting on you, with what they ask and
@@ -29,7 +29,8 @@ export function ConductorEscalations({
         <div key={s.chatId} className="cd-esc">
           <span className="cd-esc-text">
             {trackerKey(s.title) && <b className="cd-esc-key">{trackerKey(s.title)}</b>}{' '}
-            <b>{titleWithoutKey(s.title) || 'An agent'}</b> wants to: {s.approval!.preview}
+            <b>{titleWithoutKey(s.title) || 'An agent'}</b>{' '}
+            {humanApproval(s.approval!.preview).line.replace(/^Wants/, 'wants')}
           </span>
           <span className="cd-esc-btns">
             <button

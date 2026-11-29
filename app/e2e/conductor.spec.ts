@@ -224,9 +224,12 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       made.a
     )
     asked3.catch(() => undefined) // a failure below must not be hidden by this one
-    await expect(page.getByTestId('conductor-escalations')).toContainText('make deploy', {
-      timeout: 10_000
-    })
+    await expect(page.getByTestId('conductor-escalations')).toContainText(
+      'wants to run a command',
+      {
+        timeout: 10_000
+      }
+    )
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-1-needs-you.png') })
 

@@ -19220,7 +19220,11 @@ button.easy-run-agent {
 .sidebar-conductor-row {
   width: 100%;
   border: 0;
+  /* A button: without these it keeps the default fill (white in dark mode). */
+  background: none;
+  color: var(--text-primary);
   font: inherit;
+  font-size: 13px;
   text-align: left;
   outline: none;
 }
@@ -19331,7 +19335,11 @@ button.easy-run-agent {
   padding-top: 4px;
 }
 .split-main.conductor .cd-listhead {
-  margin-left: 84px;
+  margin-left: 0;
+  padding-left: 22px;
+}
+.split-main.conductor .cd-hint {
+  margin: 8px 12px 8px 22px;
 }
 .split-main.conductor .cd-mainnode {
   left: -6px;
