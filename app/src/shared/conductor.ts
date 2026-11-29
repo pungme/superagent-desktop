@@ -33,6 +33,8 @@ export interface ConductorSession {
   keepOff?: boolean
   /** Why Conductor stopped pushing it or left it to the person. */
   keepNote?: string
+  /** What the agent is about (an AgentTopic). Set by the Conductor to override the guess made from the title. */
+  icon?: string
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */
@@ -337,4 +339,117 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'told you to release it when the work is done; otherwise ask for that go with an ask block.',
     how
   ].join('\n\n')
+}
+
+/** Markdown reduced to the plain words it says, for a one-line summary: no **, `, links or images. */
+export function plainText(md: string): string {
+  return md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/(\*\*|__|~~)/g, '')
+    .replace(/[*_`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * What an open approval asks, in a short human line, and the raw command behind it when there
+ * is one (shown only on request). The preview text comes from the gate (`toolPreview`).
+ */
+export function humanApproval(preview: string): { line: string; command?: string } {
+  const p = preview.trim()
+  const file = /^(Edit|Write)\s+(\S.*)$/.exec(p)
+  if (file && !p.includes('\n')) {
+    const name = file[2].split('/').pop() || file[2]
+    return { line: `Wants to ${file[1] === 'Edit' ? 'edit' : 'write'} ${name}`, command: p }
+  }
+  if (/^Send email\b/.test(p)) return { line: 'Wants to send an email', command: p }
+  if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
+  if (/^Upload to the page\b/.test(p)) return { line: 'Wants to upload files', command: p }
+  const tool = /^((?:mcp__)?[A-Za-z][\w-]*): /.exec(p)
+  if (tool && !p.includes('\n')) {
+    const t = tool[1].replace(/^mcp__[^_]+(?:-[^_]+)*__/, '').replace(/_/g, ' ')
+    return { line: `Wants to use ${t}`, command: p }
+  }
+  if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
+  return { line: 'Wants to run a command', command: p }
+}
+
+export type SessionGroupKey = 'needs-you' | 'working' | 'idle' | 'done' | 'closed'
+
+export const GROUP_LABEL: Record<SessionGroupKey, string> = {
+  'needs-you': 'Needs you',
+  working: 'Working',
+  idle: 'Idle',
+  done: 'Done',
+  closed: 'Closed'
+}
+
+/** The group a session sits in: an idle one that reported back is Done. */
+export function groupOf(s: ConductorSession): SessionGroupKey {
+  return s.status === 'idle' && s.summary ? 'done' : s.status
+}
+
+/** Sessions by status, newest first inside each group; empty groups left out. */
+export function groupSessions(
+  sessions: ConductorSession[],
+  query = ''
+): { key: SessionGroupKey; label: string; items: ConductorSession[] }[] {
+  const q = query.trim().toLowerCase()
+  const match = (s: ConductorSession): boolean =>
+    !q || `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
+  const order: SessionGroupKey[] = ['needs-you', 'working', 'idle', 'done', 'closed']
+  return order
+    .map((key) => ({
+      key,
+      label: GROUP_LABEL[key],
+      items: sessions
+        .filter((s) => groupOf(s) === key && match(s))
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    }))
+    .filter((g) => g.items.length > 0)
+}
+
+export type AgentTopic =
+  'bug' | 'design' | 'backend' | 'test' | 'release' | 'research' | 'docs' | 'chat' | 'default'
+
+const TOPICS: AgentTopic[] = [
+  'bug',
+  'design',
+  'backend',
+  'test',
+  'release',
+  'research',
+  'docs',
+  'chat',
+  'default'
+]
+
+/** Simple keyword rules, first match wins; the order puts the sharper words first. */
+const TOPIC_RULES: [AgentTopic, RegExp][] = [
+  ['bug', /\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b/i],
+  ['test', /\b(tests?|e2e|spec|coverage|qa|check)\b/i],
+  ['release', /\b(release|deploy|ship|publish|version|rollout|migration)\b/i],
+  ['design', /\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b/i],
+  [
+    'backend',
+    /\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b/i
+  ],
+  ['docs', /\b(docs?|readme|notes|changelog|requirements|spec(?:ification)?)\b/i],
+  [
+    'research',
+    /\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b/i
+  ],
+  ['chat', /\b(question|how|why|what|help|discuss|chat|idea)\b/i]
+]
+
+/** What an agent is about: the Conductor's own choice when it set one, else a guess from its words. */
+export function agentTopic(s: Pick<ConductorSession, 'title' | 'summary' | 'icon'>): AgentTopic {
+  if (s.icon && (TOPICS as string[]).includes(s.icon)) return s.icon as AgentTopic
+  const title = titleWithoutKey(s.title)
+  for (const [topic, re] of TOPIC_RULES) if (re.test(title)) return topic
+  return 'default'
 }

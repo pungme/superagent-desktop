@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { titleWithoutKey, trackerKey, type ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
+import { Markdown } from './Markdown'
 
 type Msg = { role: 'user' | 'agent' | 'tool'; text: string; failed?: boolean }
 
@@ -78,23 +79,23 @@ export function SessionInspector({
   return (
     <div className="cd-insp" data-testid="conductor-inspector">
       <div className="cd-insp-head">
-        <button className="cd-insp-back" onClick={onBack} title="Back to the sessions">
-          ‹ Sessions
+        <button className="cd-insp-back" onClick={onBack} title="Back to the agents">
+          ‹ Agents
         </button>
         <span className="cd-insp-acts">
           <button
             data-testid="conductor-inspector-live"
-            title="The session's own chat, live, beside Main"
+            title="The agent's own chat, live, beside the Conductor"
             onClick={() => {
               if (!useStore.getState().openBeside(workspaceId, session.chatId)) onOpenChat()
             }}
           >
-            Live beside Main
+            Live beside the Conductor
           </button>
           <button onClick={onOpenChat}>Open chat</button>
           {session.status !== 'closed' && (
             <>
-              <button onClick={onDetach} title="Keep the chat, but not under Main">
+              <button onClick={onDetach} title="Keep the chat, but not under the Conductor">
                 Detach
               </button>
               <button onClick={onClose}>Close</button>
@@ -124,8 +125,12 @@ export function SessionInspector({
               </div>
             ) : (
               <div key={i} className={`cd-insp-msg ${m.role}`}>
-                <span className="cd-insp-who">{m.role === 'user' ? 'You / Main' : 'Session'}</span>
-                <div className="cd-insp-bubble">{m.text}</div>
+                <span className="cd-insp-who">
+                  {m.role === 'user' ? 'You / Conductor' : 'Agent'}
+                </span>
+                <div className="cd-insp-bubble">
+                  <Markdown text={m.text} />
+                </div>
               </div>
             )
           )
@@ -141,7 +146,7 @@ export function SessionInspector({
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Message this session directly…"
+          placeholder="Message this agent directly…"
           data-testid="conductor-inspector-input"
         />
         <button type="submit" disabled={!draft.trim() || sending}>

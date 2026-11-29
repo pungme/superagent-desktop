@@ -2514,9 +2514,9 @@ function ConductorRow({
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
   return (
     <button
-      className={`sidebar-conductor-row ${here ? 'on' : ''}`}
+      className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
-      title={`${row.name}: ${row.total} sessions`}
+      title={`${row.name}: ${row.total} agents`}
       onClick={open}
     >
       <span className="sidebar-conductor-icon">
@@ -2530,7 +2530,7 @@ function ConductorRow({
           ? `${row.needsYou} needs you`
           : row.working > 0
             ? `${row.working} working`
-            : `${row.total} ${row.total === 1 ? 'session' : 'sessions'}`}
+            : `${row.total} ${row.total === 1 ? 'agent' : 'agents'}`}
       </span>
     </button>
   )
@@ -2582,32 +2582,15 @@ function ConductorSection(): React.JSX.Element | null {
   if (rows.length === 0) return null
   const needs = rows.reduce((n, r) => n + r.needsYou, 0)
   return (
-    <div className="sidebar-conductor" data-testid="sidebar-conductor">
-      {/* A section of its own, headed like Chats and Projects: Conductors are not projects. */}
-      <div className="sidebar-group-head tabs-head sidebar-conductor-head">
+    <div className="sidebar-chats sidebar-conductor" data-testid="sidebar-conductor">
+      {/* A section of its own, headed exactly like Chats and Projects. */}
+      <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <button
           className="sidebar-chats-toggle"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           title={open ? 'Hide the Conductors' : 'Show the Conductors'}
         >
-          <svg
-            className="sidebar-conductor-mark"
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="3.5" cy="8" r="1.6" />
-            <circle cx="12.5" cy="3.5" r="1.6" />
-            <circle cx="12.5" cy="12.5" r="1.6" />
-            <path d="M5 7.4C8 6.6 9 4.6 11 4M5 8.6c3 .8 4 2.8 6 3.4" />
-          </svg>
           <span className="sidebar-group-title">Conductor</span>
           <span
             className="sidebar-chats-caret"
@@ -2615,6 +2598,7 @@ function ConductorSection(): React.JSX.Element | null {
           >
             <Chevron size={11} />
           </span>
+          {!open && <span className="sidebar-chats-count">{rows.length}</span>}
           {needs > 0 && <span className="sidebar-dash-badge">{needs} needs you</span>}
         </button>
       </div>

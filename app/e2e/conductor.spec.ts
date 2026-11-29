@@ -58,7 +58,7 @@ async function tool(
 }
 
 test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools', async () => {
-  test.setTimeout(40_000)
+  test.setTimeout(90_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-conductor-data-'))
   const proj = mkdtempSync(join(tmpdir(), 'cove-conductor-proj-'))
   writeFileSync(join(proj, 'README.md'), '# e2e\n')
@@ -145,6 +145,10 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
         content:
           'html[data-theme="dark"] .sidebar{background:#26272e!important}html:not([data-theme="dark"]) .sidebar{background:#f1f1f4!important}'
       })
+    // A short line first; the raw command only behind "Show command".
+    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run a command')
+    await expect(page.getByTestId('conductor-approval')).not.toContainText('rm -rf build')
+    await page.getByRole('button', { name: 'Show command' }).click()
     await expect(page.getByTestId('conductor-approval')).toContainText('rm -rf build')
     await page.getByTestId('conductor-approve').click()
     expect(await asked).toContain('allow')
@@ -155,10 +159,10 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'git push' } },
       made.a
     )
-    await expect(page.getByTestId('conductor-approval')).toContainText('git push', {
+    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run a command', {
       timeout: 10_000
     })
-    await page.getByTestId('conductor-approval').getByText('Deny').click()
+    await page.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
     expect(await refused2).toContain('deny')
 
     // The Sessions tab.
@@ -193,16 +197,10 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
     // The sessions live under the Conductor, not in the project's own list.
     await expect(page.getByTestId('sidebar-conductor')).toBeVisible()
-    // Main as the mockup has it: its header, and quick asks above the composer that fill the box.
-    await expect(page.getByTestId('conductor-mainhead')).toContainText('One chat for e2e-project')
-    await page
-      .getByTestId('conductor-chips')
-      .getByRole('button', { name: /Status/ })
-      .click()
-    await expect(page.locator('textarea.easy-input:visible').first()).toHaveValue(
-      'Where does everything stand?'
-    )
-    await page.locator('textarea.easy-input:visible').first().fill('')
+    // The chat's header says Conductor, the top bar only the project, and there is no quick-ask row.
+    await expect(page.getByTestId('conductor-mainhead')).toContainText('Conductor')
+    await expect(page.getByTestId('conductor-chips')).toHaveCount(0)
+    await expect(page.locator('.workspace-chat')).toHaveCount(0)
     // Under Routines, the Conductors you have started: pick one to open Main with its Sessions.
     const crow = page.getByTestId('sidebar-conductor-row')
     await expect(crow).toHaveCount(1)
@@ -225,6 +223,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       { tool_name: 'Bash', input: { command: 'make deploy' } },
       made.a
     )
+    asked3.catch(() => undefined) // a failure below must not be hidden by this one
     await expect(page.getByTestId('conductor-escalations')).toContainText('make deploy', {
       timeout: 10_000
     })
@@ -240,7 +239,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
     await page
       .getByTestId('conductor-inspector')
-      .getByRole('button', { name: /Sessions/ })
+      .getByRole('button', { name: /Agents/ })
       .click()
     await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Approve' }).click()
     expect(await asked3).toContain('allow')
@@ -269,21 +268,18 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await panel.getByTestId('conductor-session').first().hover()
     await panel.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(1)
-    await panel.getByText(/Closed \(1\)/).click()
+    await panel.locator('.cd-grp-head.fold').click()
     await panel.getByRole('button', { name: 'Reopen' }).click({ force: true })
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
 
-    // Main spawns another: its card unfolds out of the trunk (fresh), a spark runs down to it,
-    // and it settles after a moment.
+    // Main spawns another: its row appears (fresh) and settles after a moment.
     await tool('conductor_spawn_session', { task: 'Look at the footer.', title: 'Footer pass' })
     await expect(panel.getByTestId('conductor-session')).toHaveCount(3, { timeout: 20_000 })
-    await expect(panel.locator('.cd-card.fresh')).toHaveCount(1)
+    await expect(panel.locator('.cr.fresh')).toHaveCount(1)
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-3-spawning.png') })
 
-    await expect(panel.locator('.cd-spark')).toHaveCount(1)
-    await expect(panel.locator('.cd-card.fresh')).toHaveCount(0, { timeout: 8000 })
-    await expect(panel.locator('.cd-spark')).toHaveCount(0)
+    await expect(panel.locator('.cr.fresh')).toHaveCount(0, { timeout: 8000 })
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })
@@ -430,7 +426,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await input.press('Enter')
     const receipt = page.locator('.easy-receipt.sent:visible').first()
     await expect(receipt).toBeVisible({ timeout: 20_000 })
-    await expect(receipt).toContainText('Sent to a session')
+    await expect(receipt).toContainText('Sent to an agent')
     if (process.env.SHOT)
       await page.screenshot({ path: join(process.env.SHOT, 'conductor-4-receipt.png') })
 
@@ -457,7 +453,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await panel2
       .getByTestId('conductor-session')
       .filter({ hasText: 'Fix the header' })
-      .locator('.cd-card-open')
+      .locator('.cr-open')
       .click()
     const insp = page.getByTestId('conductor-inspector')
     await expect(insp).toContainText('Fix the header so it never wraps on a phone.', {

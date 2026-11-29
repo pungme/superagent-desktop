@@ -29,7 +29,7 @@ export function ConductorEscalations({
         <div key={s.chatId} className="cd-esc">
           <span className="cd-esc-text">
             {trackerKey(s.title) && <b className="cd-esc-key">{trackerKey(s.title)}</b>}{' '}
-            <b>{titleWithoutKey(s.title) || 'A session'}</b> wants to: {s.approval!.preview}
+            <b>{titleWithoutKey(s.title) || 'An agent'}</b> wants to: {s.approval!.preview}
           </span>
           <span className="cd-esc-btns">
             <button

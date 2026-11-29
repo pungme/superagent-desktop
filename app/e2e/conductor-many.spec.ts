@@ -1,33 +1,57 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from 'fs'
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
 
-/** 22 old sessions with no summaries (a real project's Conductor): cards still say something. SHOT=path saves a picture. */
-test('a Conductor with many sessions shows their last message and a fanned-out trunk', async () => {
+/**
+ * A wepush-shaped Conductor: 17 agents with tracker keys, Done / Idle / Closed mixed, markdown in
+ * the summaries, a permission waiting. The list is grouped on a spine, and To-dos beside it shrink
+ * it to the narrow list. SHOT=<folder> saves pictures.
+ */
+const TITLES = [
+  'WD-231 Check ticket',
+  'WD-255 Invoice export',
+  'Creator Discovery',
+  'Advance targeting (followers and viewscore)',
+  'WD-375 Wallet top-up',
+  'analytics',
+  'monitoring',
+  'WD-404 Downpayment flow',
+  'Cosnova requirements',
+  'General improvements 4',
+  'WD-412 Campaign list crash',
+  'WD-418 Payout rounding',
+  'Brand safety review',
+  'WD-421 Onboarding copy',
+  'Release notes',
+  'WD-430 Notification settings',
+  'Old spike'
+]
+
+test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos', async () => {
   test.setTimeout(120_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-many-data-'))
   const proj = mkdtempSync(join(tmpdir(), 'cove-many-proj-'))
   writeFileSync(join(proj, 'README.md'), '# many\n')
+  const urlFile = join(data, 'mcp-url.txt')
   const app = await electron.launch({
     args: [join(__dirname, '..', 'out', 'main', 'index.js')],
-    env: { ...process.env, COVE_USER_DATA: data, COVE_E2E_PROJECT: proj, NODE_ENV: 'production' }
+    env: {
+      ...process.env,
+      COVE_USER_DATA: data,
+      COVE_E2E_PROJECT: proj,
+      COVE_E2E_MCP_URL_FILE: urlFile,
+      NODE_ENV: 'production'
+    }
   })
   try {
     const page = await app.firstWindow()
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
     await page.setViewportSize({ width: 1440, height: 900 })
-    const titles = [
-      'General improvements 4',
-      'Creator Discovery',
-      'Advance targeting (followers and viewscore)',
-      'analytics',
-      'monitoring',
-      'Downpayment flow',
-      'Cosnova requirements'
-    ]
-    const ws = await page.evaluate(async (names) => {
+    await expect.poll(() => existsSync(urlFile)).toBe(true)
+    const mcp = readFileSync(urlFile, 'utf8')
+    const made = await page.evaluate(async (names) => {
       const tree = await window.cove.storeTree()
       const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === 'e2e-project')!
       const ids: string[] = []
@@ -36,58 +60,94 @@ test('a Conductor with many sessions shows their last message and a fanned-out t
         await window.cove.chatUpdate(id, { title: n })
         ids.push(id)
       }
-      await window.cove.conductorEnable(w.id, ids)
-      return w.id
-    }, titles)
+      const st = await window.cove.conductorEnable(w.id, ids)
+      return { ws: w.id, ids, main: st!.chatId }
+    }, TITLES)
+    const call = async (
+      name: string,
+      args: Record<string, unknown>,
+      chat: string
+    ): Promise<void> => {
+      const res = await fetch(`${mcp}?ws=${made.ws}&chat=${chat}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream'
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name, arguments: args }
+        })
+      })
+      await res.text()
+    }
+    // Summaries (some in raw markdown): those become Done.
+    for (let i = 0; i < 8; i++)
+      await call(
+        'conductor_note_session',
+        {
+          ticket: 101 + i,
+          summary:
+            i % 2
+              ? "**What's live** — the `invoice` export works. ![image](/tmp/x.png) See [the PR](https://x.y/1)"
+              : 'Checked the ticket: all acceptance criteria hold.'
+        },
+        made.main
+      )
+    // Closed: the last two.
+    for (const id of made.ids.slice(-2))
+      await page.evaluate(([w, c]) => window.cove.conductorClose(w, c), [made.ws, id])
+    // A permission waiting (a long script): Needs you.
+    void call(
+      'permission_prompt',
+      {
+        tool_name: 'Bash',
+        input: {
+          command:
+            "source ~/.nvm/nvm.sh >/dev/null 2>&1; python3 - <<'E'\nimport json\nprint(json.dumps({'a': 1}))\nE\nnpm run typecheck"
+        }
+      },
+      made.ids[2]
+    ).catch(() => undefined)
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.getByTestId('sidebar-conductor-row').click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByTestId('conductor-session')).toHaveCount(titles.length)
-    await page.waitForTimeout(800)
-    // The Conductor section lines up with the Routines row above it: icon, title and names.
-    const xs = await page.evaluate(() => {
-      const left = (el: Element | null, text: boolean): number => {
-        if (!el) return -1
-        if (!text) return Math.round(el.getBoundingClientRect().left)
-        const r = document.createRange()
-        r.selectNodeContents(el)
-        return Math.round(r.getBoundingClientRect().left)
-      }
-      const q = (sel: string): Element | null => document.querySelector(sel)
-      return {
-        routinesIcon: left(q('[data-testid="sidebar-routines"] svg'), false),
-        routinesLabel: (() => {
-          const t = [...(q('[data-testid="sidebar-routines"]')?.childNodes ?? [])].find(
-            (n) => n.nodeType === 3 && n.textContent?.trim()
-          )
-          if (!t) return -1
-          const r = document.createRange()
-          r.selectNodeContents(t)
-          return Math.round(r.getBoundingClientRect().left)
-        })(),
-        mark: left(q('.sidebar-conductor-mark'), false),
-        title: left(q('.sidebar-conductor .sidebar-group-title'), true),
-        name: left(q('.sidebar-conductor-name'), true)
-      }
-    })
-    expect(xs.mark).toBe(xs.routinesIcon)
-    expect(Math.abs(xs.title - xs.routinesLabel)).toBeLessThanOrEqual(1)
-    expect(Math.abs(xs.name - xs.routinesLabel)).toBeLessThanOrEqual(1)
+    await expect(page.getByTestId('conductor-session')).toHaveCount(15, { timeout: 15_000 })
+    await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run a command')
+    await expect(page.getByTestId('conductor-approval')).not.toContainText('python3')
+    await page.getByRole('button', { name: 'Show command' }).click()
+    await expect(page.locator('.cr-ask-cmd')).toContainText('python3')
+    await expect(page.locator('.cd-peek, .cr-line').first()).not.toContainText('**')
+    await expect(page.locator('.cr-line', { hasText: '![' })).toHaveCount(0)
+    // The ticket id is in the meta line, not in front of the title; every row has its topic icon.
+    await expect(page.locator('.cr-title', { hasText: /^WD-/ })).toHaveCount(0)
+    await expect(page.locator('.cr-when', { hasText: 'WD-' }).first()).toBeVisible()
+    await expect(page.locator('.cr .cr-icon').first()).toBeVisible()
+    await expect(page.locator('.cd-search')).toBeVisible()
+    await page.waitForTimeout(600)
     if (process.env.SHOT) {
-      mkdirSync(join(process.env.SHOT, '..'), { recursive: true })
-      await page.screenshot({ path: process.env.SHOT })
+      mkdirSync(process.env.SHOT, { recursive: true })
+      await page.screenshot({ path: join(process.env.SHOT, 'many-full.png') })
     }
-    // The browser button works in Main: the page takes the big surface and the sessions shrink to a
-    // rail of dots beside Main; a dot, or the Conductor button, brings the sessions back.
-    await page.locator('.toolbar-btn[title="Browser"]').first().click()
+    // Closed is folded until opened.
+    await page.locator('.cd-grp-head.fold').click()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(17)
+    // To-dos open on the left; the list shrinks to the narrow one.
+    await page.getByRole('button', { name: 'Todo' }).click()
+    await page.waitForTimeout(700)
+    await expect(page.locator('.cd-tree.mini')).toBeVisible()
+    if (process.env.SHOT) await page.screenshot({ path: join(process.env.SHOT, 'many-mini.png') })
+    // To-dos away again, then the browser: the page takes the big surface and the agents shrink to a
+    // rail of dots beside the chat; a dot brings the full list back.
+    await page.getByRole('button', { name: 'Todo' }).click()
+    await page.getByRole('button', { name: 'Browser' }).click()
     await expect(page.getByTestId('conductor-panel')).toHaveCount(0)
-    await expect(page.getByTestId('conductor-rail-dot')).toHaveCount(titles.length)
-    if (process.env.SHOT)
-      await page.screenshot({ path: process.env.SHOT.replace('.png', '-rail.png') })
+    await expect(page.getByTestId('conductor-rail-dot')).toHaveCount(15)
     await page.getByTestId('conductor-rail-dot').first().click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible()
-    void ws
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

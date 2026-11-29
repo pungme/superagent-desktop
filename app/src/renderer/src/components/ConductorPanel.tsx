@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
-import { titleWithoutKey, trackerKey, type ConductorSession } from '../../../shared/conductor'
+import { AgentIcon } from './AgentIcon'
+import {
+  agentTopic,
+  groupSessions,
+  humanApproval,
+  plainText,
+  titleWithoutKey,
+  trackerKey,
+  type ConductorSession
+} from '../../../shared/conductor'
 import { useStore } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
@@ -11,39 +20,48 @@ import { SessionInspector } from './SessionInspector'
  * was not started by Main, close or let one go, and choose how Main routes (Confirm or Auto).
  * Plan: .superagent/cto-mode/plan.md.
  */
-const STATUS_LABEL: Record<ConductorSession['status'], string> = {
-  working: 'Working',
-  'needs-you': 'Needs you',
-  idle: 'Idle',
-  closed: 'Closed'
-}
-/** An idle session that has reported back reads as Done (green), as in the mockup. */
-function look(s: ConductorSession): { cls: string; word: string } {
-  if (s.status === 'idle' && s.summary) return { cls: 'done', word: 'Done' }
-  return { cls: s.status, word: STATUS_LABEL[s.status] }
-}
-
-export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.JSX.Element {
+export function ConductorPanel({
+  workspaceId,
+  mini = false
+}: {
+  workspaceId: string
+  /** Narrow: a status dot and a short title per agent, the spine kept (To-dos or Files are open). */
+  mini?: boolean
+}): React.JSX.Element {
   const [state, setState] = useState<ConductorState | null | undefined>(undefined)
   const [allUnlinked, setAllUnlinked] = useState(false)
-  const [filter, setFilter] = useState<'active' | 'needs' | 'closed'>('active')
-  // The card last opened: outlined, its wire dashed orange, as the mockup has it.
+  // Closed starts folded; a search opens it. Which rows show their detail; which show their command.
+  const [closedOpen, setClosedOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [cmdOpen, setCmdOpen] = useState<Set<string>>(new Set())
+  const toggle = (set: Set<string>, id: string): Set<string> => {
+    const n = new Set(set)
+    if (!n.delete(id)) n.add(id)
+    return n
+  }
+  // What the app already knows about each chat: its step right now, background work, to-dos, a page.
+  const busy = useStore((s) => s.busy)
+  const todos = useStore((s) => s.todos)
+  const browserOpen = useStore((s) => s.browserOpen)
   const [picked, setPicked] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
-  // Sessions that just appeared (Main spawned them): they animate in for a moment, and a spark
-  // runs down the trunk from Main to each. The first look at the list animates nothing.
-  const seen = useRef<Set<string> | null>(null)
+  // The view that is sliding out while the next slides in (cards ↔ a session), ~220 ms.
+  const [leaving, setLeaving] = useState<{ id: string | null; dir: 'fwd' | 'back' } | null>(null)
+  const shownRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const was = shownRef.current
+    shownRef.current = inspecting
+    if (was === inspecting) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    setLeaving({ id: was, dir: inspecting ? 'fwd' : 'back' })
+    const t = window.setTimeout(() => setLeaving(null), 240)
+    return () => window.clearTimeout(t)
+  }, [inspecting])
   const [fresh, setFresh] = useState<string[]>([])
-  const cardsRef = useRef<HTMLDivElement>(null)
-  const [spark, setSpark] = useState<{ key: string; y: number }[]>([])
-  // The curves from Main's edge to each card: where each card's middle sits in the column.
-  const [wires, setWires] = useState<{ id: string; y: number; status: string }[]>([])
-  const [hover, setHover] = useState<string | null>(null)
-  // Where the trunk leaves Main: the middle of what is on screen, so with many sessions the
-  // curves fan out from the middle of the column, as in the mockup.
-  const [originY, setOriginY] = useState<number | null>(null)
+  const seen = useRef<Set<string> | null>(null)
   const selectChat = useStore((s) => s.selectChat)
   const activeChatId = useStore((s) => s.activeChatId[workspaceId])
   // The session whose recent conversation is shown under its row, and what it says.
@@ -108,79 +126,14 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
     // on its own.
     window.setTimeout(() => setFresh((f) => f.filter((id) => !added.includes(id))), 2600)
   }, [state])
-  // Where each new card sits, so the spark knows how far to run.
-  useLayoutEffect(() => {
-    const box = cardsRef.current
-    if (!box || fresh.length === 0) return setSpark([])
-    setSpark(
-      fresh.flatMap((id) => {
-        const el = box.querySelector<HTMLElement>(`[data-chat="${id}"]`)
-        return el ? [{ key: id, y: el.offsetTop + 22 }] : []
-      })
-    )
-  }, [fresh])
-
-  // The cards' positions, for the wires: measured when the cards change or the column resizes,
-  // not on every render (it used to re-observe the column each time).
-  const cardKey = state
-    ? state.sessions
-        .map((x) => `${x.chatId}:${x.status}:${x.summary.length}:${x.approval ? 1 : 0}`)
-        .join('|') + `|${filter}|${inspecting ? 1 : 0}`
-    : ''
-  useLayoutEffect(() => {
-    const box = cardsRef.current
-    if (!box) return
-    const measure = (): void => {
-      const cards = [...box.querySelectorAll<HTMLElement>('[data-chat]')]
-      const next = cards.map((el) => ({
-        id: el.dataset.chat!,
-        y: el.offsetTop + Math.min(26, el.offsetHeight / 2),
-        status: el.dataset.status ?? 'idle'
-      }))
-      setWires((cur) =>
-        cur.length === next.length &&
-        cur.every((w, i) => w.id === next[i].id && w.y === next[i].y && w.status === next[i].status)
-          ? cur
-          : next
-      )
-    }
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(box)
-    return () => ro.disconnect()
-  }, [cardKey])
-
-  useEffect(() => {
-    const box = cardsRef.current
-    const list = box?.parentElement
-    if (!box || !list) return
-    let raf = 0
-    const place = (): void => {
-      raf = 0
-      const mid = list.scrollTop + list.clientHeight * 0.42 - box.offsetTop
-      setOriginY((cur) => (cur !== null && Math.abs(cur - mid) < 6 ? cur : Math.round(mid)))
-    }
-    const on = (): void => {
-      if (!raf) raf = requestAnimationFrame(place)
-    }
-    place()
-    list.addEventListener('scroll', on, { passive: true })
-    const ro = new ResizeObserver(on)
-    ro.observe(list)
-    return () => {
-      list.removeEventListener('scroll', on)
-      ro.disconnect()
-      if (raf) cancelAnimationFrame(raf)
-    }
-  }, [cardKey])
-
   if (state === undefined) return <div className="cd" />
   if (state === null)
     return (
       <div className="cd" data-testid="conductor-panel">
         <p className="cd-hint">
-          One Main chat for this project. Write to it as often as you like: it starts a session for
-          each piece of work, sends your follow-ups to the right one, and asks when it is not sure.
+          One Conductor chat for this project. Write to it as often as you like: it starts an agent
+          for each piece of work, sends your follow-ups to the right one, and asks when it is not
+          sure.
         </p>
         <button
           className="cd-start"
@@ -192,20 +145,9 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
       </div>
     )
 
-  const rank = (x: ConductorSession): number =>
-    x.status === 'needs-you' ? 0 : x.status === 'working' ? 1 : 2
-  // Nothing left in Closed (the last one was reopened): back to the active ones.
-  const shown =
-    filter === 'closed' && !state.sessions.some((x) => x.status === 'closed') ? 'active' : filter
-  const live = state.sessions
-    .filter((x) =>
-      shown === 'closed'
-        ? x.status === 'closed'
-        : x.status !== 'closed' && (shown !== 'needs' || x.status === 'needs-you')
-    )
-    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+  const groups = groupSessions(state.sessions, query)
   const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
-  const closed = state.sessions.filter((s) => s.status === 'closed')
+  const searching = query.trim() !== ''
   // Opening a session keeps this panel beside it (the side panel is remembered per conversation),
   // so going Main → #101 → #102 does not mean opening the Sessions tab again each time.
   const open = (chatId: string): void => {
@@ -218,61 +160,155 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
     )
   }
 
-  const row = (s: ConductorSession): React.JSX.Element => (
-    <div
-      key={s.chatId}
-      className={`cd-card ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}`}
-      data-chat={s.chatId}
-      data-status={s.status}
-      onMouseEnter={() => setHover(s.chatId)}
-      onMouseLeave={() => setHover((h) => (h === s.chatId ? null : h))}
-      data-testid="conductor-session"
-    >
-      <button
-        className="cd-card-open"
-        onClick={() => {
-          setPicked(s.chatId)
-          setInspecting(s.chatId)
-        }}
+  const row = (s: ConductorSession): React.JSX.Element => {
+    if (mini) {
+      const key = trackerKey(s.title)
+      return (
+        <button
+          key={s.chatId}
+          className={`cr cr-mini ${s.status} ${s.chatId === activeChatId ? 'here' : ''}`}
+          data-chat={s.chatId}
+          data-status={s.status}
+          data-testid="conductor-session"
+          title={`${key ? key + ' ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + plainText(s.summary) : ''}`}
+          onClick={() => {
+            setPicked(s.chatId)
+            setInspecting(s.chatId)
+          }}
+        >
+          <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
+          <AgentIcon topic={agentTopic(s)} size={16} />
+          <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+        </button>
+      )
+    }
+    const b = busy[s.chatId]
+    const todo = todos[s.chatId] ?? []
+    const doneN = todo.filter((t) => t.status === 'completed').length
+    const doing = s.status === 'working' || b?.generating ? b?.doing : undefined
+    const agents = b?.what ?? []
+    const key = trackerKey(s.title)
+    const full = expanded.has(s.chatId)
+    const ask = s.approval ? humanApproval(s.approval.preview) : null
+    const fallback = plainText(s.summary || s.preview || '')
+    const files = s.files ?? []
+    const hasChips =
+      !!s.branch ||
+      browserOpen[s.chatId] ||
+      agents.length > 0 ||
+      (todo.length > 0 && !!b?.generating)
+    return (
+      <div
+        key={s.chatId}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}`}
+        data-chat={s.chatId}
+        data-status={s.status}
+        data-testid="conductor-session"
       >
-        <span className="cd-top">
-          {trackerKey(s.title) && <b className="cd-ticket">{trackerKey(s.title)}</b>}
-          <span className="cd-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
-          <span className={`cd-pill ${look(s).cls}`}>
-            <i />
-            {look(s).word}
-          </span>
-        </span>
-        {(s.summary || s.preview) && !s.approval && (
-          <span className="cd-summary">{s.summary || s.preview}</span>
-        )}
-        {s.approval && (
-          <span className="cd-ask" data-testid="conductor-approval">
-            <span className="cd-ask-text">Wants to: {s.approval.preview}</span>
-            <span className="cd-ask-btns">
-              <span
-                role="button"
-                tabIndex={0}
-                data-testid="conductor-approve"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, true)
-                }}
-              >
-                Approve
-              </span>
-              <span
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, false)
-                }}
-              >
-                Deny
+        <button
+          className="cr-open"
+          onClick={() => {
+            setPicked(s.chatId)
+            setInspecting(s.chatId)
+          }}
+          title={plainText(s.summary || s.title)}
+        >
+          <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
+          <span className="cr-main">
+            <span className="cr-top">
+              <AgentIcon topic={agentTopic(s)} />
+              <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              <span className="cr-when">
+                {[key, s.messages ? `${s.messages} msgs` : '', when(s.updatedAt)]
+                  .filter(Boolean)
+                  .join(' · ')}
               </span>
             </span>
+            {doing ? (
+              <span className="cr-line live">
+                <i className="cr-live" />
+                {plainText(doing)}
+              </span>
+            ) : fallback && !s.approval ? (
+              <span className="cr-line">{fallback}</span>
+            ) : null}
+            {hasChips && (
+              <span className="cr-chips">
+                {s.branch && (
+                  <span className="cr-chip" title={s.branch}>
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="11"
+                      height="11"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    >
+                      <circle cx="4.5" cy="3.4" r="1.4" />
+                      <circle cx="4.5" cy="12.6" r="1.4" />
+                      <circle cx="11.5" cy="5" r="1.4" />
+                      <path d="M4.5 4.8v6.4M11.5 6.4c0 3.2-7 2.2-7 4.8" />
+                    </svg>
+                    <span className="cr-chip-t">{s.branch}</span>
+                    {files.length > 0 && <em>{files.length} files</em>}
+                    {s.unmerged ? <em>{s.unmerged} unmerged</em> : null}
+                  </span>
+                )}
+                {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
+                {agents.length > 0 && (
+                  <span className="cr-chip live">
+                    <i className="cr-live" />
+                    {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
+                  </span>
+                )}
+                {todo.length > 0 && b?.generating && (
+                  <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
+                    <span className="cr-bar">
+                      <i style={{ width: `${(doneN / todo.length) * 100}%` }} />
+                    </span>
+                    {doneN}/{todo.length}
+                  </span>
+                )}
+              </span>
+            )}
           </span>
+        </button>
+        {ask && s.approval && (
+          <div className="cr-ask" data-testid="conductor-approval">
+            <span className="cr-ask-line">{ask.line}</span>
+            {ask.command && (
+              <button
+                className="cr-ask-toggle"
+                aria-expanded={cmdOpen.has(s.chatId)}
+                onClick={() => setCmdOpen((c) => toggle(c, s.chatId))}
+              >
+                {cmdOpen.has(s.chatId) ? 'Hide command' : 'Show command'}
+              </button>
+            )}
+            {ask.command && cmdOpen.has(s.chatId) && (
+              <pre className="cr-ask-cmd">{ask.command}</pre>
+            )}
+            <span className="cr-ask-btns">
+              <button
+                className="cr-approve"
+                data-testid="conductor-approve"
+                onClick={() =>
+                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, true)
+                }
+              >
+                Approve
+              </button>
+              <button
+                className="cr-deny"
+                onClick={() =>
+                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, false)
+                }
+              >
+                Deny
+              </button>
+            </span>
+          </div>
         )}
         {(s.keptGoing || s.keepNote || s.keepOff) && s.status !== 'closed' && (
           <span
@@ -288,133 +324,189 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
             {s.keepNote && s.keptGoing ? ` · kept it going (${s.keptGoing})` : ''}
           </span>
         )}
-        <span className="cd-foot">
-          {s.branch && (
-            <code className="cd-branch">
+        {full && (
+          <div className="cr-more">
+            {plainText(s.summary || s.preview || '') && (
+              <p>{plainText(s.summary || s.preview || '')}</p>
+            )}
+            {agents.length > 0 && (
+              <ul className="cr-agents">
+                {agents.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            )}
+            {files.length > 0 && (
+              <ul className="cr-files">
+                {files.slice(0, 8).map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+                {files.length > 8 && <li>+{files.length - 8} more</li>}
+              </ul>
+            )}
+            {peeking === s.chatId && <pre className="cd-peek">{peekText}</pre>}
+          </div>
+        )}
+        <span className="cr-actions">
+          <button
+            className="cr-act"
+            title={full ? 'Hide details' : 'Show details'}
+            aria-label={full ? 'Hide details' : 'Show details'}
+            aria-expanded={full}
+            onClick={() => setExpanded((e) => toggle(e, s.chatId))}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{ transform: full ? 'rotate(180deg)' : 'none' }}
+            >
+              <path d="M4 6l4 4 4-4" />
+            </svg>
+          </button>
+          {s.status === 'closed' ? (
+            <button
+              className="cr-act"
+              title="Reopen this agent"
+              aria-label="Reopen"
+              onClick={() => void window.cove.conductorReopen(workspaceId, s.chatId)}
+            >
               <svg
                 viewBox="0 0 16 16"
-                width="11"
-                height="11"
+                width="13"
+                height="13"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.5"
                 strokeLinecap="round"
+                strokeLinejoin="round"
               >
-                <circle cx="4.5" cy="3.4" r="1.4" />
-                <circle cx="4.5" cy="12.6" r="1.4" />
-                <circle cx="11.5" cy="5" r="1.4" />
-                <path d="M4.5 4.8v6.4M11.5 6.4c0 3.2-7 2.2-7 4.8" />
+                <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" />
               </svg>
-              {s.branch}
-            </code>
-          )}
-          {s.unmerged ? <span>{s.unmerged} unmerged</span> : null}
-          <span className="cd-when">
-            {s.messages != null ? `${s.messages} ${s.messages === 1 ? 'msg' : 'msgs'} · ` : ''}
-            {when(s.updatedAt)}
-          </span>
-        </span>
-        {peeking === s.chatId && <pre className="cd-peek">{peekText}</pre>}
-      </button>
-      <span className="cd-actions">
-        {s.status === 'closed' ? (
-          <button onClick={() => void window.cove.conductorReopen(workspaceId, s.chatId)}>
-            Reopen
-          </button>
-        ) : (
-          <>
-            <button
-              title="Show its latest messages"
-              aria-expanded={peeking === s.chatId}
-              onClick={() => peek(s.chatId)}
-            >
-              Peek
+              Reopen
             </button>
-            <button
-              title={
-                s.keepOff
-                  ? 'Let Conductor send it on when it stops early'
-                  : 'Stop Conductor sending it on when it stops early'
-              }
-              aria-pressed={!s.keepOff}
-              data-testid="conductor-keepgoing-toggle"
-              onClick={() =>
-                void window.cove.conductorSetKeepGoing(workspaceId, s.chatId, !!s.keepOff)
-              }
-            >
-              {s.keepOff ? 'Keep going: off' : 'Keep going: on'}
-            </button>
-            <button
-              title="Close this session"
-              onClick={() => void window.cove.conductorClose(workspaceId, s.chatId)}
-            >
-              Close
-            </button>
-            <button
-              title="Keep the chat, but not under Main"
-              onClick={() => void window.cove.conductorDisconnect(workspaceId, s.chatId)}
-            >
-              Detach
-            </button>
-          </>
-        )}
-      </span>
-    </div>
-  )
-
-  return (
-    <div className="cd" data-testid="conductor-panel">
-      {activeChatId !== state.chatId && (
-        <>
-          <div className="cd-head">
-            {
+          ) : (
+            <>
               <button
-                className="cd-main"
-                onClick={() => open(state.chatId)}
-                data-testid="conductor-main"
+                className="cr-act"
+                title={
+                  s.keepOff
+                    ? 'Let the Conductor send it on when it stops early'
+                    : 'Stop the Conductor sending it on when it stops early'
+                }
+                aria-label={s.keepOff ? 'Keep going: off' : 'Keep going: on'}
+                aria-pressed={!s.keepOff}
+                data-testid="conductor-keepgoing-toggle"
+                onClick={() =>
+                  void window.cove.conductorSetKeepGoing(workspaceId, s.chatId, !!s.keepOff)
+                }
               >
-                Open Main
-              </button>
-            }
-            {/* In Main, routing is a pill in its composer. */}
-            {activeChatId !== state.chatId && (
-              <label className="cd-routing" title="How Main decides where a message goes">
-                Routing
-                <select
-                  value={state.routing}
-                  data-testid="conductor-routing"
-                  onChange={(e) =>
-                    void window.cove.conductorSetRouting(
-                      workspaceId,
-                      e.target.value as 'confirm' | 'auto'
-                    )
-                  }
+                <svg
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  style={{ opacity: s.keepOff ? 0.45 : 1 }}
                 >
-                  <option value="confirm">Confirm</option>
-                  <option value="auto">Auto</option>
-                </select>
-              </label>
-            )}
-          </div>
-          <p className="cd-mode" data-testid="conductor-mode-hint">
-            {state.routing === 'auto'
-              ? 'Auto: a clear task starts a session at once; when unsure Main picks the likeliest session and tells you.'
-              : 'Confirm: a clear task starts a session at once; Main asks which session only when a message could belong to two.'}
-          </p>
-        </>
-      )}
-      {inspecting && state.sessions.some((x) => x.chatId === inspecting) ? (
+                  <path d="M3 8h8M8 4.5L11.5 8 8 11.5M13 4v8" />
+                </svg>
+                Keep going
+              </button>
+              <button
+                className="cr-act"
+                title="Show its latest messages"
+                aria-label="Peek"
+                aria-expanded={peeking === s.chatId}
+                onClick={() => {
+                  if (!full) setExpanded((e) => toggle(e, s.chatId))
+                  peek(s.chatId)
+                }}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
+                  <circle cx="8" cy="8" r="1.8" />
+                </svg>
+                Peek
+              </button>
+              <button
+                className="cr-act"
+                title="Keep the chat, but not under the Conductor"
+                aria-label="Detach"
+                onClick={() => void window.cove.conductorDisconnect(workspaceId, s.chatId)}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M6.5 9.5l3-3M5 8L3.6 9.4a2.1 2.1 0 0 0 3 3L8 11M11 8l1.4-1.4a2.1 2.1 0 0 0-3-3L8 5" />
+                </svg>
+                Detach
+              </button>
+              <button
+                className="cr-act quiet-danger"
+                title="Close this agent"
+                aria-label="Close"
+                onClick={() => void window.cove.conductorClose(workspaceId, s.chatId)}
+              >
+                <svg
+                  viewBox="0 0 16 16"
+                  width="13"
+                  height="13"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                >
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+                Close
+              </button>
+            </>
+          )}
+        </span>
+      </div>
+    )
+  }
+
+  // One view of the column: the cards (id null) or one session. `ghost` is the copy that slides out.
+  const view = (id: string | null): React.JSX.Element => (
+    <>
+      {id && state.sessions.some((x) => x.chatId === id) ? (
         <SessionInspector
           workspaceId={workspaceId}
-          session={state.sessions.find((x) => x.chatId === inspecting)!}
+          session={state.sessions.find((x) => x.chatId === id)!}
           onBack={() => setInspecting(null)}
-          onOpenChat={() => open(inspecting)}
+          onOpenChat={() => open(id)}
           onClose={() => {
-            void window.cove.conductorClose(workspaceId, inspecting)
+            void window.cove.conductorClose(workspaceId, id)
             setInspecting(null)
           }}
           onDetach={() => {
-            void window.cove.conductorDisconnect(workspaceId, inspecting)
+            void window.cove.conductorDisconnect(workspaceId, id)
             setInspecting(null)
           }}
         />
@@ -425,7 +517,7 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
               className="cd-h2"
               data-testid={activeChatId === state.chatId ? 'conductor-main-here' : undefined}
             >
-              Sessions <span className="cd-count">{liveCount}</span>
+              Agents <span className="cd-count">{liveCount}</span>
             </span>
             {state.unlinked.length > 0 && (
               <button
@@ -433,24 +525,13 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
                 data-testid="conductor-connect-open"
                 onClick={() => setConnecting((v) => !v)}
               >
-                ↪ Connect session
+                ↪ Connect agent
               </button>
             )}
-            <span className="cd-seg">
-              {(['active', 'needs', 'closed'] as const).map((f) => (
-                <button key={f} className={shown === f ? 'on' : ''} onClick={() => setFilter(f)}>
-                  {f === 'active'
-                    ? 'Active'
-                    : f === 'needs'
-                      ? 'Needs you'
-                      : `Closed (${closed.length})`}
-                </button>
-              ))}
-            </span>
           </div>
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
-              <div className="cd-h">Chats not connected to Main</div>
+              <div className="cd-h">Chats not connected to the Conductor</div>
               {(allUnlinked ? state.unlinked : state.unlinked.slice(0, 6)).map((c) => (
                 <div key={c.chatId} className="cd-row unlinked">
                   <button className="cd-open" onClick={() => open(c.chatId)}>
@@ -473,54 +554,129 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
               )}
             </div>
           )}
-          {live.length === 0 && (
+          {state.sessions.length > 8 && !mini && (
+            <input
+              className="cd-search"
+              type="search"
+              placeholder="Search agents"
+              aria-label="Search agents"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+          {groups.length === 0 && (
             <p className="cd-hint">
-              {shown === 'closed'
-                ? 'No closed sessions.'
-                : shown === 'needs'
-                  ? 'Nothing needs you.'
-                  : 'No sessions yet. Tell Main what you want done.'}
+              {searching
+                ? 'No agent matches.'
+                : 'No agents yet. Tell the Conductor what you want done.'}
             </p>
           )}
-          <div className={`cd-cards${fresh.length ? ' spawning' : ''}`} ref={cardsRef}>
-            <svg className="cd-wires" aria-hidden="true">
-              {wires.map((w) => {
-                // From Main's edge, at the first card's height, curving into each card.
-                const lo = wires[0]?.y ?? 20
-                const hi = wires[wires.length - 1]?.y ?? lo
-                const oy = Math.min(hi, Math.max(lo, originY ?? lo))
-                const x1 = 84
-                return (
-                  <path
-                    key={w.id}
-                    className={`cd-wire ${w.status}${hover === w.id ? ' hot' : ''}${picked === w.id ? ' picked' : ''}${fresh.includes(w.id) ? ' fresh' : ''}`}
-                    d={`M0 ${oy} C ${x1 * 0.55} ${oy}, ${x1 * 0.45} ${w.y}, ${x1} ${w.y}`}
-                  />
-                )
-              })}
-            </svg>
-            <span
-              className="cd-mainnode"
-              title="Main"
-              style={{
-                top:
-                  Math.min(
-                    wires[wires.length - 1]?.y ?? 20,
-                    Math.max(wires[0]?.y ?? 20, originY ?? wires[0]?.y ?? 20)
-                  ) - 4
-              }}
-            />
-            {spark.map((k) => (
-              <i
-                key={k.key}
-                className="cd-spark"
-                style={{ '--to': `${k.y}px` } as React.CSSProperties}
-              />
-            ))}
-            {live.map(row)}
+          <div className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}>
+            <span className="cd-root" title="Conductor" />
+            <span className="cd-spine" aria-hidden="true" />
+            {groups.map((g) => {
+              const folded = g.key === 'closed' && !closedOpen && !searching
+              return (
+                <section key={g.key} className={`cd-grp ${g.key}`}>
+                  {g.key === 'closed' ? (
+                    <button
+                      className="cd-grp-head fold"
+                      aria-expanded={!folded}
+                      onClick={() => setClosedOpen((v) => !v)}
+                    >
+                      <i className="cd-grp-dot" />
+                      {g.label}
+                      <em>{g.items.length}</em>
+                      <svg
+                        viewBox="0 0 16 16"
+                        width="11"
+                        height="11"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ transform: folded ? 'rotate(-90deg)' : 'none' }}
+                      >
+                        <path d="M4 6l4 4 4-4" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <div className="cd-grp-head">
+                      <i className="cd-grp-dot" />
+                      {g.label}
+                      <em>{g.items.length}</em>
+                    </div>
+                  )}
+                  {!folded && g.items.map(row)}
+                </section>
+              )
+            })}
           </div>
         </div>
       )}
+    </>
+  )
+
+  return (
+    <div className="cd" data-testid="conductor-panel">
+      {activeChatId !== state.chatId && !mini && (
+        <>
+          <div className="cd-head">
+            {
+              <button
+                className="cd-main"
+                onClick={() => open(state.chatId)}
+                data-testid="conductor-main"
+              >
+                Open Conductor
+              </button>
+            }
+            {/* In Main, routing is a pill in its composer. */}
+            {activeChatId !== state.chatId && (
+              <label className="cd-routing" title="How the Conductor decides where a message goes">
+                Routing
+                <select
+                  value={state.routing}
+                  data-testid="conductor-routing"
+                  onChange={(e) =>
+                    void window.cove.conductorSetRouting(
+                      workspaceId,
+                      e.target.value as 'confirm' | 'auto'
+                    )
+                  }
+                >
+                  <option value="confirm">Confirm</option>
+                  <option value="auto">Auto</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <p className="cd-mode" data-testid="conductor-mode-hint">
+            {state.routing === 'auto'
+              ? 'Auto: a clear task starts an agent at once; when unsure the Conductor picks the likeliest agent and tells you.'
+              : 'Confirm: a clear task starts an agent at once; the Conductor asks which agent only when a message could belong to two.'}
+          </p>
+        </>
+      )}
+      <div className="cd-views">
+        {leaving && (
+          <div
+            key={`out-${leaving.id ?? 'list'}`}
+            className={`cd-view cd-out ${leaving.dir}`}
+            aria-hidden="true"
+            inert
+          >
+            {view(leaving.id)}
+          </div>
+        )}
+        <div
+          key={`in-${inspecting ?? 'list'}`}
+          className={`cd-view ${leaving ? `cd-in ${leaving.dir}` : ''}`}
+        >
+          {view(inspecting)}
+        </div>
+      </div>
     </div>
   )
 }

@@ -74,9 +74,9 @@ export function StartConductorModal({
         </div>
         <h2 id="sc-title">Start a Conductor for {name}</h2>
         <p className="sc-sub">
-          One Main chat for this project. You keep writing to it; it starts a session for each piece
-          of work on its own branch, sends your follow-ups to the right one, asks when it is not
-          sure, and remembers what was decided.
+          One Conductor chat for this project. You keep writing to it; it starts an agent for each
+          piece of work on its own branch, sends your follow-ups to the right one, asks when it is
+          not sure, and remembers what was decided.
         </p>
         <div className="sc-choices">
           <button
@@ -86,7 +86,7 @@ export function StartConductorModal({
             data-testid="start-clean"
           >
             <b>Start clean</b>
-            <span>Main starts with no sessions. Your chats stay as they are.</span>
+            <span>The Conductor starts with no agents. Your chats stay as they are.</span>
           </button>
           {n > 0 && (
             <button
@@ -98,7 +98,7 @@ export function StartConductorModal({
               <b>
                 Connect the {n} existing {n === 1 ? 'chat' : 'chats'}
               </b>
-              <span>They become Main&rsquo;s sessions, and Main gets a record of each.</span>
+              <span>They become the Conductor&rsquo;s agents, and it gets a record of each.</span>
             </button>
           )}
         </div>

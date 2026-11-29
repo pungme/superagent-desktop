@@ -18634,31 +18634,7 @@ button.easy-run-agent {
   opacity: 1;
 }
 
-/* Sidebar: the Conductors you have started, under Routines. */
-.sidebar-conductor-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 26px;
-  padding: 0 10px 0 30px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: default;
-}
-.sidebar-conductor-row:hover {
-  background: var(--bg-hover, rgba(127, 127, 127, 0.14));
-  color: var(--text-primary);
-}
-.sidebar-conductor-row.on {
-  background: var(--bg-hover, rgba(127, 127, 127, 0.2));
-  color: var(--text-primary);
-}
+/* Sidebar: the Conductors you have started (rows share .sidebar-item). */
 .sidebar-conductor-name {
   flex: 1;
   min-width: 0;
@@ -19193,32 +19169,6 @@ button.easy-run-agent {
   flex: 1;
   min-height: 0;
 }
-.cd-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 0 2px 8px;
-}
-.cd-chip {
-  border: 1px solid var(--border);
-  background: var(--bg-panel);
-  color: var(--text-secondary);
-  border-radius: 999px;
-  padding: 3px 11px;
-  font: inherit;
-  font-size: 12px;
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cd-chip b {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.cd-chip:hover {
-  border-color: var(--text-tertiary);
-}
 .sidebar-conductor-total {
   margin-left: auto;
   min-width: 18px;
@@ -19234,15 +19184,6 @@ button.easy-run-agent {
   padding: 1px 6px;
   border-radius: 5px;
   background: var(--bg-hover, rgba(127, 127, 127, 0.16));
-}
-/* The quick asks are a line of their own above the composer's row, never squeezed into it. */
-:has(> .cd-chips) {
-  flex-wrap: wrap;
-}
-.cd-chips {
-  flex: 0 0 100%;
-  width: 100%;
-  order: -1;
 }
 .workspace-conductor {
   display: inline-flex;
@@ -19275,34 +19216,17 @@ button.easy-run-agent {
   color: inherit;
   opacity: 0.72;
 }
-/* The Conductor section: its own block with a header, set apart from the lists around it. */
-.sidebar-conductor {
-  margin: 8px 0 6px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-/* Same geometry as the Today and Routines rows above it (6px margin, 10px padding, a 14px icon and
-   an 8px gap): the header's icon sits under theirs, its title and every project's name under
-   their labels. */
-.sidebar-conductor-head {
-  margin: 0 6px;
-  padding: 4px 10px 2px;
-}
-.sidebar-conductor-head .sidebar-chats-toggle {
-  gap: 8px;
-}
-.sidebar-conductor-mark {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  color: #2fb47a;
-}
+/* The Conductor section reuses the Chats section's classes (header, rows, selection). */
 .sidebar-conductor-row {
-  width: calc(100% - 12px);
-  margin: 0 6px;
-  padding: 0 10px;
-  gap: 8px;
+  width: 100%;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  outline: none;
+}
+.sidebar-conductor-row:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .sidebar-conductor-icon {
   flex: none;
@@ -19502,6 +19426,192 @@ button.easy-run-agent {
 @media (prefers-reduced-motion: reduce) {
   .cd-dot.working i,
   .cd-dot.needs-you i {
+/* The session inspector (components/SessionInspector.tsx): header buttons, title, transcript, box. */
+.cd-insp {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  height: 100%;
+  padding: 12px;
+  color: var(--text-primary);
+}
+.cd-insp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.cd-insp-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.cd-insp-head button,
+.cd-insp-send button {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+.cd-insp-head button:hover,
+.cd-insp-send button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.cd-insp-send button:disabled {
+  opacity: 0.5;
+}
+.cd-insp-back {
+  border-color: transparent !important;
+  background: transparent !important;
+}
+.cd-insp-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.cd-insp-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.cd-insp-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+}
+.cd-insp-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 100%;
+}
+.cd-insp-who {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.cd-insp-bubble {
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cd-insp-msg.user .cd-insp-bubble {
+  background: var(--active, var(--hover));
+}
+.cd-insp-bubble .md > :first-child {
+  margin-top: 0;
+}
+.cd-insp-bubble .md > :last-child {
+  margin-bottom: 0;
+}
+.cd-insp-tool {
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cd-insp-tool.failed {
+  color: #d9534f;
+}
+.cd-insp-send {
+  display: flex;
+  gap: 6px;
+}
+.cd-insp-send input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.cd-insp-send input:focus {
+  border-color: var(--text-tertiary);
+}
+.cd-insp-error {
+  margin: 0;
+  font-size: 12px;
+  color: #d9534f;
+}
+
+/* Cards ↔ a session: the old view slides out left while the new one slides in from the right,
+   reversed on the way back. Short, ease-out, and none of it under reduced motion. */
+.cd-views {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.cd-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.cd-view.cd-out {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: cd-out-fwd 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+.cd-view.cd-out.back {
+  animation-name: cd-out-back;
+}
+.cd-view.cd-in {
+  animation: cd-in-fwd 0.22s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+.cd-view.cd-in.back {
+  animation-name: cd-in-back;
+}
+@keyframes cd-in-fwd {
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cd-out-fwd {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(-28px); }
+}
+@keyframes cd-in-back {
+  from { opacity: 0; transform: translateX(-28px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cd-out-back {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(28px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-view.cd-out,
+  .cd-view.cd-in {
     animation: none;
   }
 }
@@ -19517,3 +19627,445 @@ button.easy-run-agent {
 .cd-kept.warn {
   color: var(--warn, #c77a1a);
 }
+/* Sessions list (components/ConductorPanel.tsx): a spine down the left with the root dot at the top;
+   each group header sits on it and each row branches off at its own height with a short elbow into
+   its status dot. Light lines, the spine fades out at the end. */
+.cd-search {
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.cd-search:focus {
+  border-color: var(--text-tertiary);
+}
+.cd-tree {
+  position: relative;
+  padding: 14px 0 12px 22px;
+}
+.cd-root {
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+.cd-spine {
+  position: absolute;
+  left: 7px;
+  top: 9px;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(to bottom, rgba(127, 127, 127, 0.4) 0, rgba(127, 127, 127, 0.4) calc(100% - 36px), transparent);
+}
+.cd-grp {
+  position: relative;
+  margin-bottom: 6px;
+}
+.cd-grp-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  cursor: default;
+}
+.cd-grp-head em {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.cd-grp-head svg {
+  color: var(--text-tertiary);
+}
+.cd-grp-dot {
+  position: absolute;
+  left: -19px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--bg-panel, #fff);
+  border: 1.5px solid var(--text-tertiary);
+  box-sizing: border-box;
+}
+.cd-grp.needs-you .cd-grp-dot { border-color: #e0912f; }
+.cd-grp.working .cd-grp-dot { border-color: #5b8def; }
+.cd-grp.done .cd-grp-dot { border-color: #3ecf8e; }
+
+.cr {
+  position: relative;
+  margin-top: 2px;
+  border-radius: 9px;
+}
+.cr::before {
+  content: '';
+  position: absolute;
+  left: -15px;
+  top: -4px;
+  width: 21px;
+  height: 25px;
+  border-left: 1px solid rgba(127, 127, 127, 0.4);
+  border-bottom: 1px solid rgba(127, 127, 127, 0.4);
+  border-bottom-left-radius: 10px;
+  pointer-events: none;
+}
+.cr:hover,
+.cr:focus-within {
+  background: var(--hover);
+}
+.cr.here,
+.cr.picked {
+  background: var(--active, var(--hover));
+}
+.cr.fresh {
+  animation: cr-in 0.5s ease-out;
+}
+@keyframes cr-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.cr-open {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 9px 8px 7px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+  outline: none;
+}
+.cr-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #8b8f99;
+}
+.cr-dot.working { background: #5b8def; }
+.cr-dot.needs-you { background: #e0912f; }
+.cr-dot.done { background: #3ecf8e; }
+.cr-dot.closed { background: transparent; border: 1.5px solid var(--text-tertiary); box-sizing: border-box; }
+.cr-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cr-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.cr-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.cr.closed .cr-title { color: var(--text-secondary); }
+.cr-when {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  transition: opacity 0.12s;
+}
+.cr:hover .cr-when,
+.cr:focus-within .cr-when {
+  opacity: 0;
+}
+.cr-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.cr-line.live { color: var(--text-secondary); }
+.cr-live {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5b8def;
+  animation: cr-pulse 1.4s ease-in-out infinite;
+}
+@keyframes cr-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+.cr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.cr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.cr-chip-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-chip em {
+  font-style: normal;
+  color: var(--text-tertiary);
+}
+.cr-bar {
+  width: 34px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+.cr-bar i {
+  display: block;
+  height: 100%;
+  background: #3ecf8e;
+}
+.cr-more {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 10px 24px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.cr-more p { margin: 0; line-height: 1.5; }
+.cr-agents, .cr-files {
+  margin: 0;
+  padding-left: 16px;
+  color: var(--text-tertiary);
+}
+.cr-files { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; }
+.cr-msgs { font-size: 11px; color: var(--text-tertiary); }
+
+/* Row actions: quiet icon buttons on hover or focus, right-aligned over the age. */
+.cr-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.cr:hover .cr-actions,
+.cr:focus-within .cr-actions {
+  opacity: 1;
+}
+.cr-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  gap: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 0; /* icon only; the tooltip and aria-label carry the word */
+  cursor: default;
+}
+.cr-act:hover,
+.cr-act:focus-visible {
+  background: var(--active, var(--hover));
+  color: var(--text-primary);
+  outline: none;
+}
+.cr-act.quiet-danger:hover,
+.cr-act.quiet-danger:focus-visible {
+  color: #d9534f;
+}
+
+/* A session waiting on a yes: a short line, the command behind a toggle, real buttons. */
+.cr-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 6px 8px 24px;
+  padding: 8px 10px;
+  border: 1px solid rgba(224, 145, 47, 0.35);
+  border-radius: 10px;
+  background: rgba(224, 145, 47, 0.1);
+}
+.cr-ask-line {
+  flex: 1 1 100%;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.cr-ask-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: default;
+}
+.cr-ask-cmd {
+  flex: 1 1 100%;
+  max-height: 140px;
+  margin: 0;
+  padding: 7px 9px;
+  overflow: auto;
+  border-radius: 7px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  font-family: var(--mono, ui-monospace, Menlo, monospace);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cr-ask-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.cr-approve,
+.cr-deny {
+  padding: 4px 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: default;
+}
+.cr-approve {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.cr-deny {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+}
+.cr-deny:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+
+/* The Conductor view's columns resize smoothly when To-dos or Files open beside the agents list. */
+.split-main.conductor > .split-side {
+  transition: flex-basis 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.split-main.conductor > .cd-leftpane {
+  order: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+.split-main.conductor > .cd-leftpane > .desk-card {
+  flex: 1;
+  min-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .split-main.conductor > .split-side {
+    transition: none;
+  }
+}
+
+/* The narrow list: a dot and a short title, spine and elbows kept. */
+.cd-tree.mini {
+  padding-left: 18px;
+}
+.cd-tree.mini .cd-spine { left: 5px; }
+.cd-tree.mini .cd-root { left: 1px; }
+.cd-tree.mini .cd-grp-dot { left: -17px; }
+.cr.cr-mini {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.cr.cr-mini:hover { background: var(--hover); }
+.cr.cr-mini.here { background: var(--active, var(--hover)); }
+.cr.cr-mini::before {
+  left: -13px;
+  top: -4px;
+  width: 15px;
+  height: 17px;
+  border-bottom-left-radius: 8px;
+}
+.cr.cr-mini .cr-dot { margin-top: 0; }
+.cr.cr-mini .cr-title { font-size: 12.5px; }
+
+/* The agent's topic tile, before its title. */
+.cr-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+.cr-icon.bug { background: rgba(217, 83, 79, 0.14); color: #d9534f; }
+.cr-icon.design { background: rgba(155, 114, 224, 0.15); color: #9b72e0; }
+.cr-icon.backend { background: rgba(91, 141, 239, 0.15); color: #5b8def; }
+.cr-icon.test { background: rgba(62, 207, 142, 0.16); color: #2fb47a; }
+.cr-icon.release { background: rgba(224, 145, 47, 0.16); color: #c98a00; }
+.cr-icon.research { background: rgba(64, 180, 200, 0.16); color: #2a9db0; }
+.cr-icon.docs { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
+.cr-icon.chat { background: rgba(224, 112, 160, 0.15); color: #d05a90; }
+.cr-top .cr-icon { align-self: center; }
+.cr.cr-mini .cr-icon { margin-left: -1px; }

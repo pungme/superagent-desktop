@@ -295,60 +295,6 @@ function cardId(item: Item): string | null {
  * Only shown when there's an installed browser to pick.
  */
 /**
- * Quick asks above Main's composer, as the mockup has them: status, a follow-up to the busiest
- * session, a new task, and closing one that is done. Each only fills the box; nothing is sent.
- */
-function ConductorChips({
-  workspaceId,
-  onPick
-}: {
-  workspaceId: string
-  onPick: (text: string) => void
-}): React.JSX.Element | null {
-  const [sessions, setSessions] = useState<{ title: string; status: string; summary: string }[]>([])
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .conductorGet(workspaceId)
-        .then(
-          (c) =>
-            alive &&
-            setSessions(
-              (c?.sessions ?? [])
-                .filter((x) => x.status !== 'closed')
-                .map((x) => ({ title: x.title, status: x.status, summary: x.summary }))
-            )
-        )
-    }
-    load()
-    const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
-    return () => {
-      alive = false
-      off()
-    }
-  }, [workspaceId])
-  const busy = sessions.find((x) => x.status === 'working' || x.status === 'needs-you')
-  const done = sessions.find((x) => x.status === 'idle' && x.summary)
-  const chips: { label: string; hint?: string; text: string }[] = [
-    { label: 'Status', text: 'Where does everything stand?' },
-    ...(busy ? [{ label: 'Follow-up', hint: busy.title, text: `For "${busy.title}": ` }] : []),
-    { label: 'New task', text: 'New task: ' },
-    ...(done ? [{ label: 'Close', hint: done.title, text: `Close "${done.title}".` }] : [])
-  ]
-  return (
-    <div className="cd-chips" data-testid="conductor-chips">
-      {chips.map((c) => (
-        <button key={c.label} className="cd-chip" onClick={() => onPick(c.text)} title={c.text}>
-          <b>{c.label}</b>
-          {c.hint && <span> · {c.hint}</span>}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-/**
  * In the Conductor's Main chat only: how Main routes your messages (Confirm or Auto), right in the
  * composer's row of settings, as the plan has it. Nothing shows in any other chat.
  */
@@ -406,13 +352,13 @@ function RoutingPill({
       {!open && (
         <div className="easy-auto-tip" role="tooltip">
           <b>Routing: {routing === 'auto' ? 'Auto' : 'Confirm'}</b>
-          <span>How Main handles what you write here.</span>
+          <span>How the Conductor handles what you write here.</span>
           <span>
-            <b>Confirm</b> starts a clear task at once and asks which session when a message could
+            <b>Confirm</b> starts a clear task at once and asks which agent when a message could
             belong to two.
           </span>
           <span>
-            <b>Auto</b> does the same, and when unsure picks the most likely session and tells you.
+            <b>Auto</b> does the same, and when unsure picks the most likely agent and tells you.
           </span>
         </div>
       )}
@@ -423,9 +369,13 @@ function RoutingPill({
               [
                 'confirm',
                 'Confirm',
-                'Main acts on a clear task; asks which session when it is ambiguous'
+                'The Conductor acts on a clear task; asks which agent when it is ambiguous'
               ],
-              ['auto', 'Auto', 'Main acts on a clear task; picks the likeliest session when unsure']
+              [
+                'auto',
+                'Auto',
+                'The Conductor acts on a clear task; picks the likeliest agent when unsure'
+              ]
             ] as const
           ).map(([v, label, hint]) => (
             <button
@@ -1287,12 +1237,12 @@ type Activity =
   | { kind: 'diff'; diff: FileDiff }
   | { kind: 'file'; file: { id: string; path: string } }
 
-/** The Conductor's routing, said as a receipt in Main ("✦ New session · Fix the header"). */
+/** The Conductor's routing, said as a receipt in Main ("✦ New agent · Fix the header"). */
 const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
-  conductor_spawn_session: { mark: '✦', word: 'New session', kind: 'new' },
-  conductor_send_to_session: { mark: '↳', word: 'Sent to a session', kind: 'sent' },
+  conductor_spawn_session: { mark: '✦', word: 'New agent', kind: 'new' },
+  conductor_send_to_session: { mark: '↳', word: 'Sent to an agent', kind: 'sent' },
   conductor_merge_session: { mark: '⇡', word: 'Merged', kind: 'merged' },
-  conductor_close_session: { mark: '✕', word: 'Closed a session', kind: 'closed' },
+  conductor_close_session: { mark: '✕', word: 'Closed an agent', kind: 'closed' },
   conductor_adopt_session: { mark: '↪', word: 'Connected a chat', kind: 'sent' }
 }
 function receiptOf(name: string): { mark: string; word: string; kind: string } | null {
@@ -7250,15 +7200,6 @@ export function EasyChat({
               </button>
             ))}
           </div>
-        )}
-        {conductorMain && (
-          <ConductorChips
-            workspaceId={workspaceId}
-            onPick={(text) => {
-              setInput(text)
-              requestAnimationFrame(() => inputRef.current?.focus())
-            }}
-          />
         )}
         <div className="easy-input-box">
           {/* Narrow (a split window, a column beside a page): the chat's

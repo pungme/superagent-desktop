@@ -194,7 +194,7 @@ export function BoardPanel({
             data-testid="tab-sessions"
             onClick={() => pickTab('sessions')}
           >
-            Sessions
+            Agents
             {needsYou > 0 && <i className="cd-tabdot" title="A session needs you" />}
           </button>
         )}
