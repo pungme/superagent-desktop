@@ -57,3 +57,7 @@
 .cr-slot-skip:hover {
   background: var(--hover);
 }
+/* Under the Conductor's "Mac busy" headline: the numbers only, a neutral dot (green would say calm). */
+.mac-load.under i {
+  background: var(--text-tertiary);
+}

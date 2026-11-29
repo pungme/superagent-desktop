@@ -9,9 +9,15 @@ import { visiblePoll } from '../lib/sight'
  * call in main, no process started); nothing while it is hidden.
  */
 export function MacLoadLine({
-  titleOf
+  titleOf,
+  headline
 }: {
   titleOf?: (chatId: string) => string
+  /**
+   * The Conductor's "Mac busy · N agents waiting for a build slot" line (MacBusy.tsx) is shown just
+   * above: this one keeps to the numbers and does not say busy or the waiting count again.
+   */
+  headline?: boolean
 }): React.JSX.Element | null {
   const [m, setM] = useState<MacLoad | null>(null)
   useEffect(() => {
@@ -38,13 +44,13 @@ export function MacLoadLine({
   const running = m.heavy.length
   const waiting = m.waiting.length
   return (
-    <p className={`mac-load${m.high ? ' high' : ''}`} data-testid="mac-load">
+    <p className={`mac-load${headline ? ' under' : m.high ? ' high' : ''}`} data-testid="mac-load">
       <i aria-hidden="true" />
       <span
         title={`Load average ${m.load1} on ${m.cores} cores${m.high ? ': busy, heavy jobs run one at a time' : ''}`}
       >
         Mac {m.cpu}% CPU · load {m.load1}
-        {m.high ? (m.holdingBack ? ' (busy: holding back)' : ' (busy)') : ''}
+        {m.high && !headline ? (m.holdingBack ? ' (busy: holding back)' : ' (busy)') : ''}
       </span>
       <span title="Superagent's own processes (main, windows, GPU), as Activity Monitor counts them">
         Superagent {m.superagentCpu}%
@@ -59,7 +65,7 @@ export function MacLoadLine({
         }
       >
         {m.slots == null ? `${running} heavy jobs, no limit` : `${running}/${m.slots} build slots`}
-        {waiting ? `, ${waiting} waiting` : ''}
+        {waiting && !headline ? `, ${waiting} waiting` : ''}
       </span>
     </p>
   )

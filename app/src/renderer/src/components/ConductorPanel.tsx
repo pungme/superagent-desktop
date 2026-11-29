@@ -1070,7 +1070,10 @@ export function ConductorPanel({
             )}
           </div>
           <MacBusyLine load={state.load} />
-          <MacLoadLine titleOf={(id) => state.sessions.find((x) => x.chatId === id)?.title ?? ''} />
+          <MacLoadLine
+            titleOf={(id) => state.sessions.find((x) => x.chatId === id)?.title ?? ''}
+            headline={!!state.load}
+          />
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
