@@ -21088,3 +21088,173 @@ body.cd-resizing * {
 .easy-choices-other .easy-choices-send {
   margin-top: 0;
 }
+
+/* ===== Sidebar → Conductor rows: a big project icon, name over its agents' breakdown (components/Sidebar.tsx ConductorRow) ===== */
+.sidebar-conductor-row {
+  height: 46px;
+  padding: 0 8px;
+  gap: 10px;
+  /* A fixed height: the counts changing never moves the list. */
+  flex: none;
+}
+.sidebar-conductor-row .sidebar-conductor-icon {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  overflow: visible;
+}
+.sidebar-conductor-row .sidebar-conductor-icon .sidebar-favicon {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.sidebar-conductor-row .sidebar-conductor-icon > svg {
+  width: 17px;
+  height: 17px;
+}
+.sidebar-conductor-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--bg-panel);
+}
+.sidebar-conductor-dot.busy {
+  background: #3b82f6;
+}
+.sidebar-conductor-dot.ask {
+  background: #f0b429;
+}
+.sidebar-conductor-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sidebar-conductor-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.sidebar-conductor-row .sidebar-conductor-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+}
+/* The total, quiet, on the name's line. (Overrides an older pill style of the same name.) */
+.sidebar-conductor-row .sidebar-conductor-total {
+  flex: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border-radius: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.sidebar-conductor-row .sidebar-conductor-count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.sc-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.sc-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+  opacity: 0.7;
+}
+.sc-part.busy {
+  color: #2f6fdb;
+}
+.sc-part.busy .sc-dot {
+  background: #3b82f6;
+  opacity: 1;
+}
+/* Needs you is the loudest thing on the row. */
+.sc-part.ask {
+  color: #b77900;
+  font-weight: 600;
+}
+.sc-part.ask .sc-dot {
+  background: #f0b429;
+  opacity: 1;
+}
+[data-theme='dark'] .sc-part.busy {
+  color: #6ea8ff;
+}
+[data-theme='dark'] .sc-part.ask {
+  color: #f5c04a;
+}
+/* How much of the line is words (set by ConductorRow after measuring). */
+.sc-num,
+[data-fit='1'] .sc-part:not(.ask) .sc-words,
+[data-fit='2'] .sc-words {
+  display: none;
+}
+[data-fit='1'] .sc-part:not(.ask) .sc-num,
+[data-fit='2'] .sc-num {
+  display: inline;
+}
+/* Something works: a light runs along a short wire, as on the Conductor's own spine. */
+.sidebar-conductor-live {
+  position: relative;
+  flex: none;
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  background: rgba(59, 130, 246, 0.22);
+  overflow: hidden;
+}
+.sidebar-conductor-live::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 5px;
+  height: 2px;
+  border-radius: 1px;
+  background: #3b82f6;
+  box-shadow: 0 0 4px #3b82f6;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-conductor-live::after {
+    animation: sidebar-conductor-run 1.4s ease-in-out infinite;
+  }
+}
+[data-win-hidden] .sidebar-conductor-live::after {
+  animation: none;
+}
+@keyframes sidebar-conductor-run {
+  0% {
+    transform: translateX(-5px);
+  }
+  100% {
+    transform: translateX(12px);
+  }
+}
+/* ===== end Sidebar → Conductor rows ===== */
