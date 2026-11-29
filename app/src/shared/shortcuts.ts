@@ -1,0 +1,247 @@
+/**
+ * The app's own keyboard shortcuts, and the one a person may rebind: Toggle
+ * Sidebar.
+ *
+ * Why it is rebindable (2026-11-29): the first binding, ⌘\, is also 1Password's
+ * system-wide hotkey (autofill / Quick Access). A global hotkey wins over any
+ * app's menu accelerator, so for everyone running 1Password ⌘\ opened
+ * 1Password and never reached Superagent. An app cannot beat another app's
+ * global hotkey, hence a different default and a way to change it.
+ *
+ * The default is ⌃⌘S: macOS's own "Show/Hide Sidebar" chord (Finder, Safari,
+ * Mail, Notes, Music). ⌘B is Toggle Preview here, ⌘S is the composer's "set
+ * aside", ⌘⇧S the snip tool, and ⌥⌘S is one of the "bring Superagent forward"
+ * global choices, so none of those is free. Password managers, Raycast and
+ * Alfred do not take ⌃⌘S.
+ */
+
+export const DEFAULT_SIDEBAR_KEY = 'Control+Command+S'
+/** Still works as a second key for people who have nothing else on ⌘\. */
+export const ALT_SIDEBAR_KEY = 'CmdOrCtrl+\\'
+
+/** Every shortcut the app itself answers to (menu items and renderer chords), for the list and conflicts. */
+export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: string }[] = [
+  { id: 'sidebar', label: 'Toggle sidebar', accelerator: DEFAULT_SIDEBAR_KEY },
+  { id: 'palette', label: 'Command palette', accelerator: 'CmdOrCtrl+K' },
+  { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,' },
+  { id: 'preview', label: 'Toggle preview', accelerator: 'CmdOrCtrl+B' },
+  { id: 'browser-first', label: 'Browser first', accelerator: 'CmdOrCtrl+Shift+B' },
+  { id: 'ask', label: 'Ask Superagent', accelerator: 'CmdOrCtrl+J' },
+  { id: 'whole-chat', label: 'Show the whole chat', accelerator: 'CmdOrCtrl+Shift+J' },
+  { id: 'new-project', label: 'New project', accelerator: 'CmdOrCtrl+N' },
+  { id: 'new-group', label: 'New group', accelerator: 'CmdOrCtrl+Shift+N' },
+  { id: 'new-incognito', label: 'New incognito chat', accelerator: 'Alt+CmdOrCtrl+Shift+N' },
+  { id: 'close-tab', label: 'Close tab', accelerator: 'CmdOrCtrl+W' },
+  { id: 'reload', label: 'Reload page', accelerator: 'CmdOrCtrl+R' },
+  { id: 'reload-hard', label: 'Reload ignoring cache', accelerator: 'CmdOrCtrl+Shift+R' },
+  { id: 'zoom-reset', label: 'Actual size', accelerator: 'CmdOrCtrl+0' },
+  { id: 'zoom-in', label: 'Zoom in', accelerator: 'CmdOrCtrl+Plus' },
+  { id: 'zoom-out', label: 'Zoom out', accelerator: 'CmdOrCtrl+-' },
+  { id: 'aside', label: 'Set the message aside (in the composer)', accelerator: 'CmdOrCtrl+S' },
+  { id: 'snip', label: 'Snip the browser or simulator', accelerator: 'CmdOrCtrl+Shift+S' },
+  { id: 'attach', label: 'Attach the latest screenshots', accelerator: 'CmdOrCtrl+Shift+A' },
+  { id: 'stop', label: 'Stop the agent', accelerator: 'CmdOrCtrl+.' },
+  { id: 'tile', label: 'Go to window 1–8 in a split', accelerator: 'CmdOrCtrl+1' },
+  { id: 'next-tile', label: 'Next window in a split', accelerator: 'CmdOrCtrl+Shift+]' },
+  { id: 'prev-tile', label: 'Previous window in a split', accelerator: 'CmdOrCtrl+Shift+[' }
+]
+
+/** Chords macOS (or its standard menus) owns; refused rather than warned about. */
+const RESERVED: readonly { combo: string; why: string }[] = [
+  { combo: 'cmd+space', why: 'Spotlight' },
+  { combo: 'cmd+alt+space', why: 'Spotlight / Finder search' },
+  { combo: 'ctrl+space', why: 'the input-source switcher' },
+  { combo: 'cmd+shift+3', why: 'screenshots' },
+  { combo: 'cmd+shift+4', why: 'screenshots' },
+  { combo: 'cmd+shift+5', why: 'screenshots' },
+  { combo: 'cmd+q', why: 'Quit' },
+  { combo: 'cmd+h', why: 'Hide' },
+  { combo: 'cmd+m', why: 'Minimize' },
+  { combo: 'cmd+tab', why: 'the app switcher' },
+  { combo: 'cmd+c', why: 'Copy' },
+  { combo: 'cmd+v', why: 'Paste' },
+  { combo: 'cmd+x', why: 'Cut' },
+  { combo: 'cmd+z', why: 'Undo' },
+  { combo: 'cmd+a', why: 'Select All' }
+]
+
+/** Well-known global hotkeys of other apps that cannot be detected: worth a heads-up, not a ban. */
+const KNOWN_GLOBAL: readonly { combo: string; who: string }[] = [
+  { combo: 'cmd+\\', who: '1Password (autofill)' },
+  { combo: 'cmd+shift+\\', who: '1Password' },
+  { combo: 'cmd+alt+\\', who: '1Password' },
+  { combo: 'cmd+shift+space', who: '1Password (Quick Access)' },
+  { combo: 'alt+space', who: 'Raycast or Alfred' }
+]
+
+interface Parsed {
+  mods: string[]
+  key: string
+}
+
+/** An accelerator in any Electron spelling as modifiers (cmd, ctrl, alt, shift) and one lower-case key, or null. */
+function parse(accelerator: string): Parsed | null {
+  const mods = new Set<string>()
+  let key = ''
+  for (const p of accelerator.split('+').map((x) => x.trim())) {
+    const l = p.toLowerCase()
+    if (['cmd', 'command', 'super', 'meta', 'cmdorctrl', 'commandorcontrol'].includes(l))
+      mods.add('cmd')
+    else if (l === 'ctrl' || l === 'control') mods.add('ctrl')
+    else if (l === 'alt' || l === 'option') mods.add('alt')
+    else if (l === 'shift') mods.add('shift')
+    else if (l !== '' && key === '') key = l
+    else return null
+  }
+  if (key === '') return null
+  return { mods: (['cmd', 'ctrl', 'alt', 'shift'] as const).filter((m) => mods.has(m)), key }
+}
+
+/** The canonical "cmd+ctrl+alt+shift+key" of an accelerator, or null. */
+export function comboOf(accelerator: string): string | null {
+  const p = parse(accelerator)
+  return p ? [...p.mods, p.key].join('+') : null
+}
+
+const NAMED_KEYS = new Set([
+  'space',
+  'tab',
+  'enter',
+  'backspace',
+  'delete',
+  'home',
+  'end',
+  'pageup',
+  'pagedown',
+  'up',
+  'down',
+  'left',
+  'right',
+  'plus',
+  ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`)
+])
+
+/**
+ * A stored or typed accelerator as the one we keep, or null when it is not a
+ * usable shortcut: it needs ⌘ or ⌃ (a bare letter or ⇧/⌥ + letter would break
+ * typing), and one key.
+ */
+export function cleanAccelerator(accelerator: unknown): string | null {
+  if (typeof accelerator !== 'string') return null
+  const p = parse(accelerator)
+  if (!p) return null
+  if (!p.mods.includes('cmd') && !p.mods.includes('ctrl')) return null
+  if (!(/^[a-z0-9]$/.test(p.key) || NAMED_KEYS.has(p.key) || "`-=[];',./\\".includes(p.key)))
+    return null
+  const name = { cmd: 'Command', ctrl: 'Control', alt: 'Alt', shift: 'Shift' } as const
+  const k = p.key.length === 1 ? p.key.toUpperCase() : p.key[0].toUpperCase() + p.key.slice(1)
+  return [...p.mods.map((m) => name[m as keyof typeof name]), k].join('+')
+}
+
+/** The stored choice, the default when it is missing or unusable. */
+export function sidebarKeyFrom(saved: unknown): string {
+  return cleanAccelerator(saved) ?? DEFAULT_SIDEBAR_KEY
+}
+
+/** The key a keydown means, in an Electron accelerator's spelling; null while only modifiers are down or the chord is not allowed. */
+export function acceleratorFromEvent(e: {
+  key: string
+  code: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}): string | null {
+  let key: string
+  if (/^Key[A-Z]$/.test(e.code)) key = e.code.slice(3)
+  else if (/^Digit[0-9]$/.test(e.code)) key = e.code.slice(5)
+  else {
+    const map: Record<string, string> = {
+      Backslash: '\\',
+      Backquote: '`',
+      Minus: '-',
+      Equal: '=',
+      BracketLeft: '[',
+      BracketRight: ']',
+      Semicolon: ';',
+      Quote: "'",
+      Comma: ',',
+      Period: '.',
+      Slash: '/',
+      Space: 'Space',
+      Tab: 'Tab',
+      Enter: 'Enter',
+      Backspace: 'Backspace',
+      Delete: 'Delete',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right'
+    }
+    key = map[e.code] ?? (/^F([1-9]|1[0-2])$/.test(e.code) ? e.code : '')
+  }
+  if (!key) return null
+  const mods = [
+    e.metaKey ? 'Command' : '',
+    e.ctrlKey ? 'Control' : '',
+    e.altKey ? 'Alt' : '',
+    e.shiftKey ? 'Shift' : ''
+  ].filter(Boolean)
+  return cleanAccelerator([...mods, key].join('+'))
+}
+
+const SYMBOLS: Record<string, string> = {
+  space: 'Space',
+  plus: '+',
+  up: '↑',
+  down: '↓',
+  left: '←',
+  right: '→',
+  enter: '↩',
+  backspace: '⌫',
+  delete: '⌦',
+  tab: '⇥'
+}
+
+/** How a shortcut is written for a person, in macOS order (⌃⌥⇧⌘): "⌃⌘S". */
+export function acceleratorLabel(accelerator: string): string {
+  const p = parse(accelerator)
+  if (!p) return ''
+  const sym = { ctrl: '⌃', alt: '⌥', shift: '⇧', cmd: '⌘' } as const
+  const mods = (['ctrl', 'alt', 'shift', 'cmd'] as const)
+    .filter((m) => p.mods.includes(m))
+    .map((m) => sym[m])
+    .join('')
+  const k = SYMBOLS[p.key] ?? p.key.toUpperCase()
+  return mods + (k.length > 1 && /^[A-Za-z]/.test(k) ? ' ' : '') + k
+}
+
+export interface Clash {
+  kind: 'app' | 'system' | 'global'
+  /** What already has it, for the sentence. */
+  who: string
+}
+
+/** What this accelerator would collide with, other than `except` (the shortcut being set). */
+export function clashOf(accelerator: string, except = 'sidebar'): Clash | null {
+  const combo = comboOf(accelerator)
+  if (!combo) return null
+  const sys = RESERVED.find((r) => r.combo === combo)
+  if (sys) return { kind: 'system', who: sys.why }
+  const own = APP_SHORTCUTS.find((s) => s.id !== except && comboOf(s.accelerator) === combo)
+  if (own) return { kind: 'app', who: own.label }
+  const g = KNOWN_GLOBAL.find((r) => r.combo === combo)
+  if (g) return { kind: 'global', who: g.who }
+  return null
+}
+
+export interface SidebarKeyState {
+  /** The accelerator in use for Toggle Sidebar. */
+  key: string
+  /** The built-in default, for Reset. */
+  isDefault: boolean
+}

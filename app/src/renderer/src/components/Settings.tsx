@@ -9,6 +9,14 @@ import {
 import { APP_HOTKEYS, NO_APP_HOTKEY, appHotkeyLabel } from '../../../shared/app-hotkey'
 import { resetLabel } from '../../../shared/usage-reset'
 import { MailConnection } from './MailConnection'
+import {
+  APP_SHORTCUTS,
+  DEFAULT_SIDEBAR_KEY,
+  acceleratorFromEvent,
+  acceleratorLabel,
+  clashOf
+} from '../../../shared/shortcuts'
+import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
 import { IDLE_DAYS, sizeLabel, type SimKeep } from '../../../shared/sim-cleanup'
@@ -52,7 +60,8 @@ interface SettingsProps {
   onClose: () => void
 }
 
-type SectionId = 'general' | 'agents' | 'skills' | 'connections' | 'phone' | 'advanced' | 'about'
+type SectionId =
+  'general' | 'agents' | 'skills' | 'connections' | 'phone' | 'keyboard' | 'advanced' | 'about'
 
 /** Each section: its name in the list, and the line under its heading. */
 const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
@@ -69,6 +78,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
   },
   { id: 'connections', label: 'Connections', blurb: 'The apps your agents can reach.' },
   { id: 'phone', label: 'Phone', blurb: 'Follow this Mac from your iPhone.' },
+  { id: 'keyboard', label: 'Keyboard', blurb: 'The main shortcuts, and the one you can change.' },
   { id: 'advanced', label: 'Advanced', blurb: 'Storage, developer tools, and starting over.' },
   { id: 'about', label: 'About', blurb: 'This version, and updates.' }
 ]
@@ -79,6 +89,12 @@ const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
  * two styles, and the emoji ignored the theme.
  */
 const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
+  keyboard: (
+    <>
+      <rect x="2.5" y="5" width="15" height="10" rx="2" />
+      <path d="M6 8.5h.01M10 8.5h.01M14 8.5h.01M6.5 11.8h7" />
+    </>
+  ),
   general: (
     <>
       <path d="M3 5h6M13 5h4M3 10h2M9 10h8M3 15h8M15 15h2" />
@@ -798,6 +814,92 @@ function AccountPriority(): React.JSX.Element | null {
         </button>
       )}
     </>
+  )
+}
+
+/** Settings → Keyboard: the app's main shortcuts; Toggle sidebar can be rebound (main/sidebar-key.ts). */
+function KeyboardSettings(): React.JSX.Element {
+  const { key, label } = useSidebarKey()
+  const [recording, setRecording] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const isDefault = key === DEFAULT_SIDEBAR_KEY
+  useEffect(() => {
+    if (!recording) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (['Meta', 'Control', 'Alt', 'Shift'].includes(e.key)) return
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setRecording(false)
+        setNote(null)
+        return
+      }
+      const acc = acceleratorFromEvent(e)
+      if (!acc) {
+        setNote('Hold ⌘ or ⌃ with a letter, number or punctuation key.')
+        return
+      }
+      const clash = clashOf(acc)
+      if (clash?.kind === 'system') {
+        setNote(`${acceleratorLabel(acc)} belongs to macOS (${clash.who}). Try another.`)
+        return
+      }
+      void window.cove.setSidebarKey(acc).then(() => {
+        setRecording(false)
+        setNote(
+          clash?.kind === 'app'
+            ? `${acceleratorLabel(acc)} is also "${clash.who}" in Superagent. Both will fire.`
+            : clash
+              ? `${acceleratorLabel(acc)} is a common hotkey of ${clash.who}, which may take it first.`
+              : null
+        )
+      })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recording])
+  return (
+    <section className="settings-section">
+      <Row
+        title="Toggle sidebar"
+        desc={
+          note ??
+          "Click, then press the keys you want. ⌘\\ keeps working as well. Another app's system-wide shortcut (1Password's, say) cannot be detected: if the key does nothing here, pick another."
+        }
+      >
+        <div className="kbd-row">
+          <button
+            className={`settings-agent-btn ${recording ? '' : 'ghost'}`}
+            aria-label="Shortcut for Toggle sidebar"
+            onClick={() => {
+              setNote(null)
+              setRecording((r) => !r)
+            }}
+          >
+            {recording ? 'Press keys… (Esc cancels)' : label}
+          </button>
+          {!isDefault && (
+            <button
+              className="settings-agent-btn ghost"
+              onClick={() => {
+                setNote(null)
+                setRecording(false)
+                void window.cove.setSidebarKey(null)
+              }}
+            >
+              Reset
+            </button>
+          )}
+        </div>
+      </Row>
+      <GroupLabel>Other shortcuts</GroupLabel>
+      {APP_SHORTCUTS.filter((s) => s.id !== 'sidebar').map((s) => (
+        <div key={s.id} className="kbd-line">
+          <span>{s.label}</span>
+          <kbd>{acceleratorLabel(s.accelerator)}</kbd>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -2018,6 +2120,7 @@ export function Settings({
 
           {section === 'phone' && <PhoneSettings />}
 
+          {section === 'keyboard' && <KeyboardSettings />}
           {section === 'advanced' && (
             <section className="settings-section">
               <Row

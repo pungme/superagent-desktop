@@ -1,3 +1,4 @@
+import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
 import { branchLabel, cleanUpQuestion, otherBranchesLabel } from '../../../shared/other-branches'
@@ -2619,6 +2620,7 @@ function ConductorSection(): React.JSX.Element | null {
 }
 
 export function Sidebar(): React.JSX.Element {
+  const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
   const needsYouCount = useStore((s) => s.guardrailAsks.length)
   // Routines whose last run failed, across every project: unattended runs fail unseen.
@@ -3038,7 +3040,7 @@ export function Sidebar(): React.JSX.Element {
         </button>
         <button
           className="sidebar-settings"
-          title="Hide sidebar (⌘\)"
+          title={`Hide sidebar (${sidebarKey.label})`}
           onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
         >
           ⇤

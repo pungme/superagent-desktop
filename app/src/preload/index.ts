@@ -1156,6 +1156,10 @@ export interface CoveApi {
   appHotkey: () => Promise<{ hotkey: string; ok: boolean }>
   setAppHotkey: (accelerator: string) => Promise<{ hotkey: string; ok: boolean }>
   onAppHotkey: (cb: (s: { hotkey: string; ok: boolean }) => void) => () => void
+  // --- The key that folds the sidebar (main/sidebar-key.ts) ---------------
+  sidebarKey: () => Promise<string>
+  setSidebarKey: (accelerator: string | null) => Promise<string>
+  onSidebarKey: (cb: (accelerator: string) => void) => () => void
   // --- The dot: Superagent as a floating tile (main/dot.ts) ---------------
   dotEnabled: () => Promise<boolean>
   setDotEnabled: (on: boolean) => Promise<boolean>
@@ -2004,6 +2008,9 @@ const cove: CoveApi = {
   appHotkey: () => ipcRenderer.invoke('app:hotkey'),
   setAppHotkey: (accelerator) => ipcRenderer.invoke('app:set-hotkey', accelerator),
   onAppHotkey: (cb) => subscribe('app:hotkey', (s) => cb(s as { hotkey: string; ok: boolean })),
+  sidebarKey: () => ipcRenderer.invoke('app:sidebar-key'),
+  setSidebarKey: (accelerator) => ipcRenderer.invoke('app:set-sidebar-key', accelerator),
+  onSidebarKey: (cb) => subscribe('app:sidebar-key', (k) => cb(k as string)),
   dotHotkey: () => ipcRenderer.invoke('dot:hotkey'),
   setDotHotkey: (accelerator) => ipcRenderer.invoke('dot:set-hotkey', accelerator),
   onDotHotkey: (cb) => subscribe('dot:hotkey', (s) => cb(s as { hotkey: string; ok: boolean })),

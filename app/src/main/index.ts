@@ -134,6 +134,7 @@ import {
   attachSimOwners
 } from './simulator'
 import { buildMenu } from './menu'
+import { registerSidebarKeyIpc } from './sidebar-key'
 import { setBusyChatsProbe, resumeInterrupted, recordInterrupted } from './update-resume'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
@@ -500,6 +501,7 @@ app.whenReady().then(async () => {
     kvByPrefix('cove.simDevice:')
   )
   buildMenu()
+  registerSidebarKeyIpc()
   startHookServer()
   startRoutines()
   // Incognito chats do not outlive a session: any a crash left are gone now, with

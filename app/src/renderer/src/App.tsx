@@ -1,14 +1,28 @@
+import { useSidebarKey } from './lib/sidebar-key'
 import { goBack, visited, type Visit } from '../../shared/visit-history'
 import { applySavedFromMac } from './lib/saved-prompts'
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 
 // Screens that are not the first thing on screen load when first asked for, not at start-up: the
 // main bundle was 2 MB to parse before the window could show anything.
-const TodayView = lazy(() => import('./components/TodayView').then((m) => ({ default: m.TodayView })))
+const TodayView = lazy(() =>
+  import('./components/TodayView').then((m) => ({ default: m.TodayView }))
+)
 const RoutinesOverview = lazy(() =>
   import('./components/RoutinesOverview').then((m) => ({ default: m.RoutinesOverview }))
 )
-const Onboarding = lazy(() => import('./components/Onboarding').then((m) => ({ default: m.Onboarding })))
+const Onboarding = lazy(() =>
+  import('./components/Onboarding').then((m) => ({ default: m.Onboarding }))
+)
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 import { Sidebar } from './components/Sidebar'
 import { WorkspaceView, type WorkspaceTile } from './components/WorkspaceView'
@@ -146,9 +160,10 @@ function App(): React.JSX.Element {
     setSidebarCollapsed(true)
   }, [])
 
-  // ⌘\ from anywhere, plus the buttons in the sidebar footer and the titlebar.
+  const sidebarKey = useSidebarKey()
+  // The sidebar key (⌃⌘S unless rebound; ⌘\ also works) from anywhere, plus the buttons in the sidebar footer and the titlebar.
   useEffect(() => {
-    // ⌘\ is the View menu's Toggle Sidebar (main/menu.ts), which works whichever view has focus.
+    // The key is the View menu's Toggle Sidebar (main/menu.ts), which works whichever view has focus.
     window.addEventListener('cove:toggle-sidebar', toggleSidebar)
     return () => {
       window.removeEventListener('cove:toggle-sidebar', toggleSidebar)
@@ -718,14 +733,14 @@ function App(): React.JSX.Element {
         {intro}
         <IntroSplash />
         <Suspense fallback={null}>
-        <Onboarding
-          onDone={() => {
-            localStorage.setItem('cove.connectionsOffered', '1')
-            setConnectionsOffered(true)
-            localStorage.setItem('cove.onboarded', '1')
-            setOnboarded(true)
-          }}
-        />
+          <Onboarding
+            onDone={() => {
+              localStorage.setItem('cove.connectionsOffered', '1')
+              setConnectionsOffered(true)
+              localStorage.setItem('cove.onboarded', '1')
+              setOnboarded(true)
+            }}
+          />
         </Suspense>
       </>
     )
@@ -775,7 +790,11 @@ function App(): React.JSX.Element {
             lights, which would otherwise sit on top of the content. */}
         <div className="content-titlebar">
           {sidebarCollapsed && (
-            <button className="sidebar-show" onClick={toggleSidebar} title="Show sidebar (⌘\)">
+            <button
+              className="sidebar-show"
+              onClick={toggleSidebar}
+              title={`Show sidebar (${sidebarKey.label})`}
+            >
               ⇥
             </button>
           )}
@@ -867,13 +886,13 @@ function App(): React.JSX.Element {
             windows of a split. */}
         {settingsOpen && (
           <Suspense fallback={null}>
-          <Settings
-            initialSection={settingsInitialSection}
-            onClose={() => {
-              setSettingsOpen(false)
-              setSettingsInitialSection('general')
-            }}
-          />
+            <Settings
+              initialSection={settingsInitialSection}
+              onClose={() => {
+                setSettingsOpen(false)
+                setSettingsInitialSection('general')
+              }}
+            />
           </Suspense>
         )}
       </main>

@@ -1,6 +1,8 @@
 import { app, Menu, BrowserWindow, shell } from 'electron'
 import { sendFloatCommand } from './float-chat'
 import type { FloatCommand } from '../shared/float-chat'
+import { ALT_SIDEBAR_KEY, comboOf, sidebarKeyFrom } from '../shared/shortcuts'
+import { kvGet } from './store'
 
 /**
  * A proper native macOS menu bar — one of the biggest "feels native" signals.
@@ -35,6 +37,7 @@ function floatCommand(cmd: FloatCommand): void {
 
 export function buildMenu(): void {
   const isMac = process.platform === 'darwin'
+  const sidebarKey = sidebarKeyFrom(kvGet('app.sidebarKey'))
 
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
@@ -137,13 +140,26 @@ export function buildMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+R',
           click: () => send('menu:reload-page-hard')
         },
-        // The sidebar folds with ⌘\ wherever focus is (a page or the simulator holds the keys,
-        // so the key alone was heard only by the chat), and the item says so in the menu.
+        // The sidebar folds with the person's key (⌃⌘S unless changed in Settings →
+        // Keyboard) wherever focus is: a page or the simulator holds the keys, so a
+        // renderer keydown was heard only by the chat. ⌘\ stays as a second key, in a
+        // hidden twin, for people whose 1Password does not take it.
         {
           label: 'Toggle Sidebar',
-          accelerator: 'CmdOrCtrl+\\',
+          accelerator: sidebarKey,
           click: () => send('menu:toggle-sidebar')
         },
+        ...(comboOf(sidebarKey) === comboOf(ALT_SIDEBAR_KEY)
+          ? []
+          : [
+              {
+                label: 'Toggle Sidebar (⌘\\)',
+                accelerator: ALT_SIDEBAR_KEY,
+                visible: false,
+                acceleratorWorksWhenHidden: true,
+                click: () => send('menu:toggle-sidebar')
+              }
+            ]),
         {
           label: 'Toggle Preview',
           accelerator: 'CmdOrCtrl+B',

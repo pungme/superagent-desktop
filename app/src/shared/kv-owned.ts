@@ -12,6 +12,7 @@ const OWNED = [
   'dot.hotkey',
   'dot.talkHotkey',
   'app.hotkey',
+  'app.sidebarKey',
   'computer.',
   'companion.',
   'connections.',
