@@ -1,5 +1,7 @@
 import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
+import { useCardMotion } from '../lib/card-motion'
+import './card-motion.css'
 import { ProgressInline } from './AgentProgress'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
@@ -413,6 +415,12 @@ export function ConductorPanel({
   }, [])
   // Only cards on screen move, and only a few (lib/conductor-motion.ts).
   useMotionBudget(treeRef)
+  // Cards fade in, glide to a new place and fade out instead of jumping (lib/card-motion.ts).
+  useCardMotion(treeRef, {
+    deps: [state, filter, query, expanded],
+    reset: workspaceId,
+    isSpawn: (id) => seen.current !== null && !seen.current.has(id)
+  })
   // Height of the tree, so the light on the spine runs its whole length.
   useLayoutEffect(() => {
     const t = treeRef.current
@@ -1242,6 +1250,7 @@ export function ConductorPanel({
                   <div
                     key={`grp-${g}`}
                     className={`cr-grp-label ${g}`}
+                    data-motion={`grp-${g}`}
                     data-testid="conductor-group-label"
                   >
                     {GROUP_LABEL[g]}

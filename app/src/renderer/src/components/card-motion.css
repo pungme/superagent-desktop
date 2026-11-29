@@ -1,0 +1,19 @@
+/* The agent cards' motion (lib/card-motion.ts). A pill changing state eases its colours
+   rather than snapping; the opacity transition is the hover hide's. */
+.cd-tree .cr-pill {
+  transition:
+    opacity 0.12s,
+    background-color 0.2s ease-out,
+    color 0.2s ease-out,
+    box-shadow 0.2s ease-out;
+}
+/* A card on its way out is a picture of itself: no clicks, no hover. */
+.cd-tree .cm-ghost {
+  pointer-events: none;
+  transform-origin: 50% 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-tree .cr-pill {
+    transition: opacity 0.12s;
+  }
+}
