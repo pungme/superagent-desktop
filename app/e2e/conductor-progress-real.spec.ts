@@ -175,7 +175,7 @@ test('real data: every agent shows an honest estimated progress', async () => {
     await page.waitForTimeout(300)
     await shot('cards-dark')
 
-    // The opened agent: the bar under its header, "63% done" in its line, rings on the fleet.
+    // The opened agent: the bar under its header, "63% done" in its line and in the strip's hover.
     await theme(false)
     await runCard.locator('.cr-open').click()
     const insp = page.locator(`[data-testid=conductor-inspector][data-chat="${running}"]`)
@@ -183,7 +183,6 @@ test('real data: every agent shows an honest estimated progress', async () => {
     await expect(insp.getByTestId('agent-header').getByTestId('agent-progress')).toHaveText(
       '63% done'
     )
-    await expect(page.getByTestId('agent-progress-ring').first()).toBeAttached()
     await page.waitForTimeout(800)
     await shot('open-light')
     await theme(true)

@@ -31,9 +31,6 @@
 .of-tip-step.waiting i {
   background: var(--agent-waiting);
 }
-.of.narrow .of-sum-i.waiting i {
-  background: var(--agent-waiting);
-}
 
 /* The sidebar's Conductor counts */
 .sc-part.wait {

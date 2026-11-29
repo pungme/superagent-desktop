@@ -258,148 +258,203 @@
   color: var(--text-tertiary);
 }
 
-/* The fleet strip. */
+/* The fleet strip (AgentFleetStrip): the other agents grouped by state, in the list's order
+   (Needs you, Working, Waiting, Done). A group is a count label that opens the list on that state,
+   then its topic tiles, then a "+N" when the row is full; hairlines between groups. One state mark
+   per tile: a small dot inside it, under the glyph, on the same line for every tile. Amber only
+   for Needs you. The open agent is the one ringed tile. Sizes match TILE / MORE / LABEL_PAD / SEP
+   in AgentFleet.tsx, which fit the row without a sideways scroll. All under .cd-insp-head .of to
+   beat main.css's `.cd-insp-head button`. */
 .of {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-  min-width: 0;
-}
-.of-scroll {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  margin: -4px -6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
-  mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
 }
-.of-scroll::-webkit-scrollbar {
-  display: none;
+.cd-insp-head .of .of-groups {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* Room for the ring and the focus outline, given back with the margin. */
+  padding: 4px;
+  margin: -4px;
+  overflow: hidden;
 }
-.of-chip {
+.cd-insp-head .of .of-grp {
   position: relative;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  color: inherit;
-  cursor: default;
-  transition: background 0.12s;
-}
-.of-chip:hover {
-  background: var(--hover);
-}
-.of-chip:focus-visible {
-  outline: 2px solid var(--accent, #5b8def);
-  outline-offset: 1px;
-}
-.of-chip.here {
-  background: var(--active, var(--hover));
-  border-color: var(--text-tertiary);
-}
-.of-chip:not(.here) .cr-icon {
-  opacity: 0.8;
-}
-.of-chip:hover .cr-icon {
-  opacity: 1;
-}
-.of-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--oa-idle);
-  box-shadow: 0 0 0 2px var(--bg-content, #fff);
-}
-.of-dot.working { background: var(--oa-working); }
-.of-dot.needs-you { background: var(--oa-ask); }
-.of-dot.done { background: var(--oa-done); }
-/* Working: a small light goes round the chip. */
-.of-orbit {
-  position: absolute;
-  inset: -2px;
-  pointer-events: none;
-  animation: of-spin 2.4s linear infinite;
-}
-.of-orbit::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 0;
-  width: 3px;
-  height: 3px;
-  margin-left: -1.5px;
-  border-radius: 50%;
-  background: var(--oa-working);
-  box-shadow: 0 0 5px 1px rgba(91, 141, 239, 0.8);
-}
-@keyframes of-spin {
-  to { transform: rotate(360deg); }
-}
-/* Needs you: an amber ring that breathes, and a badge. */
-.of-chip.needs-you::after {
-  content: '';
-  position: absolute;
-  inset: -1px;
-  border-radius: inherit;
-  box-shadow: inset 0 0 0 1.5px rgba(224, 145, 47, 0.7);
-  background: rgba(224, 145, 47, 0.1);
-  pointer-events: none;
-  animation: of-ring 2.2s ease-in-out infinite;
-}
-@keyframes of-ring {
-  0%, 100% { opacity: 0.45; }
-  50% { opacity: 1; }
-}
-.of-badge {
-  position: absolute;
-  right: -4px;
-  top: -4px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: #c77a1a;
-  color: #fff;
-  font-size: 9px;
-  font-style: normal;
-  font-weight: 800;
-  line-height: 12px;
-  text-align: center;
-  box-shadow: 0 0 0 2px var(--bg-content, #fff);
-}
-.of-sum {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 0;
-  font-size: 11.5px;
-  color: var(--text-tertiary);
+  gap: 3px;
+}
+.cd-insp-head .of .of-grp + .of-grp {
+  margin-left: 8px;
+  padding-left: 8px;
+}
+.cd-insp-head .of .of-grp + .of-grp::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  margin-top: -7px;
+  background: var(--border);
+}
+.cd-insp-head .of button {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+.cd-insp-head .of button:focus-visible {
+  outline: 2px solid var(--accent, #5b8def);
+  outline-offset: 2px;
+}
+
+/* The count label: "6 needs you", or just "6" when the row is tight (.terse). */
+.cd-insp-head .of .of-lab {
+  flex: none;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
   white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-tertiary);
+  transition: background 0.12s, color 0.12s;
 }
-.of-sum-i + .of-sum-i::before {
-  content: '·';
-  margin: 0 5px;
+.cd-insp-head .of .of-lab b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
 }
-.of-sum-i i {
+.cd-insp-head .of .of-lab:hover {
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+.cd-insp-head .of .of-lab:hover b {
+  color: var(--text-primary);
+}
+.cd-insp-head .of .of-grp.needs-you .of-lab,
+.cd-insp-head .of .of-grp.needs-you .of-lab b {
+  color: color-mix(in srgb, var(--oa-ask) 82%, var(--text-primary));
+}
+.cd-insp-head .of .of-lab-w {
+  /* Keeps the space after the number (a flex item drops a leading one). */
+  white-space: pre;
+}
+.cd-insp-head .of .of-grp.working .of-lab,
+.cd-insp-head .of .of-grp.working .of-lab b {
+  color: color-mix(in srgb, var(--oa-working) 80%, var(--text-primary));
+}
+.cd-insp-head .of.terse .of-lab-w {
   display: none;
 }
-.of-sum-i.needs-you {
-  color: color-mix(in srgb, var(--oa-ask) 75%, var(--text-primary));
+.cd-insp-head .of.terse .of-lab {
+  padding: 0 4px;
+}
+.cd-insp-head .of.terse .of-grp + .of-grp {
+  margin-left: 6px;
+  padding-left: 6px;
+}
+/* Tight: a dot in the state's colour before the number, the same dot the tiles carry. */
+.of-key {
+  display: none;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--oa-idle);
+}
+.of.terse .of-key {
+  display: block;
+}
+.of-key.working { background: var(--oa-working); }
+.of-key.needs-you { background: var(--oa-ask); }
+.of-key.waiting { background: var(--agent-waiting, #2aa7b5); }
+.of-key.done { background: var(--oa-done); }
+
+/* A tile: the agent's topic glyph on a quiet square, its state dot under the glyph. */
+.cd-insp-head .of .of-chip {
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  animation: of-in 0.18s ease-out both;
+}
+.cd-insp-head .of .of-chip .cr-icon {
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  transition: background 0.12s;
+}
+.cd-insp-head .of .of-chip .cr-icon svg {
+  transform: translateY(-2px);
+}
+.cd-insp-head .of .of-chip:hover .cr-icon {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.of-dot {
+  position: absolute;
+  left: 50%;
+  bottom: 3.5px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--oa-idle);
+  pointer-events: none;
+}
+.of-dot.working {
+  background: var(--oa-working);
+  animation: oa-blink 1.6s ease-in-out infinite;
+}
+.of-dot.needs-you { background: var(--oa-ask); }
+.of-dot.done { background: var(--oa-done); }
+/* The open agent: the one ringed tile. */
+.cd-insp-head .of .of-chip.here .cr-icon {
+  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  box-shadow:
+    0 0 0 2px var(--bg-content, #fff),
+    0 0 0 3.5px color-mix(in srgb, var(--text-primary) 62%, transparent);
+}
+
+/* "+6": the rest of the group, in the list. */
+.cd-insp-head .of .of-more {
+  flex: none;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  color: var(--text-secondary);
+  font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 26px;
+  text-align: center;
+  animation: of-in 0.18s ease-out both;
+}
+.cd-insp-head .of .of-more:hover {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  color: var(--text-primary);
+}
+@keyframes of-in {
+  from {
+    opacity: 0;
+    transform: scale(0.86);
+  }
 }
 .of-ask {
   display: flex;
@@ -509,60 +564,6 @@
   color: var(--text-tertiary);
 }
 
-/* Narrow window or mini: the strip is dots, the summary is the numbers alone. */
-.of.narrow .of-chip {
-  width: 16px;
-  height: 22px;
-  border-radius: 6px;
-  border-color: transparent;
-}
-.of.narrow .of-chip.here {
-  background: var(--active, var(--hover));
-  border-color: var(--text-tertiary);
-}
-.of.narrow .of-dot {
-  position: static;
-  width: 8px;
-  height: 8px;
-  box-shadow: none;
-}
-.of.narrow .of-chip.needs-you::after {
-  content: none;
-}
-.of.narrow .of-chip.needs-you .of-dot {
-  animation: of-dot-breathe 1.6s ease-in-out infinite;
-}
-@keyframes of-dot-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 145, 47, 0.5); }
-  50% { box-shadow: 0 0 0 4px rgba(224, 145, 47, 0.1); }
-}
-.of.narrow .of-orbit {
-  inset: 3px 0;
-}
-.of.narrow .of-sum-i em {
-  display: none;
-}
-.of.narrow .of-sum-i {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-.of.narrow .of-sum-i i {
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--oa-idle);
-}
-.of.narrow .of-sum-i.working i { background: var(--oa-working); }
-.of.narrow .of-sum-i.needs-you i { background: var(--oa-ask); }
-.of.narrow .of-sum-i.done i { background: var(--oa-done); }
-.of.narrow .of-sum-i + .of-sum-i::before {
-  content: none;
-}
-.of.narrow .of-sum {
-  gap: 7px;
-}
 /* The top row, which stays put while the transcript scrolls below: Back, the fleet strip, and one
    quiet icon. */
 .oa-top .cd-insp-head {
@@ -577,9 +578,6 @@
 .oa-top .cd-insp-back {
   flex: none;
   white-space: nowrap;
-}
-.oa-narrow .oa-long {
-  display: none;
 }
 .cd-insp-head .oa-full {
   flex: none;
@@ -617,17 +615,19 @@ html[data-win-hidden] .cd-insp *::before {
 }
 @media (prefers-reduced-motion: reduce) {
   .oa-flow,
-  .oa-pulse,
-  .of-orbit {
+  .oa-pulse {
     display: none;
+  }
+  .cd-insp-head .of .of-chip,
+  .cd-insp-head .of .of-more {
+    animation: none;
   }
   .oa-bloom {
     animation: none;
     opacity: 1;
   }
   .oa-card.needs-you::after,
-  .of-chip.needs-you::after,
-  .of.narrow .of-chip.needs-you .of-dot,
+  .of-dot.working,
   .of-ask > i,
   .oa-pill.working i {
     animation: none;
@@ -637,73 +637,37 @@ html[data-win-hidden] .cd-insp *::before {
   }
 }
 
-/* Narrow: Back and the icon share the first line, the strip gets a line of its own under them. */
+/* The top row: Back, the strip (it fits itself, never scrolls), the icon. In a narrow pane the
+   strip takes a full-width line of its own under Back and the icon, starting at Back's edge. */
+.oa-top .cd-insp-head,
+.oa-top .cd-insp-head .of {
+  align-items: center;
+}
+.oa-top .cd-insp-back {
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  line-height: 28px;
+}
 .oa-narrow .oa-top .cd-insp-head {
   flex-wrap: wrap;
-  row-gap: 6px;
+  row-gap: 4px;
 }
 .oa-narrow .oa-top .cd-insp-head .of {
-  display: contents;
-}
-.oa-narrow .oa-top .cd-insp-head .of-sum {
-  order: 1;
-  margin-left: 4px;
+  order: 3;
+  flex: 1 0 100%;
+  /* The first label's number under Back's chevron. */
+  padding-left: 4px;
 }
 .oa-narrow .oa-top .cd-insp-head .oa-full {
   order: 2;
 }
-.oa-narrow .oa-top .cd-insp-head .of-scroll {
-  order: 3;
-  flex: 1 0 100%;
-}
+/* The root dot and the spine start at the first line's middle. */
 .oa-narrow .oa-root {
-  top: 9px;
+  top: 10px;
 }
 .oa-narrow .oa-gut-a .oa-line {
-  top: 17px;
-}
-
-/* The chips live in the header row, where main.css styles every button (.cd-insp-head button):
-   take all of that back so every chip is the same 28 px square, centred on the row's line. */
-.cd-insp-head .of .of-chip {
-  box-sizing: border-box;
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 9px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  line-height: 0;
-}
-.cd-insp-head .of .of-chip:hover {
-  background: var(--hover);
-}
-.cd-insp-head .of .of-chip.here {
-  background: var(--active, var(--hover));
-  border-color: var(--text-tertiary);
-}
-.cd-insp-head .of.narrow .of-chip {
-  width: 16px;
-  height: 22px;
-  border-radius: 6px;
-}
-.oa-top .cd-insp-head,
-.oa-top .cd-insp-head .of,
-.oa-top .cd-insp-head .of-scroll,
-.oa-top .cd-insp-head .of-sum {
-  align-items: center;
-}
-.oa-top .cd-insp-head .of-sum,
-.oa-top .cd-insp-back {
-  line-height: 28px;
-}
-.oa-top .cd-insp-back {
-  padding-top: 0;
-  padding-bottom: 0;
-  height: 28px;
+  top: 18px;
 }
 
 /* The agent's own chat sits over this slot (WorkspaceView places its desk here, see the store's

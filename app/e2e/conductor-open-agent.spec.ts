@@ -133,7 +133,26 @@ for (const [label, count] of [
       await expect(pos).toHaveText(`Agent 2 of ${count} · reporting to Conductor`)
       await expect(page.getByTestId('agent-status')).toBeVisible()
       await expect(page.getByTestId('agent-number')).toContainText(/#\d+/)
-      await expect(page.getByTestId('fleet-chip')).toHaveCount(count)
+      // Every agent is a tile or counted in a "+N", and the strip never scrolls sideways.
+      const fleet = page.locator('.cd-view:not(.cd-out) [data-testid=agent-fleet]')
+      await expect
+        .poll(() =>
+          fleet.evaluate((el) => {
+            const tiles = el.querySelectorAll('[data-testid=fleet-chip]').length
+            const more = [...el.querySelectorAll('[data-testid=fleet-more]')].reduce(
+              (n, b) => n + Number(b.textContent!.replace('+', '')),
+              0
+            )
+            return tiles + more
+          })
+        )
+        .toBe(count)
+      expect(
+        await fleet.evaluate((el) => {
+          const row = el.querySelector<HTMLElement>('.of-groups')!
+          return row.scrollWidth - row.clientWidth
+        })
+      ).toBe(0)
       await expect(page.locator('[data-testid=fleet-chip][aria-current=true]')).toHaveAttribute(
         'data-chat',
         firstId
@@ -199,9 +218,11 @@ for (const [label, count] of [
       await page.waitForTimeout(400)
       await shot(page, `${label}-needs-you`)
 
-      // Narrow: the strip is dots.
+      // Narrow: the strip on a line of its own, still no sideways scroll, the open agent ringed.
       await page.setViewportSize({ width: 760, height: 900 })
       await page.waitForTimeout(400)
+      const strip = page.locator('.cd-view:not(.cd-out) .of-groups')
+      expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
       await shot(page, `${label}-narrow`)
       await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -210,6 +231,17 @@ for (const [label, count] of [
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
       await page.getByTestId('conductor-approve').click()
       await ask
+
+      // A state's label in the strip opens the list on that state.
+      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
+      const lab = page.locator(
+        '.cd-view:not(.cd-out) [data-testid=fleet-group][data-group=waiting]'
+      )
+      const waiting = Number(await lab.locator('b').textContent())
+      await lab.click()
+      await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
+      await expect(page.getByTestId('conductor-session')).toHaveCount(waiting)
     } finally {
       await t.app.close()
       t.cleanup()

@@ -10,14 +10,15 @@ import {
   ticketLabel,
   titleWithoutKey,
   trackerKey,
+  type AgentFilter,
   type ConductorSession,
   type SessionGroupKey
 } from '../../../shared/conductor'
 import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
-import { PILL, fleetCounts, fleetOrder } from '../lib/agent-fleet'
+import { PILL, fitFleet, fleetGroups, fleetOrder, type FleetGroup } from '../lib/agent-fleet'
 import { slotPill } from '../../../shared/conductor-load'
-import { ProgressEdge, ProgressRing, ProgressText } from './AgentProgress'
+import { ProgressEdge, ProgressText } from './AgentProgress'
 import { progressWords } from '../../../shared/agent-progress'
 import './agent-open.css'
 import './agent-state.css'
@@ -32,7 +33,8 @@ import './agent-state.css'
 /** What the agent is doing right now, for a hover card and a screen reader. */
 function stepOf(s: ConductorSession, doing: string | undefined): string {
   const g = groupOf(s)
-  if (g === 'needs-you') return s.stateWhy ? `Needs you: ${s.stateWhy}` : 'Waiting for you to answer'
+  if (g === 'needs-you')
+    return s.stateWhy ? `Needs you: ${s.stateWhy}` : 'Waiting for you to answer'
   const held = slotPill(s)
   if (held) return held
   if (g === 'working' && doing) return doing
@@ -185,21 +187,56 @@ function Tip({
   )
 }
 
-/** The other agents as small chips, a summary of the fleet, and a way to jump to one that needs you. */
+/** A tile, a "+N" and a count label cost this much of the strip (CSS: agent-open.css, .of-*). */
+const TILE = 26
+const TILE_GAP = 3
+const MORE = 28
+const LABEL_PAD = 12
+const SEP = 17
+/** The same two, tighter, when the labels are bare numbers (.terse). */
+const LABEL_PAD_TERSE = 8
+const SEP_TERSE = 13
+/** Below this many tiles in view, the labels drop their words and keep the number. */
+const WORDS_NEED = 5
+/** The state dot before a bare number (.terse). */
+const KEY_DOT = 10
+
+/** Text width in the strip's label font, without touching the layout. */
+let ctx: CanvasRenderingContext2D | null = null
+function textWidth(text: string, font: string): number {
+  ctx ??= document.createElement('canvas').getContext('2d')
+  if (!ctx) return text.length * 6.5
+  ctx.font = font
+  return ctx.measureText(text).width
+}
+
+/**
+ * The other agents, grouped as the list groups them: Needs you, Working, Waiting, Done. Each group
+ * is a count label (it opens the list on that state) and the agents' topic tiles, one small state
+ * dot inside each tile. What does not fit becomes a "+N" at the end of its group, never a
+ * sideways scroll; the open agent always shows, ringed.
+ */
 export function AgentFleetStrip({
   sessions,
   openId,
   narrow,
-  onSwitch
+  onSwitch,
+  onShowGroup
 }: {
   sessions: ConductorSession[]
   openId: string
   narrow: boolean
   onSwitch: (chatId: string) => void
+  /** A group's label or its "+N": show the list on that state. */
+  onShowGroup?: (filter: AgentFilter) => void
 }): React.JSX.Element | null {
   const busy = useStore((s) => s.busy)
-  const order = fleetOrder(sessions)
-  const scroller = useRef<HTMLDivElement>(null)
+  const groups = fleetGroups(sessions)
+  const order = groups.flatMap((g) => g.items)
+  const navRef = useRef<HTMLElement>(null)
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  const [font, setFont] = useState('500 11.5px system-ui')
   const [tip, setTip] = useState<{
     id: string
     x: number
@@ -221,23 +258,52 @@ export function AgentFleetStrip({
     setTip(null)
   }
   useEffect(() => () => hide(), [])
-  // The open agent stays in view when the arrows move along the strip.
+  const any = order.length > 0
   useLayoutEffect(() => {
-    const el = scroller.current?.querySelector<HTMLElement>('[aria-current="true"]')
-    el?.scrollIntoView({
-      inline: 'center',
-      block: 'nearest',
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
-    })
-  }, [openId, order.length, narrow])
+    const el = navRef.current
+    if (!el) return
+    const lab = el.querySelector('.of-lab')
+    if (lab) setFont(getComputedStyle(lab).font)
+    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
+    ro.observe(el)
+    setWidth(Math.floor(el.getBoundingClientRect().width))
+    return () => ro.disconnect()
+  }, [any])
 
   if (order.length === 0) return null
-  const counts = fleetCounts(sessions)
   const tipOf = tip ? order.find((s) => s.chatId === tip.id) : undefined
+
+  // Labels with their words when that still leaves room for a few tiles, else the numbers alone.
+  const labelCost = (gs: FleetGroup[], words: boolean): number =>
+    gs.reduce(
+      (n, g) =>
+        n +
+        (words ? LABEL_PAD : LABEL_PAD_TERSE + KEY_DOT) +
+        textWidth(words ? `${g.items.length} ${g.word}` : `${g.items.length}`, font) +
+        TILE_GAP,
+      0
+    ) +
+    (words ? SEP : SEP_TERSE) * (gs.length - 1)
+  const tileCost = TILE + TILE_GAP
+  const w = width || 9999
+  const words = w - labelCost(groups, true) >= Math.min(order.length, WORDS_NEED) * tileCost
+  // Not even the labels fit: the last states fold into one "+N" that opens the whole list.
+  let labeled = groups
+  let room = w - labelCost(labeled, words)
+  for (;;) {
+    if (room >= 0 || labeled.length < 2) break
+    // The last state that does not hold the open agent goes first.
+    const drop = labeled.findLastIndex((g) => !g.items.some((s) => s.chatId === openId))
+    if (drop < 0) break
+    labeled = labeled.filter((_, i) => i !== drop)
+    room = w - labelCost(labeled, words) - (words ? SEP : SEP_TERSE) - MORE
+  }
+  const folded = order.length - labeled.reduce((n, g) => n + g.items.length, 0)
+  const fits = fitFleet(labeled, openId, room, tileCost, MORE + TILE_GAP)
 
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-    const all = [...(scroller.current?.querySelectorAll<HTMLElement>('button') ?? [])]
+    const all = [...(rowRef.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     const i = all.indexOf(document.activeElement as HTMLElement)
     const next = all[i + (e.key === 'ArrowRight' ? 1 : -1)]
     if (next) {
@@ -248,59 +314,101 @@ export function AgentFleetStrip({
 
   return (
     <>
-      <nav className={`of${narrow ? ' narrow' : ''}`} aria-label="Agents" data-testid="agent-fleet">
-        <div className="of-scroll" ref={scroller} onKeyDown={onKey}>
-          {order.map((s, i) => {
-            const g = groupOf(s)
-            const here = s.chatId === openId
-            const step = stepOf(s, busy[s.chatId]?.doing)
-            const name = titleWithoutKey(s.title) || 'Untitled'
+      <nav
+        className={`of${narrow ? ' narrow' : ''}${words ? '' : ' terse'}`}
+        aria-label="Agents"
+        data-testid="agent-fleet"
+        ref={navRef}
+      >
+        <div
+          className="of-groups"
+          ref={rowRef}
+          onKeyDown={onKey}
+          data-testid="fleet-summary"
+          aria-label={groups.map((g) => `${g.items.length} ${g.word}`).join(', ')}
+        >
+          {labeled.map((g, gi) => {
+            const fit = fits[gi]
+            const n = g.items.length
             return (
-              <button
-                key={s.chatId}
-                className={`of-chip ${g}${here ? ' here' : ''}`}
-                data-testid="fleet-chip"
-                data-chat={s.chatId}
-                data-status={g}
-                aria-current={here ? 'true' : undefined}
-                aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}${nudgeChip(s) ? ' ' + nudgeChip(s)!.title : ''}`}
-                onClick={() => {
-                  hide()
-                  if (!here) onSwitch(s.chatId)
-                }}
-                onMouseEnter={(e) => show(s.chatId, e.currentTarget)}
-                onMouseLeave={hide}
-                onFocus={(e) => {
-                  if (e.currentTarget.matches(':focus-visible')) show(s.chatId, e.currentTarget)
-                }}
-                onBlur={hide}
+              <div
+                key={g.key}
+                className={`of-grp ${g.key}`}
+                role="group"
+                aria-label={`${n} ${g.word}`}
               >
-                {g === 'working' && <i className="of-orbit" aria-hidden="true" />}
-                <ProgressRing progress={g === 'closed' ? undefined : s.progress} />
-                {!narrow && <AgentIcon topic={agentTopic(s)} size={22} />}
-                <i className={`of-dot ${g}`} aria-hidden="true" />
-                {g === 'needs-you' && !narrow && (
-                  <i className="of-badge" aria-hidden="true">
-                    !
-                  </i>
+                <button
+                  className="of-lab"
+                  data-testid="fleet-group"
+                  data-group={g.key}
+                  title={`${PILL[g.key]}: ${n}. Show them in the list`}
+                  onClick={() => onShowGroup?.(g.filter)}
+                >
+                  <i className={`of-key ${g.key}`} aria-hidden="true" />
+                  <b>{n}</b>
+                  <span className="of-lab-w"> {g.word}</span>
+                </button>
+                {fit.shown.map((id) => {
+                  const s = g.items.find((x) => x.chatId === id)!
+                  const i = order.indexOf(s)
+                  const here = id === openId
+                  const step = stepOf(s, busy[id]?.doing)
+                  const name = titleWithoutKey(s.title) || 'Untitled'
+                  return (
+                    <button
+                      key={id}
+                      className={`of-chip ${g.key}${here ? ' here' : ''}`}
+                      data-testid="fleet-chip"
+                      data-chat={id}
+                      data-status={g.key}
+                      aria-current={here ? 'true' : undefined}
+                      aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g.key].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}${nudgeChip(s) ? ' ' + nudgeChip(s)!.title : ''}`}
+                      onClick={() => {
+                        hide()
+                        if (!here) onSwitch(id)
+                      }}
+                      onMouseEnter={(e) => show(id, e.currentTarget)}
+                      onMouseLeave={hide}
+                      onFocus={(e) => {
+                        if (e.currentTarget.matches(':focus-visible')) show(id, e.currentTarget)
+                      }}
+                      onBlur={hide}
+                    >
+                      <AgentIcon topic={agentTopic(s)} size={TILE} glyph={14} named={false} />
+                      <i className={`of-dot ${g.key}`} aria-hidden="true" />
+                    </button>
+                  )
+                })}
+                {fit.hidden > 0 && fit.shown.length > 0 && (
+                  <button
+                    className="of-more"
+                    data-testid="fleet-more"
+                    data-group={g.key}
+                    title={`${fit.hidden} more: show them in the list`}
+                    aria-label={`${fit.hidden} more ${g.word}: show them in the list`}
+                    onClick={() => onShowGroup?.(g.filter)}
+                  >
+                    +{fit.hidden}
+                  </button>
                 )}
-              </button>
+              </div>
             )
           })}
+          {folded > 0 && (
+            <div className="of-grp rest">
+              <button
+                className="of-more"
+                data-testid="fleet-more"
+                data-group="rest"
+                title={`${folded} more: show every agent in the list`}
+                aria-label={`${folded} more agents: show every agent in the list`}
+                onClick={() => onShowGroup?.('active')}
+              >
+                +{folded}
+              </button>
+            </div>
+          )}
         </div>
-        <span
-          className="of-sum"
-          data-testid="fleet-summary"
-          aria-label={counts.map((c) => `${c.n} ${c.word}`).join(', ')}
-        >
-          {counts.map((c) => (
-            <span key={c.key} className={`of-sum-i ${c.key}`}>
-              <i aria-hidden="true" />
-              {c.n}
-              <em> {c.word}</em>
-            </span>
-          ))}
-        </span>
       </nav>
       {tip && tipOf && (
         <Tip
@@ -325,7 +433,9 @@ export function FleetAsk({
   openId: string
   onSwitch: (chatId: string) => void
 }): React.JSX.Element | null {
-  const asking = fleetOrder(sessions).filter((s) => s.chatId !== openId && groupOf(s) === 'needs-you')
+  const asking = fleetOrder(sessions).filter(
+    (s) => s.chatId !== openId && groupOf(s) === 'needs-you'
+  )
   if (asking.length === 0) return null
   return (
     <button

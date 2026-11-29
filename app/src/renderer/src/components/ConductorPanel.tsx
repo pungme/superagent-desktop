@@ -1085,6 +1085,10 @@ export function ConductorPanel({
           mini={mini}
           onSwitch={switchTo}
           onBack={() => setInspecting(null)}
+          onShowGroup={(f) => {
+            setFilter(f)
+            setInspecting(null)
+          }}
           onOpenChat={() => open(id)}
         />
       ) : (

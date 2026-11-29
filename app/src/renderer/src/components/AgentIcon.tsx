@@ -87,22 +87,29 @@ const NAMES: Record<AgentTopic, string> = {
 /** A small rounded tile that says what an agent is about, tinted per kind. */
 export function AgentIcon({
   topic,
-  size = 18
+  size = 18,
+  glyph,
+  named = true
 }: {
   topic: AgentTopic
   size?: number
+  /** The drawing's size, when it should not follow the tile's. */
+  glyph?: number
+  /** Its kind as a native tooltip; off where the thing around it has a tooltip of its own. */
+  named?: boolean
 }): React.JSX.Element {
+  const g = glyph ?? (size >= 28 ? 17 : size - 6)
   return (
     <span
       className={`cr-icon ${topic}`}
       style={{ width: size, height: size }}
-      title={NAMES[topic]}
+      title={named ? NAMES[topic] : undefined}
       aria-hidden="true"
     >
       <svg
         viewBox="0 0 16 16"
-        width={size >= 28 ? 17 : size - 6}
-        height={size >= 28 ? 17 : size - 6}
+        width={g}
+        height={g}
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"

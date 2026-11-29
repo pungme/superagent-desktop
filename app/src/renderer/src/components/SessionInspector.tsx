@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ConductorSession } from '../../../shared/conductor'
+import type { AgentFilter, ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
@@ -95,6 +95,7 @@ export function SessionInspector({
   ghost = false,
   onSwitch,
   onBack,
+  onShowGroup,
   onOpenChat
 }: {
   workspaceId: string
@@ -110,6 +111,8 @@ export function SessionInspector({
   /** Another agent was picked from the strip, the keys or the needs-you chip. */
   onSwitch: (chatId: string) => void
   onBack: () => void
+  /** A state's label or "+N" in the strip: the list, filtered to that state. */
+  onShowGroup?: (filter: AgentFilter) => void
   onOpenChat: () => void
 }): React.JSX.Element {
   const rootRef = useRef<HTMLDivElement>(null)
@@ -157,6 +160,7 @@ export function SessionInspector({
                 openId={session.chatId}
                 narrow={narrow}
                 onSwitch={onSwitch}
+                onShowGroup={onShowGroup}
               />
               <button
                 className="oa-full"
