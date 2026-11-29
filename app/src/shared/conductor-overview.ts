@@ -31,9 +31,12 @@ export interface OverviewPart {
 export function overviewParts(c: OverviewCounts): OverviewPart[] {
   const needs = Math.max(0, c.needsYou)
   const working = Math.max(0, c.working)
-  const waiting = Math.max(0, c.waiting ?? 0)
+  // A Mac with the honest states counts stopped-but-unfinished agents as waiting; an older one sends
+  // only needs you and working, and the rest is shown as idle, as before.
+  const honest = c.waiting !== undefined || c.done !== undefined
+  const waiting = Math.max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
   const done = Math.max(0, c.done ?? 0)
-  const idle = Math.max(0, c.idle ?? c.total - needs - working - waiting - done)
+  const idle = honest ? 0 : Math.max(0, c.total - needs - working)
   const parts: OverviewPart[] = []
   if (needs)
     parts.push({ kind: 'ask', n: needs, label: `${needs} ${needs === 1 ? 'needs' : 'need'} you` })

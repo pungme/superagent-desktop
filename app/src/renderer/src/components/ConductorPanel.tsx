@@ -7,10 +7,10 @@ import {
   agentTopic,
   groupSessions,
   groupOf,
+  stateLabel,
   humanApproval,
   sameLine,
   orderAgents,
-  GROUP_LABEL,
   type AgentFilter,
   ticketLabel,
   titleWithoutKey,
@@ -459,7 +459,7 @@ export function ConductorPanel({
           data-chat={s.chatId}
           data-status={s.status}
           data-testid="conductor-session"
-          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}`}
+          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${stateLabel(s)}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}`}
           onClick={() => {
             setPicked(s.chatId)
             setInspecting(s.chatId)
@@ -550,7 +550,7 @@ export function ConductorPanel({
                 title={s.stateWhy || undefined}
               >
                 <i />
-                {GROUP_LABEL[groupSessions([s])[0]?.key ?? 'idle']}
+                {stateLabel(s)}
               </span>
             </span>
             {fallback && !s.approval && <span className="cr-line">{fallback}</span>}

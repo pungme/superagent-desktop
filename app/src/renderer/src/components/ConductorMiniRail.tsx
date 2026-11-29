@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import {
-  GROUP_LABEL,
   groupOf,
+  stateLabel,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -57,7 +57,7 @@ export function ConductorMiniRail({
           <button
             key={s.chatId}
             className={`cd-dot ${groupOf(s)}`}
-            title={`${titleWithoutKey(s.title) || 'Untitled'}${s.ticket != null ? ' ' + ticketLabel(s.ticket) : ''} · ${GROUP_LABEL[groupOf(s)].toLowerCase()}`}
+            title={`${titleWithoutKey(s.title) || 'Untitled'}${s.ticket != null ? ' ' + ticketLabel(s.ticket) : ''} · ${stateLabel(s).toLowerCase()}`}
             data-testid="conductor-rail-dot"
             onClick={() => onOpen(s.chatId)}
           >

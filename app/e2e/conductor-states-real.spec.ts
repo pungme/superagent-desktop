@@ -74,8 +74,10 @@ test('real data: no unfinished agent sits under Done', async () => {
       console.log(`STATE ${String(s.state).padEnd(9)} ${s.title.slice(0, 44).padEnd(44)} ${s.why}`)
     console.log('OVERVIEW', JSON.stringify(info.overview))
 
-    // Every live agent was judged (the copy had no states): none is left without one.
-    expect(info.sessions.every((s) => !!s.state)).toBe(true)
+    // Every live agent was judged (the copy had no states): none is left without one, none is a
+    // bare "idle", and every Waiting one says why.
+    expect(info.sessions.every((s) => !!s.state && s.state !== 'idle')).toBe(true)
+    for (const s of info.sessions) if (s.state === 'waiting') expect(s.why, s.title).not.toBe('')
     // A "Needs you" note never sits on a Done (or any non-needs-you) card.
     for (const s of info.sessions)
       if (/^needs you\b/i.test(s.note)) expect(s.state, s.title).toBe('needs-you')
@@ -99,16 +101,18 @@ test('real data: no unfinished agent sits under Done', async () => {
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await page.waitForTimeout(1200)
+    // The groups, in their order.
+    const pills = await panel.getByTestId('conductor-pill').allTextContents()
+    console.log('PILLS', JSON.stringify(pills))
     // No card whose pill says Done carries a "Needs you" line.
     const doneWithNote = await panel
       .locator('[data-testid=conductor-session][data-state=done] .cd-kept.warn')
       .allTextContents()
     expect(doneWithNote.filter((t) => /needs you/i.test(t))).toEqual([])
     for (const s of info.sessions)
-      await expect(panel.locator(`[data-testid=conductor-session][data-chat="${s.id}"]`)).toHaveAttribute(
-        'data-state',
-        s.state!
-      )
+      await expect(
+        panel.locator(`[data-testid=conductor-session][data-chat="${s.id}"]`)
+      ).toHaveAttribute('data-state', s.state!)
 
     mkdirSync(OUT!, { recursive: true })
     const theme = (dark: boolean): Promise<void> =>
@@ -146,7 +150,9 @@ test('real data: no unfinished agent sits under Done', async () => {
     // An opened agent: the fleet strip's counts.
     const first = info.sessions.find((s) => s.state === 'needs-you') ?? info.sessions[0]
     await panel.locator(`.cr[data-chat="${first.id}"] .cr-open`).click()
-    await expect(page.locator(`[data-testid=conductor-inspector][data-chat="${first.id}"]`)).toBeVisible()
+    await expect(
+      page.locator(`[data-testid=conductor-inspector][data-chat="${first.id}"]`)
+    ).toBeVisible()
     await page.waitForTimeout(900)
     await page.screenshot({ path: join(OUT!, 'states-open-light.png') })
     await theme(true)

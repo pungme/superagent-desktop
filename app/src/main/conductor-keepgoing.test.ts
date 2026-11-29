@@ -75,6 +75,16 @@ describe('Conductor keeps a worker session going', () => {
     expect(toldMain).toEqual([])
   })
 
+  it('says it is about to look (Waiting) between the turn end and its check, not after a finish', async () => {
+    keeper.onEvent('wk', { kind: 'assistant', text: 'All pages fixed, tests pass, pushed.' })
+    keeper.onEvent('wk', { kind: 'turn_end', ok: true })
+    expect(keeper.pending('wk')).toBe(true)
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(sent).toHaveLength(0)
+    expect(keeper.pending('wk')).toBe(false)
+    expect(keeper.pending('other')).toBe(false)
+  })
+
   it('stops at the end: a finished job is left alone', async () => {
     await turn('Fixed the home page. Want me to continue with the other pages?')
     await turn('All pages fixed, tests pass, pushed.')

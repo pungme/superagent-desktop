@@ -50,12 +50,12 @@ describe('groupSessions', () => {
       'needs-you',
       'working',
       'waiting',
-      'idle',
       'done',
       'closed'
     ])
     expect(groupSessions(list, 'c').map((g) => g.key)).toEqual(['done'])
-    expect(groupSessions(list, 'd').map((g) => g.key)).toEqual(['idle'])
+    // Stopped without a finished report: Waiting, never Done.
+    expect(groupSessions(list, 'd').map((g) => g.key)).toEqual(['waiting'])
   })
 })
 

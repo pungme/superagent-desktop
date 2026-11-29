@@ -54,6 +54,8 @@ export function createKeeper(deps: KeeperDeps): {
   onEvent: (chatId: string, data: { kind: string; text?: string; ok?: boolean }) => void
   /** Run the check for a finished turn at once (what the timer calls). */
   check: (chatId: string) => Promise<KeepDecision | null>
+  /** It is about to look at (or just sent on) this session: shown as Waiting, not Done. */
+  pending: (chatId: string) => boolean
 } {
   const runs = new Map<string, KeepRun>()
   const turns = new Map<string, Turn>()
@@ -169,5 +171,14 @@ export function createKeeper(deps: KeeperDeps): {
     }
   }
 
-  return { onEvent, check }
+  /**
+   * Conductor is about to look at this session's idle turn (and may send it on), or has just sent
+   * it on and the reply has not started: its work is not over, so it shows as Waiting, not Done.
+   */
+  function pending(chatId: string): boolean {
+    const at = nudging.get(chatId)
+    return timers.has(chatId) || (at !== undefined && Date.now() - at < 30_000)
+  }
+
+  return { onEvent, check, pending }
 }

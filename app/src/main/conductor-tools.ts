@@ -77,7 +77,7 @@ import { accountForChat, limitFromEvent, listAccounts } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import {
-  agentState,
+  agentStatus,
   judgeReply,
   legacyStatus,
   STATE_RULES_VERSION,
@@ -148,33 +148,34 @@ export function setBackgroundProbe(fn: (chatId: string) => number): void {
   backgroundOf = fn
 }
 
-/** Where a session honestly stands (shared/conductor-state.ts), from its row and the live signals. */
-function stateOfRow(r: SessionRow): AgentState {
+/** Conductor's keeper is about to look at (or just sent on) a session; set by watchConductor. */
+let keeperPending: (chatId: string) => boolean = () => false
+
+/**
+ * Where a session honestly stands (shared/conductor-state.ts), from its row and the live signals.
+ * `unmerged` comes from the git cache when the caller has it (the list); the counts skip it, which
+ * only changes the reason ("not on main yet"), never the state.
+ */
+function statusOfRow(r: SessionRow, unmerged?: number): { state: AgentState; why?: string } {
   const closed = r.closedAt != null
   const generating = !closed && isGenerating(r.chatId)
-  return agentState({
+  const background = closed ? 0 : backgroundOf(r.chatId)
+  return agentStatus({
     closed,
     approval: needsYou.has(r.chatId),
     ask: !closed && !generating && pendingAskOf(r.chatId) !== undefined,
     generating,
-    background: closed ? 0 : backgroundOf(r.chatId),
+    background,
+    keeperPending: !closed && !generating && keeperPending(r.chatId),
     keepNote: r.keepNote,
     saved: r.saved,
-    review: r.review?.state ?? null
+    review: r.review?.state ?? null,
+    unmerged,
+    reply: background > 0 ? (previewOf(r.chatId) ?? r.summary) : undefined
   })
 }
-
-/** Why it is in that state, in a few words, when that adds anything. */
-function whyOfRow(r: SessionRow, state: AgentState): string | undefined {
-  if (state === 'needs-you') {
-    if (needsYou.has(r.chatId)) return 'waiting for a permission'
-    if (/^needs you\b/i.test(r.keepNote)) return r.keepNote.replace(/^needs you:\s*/i, '')
-  }
-  if (state === 'working' && !isGenerating(r.chatId) && backgroundOf(r.chatId) > 0)
-    return 'background work still running'
-  if (state === 'waiting' && r.review?.state === 'reviewing') return 'waiting on its review'
-  if (r.saved && r.saved.state === state) return r.saved.why || undefined
-  return undefined
+function stateOfRow(r: SessionRow): AgentState {
+  return statusOfRow(r).state
 }
 
 /** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
@@ -635,6 +636,7 @@ export function watchConductor(
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
     delayMs: keepDelayMs
   })
+  keeperPending = (id) => keeper.pending(id)
   const touch = (chatId: string): void => {
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
@@ -976,7 +978,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
-      ...stateFields(r),
+      ...stateFields(r, git.unmerged),
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.
       branch: git.branch,
@@ -999,9 +1001,11 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
   })
 }
 
-function stateFields(r: SessionRow): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
-  const state = stateOfRow(r)
-  const why = whyOfRow(r, state)
+function stateFields(
+  r: SessionRow,
+  unmerged?: number
+): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
+  const { state, why } = statusOfRow(r, unmerged)
   return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
 }
 

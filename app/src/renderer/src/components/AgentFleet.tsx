@@ -4,6 +4,7 @@ import { AgentIcon } from './AgentIcon'
 import {
   agentTopic,
   groupOf,
+  stateLabel,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -29,7 +30,7 @@ function stepOf(s: ConductorSession, doing: string | undefined): string {
   if (g === 'needs-you') return s.stateWhy ? `Needs you: ${s.stateWhy}` : 'Waiting for you to answer'
   if (g === 'working' && doing) return doing
   if (g === 'working') return 'Working'
-  if (g === 'waiting' && s.stateWhy) return s.stateWhy[0].toUpperCase() + s.stateWhy.slice(1)
+  if (g === 'waiting' || (g === 'done' && s.stateWhy)) return stateLabel(s)
   return summaryLine(s.summary || s.preview || '', (s.images ?? []).length) || PILL[groupOf(s)]
 }
 
@@ -89,7 +90,7 @@ export function AgentHeaderCard({
           <div className="oa-chips">
             <span className={`oa-pill ${g}`} data-testid="agent-status">
               <i />
-              {PILL[g]}
+              {stateLabel(session)}
             </span>
             {key && <b className="cd-ticket oa-chip">{key}</b>}
             {session.ticket != null && (

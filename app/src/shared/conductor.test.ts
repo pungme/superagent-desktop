@@ -70,7 +70,7 @@ describe('conductor helpers', () => {
     })
     expect(text).toContain('Routing: Confirm')
     expect(text).toContain(
-      '- #101 · Fix header · Idle · branch fix/header (2 unmerged) · Waiting for review'
+      '- #101 · Fix header · Waiting · branch fix/header (2 unmerged) · Waiting for review'
     )
     expect(text).toContain('- #102 · Pricing page · Working')
     expect(text).not.toContain('Old ·')
