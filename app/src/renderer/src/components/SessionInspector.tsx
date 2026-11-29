@@ -1,12 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  ticketLabel,
-  titleWithoutKey,
-  trackerKey,
-  type ConductorSession
-} from '../../../shared/conductor'
+import type { ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
+import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
+import { fleetOrder, useCue } from '../lib/agent-fleet'
 
 type Msg = {
   role: 'user' | 'agent' | 'tool'
@@ -47,13 +44,6 @@ export function InspectorStep({ m }: { m: Msg }): React.JSX.Element {
   )
 }
 
-const STATUS: Record<ConductorSession['status'], string> = {
-  working: 'Working',
-  'needs-you': 'Needs you',
-  idle: 'Idle',
-  closed: 'Closed'
-}
-
 /**
  * One session, inside the Conductor view (the mockup's third column): its latest messages and a
  * box to write to it directly, without leaving Main. "Open chat" goes to the whole conversation.
@@ -61,6 +51,9 @@ const STATUS: Record<ConductorSession['status'], string> = {
 export function SessionInspector({
   workspaceId,
   session,
+  sessions,
+  mini = false,
+  onSwitch,
   onBack,
   onOpenChat,
   onClose,
@@ -69,6 +62,12 @@ export function SessionInspector({
 }: {
   workspaceId: string
   session: ConductorSession
+  /** Every agent of the Conductor, for the fleet strip. */
+  sessions: ConductorSession[]
+  /** The window is narrow (To-dos or Files are open): the strip is dots. */
+  mini?: boolean
+  /** Another agent was picked from the strip, the keys or the needs-you chip. */
+  onSwitch: (chatId: string) => void
   onBack: () => void
   onOpenChat: () => void
   onClose: () => void
@@ -81,6 +80,18 @@ export function SessionInspector({
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(mini)
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => setNarrow(mini || e.contentRect.width < 340))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [mini])
+  const cue = useCue(workspaceId, session.chatId)
+  const order = fleetOrder(sessions)
+  const index = order.findIndex((x) => x.chatId === session.chatId)
 
   useEffect(() => {
     let alive = true
@@ -120,52 +131,59 @@ export function SessionInspector({
     } else setError(r.error ?? 'Not sent')
   }
 
-  const key = trackerKey(session.title)
   return (
-    <div className="cd-insp" data-testid="conductor-inspector">
-      <div className="cd-insp-head">
-        <button className="cd-insp-back" onClick={onBack} title="Back to the agents">
-          ‹ Agents
-        </button>
-        <span className="cd-insp-acts">
-          <button
-            data-testid="conductor-inspector-live"
-            title="The agent's own chat, live, beside the Conductor"
-            onClick={() => {
-              if (!useStore.getState().openBeside(workspaceId, session.chatId)) onOpenChat()
-            }}
-          >
-            Live beside the Conductor
-          </button>
-          <button onClick={onOpenChat}>Open chat</button>
-          {session.status !== 'closed' && (
-            <>
-              <button onClick={onDetach} title="Keep the chat, but not under the Conductor">
-                Detach
+    <div
+      className={`cd-insp${narrow ? ' oa-narrow' : ''}`}
+      data-testid="conductor-inspector"
+      data-chat={session.chatId}
+      ref={rootRef}
+    >
+      <div className="oa-top">
+        <AgentHeaderCard
+          session={session}
+          index={index}
+          total={order.length}
+          cueN={cue.n}
+          lit={cue.lit}
+          head={
+            <div className="cd-insp-head">
+              <button className="cd-insp-back" onClick={onBack} title="Back to the agents">
+                ‹ Agents
               </button>
-              <button onClick={onClose}>Close</button>
-            </>
-          )}
-        </span>
+              <span className="cd-insp-acts">
+                <button
+                  data-testid="conductor-inspector-live"
+                  title="The agent's own chat, live, beside the Conductor"
+                  onClick={() => {
+                    if (!useStore.getState().openBeside(workspaceId, session.chatId)) onOpenChat()
+                  }}
+                >
+                  <span className="oa-long">Live beside the Conductor</span>
+                  <span className="oa-short">Live</span>
+                </button>
+                <button onClick={onOpenChat}>
+                  <span className="oa-long">Open chat</span>
+                  <span className="oa-short">Open</span>
+                </button>
+                {session.status !== 'closed' && (
+                  <>
+                    <button onClick={onDetach} title="Keep the chat, but not under the Conductor">
+                      Detach
+                    </button>
+                    <button onClick={onClose}>Close</button>
+                  </>
+                )}
+              </span>
+            </div>
+          }
+        />
       </div>
-      <div className="cd-insp-title">
-        {key && <b className="cd-ticket">{key}</b>}
-        {session.ticket != null && (
-          <span
-            className="cd-num"
-            data-testid="agent-number"
-            title="The number the Conductor uses for this agent"
-          >
-            {ticketLabel(session.ticket)}
-          </span>
-        )}
-        {session.branch && <code className="cd-branch">{session.branch}</code>}
-        <span className={`cd-state ${session.status}`}>
-          <i />
-          {STATUS[session.status]}
-        </span>
-      </div>
-      <h3 className="cd-insp-name">{titleWithoutKey(session.title) || 'Untitled'}</h3>
+      <AgentFleetStrip
+        sessions={sessions}
+        openId={session.chatId}
+        narrow={narrow}
+        onSwitch={onSwitch}
+      />
       <div className="cd-insp-body" ref={bodyRef}>
         {msgs === null ? (
           <p className="cd-hint">Loading…</p>

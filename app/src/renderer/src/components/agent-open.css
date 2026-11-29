@@ -1,0 +1,595 @@
+/* An opened agent (components/AgentFleet.tsx, SessionInspector.tsx): the wire from the Conductor, the
+   header card and the fleet strip. Kept in its own file, away from the shared stylesheet.
+   Same language as the list: a thin spine on the left with the root dot, an elbow into the thing,
+   a blue light running down for a working agent, an amber breath for one that needs you. */
+.cd-insp {
+  --oa-wire: color-mix(in srgb, var(--text-tertiary, #8b8f99) 55%, transparent);
+  --oa-working: #5b8def;
+  --oa-ask: #e0912f;
+  --oa-done: #3ecf8e;
+  --oa-idle: #8b8f99;
+  --oa-cue: #8f86f2;
+  --oa-cue-rgb: 143, 134, 242;
+}
+.oa-top {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  row-gap: 8px;
+  flex: none;
+}
+.oa-gut {
+  position: relative;
+  min-height: 0;
+}
+.oa-gut-a .oa-line {
+  position: absolute;
+  left: 5.25px;
+  top: 12px;
+  bottom: -8px;
+  width: 1.5px;
+  background: var(--oa-wire);
+}
+.oa-root {
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-secondary, #888);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-secondary, #888) 18%, transparent);
+}
+/* The elbow: down the gap, then right into the card at the tile's height (card padding 10 + 17). */
+.oa-elbow {
+  position: absolute;
+  left: 5.25px;
+  top: -8px;
+  width: 9px;
+  height: 35px;
+  box-sizing: border-box;
+  border-left: 1.5px solid var(--oa-wire);
+  border-bottom: 1.5px solid var(--oa-wire);
+  border-bottom-left-radius: 8px;
+}
+.oa-line.working,
+.oa-elbow.working {
+  --oa-wire: color-mix(in srgb, var(--oa-working) 55%, transparent);
+  border-color: var(--oa-wire);
+}
+.oa-line.needs-you,
+.oa-elbow.needs-you {
+  --oa-wire: color-mix(in srgb, var(--oa-ask) 60%, transparent);
+  border-color: var(--oa-wire);
+}
+.oa-line.working,
+.oa-line.needs-you {
+  background: var(--oa-wire);
+}
+.oa-flow {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  margin: -1px 0 0 -1px;
+  border-radius: 50%;
+  background: var(--oa-working);
+  box-shadow: 0 0 5px 1px rgba(91, 141, 239, 0.7);
+  opacity: 0;
+  pointer-events: none;
+}
+.oa-flow.a {
+  left: 6px;
+  top: 12px;
+  animation: oa-flow-a 2.4s ease-in-out infinite;
+}
+.oa-flow.b {
+  left: 6px;
+  top: -8px;
+  animation: oa-flow-b 2.4s ease-in-out infinite;
+}
+@keyframes oa-flow-a {
+  0% { opacity: 0; top: 12px; }
+  8% { opacity: 1; }
+  48% { opacity: 1; top: calc(100% + 8px); }
+  50%, 100% { opacity: 0; top: calc(100% + 8px); }
+}
+@keyframes oa-flow-b {
+  0%, 48% { opacity: 0; transform: translate(0, 0); }
+  52% { opacity: 1; }
+  75% { opacity: 1; transform: translate(0, 34px); }
+  92% { opacity: 0.8; transform: translate(9px, 34px); }
+  100% { opacity: 0; transform: translate(9px, 34px); }
+}
+/* The Conductor sent it something: a light runs down the wire and into the card, which then glows. */
+.oa-pulse {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3px 0 0 -3px;
+  border-radius: 50%;
+  background: var(--oa-cue);
+  box-shadow: 0 0 8px 2px var(--oa-cue);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+.oa-pulse.a {
+  left: 6px;
+  top: 12px;
+  animation: oa-pulse-a 0.34s cubic-bezier(0.65, 0, 0.35, 1) both;
+}
+.oa-pulse.b {
+  left: 6px;
+  top: -8px;
+  animation: oa-pulse-b 0.4s cubic-bezier(0.65, 0, 0.35, 1) 0.32s both;
+}
+@keyframes oa-pulse-a {
+  0% { opacity: 0; top: 12px; }
+  15% { opacity: 1; }
+  100% { opacity: 1; top: calc(100% + 8px); }
+}
+@keyframes oa-pulse-b {
+  0% { opacity: 1; transform: translate(0, 0); }
+  60% { opacity: 1; transform: translate(0, 34px); }
+  100% { opacity: 0; transform: translate(9px, 34px); }
+}
+.oa-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-panel);
+}
+.oa-card.needs-you {
+  border-color: rgba(224, 145, 47, 0.5);
+}
+.oa-card.needs-you::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: rgba(224, 145, 47, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(224, 145, 47, 0.3);
+  pointer-events: none;
+  animation: oa-breathe 2.8s ease-in-out infinite;
+}
+@keyframes oa-breathe {
+  0%, 100% { opacity: 0.2; }
+  50% { opacity: 1; }
+}
+.oa-bloom {
+  position: absolute;
+  inset: -1px;
+  border-radius: 11px;
+  background: rgba(var(--oa-cue-rgb), 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--oa-cue-rgb), 0.5);
+  pointer-events: none;
+  opacity: 0;
+  animation: oa-bloom 3.1s ease-in-out 0.62s both;
+}
+@keyframes oa-bloom {
+  0% { opacity: 0; transform: scale(0.985); }
+  12% { opacity: 1; transform: scale(1.01); }
+  22% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.75; }
+  100% { opacity: 0; }
+}
+.oa-tile {
+  flex: none;
+  display: flex;
+}
+.oa-tile .cr-icon {
+  border-radius: 10px;
+}
+.oa-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.oa-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.oa-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.oa-chip {
+  max-width: 100%;
+}
+.oa-branch {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.oa-pill {
+  max-width: 100%;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+  --sc: var(--oa-idle);
+  color: color-mix(in srgb, var(--sc) 62%, var(--text-primary));
+  background: color-mix(in srgb, var(--sc) 15%, transparent);
+}
+.oa-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sc);
+}
+.oa-pill.working { --sc: var(--oa-working); }
+.oa-pill.needs-you { --sc: var(--oa-ask); }
+.oa-pill.done { --sc: var(--oa-done); }
+.oa-pill.working i { animation: oa-blink 1.6s ease-in-out infinite; }
+@keyframes oa-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.oa-quiet {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-tertiary);
+}
+
+/* The fleet strip. */
+.of {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+}
+.of-scroll {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 14px), transparent 100%);
+}
+.of-scroll::-webkit-scrollbar {
+  display: none;
+}
+.of-chip {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+  transition: background 0.12s;
+}
+.of-chip:hover {
+  background: var(--hover);
+}
+.of-chip:focus-visible {
+  outline: 2px solid var(--accent, #5b8def);
+  outline-offset: 1px;
+}
+.of-chip.here {
+  background: var(--active, var(--hover));
+  border-color: var(--text-tertiary);
+}
+.of-chip:not(.here) .cr-icon {
+  opacity: 0.8;
+}
+.of-chip:hover .cr-icon {
+  opacity: 1;
+}
+.of-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--oa-idle);
+  box-shadow: 0 0 0 2px var(--bg-content, #fff);
+}
+.of-dot.working { background: var(--oa-working); }
+.of-dot.needs-you { background: var(--oa-ask); }
+.of-dot.done { background: var(--oa-done); }
+/* Working: a small light goes round the chip. */
+.of-orbit {
+  position: absolute;
+  inset: -2px;
+  pointer-events: none;
+  animation: of-spin 2.4s linear infinite;
+}
+.of-orbit::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: var(--oa-working);
+  box-shadow: 0 0 5px 1px rgba(91, 141, 239, 0.8);
+}
+@keyframes of-spin {
+  to { transform: rotate(360deg); }
+}
+/* Needs you: an amber ring that breathes, and a badge. */
+.of-chip.needs-you {
+  border-color: rgba(224, 145, 47, 0.55);
+  animation: of-ring 2.2s ease-in-out infinite;
+}
+@keyframes of-ring {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 145, 47, 0.35); }
+  50% { box-shadow: 0 0 0 3px rgba(224, 145, 47, 0.12); }
+}
+.of-badge {
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #c77a1a;
+  color: #fff;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 800;
+  line-height: 12px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--bg-content, #fff);
+}
+.of-sum {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.of-sum-i + .of-sum-i::before {
+  content: '·';
+  margin: 0 5px;
+}
+.of-sum-i i {
+  display: none;
+}
+.of-sum-i.needs-you {
+  color: color-mix(in srgb, var(--oa-ask) 75%, var(--text-primary));
+  font-weight: 600;
+}
+.of-ask {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid rgba(224, 145, 47, 0.5);
+  border-radius: 9px;
+  background: rgba(224, 145, 47, 0.1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: default;
+}
+.of-ask:hover {
+  background: rgba(224, 145, 47, 0.18);
+}
+.of-ask:focus-visible {
+  outline: 2px solid var(--oa-ask);
+  outline-offset: 1px;
+}
+.of-ask > i {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--oa-ask);
+  animation: oa-blink 1.6s ease-in-out infinite;
+}
+.of-ask-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.of-ask-t b {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--oa-ask) 70%, var(--text-primary));
+}
+.of-ask-n {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(224, 145, 47, 0.22);
+  font-size: 11px;
+  font-weight: 600;
+}
+.of-tip {
+  position: fixed;
+  z-index: 2900;
+  max-width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.of-tip b {
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.of-tip-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.of-tip-step i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--oa-idle);
+}
+.of-tip-step.working i { background: var(--oa-working); }
+.of-tip-step.needs-you i { background: var(--oa-ask); }
+.of-tip-step.done i { background: var(--oa-done); }
+
+/* Narrow window or mini: the strip is dots, the summary is the numbers alone. */
+.of.narrow .of-chip {
+  width: 16px;
+  height: 22px;
+  border-radius: 6px;
+  border-color: transparent;
+}
+.of.narrow .of-chip.here {
+  background: var(--active, var(--hover));
+  border-color: var(--text-tertiary);
+}
+.of.narrow .of-dot {
+  position: static;
+  width: 8px;
+  height: 8px;
+  box-shadow: none;
+}
+.of.narrow .of-chip.needs-you {
+  border-color: transparent;
+  animation: none;
+}
+.of.narrow .of-chip.needs-you .of-dot {
+  animation: of-dot-breathe 1.6s ease-in-out infinite;
+}
+@keyframes of-dot-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 145, 47, 0.5); }
+  50% { box-shadow: 0 0 0 4px rgba(224, 145, 47, 0.1); }
+}
+.of.narrow .of-orbit {
+  inset: 3px 0;
+}
+.of.narrow .of-sum-i em {
+  display: none;
+}
+.of.narrow .of-sum-i {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.of.narrow .of-sum-i i {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--oa-idle);
+}
+.of.narrow .of-sum-i.working i { background: var(--oa-working); }
+.of.narrow .of-sum-i.needs-you i { background: var(--oa-ask); }
+.of.narrow .of-sum-i.done i { background: var(--oa-done); }
+.of.narrow .of-sum-i + .of-sum-i::before {
+  content: none;
+}
+.of.narrow .of-sum {
+  gap: 7px;
+}
+.oa-short {
+  display: none;
+}
+.oa-narrow .oa-short {
+  display: inline;
+}
+.oa-narrow .oa-long {
+  display: none;
+}
+.oa-narrow .cd-insp-acts {
+  margin-left: 0;
+  gap: 4px;
+}
+.oa-narrow .cd-insp-head button {
+  padding: 3px 8px;
+}
+.oa-narrow .oa-card {
+  padding: 8px 10px 8px 8px;
+}
+.oa-narrow .oa-name {
+  font-size: 14px;
+}
+
+html[data-win-hidden] .cd-insp *,
+html[data-win-hidden] .cd-insp *::after,
+html[data-win-hidden] .cd-insp *::before {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .oa-flow,
+  .oa-pulse,
+  .of-orbit {
+    display: none;
+  }
+  .oa-bloom {
+    animation: none;
+    opacity: 1;
+  }
+  .oa-card.needs-you::after,
+  .of-chip.needs-you,
+  .of.narrow .of-chip.needs-you .of-dot,
+  .of-ask > i,
+  .oa-pill.working i {
+    animation: none;
+  }
+  .oa-card.needs-you::after {
+    opacity: 1;
+  }
+}

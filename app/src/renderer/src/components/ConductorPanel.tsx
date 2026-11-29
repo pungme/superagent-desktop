@@ -18,6 +18,7 @@ import {
 import { useStore, useOverlayLock } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
+import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
 import { summaryLine } from '../../../shared/agent-images'
@@ -144,12 +145,24 @@ export function ConductorPanel({
   // The view that is sliding out while the next slides in (cards ↔ a session), ~220 ms.
   const [leaving, setLeaving] = useState<{ id: string | null; dir: 'fwd' | 'back' } | null>(null)
   const shownRef = useRef<string | null>(null)
+  // The agents in the list's order (for the arrows and the slide's direction), and the open one.
+  const orderRef = useRef<string[]>([])
+  const rootRef = useRef<HTMLDivElement>(null)
+  // Another agent, from the strip, ⌘[ / ⌘] or the needs-you chip: the same slide as the list.
+  const switchTo = useCallback((chatId: string) => {
+    setPicked(chatId)
+    setInspecting(chatId)
+  }, [])
   useLayoutEffect(() => {
     const was = shownRef.current
     shownRef.current = inspecting
     if (was === inspecting) return
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    setLeaving({ id: was, dir: inspecting ? 'fwd' : 'back' })
+    // Cards → an agent slides forward; between two agents the direction follows the list.
+    const at = (id: string | null): number => (id ? orderRef.current.indexOf(id) : -1)
+    const dir =
+      was && inspecting ? (at(inspecting) < at(was) ? 'back' : 'fwd') : inspecting ? 'fwd' : 'back'
+    setLeaving({ id: was, dir })
     const t = window.setTimeout(() => setLeaving(null), 240)
     return () => window.clearTimeout(t)
   }, [inspecting])
@@ -193,6 +206,45 @@ export function ConductorPanel({
     window.addEventListener('cove:conductor-inspect', on)
     return () => window.removeEventListener('cove:conductor-inspect', on)
   }, [])
+
+  useLayoutEffect(() => {
+    orderRef.current = state ? fleetOrder(state.sessions).map((x) => x.chatId) : []
+  }, [state])
+  // ⌘[ and ⌘] (or Option + the arrows, when no text is being edited) move to the previous / next
+  // agent while one is open.
+  useEffect(() => {
+    if (!inspecting) return
+    const editable = (t: EventTarget | null): boolean => {
+      const el = t as HTMLElement | null
+      return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || shown) return
+      const root = rootRef.current
+      if (!root || root.getClientRects().length === 0) return
+      let d = 0
+      if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === '[' || e.key === ']'))
+        d = e.key === ']' ? 1 : -1
+      else if (
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !editable(e.target) &&
+        /^Arrow(Left|Right|Up|Down)$/.test(e.key)
+      )
+        d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
+      if (!d) return
+      const order = orderRef.current
+      if (order.length < 2) return
+      const at = order.indexOf(inspecting)
+      const next = at < 0 ? (d > 0 ? 0 : order.length - 1) : at + d
+      e.preventDefault()
+      if (next >= 0 && next < order.length) switchTo(order[next])
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [inspecting, shown, switchTo])
 
   // Only a changed answer re-renders the column (it was a new object every five seconds).
   const lastJson = useRef('')
@@ -776,6 +828,9 @@ export function ConductorPanel({
         <SessionInspector
           workspaceId={workspaceId}
           session={state.sessions.find((x) => x.chatId === id)!}
+          sessions={state.sessions}
+          mini={mini}
+          onSwitch={switchTo}
           onBack={() => setInspecting(null)}
           onOpenChat={() => open(id)}
           onImage={(src, origin) => setShown({ src, origin })}
@@ -961,7 +1016,7 @@ export function ConductorPanel({
   )
 
   return (
-    <div className="cd" data-testid="conductor-panel">
+    <div className="cd" data-testid="conductor-panel" ref={rootRef}>
       {shown && <Lightbox image={shown} onClose={() => setShown(null)} />}
       {activeChatId !== state.chatId && !mini && (
         <>
