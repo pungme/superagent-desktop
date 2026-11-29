@@ -785,6 +785,8 @@ export function sendToAgent(
      * the agent is told about it: it is a look, and nothing has been allowed.
      */
     glance?: boolean
+    /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
+    source?: 'superagent'
   } = { from: 'desktop' }
 ): boolean {
   const session = sessions.get(id)
@@ -807,13 +809,14 @@ export function sendToAgent(
     raw: images,
     from: origin.from,
     localId: messageId,
-    replyTo: origin.replyTo
+    replyTo: origin.replyTo,
+    ...(origin.source ? { source: origin.source } : {})
   })
   // A prompt from the phone also has to reach the window showing this chat.
   if (origin.from !== 'desktop' || origin.notifyOwner) {
     const o = session.owner
     if (o && !o.isDestroyed())
-      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length))
+      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source))
   }
   // The agent behind this chat has no memory of what is on screen. Hand it the
   // conversation, once, ahead of the message. The `user` event above already

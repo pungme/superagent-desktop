@@ -356,6 +356,8 @@ export type LegacyItem =
         role: 'user' | 'assistant'
         text: string
         system?: boolean
+        /** Sent by Superagent itself (see shared/system-notice.ts). */
+        source?: 'superagent'
         images?: string[]
         /** Pictures whose bytes are not here: ask `chat:image` for them. */
         imageCount?: number
@@ -376,7 +378,15 @@ export function projectLegacyItems(items: LegacyItem[]): WireEventData[] {
   for (const it of items) {
     if (!it || typeof it !== 'object') continue
     if (it.kind === 'msg' && it.msg) {
-      if (it.msg.system) out.push({ kind: 'notice', text: it.msg.text ?? '' })
+      if (it.msg.system && it.msg.source)
+        out.push({
+          kind: 'user',
+          id: it.msg.id,
+          text: it.msg.text ?? '',
+          from: 'desktop',
+          source: it.msg.source
+        })
+      else if (it.msg.system) out.push({ kind: 'notice', text: it.msg.text ?? '' })
       else if (it.msg.role === 'user')
         out.push({
           kind: 'user',
@@ -422,7 +432,10 @@ export function toLegacyItems(events: WireEventData[]): LegacyItem[] {
           // The bytes went to the agent, not into the log. Say how many there
           // were so the window can fetch the thumbnails and draw them.
           ...(e.images?.length ? { imageCount: e.images.length } : {}),
-          ...(e.replyTo ? { replyTo: e.replyTo } : {})
+          ...(e.replyTo ? { replyTo: e.replyTo } : {}),
+          // A notice from Superagent keeps its mark in the saved transcript, and counts as an
+          // app-generated row (never "the last thing the person said").
+          ...(e.source ? { source: e.source, system: true } : {})
         }
       })
     else if (e.kind === 'assistant')

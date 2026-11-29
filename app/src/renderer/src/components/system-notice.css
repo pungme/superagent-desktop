@@ -1,0 +1,80 @@
+/* System notices: what Superagent itself told an agent, drawn as a quiet line (SystemNotice.tsx). */
+.sn-row {
+  align-self: stretch;
+  margin: 6px 0 8px;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  user-select: text;
+}
+.sn-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+}
+.sn-glyph {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 3px;
+  opacity: 0.7;
+}
+.sn-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-width: 0;
+}
+.sn-who {
+  font-weight: 600;
+}
+.sn-row .easy-receipt-agent {
+  font-size: 12px;
+}
+.sn-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  opacity: 0.7;
+  white-space: nowrap;
+}
+.sn-details {
+  margin: 2px 0 0 20px;
+  font-size: 11px;
+}
+.sn-details summary {
+  cursor: pointer;
+  opacity: 0.7;
+  width: max-content;
+  list-style: none;
+}
+.sn-details summary::-webkit-details-marker {
+  display: none;
+}
+.sn-details summary::before {
+  content: '›';
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.12s ease;
+}
+.sn-details[open] summary::before {
+  transform: rotate(90deg);
+}
+.sn-details summary:hover {
+  opacity: 1;
+}
+.sn-raw {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: inherit;
+  font-size: 11px;
+  color: var(--text-secondary);
+  max-height: 240px;
+  overflow: auto;
+}

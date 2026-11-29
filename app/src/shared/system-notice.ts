@@ -1,0 +1,142 @@
+/**
+ * Messages Superagent itself sends to an agent ("[Superagent] The session … went idle…",
+ * "[Conductor] Yes, continue…"). They travel as user messages because that is the only way in,
+ * but they are not the person talking: they are marked `source: 'superagent'` at the source
+ * (main/agent.ts → the event log → the saved transcript → the phone) and drawn as a quiet notice.
+ * Old transcripts carry no mark, so the prefix is the fallback (`isSystemNotice`).
+ */
+
+export type NoticeSource = 'superagent'
+
+export type NoticeKind =
+  | 'needs-you'
+  | 'stopped'
+  | 'ready'
+  | 'no-evidence'
+  | 'review-needed'
+  | 'verdict'
+  | 'overlap'
+  | 'promise'
+  | 'keep-going'
+  | 'other'
+
+export interface NoticeView {
+  kind: NoticeKind
+  /** The agent it is about, when the text names one. */
+  title?: string
+  ticket?: number
+  /** One short phrase that follows the agent: "went idle and needs a decision". */
+  label: string
+  /** The raw instruction, for the "details" disclosure. */
+  detail: string
+}
+
+const PREFIX = /^\s*\[(Superagent|Conductor)\]\s*/
+
+/** Marked by the sender, or (older transcripts) opening with the sender's bracket. */
+export function isSystemNotice(m: { text?: string; source?: string }): boolean {
+  return m.source === 'superagent' || PREFIX.test(m.text ?? '')
+}
+
+const num = (s?: string): number | undefined => (s ? Number(s) : undefined)
+const trimDot = (s: string): string => s.replace(/[.\s]+$/, '')
+const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`
+
+/** Turns one of those messages into what a person wants to know: which agent, and what happened. */
+export function describeNotice(text: string): NoticeView {
+  const detail = text.replace(PREFIX, '').trim()
+  const view = (v: Omit<NoticeView, 'detail'>): NoticeView => ({ ...v, detail })
+  let m: RegExpExecArray | null
+
+  if (/^\s*\[Conductor\]/.test(text))
+    return view({ kind: 'keep-going', label: 'kept this agent going' })
+
+  if (
+    (m =
+      /^The session "(.+?)" went idle and Conductor did not send it on\. (Needs you|Stopped): (.+?)\. Tell the person/s.exec(
+        detail
+      ))
+  ) {
+    const why = trimDot(m[3])
+    return view({
+      kind: m[2] === 'Needs you' ? 'needs-you' : 'stopped',
+      title: m[1],
+      label:
+        m[2] === 'Needs you'
+          ? `went idle and needs you: ${why}`
+          : `went idle and Conductor stopped sending it on: ${why}`
+    })
+  }
+
+  if ((m = /^"(.+?)"(?: \(#(\d+)\))? finished and is ready to land: (\d+) commits?/.exec(detail))) {
+    const n = Number(m[3])
+    return view({
+      kind: 'ready',
+      title: m[1],
+      ticket: num(m[2]),
+      label: `finished and is ready to land (${plural(n, 'commit')})`
+    })
+  }
+
+  if (
+    (m = /^"(.+?)"(?: \(#(\d+)\))? finished a UI change but its report shows no test/.exec(detail))
+  )
+    return view({
+      kind: 'no-evidence',
+      title: m[1],
+      ticket: num(m[2]),
+      label: 'finished a UI change without testing it on real data'
+    })
+
+  if (
+    (m =
+      /^The reviewer's verdict on "(.+?)"(?: \(#(\d+)\))?( \(the combined result on main\))?: ([A-Z ]+)\./.exec(
+        detail
+      ))
+  )
+    return view({
+      kind: 'verdict',
+      title: m[1],
+      ticket: num(m[2]),
+      label: `review of ${m[3] ? 'the combined result on main' : 'its work'}: ${m[4].toLowerCase()}`
+    })
+
+  if (
+    (m = /^"(.+?)"(?: \(#(\d+)\))? finished \(\d+ commits?, \d+ files?\)\. Before you propose/.exec(
+      detail
+    ))
+  )
+    return view({
+      kind: 'review-needed',
+      title: m[1],
+      ticket: num(m[2]),
+      label: 'finished and needs an independent review before it lands'
+    })
+
+  if ((m = /^"(.+?)"(?: \(#(\d+)\))? just finished a turn\. You promised/.exec(detail)))
+    return view({
+      kind: 'promise',
+      title: m[1],
+      ticket: num(m[2]),
+      label: 'finished a turn that a promise was waiting on'
+    })
+
+  if (/^"[^"]+"(?: and "[^"]+")+ all changed /.test(detail))
+    return view({
+      kind: 'overlap',
+      label: 'Several agents changed the same files; the combined result gets checked'
+    })
+
+  if ((m = /^The reviewer of "(.+?)" ended twice without a verdict/.exec(detail)))
+    return view({
+      kind: 'other',
+      title: m[1],
+      label: 'the review ended without a verdict, so the work is not verified'
+    })
+
+  if (/^Your review ended without a verdict line/.test(detail))
+    return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
+
+  const first = detail.split(/(?<=[.!?])\s/)[0] ?? detail
+  return view({ kind: 'other', label: first.length > 140 ? first.slice(0, 137) + '…' : first })
+}

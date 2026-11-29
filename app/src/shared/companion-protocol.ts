@@ -50,6 +50,12 @@ export type WireEventData =
        * what the person actually typed.
        */
       replyTo?: { role: 'user' | 'assistant'; text: string }
+      /**
+       * Sent by Superagent itself (a Conductor notice such as "[Superagent] … went idle"), not typed
+       * by the person: a device draws it as a quiet notice, not as the person's own bubble. Absent on
+       * everything the person wrote and on events from before this field; old devices ignore it.
+       */
+      source?: 'superagent'
     }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }

@@ -547,7 +547,8 @@ export function watchConductor(
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
   const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
-    return askFromDot(chatId, text)
+    // Everything Superagent says to an agent here is a notice, not the person: marked as such.
+    return askFromDot(chatId, text, [], 'superagent')
   }
   const keeper = createKeeper({
     db: getDb,

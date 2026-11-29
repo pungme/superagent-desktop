@@ -1472,7 +1472,13 @@ export interface CoveApi {
   /** A prompt that reached this session from somewhere other than this window (the phone). */
   onAgentUser: (
     id: string,
-    cb: (m: { id: string; text: string; from: string; imageCount: number }) => void
+    cb: (m: {
+      id: string
+      text: string
+      from: string
+      imageCount: number
+      source?: 'superagent'
+    }) => void
   ) => () => void
   /** Raw stderr from the Claude CLI — carries its real diagnostics (auth, org access…). */
   onAgentStderr: (id: string, cb: (chunk: string) => void) => () => void
@@ -2149,7 +2155,15 @@ const cove: CoveApi = {
     subscribe(`agent:event:${id}`, (event) => cb(event as Record<string, unknown>)),
   onAgentUser: (id, cb) =>
     subscribe(`agent:user:${id}`, (m) =>
-      cb(m as { id: string; text: string; from: string; imageCount: number })
+      cb(
+        m as {
+          id: string
+          text: string
+          from: string
+          imageCount: number
+          source?: 'superagent'
+        }
+      )
     ),
   onAgentStderr: (id, cb) => subscribe(`agent:stderr:${id}`, (chunk) => cb(chunk as string)),
   onAgentExit: (id, cb) => subscribe(`agent:exit:${id}`, (code) => cb(code as number)),

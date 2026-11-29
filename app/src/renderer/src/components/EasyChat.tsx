@@ -13,6 +13,8 @@ import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
+import { SystemNoticeRow } from './SystemNotice'
+import { isSystemNotice } from '../../../shared/system-notice'
 import { itemKeys, mergeTranscripts, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
@@ -115,6 +117,8 @@ interface ChatMessage {
   imageCount?: number
   replyTo?: { role: 'user' | 'assistant'; text: string } // WhatsApp-style quoted message
   system?: boolean // app-generated notice (e.g. a failed/empty turn), not from Claude
+  /** Sent by Superagent itself to the agent (a Conductor notice): drawn as a notice row, never as the person's bubble. */
+  source?: 'superagent'
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
   pinned?: boolean
   at?: number // when it arrived, for the hover timestamp (absent on older saved chats)
@@ -1861,8 +1865,10 @@ const MessageRow = memo(function MessageRow({
   onAnswer,
   onLightbox,
   cwd,
-  answersTo
+  answersTo,
+  workspaceId
 }: {
+  workspaceId?: string
   msg: ChatMessage
   /** Whether a reply opens by quoting one of the user's messages, and which.
    *  One function for the life of the chat: a new message from the user must
@@ -1913,6 +1919,16 @@ const MessageRow = memo(function MessageRow({
   // Whether anything hangs under the bubble (see .easy-msg-meta) that the gap
   // to the next row has to make room for.
   const hasMeta = (at !== null && showTime) || (isAssistant && !msg.streaming && !!msg.tokens)
+  // Superagent's own notices to the agent are not the person talking: a quiet line, no bubble.
+  if (!isAssistant && isSystemNotice(msg))
+    return (
+      <SystemNoticeRow
+        text={msg.text}
+        workspaceId={workspaceId}
+        at={at}
+        timeLabel={at !== null ? msgTime(at) : ''}
+      />
+    )
   return (
     <div
       className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${
@@ -4568,7 +4584,7 @@ export function EasyChat({
     void (async () => {
       const opening =
         itemsRef.current
-          .filter((it) => it.kind === 'msg' && it.msg.role === 'user')
+          .filter((it) => it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system)
           .map((it) => (it.kind === 'msg' ? it.msg.text : ''))
           .find((t) => t && t.trim()) ?? ''
       const cut = await useStore.getState().materializeBranch(workspaceId, chatId, opening)
@@ -4611,7 +4627,7 @@ export function EasyChat({
           offEvent = window.cove.onAgentEvent(id, (e) => handleEventRef.current(e))
           // A prompt typed on the paired phone: show it here too, and treat the
           // turn as ours to render (generating/thinking, exactly like a local send).
-          offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount }) => {
+          offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount, source }) => {
             setItems((prev) => [
               ...prev,
               {
@@ -4621,7 +4637,8 @@ export function EasyChat({
                   at: Date.now(),
                   role: 'user',
                   text,
-                  ...(imageCount ? { imageCount } : {})
+                  ...(imageCount ? { imageCount } : {}),
+                  ...(source ? { source, system: true } : {})
                 }
               }
             ])
@@ -5661,7 +5678,7 @@ export function EasyChat({
   let lastUserId: string | null = null
   for (let k = items.length - 1; k >= 0; k--) {
     const it = items[k]
-    if (it.kind === 'msg' && it.msg.role === 'user') {
+    if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system && !isSystemNotice(it.msg)) {
       lastUserId = it.msg.id
       break
     }
@@ -5943,6 +5960,7 @@ export function EasyChat({
           onLightbox={onRowLightbox}
           cwd={cwd}
           answersTo={answersTo}
+          workspaceId={workspaceId}
         />
       )
     }
