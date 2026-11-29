@@ -180,8 +180,9 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
       })
     const panel = page.getByTestId('conductor-panel')
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
-    // No invented numbers: a session shows its title (and its tracker key, when it has one).
-    await expect(panel).not.toContainText('#101')
+    // A session shows its title, its tracker key when it has one, and the number the Conductor
+    // says (#101), so what it mentions can be matched.
+    await expect(panel).toContainText('#101')
     await expect(panel).toContainText('Fix the header')
     await expect(panel).toContainText('Pricing page')
     await expect(panel).toContainText('Waiting on the design')

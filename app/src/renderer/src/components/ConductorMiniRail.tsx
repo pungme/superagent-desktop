@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
-import { titleWithoutKey, trackerKey, type ConductorSession } from '../../../shared/conductor'
+import {
+  ticketLabel,
+  titleWithoutKey,
+  trackerKey,
+  type ConductorSession
+} from '../../../shared/conductor'
 
 /**
  * The sessions as a slim rail beside Main while a page, file or board takes the big surface:
@@ -50,7 +55,7 @@ export function ConductorMiniRail({
           <button
             key={s.chatId}
             className={`cd-dot ${s.status}`}
-            title={`${titleWithoutKey(s.title) || 'Untitled'} · ${s.status === 'needs-you' ? 'needs you' : s.status}`}
+            title={`${titleWithoutKey(s.title) || 'Untitled'}${s.ticket != null ? ' ' + ticketLabel(s.ticket) : ''} · ${s.status === 'needs-you' ? 'needs you' : s.status}`}
             data-testid="conductor-rail-dot"
             onClick={() => onOpen(s.chatId)}
           >

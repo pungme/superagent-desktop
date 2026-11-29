@@ -115,6 +115,8 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     for (const id of ['conductor-panel', 'conductor-mainhead', 'sidebar-conductor'])
       for (const word of [/\bSessions?\b/, /\bMain\b/])
         await expect(page.getByTestId(id)).not.toContainText(word)
+    // Each row carries the agent's number, the one the Conductor says (#101…).
+    await expect(page.locator('.cr-when', { hasText: /#10\d/ })).toHaveCount(3)
     await shot(page, 'small-light')
 
     // Long titles are cut with an ellipsis, never wider than the row.
@@ -126,6 +128,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     // Open an agent and come back.
     await page.getByTestId('conductor-session').first().locator('.cr-open').click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()
+    await expect(page.getByTestId('agent-number')).toContainText(/#10\d/)
     await shot(page, 'small-inspector')
     await page
       .getByRole('button', { name: /Agents/ })

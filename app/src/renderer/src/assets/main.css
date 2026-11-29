@@ -20077,3 +20077,10 @@ button.easy-run-agent {
 .cr-icon.chat { background: rgba(224, 112, 160, 0.15); color: #d05a90; }
 .cr-top .cr-icon { align-self: center; }
 .cr.cr-mini .cr-icon { margin-left: -1px; }
+
+/* An agent's number, as the Conductor says it (#106): small and quiet. */
+.cd-num {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}

@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { titleWithoutKey, trackerKey, type ConductorSession } from '../../../shared/conductor'
+import {
+  ticketLabel,
+  titleWithoutKey,
+  trackerKey,
+  type ConductorSession
+} from '../../../shared/conductor'
 import { useStore } from '../state'
 import { Markdown } from './Markdown'
 
@@ -105,6 +110,15 @@ export function SessionInspector({
       </div>
       <div className="cd-insp-title">
         {key && <b className="cd-ticket">{key}</b>}
+        {session.ticket != null && (
+          <span
+            className="cd-num"
+            data-testid="agent-number"
+            title="The number the Conductor uses for this agent"
+          >
+            {ticketLabel(session.ticket)}
+          </span>
+        )}
         {session.branch && <code className="cd-branch">{session.branch}</code>}
         <span className={`cd-state ${session.status}`}>
           <i />

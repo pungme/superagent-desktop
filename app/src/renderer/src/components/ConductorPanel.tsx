@@ -6,6 +6,7 @@ import {
   groupSessions,
   humanApproval,
   plainText,
+  ticketLabel,
   titleWithoutKey,
   trackerKey,
   type ConductorSession
@@ -170,7 +171,7 @@ export function ConductorPanel({
           data-chat={s.chatId}
           data-status={s.status}
           data-testid="conductor-session"
-          title={`${key ? key + ' ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + plainText(s.summary) : ''}`}
+          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${groupSessions([s])[0]?.label}${s.summary ? ' · ' + plainText(s.summary) : ''}`}
           onClick={() => {
             setPicked(s.chatId)
             setInspecting(s.chatId)
@@ -219,7 +220,12 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               <span className="cr-when">
-                {[key, s.messages ? `${s.messages.toLocaleString()} msgs` : '', when(s.updatedAt)]
+                {[
+                  key,
+                  s.ticket != null ? ticketLabel(s.ticket) : '',
+                  s.messages ? `${s.messages.toLocaleString()} msgs` : '',
+                  when(s.updatedAt)
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </span>
