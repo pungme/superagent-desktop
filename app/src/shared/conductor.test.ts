@@ -182,6 +182,17 @@ describe('asking: clickable choices, never a prose question', () => {
   })
 })
 
+describe('numbers: the person sees them, always with the title first', () => {
+  it('lets Main use a session number, paired with its title the first time', () => {
+    const p = conductorPrompt('auto')
+    expect(p).toContain('The person sees each session\'s number (#106) in the app')
+    expect(p).toContain('"Agents list redesign (#106)"')
+    expect(p).toContain('the title alone')
+    expect(p).toContain('Never write a number the list above does not give you')
+    expect(p).not.toContain('only handles for your tools')
+  })
+})
+
 describe('routing checklist', () => {
   it('is explicit and in order, biased to more sessions, and names the wrong cases', () => {
     const p = conductorPrompt('auto')

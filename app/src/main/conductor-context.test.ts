@@ -22,9 +22,10 @@ vi.mock('./store', () => ({
   openCards: () => []
 }))
 
-const { conductorTurnPrefix } = await import('./conductor-tools')
+const { conductorTurnPrefix, remindOfPromises } = await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
-const { enableConductor, remember } = await import('./conductor-store')
+const { enableConductor, remember, connectChat } = await import('./conductor-store')
+const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
 const { conductorPrompt } = await import('../shared/conductor')
 
 beforeEach(() => {
@@ -75,6 +76,54 @@ describe('Main keeps its context', () => {
     noteAttachments('main', 'look', ['/nonexistent/paste-9.png'])
     noteAttachments('other', 'x', ['/tmp/x.png'])
     expect(conductorTurnPrefix('main', '')).not.toContain('Pictures the person sent earlier')
+  })
+
+  it('shows open promises on every message, and a finished session reminds Main of its own', async () => {
+    const db = h.db as Database.Database
+    db.prepare(
+      "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('wk', 'w1', 'Sidebar shots', 2)"
+    ).run()
+    connectChat(db as never, 'w1', 'wk') // becomes #101
+    const what = 'Show the sidebar screenshots'
+    remember(
+      db as never,
+      'w1',
+      promiseKey(what),
+      'promise',
+      formatPromise({
+        what,
+        waitingOn: '#101',
+        doneWhen: 'the screenshots are saved in its folder'
+      })
+    )
+    const p = conductorTurnPrefix('main', 'where is the screenshot?')
+    expect(p).toContain('Open promises')
+    expect(p).toContain('Show the sidebar screenshots (waiting on: #101')
+
+    const said: { chat: string; text: string }[] = []
+    await remindOfPromises('wk', async (chat, text) => (said.push({ chat, text }), { ok: true }))
+    expect(said).toHaveLength(1)
+    expect(said[0].chat).toBe('main')
+    expect(said[0].text).toContain('You promised: "Show the sidebar screenshots"')
+    expect(said[0].text).toContain('close the promise')
+
+    // A session nothing waits on says nothing.
+    db.prepare(
+      "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('wk2', 'w1', 'Other', 3)"
+    ).run()
+    connectChat(db as never, 'w1', 'wk2')
+    await remindOfPromises('wk2', async (chat, text) => (said.push({ chat, text }), { ok: true }))
+    expect(said).toHaveLength(1)
+  })
+
+  it('teaches Main to follow through', () => {
+    const p = conductorPrompt('auto')
+    expect(p).toContain('Follow through without being asked')
+    expect(p).toContain('conductor_promise')
+    expect(p).toContain('conductor_close_promise')
+    expect(p).toContain('show screenshots inline as markdown images')
+    expect(p).toContain('answer from the promise list first')
+    expect(p).toContain('A promise marked STALE gets a one-line status')
   })
 
   it('tells Main to open attachments, save decisions at once and recall before answering', () => {

@@ -42,6 +42,14 @@ import { conductorPrompt } from '../shared/conductor'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { setAttachmentSink } from './attachment-log'
+import {
+  describePromises,
+  formatPromise,
+  parsePromise,
+  promiseKey,
+  promisesWaitingOn,
+  type Promise_
+} from '../shared/conductor-promises'
 import { existsSync } from 'node:fs'
 
 /**
@@ -64,6 +72,38 @@ const said = (text: string, isError = false): Result => ({
   ...(isError ? { isError } : {}),
   content: [{ type: 'text', text }]
 })
+
+/**
+ * A session finished a turn: tell Main about the promises that wait on it, so it checks them and
+ * closes the loop now rather than when the person asks. Silent when nothing waits on it.
+ */
+export async function remindOfPromises(
+  chatId: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<void> {
+  try {
+    const info = conductorOfWorker(getDb(), chatId)
+    if (!info) return
+    const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
+      (r) => r.chatId === chatId
+    )
+    const mine = promisesWaitingOn(openPromises(info.workspaceId), {
+      ticket: row?.ticket ?? null,
+      chatId
+    })
+    if (!mine.length) return
+    await send(
+      info.chatId,
+      `[Superagent] "${row?.title || 'A session'}" just finished a turn. You promised: ${mine
+        .map((p) => `"${p.what}" (done when: ${p.doneWhen})`)
+        .join(
+          '; '
+        )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, say nothing and keep it.`
+    )
+  } catch {
+    // a reminder that cannot be sent is tried again on the next message
+  }
+}
 
 /** Chats waiting on a yes or no from the person (an approval is open). */
 const needsYou = new Set<string>()
@@ -131,6 +171,7 @@ export function watchConductor(
         if (text && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
           recordSession(chatId)
+          void remindOfPromises(chatId, send)
         }
         touch(chatId)
       } catch {
@@ -352,6 +393,13 @@ setAttachmentSink((chatId, text, paths) => {
   remember(getDb(), info.workspaceId, ATTACH_KEY, 'fact', lines.join('\n'))
 })
 
+/** The open promises of a project, oldest first. */
+export function openPromises(workspaceId: string): Promise_[] {
+  return recall(getDb(), workspaceId, { kind: 'promise', limit: 200 })
+    .map(parsePromise)
+    .sort((a, b) => a.updatedAt - b.updatedAt)
+}
+
 /** The saved pictures that still exist, newest last, as lines for the turn prefix. */
 export function attachmentLines(workspaceId: string): string[] {
   const row = recall(getDb(), workspaceId, { limit: 500 }).find((r) => r.key === ATTACH_KEY)
@@ -404,6 +452,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
         .map((r) => `[${r.kind}] ${r.key}\n${r.text.slice(0, 1200)}`)
         .join('\n\n')}`
     )
+  const promised = describePromises(openPromises(info.workspaceId))
+  if (promised) parts.push(promised)
   // What the person decided, preferred or directed, newest first: short, so it survives compaction.
   const decided = recall(getDb(), info.workspaceId, { limit: 500 })
     .filter((r) => r.kind === 'decision' || r.kind === 'preference' || r.kind === 'plan')
@@ -710,6 +760,52 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       remember(getDb(), ws, key, kind, text)
       return said(`Remembered "${key}".`)
     }
+  )
+
+  server.registerTool(
+    'conductor_promise',
+    {
+      description:
+        'Write down a promise the moment you make it: you told the person you will do something later ("I\'ll show you when it\'s there", "I\'ll cut the beta when both are done", "I\'ll rename it") or you asked a session to produce something. It is shown to you again with every message and when the session it waits on finishes, so you close the loop without being asked. Saving the same `what` again updates it (progress).',
+      inputSchema: {
+        what: z.string().min(1).max(200).describe('What you will do or what you asked for'),
+        waitingOn: z
+          .string()
+          .max(120)
+          .optional()
+          .describe('The session it waits on as "#101", or words like "both agents"'),
+        doneWhen: z
+          .string()
+          .min(1)
+          .max(300)
+          .describe(
+            'What done looks like: the files exist, the agent reported, the commits are on main'
+          )
+      }
+    },
+    async ({ what, waitingOn, doneWhen }) => {
+      remember(
+        getDb(),
+        ws,
+        promiseKey(what),
+        'promise',
+        formatPromise({ what, waitingOn: waitingOn ?? '', doneWhen })
+      )
+      return said(`Promise noted: ${what}.`)
+    }
+  )
+
+  server.registerTool(
+    'conductor_close_promise',
+    {
+      description:
+        'Remove a promise once you have done the follow-up and told the person (or it no longer applies). Pass the same words as `what`.',
+      inputSchema: { what: z.string().min(1).max(200) }
+    },
+    async ({ what }) =>
+      forget(getDb(), ws, promiseKey(what))
+        ? said(`Closed: ${what}.`)
+        : said('No such promise. The open ones are listed in the Conductor state.', true)
   )
 
   server.registerTool(

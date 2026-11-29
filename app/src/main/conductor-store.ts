@@ -293,7 +293,8 @@ export const MEMORY_KINDS = [
   'preference',
   'structure',
   'plan',
-  'history'
+  'history',
+  'promise'
 ] as const
 export type MemoryKind = (typeof MEMORY_KINDS)[number]
 export interface MemoryEntry {

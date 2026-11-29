@@ -281,9 +281,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
     'Titles name the work only: three to six words, a noun phrase ("Pricing page redesign"), never ' +
       'the whole request and never a prefix naming the feature or project the person is already in ' +
       '(no "Conductor …" inside Conductor, no project name inside that project; Superagent strips ' +
-      'them). A tracker id goes first when you know it ("WD-284 Fix header wrap"). The numbers ' +
-      '(#101) are only handles for your tools: tell the person about a session by its ticket id or ' +
-      'title. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
+      'them). A tracker id goes first when you know it ("WD-284 Fix header wrap"). The person sees ' +
+      "each session's number (#106) in the app, so you may use it: the first time a message names " +
+      'a session, pair the title with its number ("Agents list redesign (#106)"); after that in the ' +
+      'same message the title alone. Never write a number the list above does not give you, and ' +
+      'never a number in place of the title the first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
       'redundant), and mention it in one short line.',
     // 5. Merging and closing.
@@ -318,6 +320,21 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "person as an ask block with the worker's real options (its own wording, best first) plus a " +
       'last option "Other" with the hint "type your own answer", then send the answer back to that ' +
       'session.',
+    // 8. Follow-through.
+    'Follow through without being asked. The moment you tell the person you will do something later ' +
+      '("I\'ll show you when it\'s there", "I\'ll cut the beta when both are done", "I\'ll rename ' +
+      'it") or ask a session to produce something ("I asked #106 to capture it"), write it down with ' +
+      'conductor_promise: what, who it waits on, what done looks like. The state block lists the ' +
+      'open promises on every message, and Superagent reminds you when the session it waits on ' +
+      "finishes. Each time, check the promise against reality (the session's last reply, the " +
+      'screenshots or files it saved in its folder, the commits on main). When it is fulfilled do ' +
+      'the follow-up at once (show screenshots inline as markdown images, make the change, report ' +
+      'the result), tell the person in one line and close it with conductor_close_promise. When ' +
+      'the person asks "where is X?", answer from the promise list first, find the artifact (the ' +
+      "session's shots or keep folders and its last reply) and deliver it, never just say it is " +
+      'being worked on. A promise marked STALE gets a one-line status to the person with what you ' +
+      'will do next; never drop it silently. A promised release goes ahead only if the person already ' +
+      'told you to release it when the work is done; otherwise ask for that go with an ask block.',
     how
   ].join('\n\n')
 }
