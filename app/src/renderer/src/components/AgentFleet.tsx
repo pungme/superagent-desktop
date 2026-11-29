@@ -176,7 +176,9 @@ export function AgentFleetStrip({
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
       const r = el.getBoundingClientRect()
-      setTip({ id, x: r.left + r.width / 2, y: Math.max(8, r.bottom + 6) })
+      // Below the header card, so it never covers the agent's title.
+      const card = el.closest('.cd-insp')?.querySelector('.oa-card')?.getBoundingClientRect()
+      setTip({ id, x: r.left + r.width / 2, y: Math.max(r.bottom, card?.bottom ?? 0) + 6 })
     }, 140)
   }
   const hide = (): void => {

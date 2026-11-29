@@ -351,13 +351,19 @@
   to { transform: rotate(360deg); }
 }
 /* Needs you: an amber ring that breathes, and a badge. */
-.of-chip.needs-you {
-  border-color: rgba(224, 145, 47, 0.55);
+.of-chip.needs-you::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1.5px rgba(224, 145, 47, 0.7);
+  background: rgba(224, 145, 47, 0.1);
+  pointer-events: none;
   animation: of-ring 2.2s ease-in-out infinite;
 }
 @keyframes of-ring {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(224, 145, 47, 0.35); }
-  50% { box-shadow: 0 0 0 3px rgba(224, 145, 47, 0.12); }
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
 }
 .of-badge {
   position: absolute;
@@ -506,9 +512,8 @@
   height: 8px;
   box-shadow: none;
 }
-.of.narrow .of-chip.needs-you {
-  border-color: transparent;
-  animation: none;
+.of.narrow .of-chip.needs-you::after {
+  content: none;
 }
 .of.narrow .of-chip.needs-you .of-dot {
   animation: of-dot-breathe 1.6s ease-in-out infinite;
@@ -607,7 +612,7 @@ html[data-win-hidden] .cd-insp *::before {
     opacity: 1;
   }
   .oa-card.needs-you::after,
-  .of-chip.needs-you,
+  .of-chip.needs-you::after,
   .of.narrow .of-chip.needs-you .of-dot,
   .of-ask > i,
   .oa-pill.working i {
@@ -642,4 +647,47 @@ html[data-win-hidden] .cd-insp *::before {
 }
 .oa-narrow .oa-gut-a .oa-line {
   top: 17px;
+}
+
+/* The chips live in the header row, where main.css styles every button (.cd-insp-head button):
+   take all of that back so every chip is the same 28 px square, centred on the row's line. */
+.cd-insp-head .of .of-chip {
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 0;
+}
+.cd-insp-head .of .of-chip:hover {
+  background: var(--hover);
+}
+.cd-insp-head .of .of-chip.here {
+  background: var(--active, var(--hover));
+  border-color: var(--text-tertiary);
+}
+.cd-insp-head .of.narrow .of-chip {
+  width: 16px;
+  height: 22px;
+  border-radius: 6px;
+}
+.oa-top .cd-insp-head,
+.oa-top .cd-insp-head .of,
+.oa-top .cd-insp-head .of-scroll,
+.oa-top .cd-insp-head .of-sum {
+  align-items: center;
+}
+.oa-top .cd-insp-head .of-sum,
+.oa-top .cd-insp-back {
+  line-height: 28px;
+}
+.oa-top .cd-insp-back {
+  padding-top: 0;
+  padding-bottom: 0;
+  height: 28px;
 }
