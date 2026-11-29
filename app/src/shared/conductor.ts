@@ -7,6 +7,7 @@
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { STATE_WORD, type AgentState } from './conductor-state'
+import type { AgentProgress } from './agent-progress'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -89,6 +90,11 @@ export interface ConductorSession {
   keptReason?: string
   /** Its worktree folder was cleaned up after it finished; its next message cuts a fresh one. */
   folderGone?: boolean
+  /**
+   * Estimated progress ("56% done", "~30%" when guessed; shared/agent-progress.ts). Absent when there
+   * is no honest number; older phones ignore it.
+   */
+  progress?: AgentProgress
 }
 
 /** The person's local main is this far behind its remote (shown quietly, with a Pull they ask for). */

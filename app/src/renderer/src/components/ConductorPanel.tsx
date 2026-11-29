@@ -1,3 +1,4 @@
+import { ProgressEdge, ProgressText } from './AgentProgress'
 import { Choices } from './Choices'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
@@ -523,6 +524,7 @@ export function ConductorPanel({
       >
         <i className="cr-bloom" aria-hidden="true" />
         {working && <i className="cr-flow" aria-hidden="true" />}
+        <ProgressEdge progress={s.progress} />
         <button
           className="cr-open"
           onClick={() => {
@@ -642,6 +644,12 @@ export function ConductorPanel({
               </span>
             )}
             <span className="cr-when">
+              {s.progress && s.status !== 'closed' && (
+                <>
+                  <ProgressText progress={s.progress} />
+                  {' · '}
+                </>
+              )}
               {[
                 key,
                 s.ticket != null ? ticketLabel(s.ticket) : '',

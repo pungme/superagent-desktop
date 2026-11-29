@@ -19,8 +19,11 @@ import {
   isAgentTopic,
   PICKABLE_TOPICS,
   type AgentTopic,
+  groupOf,
   type ConductorSession
 } from '../shared/conductor'
+import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
+import { createProgress } from './agent-progress'
 import {
   cachedGit,
   forgetGit,
@@ -91,6 +94,29 @@ import {
   workerLoadNote,
   type ConductorLoad
 } from '../shared/conductor-load'
+
+/** Each agent's estimated progress, fed by its events (watchConductor), read by sessionsOf. */
+const progress = createProgress({
+  tail: (chatId, n) => tailChatEvents(chatId, n),
+  kvGet: (k) => kvGet(k),
+  kvSet: (k, v) => kvSet(k, v),
+  changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
+})
+/** Which project a worker belongs to, remembered briefly: events come many to a second. */
+const workerOf = new Map<string, { ws: string | null; at: number }>()
+function workerWorkspace(chatId: string): string | null {
+  const hit = workerOf.get(chatId)
+  const t = Date.now()
+  if (hit && t - hit.at < 10_000) return hit.ws
+  let ws: string | null = null
+  try {
+    ws = conductorOfWorker(getDb(), chatId)?.workspaceId ?? null
+  } catch {
+    ws = null
+  }
+  workerOf.set(chatId, { ws, at: t })
+  return ws
+}
 import { conductorPrompt } from '../shared/conductor'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
@@ -629,6 +655,16 @@ export function summaryOf(text: string): string {
  * finishes a turn leaves a one-line summary, and one that is waiting on an approval shows as
  * "Needs you". The emitters are handed in (index.ts), not imported: see setGeneratingProbe.
  */
+const PROGRESS_KINDS = new Set([
+  'user',
+  'assistant',
+  'tool',
+  'tool_result',
+  'diff',
+  'file',
+  'turn_end'
+])
+
 export function watchConductor(
   logBus: EventEmitter,
   hookBus: EventEmitter,
@@ -651,7 +687,9 @@ export function watchConductor(
     db: getDb,
     isGenerating: (id) => isGenerating(id),
     hasOpenApproval: (id) => needsYou.has(id) || openApproval(id) !== undefined,
-    send,
+    // A nudge to an agent with no task list also asks it to say where it is.
+    send: (chatId, text) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) =>
@@ -677,6 +715,10 @@ export function watchConductor(
       // the store is gone (quitting)
     }
     if (data.kind === 'assistant' || data.kind === 'user') askCache.delete(chatId)
+    if (PROGRESS_KINDS.has(data.kind)) {
+      const ws = workerWorkspace(chatId)
+      if (ws) progress.onEvent(ws, chatId, data)
+    }
     if (data.kind === 'user') {
       // It works again: a mark and Conductor's "Needs you" note no longer hold.
       try {
@@ -1027,6 +1069,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
     // A limit line is not where the work stands (the card says so with its own chip).
     const summary = r.summary && !limitLine(r.summary) ? r.summary : ''
     const preview = summary ? undefined : previewOf(r.chatId)
+    const state = stateFields(r, git.unmerged)
     return {
       chatId: r.chatId,
       title: r.title,
@@ -1034,12 +1077,13 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       summary,
       // Always a key, worked out again on every launch unless the Conductor set one.
       icon: topicOf(r.chatId, r.title, r.icon),
+      progress: progress.progressOf(info.workspaceId, r.chatId, groupOf(state)),
       // Sessions from before summaries were kept still say something: their last message.
       preview: preview && !limitLine(preview) ? preview : undefined,
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
-      ...stateFields(r, git.unmerged),
+      ...state,
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.
       branch: git.branch,
@@ -1573,7 +1617,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
-      const task = guarded.text
+      // Every worker is asked for something its progress can be read from.
+      const task = /\bProgress: keep a task list\b/.test(guarded.text)
+        ? guarded.text
+        : `${guarded.text}\n\n${PROGRESS_BRIEF}`
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
@@ -2243,6 +2290,16 @@ export interface ConductorOverview {
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
    *  conductor.send. Absent when none; older phones ignore it. */
   asks?: { chatId: string; title: string; ticket: number | null; ask: ChoiceSpec }[]
+  /** Live agents' estimated progress (only those with an honest number). Absent when none; older
+   *  phones ignore it. */
+  progress?: {
+    chatId: string
+    title: string
+    ticket: number | null
+    pct: number
+    approx?: boolean
+    needsYou?: boolean
+  }[]
 }
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
@@ -2257,11 +2314,23 @@ export function conductorOverview(): ConductorOverview[] {
     const states = live.map(stateOfRow)
     const count = (k: AgentState): number => states.filter((x) => x === k).length
     const asks: NonNullable<ConductorOverview['asks']> = []
-    for (const r of live) {
-      if (isGenerating(r.chatId)) continue
+    const moving: NonNullable<ConductorOverview['progress']> = []
+    live.forEach((r, i) => {
+      // The same state the cards use, so the hover and the phone read the same number.
+      const p = progress.progressOf(w.id, r.chatId, states[i])
+      if (p)
+        moving.push({
+          chatId: r.chatId,
+          title: r.title,
+          ticket: r.ticket,
+          pct: p.pct,
+          ...(p.approx ? { approx: true } : {}),
+          ...(p.needsYou ? { needsYou: true } : {})
+        })
+      if (isGenerating(r.chatId)) return
       const ask = pendingAskOf(r.chatId)
       if (ask) asks.push({ chatId: r.chatId, title: r.title, ticket: r.ticket, ask })
-    }
+    })
     out.push({
       workspaceId: w.id,
       name: w.name,
@@ -2274,7 +2343,8 @@ export function conductorOverview(): ConductorOverview[] {
       done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
       needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
-      ...(asks.length ? { asks } : {})
+      ...(asks.length ? { asks } : {}),
+      ...(moving.length ? { progress: moving } : {})
     })
   }
   return out

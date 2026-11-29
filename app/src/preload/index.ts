@@ -1381,6 +1381,15 @@ export interface CoveApi {
       waiting?: number
       idle?: number
       done?: number
+      /** Live agents' estimated progress, when they have an honest number. */
+      progress?: {
+        chatId: string
+        title: string
+        ticket: number | null
+        pct: number
+        approx?: boolean
+        needsYou?: boolean
+      }[]
     }[]
   >
   conductorPeek: (chatId: string) => Promise<string>

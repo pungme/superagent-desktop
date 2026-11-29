@@ -1,4 +1,5 @@
 import { useSidebarKey } from '../lib/sidebar-key'
+import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
 import { overviewParts, overviewText } from '../../../shared/conductor-overview'
@@ -2523,6 +2524,7 @@ function ConductorRow({
     done?: number
     reviewing?: number
     needsFixes?: number
+    progress?: ProgressLine[]
   }
   here: boolean
   open: () => void
@@ -2562,7 +2564,7 @@ function ConductorRow({
     <button
       className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
-      title={`${row.name}: ${overviewText(row)}`}
+      title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
     >
       <span className="sidebar-conductor-icon">
@@ -2617,6 +2619,7 @@ function ConductorSection(): React.JSX.Element | null {
       waiting?: number
       idle?: number
       done?: number
+      progress?: ProgressLine[]
     }[]
   >([])
   const [open, setOpen] = useState(true)

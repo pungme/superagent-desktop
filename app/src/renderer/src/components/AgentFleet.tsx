@@ -15,6 +15,8 @@ import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
 import { PILL, fleetCounts, fleetOrder } from '../lib/agent-fleet'
 import { slotPill } from '../../../shared/conductor-load'
+import { ProgressEdge, ProgressRing, ProgressText } from './AgentProgress'
+import { progressWords } from '../../../shared/agent-progress'
 import './agent-open.css'
 import './agent-state.css'
 
@@ -83,6 +85,7 @@ export function AgentHeaderCard({
         data-status={g}
       >
         {lit && <i key={cueN} className="oa-bloom" aria-hidden="true" />}
+        <ProgressEdge progress={g === 'closed' ? undefined : session.progress} />
         <span className="oa-tile">
           <AgentIcon topic={agentTopic(session)} size={34} />
         </span>
@@ -115,9 +118,20 @@ export function AgentHeaderCard({
             )}
           </div>
           <p className="oa-quiet" data-testid="agent-position">
-            {index >= 0
-              ? `Agent ${index + 1} of ${total} · reporting to Conductor`
-              : 'Closed · was reporting to Conductor'}
+            {index >= 0 ? (
+              <>
+                {`Agent ${index + 1} of ${total} · `}
+                {session.progress && (
+                  <>
+                    <ProgressText progress={session.progress} words />
+                    {' · '}
+                  </>
+                )}
+                reporting to Conductor
+              </>
+            ) : (
+              'Closed · was reporting to Conductor'
+            )}
           </p>
         </div>
       </header>
@@ -239,7 +253,7 @@ export function AgentFleetStrip({
                 data-chat={s.chatId}
                 data-status={g}
                 aria-current={here ? 'true' : undefined}
-                aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g].toLowerCase()}. ${step}`}
+                aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}`}
                 onClick={() => {
                   hide()
                   if (!here) onSwitch(s.chatId)
@@ -252,6 +266,7 @@ export function AgentFleetStrip({
                 onBlur={hide}
               >
                 {g === 'working' && <i className="of-orbit" aria-hidden="true" />}
+                <ProgressRing progress={g === 'closed' ? undefined : s.progress} />
                 {!narrow && <AgentIcon topic={agentTopic(s)} size={22} />}
                 <i className={`of-dot ${g}`} aria-hidden="true" />
                 {g === 'needs-you' && !narrow && (
@@ -281,7 +296,7 @@ export function AgentFleetStrip({
         <Tip
           at={tip}
           title={titleWithoutKey(tipOf.title) || 'Untitled'}
-          step={stepOf(tipOf, busy[tipOf.chatId]?.doing)}
+          step={`${tipOf.progress && groupOf(tipOf) !== 'closed' ? `${progressWords(tipOf.progress)} · ` : ''}${stepOf(tipOf, busy[tipOf.chatId]?.doing)}`}
           status={groupOf(tipOf)}
         />
       )}
