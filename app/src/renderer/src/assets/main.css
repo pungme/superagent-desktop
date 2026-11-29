@@ -19670,6 +19670,7 @@ button.easy-run-agent {
   background: var(--text-tertiary);
 }
 .cd-spine {
+  overflow: hidden;
   position: absolute;
   left: 7px;
   top: 9px;
@@ -19770,6 +19771,7 @@ button.easy-run-agent {
   outline: none;
 }
 .cr-dot {
+  position: relative;
   flex: none;
   width: 8px;
   height: 8px;
@@ -20163,3 +20165,216 @@ button.easy-run-agent {
 .cr-mini-card .at-strip { margin-top: 0; }
 .cr-pics { padding: 0 8px 6px 34px; }
 .cr-pics .at-strip { margin-top: 0; }
+
+/* ── The conductor's baton ─────────────────────────────────────────────────────────────────
+   Instructing an agent sends a pulse down the spine and along its elbow, then the row blooms and
+   holds a calm glow; an agent that reports back sends one the other way. Transform and opacity
+   only. One accent for "just instructed", the same in light and dark, and not an error colour. */
+.cd-tree {
+  --cue: #8f86f2;
+  --cue-rgb: 143, 134, 242;
+}
+.cd-pulses {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.cd-pulse {
+  position: absolute;
+  left: 3.5px;
+  top: 5.5px;
+  width: 7px;
+  height: 7px;
+  margin-left: 0;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 8px 2px var(--c);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: cd-pulse-out var(--dur) cubic-bezier(0.65, 0, 0.35, 1) var(--delay) both;
+}
+.cd-tree.mini .cd-pulse { left: 1.5px; }
+.cd-pulse.back {
+  animation-name: cd-pulse-back;
+}
+@keyframes cd-pulse-out {
+  0% { opacity: 0; transform: translate(-14px, 0) scale(0.7); }
+  12% { opacity: 1; transform: translate(0, 0) scale(1); }
+  82% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
+}
+@keyframes cd-pulse-back {
+  0% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
+  18% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
+  88% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-14px, 0) scale(0.7); }
+}
+/* The ring on the Conductor's own node, as a pulse leaves or lands. */
+.cd-ping {
+  position: absolute;
+  left: 3px;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid var(--c);
+  opacity: 0;
+  animation: cd-ping 0.7s ease-out var(--delay) both;
+}
+.cd-tree.mini .cd-ping { left: 1px; }
+@keyframes cd-ping {
+  0% { opacity: 0.9; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.6); }
+}
+
+/* The row blooms once the pulse lands, holds a gentle glow, then fades (~3 s). */
+.cr-bloom {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background: rgba(var(--cue-rgb, 143, 134, 242), 0.1);
+  box-shadow: inset 0 0 0 1px rgba(var(--cue-rgb, 143, 134, 242), 0.45);
+  opacity: 0;
+  pointer-events: none;
+}
+.cr.cued .cr-bloom {
+  animation: cr-bloom 3.1s ease-in-out var(--cue-delay, 0ms) both;
+}
+@keyframes cr-bloom {
+  0% { opacity: 0; transform: scale(0.97); }
+  12% { opacity: 1; transform: scale(1.015); }
+  22% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.75; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
+}
+/* A fresh agent: the wire draws itself in first, then the row grows in. */
+.cr.fresh {
+  animation: cr-grow 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.35s both;
+}
+.cr.fresh::before {
+  transform-origin: 0 0;
+  animation: cr-wire 0.45s ease-out both;
+}
+@keyframes cr-grow {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cr-wire {
+  from { transform: scaleY(0); opacity: 0.3; }
+  to { transform: none; opacity: 1; }
+}
+
+/* Needs you: a soft amber breath until answered. */
+.cr.needs-you:not(.cr-mini)::after,
+.cr.cr-mini.needs-you::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background: rgba(224, 145, 47, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(224, 145, 47, 0.38);
+  pointer-events: none;
+  animation: cr-breathe 2.8s ease-in-out infinite;
+}
+@keyframes cr-breathe {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
+}
+
+/* A changed status: the old colour fades out over the new one, with a small pop. */
+.cr-dot.shift {
+  animation: cr-dot-pop 0.7s ease-in-out var(--cue-delay, 0ms) both;
+}
+.cr-dot.shift::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--from);
+  animation: cr-dot-from 0.7s ease-in-out var(--cue-delay, 0ms) both;
+}
+@keyframes cr-dot-pop {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.7); }
+}
+@keyframes cr-dot-from {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Working: a small light runs down the elbow, and along the spine. */
+.cr-flow {
+  position: absolute;
+  left: -16.5px;
+  top: -4px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #5b8def;
+  box-shadow: 0 0 5px 1px rgba(91, 141, 239, 0.7);
+  opacity: 0;
+  pointer-events: none;
+  animation: cr-flow 2.4s ease-in-out infinite;
+}
+.cr.cr-mini .cr-flow { left: -14.5px; animation-name: cr-flow-mini; }
+@keyframes cr-flow {
+  0% { opacity: 0; transform: translate(0, 0); }
+  10% { opacity: 1; }
+  45% { opacity: 1; transform: translate(0, 19px); }
+  70% { opacity: 0.9; transform: translate(9px, 22px); }
+  85%, 100% { opacity: 0; transform: translate(22px, 22px); }
+}
+@keyframes cr-flow-mini {
+  0% { opacity: 0; transform: translate(0, 0); }
+  10% { opacity: 1; }
+  45% { opacity: 1; transform: translate(0, 13px); }
+  70% { opacity: 0.9; transform: translate(6px, 16px); }
+  85%, 100% { opacity: 0; transform: translate(15px, 16px); }
+}
+.cd-spine-flow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 48px;
+  background: linear-gradient(to bottom, transparent, rgba(91, 141, 239, 0.9), transparent);
+  animation: cd-spine-flow 3.2s linear infinite;
+}
+@keyframes cd-spine-flow {
+  from { transform: translateY(-48px); }
+  to { transform: translateY(var(--tree-h, 600px)); }
+}
+/* A hidden window keeps no loop running. */
+html[data-win-hidden] .cd-tree *,
+html[data-win-hidden] .cd-tree *::after {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-pulses,
+  .cr-flow,
+  .cd-spine-flow {
+    display: none;
+  }
+  /* Instant highlight, no travel; the glow is still shown, then removed with the class. */
+  .cr.cued .cr-bloom,
+  .cr.fresh,
+  .cr.fresh::before,
+  .cr-dot.shift,
+  .cr-dot.shift::after {
+    animation: none;
+  }
+  .cr.cued .cr-bloom {
+    opacity: 1;
+  }
+  .cr-dot.shift::after {
+    display: none;
+  }
+  .cr.needs-you::after {
+    animation: none !important;
+    opacity: 1;
+  }
+}

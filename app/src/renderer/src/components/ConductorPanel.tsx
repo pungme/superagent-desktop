@@ -67,6 +67,22 @@ function MiniImages({
   )
 }
 
+interface Pulse {
+  id: number
+  dir: 'send' | 'back'
+  y: number
+  x: number
+  dur: number
+  delay: number
+  color: string
+}
+const STATUS_COLOR: Record<string, string> = {
+  working: '#5b8def',
+  'needs-you': '#e0912f',
+  done: '#3ecf8e',
+  idle: '#8b8f99'
+}
+
 /**
  * A project's Conductor: the Main chat you keep writing to, and the worker sessions it has
  * started and routes to. Here you see them, open one to read or answer it, connect a chat that
@@ -130,6 +146,17 @@ export function ConductorPanel({
   }, [inspecting])
   const [fresh, setFresh] = useState<string[]>([])
   const seen = useRef<Set<string> | null>(null)
+  // The conductor's baton: pulses on the wire, rows that were just instructed or reported back.
+  const treeRef = useRef<HTMLDivElement>(null)
+  const [pulses, setPulses] = useState<Pulse[]>([])
+  const [cued, setCued] = useState<Record<string, { delay: number; n: number }>>({})
+  const [reported, setReported] = useState<
+    Record<string, { from: string; delay: number; n: number }>
+  >({})
+  const pending = useRef<{ chatId: string; kind: 'send' | 'spawn'; at: number }[]>([])
+  const batch = useRef({ t: 0, n: 0 })
+  const prevKey = useRef<Map<string, string>>(new Map())
+  const pulseId = useRef(0)
   const selectChat = useStore((s) => s.selectChat)
   const activeChatId = useStore((s) => s.activeChatId[workspaceId])
   // The session whose recent conversation is shown under its row, and what it says.
@@ -194,6 +221,116 @@ export function ConductorPanel({
     // on its own.
     window.setTimeout(() => setFresh((f) => f.filter((id) => !added.includes(id))), 2600)
   }, [state])
+
+  // Where the next pulse in a burst starts: instructing three agents cues them 100 ms apart.
+  const nextDelay = (): number => {
+    const now = Date.now()
+    batch.current =
+      now - batch.current.t < 350 ? { t: now, n: batch.current.n + 1 } : { t: now, n: 0 }
+    return Math.min(batch.current.n, 8) * 100
+  }
+  // Run one pulse to or from a row. `kind` send goes out from the Conductor; back returns to it.
+  const emit = (
+    chatId: string,
+    dir: 'send' | 'back',
+    color: string,
+    delay: number
+  ): number | null => {
+    const tree = treeRef.current
+    const rowEl = tree?.querySelector<HTMLElement>(`[data-chat="${CSS.escape(chatId)}"]`)
+    if (!tree || !rowEl) return null
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reduce || document.hidden) return 0
+    const y = rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + 20 - 9
+    const dur = Math.round(Math.min(900, 560 + Math.max(0, y) * 0.9))
+    const id = ++pulseId.current
+    setPulses((p) => [
+      ...p.slice(-40),
+      { id, dir, y: Math.max(0, y), dur, delay, color, x: mini ? 14 : 21 }
+    ])
+    window.setTimeout(() => setPulses((p) => p.filter((q) => q.id !== id)), delay + dur + 400)
+    return dur
+  }
+  const flush = (): void => {
+    const keep: typeof pending.current = []
+    for (const c of pending.current) {
+      if (Date.now() - c.at > 4000) continue
+      const delay = nextDelay()
+      const dur = emit(c.chatId, 'send', 'var(--cue)', delay)
+      if (dur === null) {
+        keep.push(c)
+        continue
+      }
+      const n = ++pulseId.current
+      setCued((m) => ({ ...m, [c.chatId]: { delay: delay + dur, n } }))
+      window.setTimeout(
+        () =>
+          setCued((m) => {
+            if (m[c.chatId]?.n !== n) return m
+            const rest = { ...m }
+            delete rest[c.chatId]
+            return rest
+          }),
+        delay + dur + 3400
+      )
+    }
+    pending.current = keep
+  }
+  useEffect(() => {
+    return window.cove.onConductorCue((p) => {
+      if (p.workspaceId !== workspaceId) return
+      pending.current.push({ chatId: p.chatId, kind: p.kind, at: Date.now() })
+      flush()
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId, mini])
+  // A cue that came before its row did (a fresh agent) runs once the row is on screen; a status
+  // that changed (finished, needs you) sends a pulse back to the Conductor.
+  useLayoutEffect(() => {
+    if (!state) return
+    if (pending.current.length) flush()
+    const was = prevKey.current
+    const next = new Map<string, string>()
+    for (const s of state.sessions) next.set(s.chatId, groupSessions([s])[0]?.key ?? '')
+    prevKey.current = next
+    if (was.size === 0) return
+    for (const [chatId, key] of next) {
+      const before = was.get(chatId)
+      if (!before || before === key || key === 'closed' || key === 'working') continue
+      if (before === 'closed') continue
+      const delay = nextDelay()
+      const dur = emit(chatId, 'back', STATUS_COLOR[key] ?? 'var(--cue)', delay) ?? 0
+      const n = ++pulseId.current
+      setReported((m) => ({
+        ...m,
+        [chatId]: { from: STATUS_COLOR[before] ?? '#8b8f99', delay: delay + dur, n }
+      }))
+      window.setTimeout(
+        () =>
+          setReported((m) => {
+            if (m[chatId]?.n !== n) return m
+            const rest = { ...m }
+            delete rest[chatId]
+            return rest
+          }),
+        delay + dur + 1600
+      )
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state])
+  // The window is hidden: every loop on the wire stops (a rule in the css reads this).
+  useEffect(() => {
+    const set = (): void => {
+      document.documentElement.toggleAttribute('data-win-hidden', document.hidden)
+    }
+    document.addEventListener('visibilitychange', set)
+    return () => document.removeEventListener('visibilitychange', set)
+  }, [])
+  // Height of the tree, so the light on the spine runs its whole length.
+  useLayoutEffect(() => {
+    const t = treeRef.current
+    if (t) t.style.setProperty('--tree-h', `${t.offsetHeight}px`)
+  })
   if (state === undefined) return <div className="cd" />
   if (state === null)
     return (
@@ -235,7 +372,12 @@ export function ConductorPanel({
       const miniRow = (
         <button
           key={s.chatId}
-          className={`cr cr-mini ${s.status} ${s.chatId === activeChatId ? 'here' : ''}`}
+          className={`cr cr-mini ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
+          style={
+            cued[s.chatId]
+              ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
+              : undefined
+          }
           data-chat={s.chatId}
           data-status={s.status}
           data-testid="conductor-session"
@@ -260,6 +402,7 @@ export function ConductorPanel({
       )
     }
     const b = busy[s.chatId]
+    const working = groupSessions([s])[0]?.key === 'working'
     const todo = todos[s.chatId] ?? []
     const doneN = todo.filter((t) => t.status === 'completed').length
     const doing = s.status === 'working' || b?.generating ? b?.doing : undefined
@@ -278,11 +421,18 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
+        style={
+          cued[s.chatId]
+            ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
+            : undefined
+        }
         data-chat={s.chatId}
         data-status={s.status}
         data-testid="conductor-session"
       >
+        <i className="cr-bloom" aria-hidden="true" />
+        {working && <i className="cr-flow" aria-hidden="true" />}
         <button
           className="cr-open"
           onClick={() => {
@@ -291,7 +441,17 @@ export function ConductorPanel({
           }}
           title={summaryLine(s.summary || s.title, pics.length)}
         >
-          <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
+          <i
+            className={`cr-dot ${groupSessions([s])[0]?.key}${reported[s.chatId] ? ' shift' : ''}`}
+            style={
+              reported[s.chatId]
+                ? ({
+                    '--from': reported[s.chatId].from,
+                    '--cue-delay': `${reported[s.chatId].delay}ms`
+                  } as React.CSSProperties)
+                : undefined
+            }
+          />
           <span className="cr-main">
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} />
@@ -659,9 +819,47 @@ export function ConductorPanel({
             </p>
           )}
           {groups.length > 0 && (
-            <div className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}>
+            <div
+              ref={treeRef}
+              className={`cd-tree${mini ? ' mini' : ''}${fresh.length ? ' spawning' : ''}`}
+              data-testid="conductor-tree"
+            >
               <span className="cd-root" title="Conductor" />
-              <span className="cd-spine" aria-hidden="true" />
+              <span className="cd-spine" aria-hidden="true">
+                {state.sessions.some((x) => groupSessions([x])[0]?.key === 'working') && (
+                  <i className="cd-spine-flow" />
+                )}
+              </span>
+              {pulses.map((p) => (
+                <span
+                  key={p.id}
+                  className="cd-pulses"
+                  aria-hidden="true"
+                  data-testid="conductor-pulse"
+                >
+                  <i
+                    className={`cd-pulse ${p.dir}`}
+                    style={
+                      {
+                        '--y': `${p.y}px`,
+                        '--x': `${p.x}px`,
+                        '--dur': `${p.dur}ms`,
+                        '--delay': `${p.delay}ms`,
+                        '--c': p.color
+                      } as React.CSSProperties
+                    }
+                  />
+                  <i
+                    className="cd-ping"
+                    style={
+                      {
+                        '--delay': `${p.dir === 'send' ? p.delay : p.delay + p.dur - 120}ms`,
+                        '--c': p.color
+                      } as React.CSSProperties
+                    }
+                  />
+                </span>
+              ))}
               {groups.map((g) => {
                 const folded = g.key === 'closed' && !closedOpen && !searching
                 return (

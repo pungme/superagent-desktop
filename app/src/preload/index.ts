@@ -1355,6 +1355,10 @@ export interface CoveApi {
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
+  /** The Conductor sent to an agent or started one: the panel runs a pulse down the wire. */
+  onConductorCue: (
+    cb: (p: { workspaceId: string; chatId: string; kind: 'send' | 'spawn' }) => void
+  ) => () => void
   routinesRuns: (routineId?: string) => Promise<RoutineRun[]>
   routinesUpdate: (
     id: string,
@@ -2099,6 +2103,10 @@ const cove: CoveApi = {
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
   onConductorChanged: (cb) =>
     subscribe('conductor:changed', (p) => cb(p as { workspaceId: string })),
+  onConductorCue: (cb) =>
+    subscribe('conductor:cue', (p) =>
+      cb(p as { workspaceId: string; chatId: string; kind: 'send' | 'spawn' })
+    ),
   routinesRuns: (routineId) => ipcRenderer.invoke('routines:runs', routineId),
   routinesUpdate: (id, patch) => ipcRenderer.invoke('routines:update', id, patch),
   onRoutinesChanged: (cb) => subscribe('routines:changed', () => cb()),

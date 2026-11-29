@@ -748,6 +748,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       recordSession(chatId, { task })
       refresh()
+      cue(c.workspaceId, chatId, 'spawn')
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, task)
       if (!sent.ok)
@@ -781,6 +782,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(s.chatId, text)
+      if (sent.ok) cue(ws, s.chatId, 'send')
       return sent.ok
         ? said(`Sent to ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`)
         : said(`Not sent: ${sent.error}`, true)
@@ -1187,6 +1189,11 @@ export function conductorMessagesFor(chatId: string): InspectMessage[] | null {
   return conductorOfWorker(getDb(), chatId) ? sessionMessages(chatId) : null
 }
 
+/** The Conductor just spoke to an agent (or started one): the panel lets a pulse run along the wire. */
+const cue = (workspaceId: string, chatId: string, kind: 'send' | 'spawn'): void => {
+  broadcastToWindows('conductor:cue', { workspaceId, chatId, kind })
+}
+
 const changed = (workspaceId: string): void => {
   broadcastToWindows('conductor:changed', { workspaceId })
   broadcastToWindows('projects:changed', {})
@@ -1294,7 +1301,10 @@ export function registerConductorIpc(): void {
     const t = String(text ?? '').trim()
     if (!t) return { ok: false, error: 'empty' }
     const { askFromDot } = await import('./companion/rpc')
-    return askFromDot(String(chatId), t.slice(0, 20_000))
+    const r = await askFromDot(String(chatId), t.slice(0, 20_000))
+    const wsId = conductorOfWorker(getDb(), String(chatId))?.workspaceId
+    if (r.ok && wsId) cue(wsId, String(chatId), 'send')
+    return r
   })
   ipcMain.handle('conductor:enable', (_e, ws: string, adopt: unknown) => {
     const workspaceId = String(ws)
