@@ -52,4 +52,42 @@
   width: 14px;
 }
 
+/* Settings → Agents → Order across agents: the number badge was as wide as its digit (23.1, 24.6,
+   24.8px), so each row's label started at a different x. One 20px circle (the row height), centred digits. */
+.settings-account-priority,
+.settings-account-priority.first {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Settings: the content column moved ~5px sideways when switching sections, because a section
+   short enough to have no scrollbar (Connections, About) was centred in a 10px wider box. */
+.settings-content {
+  scrollbar-gutter: stable;
+}
+
+/* Conductor chat → "X wants to run a command" banner: Deny was filled like Approve, so the two
+   answers looked equally safe, while the same ask on the agent's card shows Approve filled and
+   Deny quiet. Deny is the quiet outline here too. */
+.cd-esc-btns button:nth-child(2) {
+  background: transparent;
+  color: var(--text-primary);
+}
+
+/* Opened agent: the transcript's messages and steps ended 12px short of the header card above and
+   the composer below (the scrollbar and 2px of padding sat inside the column) and started 2px in
+   from the composer. The scrollbar now sits just outside the column, always reserved, so the
+   three share both edges. */
+.cd-insp-body {
+  padding: 4px 2px 4px 0;
+  margin-right: -12px;
+  scrollbar-gutter: stable;
+}
+
 /* ===== end UI polish pass ===== */

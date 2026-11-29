@@ -1164,7 +1164,7 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
         {hasTree && (
           <button
             className="sidebar-item-caret"
-            title={treeOpen ? 'Collapse' : `Show ${treeCount} more`}
+            title={treeOpen ? 'Collapse' : treeCount > 0 ? `Show ${treeCount} more` : 'Expand'}
             aria-expanded={treeOpen}
             aria-label={treeOpen ? `Collapse ${displayName}` : `Expand ${displayName}`}
             onPointerDown={(e) => e.stopPropagation()}
