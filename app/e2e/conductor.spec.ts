@@ -170,7 +170,9 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await expect(page.getByTestId('conductor-approval')).toContainText('Wants to run: git push', {
       timeout: 10_000
     })
-    await expect(page.getByTestId('approval-careful')).toContainText('pushes')
+    await expect(
+      page.getByTestId('conductor-approval').getByTestId('approval-careful')
+    ).toContainText('pushes')
     await page.getByTestId('conductor-approval').getByRole('button', { name: 'Deny' }).click()
     expect(await refused2).toContain('deny')
 

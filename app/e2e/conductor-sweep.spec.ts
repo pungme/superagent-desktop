@@ -175,7 +175,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     })
     ask.catch(() => undefined)
     await expect(page.getByTestId('conductor-approval')).toContainText(
-      'Wants to edit e2e/conductor.spec.ts'
+      'Wants to edit /p/e2e/conductor.spec.ts'
     )
     await shot(page, 'small-approval')
     await page.getByTestId('conductor-approve').click()
