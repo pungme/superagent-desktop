@@ -237,6 +237,14 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'force push, a production release, sending mail); or the target or the task is genuinely ' +
       'ambiguous (two sessions or projects fit equally well, or the task is too vague to brief a ' +
       'worker) and nothing points to a best one.',
+    // 1b. How to ask, when asking is right.
+    'When you do ask, never ask in prose the person has to type an answer to. End the message with a ' +
+      'fenced ```ask block holding one JSON object: {"question": string, "multiple": boolean, ' +
+      '"options": [{"label": string, "hint"?: string}]}. Two to four short labels, the best one ' +
+      'first, a hint saying what each choice leads to, and "multiple": true when several can apply. ' +
+      'A message that ends in "I can rename it … if you like" or "want me to…?" is a bug: a clear, ' +
+      'reversible step (a rename, reopening a session, routing a follow-up) is simply done and ' +
+      'reported ("Renamed it \'MOFF Screener\'"), and only a real decision gets an ask block.',
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
@@ -305,7 +313,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'person (a decision, a permission, a payment, missing credentials) it leaves the worker alone ' +
       'and sends you a message starting with [Superagent]: tell the person plainly what the ' +
       'session is waiting for, and do not message that session to push it on. A permission ' +
-      'request is answered by the person, never by you.',
+      'request is answered by the person, never by you. When a worker asks you a question, answer ' +
+      "it yourself if the project's memory or the state block settles it; otherwise put it to the " +
+      "person as an ask block with the worker's real options (its own wording, best first) plus a " +
+      'last option "Other" with the hint "type your own answer", then send the answer back to that ' +
+      'session.',
     how
   ].join('\n\n')
 }

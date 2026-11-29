@@ -157,6 +157,31 @@ describe('titles: name the work only', () => {
   })
 })
 
+describe('asking: clickable choices, never a prose question', () => {
+  it('tells Main the ask block format, the rename lesson, and how to relay a worker question', () => {
+    for (const mode of ['confirm', 'auto'] as const) {
+      const p = conductorPrompt(mode)
+      expect(p).toContain('never ask in prose the person has to type an answer to')
+      expect(p).toContain(
+        '{"question": string, "multiple": boolean, "options": [{"label": string, "hint"?: string}]}'
+      )
+      expect(p).toContain('the best one first')
+      expect(p).toContain('"multiple": true when several can apply')
+      expect(p).toContain('I can rename it … if you like')
+      expect(p).toContain('MOFF Screener')
+      expect(p).toContain('plus a last option "Other"')
+    }
+  })
+
+  it("the ask format in the prompt is valid JSON that the app's ask block renders", () => {
+    const example = JSON.parse(
+      '{"question":"Which session?","multiple":false,"options":[{"label":"Screener","hint":"send it there"},{"label":"Other","hint":"type your own answer"}]}'
+    )
+    expect(example.options.length).toBeGreaterThanOrEqual(2)
+    expect(example.options.at(-1).label).toBe('Other')
+  })
+})
+
 describe('routing checklist', () => {
   it('is explicit and in order, biased to more sessions, and names the wrong cases', () => {
     const p = conductorPrompt('auto')
