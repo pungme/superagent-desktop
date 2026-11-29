@@ -19,7 +19,15 @@ import { join, relative, basename, dirname, extname, resolve, sep, isAbsolute } 
 import { homedir } from 'os'
 import { isRepoSet, setMembers } from './repo-set'
 import { setBackgroundCountProbe } from './hooks'
-import { KEPT_WIDTH, keepShownImage, keptShownImage, setShownImagesRoot } from './shown-images'
+import {
+  KEPT_WIDTH,
+  freshKeptShownImage,
+  keepShownImage,
+  keptShownImage,
+  setShownImagesRoot
+} from './shown-images'
+import { ThumbCache } from './thumb-cache'
+import { coalesce } from './coalesce'
 
 export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.heic'])
 
@@ -1202,6 +1210,16 @@ export function replyImagePath(
   return named ? abs : null
 }
 
+/** `git worktree list` for the window: one run per project at a time (coalesce.ts). */
+const worktreesShared = coalesce(listWorktrees)
+
+/** Pictures already made for the window (files:thumbnail). */
+const thumbs = new ThumbCache()
+/** How often the window's pictures came from memory: read by the perf specs. */
+export function thumbStats(): { hits: number; misses: number; entries: number; bytes: number } {
+  return { hits: thumbs.hits, misses: thumbs.misses, entries: thumbs.size, bytes: thumbs.usedBytes }
+}
+
 export function registerFilesIpc(): void {
   setBackgroundCountProbe(countBackgroundTasks)
   setShownImagesRoot(app.getPath('userData'))
@@ -1243,7 +1261,7 @@ export function registerFilesIpc(): void {
    * chat was deleted, was invisible and could never be reached or cleaned up.
    * Git is the source of truth; ask it rather than keeping a second list.
    */
-  ipcMain.handle('worktree:list', (_e, projectPath: string) => listWorktrees(projectPath))
+  ipcMain.handle('worktree:list', (_e, projectPath: string) => worktreesShared(String(projectPath)))
   ipcMain.handle('worktree:cleanable', (_e, projectPath: string) =>
     cleanableWorktrees(String(projectPath))
   )
@@ -1338,20 +1356,33 @@ export function registerFilesIpc(): void {
         if (stat && stat.size > 40_000_000) return null
         const kept = stat ? null : keptShownImage(path)
         if (!stat && !kept) return null
-        const img = nativeImage.createFromPath(kept ?? path)
+        // The same file at the same width gives the same picture: made once (thumb-cache.ts).
+        const key = ThumbCache.key(path, stat?.mtimeMs ?? 'kept', stat?.size ?? 0, max)
+        const cached = thumbs.get(key)
+        if (cached) return cached
+        const quality = max > 900 ? 82 : 72
+        // A copy made from the file as it is now is already at most KEPT_WIDTH wide: decoding it
+        // instead of a full Retina PNG is a fraction of the work, and at that width it is the answer.
+        const fresh = stat && max <= KEPT_WIDTH ? freshKeptShownImage(path, stat.mtimeMs) : null
+        if (fresh && max === KEPT_WIDTH) {
+          // Exactly what this request would make: the file scaled to KEPT_WIDTH at quality 82.
+          const out = { mediaType: 'image/jpeg', data: readFileSync(fresh).toString('base64') }
+          thumbs.set(key, out)
+          return out
+        }
+        const img = nativeImage.createFromPath(fresh ?? kept ?? path)
         if (img.isEmpty()) return null
         const { width } = img.getSize()
-        if (stat) {
+        if (stat && !fresh) {
           const mtime = stat.mtimeMs
           keepShownImage(path, mtime, () =>
             (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
           )
         }
         const shown = width > max ? img.resize({ width: max }) : img
-        return {
-          mediaType: 'image/jpeg',
-          data: shown.toJPEG(max > 900 ? 82 : 72).toString('base64')
-        }
+        const out = { mediaType: 'image/jpeg', data: shown.toJPEG(quality).toString('base64') }
+        thumbs.set(key, out)
+        return out
       } catch {
         return null
       }

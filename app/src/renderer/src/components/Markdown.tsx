@@ -1,8 +1,8 @@
 import { SaveCorner } from './ChatImages'
 import { spacedImagePaths } from '../../../shared/chat-images'
 import { rehypeStreamWords } from '../lib/stream-words'
-import { useEffect, useState, useMemo, memo } from 'react'
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+import { createContext, useContext, useEffect, useState, useMemo, memo } from 'react'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 // Core + a curated language set keeps the bundle small vs. the full 190-language build.
 import hljs from 'highlight.js/lib/core'
@@ -159,6 +159,67 @@ function MdImage({
 // Stable arrays: a new one each render would make react-markdown start over.
 const ARRIVING = [rehypeStreamWords]
 const NONE: never[] = []
+const GFM = [remarkGfm]
+
+/** What the element renderers below need from the reply they draw. */
+interface MdOptions {
+  streaming?: boolean
+  baseDir?: string
+  onImage?: (src: string, origin?: string) => void
+}
+const MdContext = createContext<MdOptions>({})
+
+/*
+ * The element renderers are module-level components that read the reply's options from context.
+ * They were inline functions in the JSX, a new component type on every render: React then threw the
+ * old element away and mounted a new one, so each streamed token re-mounted every picture in the
+ * reply (MdImage asked main to decode the file again: 66 % of main's time with a streaming agent's
+ * chat open, 2026-11-29) and every code block (its highlight ran again, its Copied state was lost).
+ */
+function MdCode({
+  className,
+  children,
+  ...props
+}: React.ComponentPropsWithoutRef<'code'> & { node?: unknown }): React.JSX.Element {
+  const { streaming } = useContext(MdContext)
+  const match = /language-(\w+)/.exec(className || '')
+  const text = String(children)
+  const raw = text.replace(/\n$/, '')
+  // Fenced blocks carry a language or end in a newline (even a one-line block with no
+  // language: markdown turns a line break inside inline code into a space, so inline
+  // code never has one). Testing `raw` missed the one-liners: they rendered as a bare
+  // <pre> with no box and no space before the next paragraph.
+  const isBlock = match || text.includes('\n')
+  if (isBlock) return <CodeBlock code={raw} lang={match?.[1]} streaming={streaming} />
+  return (
+    <code className="md-inline-code" {...props}>
+      {children}
+    </code>
+  )
+}
+
+// A screenshot in a reply used to fill the whole bubble width, pushing
+// the text around it apart. In the chat it is a preview; the click
+// opens it full size.
+function MdImg({ src, alt }: React.ComponentPropsWithoutRef<'img'>): React.JSX.Element | null {
+  const { baseDir, onImage } = useContext(MdContext)
+  if (typeof src !== 'string' || !src) return null
+  return <MdImage src={src} alt={alt ?? ''} baseDir={baseDir} onImage={onImage} />
+}
+
+function MdLink({ children, href }: React.ComponentPropsWithoutRef<'a'>): React.JSX.Element {
+  return (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  )
+}
+
+const COMPONENTS: Components = { code: MdCode as never, img: MdImg as never, a: MdLink as never }
+// The default drops file:// and bare paths from image sources; those are
+// exactly the ones MdImage reads from disk. Links keep the safe default.
+const URL_TRANSFORM = (url: string, key: string): string =>
+  key === 'src' ? url : defaultUrlTransform(url)
 
 export const Markdown = memo(function Markdown({
   text,
@@ -179,49 +240,19 @@ export const Markdown = memo(function Markdown({
    *  the chat's lightbox. Without it (a file viewer) they render full width. */
   onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element {
+  const options = useMemo(() => ({ streaming, baseDir, onImage }), [streaming, baseDir, onImage])
   return (
     <div className={arriving ? 'md md-arriving' : 'md'}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={arriving ? ARRIVING : NONE}
-        // The default drops file:// and bare paths from image sources; those are
-        // exactly the ones MdImage reads from disk. Links keep the safe default.
-        urlTransform={(url, key) => (key === 'src' ? url : defaultUrlTransform(url))}
-        components={{
-          code({ className, children, ...props }) {
-            const match = /language-(\w+)/.exec(className || '')
-            const text = String(children)
-            const raw = text.replace(/\n$/, '')
-            // Fenced blocks carry a language or end in a newline (even a one-line block with no
-            // language: markdown turns a line break inside inline code into a space, so inline
-            // code never has one). Testing `raw` missed the one-liners: they rendered as a bare
-            // <pre> with no box and no space before the next paragraph.
-            const isBlock = match || text.includes('\n')
-            if (isBlock) return <CodeBlock code={raw} lang={match?.[1]} streaming={streaming} />
-            return (
-              <code className="md-inline-code" {...props}>
-                {children}
-              </code>
-            )
-          },
-          // A screenshot in a reply used to fill the whole bubble width, pushing
-          // the text around it apart. In the chat it is a preview; the click
-          // opens it full size.
-          img({ src, alt }) {
-            if (typeof src !== 'string' || !src) return null
-            return <MdImage src={src} alt={alt ?? ''} baseDir={baseDir} onImage={onImage} />
-          },
-          a({ children, href }) {
-            return (
-              <a href={href} target="_blank" rel="noreferrer">
-                {children}
-              </a>
-            )
-          }
-        }}
-      >
-        {spacedImagePaths(text)}
-      </ReactMarkdown>
+      <MdContext.Provider value={options}>
+        <ReactMarkdown
+          remarkPlugins={GFM}
+          rehypePlugins={arriving ? ARRIVING : NONE}
+          urlTransform={URL_TRANSFORM}
+          components={COMPONENTS}
+        >
+          {spacedImagePaths(text)}
+        </ReactMarkdown>
+      </MdContext.Provider>
     </div>
   )
 })

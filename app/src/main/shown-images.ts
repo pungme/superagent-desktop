@@ -52,6 +52,20 @@ export function keptShownImage(path: string): string | null {
   return f && existsSync(f) ? f : null
 }
 
+/**
+ * The kept copy of `path` when it was made from the file as it is now (no older than its mtime):
+ * a picture already scaled to at most KEPT_WIDTH, far cheaper to decode than the original.
+ */
+export function freshKeptShownImage(path: string, fileMtimeMs: number): string | null {
+  const f = fileFor(path)
+  if (!f) return null
+  try {
+    return statSync(f).mtimeMs >= fileMtimeMs ? f : null
+  } catch {
+    return null
+  }
+}
+
 function prune(): void {
   const files = readdirSync(root)
   if (files.length <= MAX_FILES) return

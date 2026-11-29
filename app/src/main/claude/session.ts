@@ -1,6 +1,7 @@
 import { browserFor, browserScope, browserName } from '../external-browser'
 import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
+import { StringDecoder } from 'string_decoder'
 import os from 'os'
 import { getHookUrl } from '../hooks'
 import { getMcpUrl } from '../mcp'
@@ -232,12 +233,18 @@ export function startClaudeSession(
     proc.stdin.on('error', () => {})
 
     let buffer = ''
+    // Where the search for the next newline starts: a long line (a tool result with a screenshot
+    // in it is megabytes) arrives in many chunks, and searching it from the start on each one
+    // grew with the square of its length. A decoder keeps a character split across two chunks whole.
+    let scanned = 0
+    const decoder = new StringDecoder('utf8')
     proc.stdout.on('data', (chunk: Buffer) => {
-      buffer += chunk.toString('utf8')
+      buffer += decoder.write(chunk)
       let nl: number
-      while ((nl = buffer.indexOf('\n')) >= 0) {
+      while ((nl = buffer.indexOf('\n', scanned)) >= 0) {
         const line = buffer.slice(0, nl).trim()
         buffer = buffer.slice(nl + 1)
+        scanned = 0
         if (!line) continue
         try {
           const event = JSON.parse(line)
@@ -257,6 +264,7 @@ export function startClaudeSession(
           // partial or non-JSON line; ignore
         }
       }
+      scanned = buffer.length
     })
 
     let stderr = ''

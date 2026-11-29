@@ -38,7 +38,7 @@ import { UsageFooter } from './UsageFooter'
 import { SplitsSection } from './SplitsSection'
 import { cancelChatDrag, finishChatDrag, moveChatDrag } from '../lib/split-drag'
 import type { SplitTile } from '../lib/split'
-import { idleFor } from '../lib/idle-for'
+import { idleForThrottled } from '../lib/idle-for'
 
 const STATUS_LABEL: Record<WorkspaceStatus, string> = {
   idle: 'Idle',
@@ -521,10 +521,12 @@ function ChatRow({
       })
     }
     refresh()
-    const onIdle = idleFor(workspaceId, refresh)
+    // Read once per burst of projects:changed, at once for news of this project.
+    const { onIdle, cancel } = idleForThrottled(workspaceId, refresh)
     window.addEventListener('cove:workspace-idle', onIdle)
     return () => {
       alive = false
+      cancel()
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
   }, [chat.cwd])
@@ -784,13 +786,16 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
       void useStore.getState().loadChats(ws.id)
     }
     refresh()
-    const onIdle = idleFor(ws.id, refresh)
+    // News for this project (a chat or copy made here) reads at once; news for every project
+    // (projects:changed) comes in bursts and reads at most once per gap (lib/throttled.ts).
+    const { onIdle, cancel } = idleForThrottled(ws.id, refresh)
     window.addEventListener('cove:workspace-idle', onIdle)
     return () => {
       alive = false
+      cancel()
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
-  }, [ws.path, ws.kind])
+  }, [ws.path, ws.kind, ws.id])
   const openBranch = useStore((s) => s.openBranch)
   const removeChatFn = useStore((s) => s.removeChat)
   /**
@@ -2084,13 +2089,15 @@ function PinnedRow({
       })
     }
     refresh()
-    const onIdle = idleFor(chat.workspaceId, refresh)
+    // Read once per burst of projects:changed, at once for news of this project.
+    const { onIdle, cancel } = idleForThrottled(chat.workspaceId, refresh)
     window.addEventListener('cove:workspace-idle', onIdle)
     return () => {
       alive = false
+      cancel()
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
-  }, [chat.cwd, isRoot, projectPath])
+  }, [chat.cwd, isRoot, projectPath, chat.workspaceId])
 
   return (
     <button

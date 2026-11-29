@@ -526,6 +526,20 @@ e2e: `context-menu.spec.ts`.
   60 s working / 5 min idle / 30 min closed, `GIT_OPTIONAL_LOCKS=0`, fetch every 10 min and never on
   battery. Project icons: `force` at most every 10 min per project (it was a third of main's time with
   15 agents). The installed app's own hot-main profiles are in `<userData>/diagnostics/main-*.cpuprofile`.
+- **Main under live load** (`e2e/perf/stream-perf.spec.ts`, `PERF=1 COVE_PERF_DATA=…`; budgets: 15 agents
+  streaming → main < 15 % of a core and event-loop lag p95 < 50 ms; nothing streaming, window visible → main
+  < 3 %). A stand-in `claude` replays real `~/.claude/projects/*.jsonl` sessions as stream-json (deltas at
+  ~70 tokens/s, real tool gaps), starting just before each session's first screenshot; one agent is opened
+  and sent from its docked chat so the window owns it and draws every delta. It reports main/renderer/GPU
+  CPU, lag p50–max, GC, what main sends the window and invoke calls per channel, and keeps a main CPU
+  profile (`STREAM_OUT`). 2026-11-29 (beta.81, main 50–98 %): 62–66 % of main's busy time was
+  `files:thumbnail` decoding Retina PNGs, because Markdown's `img`/`code` renderers were inline functions
+  (a new component type per render) and every streamed token re-mounted every picture in the reply.
+  Rules now: Markdown's element renderers are module-level and read options from `MdContext`, never
+  inline; `files:thumbnail` answers from `ThumbCache` (path + mtime + size + width, 48 MB LRU) and decodes
+  the kept ≤1600 px copy instead of the original when it is current; `worktree:list` runs once per
+  project at a time (`coalesce.ts`: callers during a run share one follow-up run). The browser process's
+  % in `memory.log` counts every thread (V8 GC workers too); the JS profile shows the main thread only.
 - **Resource governor** (`governor.ts`, `heavy-gate.ts`, `shared/heavy-jobs.ts`): an agent's heavy shell
   command (type check, build, test suite, e2e, install, xcodebuild; parsed by `shared/shell-parts.ts`,
   quoted text never counts, named test files do not wait) takes one of a few slots in the PreToolUse hook
