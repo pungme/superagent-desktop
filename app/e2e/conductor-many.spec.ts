@@ -2,6 +2,7 @@ import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync, existsSync, readFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { expectConductorStyled } from './styled'
 
 /**
  * A wepush-shaped Conductor: 17 agents with tracker keys, Done / Idle / Closed mixed, markdown in
@@ -128,6 +129,12 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await expect(page.locator('.cr .cr-icon').first()).toBeVisible()
     await expect(page.locator('.cd-search')).toBeVisible()
     await page.waitForTimeout(600)
+    // Real render, production build, both themes: rows, buttons, tiles, pills and the search box are
+    // styled, not Chromium defaults.
+    for (const theme of ['light', 'dark', 'light']) {
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await expectConductorStyled(page, `Conductor view, ${theme}`)
+    }
     if (process.env.SHOT) {
       mkdirSync(process.env.SHOT, { recursive: true })
       await page.screenshot({ path: join(process.env.SHOT, 'many-full.png') })
@@ -139,6 +146,7 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.waitForTimeout(700)
     await expect(page.locator('.cd-tree.mini')).toBeVisible()
+    await expectConductorStyled(page, 'mini list beside To-dos', { mini: true })
     if (process.env.SHOT) await page.screenshot({ path: join(process.env.SHOT, 'many-mini.png') })
     // To-dos away again, then the browser: the page takes the big surface and the agents shrink to a
     // rail of dots beside the chat; a dot brings the full list back.

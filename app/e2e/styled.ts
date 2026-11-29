@@ -1,0 +1,53 @@
+import { expect, type Page } from '@playwright/test'
+
+/**
+ * Computed-style guard: a Conductor surface whose CSS did not apply (an unclosed @media in main.css
+ * swallowed every rule after it in beta.78) shows Chromium's default grey buttons, a square
+ * search box and unstyled rows. Run this on any screen that shows the agents list.
+ */
+export async function expectConductorStyled(
+  page: Page,
+  where: string,
+  opts: { mini?: boolean } = {}
+): Promise<void> {
+  const r = await page.evaluate(() => {
+    const cs = (sel: string): CSSStyleDeclaration | null => {
+      const el = document.querySelector(sel)
+      return el ? getComputedStyle(el) : null
+    }
+    const act = cs('.cr-act')
+    const row = cs('.cr')
+    const icon = cs('.cr .cr-icon')
+    const search = cs('.cd-search')
+    const pill = cs('.cd-pill')
+    return {
+      act: act && {
+        bg: act.backgroundColor,
+        border: act.borderTopWidth,
+        height: act.height,
+        radius: act.borderTopLeftRadius
+      },
+      row: row && { position: row.position },
+      icon: icon && { display: icon.display, radius: icon.borderTopLeftRadius },
+      search: search && { radius: search.borderTopLeftRadius, width: search.width },
+      pill: pill && { display: pill.display, radius: pill.borderTopLeftRadius }
+    }
+  })
+  const msg = (what: string): string => `${where}: ${what} has default (unstyled) look`
+  // Chromium's default <button> is rgb(239, 239, 239) with a 2px outset border and square-ish corners.
+  // The narrow list has no action buttons; its rows, tiles and search are still checked.
+  if (!opts.mini) {
+    expect(r.act, msg('.cr-act')).not.toBeNull()
+    expect(r.act!.bg, msg('.cr-act background')).not.toBe('rgb(239, 239, 239)')
+    expect(r.act!.border, msg('.cr-act border')).toBe('0px')
+    expect(r.act!.height, msg('.cr-act height')).toBe('24px')
+  }
+  expect(r.row?.position, msg('.cr row')).toBe('relative')
+  expect(r.icon?.display, msg('.cr-icon tile')).toMatch(/^(inline-)?flex$/)
+  expect(r.icon?.radius, msg('.cr-icon tile')).toBe('6px')
+  if (!opts.mini) expect(r.search?.radius, msg('.cd-search')).toBe('8px')
+  if (r.pill) {
+    expect(r.pill.display, msg('.cd-pill')).toMatch(/^(inline-)?flex$/)
+    expect(r.pill.radius, msg('.cd-pill')).not.toBe('0px')
+  }
+}
