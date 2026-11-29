@@ -14,6 +14,7 @@ import {
 import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
 import { PILL, fleetCounts, fleetOrder } from '../lib/agent-fleet'
+import { slotPill } from '../../../shared/conductor-load'
 import './agent-open.css'
 import './agent-state.css'
 
@@ -28,6 +29,8 @@ import './agent-state.css'
 function stepOf(s: ConductorSession, doing: string | undefined): string {
   const g = groupOf(s)
   if (g === 'needs-you') return s.stateWhy ? `Needs you: ${s.stateWhy}` : 'Waiting for you to answer'
+  const held = slotPill(s)
+  if (held) return held
   if (g === 'working' && doing) return doing
   if (g === 'working') return 'Working'
   if (g === 'waiting' || (g === 'done' && s.stateWhy)) return stateLabel(s)
@@ -88,9 +91,12 @@ export function AgentHeaderCard({
             {name}
           </h3>
           <div className="oa-chips">
-            <span className={`oa-pill ${g}`} data-testid="agent-status">
+            <span
+              className={`oa-pill ${g}${slotPill(session) ? ' slot-wait' : ''}`}
+              data-testid="agent-status"
+            >
               <i />
-              {stateLabel(session)}
+              {slotPill(session) ?? stateLabel(session)}
             </span>
             {key && <b className="cd-ticket oa-chip">{key}</b>}
             {session.ticket != null && (

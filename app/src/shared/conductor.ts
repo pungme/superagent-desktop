@@ -28,6 +28,10 @@ export interface ConductorSession {
   state?: AgentState
   /** A few words on why it is in that state ("waiting on CI", "asks for a go"). */
   stateWhy?: string
+  /** A heavy command of its (build, tests, install…) that holds or waits for a shared slot. */
+  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number }
+  /** Started while the Mac was busy: created, its brief held until the load drops. */
+  queued?: boolean
   /** Last used (ms). */
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
@@ -420,6 +424,18 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "Main sent the ticket's session a planning request and told it to move WD-231 from doing back " +
       'to todo because no code existed. Nobody asked for that. The right answer was the status, plus ' +
       'an ask option "Move WD-231 to todo" if the mismatch was worth raising.',
+    // 1d. The Mac is shared: schedule heavy work (load 89 on 18 cores with six agents building at once).
+    'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no such ' +
+      'line means the Mac is calm. While it says busy: start no new agent unless the person wants it now ' +
+      '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
+      'and carry on, it starts by itself when the load drops; pass now: true only when they ask for it anyway), ' +
+      'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
+      'verifying goes before one just starting). Never have two agents run e2e tests, an app build or an iOS build ' +
+      'at the same time: when one is running such a job ("Heavy now: running #103 e2e"), tell the next to wait for ' +
+      'it. In every brief and follow-up, tell workers to run targeted tests (the files they changed) while they ' +
+      'iterate and the full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not ' +
+      'stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
+      'from Xcode), tell the person once what it is, since only they can stop it.',
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +

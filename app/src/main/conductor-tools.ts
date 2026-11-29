@@ -67,6 +67,24 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
+import { kvByPrefix, kvDel, kvGet, kvSet } from './store'
+import {
+  agentJobs,
+  createSpawnQueue,
+  gateJobs,
+  heavyProcs,
+  holdBackOn,
+  loadSample
+} from './conductor-load'
+import {
+  busyLine,
+  isBusy,
+  loadStateLines,
+  queuedReceipt,
+  spawnDecision,
+  workerLoadNote,
+  type ConductorLoad
+} from '../shared/conductor-load'
 import { conductorPrompt } from '../shared/conductor'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
@@ -989,6 +1007,8 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       files: git.files,
       messages: messageCount(r.chatId),
       keptGoing: r.nudges,
+      slot: slotOf(r.chatId),
+      queued: r.closedAt == null && spawnQueue.isHeld(r.chatId) ? true : undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
       account: accountNameOf(r.chatId),
@@ -1007,6 +1027,137 @@ function stateFields(
 ): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
   const { state, why } = statusOfRow(r, unmerged)
   return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
+}
+
+/** This agent's heavy job, from the gate: running, or waiting with N ahead of it. */
+function slotOf(chatId: string): ConductorSession['slot'] {
+  const jobs = gateJobs()
+  const mine = jobs.find((j) => j.chatId === chatId && j.state === 'running')
+  if (mine) return { state: 'running', kind: mine.kind, ahead: 0 }
+  const waiting = jobs.filter((j) => j.state === 'waiting')
+  const i = waiting.findIndex((j) => j.chatId === chatId)
+  return i < 0 ? undefined : { state: 'waiting', kind: waiting[i].kind, ahead: i }
+}
+
+// ---- the Mac's load: held spawns, Main's lines, a worker's note ----------------------------------
+
+/** A held spawn's brief, kept in the store so a restart does not lose it. */
+const HELD_KEY = 'conductor.held:'
+
+async function startHeld(chatId: string, workspaceId: string): Promise<void> {
+  let task = ''
+  try {
+    task = (JSON.parse(kvGet(HELD_KEY + chatId) ?? '{}') as { task?: string }).task ?? ''
+    kvDel(HELD_KEY + chatId)
+  } catch {
+    // the store is gone (quitting)
+  }
+  if (!task) return
+  const row = getChat(chatId)
+  if (!row || !conductorOfWorker(getDb(), chatId)) return
+  changed(workspaceId)
+  cue(workspaceId, chatId, 'spawn')
+  const { askFromDot } = await import('./companion/rpc')
+  const sent = await askFromDot(chatId, task)
+  const main = getConductor(getDb(), workspaceId)?.chatId
+  const t = listSessions(getDb(), workspaceId).find((r) => r.chatId === chatId)?.ticket
+  if (!sent.ok && main) {
+    void askFromDot(
+      main,
+      `[Superagent] "${row.title || 'Untitled'}"${t != null ? ` (#${t})` : ''} was held while the Mac was busy, and its brief could not be sent now: ${sent.error}. Send it again with conductor_send_to_session.`,
+      [],
+      'superagent'
+    )
+  }
+}
+
+export const spawnQueue = createSpawnQueue({
+  sample: loadSample,
+  holdBack: holdBackOn,
+  start: (q) => startHeld(q.chatId, q.workspaceId),
+  changed: (ws) => changed(ws)
+})
+
+/** After a restart: the spawns that were held still are, in the order they were held. */
+export function restoreHeldSpawns(): number {
+  let n = 0
+  try {
+    for (const [k, v] of kvByPrefix(HELD_KEY)) {
+      const chatId = k.slice(HELD_KEY.length)
+      const info = conductorOfWorker(getDb(), chatId)
+      const held = JSON.parse(v) as { since?: number }
+      if (!info) {
+        kvDel(k)
+        continue
+      }
+      spawnQueue.hold({ chatId, workspaceId: info.workspaceId, since: held.since })
+      n++
+    }
+  } catch {
+    // nothing kept
+  }
+  return n
+}
+
+function forgetHeld(chatId: string): void {
+  spawnQueue.drop(chatId)
+  try {
+    kvDel(HELD_KEY + chatId)
+  } catch {
+    // the store is gone
+  }
+}
+
+/** "#103" for an agent of this project, else null (another project's, or not an agent). */
+function agentNamer(workspaceId: string): (chatId: string) => string | null {
+  const rows = new Map(listSessions(getDb(), workspaceId).map((r) => [r.chatId, r]))
+  return (chatId) => {
+    const r = rows.get(chatId)
+    if (!r) return null
+    return r.ticket != null ? ticketLabel(r.ticket) : `"${r.title || 'Untitled'}"`
+  }
+}
+
+/** The Mac's lines in Main's state block (none while it is calm and nothing heavy runs). */
+export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
+  const sample = loadSample()
+  const namer = agentNamer(workspaceId)
+  const agents = agentJobs(namer)
+  const procs = heavyProcs(sample, namer)
+  for (const s of procs.agentSims)
+    if (s.cpu >= 50) agents.push({ who: s.who, kind: 'simulator', state: 'running', since: now })
+  const queued = spawnQueue
+    .held(workspaceId)
+    .map((q) => namer(q.chatId))
+    .filter((x): x is string => !!x)
+  return loadStateLines({
+    sample,
+    agents: agents.map((a) => (a.kind === 'simulator' ? { ...a, since: now } : a)),
+    outside: procs.outside,
+    queued,
+    holdBack: holdBackOn(),
+    now
+  })
+}
+
+/** The person's line: "Mac busy · 3 agents waiting for a build slot" (null when there is nothing to say). */
+export function loadStateFor(workspaceId: string): ConductorLoad | undefined {
+  const sample = loadSample()
+  const namer = agentNamer(workspaceId)
+  const waiting = gateJobs().filter((j) => j.state === 'waiting' && namer(j.chatId)).length
+  const queued = spawnQueue.held(workspaceId).length
+  const busy = isBusy(sample)
+  const line = busyLine({ busy, waiting, queued })
+  return line
+    ? {
+        busy,
+        waiting,
+        queued,
+        line,
+        load1: Math.round(sample.load1 * 10) / 10,
+        cores: sample.cores
+      }
+    : undefined
 }
 
 /** The compact picture of a project's sessions, for the Conductor's briefing. */
@@ -1179,7 +1330,14 @@ export function attachmentLines(workspaceId: string): string[] {
  */
 export function conductorTurnPrefix(chatId: string, message = ''): string {
   const info = conductorOfMain(getDb(), chatId)
-  if (!info) return ''
+  if (!info) {
+    // A worker of a Conductor: a short note while the Mac is busy, nothing otherwise.
+    try {
+      return conductorOfWorker(getDb(), chatId) ? workerLoadNote(loadSample()) : ''
+    } catch {
+      return ''
+    }
+  }
   const ws = getWorkspace(info.workspaceId)
   // Sessions connected from existing chats have no record yet: give each one before Main reads.
   try {
@@ -1188,6 +1346,11 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     // memory is a help, never a blocker
   }
   const parts = [manifestFor(info)]
+  try {
+    parts.push(...loadLinesFor(info.workspaceId))
+  } catch {
+    // the load is a help, never a blocker
+  }
   if (ws?.path) {
     // From the cache: this runs in front of every message, and git must never hold one up.
     const g = cachedGit(ws.path, 15_000)
@@ -1348,10 +1511,16 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .string()
           .max(80)
           .optional()
-          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"')
+          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"'),
+        now: z
+          .boolean()
+          .optional()
+          .describe(
+            'Start it even though the Mac is busy. Only when the person asked for it now; otherwise a spawn on a busy Mac is held until the load drops.'
+          )
       }
     },
-    async ({ task: rawTask, title }) => {
+    async ({ task: rawTask, title, now: startNow }) => {
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
@@ -1376,6 +1545,29 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       recordSession(chatId, { task })
       refresh()
+      // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
+      const sample = loadSample()
+      const ahead = spawnQueue.held(c.workspaceId).length
+      if (
+        spawnDecision({ sample, holdBack: holdBackOn(), now: startNow, queuedAhead: ahead }) ===
+        'queue'
+      ) {
+        try {
+          kvSet(HELD_KEY + chatId, JSON.stringify({ task, since: Date.now() }))
+          spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
+          return said(
+            queuedReceipt(
+              `${ticket != null ? ticketLabel(ticket) : 'The session'} (id ${chatId})`,
+              sample,
+              ahead
+            ),
+            false,
+            chatId
+          )
+        } catch {
+          // could not keep the brief: start it now rather than lose it
+        }
+      }
       cue(c.workspaceId, chatId, 'spawn')
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, task)
@@ -1406,6 +1598,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const guarded = guardDelegation(now().chatId, rawText)
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
+      // Held for the load: Main means it now. Its brief goes first, then this.
+      if (spawnQueue.isHeld(s.chatId)) await spawnQueue.release(s.chatId)
       // Work for a finished session goes to it: bring it back first rather than refuse.
       if (s.closedAt != null) {
         reopenSession(getDb(), s.chatId)
@@ -1505,6 +1699,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         }
       }
       closeSession(getDb(), s.chatId)
+      forgetHeld(s.chatId)
       // What it did stays known after it is gone from the list: its record, plus how it ended.
       recordSession(s.chatId)
       const prev = recall(getDb(), ws, { kind: 'history', limit: 1000 }).find(
@@ -1839,6 +2034,8 @@ export interface ConductorState {
   unlinked: { chatId: string; title: string }[]
   /** Local main is behind its remote (from the cached git facts; older phones ignore it). */
   mainBehind?: MainBehind
+  /** The Mac is busy, or agents wait for a build slot / to start (older phones ignore it). */
+  load?: ConductorLoad
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -1849,7 +2046,14 @@ function stateOf(workspaceId: string): ConductorState | null {
     routing: info.routing,
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
-    mainBehind: mainBehindOf(info)
+    mainBehind: mainBehindOf(info),
+    load: (() => {
+      try {
+        return loadStateFor(workspaceId)
+      } catch {
+        return undefined
+      }
+    })()
   }
 }
 
@@ -1891,8 +2095,10 @@ export function conductorSessionAction(
     recordSession(chatId)
   } else {
     if (!conductorOfWorker(db, chatId)) return false
-    if (action === 'close') closeSession(db, chatId)
-    else if (action === 'reopen') reopenSession(db, chatId)
+    if (action === 'close') {
+      closeSession(db, chatId)
+      forgetHeld(chatId)
+    } else if (action === 'reopen') reopenSession(db, chatId)
     else disconnectChat(db, chatId)
   }
   changed(workspaceId)
@@ -2213,8 +2419,11 @@ export function registerConductorIpc(): void {
     disconnectChat(getDb(), String(chatId))
     changed(String(ws))
   })
+  // "Start now" on a card held for the load.
+  ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
   ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {
     closeSession(getDb(), String(chatId))
+    forgetHeld(String(chatId))
     changed(String(ws))
   })
   ipcMain.handle('conductor:reopen', (_e, ws: string, chatId: string) => {

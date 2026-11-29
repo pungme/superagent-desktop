@@ -239,6 +239,8 @@ interface ToolCall {
   outcome?: ReceiptOutcome
   /** Why a routing call failed, in the tool's words. */
   why?: string
+  /** A spawn held because the Mac was busy: its receipt says "Queued: Mac busy", not "Started". */
+  queued?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
 }
@@ -1412,7 +1414,8 @@ function Receipt({
   const ref = t.ref ?? {}
   const agent = agents ? findAgent(agents, ref) : undefined
   const isClose = /close_session$/.test(t.name)
-  const word = isClose && ref.how === 'merge' ? 'Merged' : receipt.word
+  const word =
+    isClose && ref.how === 'merge' ? 'Merged' : t.queued ? 'Queued: Mac busy ·' : receipt.word
   const isRename = /rename_session$/.test(t.name)
   const isSpawn = /spawn_session$/.test(t.name)
   const text = t.route?.text ?? ''
@@ -4322,6 +4325,7 @@ export function EasyChat({
                     ...it.tool,
                     outcome,
                     why,
+                    queued: outcome === 'ok' && /^Queued: Mac busy\b/.test(text) ? true : undefined,
                     ref: named ? { ...it.tool.ref, chatId: named, from: renamed?.[1] } : it.tool.ref
                   }
                 }

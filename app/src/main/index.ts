@@ -94,6 +94,7 @@ import {
 } from './companion/log'
 import {
   registerConductorIpc,
+  restoreHeldSpawns,
   conductorTurnPrefix,
   setGeneratingProbe,
   setBackgroundProbe,
@@ -142,6 +143,8 @@ import {
   stopAllSimInput,
   attachSimOwners
 } from './simulator'
+import { chatHoldingSimulator, knownDeviceNames } from './simulator'
+import { setSimOwnerProbe } from './conductor-load'
 import { buildMenu } from './menu'
 import { registerSidebarKeyIpc } from './sidebar-key'
 import { setBusyChatsProbe, resumeInterrupted, recordInterrupted } from './update-resume'
@@ -446,6 +449,16 @@ app.whenReady().then(async () => {
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup })
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  // Agents started while the Mac was busy are still held after a restart; booted simulators are
+  // named and matched to their agent in Main's state block.
+  restoreHeldSpawns()
+  setSimOwnerProbe((udid) => {
+    const chatId = chatHoldingSimulator(udid)
+    if (!chatId) return null
+    let name: string | undefined
+    for (const [n, id] of knownDeviceNames()) if (id === udid) name = n
+    return { chatId, name }
+  })
   setGeneratingProbe(chatIsGenerating)
   setStoppedProbe((id) => stoppedRecently(id))
   trackBackground()

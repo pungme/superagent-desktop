@@ -134,6 +134,14 @@ export function describeNotice(text: string): NoticeView {
       label: 'the review ended without a verdict, so the work is not verified'
     })
 
+  if ((m = /^"(.+?)"(?: \(#(\d+)\))? was held while the Mac was busy, and its brief could not be sent/.exec(detail)))
+    return view({
+      kind: 'other',
+      title: m[1],
+      ticket: num(m[2]),
+      label: 'was held while the Mac was busy, and its brief could not be sent'
+    })
+
   if (/^Your review ended without a verdict line/.test(detail))
     return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
 

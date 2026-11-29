@@ -21,6 +21,8 @@ import {
 import { useStore, useOverlayLock } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
+import { MacBusyLine } from './MacBusy'
+import { slotPill } from '../../../shared/conductor-load'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
@@ -545,15 +547,40 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={32} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               <span
-                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}`}
+                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
                 data-testid="conductor-pill"
                 title={s.stateWhy || undefined}
               >
                 <i />
-                {stateLabel(s)}
+                {slotPill(s) ?? stateLabel(s)}
               </span>
             </span>
             {fallback && !s.approval && <span className="cr-line">{fallback}</span>}
+            {s.queued && (
+              <span className="cr-line" data-testid="conductor-held">
+                Starts when the Mac is less busy
+                {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="cr-held-start"
+                  data-testid="conductor-held-start"
+                  title="Start this agent now, busy or not"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.cove.conductorStartHeld(s.chatId)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void window.cove.conductorStartHeld(s.chatId)
+                  }}
+                >
+                  Start now
+                </span>
+              </span>
+            )}
             {doing && (
               <span className="cr-line live">
                 <i className="cr-live" />
@@ -938,6 +965,7 @@ export function ConductorPanel({
           workspaceId={workspaceId}
           session={state.sessions.find((x) => x.chatId === id)!}
           sessions={state.sessions}
+          load={state.load}
           ghost={ghost}
           mini={mini}
           onSwitch={switchTo}
@@ -981,6 +1009,7 @@ export function ConductorPanel({
               </span>
             )}
           </div>
+          <MacBusyLine load={state.load} />
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
