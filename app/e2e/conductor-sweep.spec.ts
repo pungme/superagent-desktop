@@ -237,9 +237,9 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     await page.getByTestId('conductor-filter-active').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(14)
     await shot(page, 'many-light')
-    // To-dos open on the left, the list goes narrow; an agent opens in the narrow column.
+    // To-dos open on the left, the agents go to a compact column right of the chat; an agent opens in it.
     await page.getByRole('button', { name: 'Todo' }).click()
-    await expect(page.locator('.cd-tree.mini')).toBeVisible()
+    await expect(page.locator('.cd-tree.compact')).toBeVisible()
     await expect(page.locator('.cd-search')).toHaveCount(0)
     await page.waitForTimeout(400)
     await shot(page, 'many-todo')
@@ -250,7 +250,7 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     await page.getByTestId('conductor-inspector-back').first().click()
     // Closing To-dos brings the full layout back.
     await page.getByRole('button', { name: 'Todo' }).click()
-    await expect(page.locator('.cd-tree.mini')).toHaveCount(0)
+    await expect(page.locator('.cd-tree.compact')).toHaveCount(0)
     await expect(page.locator('.cd-search')).toBeVisible()
     await page.waitForTimeout(500)
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))

@@ -66,7 +66,7 @@ for (const count of [3, 17]) {
       }
       await page.setViewportSize({ width: 1440, height: 900 })
       await page.getByRole('button', { name: 'Todo' }).click()
-      await expect(page.locator('.cd-tree.mini')).toBeVisible()
+      await expect(page.locator('.cd-tree.compact')).toBeVisible()
       for (const theme of ['light', 'dark']) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
         await page.waitForTimeout(500)

@@ -166,20 +166,39 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await expect(page.getByTestId('conductor-session')).toHaveCount(2)
     await page.getByTestId('conductor-filter-active').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(15)
-    // To-dos open on the left; the list shrinks to the narrow one.
+    // To-dos, then the browser: the view takes the desk, the Conductor chat stays beside it and the
+    // agents move to a compact column of the same cards on the right: view | chat | agents.
+    const order = async (view: string): Promise<void> => {
+      const x = await page.evaluate((sel) => {
+        const left = (q: string): number => document.querySelector(q)!.getBoundingClientRect().left
+        return {
+          view: left(sel),
+          chat: left('.split-side-chat'),
+          agents: left('[data-testid="conductor-compact"]')
+        }
+      }, view)
+      expect(x.view).toBeLessThan(x.chat)
+      expect(x.chat).toBeLessThan(x.agents)
+    }
     await page.getByRole('button', { name: 'Todo' }).click()
-    await page.waitForTimeout(700)
-    await expect(page.locator('.cd-tree.mini')).toBeVisible()
-    await expectConductorStyled(page, 'mini list beside To-dos', { mini: true })
+    await page.waitForTimeout(500)
+    await expect(page.locator('.cd-tree.compact')).toBeVisible()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
+    await expect(page.getByTestId('conductor-mainhead')).toBeVisible()
+    await expectConductorStyled(page, 'compact column beside To-dos', { mini: true })
+    await order('.split-side.desk')
     if (process.env.SHOT) await page.screenshot({ path: join(process.env.SHOT, 'many-mini.png') })
-    // To-dos away again, then the browser: the page takes the big surface and the agents shrink to a
-    // rail of dots beside the chat; a dot brings the full list back.
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.getByRole('button', { name: 'Browser' }).click()
-    await expect(page.getByTestId('conductor-panel')).toHaveCount(0)
-    await expect(page.getByTestId('conductor-rail-dot')).toHaveCount(15)
-    await page.getByTestId('conductor-rail-dot').first().click()
-    await expect(page.getByTestId('conductor-panel')).toBeVisible()
+    await expect(page.getByTestId('conductor-compact')).toBeVisible()
+    await expect(page.getByTestId('conductor-session')).toHaveCount(15)
+    await expect(page.locator('.cd-rail, .cd-dot')).toHaveCount(0)
+    await order('.split-side.desk')
+    // A card opens that agent in the column.
+    await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+    await expect(
+      page.getByTestId('conductor-compact').getByTestId('conductor-inspector')
+    ).toBeVisible()
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

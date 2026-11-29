@@ -21,3 +21,37 @@ export function readChatWidth(raw: string | null): number | null {
   const n = Number(raw)
   return Number.isFinite(n) && n >= CHAT_MIN && n < 10000 ? Math.round(n) : null
 }
+
+/**
+ * The compact agents column, right of the Conductor chat while a page, To-dos or Files are open.
+ * Dragged by its left edge, kept per Mac. Below COMPACT_MIN its cards drop to tile + title only
+ * (`compactSlim`); never narrower than COMPACT_FLOOR, never wider than COMPACT_MAX or than what
+ * leaves the chat and the view COMPACT_ROOM between them, so a narrow window slims it first.
+ */
+export const COMPACT_DEFAULT = 280
+export const COMPACT_MIN = 220
+export const COMPACT_FLOOR = 170
+export const COMPACT_MAX = 520
+export const COMPACT_WIDTH_KEY = 'cove.conductor.compactWidth'
+export const COMPACT_ROOM = 600
+
+/** A wanted column width held between the floor and what the row `total` px wide can give. */
+export function clampCompact(px: number, total = Infinity): number {
+  if (!Number.isFinite(px)) return COMPACT_DEFAULT
+  const max = Math.max(COMPACT_FLOOR, Math.min(COMPACT_MAX, total - COMPACT_ROOM))
+  return Math.round(Math.min(max, Math.max(COMPACT_FLOOR, px)))
+}
+
+/** A saved column width, or the default for nothing or nonsense. */
+export function readCompactWidth(raw: string | null): number {
+  if (raw === null || raw === '') return COMPACT_DEFAULT
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= COMPACT_FLOOR && n <= COMPACT_MAX
+    ? Math.round(n)
+    : COMPACT_DEFAULT
+}
+
+/** Too narrow for the summary line: tile and title only (never bare dots). */
+export function compactSlim(px: number): boolean {
+  return px < COMPACT_MIN
+}

@@ -19407,94 +19407,6 @@ button.easy-run-agent {
   box-shadow: 0 0 0 4px rgba(127, 127, 127, 0.18);
 }
 
-/* Main with the sessions shrunk to a rail (a page, file or board has the big surface). */
-.split-side-chat.with-rail {
-  display: flex;
-  flex-direction: row;
-}
-.split-side-chat.with-rail > .chat-mount {
-  flex: 1;
-  min-width: 0;
-}
-.cd-rail {
-  flex: none;
-  width: 46px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 0;
-  overflow-y: auto;
-  border-right: 1px solid var(--border);
-  background: var(--bg-panel);
-}
-.cd-rail-count {
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-tertiary);
-}
-.cd-dot {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border: 1.5px solid var(--text-tertiary);
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: default;
-}
-.cd-dot i {
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-}
-.cd-dot.working {
-  border-color: rgba(62, 207, 142, 0.35);
-  color: #3ecf8e;
-}
-.cd-dot.working i {
-  border-top-color: #3ecf8e;
-  animation: cd-rail-spin 1.1s linear infinite;
-}
-.cd-dot.needs-you {
-  border-color: #f0b429;
-  color: #f0b429;
-}
-.cd-dot.needs-you i {
-  border-color: rgba(240, 180, 41, 0.5);
-  animation: cd-rail-pulse 1.4s ease-out infinite;
-}
-.cd-dot:hover {
-  background: var(--hover);
-}
-@keyframes cd-rail-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@keyframes cd-rail-pulse {
-  from {
-    transform: scale(0.85);
-    opacity: 1;
-  }
-  to {
-    transform: scale(1.35);
-    opacity: 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cd-dot.working i,
-  .cd-dot.needs-you i {
-    animation: none;
-  }
-}
 /* The session inspector (components/SessionInspector.tsx): header buttons, title, transcript, box. */
 .cd-insp {
   display: flex;
@@ -19997,18 +19909,9 @@ button.easy-run-agent {
   color: var(--text-primary);
 }
 
-/* The Conductor view's columns resize smoothly when To-dos or Files open beside the agents list. */
+/* The Conductor view's columns resize smoothly. */
 .split-main.conductor > .split-side {
   transition: flex-basis 0.28s cubic-bezier(0.32, 0.72, 0, 1);
-}
-.split-main.conductor > .cd-leftpane {
-  order: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-.split-main.conductor > .cd-leftpane > .desk-card {
-  flex: 1;
-  min-height: 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .split-main.conductor > .split-side {

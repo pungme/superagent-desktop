@@ -161,10 +161,33 @@ test('drag, keys, reset, remembered across a restart, clamped, hidden when narro
     expect(Math.abs(reset.chat - w0.chat)).toBeLessThanOrEqual(1)
     expect(await saved(page)).toBeNull()
 
-    // Beside To-dos the narrow list is a fixed width: no handle.
+    // Beside To-dos the agents are a compact column right of the chat with a handle of its own:
+    // dragged wider, kept per Mac; dragged below the minimum, its cards keep tile and title.
     await page.getByRole('button', { name: 'Todo' }).click()
-    await expect(page.locator('.cd-tree.mini')).toBeVisible()
+    await expect(page.locator('.cd-tree.compact')).toBeVisible()
     await expect(page.getByTestId('conductor-split-handle')).toHaveCount(0)
+    const col = page.getByTestId('conductor-compact')
+    const cHandle = page.getByTestId('conductor-compact-handle')
+    const cw0 = (await col.boundingBox())!.width
+    const hb = (await cHandle.boundingBox())!
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + 200)
+    await page.mouse.down()
+    await page.mouse.move(hb.x - 60, hb.y + 200, { steps: 6 })
+    await page.mouse.up()
+    const cw1 = (await col.boundingBox())!.width
+    expect(cw1).toBeGreaterThan(cw0 + 40)
+    expect(
+      Number(await page.evaluate(() => localStorage.getItem('cove.conductor.compactWidth')))
+    ).toBe(Math.round(cw1))
+    const hb2 = (await cHandle.boundingBox())!
+    await page.mouse.move(hb2.x + hb2.width / 2, hb2.y + 200)
+    await page.mouse.down()
+    await page.mouse.move(hb2.x + 300, hb2.y + 200, { steps: 6 })
+    await page.mouse.up()
+    await expect(col).toHaveClass(/slim/)
+    await expect(col.locator('.cr-title').first()).toBeVisible()
+    await cHandle.dblclick()
+    await expect(col).not.toHaveClass(/slim/)
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

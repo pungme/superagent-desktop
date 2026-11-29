@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { chatMax, clampChat, readChatWidth, CHAT_MIN, AGENTS_MIN } from './conductor-split'
+import {
+  chatMax,
+  clampChat,
+  readChatWidth,
+  CHAT_MIN,
+  AGENTS_MIN,
+  clampCompact,
+  readCompactWidth,
+  compactSlim,
+  COMPACT_DEFAULT,
+  COMPACT_FLOOR,
+  COMPACT_MAX,
+  COMPACT_MIN
+} from './conductor-split'
 
 describe('conductor split', () => {
   it('keeps both columns at their minimum', () => {
@@ -16,5 +29,28 @@ describe('conductor split', () => {
     expect(readChatWidth('abc')).toBeNull()
     expect(readChatWidth('120')).toBeNull()
     expect(readChatWidth('555')).toBe(555)
+  })
+})
+
+describe('compact agents column', () => {
+  it('keeps the width between the floor and what the row can give', () => {
+    expect(clampCompact(100)).toBe(COMPACT_FLOOR)
+    expect(clampCompact(300)).toBe(300)
+    expect(clampCompact(900)).toBe(COMPACT_MAX)
+    expect(clampCompact(400, 800)).toBe(200)
+    expect(clampCompact(300, 1200)).toBe(300)
+    expect(clampCompact(400, 200)).toBe(COMPACT_FLOOR)
+    expect(clampCompact(NaN)).toBe(COMPACT_DEFAULT)
+  })
+  it('reads a saved width, falling back to the default', () => {
+    expect(readCompactWidth(null)).toBe(COMPACT_DEFAULT)
+    expect(readCompactWidth('abc')).toBe(COMPACT_DEFAULT)
+    expect(readCompactWidth('40')).toBe(COMPACT_DEFAULT)
+    expect(readCompactWidth(String(COMPACT_FLOOR))).toBe(COMPACT_FLOOR)
+    expect(readCompactWidth('233.4')).toBe(233)
+  })
+  it('goes slim (tile and title) only below the minimum', () => {
+    expect(compactSlim(COMPACT_MIN)).toBe(false)
+    expect(compactSlim(COMPACT_MIN - 1)).toBe(true)
   })
 })
