@@ -27,6 +27,12 @@ export interface ConductorSession {
   files?: string[]
   /** Messages in its conversation (the person's and the agent's). */
   messages?: number
+  /** How many times Conductor sent it on by itself ("Conductor kept it going (N)"). */
+  keptGoing?: number
+  /** Conductor keeping it going is switched off for this session. */
+  keepOff?: boolean
+  /** Why Conductor stopped pushing it or left it to the person. */
+  keepNote?: string
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */
@@ -82,6 +88,48 @@ export function autoTitle(task: string, max = 48): string {
   if (first.length <= max) return first
   const cut = first.slice(0, max).replace(/\s+\S*$/, '')
   return (cut || first.slice(0, max)).replace(/[.!?:;,\s]+$/, '') + '…'
+}
+
+/**
+ * A worker's title names the work only: it never starts with the feature the person is already
+ * in ("Conductor: Fix header") or the project's own name ("wepush - Fix header"). A tracker id in
+ * front stays. Falls back to the original when nothing would be left.
+ */
+export function cleanTitle(title: string, project = ''): string {
+  const original = title.trim()
+  const key = /^\s*([A-Z][A-Z0-9]{1,9}-\d{1,6})(?=$|[\s:–—-])[\s:–—-]*/.exec(original)
+  const head = key ? `${key[1]} ` : ''
+  let rest = key ? original.slice(key[0].length) : original
+  const names = ['Conductor', project.trim()].filter(Boolean)
+  const esc = (n: string): string => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (let again = true; again;) {
+    again = false
+    for (const n of names) {
+      const m = new RegExp(`^${esc(n)}(?=$|[\\s:–—-])[\\s:–—-]*`, 'i').exec(rest)
+      if (m && rest.length > m[0].length) {
+        rest = rest.slice(m[0].length)
+        again = true
+      }
+    }
+  }
+  const out = `${head}${rest.trim()}`.trim()
+  return rest.trim() ? out : original
+}
+
+/** The first tracker id ("WD-231") in a title or a task, or null. */
+export function ticketKeyIn(text: string): string | null {
+  return /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/.exec(text)?.[0] ?? null
+}
+
+/**
+ * The session that already covers a tracker id (its title starts with that id), live or closed:
+ * the work for that ticket goes there, not to a new session.
+ */
+export function sessionForTicket<T extends { title: string }>(
+  sessions: T[],
+  key: string | null
+): T | undefined {
+  return key ? sessions.find((s) => trackerKey(s.title) === key) : undefined
 }
 
 const STATUS_WORD: Record<ConductorSession['status'], string> = {
@@ -140,13 +188,20 @@ export function buildManifest(input: {
 export function conductorPrompt(routing: ConductorRouting): string {
   const how =
     routing === 'auto'
-      ? 'Routing is Auto: a clear new task starts a session at once, a clear follow-up goes to the ' +
-        'session it belongs to at once, and when you are not sure which session or project a ' +
-        'message belongs to, ask with an ```ask block of choices.'
-      : 'Routing is Confirm: for a question or a new task, talk it over first and ask before ' +
-        'starting a session (the person answers "yes" or picks an ```ask choice); a clear follow-up ' +
-        'to an existing session may go straight to it and you say so.'
+      ? 'Routing is Auto: when you are not completely sure which session a message belongs to, ' +
+        'pick the most likely one, send it there and say which; ask (with an ```ask block of choices) ' +
+        'only when two sessions or two projects fit equally well.'
+      : 'Routing is Confirm: when a message could belong to more than one session or project, ask ' +
+        'which with an ```ask block of choices. A clear task or follow-up is never held back for a yes: ' +
+        'routing only decides what you do when the target is genuinely ambiguous.'
   return (
+    'Act on what makes sense, automatically. If the next step is clear (route a follow-up to the ' +
+    'session that owns the ticket, reopen a finished session, move a board ticket whose status is ' +
+    'wrong, send a stalled session on, close a finished session after its work is merged), do it ' +
+    'and report in one line what you did. Show choices only when the options really differ in ' +
+    'outcome and nothing points to a best one, or the action is destructive or leaves the app ' +
+    '(discard, force push, a production release, sending mail). Never end a message with ' +
+    '"shall I…?" for a reversible, clearly implied step. ' +
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and ' +
     'you decide where each message goes. Do not do heavy work here (reading many files, long ' +
     'edits, builds, long investigations): start a worker session for it with conductor_spawn_session, ' +
@@ -181,6 +236,35 @@ export function conductorPrompt(routing: ConductorRouting): string {
     'and keeps the session open, conductor_close_session with how "merge" lands and closes. Merge only ' +
     'after the person says yes (or said earlier to merge when done); never merge a session that is ' +
     'still working or waiting on the person. ' +
+    'Titles name the work only (three to six words) and never start with the feature or project ' +
+    'the person is already in: no "Conductor …" inside Conductor, no project name prefix inside ' +
+    'that project. A tracker id still goes first when known. ' +
+    'Work that belongs to an existing session goes to that session, never to a new one. Before ' +
+    'conductor_spawn_session, look in the list for a session with the same ticket id or the same ' +
+    'topic. Next steps for a ticket go to the session for that ticket: send it the follow-up with ' +
+    'conductor_send_to_session, and reopen it first with conductor_reopen_session if it is closed ' +
+    'or Done. A new session only when no session covers that ticket or topic. Example: the person ' +
+    'asks "what\'s the status of 231", and the list has WD-231 "Check ticket" (Done) which found ' +
+    'that nothing was built. Do not offer "Plan it in a new session / Move the ticket to todo / ' +
+    'Leave it". Send the plan to the WD-231 session (reopening it) and say so in one line. ' +
+    'Rename sessions yourself, without asking, with conductor_rename_session whenever a title no ' +
+    'longer fits: the work grew or changed (a session titled "Sidebar own section" that became a ' +
+    'full agents-list redesign), or the title is vague, a raw first message, or redundant. Same ' +
+    'rules as above: three to six words, a noun phrase for the work, the ticket id first when ' +
+    'known, no product or project prefix. Mention a rename in one short line. ' +
+    'Do not ask permission to act. When the person gives a clear task or direction, start the ' +
+    'session or send the follow-up at once and tell them what you did in a sentence ("Started ' +
+    '“Pricing page redesign” on it"). Never write "Shall I start it?", "Want me to send that?" or ' +
+    'any other request for a go-ahead before starting a session or messaging one. Ask only when ' +
+    'the choice is genuinely ambiguous (two sessions or projects fit equally well, or the task ' +
+    'is too vague to brief a worker) or destructive (closing a session with unmerged commits, ' +
+    'discarding changes; merging stays as stated above). ' +
+    'Superagent also keeps your sessions going: when a worker stops early on a question it could ' +
+    'answer or a "want me to continue?", Superagent sends it "continue" itself (its card says ' +
+    '"Conductor kept it going"). You do not need to nudge a worker for that. When a worker really ' +
+    'needs the person (a decision, a permission, a payment, missing credentials) Superagent leaves ' +
+    'it and sends you a message starting with [Superagent]: tell the person plainly what it is ' +
+    'waiting for, and do not message that session yourself to push it on. ' +
     how
   )
 }

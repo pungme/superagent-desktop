@@ -24,6 +24,12 @@ export interface SessionRow {
   closedAt: number | null
   updatedAt: number
   parentId: string | null
+  /** Conductor keeps it going: switched off for this session. */
+  keepOff: boolean
+  /** How many times Conductor sent it on by itself, all told. */
+  nudges: number
+  /** Why Conductor stopped pushing it or left it to the person, until it works again. */
+  keepNote: string
 }
 
 type Db = Database.Database
@@ -109,7 +115,8 @@ export function listSessions(
   if (!c) return []
   const rows = db
     .prepare(
-      `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId
+      `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
+              conductorKeepOff, conductorNudges, conductorKeepNote
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -121,6 +128,9 @@ export function listSessions(
     conductorClosedAt: number | null
     updatedAt: number
     conductorParentId: string | null
+    conductorKeepOff: number | null
+    conductorNudges: number | null
+    conductorKeepNote: string | null
   }[]
   return rows
     .filter((r) => opts.includeClosed || r.conductorClosedAt == null)
@@ -131,7 +141,10 @@ export function listSessions(
       summary: r.conductorSummary ?? '',
       closedAt: r.conductorClosedAt,
       updatedAt: r.updatedAt,
-      parentId: r.conductorParentId
+      parentId: r.conductorParentId,
+      keepOff: !!r.conductorKeepOff,
+      nudges: r.conductorNudges ?? 0,
+      keepNote: r.conductorKeepNote ?? ''
     }))
 }
 
@@ -207,6 +220,28 @@ export function setSummary(db: Db, chatId: string, summary: string): void {
     summary.slice(0, 400),
     chatId
   )
+}
+
+/** Per-session switch for Conductor keeping it going. Returns false for a chat that is not a session. */
+export function setKeepOff(db: Db, chatId: string, off: boolean): boolean {
+  return (
+    db
+      .prepare(
+        "UPDATE chats SET conductorKeepOff = ?, conductorKeepNote = '' WHERE id = ? AND conductorParentId IS NOT NULL"
+      )
+      .run(off ? 1 : 0, chatId).changes > 0
+  )
+}
+
+/** Count one more nudge and clear any old note. */
+export function bumpNudges(db: Db, chatId: string): void {
+  db.prepare(
+    "UPDATE chats SET conductorNudges = COALESCE(conductorNudges, 0) + 1, conductorKeepNote = '' WHERE id = ?"
+  ).run(chatId)
+}
+
+export function setKeepNote(db: Db, chatId: string, note: string): void {
+  db.prepare('UPDATE chats SET conductorKeepNote = ? WHERE id = ?').run(note.slice(0, 300), chatId)
 }
 
 /** Which session a "#101" or a chat id means, among a project's sessions. */

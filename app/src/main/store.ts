@@ -331,7 +331,11 @@ export function initStore(): void {
     ['conductorParentId', 'TEXT'],
     ['ticketNumber', 'INTEGER'],
     ['conductorClosedAt', 'INTEGER'],
-    ['conductorSummary', 'TEXT']
+    ['conductorSummary', 'TEXT'],
+    // Conductor keeps it going: off switch, how many times it sent the session on, and why it stopped.
+    ['conductorKeepOff', 'INTEGER NOT NULL DEFAULT 0'],
+    ['conductorNudges', 'INTEGER NOT NULL DEFAULT 0'],
+    ['conductorKeepNote', 'TEXT']
   ] as const)
     if (conductorChatCols.length > 0 && !conductorChatCols.some((c) => c.name === col))
       db.exec(`ALTER TABLE chats ADD COLUMN ${col} ${def}`)

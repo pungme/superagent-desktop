@@ -19505,3 +19505,15 @@ button.easy-run-agent {
     animation: none;
   }
 }
+
+/* Conductor keeps worker sessions going: what it did for a session, on its card. */
+.cd-kept {
+  display: block;
+  margin-top: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-dim, #8a8a8f);
+}
+.cd-kept.warn {
+  color: var(--warn, #c77a1a);
+}

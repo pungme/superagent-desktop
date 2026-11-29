@@ -393,6 +393,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         // turn stays queued for the NEXT one, the same as the desktop's own
         // hold-to-send does, rather than firing straight into the interrupt.
         interruptedChats.add(p.data.chatId)
+        stoppedAt.set(p.data.chatId, Date.now())
         await hardInterruptAgent(s.id)
         return { ok: true }
       }
@@ -1650,12 +1651,18 @@ export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
   if (!s) return false
   interruptedChats.add(chatId)
+  stoppedAt.set(chatId, Date.now())
   await hardInterruptAgent(s.id)
   return true
 }
 
 /** A chat whose current turn ended via a deliberate stop, not a finish — see `chat.interrupt`. */
 const interruptedChats = new Set<string>()
+/** When each chat was last stopped on purpose: Conductor never sends a stopped session on. */
+const stoppedAt = new Map<string, number>()
+export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
+  return Date.now() - (stoppedAt.get(chatId) ?? 0) < withinMs
+}
 
 // Send whatever a phone queued for this chat once its turn actually ends. Runs
 // off the same generating→false signal the desktop's own sidebar spinner uses

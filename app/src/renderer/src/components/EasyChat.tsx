@@ -408,12 +408,11 @@ function RoutingPill({
           <b>Routing: {routing === 'auto' ? 'Auto' : 'Confirm'}</b>
           <span>How Main handles what you write here.</span>
           <span>
-            <b>Confirm</b> talks a new task over and asks before it starts a session or sends your
-            message to one.
+            <b>Confirm</b> starts a clear task at once and asks which session when a message could
+            belong to two.
           </span>
           <span>
-            <b>Auto</b> starts and routes sessions by itself, and asks only when a message could
-            belong to more than one.
+            <b>Auto</b> does the same, and when unsure picks the most likely session and tells you.
           </span>
         </div>
       )}
@@ -421,8 +420,12 @@ function RoutingPill({
         <div className="easy-control-menu">
           {(
             [
-              ['confirm', 'Confirm', 'Main asks before it starts a session or routes a message'],
-              ['auto', 'Auto', 'Main starts and routes sessions itself; asks only when unsure']
+              [
+                'confirm',
+                'Confirm',
+                'Main acts on a clear task; asks which session when it is ambiguous'
+              ],
+              ['auto', 'Auto', 'Main acts on a clear task; picks the likeliest session when unsure']
             ] as const
           ).map(([v, label, hint]) => (
             <button
@@ -2865,7 +2868,6 @@ export function EasyChat({
     return () => {
       alive = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, provider])
   /** What to call the agent in this chat's copy — "Claude", "Codex". */
   const agentName = PROVIDER_LABEL[provider]
@@ -5438,7 +5440,6 @@ export function EasyChat({
       submitRef.current?.('/compact', [], { files: [], reply: null, keepComposer: true })
     }, 500)
     return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [generating, thinking, compactQueued])
   const autoRoundsRef = useRef(0)
   // What the agent answered the last Auto round: the same answer again ends Auto.

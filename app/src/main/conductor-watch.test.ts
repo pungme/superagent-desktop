@@ -35,7 +35,8 @@ beforeEach(() => {
       conductorNextTicket INTEGER NOT NULL DEFAULT 101, conductorRouting TEXT NOT NULL DEFAULT 'confirm');
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
-      conductorClosedAt INTEGER, conductorSummary TEXT);
+      conductorClosedAt INTEGER, conductorSummary TEXT,
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT);
     INSERT INTO workspaces (id) VALUES ('w1');
     INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1), ('wk', 'w1', 'Fix header', 2);
   `)

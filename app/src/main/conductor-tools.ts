@@ -1,7 +1,15 @@
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { buildManifest, autoTitle, ticketLabel, type ConductorSession } from '../shared/conductor'
+import {
+  buildManifest,
+  autoTitle,
+  cleanTitle,
+  sessionForTicket,
+  ticketKeyIn,
+  ticketLabel,
+  type ConductorSession
+} from '../shared/conductor'
 import { cachedGit, forgetGit, freshGit, setGitUpdateHandler } from './session-git'
 import { MEMORY_KINDS, forget, memoryIndex, recall, remember } from './conductor-store'
 import {
@@ -31,6 +39,7 @@ import {
 import { broadcastToWindows } from './util'
 import { conductorPrompt } from '../shared/conductor'
 import { setConductorProbe } from './prompts'
+import { createKeeper } from './conductor-keepgoing'
 
 /**
  * Whether a chat's agent is working. Handed in by index.ts rather than imported: the event log
@@ -39,6 +48,12 @@ import { setConductorProbe } from './prompts'
 let isGenerating: (chatId: string) => boolean = () => false
 export function setGeneratingProbe(fn: (chatId: string) => boolean): void {
   isGenerating = fn
+}
+
+/** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
+let stoppedProbe: (chatId: string) => boolean = () => false
+export function setStoppedProbe(fn: (chatId: string) => boolean): void {
+  stoppedProbe = fn
 }
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
@@ -69,8 +84,27 @@ export function summaryOf(text: string): string {
  * finishes a turn leaves a one-line summary, and one that is waiting on an approval shows as
  * "Needs you". The emitters are handed in (index.ts), not imported: see setGeneratingProbe.
  */
-export function watchConductor(logBus: EventEmitter, hookBus: EventEmitter): void {
+export function watchConductor(
+  logBus: EventEmitter,
+  hookBus: EventEmitter,
+  keepDelayMs?: number
+): void {
   const lastReply = new Map<string, string>()
+  // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
+  const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
+    const { askFromDot } = await import('./companion/rpc')
+    return askFromDot(chatId, text)
+  }
+  const keeper = createKeeper({
+    db: getDb,
+    isGenerating: (id) => isGenerating(id),
+    hasOpenApproval: (id) => needsYou.has(id) || openApproval(id) !== undefined,
+    send,
+    tellMain: send,
+    stopped: (id) => stoppedProbe(id),
+    changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
+    delayMs: keepDelayMs
+  })
   const touch = (chatId: string): void => {
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
@@ -78,9 +112,14 @@ export function watchConductor(logBus: EventEmitter, hookBus: EventEmitter): voi
   logBus.on('event', (({
     event
   }: {
-    event: { chatId: string; data: { kind: string; text?: string } }
+    event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
   }) => {
     const { chatId, data } = event
+    try {
+      keeper.onEvent(chatId, data)
+    } catch {
+      // the store is gone (quitting)
+    }
     if (data.kind === 'assistant' && data.text) lastReply.set(chatId, data.text)
     if (data.kind === 'turn_end') {
       const text = lastReply.get(chatId)
@@ -203,7 +242,10 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       branch: git.branch,
       unmerged: git.unmerged,
       files: git.files,
-      messages: messageCount(r.chatId)
+      messages: messageCount(r.chatId),
+      keptGoing: r.nudges,
+      keepOff: r.keepOff,
+      keepNote: r.keepNote || undefined
     }
   })
 }
@@ -451,10 +493,22 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     },
     async ({ task, title }) => {
       const c = now()
-      if (!getWorkspace(c.workspaceId)) return said('That project is gone.', true)
+      const project = getWorkspace(c.workspaceId)
+      if (!project) return said('That project is gone.', true)
+      // Guard: a ticket that already has a session goes to that session, not to a new one.
+      const dup = sessionForTicket(
+        listSessions(getDb(), c.workspaceId, { includeClosed: true }),
+        ticketKeyIn(title ?? '') ?? ticketKeyIn(task)
+      )
+      if (dup)
+        return said(
+          `No new session started: ${ticketKeyIn(title ?? '') ?? ticketKeyIn(task)} already has one, "${dup.title}" (${dup.ticket != null ? ticketLabel(dup.ticket) : dup.chatId}${dup.closedAt != null ? ', closed' : ''}). ` +
+            `${dup.closedAt != null ? 'Reopen it with conductor_reopen_session, then ' : ''}send the work to it with conductor_send_to_session instead. Start a new session only for a different ticket or topic.`,
+          true
+        )
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
-      setChatTitle(chatId, (title ?? '').trim() || autoTitle(task))
+      setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       recordSession(chatId, { task })
       refresh()
@@ -667,6 +721,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_rename_session',
+    {
+      description:
+        'Give a session a better title. Do it on your own, without asking, whenever its title no longer fits: the work grew or changed, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
+      inputSchema: { ...sessionRef, title: z.string().min(1).max(80) }
+    },
+    async ({ ticket, chatId, title }) => {
+      const s = find({ ticket, chatId })
+      if (!s) return notFound()
+      const next = cleanTitle(title.trim(), getWorkspace(ws)?.name ?? '')
+      setChatTitle(s.chatId, next)
+      recordSession(s.chatId)
+      refresh()
+      return said(
+        `Renamed ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" to "${next}".`
+      )
+    }
+  )
+
+  server.registerTool(
     'conductor_note_session',
     {
       description:
@@ -697,7 +771,13 @@ setConductorProbe((chatId) => {
 // --- The window's side: what the Conductor panel reads and does ------------------------------
 
 import { ipcMain } from 'electron'
-import { disconnectChat, enableConductor, getConductor, setRouting } from './conductor-store'
+import {
+  disconnectChat,
+  enableConductor,
+  getConductor,
+  setKeepOff,
+  setRouting
+} from './conductor-store'
 import type { ConductorRouting } from '../shared/conductor'
 
 export interface ConductorState {
@@ -929,6 +1009,12 @@ export function registerConductorIpc(): void {
     recordSession(String(chatId))
     changed(String(ws))
     return t
+  })
+  // Conductor keeps this session going (on) or leaves it alone (off).
+  ipcMain.handle('conductor:set-keepgoing', (_e, ws: string, chatId: string, on: unknown) => {
+    const ok = setKeepOff(getDb(), String(chatId), on === false)
+    if (ok) changed(String(ws))
+    return ok
   })
   ipcMain.handle('conductor:disconnect', (_e, ws: string, chatId: string) => {
     disconnectChat(getDb(), String(chatId))

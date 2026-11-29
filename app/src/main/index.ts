@@ -89,6 +89,7 @@ import {
   registerConductorIpc,
   conductorTurnPrefix,
   setGeneratingProbe,
+  setStoppedProbe,
   watchConductor
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
@@ -164,7 +165,7 @@ import {
   setShotCurtain
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { stopFromDot, handleRpc } from './companion/rpc'
+import { stopFromDot, stoppedRecently, handleRpc } from './companion/rpc'
 
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
@@ -431,6 +432,7 @@ app.whenReady().then(async () => {
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   setGeneratingProbe(chatIsGenerating)
+  setStoppedProbe((id) => stoppedRecently(id))
   watchConductor(logBus, hookBus)
   registerContactsIpc()
   registerCtxMenuIpc()

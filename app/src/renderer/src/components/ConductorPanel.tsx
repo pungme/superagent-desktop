@@ -274,6 +274,20 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
             </span>
           </span>
         )}
+        {(s.keptGoing || s.keepNote || s.keepOff) && s.status !== 'closed' && (
+          <span
+            className={`cd-kept${s.keepNote ? ' warn' : ''}`}
+            data-testid="conductor-kept"
+            title={s.keepNote || undefined}
+          >
+            {s.keepNote
+              ? s.keepNote
+              : s.keepOff
+                ? 'Conductor will not keep it going'
+                : `Conductor kept it going (${s.keptGoing})`}
+            {s.keepNote && s.keptGoing ? ` · kept it going (${s.keptGoing})` : ''}
+          </span>
+        )}
         <span className="cd-foot">
           {s.branch && (
             <code className="cd-branch">
@@ -315,6 +329,20 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
               onClick={() => peek(s.chatId)}
             >
               Peek
+            </button>
+            <button
+              title={
+                s.keepOff
+                  ? 'Let Conductor send it on when it stops early'
+                  : 'Stop Conductor sending it on when it stops early'
+              }
+              aria-pressed={!s.keepOff}
+              data-testid="conductor-keepgoing-toggle"
+              onClick={() =>
+                void window.cove.conductorSetKeepGoing(workspaceId, s.chatId, !!s.keepOff)
+              }
+            >
+              {s.keepOff ? 'Keep going: off' : 'Keep going: on'}
             </button>
             <button
               title="Close this session"
@@ -370,8 +398,8 @@ export function ConductorPanel({ workspaceId }: { workspaceId: string }): React.
           </div>
           <p className="cd-mode" data-testid="conductor-mode-hint">
             {state.routing === 'auto'
-              ? 'Auto: a clear task starts a session at once; Main asks only when a message could belong to two.'
-              : 'Confirm: Main talks a new task over and asks before it starts a session.'}
+              ? 'Auto: a clear task starts a session at once; when unsure Main picks the likeliest session and tells you.'
+              : 'Confirm: a clear task starts a session at once; Main asks which session only when a message could belong to two.'}
           </p>
         </>
       )}

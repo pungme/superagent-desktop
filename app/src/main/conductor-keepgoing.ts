@@ -1,0 +1,154 @@
+import type Database from 'better-sqlite3'
+import {
+  decide,
+  freshRun,
+  judgeIdle,
+  type KeepDecision,
+  type KeepRun
+} from '../shared/conductor-keepgoing'
+import { bumpNudges, conductorOfWorker, setKeepNote } from './conductor-store'
+import { ticketLabel } from '../shared/conductor'
+
+/**
+ * "Conductor keeps worker sessions going": when a session's turn ends, wait a moment, and if the
+ * session is truly idle read its last reply. Stopped early (a "want me to continue?", a question it
+ * could answer, "next I'll…") → send it "continue". Needs the person (a decision, a permission, a
+ * payment, credentials) → do not push; tell Main, who tells the person. Limits: a cap of nudges per
+ * run, a stop on loops with no progress, and a per-session switch.
+ *
+ * Plain over its dependencies so a test drives it with a fake clock and a fake send.
+ */
+export interface KeeperDeps {
+  db: () => Database.Database
+  isGenerating: (chatId: string) => boolean
+  hasOpenApproval: (chatId: string) => boolean
+  /** Deliver text to a session as if the person typed it. */
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+  /** Say something to Main so it tells the person. */
+  tellMain: (mainChatId: string, text: string) => Promise<unknown>
+  /** The session was stopped on purpose a moment ago. */
+  stopped: (chatId: string) => boolean
+  changed: (workspaceId: string) => void
+  /** How long a session has to stay idle before it is read; lets a queued message or a stop win. */
+  delayMs?: number
+}
+
+interface Turn {
+  reply: string
+  tools: number
+  ok: boolean
+}
+
+export function createKeeper(deps: KeeperDeps): {
+  onEvent: (chatId: string, data: { kind: string; text?: string; ok?: boolean }) => void
+  /** Run the check for a finished turn at once (what the timer calls). */
+  check: (chatId: string) => Promise<KeepDecision | null>
+} {
+  const runs = new Map<string, KeepRun>()
+  const turns = new Map<string, Turn>()
+  const nudging = new Set<string>()
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  const told = new Map<string, string>()
+
+  const blank = (): Turn => ({ reply: '', tools: 0, ok: true })
+
+  async function check(chatId: string): Promise<KeepDecision | null> {
+    const turn = turns.get(chatId)
+    turns.delete(chatId)
+    if (!turn) return null
+    const db = deps.db()
+    const info = conductorOfWorker(db, chatId)
+    if (!info) return null
+    const row = db
+      .prepare(
+        'SELECT title, ticketNumber, conductorKeepOff, conductorClosedAt FROM chats WHERE id = ?'
+      )
+      .get(chatId) as
+      | {
+          title: string | null
+          ticketNumber: number | null
+          conductorKeepOff: number | null
+          conductorClosedAt: number | null
+        }
+      | undefined
+    if (!row || row.conductorKeepOff || row.conductorClosedAt != null) return null
+    // A turn that failed, was stopped, or is already followed by another one is not "went idle".
+    if (!turn.ok || deps.stopped(chatId) || deps.isGenerating(chatId)) return null
+
+    const run = runs.get(chatId) ?? freshRun()
+    runs.set(chatId, run)
+    const verdict = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
+    const decision = decide(run, verdict, { tools: turn.tools, reply: turn.reply })
+    const label = row.ticketNumber != null ? ticketLabel(row.ticketNumber) : 'a session'
+    const name = row.title || label
+
+    if (decision.act === 'nudge') {
+      nudging.add(chatId)
+      const sent = await deps.send(chatId, decision.text)
+      if (!sent.ok) {
+        nudging.delete(chatId)
+        run.nudges = Math.max(0, run.nudges - 1)
+        run.awaiting = false
+        return null
+      }
+      bumpNudges(db, chatId)
+      deps.changed(info.workspaceId)
+      told.delete(chatId)
+    } else if (decision.act === 'stop' || decision.act === 'tell') {
+      const note =
+        decision.act === 'tell' ? `Needs you: ${decision.note}` : `Stopped: ${decision.note}`
+      // Say it once per stop, not on every idle check.
+      if (told.get(chatId) !== note) {
+        told.set(chatId, note)
+        setKeepNote(db, chatId, note)
+        deps.changed(info.workspaceId)
+        await deps
+          .tellMain(
+            info.chatId,
+            `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
+              `Tell the person in one or two plain sentences what it is waiting for, and do not start or message anything for it.`
+          )
+          .catch(() => undefined)
+      }
+    }
+    return decision
+  }
+
+  function onEvent(chatId: string, data: { kind: string; text?: string; ok?: boolean }): void {
+    if (data.kind === 'user') {
+      // Our own nudge arrives as a user message too; anything else is the person (or Main) writing,
+      // which starts a new run with fresh limits.
+      if (nudging.delete(chatId)) return
+      runs.delete(chatId)
+      told.delete(chatId)
+      return
+    }
+    if (data.kind === 'tool') {
+      const t = turns.get(chatId) ?? blank()
+      t.tools += 1
+      turns.set(chatId, t)
+      return
+    }
+    if (data.kind === 'assistant' && data.text) {
+      const t = turns.get(chatId) ?? blank()
+      t.reply = data.text
+      turns.set(chatId, t)
+      return
+    }
+    if (data.kind === 'turn_end') {
+      const t = turns.get(chatId) ?? blank()
+      t.ok = data.ok !== false
+      turns.set(chatId, t)
+      clearTimeout(timers.get(chatId))
+      timers.set(
+        chatId,
+        setTimeout(() => {
+          timers.delete(chatId)
+          void check(chatId).catch(() => undefined)
+        }, deps.delayMs ?? 2500)
+      )
+    }
+  }
+
+  return { onEvent, check }
+}

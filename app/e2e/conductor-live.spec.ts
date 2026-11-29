@@ -115,7 +115,7 @@ for (const agent of AGENTS)
   })
 
 for (const agent of AGENTS)
-  test(`${agent}: in Confirm, Main asks before starting a session, and starts it on a yes`, async () => {
+  test(`${agent}: in Confirm, Main starts a session for a clear task without asking`, async () => {
     test.skip(!LIVE, 'set CLAUDE_LIVE=1 to run against the real agents')
     test.setTimeout(300_000)
     const data = mkdtempSync(join(tmpdir(), 'cove-condlive2-data-'))
@@ -153,20 +153,9 @@ for (const agent of AGENTS)
           ws
         )
 
-      await input.fill('I would like a dark mode toggle on the settings page of this app.')
+      await input.fill('Add a dark mode toggle to the settings page of this app.')
       await input.press('Enter')
-      // It answers (asks, or talks it over) and no session exists yet.
-      await expect(page.locator('.easy-chat').first()).toContainText(
-        /\?|session|confirm|shall|want me/i,
-        {
-          timeout: 180_000
-        }
-      )
-      await page.waitForTimeout(8000)
-      expect(await sessions()).toEqual([])
-
-      await input.fill('Yes, go ahead and start it.')
-      await input.press('Enter')
+      // A clear task: no "shall I start it?", the session exists.
       await expect.poll(sessions, { timeout: 180_000, intervals: [3000] }).toEqual([101])
     } finally {
       await app.close()
