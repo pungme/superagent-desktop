@@ -81,7 +81,8 @@ test('real data: an opened agent among many', async () => {
         longest: byMsgs[0].chatId,
         longestMsgs: byMsgs[0].messages ?? 0,
         longTitle: byTitle[0].chatId,
-        quiet: live.filter((s) => s.status === 'idle').map((s) => s.chatId)
+        quiet: live.filter((s) => s.status === 'idle').map((s) => s.chatId),
+        pictured: live.find((s) => (s.images ?? []).length > 0)?.chatId ?? null
       }
     }, PROJECT)
     console.log('OPENAGENT real project', JSON.stringify(info))
@@ -129,6 +130,9 @@ test('real data: an opened agent among many', async () => {
         (d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'),
         dark
       )
+    // A chip of the strip in the view on screen (the one sliding out is still in the page).
+    const chip = (id: string): ReturnType<typeof page.locator> =>
+      page.locator(`.cd-view:not(.cd-out) [data-testid=fleet-chip][data-chat="${id}"]`)
     const open = async (id: string): Promise<void> => {
       await panel.locator(`.cr[data-chat="${id}"] .cr-open`).click()
       await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
@@ -148,14 +152,13 @@ test('real data: an opened agent among many', async () => {
 
     // 2. The longest title.
     await theme(false)
-    await page.getByTestId('fleet-chip').first().focus()
-    await page.locator(`[data-testid=fleet-chip][data-chat="${info.longTitle}"]`).click()
+    await chip(info.longTitle).click()
     await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
     await page.waitForTimeout(600)
     await shot('real-long-title-light')
 
     // 3. The running agent, with a chip hovered (title and current step).
-    await page.locator(`[data-testid=fleet-chip][data-chat="${running}"]`).click()
+    await chip(running).click()
     await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
     await page.waitForTimeout(900)
     await shot('real-working-light')
@@ -163,7 +166,10 @@ test('real data: an opened agent among many', async () => {
     await page.waitForTimeout(300)
     await shot('real-working-dark')
     await theme(false)
-    await page.locator('[data-testid=fleet-chip][data-status=working]').first().hover()
+    await page
+      .locator('.cd-view:not(.cd-out) [data-testid=fleet-chip][data-status=working]')
+      .first()
+      .hover()
     await page.waitForTimeout(500)
     await shot('real-hover-working')
     await page.mouse.move(5, 5)
@@ -179,6 +185,28 @@ test('real data: an opened agent among many', async () => {
     await page.waitForTimeout(300)
     await shot('real-needs-you-dark')
     await theme(false)
+
+    // 4b. An agent with pictures: its own chat, and a picture opens the viewer.
+    if (info.pictured) {
+      await chip(info.pictured).click()
+      await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
+      const docked = page.getByTestId('agent-docked-chat')
+      await expect(docked).toHaveAttribute('data-desk', info.pictured, { timeout: 10_000 })
+      const thumb = docked.locator('.md-img-thumb, .easy-msg-images img').last()
+      await thumb.scrollIntoViewIfNeeded()
+      await page.waitForTimeout(500)
+      await shot('real-images-light')
+      await theme(true)
+      await page.waitForTimeout(300)
+      await shot('real-images-dark')
+      await theme(false)
+      await thumb.click()
+      await expect(page.locator('.easy-lightbox img')).toBeVisible({ timeout: 10_000 })
+      await page.waitForTimeout(400)
+      await shot('real-image-viewer')
+      await page.locator('.easy-lightbox').getByRole('button', { name: /close/i }).first().click()
+      await expect(page.locator('.easy-lightbox')).toHaveCount(0)
+    }
 
     // 5. The Conductor sends this agent something: the pulse arrives.
     const here = (await page.getByTestId('conductor-inspector').last().getAttribute('data-chat'))!

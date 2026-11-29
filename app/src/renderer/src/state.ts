@@ -309,6 +309,21 @@ interface CoveState {
   setSplitCanvas: (w: number, h: number) => void
   /** Put a chat in a window beside the focused one (making a split if there is none). False when there is no room. */
   openBeside: (workspaceId: string, chatId: string, at?: number) => boolean
+  /**
+   * An agent opened inside the Conductor: its OWN desk (the real, mounted EasyChat) placed over a
+   * slot of the Conductor panel. `rect` is in the coordinates of the desks' container, as a split's
+   * tiles are; `focused` says keys and paste go to it rather than to Main.
+   */
+  dock: {
+    ws: string
+    chatId: string
+    rect: { x: number; y: number; w: number; h: number }
+    focused: boolean
+  } | null
+  setDock: (
+    d: { ws: string; chatId: string; rect: { x: number; y: number; w: number; h: number } } | null
+  ) => void
+  setDockFocused: (focused: boolean) => void
   /** Make window `i` the focused one: its chat becomes the active chat. */
   focusTile: (i: number) => void
   /** Take window `i` off screen (its chat keeps running). One left ends the split. */
@@ -828,6 +843,30 @@ export const useStore = create<CoveState>((set, get) => ({
   setSplitCanvas: (w, h) => {
     const c = get().splitCanvas
     if (c.w !== w || c.h !== h) set({ splitCanvas: { w, h } })
+  },
+  dock: null,
+  setDock: (d) => {
+    const cur = get().dock
+    if (!d) {
+      if (cur) set({ dock: null })
+      return
+    }
+    if (
+      cur &&
+      cur.ws === d.ws &&
+      cur.chatId === d.chatId &&
+      cur.rect.x === d.rect.x &&
+      cur.rect.y === d.rect.y &&
+      cur.rect.w === d.rect.w &&
+      cur.rect.h === d.rect.h
+    )
+      return
+    // A different agent starts with the keys where they were (Main) until it is clicked.
+    set({ dock: { ...d, focused: cur?.chatId === d.chatId ? cur.focused : false } })
+  },
+  setDockFocused: (focused) => {
+    const cur = get().dock
+    if (cur && cur.focused !== focused) set({ dock: { ...cur, focused } })
   },
   openBeside: (workspaceId, chatId, at) => {
     const s = get()

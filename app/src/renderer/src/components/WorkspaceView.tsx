@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../state'
 import { useMountedChats } from '../hooks/useMountedChats'
 import { ErrorBoundary } from './ErrorBoundary'
@@ -56,11 +56,42 @@ export function WorkspaceView({
   // mounted — unmounting one stops its agent. See useMountedChats.
   const recent = useMountedChats(chats, activeChatId)
   const tileOf = useMemo(() => new Map((tiles ?? []).map((t) => [t.chatId, t])), [tiles])
+  // An agent opened inside this project's Conductor: its own desk, placed over the panel's slot.
+  const dockAll = useStore((s) => s.dock)
+  const dock =
+    dockAll && dockAll.ws === ws.id && !tiles && visible && dockAll.chatId !== activeChatId
+      ? dockAll
+      : null
+  const setDockFocused = useStore((s) => s.setDockFocused)
+  // The agents last opened in the Conductor stay mounted too, as the last few chats you were in
+  // do: switching to another agent must not stop this one's session.
+  const [dockedRecent, setDockedRecent] = useState<string[]>([])
+  const dockedNow = dockAll && dockAll.ws === ws.id ? dockAll.chatId : null
+  if (dockedNow && dockedRecent[0] !== dockedNow) {
+    setDockedRecent([dockedNow, ...dockedRecent.filter((id) => id !== dockedNow)].slice(0, 3))
+  }
   const mounted = useMemo(() => {
     const keep = new Set(recent.map((c) => c.id))
     for (const id of tileOf.keys()) keep.add(id)
+    for (const id of dockedRecent) keep.add(id)
+    if (dock) keep.add(dock.chatId)
     return (chats ?? []).filter((c) => keep.has(c.id))
-  }, [chats, recent, tileOf])
+  }, [chats, recent, tileOf, dock, dockedRecent])
+  // Keys and paste go to the docked agent after a click in it, back to Main after a click outside.
+  const dockId = dock?.chatId
+  useEffect(() => {
+    if (!dockId) return
+    const on = (e: Event): void => {
+      const t = e.target as Element | null
+      setDockFocused(!!t?.closest?.(`[data-desk="${CSS.escape(dockId)}"]`))
+    }
+    document.addEventListener('pointerdown', on, true)
+    document.addEventListener('focusin', on, true)
+    return () => {
+      document.removeEventListener('pointerdown', on, true)
+      document.removeEventListener('focusin', on, true)
+    }
+  }, [dockId, setDockFocused])
 
   // ONE shape whatever the mode: the keyed list, then the project desk slot.
   // Two different returns (a bare list for a split, list + slot otherwise) are
@@ -86,14 +117,21 @@ export function WorkspaceView({
             </ErrorBoundary>
           )
         }
+        const docked = dock?.chatId === c.id
         return (
           <ErrorBoundary key={c.id} scope="chat">
             <ChatDesk
               ws={ws}
               chatId={c.id}
-              visible={visible && c.id === activeChatId}
-              hidden={c.id !== activeChatId}
+              visible={visible && (c.id === activeChatId || docked)}
+              focused={
+                docked
+                  ? !!dock?.focused
+                  : visible && c.id === activeChatId && !(dock && dock.focused)
+              }
+              hidden={c.id !== activeChatId && !docked}
               plain={plain}
+              dock={docked ? { rect: dock!.rect } : undefined}
             />
           </ErrorBoundary>
         )

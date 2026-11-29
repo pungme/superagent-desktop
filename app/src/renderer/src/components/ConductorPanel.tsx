@@ -890,21 +890,18 @@ export function ConductorPanel({
   }
 
   // One view of the column: the cards (id null) or one session. `ghost` is the copy that slides out.
-  const view = (id: string | null): React.JSX.Element => (
+  const view = (id: string | null, ghost = false): React.JSX.Element => (
     <>
       {id && state.sessions.some((x) => x.chatId === id) ? (
         <SessionInspector
           workspaceId={workspaceId}
           session={state.sessions.find((x) => x.chatId === id)!}
           sessions={state.sessions}
+          ghost={ghost}
           mini={mini}
           onSwitch={switchTo}
           onBack={() => setInspecting(null)}
           onOpenChat={() => open(id)}
-          onImage={(src, origin, all) => {
-            setGallery(all ? pathGallery(all, 'insp') : [])
-            setShown({ src, origin })
-          }}
         />
       ) : (
         <div className={`cd-list ${mini ? 'mini' : 'cards'}`}>
@@ -1158,7 +1155,7 @@ export function ConductorPanel({
             aria-hidden="true"
             inert
           >
-            {view(leaving.id)}
+            {view(leaving.id, true)}
           </div>
         )}
         <div

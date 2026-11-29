@@ -80,16 +80,6 @@
   color: var(--text-primary);
 }
 
-/* Opened agent: the transcript's messages and steps ended 12px short of the header card above and
-   the composer below (the scrollbar and 2px of padding sat inside the column) and started 2px in
-   from the composer. The scrollbar now sits just outside the column, always reserved, so the
-   three share both edges. */
-.cd-insp-body {
-  padding: 4px 2px 4px 0;
-  margin-right: -12px;
-  scrollbar-gutter: stable;
-}
-
 /* Conductor → Search agents: the clear button was WebKit's default bright-blue cross, the one
    saturated blue in a grey toolbar. A quiet grey circled cross in the theme's tertiary colour,
    stronger on hover. */

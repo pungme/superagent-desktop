@@ -1,65 +1,98 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
-import { markdownImages } from '../../../shared/chat-images'
-import { Markdown } from './Markdown'
+import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
-import { Choices, ChoicesAnswered, ChoicesStale } from './Choices'
-import { splitAssistant } from './assistantSegments'
-import { AgentAccountPill } from './AgentAccountPill'
 
-type Msg = {
-  role: 'user' | 'agent' | 'tool'
-  text: string
-  failed?: boolean
-  name?: string
-  detail?: string
-  result?: string
-  step?: 'tool' | 'diff' | 'file' | 'thinking'
-}
-
-/** One tool step: a single readable line (name + short preview) that opens to the full text in a
- *  monospace block with its own max height and scroll. */
-export function InspectorStep({ m }: { m: Msg }): React.JSX.Element {
-  const [open, setOpen] = useState(false)
-  const full = [m.detail, m.result].filter(Boolean).join('\n\n')
-  const expandable = full.length > 0 && full !== m.text
-  const name = m.name ?? m.text.split(' ')[0]
-  const preview = m.name && m.text.startsWith(m.name) ? m.text.slice(m.name.length).trim() : m.text
-  return (
-    <div
-      className={`cd-insp-tool${m.failed ? ' failed' : ''}${open ? ' open' : ''}`}
-      data-testid="cd-insp-step"
-    >
-      <button
-        type="button"
-        className="cd-insp-tool-line"
-        aria-expanded={expandable ? open : undefined}
-        disabled={!expandable}
-        onClick={() => setOpen((o) => !o)}
-        title={m.text}
-      >
-        <span className="cd-insp-tool-name">{name}</span>
-        <span className="cd-insp-tool-prev">{preview}</span>
-      </button>
-      {open && <pre className="cd-insp-tool-full">{full}</pre>}
-    </div>
-  )
+/** The box an absolutely placed desk is measured against: the nearest positioned ancestor. */
+function containingBlock(el: HTMLElement | null): HTMLElement | null {
+  let n = el
+  while (n && getComputedStyle(n).position === 'static') n = n.parentElement
+  return n
 }
 
 /**
- * One session, inside the Conductor view (the mockup's third column): its latest messages and a
- * box to write to it directly, without leaving Main. "Open chat" goes to the whole conversation.
+ * Keeps the agent's own desk (its real, mounted EasyChat: every feature of a normal chat) placed
+ * over `slot`. The desk is not rendered here: WorkspaceView's keyed list places it, so it is never
+ * mounted twice and its agent never restarts (see the store's `dock`).
+ */
+function useDock(
+  workspaceId: string,
+  chatId: string,
+  slot: React.RefObject<HTMLDivElement | null>,
+  on: boolean
+): void {
+  const setDock = useStore((s) => s.setDock)
+  useLayoutEffect(() => {
+    if (!on) return
+    let raf = 0
+    const measure = (): void => {
+      const el = slot.current
+      const desk = el?.closest<HTMLElement>('.workspace-view') ?? null
+      const cb = containingBlock(desk?.parentElement ?? null)
+      if (!el || !cb || el.getClientRects().length === 0) return setDock(null)
+      const r = el.getBoundingClientRect()
+      const c = cb.getBoundingClientRect()
+      if (r.width < 2 || r.height < 2) return setDock(null)
+      setDock({
+        ws: workspaceId,
+        chatId,
+        rect: {
+          x: r.left - c.left - cb.clientLeft + cb.scrollLeft,
+          y: r.top - c.top - cb.clientTop + cb.scrollTop,
+          w: r.width,
+          h: r.height
+        }
+      })
+    }
+    // Follow the slot through the view's slide, resizes and the panels moving around it.
+    const follow = (ms: number): void => {
+      const until = performance.now() + ms
+      const tick = (): void => {
+        measure()
+        if (performance.now() < until) raf = requestAnimationFrame(tick)
+      }
+      cancelAnimationFrame(raf)
+      tick()
+    }
+    follow(400)
+    const ro = new ResizeObserver(() => follow(120))
+    if (slot.current) ro.observe(slot.current)
+    const root = slot.current?.closest('.workspace-view')
+    if (root) ro.observe(root)
+    const onMove = (): void => follow(120)
+    // A move that changes no size (a bar appearing above, a scrollbar) is caught by a light check.
+    const t = window.setInterval(() => {
+      if (!document.hidden) measure()
+    }, 500)
+    window.addEventListener('resize', onMove)
+    window.addEventListener('cove:layout-moved', onMove)
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearInterval(t)
+      ro.disconnect()
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('cove:layout-moved', onMove)
+      const d = useStore.getState().dock
+      if (d?.chatId === chatId) setDock(null)
+    }
+  }, [workspaceId, chatId, on, slot, setDock])
+}
+
+/**
+ * One agent, opened inside the Conductor view: the header card, the wire and the fleet strip on
+ * top; below, the agent's own chat (the same EasyChat a normal chat is, docked over the slot), so
+ * everything a chat can do works here too.
  */
 export function SessionInspector({
   workspaceId,
   session,
   sessions,
   mini = false,
+  ghost = false,
   onSwitch,
   onBack,
-  onOpenChat,
-  onImage
+  onOpenChat
 }: {
   workspaceId: string
   session: ConductorSession
@@ -67,20 +100,15 @@ export function SessionInspector({
   sessions: ConductorSession[]
   /** The window is narrow (To-dos or Files are open): the strip is dots. */
   mini?: boolean
+  /** The copy that slides out: it draws the frame only and never takes the chat. */
+  ghost?: boolean
   /** Another agent was picked from the strip, the keys or the needs-you chip. */
   onSwitch: (chatId: string) => void
   onBack: () => void
   onOpenChat: () => void
-  /** A picture in a message was clicked: the panel's lightbox shows it, among `all` the
-   *  conversation's pictures (in order) so ← / → can step through them. */
-  onImage?: (src: string, origin: string | undefined, all: string[]) => void
 }): React.JSX.Element {
-  const [msgs, setMsgs] = useState<Msg[] | null>(null)
-  const [draft, setDraft] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const bodyRef = useRef<HTMLDivElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  const slotRef = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(mini)
   useEffect(() => {
     const el = rootRef.current
@@ -89,68 +117,10 @@ export function SessionInspector({
     ro.observe(el)
     return () => ro.disconnect()
   }, [mini])
-  // Every picture of the conversation shown here, in order, for the lightbox.
-  const pictures = useMemo(
-    () =>
-      (msgs ?? []).flatMap((m) =>
-        m.role === 'tool' ? [] : markdownImages(m.text).map((i) => i.src)
-      ),
-    [msgs]
-  )
-  const showImage = useMemo(
-    () => (onImage ? (src: string, origin?: string) => onImage(src, origin, pictures) : undefined),
-    [onImage, pictures]
-  )
   const cue = useCue(workspaceId, session.chatId)
   const order = fleetOrder(sessions)
   const index = order.findIndex((x) => x.chatId === session.chatId)
-
-  useEffect(() => {
-    let alive = true
-    let last = ''
-    const load = (): void => {
-      if (document.hidden) return
-      void window.cove.conductorMessages(session.chatId).then((m) => {
-        const json = JSON.stringify(m)
-        if (!alive || json === last) return
-        last = json
-        setMsgs(m)
-      })
-    }
-    load()
-    const t = window.setInterval(load, 2500)
-    return () => {
-      alive = false
-      window.clearInterval(t)
-    }
-  }, [session.chatId])
-  // Keep the newest message in view as they arrive.
-  useEffect(() => {
-    const el = bodyRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [msgs?.length])
-
-  const deliver = async (text: string): Promise<boolean> => {
-    setError(null)
-    const r = await window.cove.conductorSend(session.chatId, text)
-    if (r.ok) setMsgs((m) => [...(m ?? []), { role: 'user', text }])
-    else setError(r.error ?? 'Not sent')
-    return r.ok
-  }
-  const send = async (): Promise<void> => {
-    const text = draft.trim()
-    if (!text || sending) return
-    setSending(true)
-    if (await deliver(text)) setDraft('')
-    setSending(false)
-  }
-  // A question stays open only while nothing but the agent's own steps followed it.
-  const lastTalk = msgs ? msgs.map((m) => m.role).lastIndexOf('agent') : -1
-  const answerOf = (i: number): string | null => {
-    for (let j = i + 1; msgs && j < msgs.length; j++)
-      if (msgs[j].role === 'user') return msgs[j].text
-    return null
-  }
+  useDock(workspaceId, session.chatId, slotRef, !ghost)
 
   return (
     <div
@@ -208,71 +178,8 @@ export function SessionInspector({
           }
         />
       </div>
-      {session.account && (
-        <div className="cd-insp-account" data-testid="conductor-inspector-account">
-          <span>Runs on</span>
-          <AgentAccountPill
-            chatId={session.chatId}
-            name={session.account}
-            limitedUntil={session.accountLimitedUntil}
-          />
-        </div>
-      )}
       <FleetAsk sessions={sessions} openId={session.chatId} onSwitch={onSwitch} />
-      <div className="cd-insp-body" ref={bodyRef}>
-        {msgs === null ? (
-          <p className="cd-hint">Loading…</p>
-        ) : msgs.length === 0 ? (
-          <p className="cd-hint">Nothing in this conversation yet.</p>
-        ) : (
-          msgs.map((m, i) =>
-            m.role === 'tool' ? (
-              <InspectorStep key={i} m={m} />
-            ) : (
-              <div key={i} className={`cd-insp-msg ${m.role}`}>
-                <span className="cd-insp-who">
-                  {m.role === 'user' ? 'You / Conductor' : 'Agent'}
-                </span>
-                <div className="cd-insp-bubble">
-                  {m.role === 'agent' ? (
-                    splitAssistant(m.text).map((seg, si) =>
-                      'md' in seg ? (
-                        <Markdown key={si} text={seg.md} onImage={showImage} />
-                      ) : answerOf(i) !== null ? (
-                        <ChoicesAnswered key={si} text={answerOf(i)!} />
-                      ) : i === lastTalk && session.status !== 'closed' ? (
-                        <Choices key={si} spec={seg.ask} other onAnswer={(a) => void deliver(a)} />
-                      ) : (
-                        <ChoicesStale key={si} spec={seg.ask} />
-                      )
-                    )
-                  ) : (
-                    <Markdown text={m.text} onImage={showImage} />
-                  )}
-                </div>
-              </div>
-            )
-          )
-        )}
-      </div>
-      <form
-        className="cd-insp-send"
-        onSubmit={(e) => {
-          e.preventDefault()
-          void send()
-        }}
-      >
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Message this agent directly…"
-          data-testid="conductor-inspector-input"
-        />
-        <button type="submit" disabled={!draft.trim() || sending}>
-          {sending ? 'Sending…' : 'Send'}
-        </button>
-      </form>
-      {error && <p className="cd-insp-error">{error}</p>}
+      <div className="oa-chat-slot" ref={slotRef} data-testid="agent-chat-slot" />
     </div>
   )
 }

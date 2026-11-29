@@ -171,8 +171,8 @@ for (const [label, count] of [
       await expect(pos).toHaveText(/^Agent 2 of /)
       await page.keyboard.press('Alt+ArrowRight')
       await expect(pos).toHaveText(/^Agent 3 of /)
-      // Inside the message box Option + arrow is the field's own (a word move): no switch.
-      await page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-input').click()
+      // Inside the agent's own message box Option + arrow is the field's own (a word move): no switch.
+      await page.getByTestId('agent-docked-chat').locator('textarea.easy-input').click()
       await page.keyboard.press('Alt+ArrowLeft')
       await expect(pos).toHaveText(/^Agent 3 of /)
       await page.keyboard.press('Meta+[')

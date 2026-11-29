@@ -67,7 +67,8 @@ export function ChatDesk({
   focused = visible,
   hidden = false,
   tile,
-  plain = false
+  plain = false,
+  dock
 }: {
   ws: Workspace
   chatId?: string
@@ -77,6 +78,11 @@ export function ChatDesk({
   tile?: DeskTile
   /** A conversation that belongs to no project (Chats): no project toolbar when it fills the page. */
   plain?: boolean
+  /**
+   * An agent opened inside the Conductor: only its chat, placed over the Conductor panel's slot
+   * (no toolbar, no panes; its page or simulator stay with its own full view).
+   */
+  dock?: { rect: { x: number; y: number; w: number; h: number } }
 }): React.JSX.Element {
   // Which surface is open is remembered per CONVERSATION, so two chats in one
   // project can have different setups (one on a webpage, another on nothing).
@@ -280,7 +286,7 @@ export function ChatDesk({
     />
   ) : null
 
-  const paneOpen = conductorView || browserOpen || !!openFilePath || simOpen || boardOpen
+  const paneOpen = !dock && (conductorView || browserOpen || !!openFilePath || simOpen || boardOpen)
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
   // scaled from desktop width. ⤢ makes the window full size, where it docks.
@@ -629,6 +635,7 @@ export function ChatDesk({
   // Main with a page, file or board on the big surface: the sessions shrink to a rail beside it.
   const miniRailWanted = isMain && !conductorView
   const floating =
+    !dock &&
     browserFirst &&
     pageOnDesk &&
     visible &&
@@ -720,7 +727,7 @@ export function ChatDesk({
     },
     [ws.id, filesWidth]
   )
-  const miniRail = miniRailWanted && !floating
+  const miniRail = miniRailWanted && !floating && !dock
 
   const onDeskDividerDown = useCallback(
     (e: React.PointerEvent) => {
@@ -789,20 +796,30 @@ export function ChatDesk({
 
   return (
     <div
-      className={`workspace-view${tile ? ' in-tile' : ''}${tile?.focused ? ' tile-focused' : ''}`}
+      className={`workspace-view${tile ? ' in-tile' : ''}${tile?.focused ? ' tile-focused' : ''}${dock ? ' docked' : ''}`}
       data-desk={chatId ?? ws.id}
+      data-testid={dock ? 'agent-docked-chat' : undefined}
       style={
         hidden
           ? { display: 'none' }
-          : tile
+          : dock
             ? {
                 position: 'absolute',
-                left: tile.rect.x,
-                top: tile.rect.y,
-                width: tile.rect.w,
-                height: tile.rect.h
+                left: dock.rect.x,
+                top: dock.rect.y,
+                width: dock.rect.w,
+                height: dock.rect.h,
+                zIndex: 6
               }
-            : undefined
+            : tile
+              ? {
+                  position: 'absolute',
+                  left: tile.rect.x,
+                  top: tile.rect.y,
+                  width: tile.rect.w,
+                  height: tile.rect.h
+                }
+              : undefined
       }
       onPointerDownCapture={tile && !tile.focused ? () => focusTile(tile.index) : undefined}
     >
@@ -926,7 +943,7 @@ export function ChatDesk({
             </svg>
           </button>
         </div>
-      ) : plain ? null : (
+      ) : plain || dock ? null : (
         <div className="workspace-toolbar">
           {/* Leads the toolbar because the pane it opens is the leftmost column. */}
           {ws.kind !== 'browser' && (
@@ -1169,7 +1186,7 @@ export function ChatDesk({
       {/* The chat stays mounted (stable position) whether or not the browser is
           open, so toggling the preview never disturbs the conversation. */}
       <div ref={containerRef} className="content-split">
-        {filesOpen && ws.kind !== 'browser' && (
+        {filesOpen && !dock && ws.kind !== 'browser' && (
           <div className="files-side" style={{ flexBasis: filesWidth }}>
             <FileTree cwd={filesRoot} workspaceId={ws.id} />
             <div className="files-divider" onPointerDown={onFilesDividerDown} />

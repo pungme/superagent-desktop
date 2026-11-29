@@ -19496,15 +19496,7 @@ button.easy-run-agent {
   gap: 8px;
   flex-wrap: wrap;
 }
-.cd-insp-acts {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  flex-wrap: wrap;
-}
-.cd-insp-head button,
-.cd-insp-send button {
+.cd-insp-head button {
   padding: 4px 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -19514,149 +19506,13 @@ button.easy-run-agent {
   font-size: 12px;
   cursor: default;
 }
-.cd-insp-head button:hover,
-.cd-insp-send button:hover:not(:disabled) {
+.cd-insp-head button:hover {
   background: var(--hover);
   color: var(--text-primary);
-}
-.cd-insp-send button:disabled {
-  opacity: 0.5;
 }
 .cd-insp-back {
   border-color: transparent !important;
   background: transparent !important;
-}
-.cd-insp-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.cd-insp-name {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-.cd-insp-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 4px 2px;
-}
-.cd-insp-msg {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-width: 100%;
-}
-.cd-insp-who {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-}
-.cd-insp-bubble {
-  padding: 8px 11px;
-  border-radius: 12px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border);
-  font-size: 13px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-.cd-insp-msg.user .cd-insp-bubble {
-  background: var(--active, var(--hover));
-}
-.cd-insp-bubble .md > :first-child {
-  margin-top: 0;
-}
-.cd-insp-bubble .md > :last-child {
-  margin-bottom: 0;
-}
-.cd-insp-body > * {
-  /* The body is a scrolling flex column: without this a row that can clip (overflow hidden) is
-     the one flex squeezes first, so tool steps became thin grey slivers. Rows keep their height. */
-  flex-shrink: 0;
-}
-.cd-insp-tool {
-  border-radius: 8px;
-  background: var(--hover);
-  color: var(--text-secondary);
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
-  line-height: 1.4;
-  min-width: 0;
-}
-.cd-insp-tool-line {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  width: 100%;
-  min-height: 24px;
-  padding: 4px 9px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.cd-insp-tool-line:disabled {
-  cursor: default;
-}
-.cd-insp-tool-name {
-  flex: none;
-  font-weight: 600;
-  color: var(--text-primary, inherit);
-}
-.cd-insp-tool-prev {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cd-insp-tool-full {
-  margin: 0;
-  padding: 6px 9px 8px;
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  border-top: 1px solid var(--border);
-  font: inherit;
-  user-select: text;
-}
-.cd-insp-tool.failed,
-.cd-insp-tool.failed .cd-insp-tool-name {
-  color: var(--danger, #d9534f);
-}
-.cd-insp-send {
-  display: flex;
-  gap: 6px;
-}
-.cd-insp-send input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-panel);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 13px;
-  outline: none;
-}
-.cd-insp-send input:focus {
-  border-color: var(--text-tertiary);
-}
-.cd-insp-error {
-  margin: 0;
-  font-size: 12px;
-  color: #d9534f;
 }
 
 /* Cards ↔ a session: the old view slides out left while the new one slides in from the right,
@@ -20981,9 +20837,6 @@ body.cd-resizing * {
 .cr-question .easy-choices-q {
   color: var(--text-primary);
   font-weight: 500;
-}
-.cd-insp-bubble .easy-choices {
-  margin: 8px 0 2px;
 }
 .easy-choices.stale {
   opacity: 0.6;

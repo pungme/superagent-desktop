@@ -691,3 +691,22 @@ html[data-win-hidden] .cd-insp *::before {
   padding-bottom: 0;
   height: 28px;
 }
+
+/* The agent's own chat sits over this slot (WorkspaceView places its desk here, see the store's
+   `dock`). The slot only reserves the room and draws the frame the chat sits in. */
+.cd-insp .oa-chat-slot {
+  flex: 1;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-content);
+}
+/* The docked desk: just the chat, fitted to the slot's frame. */
+.workspace-view.docked {
+  border-radius: 12px;
+  overflow: hidden;
+  background: transparent;
+}
+.workspace-view.docked .split-side-chat {
+  flex-basis: 100% !important;
+}

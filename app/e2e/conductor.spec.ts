@@ -484,11 +484,13 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
       .locator('.cr-open')
       .click()
     const insp = page.getByTestId('conductor-inspector')
-    await expect(insp).toContainText('Fix the header so it never wraps on a phone.', {
+    // Below the header: the agent's own chat (its real EasyChat), docked in the pane.
+    const docked = page.getByTestId('agent-docked-chat')
+    await expect(docked).toContainText('Fix the header so it never wraps on a phone.', {
       timeout: 10_000
     })
-    await insp.getByTestId('conductor-inspector-input').fill('And the logo size, please.')
-    await insp.getByRole('button', { name: 'Send' }).click()
+    await docked.locator('textarea.easy-input').fill('And the logo size, please.')
+    await docked.locator('textarea.easy-input').press('Enter')
     await expect
       .poll(() => readFileSync(log, 'utf8'), { timeout: 20_000 })
       .toContain('And the logo size, please.')
