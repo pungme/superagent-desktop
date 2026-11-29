@@ -52,6 +52,9 @@ import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import './conductor-watches.css'
 import { AgentFilters } from './AgentFilters'
+import { CardDetails } from './ConductorCardDetails'
+import { useCardDetails } from '../lib/card-details'
+import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
 
 interface Pulse {
@@ -104,6 +107,8 @@ export function ConductorPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useAgentFilter(workspaceId)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // What an expanded card adds (its last report whole, steps, instruction, commits), read on open.
+  const details = useCardDetails(state?.sessions ?? [], expanded)
   // A slim row the pointer rests on opens to the full card (after a moment, so moving the pointer
   // down the list does not open every row it crosses).
   const [resting, setResting] = useState<string | null>(null)
@@ -482,10 +487,19 @@ export function ConductorPanel({
     const step = grp === 'working' || b?.generating ? b?.step : undefined
     const ask = s.approval ? humanApproval(s.approval.preview, s.approval.root) : null
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
+    // The agent's own words only: its step, its latest sentence, its report line. Never a message
+    // it received (shared/agent-card.ts).
     const line = ask
       ? ask.line
-      : summaryLine(step || s.summary || s.preview || '', pics.length) ||
-        (s.ask ? s.ask.question || 'Asks you something' : '')
+      : summaryLine(
+          cardLine({
+            summary: s.summary,
+            latest: s.latest || s.preview,
+            working: grp === 'working',
+            step
+          }),
+          pics.length
+        ) || (s.ask ? s.ask.question || 'Asks you something' : '')
     const num = key ?? (s.ticket != null ? ticketLabel(s.ticket) : '')
     const title = titleWithoutKey(s.title) || 'Untitled'
     const inspect = (): void => {
@@ -609,8 +623,17 @@ export function ConductorPanel({
     const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
     const pics = s.images ?? []
-    const fallback = summaryLine(s.summary || s.preview || '', pics.length)
+    // The agent's own words: for a working agent the latest sentence it wrote, else its report line.
+    // Never a message it received (shared/agent-card.ts); that is at most the "New instruction" note.
+    const fallback = summaryLine(
+      cardLine({ summary: s.summary, latest: s.latest || s.preview, working }),
+      pics.length
+    )
     const doing = step && !sameLine(step, fallback) ? step : undefined
+    const det = full ? details[s.chatId] : undefined
+    // Expanded, the report is shown whole below: row 2 does not repeat its opening.
+    const lineInReport = !!det?.report && sameText(det.report.text, fallback)
+    const newInstr = !!s.newInstruction && s.status !== 'closed'
     const files = s.files ?? []
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
     const keepOff = !!s.keepOff && s.status !== 'closed'
@@ -704,7 +727,16 @@ export function ConductorPanel({
                       {summaryLine(doing)}
                     </span>
                   ) : (
-                    <span className="cr-line">{s.approval ? '' : fallback}</span>
+                    <span className="cr-line">{s.approval || lineInReport ? '' : fallback}</span>
+                  )}
+                  {newInstr && (
+                    <span
+                      className="cr-new-instr"
+                      data-testid="conductor-new-instruction"
+                      title="It was sent a new instruction after its last words. Open the details to read it."
+                    >
+                      New instruction
+                    </span>
                   )}
                   <span className="cr-when">{meta}</span>
                   {pics.length > 0 && <span className="cr-pics-room" aria-hidden="true" />}
@@ -739,10 +771,10 @@ export function ConductorPanel({
                     Waited 2 min for a build slot, running anyway
                   </span>
                 )}
-                {s.slot?.state === 'waiting' && (
+                {s.slot?.state === 'waiting' && !full && (
                   // The pill says it waits for a build slot; this lets the person run it anyway.
                   <span className="cr-line cr-slot waiting" data-testid="conductor-slot">
-                    {s.slot.ahead ? `${s.slot.ahead} ahead` : 'Next'}
+                    <span className="cr-slot-words">{slotWords(s.slot)}</span>
                     {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
                     <span
                       role="button"
@@ -898,14 +930,12 @@ export function ConductorPanel({
         )}
         {full && (
           <div className="cr-more">
-            {fallback && <p>{fallback}</p>}
-            {agents.length > 0 && (
-              <ul className="cr-agents">
-                {agents.map((a) => (
-                  <li key={a}>{a}</li>
-                ))}
-              </ul>
-            )}
+            <CardDetails
+              s={s}
+              d={det}
+              what={agents}
+              shown={doing ? summaryLine(doing) : lineInReport ? '' : fallback}
+            />
             {files.length > 0 && (
               <ul className="cr-files">
                 {files.slice(0, 8).map((f) => (

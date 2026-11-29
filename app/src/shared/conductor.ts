@@ -19,8 +19,16 @@ export interface ConductorSession {
   ticket: number | null
   /** One or two lines on where it stands, written when the worker finishes or pauses. */
   summary: string
-  /** The last thing said in the session, when it has no summary yet (shown in its place). */
+  /**
+   * The latest sentence the AGENT wrote, when it has no summary yet (shown in its place). Never a
+   * message it received (shared/agent-card.ts).
+   */
   preview?: string
+  /** The first sentence of the latest thing the agent itself wrote, and when (the card's line while it works). */
+  latest?: string
+  latestAt?: number
+  /** A message reached it after the last thing it wrote: a muted "New instruction" note, never the summary. */
+  newInstruction?: boolean
   /** The four-value status older phones decode (waiting and done read as idle). Use `state`. */
   status: 'working' | 'needs-you' | 'idle' | 'closed'
   /**
@@ -36,8 +44,11 @@ export interface ConductorSession {
    */
   check?: string
   /** A heavy command of its (build, tests, install…) that holds or waits for a shared slot. */
-  /** late: it waited the longest a job waits (2 min) and runs anyway; older phones ignore it. */
-  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number; late?: boolean }
+  /**
+   * late: it waited the longest a job waits (2 min) and runs anyway; older phones ignore it.
+   * since: when it started waiting (or running), for "waiting for a build slot · 4 min".
+   */
+  slot?: { state: 'running' | 'waiting'; kind: string; ahead: number; late?: boolean; since?: number }
   /** Started while the Mac was busy: created, its brief held until the load drops. */
   queued?: boolean
   /** Last used (ms). */

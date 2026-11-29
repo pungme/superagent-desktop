@@ -610,6 +610,20 @@ export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
   return rows.reverse()
 }
 
+/**
+ * The last `n` messages of a chat (what the agent wrote and what it was told), oldest first: the
+ * card's line and its "New instruction" note (shared/agent-card.ts). Tool rows are skipped so a
+ * busy agent's last sentence is not pushed out by its tool calls.
+ */
+export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
+  const rows = db
+    .prepare(
+      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT ?"
+    )
+    .all(chatId, n) as ChatEventRow[]
+  return rows.reverse()
+}
+
 /** A chat's unsent text, or '' when its composer is empty. */
 export function chatDraft(chatId: string): string {
   return (

@@ -533,3 +533,31 @@ export async function pullMain(
   notifySoon()
   return { ok: true }
 }
+
+/**
+ * The newest `n` commits on a folder's branch that `base` lacks (merges left out), for an expanded
+ * agent card: what is not on main yet, in words. Read on demand only; [] when git says nothing.
+ */
+export async function unmergedCommits(
+  cwd: string,
+  base: string,
+  n: number
+): Promise<{ sha: string; subject: string; at: number }[]> {
+  const out = await git(cwd, [
+    'log',
+    '--no-merges',
+    `-n${Math.max(1, Math.min(n, 20))}`,
+    '--format=%h%x09%ct%x09%s',
+    'HEAD',
+    '--not',
+    base
+  ])
+  if (!out) return []
+  return out
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => {
+      const [sha, ct, ...rest] = l.split('\t')
+      return { sha, at: Number(ct) * 1000, subject: rest.join('\t') }
+    })
+}

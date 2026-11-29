@@ -1,5 +1,6 @@
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { ConductorSession } from '../shared/conductor'
+import type { AgentDetails } from '../shared/agent-card'
 import type {
   ConductorCleanupView,
   ConductorCleanupPreviewItem,
@@ -1444,6 +1445,8 @@ export interface CoveApi {
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
   conductorMark: (workspaceId: string, chatId: string, state: 'done' | 'idle') => Promise<boolean>
+  /** What an expanded agent card adds: last report whole, recent steps, latest instruction, commits. */
+  conductorDetails: (chatId: string) => Promise<AgentDetails | null>
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
   /** Cleaning up old finished agents (main/conductor-cleanup.ts). */
   conductorCleanupView: (workspaceId: string) => Promise<ConductorCleanupView>
@@ -2240,6 +2243,7 @@ const cove: CoveApi = {
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
   conductorMark: (ws, chatId, state) => ipcRenderer.invoke('conductor:mark', ws, chatId, state),
+  conductorDetails: (chatId) => ipcRenderer.invoke('conductor:details', chatId),
   conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),
   conductorCleanupSetDays: (d) => ipcRenderer.invoke('conductor:cleanup-set-days', d),
   conductorCleanupPreview: (d) => ipcRenderer.invoke('conductor:cleanup-preview', d),

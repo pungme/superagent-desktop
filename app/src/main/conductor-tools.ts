@@ -24,9 +24,19 @@ import {
   type ConductorSession
 } from '../shared/conductor'
 import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
+import {
+  buildDetails,
+  firstSentence,
+  hasNewInstruction,
+  readTail,
+  type AgentDetails,
+  type AgentLine,
+  type Incoming
+} from '../shared/agent-card'
 import { createProgress } from './agent-progress'
 import {
   cachedGit,
+  unmergedCommits,
   forgetGit,
   touchGit,
   freshGit,
@@ -73,6 +83,7 @@ import {
   recentChatTexts,
   listChatEvents,
   tailChatEvents,
+  tailChatTexts,
   openCards,
   markPendingBranch,
   setChatCwd,
@@ -245,7 +256,7 @@ function statusOfRow(
     saved: r.saved,
     review: r.review?.state ?? null,
     unmerged,
-    reply: background > 0 ? (previewOf(r.chatId) ?? r.summary) : undefined
+    reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined
   })
 }
 function stateOfRow(r: SessionRow): AgentState {
@@ -806,7 +817,11 @@ export function watchConductor(
     } catch {
       // the store is gone (quitting)
     }
-    if (data.kind === 'assistant' || data.kind === 'user') askCache.delete(chatId)
+    if (data.kind === 'assistant' || data.kind === 'user') {
+      askCache.delete(chatId)
+      // The card's line and its "New instruction" note read these: look again next time.
+      tails.delete(chatId)
+    }
     if (PROGRESS_KINDS.has(data.kind)) {
       const ws = workerWorkspace(chatId)
       if (ws) progress.onEvent(ws, chatId, data)
@@ -836,6 +851,7 @@ export function watchConductor(
       imageCache.delete(chatId)
       // Its last word changed: the card's preview (and whether it stopped on a limit) with it.
       previews.delete(chatId)
+      tails.delete(chatId)
       try {
         // The limit line is not where the work stands: the agent moves on and carries on.
         const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
@@ -1060,6 +1076,26 @@ export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
   askCache.set(chatId, { at: now, ask })
   return ask
 }
+/**
+ * The latest thing the agent itself wrote and the latest message it received (shared/agent-card.ts):
+ * the card's line comes from the first, never the second. Cached like the previews; dropped on every
+ * message of the chat.
+ */
+const tails = new Map<string, { at: number; latest?: AgentLine; incoming?: Incoming }>()
+function tailOf(chatId: string): { latest?: AgentLine; incoming?: Incoming } {
+  const hit = tails.get(chatId)
+  const now = Date.now()
+  if (hit && now - hit.at < 30_000) return hit
+  let t: { latest?: AgentLine; incoming?: Incoming } = {}
+  try {
+    t = readTail(tailChatTexts(chatId, 16), limitLine)
+  } catch {
+    // the store is gone (quitting), or a test's stand-in store
+  }
+  tails.set(chatId, { at: now, ...t })
+  return t
+}
+
 function previewOf(chatId: string): string | undefined {
   const hit = previews.get(chatId)
   const now = Date.now()
@@ -1215,6 +1251,21 @@ export async function conductorPullMain(
   return r.ok ? { ok: true } : { ok: false, error: r.error }
 }
 
+/**
+ * What an expanded card adds (shared/agent-card.ts): its last report whole, its recent steps, the
+ * latest instruction it received, its live background work and the commits not on main yet. Only
+ * for a worker of a Conductor; read when the person opens the details, never for the list.
+ */
+export async function detailsOf(chatId: string): Promise<AgentDetails | null> {
+  if (!conductorOfWorker(getDb(), chatId)) return null
+  const base = buildDetails(tailChatEvents(chatId, 400), 5, limitLine)
+  const cwd = getChat(chatId)?.cwd ?? null
+  const git = cachedGit(cwd, 60_000)
+  const commits =
+    cwd && git.unmerged ? await unmergedCommits(cwd, git.base ?? 'main', Math.min(git.unmerged, 8)) : []
+  return { ...base, background: backgroundOf(chatId), commits }
+}
+
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
   const db = getDb()
@@ -1228,7 +1279,11 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
     )
     // A limit line is not where the work stands (the card says so with its own chip).
     const summary = r.summary && !limitLine(r.summary) ? r.summary : ''
-    const preview = summary ? undefined : previewOf(r.chatId)
+    // The agent's own latest words: the card's line while it works, and in place of a summary.
+    // What it RECEIVED (a Conductor send, the person, a notice) is never its line.
+    const tail = r.closedAt != null ? {} : tailOf(r.chatId)
+    const latest = tail.latest ? firstSentence(tail.latest.text) : undefined
+    const preview = summary ? undefined : latest
     const state = stateFields(r, git.unmerged)
     return {
       chatId: r.chatId,
@@ -1238,8 +1293,11 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       // Always a key, worked out again on every launch unless the Conductor set one.
       icon: topicOf(r.chatId, r.title, r.icon),
       progress: progress.progressOf(info.workspaceId, r.chatId, groupOf(state)),
-      // Sessions from before summaries were kept still say something: their last message.
+      // Sessions from before summaries were kept still say something: the last thing they wrote.
       preview: preview && !limitLine(preview) ? preview : undefined,
+      latest,
+      latestAt: tail.latest?.at,
+      newInstruction: hasNewInstruction(tail.latest, tail.incoming) || undefined,
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId, cwd || undefined),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
@@ -1291,10 +1349,17 @@ function shutDownSimulatorsOf(chatId: string): Promise<unknown> {
 function slotOf(chatId: string): ConductorSession['slot'] {
   const jobs = gateJobs()
   const mine = jobs.find((j) => j.chatId === chatId && j.state === 'running')
-  if (mine) return { state: 'running', kind: mine.kind, ahead: 0, ...(mine.late ? { late: true } : {}) }
+  if (mine)
+    return {
+      state: 'running',
+      kind: mine.kind,
+      ahead: 0,
+      since: mine.since,
+      ...(mine.late ? { late: true } : {})
+    }
   const waiting = jobs.filter((j) => j.state === 'waiting')
   const i = waiting.findIndex((j) => j.chatId === chatId)
-  return i < 0 ? undefined : { state: 'waiting', kind: waiting[i].kind, ahead: i }
+  return i < 0 ? undefined : { state: 'waiting', kind: waiting[i].kind, ahead: i, since: waiting[i].since }
 }
 
 // ---- the Mac's load: held spawns, Main's lines, a worker's note ----------------------------------
@@ -2705,6 +2770,7 @@ export function registerConductorIpc(): void {
     for (const o of conductorOverview()) changed(o.workspaceId)
   })
   ipcMain.handle('conductor:peek', (_e, chatId: string) => digest(String(chatId), 3))
+  ipcMain.handle('conductor:details', (_e, chatId: string) => detailsOf(String(chatId)))
   ipcMain.handle(
     'conductor:answer',
     async (_e, ws: string, requestId: string, approve: unknown) => {

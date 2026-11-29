@@ -1,0 +1,178 @@
+/* An expanded agent card's details (ConductorCardDetails.tsx): real information, never a copy of the
+   card. Quiet section labels, the report whole in a scroll box, steps with times. */
+.cx {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  cursor: default;
+  user-select: text;
+}
+.cx-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  margin: 0;
+}
+.cx-sec h4,
+.cx-instr summary {
+  margin: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.cx-sec h4 span,
+.cx-instr summary span {
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.cx-sec p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.cx-wait p {
+  color: #b07a00;
+}
+:root[data-theme='dark'] .cx-wait p {
+  color: #e0a63a;
+}
+.cx-run {
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.cx-run:hover {
+  background: var(--hover);
+}
+.cx-report {
+  max-height: 220px;
+  overflow: auto;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--bg-content);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-primary, inherit);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cx-steps,
+.cx-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.cx-steps li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.55;
+}
+/* Two lines at most: a narrow column still shows what each step was, not one shared prefix. */
+.cx-steps li span {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.cx-steps li.line span {
+  color: var(--text-primary, inherit);
+}
+.cx-steps time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.cx-list li {
+  line-height: 1.55;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-commits code {
+  font-family: var(--mono, ui-monospace, Menlo, monospace);
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.cx-more,
+.cx-quiet,
+.cx-loading {
+  color: var(--text-tertiary) !important;
+  font-size: 11.5px;
+  margin: 0;
+}
+.cx-instr summary {
+  cursor: pointer;
+  list-style: none;
+}
+.cx-instr summary::-webkit-details-marker {
+  display: none;
+}
+.cx-instr summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 11px;
+  transition: transform 0.15s;
+}
+.cx-instr[open] summary::before {
+  transform: rotate(90deg);
+}
+.cx-instr .cx-report {
+  margin-top: 3px;
+  color: var(--text-secondary);
+}
+
+/* The muted note on a card whose agent was just told something it has not answered yet. */
+.cr-new-instr {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  line-height: 15px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+/* With the note beside it, the agent's own line keeps room in a narrow column: the meta gives first,
+   down to its first characters; the note keeps its words. */
+.cd-list .cd-tree.cards:not(.compact) .cr-row2:has(.cr-new-instr) .cr-line {
+  min-width: 42%;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-row2:has(.cr-new-instr) .cr-when {
+  max-width: 14%;
+}
+/* The card's slot line: its words give way, Run now stays in view. */
+.cd-list .cd-tree.cards:not(.compact) .cr-line.cr-slot {
+  display: flex;
+}
+.cr-slot .cr-slot-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-slot .cr-slot-skip {
+  flex: none;
+}
