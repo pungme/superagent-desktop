@@ -38,6 +38,8 @@ export interface SessionRow {
   keepOff: boolean
   /** How many times Conductor sent it on by itself, all told. */
   nudges: number
+  /** When it last did (ms); null for nudges counted before this was kept. */
+  nudgedAt: number | null
   /** Why Conductor stopped pushing it or left it to the person, until it works again. */
   keepNote: string
   /** Its independent review, when it has had one. */
@@ -134,7 +136,7 @@ export function listSessions(
   const rows = db
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
-              conductorKeepOff, conductorNudges, conductorKeepNote, conductorReview, conductorReviewOf,
+              conductorKeepOff, conductorNudges, conductorNudgedAt, conductorKeepNote, conductorReview, conductorReviewOf,
               conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorIcon
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
@@ -149,6 +151,7 @@ export function listSessions(
     conductorParentId: string | null
     conductorKeepOff: number | null
     conductorNudges: number | null
+    conductorNudgedAt?: number | null
     conductorKeepNote: string | null
     conductorReview: string | null
     conductorReviewOf: string | null
@@ -170,6 +173,7 @@ export function listSessions(
       parentId: r.conductorParentId,
       keepOff: !!r.conductorKeepOff,
       nudges: r.conductorNudges ?? 0,
+      nudgedAt: r.conductorNudgedAt ?? null,
       keepNote: r.conductorKeepNote ?? '',
       review: parseReview(r.conductorReview),
       reviewOf: r.conductorReviewOf ?? null,
@@ -264,10 +268,10 @@ export function setKeepOff(db: Db, chatId: string, off: boolean): boolean {
 }
 
 /** Count one more nudge and clear any old note. */
-export function bumpNudges(db: Db, chatId: string): void {
+export function bumpNudges(db: Db, chatId: string, at = Date.now()): void {
   db.prepare(
-    "UPDATE chats SET conductorNudges = COALESCE(conductorNudges, 0) + 1, conductorKeepNote = '' WHERE id = ?"
-  ).run(chatId)
+    "UPDATE chats SET conductorNudges = COALESCE(conductorNudges, 0) + 1, conductorNudgedAt = ?, conductorKeepNote = '' WHERE id = ?"
+  ).run(at, chatId)
 }
 
 export function setKeepNote(db: Db, chatId: string, note: string): void {

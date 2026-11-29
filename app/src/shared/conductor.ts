@@ -58,8 +58,10 @@ export interface ConductorSession {
   files?: string[]
   /** Messages in its conversation (the person's and the agent's). */
   messages?: number
-  /** How many times Conductor sent it on by itself ("Conductor kept it going (N)"). */
+  /** How many times Conductor sent it on by itself (the "nudged N×" chip, `nudgeChip`). */
   keptGoing?: number
+  /** When it last did (ms). Absent for nudges counted before this was kept. */
+  keptGoingAt?: number
   /** Conductor keeping it going is switched off for this session. */
   keepOff?: boolean
   /** Why Conductor stopped pushing it or left it to the person. */
@@ -145,6 +147,35 @@ export function overlaps(
 export const FIRST_TICKET = 101
 /** Messages in one session after which the list says new topics go elsewhere. */
 export const LONG_QUEUE = 40
+
+/** "14:32" (or "2:32 PM") today, "Nov 28, 14:32" on another day. */
+function clockOf(at: number, now: number): string {
+  const d = new Date(at)
+  const t = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return d.toDateString() === new Date(now).toDateString()
+    ? t
+    : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${t}`
+}
+
+/**
+ * The quiet chip on an agent that the Conductor sent on after it stopped early: "nudged 2×", and the
+ * sentence for its tooltip and screen readers. Null when it was never nudged.
+ */
+export function nudgeChip(
+  s: Pick<ConductorSession, 'keptGoing' | 'keptGoingAt'>,
+  now = Date.now()
+): { label: string; title: string; last?: string } | null {
+  const n = s.keptGoing ?? 0
+  if (n <= 0) return null
+  const last = s.keptGoingAt ? clockOf(s.keptGoingAt, now) : undefined
+  return {
+    label: `nudged ${n}×`,
+    title:
+      `Stopped early, so the Conductor told it to continue (${n}×).` +
+      (last ? ` Last: ${last}.` : ''),
+    last
+  }
+}
 
 export function ticketLabel(n: number): string {
   return `#${n}`
@@ -529,7 +560,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
     // 7. Superagent's own nudging.
     'Superagent keeps your sessions going by itself: when a worker stops early on a question it ' +
       'could answer, a "want me to continue?" or "next I will…", it sends "continue" (its card says ' +
-      '"Conductor kept it going"), so you do not nudge for that. When a worker truly needs the ' +
+      'the "nudged N×" chip), so you do not nudge for that. When a worker truly needs the ' +
       'person (a decision, a permission, a payment, missing credentials) it leaves the worker alone ' +
       'and sends you a message starting with [Superagent]: tell the person plainly what the ' +
       'session is waiting for, and do not message that session to push it on. A permission ' +

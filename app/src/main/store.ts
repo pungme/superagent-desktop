@@ -335,6 +335,7 @@ export function initStore(): void {
     // Conductor keeps it going: off switch, how many times it sent the session on, and why it stopped.
     ['conductorKeepOff', 'INTEGER NOT NULL DEFAULT 0'],
     ['conductorNudges', 'INTEGER NOT NULL DEFAULT 0'],
+    ['conductorNudgedAt', 'INTEGER'],
     ['conductorKeepNote', 'TEXT'],
     // Verification: the review of this work (JSON, shared/conductor-review.ts), and on a reviewer's own
     // row what it reviews (the author's chat id, or 'main').

@@ -14,7 +14,7 @@ import { join } from 'node:path'
 /**
  * Conductor keeps worker sessions going, in the real app with a stand-in `claude`: a session that
  * stops on "want me to continue?" is sent "continue" by itself and finishes; one that needs an API
- * key is left alone and Main is told; the card says "Conductor kept it going (1)"; the per-session
+ * key is left alone and Main is told; the card shows a "nudged 1×" chip; the per-session
  * switch turns it off.
  */
 const FAKE = `#!${process.execPath}

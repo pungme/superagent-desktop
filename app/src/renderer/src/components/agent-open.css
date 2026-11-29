@@ -494,6 +494,20 @@
 .of-tip-step.working i { background: var(--oa-working); }
 .of-tip-step.needs-you i { background: var(--oa-ask); }
 .of-tip-step.done i { background: var(--oa-done); }
+/* The Conductor sent it on after it stopped early (NudgeChip). */
+.of-tip-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  margin-top: 2px;
+}
+.of-tip-nudge em {
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
 
 /* Narrow window or mini: the strip is dots, the summary is the numbers alone. */
 .of.narrow .of-chip {

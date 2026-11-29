@@ -1096,6 +1096,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keptGoing: r.nudges,
       slot: slotOf(r.chatId),
       queued: r.closedAt == null && spawnQueue.isHeld(r.chatId) ? true : undefined,
+      keptGoingAt: r.nudgedAt ?? undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
       account: accountNameOf(r.chatId),

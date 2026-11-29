@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentIcon } from './AgentIcon'
+import { NudgeChip } from './NudgeChip'
 import {
   agentTopic,
   groupOf,
   stateLabel,
+  nudgeChip,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -144,12 +146,14 @@ function Tip({
   at,
   title,
   step,
-  status
+  status,
+  nudge
 }: {
   at: { x: number; y: number }
   title: string
   step: string
   status: SessionGroupKey
+  nudge?: { label: string; title: string; last?: string } | null
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [x, setX] = useState(at.x)
@@ -170,6 +174,12 @@ function Tip({
         <i />
         {step}
       </span>
+      {nudge && (
+        <span className="of-tip-nudge">
+          <NudgeChip chip={nudge} />
+          <em>{nudge.last ? `stopped early · last ${nudge.last}` : 'stopped early'}</em>
+        </span>
+      )}
     </div>,
     document.body
   )
@@ -253,7 +263,7 @@ export function AgentFleetStrip({
                 data-chat={s.chatId}
                 data-status={g}
                 aria-current={here ? 'true' : undefined}
-                aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}`}
+                aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}${nudgeChip(s) ? ' ' + nudgeChip(s)!.title : ''}`}
                 onClick={() => {
                   hide()
                   if (!here) onSwitch(s.chatId)
@@ -298,6 +308,7 @@ export function AgentFleetStrip({
           title={titleWithoutKey(tipOf.title) || 'Untitled'}
           step={`${tipOf.progress && groupOf(tipOf) !== 'closed' ? `${progressWords(tipOf.progress)} · ` : ''}${stepOf(tipOf, busy[tipOf.chatId]?.doing)}`}
           status={groupOf(tipOf)}
+          nudge={nudgeChip(tipOf)}
         />
       )}
     </>

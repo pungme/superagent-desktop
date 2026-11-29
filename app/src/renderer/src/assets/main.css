@@ -19836,6 +19836,24 @@ button.easy-run-agent {
   font-style: normal;
   color: var(--text-tertiary);
 }
+/* The Conductor sent it on after it stopped early (NudgeChip): quieter than the work chips. */
+.cr-chip.cr-nudge {
+  gap: 4px;
+  flex: none;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.cr-chip.cr-nudge svg {
+  flex: none;
+  opacity: 0.85;
+}
+.cr-chip.cr-nudge.compact {
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 16px;
+}
 .cr-bar {
   width: 34px;
   height: 4px;

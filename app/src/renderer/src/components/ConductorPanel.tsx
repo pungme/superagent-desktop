@@ -4,12 +4,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
 import { ReviewChip } from './ReviewChip'
+import { NudgeChip } from './NudgeChip'
 import {
   agentTopic,
   groupSessions,
   groupOf,
   stateLabel,
   humanApproval,
+  nudgeChip,
   sameLine,
   orderAgents,
   type AgentFilter,
@@ -450,6 +452,7 @@ export function ConductorPanel({
     if (mini) {
       const key = trackerKey(s.title)
       const pics = s.images ?? []
+      const miniNudge = s.status !== 'closed' ? nudgeChip(s) : null
       const miniRow = (
         <button
           key={s.chatId}
@@ -462,7 +465,7 @@ export function ConductorPanel({
           data-chat={s.chatId}
           data-status={s.status}
           data-testid="conductor-session"
-          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${stateLabel(s)}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}`}
+          title={`${key ? key + ' · ' : ''}${s.ticket != null ? ticketLabel(s.ticket) + ' · ' : ''}${titleWithoutKey(s.title)}\n${stateLabel(s)}${s.summary ? ' · ' + summaryLine(s.summary, pics.length) : ''}${miniNudge ? '\n' + miniNudge.title : ''}`}
           onClick={() => {
             setPicked(s.chatId)
             setInspecting(s.chatId)
@@ -472,6 +475,7 @@ export function ConductorPanel({
           <AgentIcon topic={agentTopic(s)} size={16} />
           <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
           <ReviewChip review={s.review} />
+          {miniNudge && <NudgeChip chip={miniNudge} compact />}
           {pics.length > 0 && (
             <i
               className="cr-img-dot"
@@ -503,7 +507,11 @@ export function ConductorPanel({
     const fallback = summaryLine(s.summary || s.preview || '', pics.length)
     const doing = step && !sameLine(step, fallback) ? step : undefined
     const files = s.files ?? []
+    const nudge = s.status !== 'closed' ? nudgeChip(s) : null
+    const keepOff = !!s.keepOff && s.status !== 'closed'
     const hasChips =
+      !!nudge ||
+      keepOff ||
       !!s.branch ||
       browserOpen[s.chatId] ||
       agents.length > 0 ||
@@ -633,6 +641,16 @@ export function ConductorPanel({
                     {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
                   </span>
                 )}
+                {nudge && <NudgeChip chip={nudge} />}
+                {keepOff && (
+                  <span
+                    className="cr-chip cr-nudge off"
+                    data-testid="conductor-nudge-off"
+                    title="You switched this off: the Conductor will not tell it to continue when it stops early."
+                  >
+                    nudges off
+                  </span>
+                )}
                 {todo.length > 0 && b?.generating && (
                   <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
                     <span className="cr-bar">
@@ -748,18 +766,9 @@ export function ConductorPanel({
             />
           </div>
         )}
-        {(s.keptGoing || s.keepNote || s.keepOff) && s.status !== 'closed' && (
-          <span
-            className={`cd-kept${s.keepNote ? ' warn' : ''}`}
-            data-testid="conductor-kept"
-            title={s.keepNote || undefined}
-          >
-            {s.keepNote
-              ? s.keepNote
-              : s.keepOff
-                ? 'Conductor will not keep it going'
-                : `Conductor kept it going (${s.keptGoing})`}
-            {s.keepNote && s.keptGoing ? ` · kept it going (${s.keptGoing})` : ''}
+        {s.keepNote && s.status !== 'closed' && (
+          <span className="cd-kept warn" data-testid="conductor-kept" title={s.keepNote}>
+            {s.keepNote}
           </span>
         )}
         {full && (
