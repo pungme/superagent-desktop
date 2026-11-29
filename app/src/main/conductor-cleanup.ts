@@ -1,5 +1,10 @@
 import { execFile } from 'child_process'
-import { ipcMain } from 'electron'
+import { app, ipcMain, powerMonitor } from 'electron'
+import { appendFileSync, mkdirSync, realpathSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
+import { gateJobs, loadSample } from './conductor-load'
 import { appendChatEvent, deleteChat, getDb, kvGet, kvSet, markPendingBranch } from './store'
 import { forgetGit } from './session-git'
 import { broadcastToWindows } from './util'
@@ -18,11 +23,17 @@ import {
   type RunResult
 } from './conductor-cleanup-core'
 import {
-  CLEANUP_EVERY_MS,
   CLEANUP_FIRST_MS,
+  CLEANUP_RETRY_MS,
+  cleanupMode,
   clockStart,
   daysLeft,
   FOLDER_EVERY_MS,
+  FOLDER_FIRST_MS,
+  insideSandbox,
+  loadHigh,
+  scanDecision,
+  type CleanupMode,
   folderGraceMs,
   formatBytes,
   keptLabel,
@@ -41,12 +52,17 @@ import {
  * Cleaning up old finished Conductor agents (2.1.3): the wiring. The rules are in
  * shared/conductor-cleanup.ts, the work in conductor-cleanup-core.ts.
  *
- * One setting per Mac (`conductor.cleanupDays`, 0 is Off, default 30). A background job at launch
- * and every 12 hours judges each closed (or Done and idle) agent older than that: its folder and
+ * One setting per Mac (`conductor.cleanupDays`, 0 is Off, default 30). A background job, at most
+ * once a day, only while the Mac is idle and not busy (never at launch), judges each closed (or
+ * Done and idle) agent older than that: its folder and
  * branch go only when safe, then its record, after one history line has gone to the Conductor's
  * memory. The first time it would delete anything it asks instead (`first: 'ask'`), in the
  * Conductor view. An agent with unmerged or uncommitted work is never deleted: it is kept and
  * the person is told once.
+ *
+ * A test or e2e instance never runs it against real folders (`mode()`): with COVE_PERF_DATA or any
+ * test flag it is off entirely (no size, no removal, no git); the cleanup's own e2e
+ * (COVE_E2E_CLEANUP) only ever touches folders under the temp directory.
  */
 const DAYS_KEY = 'conductor.cleanupDays'
 /**
@@ -122,6 +138,51 @@ export function folderChoice(): FolderChoice {
   return normalizeFolderChoice(kvGet(FOLDER_KEY))
 }
 
+// --- Whether it may run here -------------------------------------------------------------------
+
+/** Read each time (cheap): a test sets its environment before the app starts. */
+export function mode(): CleanupMode {
+  return cleanupMode(process.env, app.isPackaged).mode
+}
+const off = (): boolean => mode() === 'off'
+
+let tmpRoots: string[] | null = null
+function sandboxRoots(): string[] {
+  if (tmpRoots) return tmpRoots
+  const out = new Set<string>()
+  for (const t of [tmpdir(), '/tmp', '/private/tmp']) {
+    out.add(t)
+    try {
+      out.add(realpathSync(t))
+    } catch {
+      // not there
+    }
+  }
+  return (tmpRoots = [...out])
+}
+
+/** The Mac is busy: load over the gate's threshold, or a heavy job (e2e, build, xcodebuild) runs. */
+function macBusy(): boolean {
+  return loadHigh(loadSample()) || gateJobs().some((j) => j.state === 'running')
+}
+
+/**
+ * What it removed, kept and why, one line each, in `<userData>/conductor-cleanup.log`: the record
+ * to check that nothing real was ever removed by a test (the process, its mode and pid are on it).
+ */
+function logLine(text: string): void {
+  try {
+    const dir = app.getPath('userData')
+    mkdirSync(dir, { recursive: true })
+    appendFileSync(
+      join(dir, 'conductor-cleanup.log'),
+      `${new Date().toISOString()} pid=${process.pid} mode=${mode()} ${text}\n`
+    )
+  } catch {
+    // only a record
+  }
+}
+
 // --- Dependencies on the machine ---------------------------------------------------------------
 
 let busyProbe: (chatId: string) => boolean = () => false
@@ -129,18 +190,41 @@ export function setCleanupBusyProbe(fn: (chatId: string) => boolean): void {
   busyProbe = fn
 }
 
-const sizeOf = (path: string): Promise<number> =>
-  new Promise((resolve) =>
-    execFile('du', ['-sk', path], { timeout: 60_000 }, (err, out) => {
-      const kb = Number(/^\s*(\d+)/.exec(out ?? '')?.[1])
-      resolve(err || !Number.isFinite(kb) ? 0 : kb * 1024)
-    })
-  )
+/**
+ * Sizes. Never part of a decision, and never walked by a scheduled run: a scheduled run uses only
+ * what is already known (`cachedSize`, else 0). A size is measured only when the person opens a dry
+ * run (`measuredSize`): one folder at a time, `nice -n 19`, skipping node_modules / build output /
+ * .git, with a timeout, kept for a day, and not at all while the Mac is busy.
+ */
+const SIZE_KEEP_MS = 24 * 3_600_000
+const sizes = new Map<string, { at: number; bytes: number }>()
+let sizeQueue: Promise<unknown> = Promise.resolve()
+
+function cachedSize(path: string): number | null {
+  const c = sizes.get(path)
+  return c && Date.now() - c.at < SIZE_KEEP_MS ? c.bytes : null
+}
+
+function measuredSize(path: string): Promise<number> {
+  const known = cachedSize(path)
+  if (known != null) return Promise.resolve(known)
+  const next = sizeQueue.then(async () => {
+    const again = cachedSize(path)
+    if (again != null) return again
+    if (off() || macBusy()) return 0
+    if (mode() === 'sandbox' && !insideSandbox(path, sandboxRoots())) return 0
+    const bytes = await measureSize(path)
+    sizes.set(path, { at: Date.now(), bytes })
+    return bytes
+  })
+  sizeQueue = next.catch(() => undefined)
+  return next
+}
 
 /** Working folders of every process (one lsof for the whole run). null when it could not look. */
 const cwdsInUse = (): Promise<string[] | null> =>
-  new Promise((resolve) =>
-    execFile(
+  new Promise((resolve) => {
+    const child = execFile(
       'lsof',
       ['-d', 'cwd', '-Fpn'],
       { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
@@ -153,17 +237,29 @@ const cwdsInUse = (): Promise<string[] | null> =>
         resolve(paths.length ? paths : null)
       }
     )
-  )
+    trackChild(child)
+  })
 
-function realDeps(): Deps {
+function realDeps(measure: boolean): Deps {
+  const sandbox = mode() === 'sandbox'
+  const allowPath = sandbox ? (p: string) => insideSandbox(p, sandboxRoots()) : undefined
   return {
     now: () => Date.now(),
     isRunning: (id) => busyProbe(id),
     cwdsInUse,
-    sizeOf,
+    sizeOf: measure ? measuredSize : async (p) => cachedSize(p) ?? 0,
+    allowPath,
     removeCopy: async (project, wt) => {
+      // The last line of defence: a test instance never removes, a sandbox only its temp folders.
+      if (off() || (allowPath && !(allowPath(wt) && allowPath(project)))) {
+        logLine(`REFUSED remove ${wt} (project ${project}): not allowed in this mode`)
+        return false
+      }
       const { removeCopy } = await import('./chat-copy')
-      return removeCopy(project, wt)
+      const ok = await removeCopy(project, wt)
+      logLine(`${ok ? 'removed' : 'remove failed'} ${wt} (project ${project})`)
+      if (ok) sizes.delete(wt)
+      return ok
     },
     deleteChat,
     forgetGit,
@@ -180,7 +276,8 @@ let override: Deps | null = null
 export function _setCleanupDeps(d: Deps | null): void {
   override = d
 }
-const deps = (): Deps => override ?? realDeps()
+/** `measure`: the person asked to see sizes (a dry run). Scheduled runs never measure. */
+const deps = (measure = false): Deps => override ?? realDeps(measure)
 
 // --- What the windows see ---------------------------------------------------------------------
 
@@ -264,8 +361,9 @@ function changedAll(workspaceIds: Iterable<string>): void {
 
 /** What a run would do, for the person to read first. Changes nothing. */
 export async function previewCleanup(days: number): Promise<PreviewItem[]> {
+  if (off()) return []
   const s = read()
-  const items = await planCleanup(getDb(), days, deps(), new Set(s.exempt))
+  const items = await planCleanup(getDb(), days, deps(true), new Set(s.exempt))
   return items.map(toPreview).sort((a, b) => b.bytes - a.bytes)
 }
 
@@ -311,13 +409,14 @@ function postLines(s: State, r: RunResult): string[] {
 
 /** Do a run now for the given chats (or everything due). Used by the job and by Clean up now. */
 export async function runCleanup(days: number, only: string[] | null): Promise<RunResult | null> {
-  if (running || days <= 0) return null
+  if (running || days <= 0 || off()) return null
   running = true
   broadcastToWindows('conductor:cleanup-running', { running: true })
   try {
     const s0 = read()
     const all = await applyCleanup(getDb(), days, deps(), only, new Set(s0.exempt))
     const r: RunResult = { ...all, kept: all.kept.filter((k) => !NOT_A_COPY.includes(k.reason)) }
+    for (const x of r.removed) logLine(`record deleted: ${x.title} (${x.chatId})`)
     // Read again: the state may have changed while it ran (Keep pressed, days changed).
     const s = read()
     noteKept(s, r)
@@ -342,7 +441,7 @@ export async function runCleanup(days: number, only: string[] | null): Promise<R
  */
 export async function autoRun(): Promise<RunResult | null | 'asked'> {
   const days = cleanupDays()
-  if (days <= 0) return null
+  if (days <= 0 || off()) return null
   const s = read()
   if (s.first === 'keep') return null
   if (s.first === 'ask') {
@@ -445,6 +544,7 @@ export function keepForever(chatId: string): void {
 
 /** Discard: the person's own word. Folder (when it is a worktree of the project) and record go. */
 export async function discardKept(chatId: string): Promise<{ ok: boolean; reason?: string }> {
+  if (off()) return { ok: false, reason: 'off in a test run' }
   const ws = getDb().prepare('SELECT workspaceId FROM chats WHERE id = ?').get(chatId) as
     { workspaceId: string } | undefined
   const r = await discardAgent(getDb(), chatId, deps())
@@ -511,7 +611,9 @@ export async function runFolderCleanup(
 ): Promise<FolderRunResult | null> {
   const grace = opts.manual ? null : folderGraceMs(folderChoice())
   if (!opts.manual && grace == null) return null
-  if (folderBusy) return null
+  if (folderBusy || off()) return null
+  // A scheduled or poked run waits while the Mac is busy; the person's Clean up now does not.
+  if (!opts.manual && macBusy()) return null
   folderBusy = true
   try {
     const r = await applyFolderCleanup(
@@ -536,7 +638,6 @@ export async function runFolderCleanup(
       const line = folderWords(r, w)
       if (line) sayInMain(w, line)
     }
-    if (r.cleaned.length) usage = null
     changedAll(touched)
     return r
   } finally {
@@ -550,7 +651,7 @@ let pokeTimer: ReturnType<typeof setTimeout> | null = null
  * nothing is due (the database alone answers), so it may be called often.
  */
 export function pokeFolderCleanup(): void {
-  if (!stop || pokeTimer || folderGraceMs(folderChoice()) == null) return
+  if (off() || !stop || pokeTimer || folderGraceMs(folderChoice()) == null) return
   pokeTimer = setTimeout(() => {
     pokeTimer = null
     void runFolderCleanup().catch((e) => console.error('[conductor-cleanup] folders', e))
@@ -578,34 +679,20 @@ export function freshFolderCut(chatId: string, cwd: string): void {
   changedAll([gone.workspaceId])
 }
 
-// The "Folders" line: what the agents' folders take on disk. du walks gigabytes: measured in the
-// background, kept for ten minutes.
-let usage: { at: number; count: number; bytes: number } | null = null
-let measuring: Promise<void> | null = null
-
-function measure(): void {
-  if (measuring) return
-  measuring = (async () => {
-    const list = agentFolders(getDb())
-    let bytes = 0
-    for (const f of list) bytes += await sizeOf(f.cwd)
-    usage = { at: Date.now(), count: list.length, bytes }
-    changedAll([])
-  })()
-    .catch(() => undefined)
-    .finally(() => {
-      measuring = null
-    })
-}
-
+// The "Folders" line: how many agent folders there are (the database answers), and their size only
+// when every one is already known from a dry run the person opened. Nothing is measured here: this
+// is asked for on every change of any Conductor, and it used to walk every worktree with du.
 export function foldersView(): ConductorFoldersView {
-  if (!usage || Date.now() - usage.at > 10 * 60_000) measure()
-  const count = usage?.count ?? agentFolders(getDb()).length
-  return { choice: folderChoice(), count, bytes: usage ? usage.bytes : null, running: folderBusy }
+  const list = off() ? [] : agentFolders(getDb())
+  const known = list.map((f) => cachedSize(f.cwd))
+  const bytes =
+    list.length && known.every((b) => b != null) ? known.reduce((a, b) => a! + b!, 0) : null
+  return { choice: folderChoice(), count: list.length, bytes, running: folderBusy }
 }
 
 export async function foldersPreview(): Promise<ConductorFolderItem[]> {
-  const list = await planFolders(getDb(), null, deps(), new Set(read().exempt))
+  if (off()) return []
+  const list = await planFolders(getDb(), null, deps(true), new Set(read().exempt))
   return list
     .filter((i) => !(!i.verdict.safe && NOT_A_COPY.includes(i.verdict.reason)))
     .map((i) => ({
@@ -633,26 +720,58 @@ export function setFolderChoice(raw: unknown): FolderChoice {
 // --- Start ------------------------------------------------------------------------------------
 
 let stop: (() => void) | null = null
+const LAST_RUN_KEY = 'conductor.cleanupLastRun'
 
-/** At launch (after a short wait) and every 12 hours. A test run leaves it alone. */
+/**
+ * The slow layer's scheduled look: runs only when a day has passed since the last run, nobody has
+ * used the Mac for ten minutes and it is not busy; else it looks again in half an hour.
+ */
+export async function scheduledSlowRun(): Promise<string> {
+  if (off()) return 'off'
+  const last = Number(kvGet(LAST_RUN_KEY) ?? '')
+  const decision = scanDecision({
+    now: Date.now(),
+    lastRun: Number.isFinite(last) && last > 0 ? last : null,
+    idleMs: powerMonitor.getSystemIdleTime() * 1000,
+    ...loadSample(),
+    heavyJobs: gateJobs().filter((j) => j.state === 'running').length
+  })
+  if (decision !== 'run') return decision
+  kvSet(LAST_RUN_KEY, String(Date.now()))
+  await autoRun()
+  return 'run'
+}
+
+/** Not at launch: the slow look after half an hour, the fast one after ten minutes. Off in a test. */
 export function startConductorCleanup(opts: { busy: (chatId: string) => boolean }): void {
   setCleanupBusyProbe(opts.busy)
   if (stop) return
-  if (process.env.COVE_USER_DATA && !process.env.COVE_E2E_CLEANUP) return
-  const quick = !!process.env.COVE_E2E_CLEANUP
-  // The e2e (COVE_E2E_CLEANUP) wants the real scheduled paths, just sooner.
-  const slow = startSchedule(() => autoRun(), {
+  const m = mode()
+  if (m === 'off') return
+  hookChildExit()
+  const quick = m === 'sandbox'
+  // The e2e (sandbox) wants the real scheduled paths, just sooner, and on its temp folders only.
+  const slow = startSchedule(() => (quick ? autoRun() : scheduledSlowRun()), {
     first: quick ? 800 : CLEANUP_FIRST_MS,
-    every: CLEANUP_EVERY_MS
+    every: quick ? 24 * 3_600_000 : CLEANUP_RETRY_MS
   })
   const fast = startSchedule(() => runFolderCleanup(), {
-    first: quick ? 400 : CLEANUP_FIRST_MS / 2,
+    first: quick ? 400 : FOLDER_FIRST_MS,
     every: quick ? 1500 : FOLDER_EVERY_MS
   })
   stop = () => {
     slow()
     fast()
   }
+}
+
+/** On quit: no more runs, and no git, lsof or size left running behind the app. */
+export function stopConductorCleanup(): void {
+  stop?.()
+  stop = null
+  if (pokeTimer) clearTimeout(pokeTimer)
+  pokeTimer = null
+  killCleanupChildren()
 }
 
 export function registerConductorCleanupIpc(): void {

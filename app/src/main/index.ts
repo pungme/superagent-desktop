@@ -10,7 +10,8 @@ import {
   freshFolderCut,
   pokeFolderCleanup,
   registerConductorCleanupIpc,
-  startConductorCleanup
+  startConductorCleanup,
+  stopConductorCleanup
 } from './conductor-cleanup'
 import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-cleanup'
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
@@ -464,7 +465,8 @@ app.whenReady().then(async () => {
   trackBackground()
   setBackgroundProbe(backgroundOfChat)
   watchConductor(logBus, hookBus)
-  // Old finished agents: swept at launch and every 12 h (a test run leaves it alone).
+  // Old finished agents: looked at once a day while the Mac is idle and calm (never at launch, never
+  // in a test run).
   startConductorCleanup({
     busy: (id) => chatIsGenerating(id) || findSessionByChat(id) !== undefined
   })
@@ -1371,6 +1373,8 @@ ipcMain.handle('app:diagnostics', () => buildDiagnostics())
 // said "Mac asleep" until the next restart (2026-10-20 and 21). will-quit fires
 // only once every before-quit handler has let the quit go ahead.
 app.on('will-quit', () => {
+  // The Conductor's cleanup: no git, lsof or size left running behind the app.
+  stopConductorCleanup()
   // Sleep is the Mac's again once Superagent is gone (lid-awake.ts).
   releaseLidAwake()
   stopCompanion()
