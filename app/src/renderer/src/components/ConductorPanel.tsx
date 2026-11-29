@@ -467,7 +467,13 @@ export function ConductorPanel({
           <AgentIcon topic={agentTopic(s)} size={16} />
           <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
           <ReviewChip review={s.review} />
-          {pics.length > 0 && <i className="cr-img-dot" data-testid="conductor-img-dot" />}
+          {pics.length > 0 && (
+            <i
+              className="cr-img-dot"
+              data-testid="conductor-img-dot"
+              title={`${pics.length} picture${pics.length === 1 ? '' : 's'} in this agent's chat`}
+            />
+          )}
         </button>
       )
       return pics.length > 0 ? (
