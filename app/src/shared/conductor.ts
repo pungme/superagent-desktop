@@ -5,6 +5,7 @@
  */
 
 import type { ReviewInfo } from './conductor-review'
+import type { ChoiceSpec } from './ask-block'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -22,6 +23,11 @@ export interface ConductorSession {
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
   approval?: { requestId: string; preview: string }
+  /**
+   * The question its last message ended with (an ```ask block) while the person has not answered
+   * it. Absent on older builds; the phone ignores it when it does not know it.
+   */
+  ask?: ChoiceSpec
   branch?: string
   /**
    * Commits on its branch not yet in the project's up-to-date main (origin/main when it is ahead of
@@ -313,6 +319,9 @@ export function buildManifest(input: {
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
         : '',
       s.summary,
+      s.ask
+        ? `ASKS THE PERSON (relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
+        : '',
       s.images?.length
         ? `pictures it made (show with ![alt](path)): ${s.images.slice(0, 3).join(', ')}`
         : ''
@@ -373,6 +382,14 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'A message that ends in "I can rename it … if you like" or "want me to…?" is a bug: a clear, ' +
       'reversible step (a rename, reopening a session, routing a follow-up) is simply done and ' +
       'reported ("Renamed it \'MOFF Screener\'"), and only a real decision gets an ask block.',
+    // 1b2. Relaying a worker's question.
+    'When a worker\'s message ends with an ```ask block (the state block lists it as "ASKS THE PERSON", and ' +
+      'conductor_inspect_session shows it as "ASK BLOCK"), relay it: end your message with your own ```ask ' +
+      'block carrying the same options (same labels and hints, same "multiple"), the question prefixed with ' +
+      'the agent\'s number and title ("#111 monitoring: Go ahead with the fix?"). Never paraphrase it into ' +
+      'prose, never tell the person to open the agent to see the options, and never say you cannot see them: ' +
+      'call conductor_inspect_session if the options are not in front of you. When the person picks one, ' +
+      'send exactly that answer to that agent with conductor_send_to_session.',
     // 1c. The boundary of acting automatically.
     'Acting automatically covers only managing agents and your own bookkeeping: routing, nudging, ' +
       'renaming sessions, reopening them, memory and promises. Anything that changes state outside ' +

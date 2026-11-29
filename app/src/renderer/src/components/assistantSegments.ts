@@ -1,57 +1,6 @@
-export interface ChoiceSpec {
-  question?: string
-  multiple?: boolean
-  options: { label: string; hint?: string }[]
-}
+import { parseChoiceSpec, ASK_RE, type ChoiceSpec } from '../../../shared/ask-block'
 
-const ASK_RE = /```ask\s*\n([\s\S]*?)```/g
-
-/**
- * Models occasionally finish an otherwise valid ask payload one or two closing
- * delimiters early. Repair only that EOF truncation: mismatched delimiters,
- * unterminated strings, and every other syntax error still fail normally.
- */
-function closeTruncatedJson(source: string): string | null {
-  const stack: ('}' | ']')[] = []
-  let inString = false
-  let escaped = false
-
-  for (const char of source) {
-    if (inString) {
-      if (escaped) escaped = false
-      else if (char === '\\') escaped = true
-      else if (char === '"') inString = false
-      continue
-    }
-    if (char === '"') inString = true
-    else if (char === '{') stack.push('}')
-    else if (char === '[') stack.push(']')
-    else if (char === '}' || char === ']') {
-      if (stack.pop() !== char) return null
-    }
-  }
-
-  if (inString || escaped || stack.length === 0) return null
-  return source + stack.reverse().join('')
-}
-
-function parseChoiceSpec(source: string): ChoiceSpec | null {
-  const trimmed = source.trim()
-  const candidates = [trimmed, closeTruncatedJson(trimmed)].filter(
-    (candidate): candidate is string => candidate !== null
-  )
-  for (const candidate of candidates) {
-    try {
-      const value = JSON.parse(candidate)
-      if (value && Array.isArray(value.options) && value.options.length) {
-        return value as ChoiceSpec
-      }
-    } catch {
-      // Try the narrowly repaired candidate, if one exists.
-    }
-  }
-  return null
-}
+export type { ChoiceSpec }
 
 /** One segment of an assistant message: prose (markdown) or a choices block. */
 export type AssistantSegment = { md: string } | { ask: ChoiceSpec }

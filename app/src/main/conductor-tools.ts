@@ -65,6 +65,7 @@ import {
 } from './store'
 import { broadcastToWindows } from './util'
 import { conductorPrompt } from '../shared/conductor'
+import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
@@ -577,6 +578,7 @@ export function watchConductor(
     } catch {
       // the store is gone (quitting)
     }
+    if (data.kind === 'assistant' || data.kind === 'user') askCache.delete(chatId)
     if (data.kind === 'assistant' && data.text) lastReply.set(chatId, data.text)
     if (data.kind === 'turn_end') {
       const text = lastReply.get(chatId)
@@ -682,6 +684,33 @@ function imagesOf(chatId: string, summary = ''): string[] {
   imageCache.set(chatId, { at: now, summary, images })
   return images
 }
+/** The question a session ended its last message with, while the person has not answered it. */
+const askCache = new Map<string, { at: number; ask: ChoiceSpec | undefined }>()
+export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
+  const hit = askCache.get(chatId)
+  const now = Date.now()
+  if (hit && now - hit.at < 5_000) return hit.ask
+  let ask: ChoiceSpec | undefined
+  try {
+    for (const e of tailChatEvents(chatId, 40).reverse()) {
+      let d: { kind?: string; text?: string }
+      try {
+        d = JSON.parse(e.data)
+      } catch {
+        continue
+      }
+      if (d.kind === 'user') break
+      if (d.kind === 'assistant' && d.text) {
+        ask = pendingAsk(d.text) ?? undefined
+        break
+      }
+    }
+  } catch {
+    // the store is gone (quitting)
+  }
+  askCache.set(chatId, { at: now, ask })
+  return ask
+}
 function previewOf(chatId: string): string | undefined {
   const hit = previews.get(chatId)
   const now = Date.now()
@@ -704,7 +733,10 @@ export function accountNameOf(chatId: string): string | undefined {
 
 /** The repository whose local main is behind its remote, from what the sessions' git facts say. */
 function behindFact(info: ConductorInfo): GitFacts | null {
-  const cwds = [getChat(info.chatId)?.cwd, ...listSessions(getDb(), info.workspaceId).map((r) => getChat(r.chatId)?.cwd)]
+  const cwds = [
+    getChat(info.chatId)?.cwd,
+    ...listSessions(getDb(), info.workspaceId).map((r) => getChat(r.chatId)?.cwd)
+  ]
   let best: GitFacts | null = null
   for (const cwd of cwds) {
     const g = cachedGit(cwd ?? null, 60_000)
@@ -721,7 +753,9 @@ function mainBehindOf(info: ConductorInfo): MainBehind | undefined {
 }
 
 /** Pull (fast-forward) the project's local main from its remote, when the person asks. */
-export async function conductorPullMain(workspaceId: string): Promise<{ ok: boolean; error?: string }> {
+export async function conductorPullMain(
+  workspaceId: string
+): Promise<{ ok: boolean; error?: string }> {
   const info = getConductor(getDb(), workspaceId)
   const g = info ? behindFact(info) : null
   if (!g?.repo || !g.localBase) return { ok: false, error: 'main is not behind' }
@@ -749,6 +783,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       preview: r.summary ? undefined : previewOf(r.chatId),
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
+      ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
       status:
         r.closedAt != null
           ? 'closed'
@@ -1037,13 +1072,13 @@ function digest(chatId: string, turns: number): string {
       continue
     }
     if (d.kind === 'user') lines.push(`USER: ${(d.text ?? '').slice(0, 500)}`)
-    else if (d.kind === 'assistant') lines.push(`AGENT: ${(d.text ?? '').slice(0, 900)}`)
+    else if (d.kind === 'assistant') lines.push(`AGENT: ${forConductor(d.text ?? '', 1800)}`)
     else if (d.kind === 'tool')
       lines.push(`  · ${d.name ?? 'tool'} ${(d.detail ?? '').slice(0, 100)}`)
     else if (d.kind === 'tool_result' && d.ok === false)
       lines.push(`  ✗ failed: ${(d.summary ?? '').slice(0, 200)}`)
   }
-  return lines.join('\n').slice(-6000) || 'Nothing in that conversation yet.'
+  return lines.join('\n').slice(-9000) || 'Nothing in that conversation yet.'
 }
 
 /**
@@ -1661,6 +1696,9 @@ export interface ConductorOverview {
   /** Agents with a review running / with a failed review. Absent counts mean none (older phones ignore them). */
   reviewing?: number
   needsFixes?: number
+  /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
+   *  conductor.send. Absent when none; older phones ignore it. */
+  asks?: { chatId: string; title: string; ticket: number | null; ask: ChoiceSpec }[]
 }
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
@@ -1672,6 +1710,12 @@ export function conductorOverview(): ConductorOverview[] {
     const info = getConductor(db, w.id)
     if (!info) continue
     const live = listSessions(db, w.id, { includeClosed: false })
+    const asks: NonNullable<ConductorOverview['asks']> = []
+    for (const r of live) {
+      if (isGenerating(r.chatId)) continue
+      const ask = pendingAskOf(r.chatId)
+      if (ask) asks.push({ chatId: r.chatId, title: r.title, ticket: r.ticket, ask })
+    }
     out.push({
       workspaceId: w.id,
       name: w.name,
@@ -1680,7 +1724,8 @@ export function conductorOverview(): ConductorOverview[] {
       needsYou: live.filter((r) => needsYou.has(r.chatId)).length,
       working: live.filter((r) => !needsYou.has(r.chatId) && isGenerating(r.chatId)).length,
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
-      needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length
+      needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
+      ...(asks.length ? { asks } : {})
     })
   }
   return out
@@ -1731,7 +1776,7 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
     }
     if (d.kind === 'user' && d.text) out.push({ role: 'user', text: d.text.slice(0, 4000) })
     else if (d.kind === 'assistant' && d.text)
-      out.push({ role: 'agent', text: d.text.slice(0, 8000) })
+      out.push({ role: 'agent', text: clipTail(d.text, 12000) })
     else if (d.kind === 'tool') {
       const name = printable(d.name ?? 'tool', 80)
       const detail = printable(d.detail, 2000)

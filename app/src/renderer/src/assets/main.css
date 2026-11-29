@@ -20739,3 +20739,51 @@ html[data-win-hidden] .cd-tree *::after {
   font: inherit;
   color: var(--text-primary);
 }
+
+/* ── Agent questions: an ```ask block shown in the agent inspector and on an agent's card ── */
+.cr-question {
+  margin: 0 6px 8px 24px;
+  padding: 8px 10px;
+  border: 1px solid rgba(224, 145, 47, 0.35);
+  border-radius: 10px;
+  background: rgba(224, 145, 47, 0.1);
+}
+.cr-question .easy-choices {
+  margin: 0;
+}
+.cr-question .easy-choices-q {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.cd-insp-bubble .easy-choices {
+  margin: 8px 0 2px;
+}
+.easy-choices.stale {
+  opacity: 0.6;
+}
+.easy-choices.stale .easy-choice {
+  cursor: default;
+  pointer-events: none;
+}
+.easy-choice:focus-visible,
+.easy-choices-send:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+.easy-choices-other {
+  display: flex;
+  gap: 6px;
+}
+.easy-choices-other input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+.easy-choices-other .easy-choices-send {
+  margin-top: 0;
+}

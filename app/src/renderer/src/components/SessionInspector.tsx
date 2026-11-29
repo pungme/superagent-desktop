@@ -4,6 +4,8 @@ import { useStore } from '../state'
 import { Markdown } from './Markdown'
 import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
+import { Choices, ChoicesAnswered, ChoicesStale } from './Choices'
+import { splitAssistant } from './assistantSegments'
 
 type Msg = {
   role: 'user' | 'agent' | 'tool'
@@ -118,17 +120,26 @@ export function SessionInspector({
     if (el) el.scrollTop = el.scrollHeight
   }, [msgs?.length])
 
+  const deliver = async (text: string): Promise<boolean> => {
+    setError(null)
+    const r = await window.cove.conductorSend(session.chatId, text)
+    if (r.ok) setMsgs((m) => [...(m ?? []), { role: 'user', text }])
+    else setError(r.error ?? 'Not sent')
+    return r.ok
+  }
   const send = async (): Promise<void> => {
     const text = draft.trim()
     if (!text || sending) return
     setSending(true)
-    setError(null)
-    const r = await window.cove.conductorSend(session.chatId, text)
+    if (await deliver(text)) setDraft('')
     setSending(false)
-    if (r.ok) {
-      setDraft('')
-      setMsgs((m) => [...(m ?? []), { role: 'user', text }])
-    } else setError(r.error ?? 'Not sent')
+  }
+  // A question stays open only while nothing but the agent's own steps followed it.
+  const lastTalk = msgs ? msgs.map((m) => m.role).lastIndexOf('agent') : -1
+  const answerOf = (i: number): string | null => {
+    for (let j = i + 1; msgs && j < msgs.length; j++)
+      if (msgs[j].role === 'user') return msgs[j].text
+    return null
   }
 
   return (
@@ -199,7 +210,21 @@ export function SessionInspector({
                   {m.role === 'user' ? 'You / Conductor' : 'Agent'}
                 </span>
                 <div className="cd-insp-bubble">
-                  <Markdown text={m.text} onImage={onImage} />
+                  {m.role === 'agent' ? (
+                    splitAssistant(m.text).map((seg, si) =>
+                      'md' in seg ? (
+                        <Markdown key={si} text={seg.md} onImage={onImage} />
+                      ) : answerOf(i) !== null ? (
+                        <ChoicesAnswered key={si} text={answerOf(i)!} />
+                      ) : i === lastTalk && session.status !== 'closed' ? (
+                        <Choices key={si} spec={seg.ask} other onAnswer={(a) => void deliver(a)} />
+                      ) : (
+                        <ChoicesStale key={si} spec={seg.ask} />
+                      )
+                    )
+                  ) : (
+                    <Markdown text={m.text} onImage={onImage} />
+                  )}
                 </div>
               </div>
             )

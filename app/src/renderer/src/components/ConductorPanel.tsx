@@ -1,3 +1,4 @@
+import { Choices } from './Choices'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
@@ -639,6 +640,15 @@ export function ConductorPanel({
                 Deny
               </button>
             </span>
+          </div>
+        )}
+        {s.ask && !s.approval && s.status !== 'closed' && (
+          <div className="cr-question" data-testid="conductor-card-ask">
+            <Choices
+              key={`${s.chatId}:${s.ask.question ?? ''}:${s.ask.options.length}`}
+              spec={s.ask}
+              onAnswer={(a) => void window.cove.conductorSend(s.chatId, a)}
+            />
           </div>
         )}
         {(s.keptGoing || s.keepNote || s.keepOff) && s.status !== 'closed' && (
