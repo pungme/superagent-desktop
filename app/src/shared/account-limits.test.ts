@@ -9,7 +9,8 @@ import {
   limitWindowFrom,
   resetFromText,
   switchedText,
-  type Pickable
+  type Pickable,
+  type UsageLike
 } from './account-limits'
 
 // 2026-11-29 18:20 in Berlin (UTC+1): when the limits of the bug report were hit.
@@ -87,7 +88,7 @@ const acct = (id: string, over: Partial<Pickable> = {}): Pickable => ({
   isDefault: false,
   ...over
 })
-const used = (percent: number, resetsAt: number | null = NOW + 3_600_000, label = 'Weekly') => ({
+const used = (percent: number, resetsAt: number | null = NOW + 3_600_000, label = 'Weekly'): UsageLike => ({
   windows: [{ label, percent, resetsAt }],
   at: NOW
 })

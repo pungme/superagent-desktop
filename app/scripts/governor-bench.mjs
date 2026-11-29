@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/explicit-function-return-type -- plain JS, no annotations to give */
 // Six agents each start a heavy job (a vitest suite of this repo) at the same moment: all at once
 // (before the gate), then through the gate's policy (defaultSlots for this Mac: 2 at once). Samples
 // the Mac's load average and CPU every second. The queue itself is unit-tested (heavy-gate.test.ts);

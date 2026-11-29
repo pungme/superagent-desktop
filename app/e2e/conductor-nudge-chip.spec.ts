@@ -231,8 +231,10 @@ test('a nudged agent carries a quiet chip on its own card, not a loose label', a
     // The compact column beside To-dos.
     await page.getByRole('button', { name: 'Todo' }).click()
     await page.waitForTimeout(700)
-    await expect(page.locator('.cd-tree.mini')).toBeVisible()
-    const mini = page.locator(`.cr-mini[data-chat="${made.ids[0]}"] [data-testid=conductor-nudged]`)
+    await expect(page.locator('.cd-tree.cards.compact')).toBeVisible()
+    const mini = page.locator(
+      `.cr-compact[data-chat="${made.ids[0]}"] [data-testid=conductor-nudged]`
+    )
     await expect(mini).toHaveText('1×')
     await expect(mini).toHaveAttribute('aria-label', /^Stopped early/)
     for (const theme of ['light', 'dark']) {

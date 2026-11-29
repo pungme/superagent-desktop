@@ -52,7 +52,8 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, text + '\\n---\\n')
-    out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'Noted, going ahead.' }] } })
+    const reply = text.includes('SECOND ROUND') ? 'Second round.\\n\\n' + ${JSON.stringify(ASK)} : 'Noted, going ahead.'
+    out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: reply }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
 })
@@ -173,30 +174,23 @@ test('an agent waiting on a question: options on its card and in the agent, answ
       .toContain('Only Hetzner dev for now')
     await expect(page.getByTestId('conductor-card-ask')).toHaveCount(0, { timeout: 15_000 })
 
-    // A second question, answered in the open agent, with free text.
-    sql(
-      join(data, 'cove.db'),
-      [
-        'BEGIN;',
-        ev(made.id, 100000, 'assistant', { text: `Second round.\n\n${ASK}` }),
-        'COMMIT;'
-      ].join('\n')
-    )
+    // The opened agent is its real chat (docked, outside the inspector). It does not read the
+    // events table, so a second question comes the way it really does: the agent asks again.
     await page.getByTestId('conductor-session').first().locator('.cr-open').click()
-    const insp = page.getByTestId('conductor-inspector')
-    await expect(insp).toBeVisible()
-    await expect(insp.locator('pre')).toHaveCount(0) // no raw JSON code block
-    await expect(insp.getByTestId('choices-answered').first()).toContainText(
-      'Only Hetzner dev for now'
-    )
-    const live = insp.locator('.easy-choices:not(.answered):not(.stale)')
+    const chat = page.getByTestId('agent-docked-chat')
+    await expect(chat).toBeVisible({ timeout: 15_000 })
+    await expect(chat.locator('pre')).toHaveCount(0) // no raw JSON code block
+    // The first answer, given on the card, is in the conversation as what was sent.
+    await expect(chat).toContainText('Only Hetzner dev for now')
+    await chat.locator('textarea.easy-input').fill('SECOND ROUND please')
+    await chat.locator('textarea.easy-input').press('Enter')
+    const live = chat.locator('.easy-choices:not(.answered):not(.stale)')
     await expect(live.getByRole('button', { name: /Ask Zoltan/ })).toBeVisible({ timeout: 15_000 })
     await shot('inspector')
-    await live.getByTestId('choices-other').click()
-    await live.getByTestId('choices-other-input').fill('Do it on dev only, and tell me.')
-    await live.getByTestId('choices-other-input').press('Enter')
-    await expect.poll(() => readFileSync(log, 'utf8')).toContain('Do it on dev only, and tell me.')
-    await expect(insp.getByTestId('choices-answered').last()).toContainText('Do it on dev only')
+    await live.getByRole('button', { name: /Ask Zoltan/ }).click()
+    await expect.poll(() => readFileSync(log, 'utf8')).toContain('Ask Zoltan for a nightly restart')
+    // An answered ask shows what was chosen, not the options again.
+    await expect(chat.getByTestId('choices-answered').last()).toContainText('Ask Zoltan')
   } finally {
     await app.close().catch(() => undefined)
     for (const d of [data, proj, fake, home]) rmSync(d, { recursive: true, force: true })

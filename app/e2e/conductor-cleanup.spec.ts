@@ -170,7 +170,7 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
       page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
     )
     .toMatch(
-      /^Cleaned up 1 agent older than 30 days, freed [\d.]+ [KMG]B; kept 1 with unmerged work, 1 with unsaved work$/
+      /^Cleaned up 1 agent older than 30 days; kept 1 with unmerged work, 1 with unsaved work$/
     )
   const state = await page.evaluate((ws) => window.cove.conductorGet(ws), made.ws)
   const left = state!.sessions.map((s) => s.title)

@@ -1154,7 +1154,7 @@ describe('account priority order', () => {
 
 describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your limit")', () => {
   const H = 3_600_000
-  const usage = (windows: { label: string; percent: number; resetsAt: number | null }[]) => ({
+  const usage = (windows: { label: string; percent: number; resetsAt: number | null }[]): { windows: typeof windows; at: number } => ({
     windows,
     at: Date.now()
   })
