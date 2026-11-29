@@ -401,6 +401,23 @@ describe('accounts', () => {
     expect(accountForChat('claude', 'c1').id).toBe(work.id) // the fallback, not a pin
   })
 
+  it('Conductor workers follow the same rule: default, then not-limited, pinned across a restart', () => {
+    const work = addClaudeToken('Work', TOKEN)
+    setDefaultAccount('claude', work.id)
+    // Fresh worker chats (never started) take the default.
+    expect(accountForChat('claude', 'w1').id).toBe(work.id)
+    expect(accountForChat('claude', 'w2').id).toBe(work.id)
+    // w1 runs dry: it moves, w2's account is out too so a worker spawned now avoids it.
+    const notice = reportLimit('w1', 'claude', work.id, Date.now() + 3_600_000)
+    expect(notice.switchedTo?.id).toBe(LOGIN_ID.claude)
+    expect(accountForChat('claude', 'w1').id).toBe(LOGIN_ID.claude)
+    expect(accountForChat('claude', 'w3').id).toBe(LOGIN_ID.claude)
+    // A restart keeps where the worker was moved to.
+    _resetAccountsForTests()
+    expect(accountForChat('claude', 'w1').id).toBe(LOGIN_ID.claude)
+    expect(accountEnv(accountForChat('claude', 'w1').id)).toEqual({})
+  })
+
   it('is automatic until the user picks otherwise, whatever an older file says', () => {
     expect(limitMode()).toBe('auto')
     // A file from when Ask was the default: it says so without the user having chosen.

@@ -29,6 +29,12 @@ export interface KeeperDeps {
   /** The session was stopped on purpose a moment ago. */
   stopped: (chatId: string) => boolean
   changed: (workspaceId: string) => void
+  /**
+   * The reply is the CLI's own "you've hit your limit" message. A turn can end on it as a success;
+   * the account switch moves the chat and sends again, so a nudge on top would answer a limit and
+   * then fight the switch (two messages, or "continue" sent to the account that is out).
+   */
+  isLimitText?: (text: string) => boolean
   /** How long a session has to stay idle before it is read; lets a queued message or a stop win. */
   delayMs?: number
 }
@@ -75,6 +81,8 @@ export function createKeeper(deps: KeeperDeps): {
     if (!row || row.conductorKeepOff || row.conductorClosedAt != null) return null
     // A turn that failed, was stopped, or is already followed by another one is not "went idle".
     if (!turn.ok || deps.stopped(chatId) || deps.isGenerating(chatId)) return null
+
+    if (turn.reply && deps.isLimitText?.(turn.reply)) return null
 
     const run = runs.get(chatId) ?? freshRun()
     runs.set(chatId, run)

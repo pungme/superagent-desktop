@@ -461,6 +461,7 @@ export function ConductorPanel({
                   key,
                   s.ticket != null ? ticketLabel(s.ticket) : '',
                   s.messages ? `${s.messages.toLocaleString()} msgs` : '',
+                  s.account ?? '',
                   when(s.updatedAt)
                 ]
                   .filter(Boolean)

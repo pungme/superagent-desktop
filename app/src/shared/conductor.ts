@@ -37,6 +37,8 @@ export interface ConductorSession {
   icon?: string
   /** Pictures it sent or saved lately (absolute paths or web addresses), newest first. */
   images?: string[]
+  /** The account it runs on; set only when its agent has more than one account. */
+  account?: string
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */

@@ -31,6 +31,7 @@ import {
 import {
   createChat,
   getChat,
+  getChatProvider,
   getDb,
   getWorkspace,
   lastChatPreview,
@@ -47,6 +48,7 @@ import { imagesInTexts } from '../shared/agent-images'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
+import { accountForChat, limitFromEvent, listAccounts } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { landingAdvice, projectPushesToMain, type LandingAdvice } from '../shared/conductor-landing'
@@ -223,6 +225,8 @@ export function watchConductor(
     send,
     tellMain: send,
     stopped: (id) => stoppedProbe(id),
+    isLimitText: (text) =>
+      limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
     delayMs: keepDelayMs
   })
@@ -348,6 +352,17 @@ function previewOf(chatId: string): string | undefined {
   return text
 }
 
+/** Which account a session runs on, named only when its agent has more than one. */
+export function accountNameOf(chatId: string): string | undefined {
+  try {
+    const provider = getChatProvider(chatId)
+    if (listAccounts(provider).length < 2) return undefined
+    return accountForChat(provider, chatId).name
+  } catch {
+    return undefined
+  }
+}
+
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
   const db = getDb()
@@ -383,7 +398,8 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       messages: messageCount(r.chatId),
       keptGoing: r.nudges,
       keepOff: r.keepOff,
-      keepNote: r.keepNote || undefined
+      keepNote: r.keepNote || undefined,
+      account: accountNameOf(r.chatId)
     }
   })
 }

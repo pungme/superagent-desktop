@@ -47,6 +47,7 @@ beforeEach(() => {
       return { ok: tellOk }
     },
     stopped: (id) => stopped.has(id),
+    isLimitText: (t) => /hit your .*limit/i.test(t),
     changed: () => undefined,
     delayMs: 1000
   })
@@ -139,6 +140,12 @@ describe('Conductor keeps a worker session going', () => {
     keeper.onEvent('wk', { kind: 'user', text: 'ok carry on please' })
     await turn('Another step done. Shall I proceed?')
     expect(sent).toHaveLength(7)
+  })
+
+  it('does not nudge a turn that ended on the usage-limit message (the account switch resends)', async () => {
+    await turn("You've hit your 5-hour limit · resets 5pm. Want me to continue?")
+    expect(sent).toHaveLength(0)
+    expect(toldMain).toHaveLength(0)
   })
 
   it('does not nudge a stopped, failed, still-working or closed session', async () => {
