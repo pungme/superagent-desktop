@@ -46,6 +46,9 @@ import {
   listUnlinked,
   reopenSession,
   setSummary,
+  setState,
+  clearMarks,
+  type SessionRow,
   type ConductorInfo
 } from './conductor-store'
 import {
@@ -73,6 +76,14 @@ import { createKeeper } from './conductor-keepgoing'
 import { accountForChat, limitFromEvent, listAccounts } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
+import {
+  agentState,
+  judgeReply,
+  legacyStatus,
+  STATE_RULES_VERSION,
+  STATUS_LINE_RULE,
+  type AgentState
+} from '../shared/conductor-state'
 import {
   landingAdvice,
   landingSignature,
@@ -126,6 +137,44 @@ export function setCleanupProbes(p: {
 }): void {
   cardInfo = p.cardInfo
   pokeFolderCleanup = p.poke
+}
+
+/**
+ * How many background tasks and sub-agents a chat's agent still has live (the reaper's count of
+ * `background_tasks_changed`); handed in by index.ts like the probes above.
+ */
+let backgroundOf: (chatId: string) => number = () => 0
+export function setBackgroundProbe(fn: (chatId: string) => number): void {
+  backgroundOf = fn
+}
+
+/** Where a session honestly stands (shared/conductor-state.ts), from its row and the live signals. */
+function stateOfRow(r: SessionRow): AgentState {
+  const closed = r.closedAt != null
+  const generating = !closed && isGenerating(r.chatId)
+  return agentState({
+    closed,
+    approval: needsYou.has(r.chatId),
+    ask: !closed && !generating && pendingAskOf(r.chatId) !== undefined,
+    generating,
+    background: closed ? 0 : backgroundOf(r.chatId),
+    keepNote: r.keepNote,
+    saved: r.saved,
+    review: r.review?.state ?? null
+  })
+}
+
+/** Why it is in that state, in a few words, when that adds anything. */
+function whyOfRow(r: SessionRow, state: AgentState): string | undefined {
+  if (state === 'needs-you') {
+    if (needsYou.has(r.chatId)) return 'waiting for a permission'
+    if (/^needs you\b/i.test(r.keepNote)) return r.keepNote.replace(/^needs you:\s*/i, '')
+  }
+  if (state === 'working' && !isGenerating(r.chatId) && backgroundOf(r.chatId) > 0)
+    return 'background work still running'
+  if (state === 'waiting' && r.review?.state === 'reviewing') return 'waiting on its review'
+  if (r.saved && r.saved.state === state) return r.saved.why || undefined
+  return undefined
 }
 
 /** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
@@ -567,6 +616,12 @@ export function watchConductor(
     // Everything Superagent says to an agent here is a notice, not the person: marked as such.
     return askFromDot(chatId, text, [], 'superagent')
   }
+  // States judged by older rules (or never) are judged again from each agent's last reply.
+  try {
+    recomputeStates()
+  } catch {
+    // no store in this run
+  }
   const keeper = createKeeper({
     db: getDb,
     isGenerating: (id) => isGenerating(id),
@@ -596,6 +651,14 @@ export function watchConductor(
       // the store is gone (quitting)
     }
     if (data.kind === 'assistant' || data.kind === 'user') askCache.delete(chatId)
+    if (data.kind === 'user') {
+      // It works again: a mark and Conductor's "Needs you" note no longer hold.
+      try {
+        if (conductorOfWorker(getDb(), chatId)) clearMarks(getDb(), chatId)
+      } catch {
+        // the store is gone (quitting)
+      }
+    }
     if (data.kind === 'assistant' && data.text) lastReply.set(chatId, data.text)
     if (data.kind === 'turn_end') {
       const text = lastReply.get(chatId)
@@ -608,6 +671,9 @@ export function watchConductor(
         const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
         if (text && !isLimit && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
+          // Where it stands now, from what it said: done only when it reported the task finished.
+          const j = judgeReply(text)
+          setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
           recordSession(chatId)
           // Done now: its folder goes after the grace, if it is safe.
           pokeFolderCleanup()
@@ -649,6 +715,41 @@ export function watchConductor(
     if (![...approvalChat.values()].includes(chat)) needsYou.delete(chat)
     touch(chat)
   }) as never)
+}
+
+/** The last thing a chat's agent said (its whole last reply), for judging where it stands. */
+function lastReplyOf(chatId: string): string | null {
+  for (const e of tailChatEvents(chatId, 60).reverse()) {
+    try {
+      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
+      if (d.kind === 'assistant' && d.text?.trim()) return d.text
+    } catch {
+      // skip
+    }
+  }
+  return null
+}
+
+/**
+ * Judge again every live session whose saved state is missing or came from older rules (agents
+ * that were "Done" for merely having a summary). Marks by the person or Conductor are kept.
+ * Returns how many changed.
+ */
+export function recomputeStates(): number {
+  const db = getDb()
+  const projects = db
+    .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string }[]
+  let n = 0
+  for (const w of projects)
+    for (const r of listSessions(db, w.id)) {
+      if (r.saved && (r.saved.by !== 'agent' || r.saved.version >= STATE_RULES_VERSION)) continue
+      const text = lastReplyOf(r.chatId)
+      const j = text ? judgeReply(text) : { state: 'idle' as const, why: 'no report yet' }
+      setState(db, r.chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
+      n++
+    }
+  return n
 }
 
 function openApproval(chatId: string): { requestId: string; preview: string } | undefined {
@@ -875,14 +976,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
-      status:
-        r.closedAt != null
-          ? 'closed'
-          : needsYou.has(r.chatId)
-            ? 'needs-you'
-            : isGenerating(r.chatId)
-              ? 'working'
-              : 'idle',
+      ...stateFields(r),
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.
       branch: git.branch,
@@ -903,6 +997,12 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd)
     }
   })
+}
+
+function stateFields(r: SessionRow): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
+  const state = stateOfRow(r)
+  const why = whyOfRow(r, state)
+  return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
 }
 
 /** The compact picture of a project's sessions, for the Conductor's briefing. */
@@ -1047,6 +1147,8 @@ export function guardDelegation(
     out = `${out}\n\n${TICKET_HANDS_OFF}`
   // UI work and reviews carry the real-data verification brief, once.
   if (isUiWork(text) && !/real-shaped data/i.test(text)) out = `${out}\n\n${VERIFY_BRIEF}`
+  // Every report ends with a status line, so the list knows Done from Waiting from Needs you.
+  if (!/one status line of its own/i.test(text)) out = `${out}\n\n${STATUS_LINE_RULE}`
   return { ok: true, text: out }
 }
 
@@ -1676,6 +1778,31 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       return said('Noted.')
     }
   )
+
+  server.registerTool(
+    'conductor_mark_session',
+    {
+      description:
+        "Set where a session stands when its own report does not say it: 'done' (the person confirmed it is finished, or you checked it is pushed/merged/released/answered and nothing is open), 'waiting' (on CI, a deploy, someone's reply), 'needs-you' (a decision or go from the person), or 'idle'. Never mark done while something is running, unverified or waiting for a go. Its next turn judges again.",
+      inputSchema: {
+        ...sessionRef,
+        state: z.enum(['done', 'waiting', 'needs-you', 'idle']),
+        why: z.string().max(200).optional()
+      }
+    },
+    async ({ ticket, chatId, state, why }) => {
+      const s = find({ ticket, chatId })
+      if (!s) return notFound()
+      setState(getDb(), s.chatId, {
+        state,
+        why: why ?? `marked ${state} by Conductor`,
+        by: 'conductor',
+        version: STATE_RULES_VERSION
+      })
+      refresh()
+      return said(`Marked ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" ${state}.`, false, s.chatId)
+    }
+  )
 }
 
 /** What goes in front of a Main chat's agent: its job and the sessions now. */
@@ -1828,6 +1955,11 @@ export interface ConductorOverview {
   /** Agents with a review running / with a failed review. Absent counts mean none (older phones ignore them). */
   reviewing?: number
   needsFixes?: number
+  /** Agents waiting on something outside (CI, a deploy, a reply), idle, and done: the same states as
+   *  the list (shared/conductor-state.ts). Absent on older Macs; older phones ignore them. */
+  waiting?: number
+  idle?: number
+  done?: number
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
    *  conductor.send. Absent when none; older phones ignore it. */
   asks?: { chatId: string; title: string; ticket: number | null; ask: ChoiceSpec }[]
@@ -1842,6 +1974,8 @@ export function conductorOverview(): ConductorOverview[] {
     const info = getConductor(db, w.id)
     if (!info) continue
     const live = listSessions(db, w.id, { includeClosed: false })
+    const states = live.map(stateOfRow)
+    const count = (k: AgentState): number => states.filter((x) => x === k).length
     const asks: NonNullable<ConductorOverview['asks']> = []
     for (const r of live) {
       if (isGenerating(r.chatId)) continue
@@ -1853,8 +1987,11 @@ export function conductorOverview(): ConductorOverview[] {
       name: w.name,
       mainChatId: info.chatId,
       total: live.length,
-      needsYou: live.filter((r) => needsYou.has(r.chatId)).length,
-      working: live.filter((r) => !needsYou.has(r.chatId) && isGenerating(r.chatId)).length,
+      needsYou: count('needs-you'),
+      working: count('working'),
+      waiting: count('waiting'),
+      idle: count('idle'),
+      done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
       needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
       ...(asks.length ? { asks } : {})
@@ -2054,6 +2191,19 @@ export function registerConductorIpc(): void {
     const ok = setKeepOff(getDb(), String(chatId), on === false)
     if (ok) changed(String(ws))
     return ok
+  })
+  // The person marks an agent done (or not done) from its card.
+  ipcMain.handle('conductor:mark', (_e, ws: string, chatId: string, state: unknown) => {
+    const st = state === 'done' ? 'done' : 'idle'
+    if (!conductorOfWorker(getDb(), String(chatId))) return false
+    setState(getDb(), String(chatId), {
+      state: st,
+      why: st === 'done' ? 'marked done by you' : 'marked not done by you',
+      by: 'person',
+      version: STATE_RULES_VERSION
+    })
+    changed(String(ws))
+    return true
   })
   ipcMain.handle('conductor:disconnect', (_e, ws: string, chatId: string) => {
     disconnectChat(getDb(), String(chatId))

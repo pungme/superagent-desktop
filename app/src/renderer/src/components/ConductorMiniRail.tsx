@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import {
+  GROUP_LABEL,
+  groupOf,
   ticketLabel,
   titleWithoutKey,
   trackerKey,
@@ -40,7 +42,7 @@ export function ConductorMiniRail({
   }, [workspaceId, load])
   if (!state) return null
   const rank = (s: ConductorSession): number =>
-    s.status === 'needs-you' ? 0 : s.status === 'working' ? 1 : 2
+    groupOf(s) === 'needs-you' ? 0 : groupOf(s) === 'working' ? 1 : 2
   const live = state.sessions
     .filter((s) => s.status !== 'closed')
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
@@ -54,8 +56,8 @@ export function ConductorMiniRail({
         return (
           <button
             key={s.chatId}
-            className={`cd-dot ${s.status}`}
-            title={`${titleWithoutKey(s.title) || 'Untitled'}${s.ticket != null ? ' ' + ticketLabel(s.ticket) : ''} · ${s.status === 'needs-you' ? 'needs you' : s.status}`}
+            className={`cd-dot ${groupOf(s)}`}
+            title={`${titleWithoutKey(s.title) || 'Untitled'}${s.ticket != null ? ' ' + ticketLabel(s.ticket) : ''} · ${GROUP_LABEL[groupOf(s)].toLowerCase()}`}
             data-testid="conductor-rail-dot"
             onClick={() => onOpen(s.chatId)}
           >

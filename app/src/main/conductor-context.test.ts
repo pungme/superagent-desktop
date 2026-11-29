@@ -52,7 +52,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT, conductorKeepOff INTEGER NOT NULL DEFAULT 0,
-      conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT);
+      conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER);
     INSERT INTO workspaces (id) VALUES ('w1');
     INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1);
   `)
@@ -194,6 +194,14 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(guardDelegation('main', 'Rotate the keys.').ok && true).toBe(true)
     const plain = guardDelegation('main', 'Rotate the keys.')
     expect(plain.ok && plain.text).not.toContain('REAL-shaped data')
+  })
+
+  it('asks every worker to end with a status line, once, without tripping the guard', () => {
+    h.said = ['fix the header']
+    const r = guardDelegation('main', 'Fix the header spacing.')
+    expect(r.ok && r.text).toContain('NEEDS YOU: <what you need>')
+    const twice = guardDelegation('main', r.ok ? r.text : '')
+    expect(twice.ok && twice.text.match(/one status line of its own/g)).toHaveLength(1)
   })
 
   it('refuses deploys, releases, mail and merges to main the person did not ask for', () => {

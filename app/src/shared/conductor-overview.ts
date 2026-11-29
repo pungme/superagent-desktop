@@ -9,27 +9,38 @@ export interface OverviewCounts {
   working: number
   reviewing?: number
   needsFixes?: number
+  /** The honest states (shared/conductor-state.ts); absent from an older Mac, then the rest is idle. */
+  waiting?: number
+  idle?: number
+  done?: number
 }
 
-export type OverviewKind = 'ask' | 'busy' | 'idle'
+export type OverviewKind = 'ask' | 'busy' | 'wait' | 'idle' | 'done'
 
 export interface OverviewPart {
   kind: OverviewKind
   n: number
-  /** "2 need you", "1 needs you", "9 working", "3 idle". */
+  /** "2 need you", "1 needs you", "9 working", "1 waiting", "3 idle", "4 done". */
   label: string
 }
 
-/** Loudest first: what needs the person, then what is moving, then what is resting. */
+/**
+ * Loudest first: what needs the person, then what is moving, what waits on something outside,
+ * what stopped, and what is finished. The same states as the Conductor's list.
+ */
 export function overviewParts(c: OverviewCounts): OverviewPart[] {
   const needs = Math.max(0, c.needsYou)
   const working = Math.max(0, c.working)
-  const idle = Math.max(0, c.total - needs - working)
+  const waiting = Math.max(0, c.waiting ?? 0)
+  const done = Math.max(0, c.done ?? 0)
+  const idle = Math.max(0, c.idle ?? c.total - needs - working - waiting - done)
   const parts: OverviewPart[] = []
   if (needs)
     parts.push({ kind: 'ask', n: needs, label: `${needs} ${needs === 1 ? 'needs' : 'need'} you` })
   if (working) parts.push({ kind: 'busy', n: working, label: `${working} working` })
+  if (waiting) parts.push({ kind: 'wait', n: waiting, label: `${waiting} waiting` })
   if (idle) parts.push({ kind: 'idle', n: idle, label: `${idle} idle` })
+  if (done) parts.push({ kind: 'done', n: done, label: `${done} done` })
   return parts
 }
 

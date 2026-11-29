@@ -9,6 +9,7 @@ import {
 export const PILL: Record<SessionGroupKey, string> = {
   'needs-you': 'Needs you',
   working: 'Working',
+  waiting: 'Waiting',
   idle: 'Idle',
   done: 'Done',
   closed: 'Closed'
@@ -28,6 +29,7 @@ export function fleetCounts(
   const words: [SessionGroupKey, string][] = [
     ['working', 'working'],
     ['needs-you', 'needs you'],
+    ['waiting', 'waiting'],
     ['idle', 'idle'],
     ['done', 'done']
   ]

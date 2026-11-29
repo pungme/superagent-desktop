@@ -1,0 +1,57 @@
+/* The Conductor's honest agent states (shared/conductor-state.ts): the colours for Waiting, the one
+   state the shared stylesheet did not have, across the list, the opened agent's fleet strip and the
+   sidebar's counts. Kept in its own file, away from main.css which many agents edit at once.
+   Needs you amber, Working blue, Done green and Idle grey stay where they were. */
+:root {
+  --agent-waiting: #2aa7b5;
+}
+
+/* The list (ConductorPanel) */
+.cr-dot.waiting {
+  background: var(--agent-waiting);
+}
+.cd-pill.waiting {
+  background: rgba(42, 167, 181, 0.14);
+  color: #13808c;
+}
+[data-theme='dark'] .cd-pill.waiting {
+  color: #5fd0dc;
+}
+.cd-grp.waiting .cd-grp-dot {
+  border-color: var(--agent-waiting);
+}
+
+/* An opened agent (AgentFleet) */
+.oa-pill.waiting {
+  --sc: var(--agent-waiting);
+}
+.of-dot.waiting {
+  background: var(--agent-waiting);
+}
+.of-tip-step.waiting i {
+  background: var(--agent-waiting);
+}
+.of.narrow .of-sum-i.waiting i {
+  background: var(--agent-waiting);
+}
+
+/* The sidebar's Conductor counts */
+.sc-part.wait {
+  color: #13808c;
+}
+.sc-part.wait .sc-dot {
+  background: var(--agent-waiting);
+  opacity: 1;
+}
+[data-theme='dark'] .sc-part.wait {
+  color: #5fd0dc;
+}
+.sc-part.done .sc-dot {
+  background: #3ecf8e;
+  opacity: 0.85;
+}
+
+/* The dot rail beside the browser (ConductorMiniRail) */
+.cd-dot.waiting {
+  border-color: var(--agent-waiting);
+}

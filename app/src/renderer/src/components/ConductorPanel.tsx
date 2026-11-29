@@ -6,6 +6,7 @@ import { ReviewChip } from './ReviewChip'
 import {
   agentTopic,
   groupSessions,
+  groupOf,
   humanApproval,
   sameLine,
   orderAgents,
@@ -30,6 +31,7 @@ import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './Conducto
 import { removesIn } from '../../../shared/conductor-cleanup'
 import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
 import { formatReset } from '../../../shared/account-limits'
+import './agent-state.css'
 
 /** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
 function MiniImages({
@@ -514,6 +516,7 @@ export function ConductorPanel({
         }
         data-chat={s.chatId}
         data-status={s.status}
+        data-state={groupOf(s)}
         data-testid="conductor-session"
       >
         <i className="cr-bloom" aria-hidden="true" />
@@ -544,6 +547,7 @@ export function ConductorPanel({
               <span
                 className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}`}
                 data-testid="conductor-pill"
+                title={s.stateWhy || undefined}
               >
                 <i />
                 {GROUP_LABEL[groupSessions([s])[0]?.key ?? 'idle']}
@@ -818,6 +822,43 @@ export function ConductorPanel({
                 </svg>
                 Keep going
               </button>
+              {groupOf(s) !== 'working' && (
+                <button
+                  className="cr-act"
+                  title={
+                    groupOf(s) === 'done'
+                      ? 'It is not finished: move it back to Idle'
+                      : 'It is finished: move it to Done'
+                  }
+                  aria-label={groupOf(s) === 'done' ? 'Not done' : 'Mark done'}
+                  data-testid="conductor-mark-done"
+                  onClick={() =>
+                    void window.cove.conductorMark(
+                      workspaceId,
+                      s.chatId,
+                      groupOf(s) === 'done' ? 'idle' : 'done'
+                    )
+                  }
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="13"
+                    height="13"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    {groupOf(s) === 'done' ? (
+                      <path d="M4 4l8 8M12 4l-8 8" />
+                    ) : (
+                      <path d="M3.5 8.5l3 3 6-7" />
+                    )}
+                  </svg>
+                  {groupOf(s) === 'done' ? 'Not done' : 'Mark done'}
+                </button>
+              )}
               <button
                 className="cr-act"
                 title="Show its latest messages"

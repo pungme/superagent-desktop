@@ -37,22 +37,25 @@ describe('humanApproval', () => {
 })
 
 describe('groupSessions', () => {
-  it('groups by status with Done for reported idle, and filters by query', () => {
+  it('groups by state (Done only when it reported finished, never for a mere summary), and filters by query', () => {
     const list = [
       s({ title: 'a', status: 'needs-you' }),
       s({ title: 'b', status: 'working' }),
-      s({ title: 'c', summary: 'ok' }),
-      s({ title: 'd' }),
+      s({ title: 'c', summary: 'ok', state: 'done' }),
+      s({ title: 'd', summary: 'I looked at it.' }),
+      s({ title: 'w', state: 'waiting' }),
       s({ title: 'e', status: 'closed' })
     ]
     expect(groupSessions(list).map((g) => g.key)).toEqual([
       'needs-you',
       'working',
+      'waiting',
       'idle',
       'done',
       'closed'
     ])
     expect(groupSessions(list, 'c').map((g) => g.key)).toEqual(['done'])
+    expect(groupSessions(list, 'd').map((g) => g.key)).toEqual(['idle'])
   })
 })
 

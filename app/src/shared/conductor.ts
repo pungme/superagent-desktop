@@ -6,6 +6,7 @@
 
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
+import { STATE_WORD, type AgentState } from './conductor-state'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -18,7 +19,15 @@ export interface ConductorSession {
   summary: string
   /** The last thing said in the session, when it has no summary yet (shown in its place). */
   preview?: string
+  /** The four-value status older phones decode (waiting and done read as idle). Use `state`. */
   status: 'working' | 'needs-you' | 'idle' | 'closed'
+  /**
+   * Where it honestly stands (shared/conductor-state.ts): working, needs-you, waiting, idle, done or
+   * closed. Absent on older Macs; then it is derived from `status`.
+   */
+  state?: AgentState
+  /** A few words on why it is in that state ("waiting on CI", "asks for a go"). */
+  stateWhy?: string
   /** Last used (ms). */
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
@@ -296,12 +305,6 @@ export function sessionForTicket<T extends { title: string }>(
   return key ? sessions.find((s) => trackerKey(s.title) === key) : undefined
 }
 
-const STATUS_WORD: Record<ConductorSession['status'], string> = {
-  working: 'Working',
-  'needs-you': 'Needs you',
-  idle: 'Idle',
-  closed: 'Closed'
-}
 
 /**
  * The compact picture of a project's sessions that goes in front of the Conductor on every turn:
@@ -325,7 +328,7 @@ export function buildManifest(input: {
     const bits = [
       s.ticket != null ? ticketLabel(s.ticket) : '—',
       s.title || 'Untitled',
-      STATUS_WORD[s.status],
+      STATE_WORD[stateOf(s)] + (s.stateWhy && stateOf(s) !== 'working' ? ` (${s.stateWhy})` : ''),
       s.branch ? `branch ${s.branch}${s.unmerged ? ` (${unmergedWords(s)})` : ''}` : '',
       s.files?.length
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
@@ -538,6 +541,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
       "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
       "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes).",
+      "Agent states in the list are honest: Working (its turn or a background build/deploy runs), Needs you (an approval, an ask block, a question or a proposal waiting for a go), Waiting (on CI, a deploy, a review, someone's reply), Idle (stopped, not finished), Done (it reported its task finished, or was marked done). Workers end each report with a status line (DONE / NEEDS YOU: … / WAITING ON …), which Superagent reads. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done; never mark done while something runs, is unchecked or waits for a go.",
     how
   ].join('\n\n')
 }
@@ -579,19 +583,21 @@ export function humanApproval(preview: string): { line: string; command?: string
   return { line: 'Wants to run a command', command: p }
 }
 
-export type SessionGroupKey = 'needs-you' | 'working' | 'idle' | 'done' | 'closed'
+export type SessionGroupKey = AgentState
 
-export const GROUP_LABEL: Record<SessionGroupKey, string> = {
-  'needs-you': 'Needs you',
-  working: 'Working',
-  idle: 'Idle',
-  done: 'Done',
-  closed: 'Closed'
+export const GROUP_LABEL: Record<SessionGroupKey, string> = STATE_WORD
+
+/** Its state: the honest one main judged, or (from an older Mac) the plain status. */
+export function stateOf(s: Pick<ConductorSession, 'status' | 'state'>): AgentState {
+  return s.state ?? s.status
 }
 
-/** The group a session sits in: an idle one that reported back is Done. */
-export function groupOf(s: ConductorSession): SessionGroupKey {
-  return s.status === 'idle' && s.summary ? 'done' : s.status
+/**
+ * The group a session sits in: its state. Done only when it reported its task finished or was
+ * marked done; an agent that merely stopped is Idle (shared/conductor-state.ts).
+ */
+export function groupOf(s: Pick<ConductorSession, 'status' | 'state'>): SessionGroupKey {
+  return stateOf(s)
 }
 
 /** Sessions by status, newest first inside each group; empty groups left out. */
@@ -602,7 +608,7 @@ export function groupSessions(
   const q = query.trim().toLowerCase()
   const match = (s: ConductorSession): boolean =>
     !q || `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
-  const order: SessionGroupKey[] = ['needs-you', 'working', 'idle', 'done', 'closed']
+  const order: SessionGroupKey[] = ['needs-you', 'working', 'waiting', 'idle', 'done', 'closed']
   return order
     .map((key) => ({
       key,
@@ -626,13 +632,20 @@ export function orderAgents(
   query = ''
 ): ConductorSession[] {
   const q = query.trim().toLowerCase()
-  const rank = (s: ConductorSession): number =>
-    s.status === 'needs-you' ? 0 : s.status === 'working' ? 1 : s.status === 'closed' ? 3 : 2
+  const RANK: Record<AgentState, number> = {
+    'needs-you': 0,
+    working: 1,
+    waiting: 2,
+    idle: 3,
+    done: 3,
+    closed: 4
+  }
+  const rank = (s: ConductorSession): number => RANK[stateOf(s)]
   return sessions
     .filter((s) => {
       if (q) return `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
       if (filter === 'closed') return s.status === 'closed'
-      if (filter === 'needs') return s.status === 'needs-you'
+      if (filter === 'needs') return stateOf(s) === 'needs-you'
       return s.status !== 'closed'
     })
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)

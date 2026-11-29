@@ -1375,6 +1375,9 @@ export interface CoveApi {
       total: number
       needsYou: number
       working: number
+      waiting?: number
+      idle?: number
+      done?: number
     }[]
   >
   conductorPeek: (chatId: string) => Promise<string>
@@ -1412,6 +1415,8 @@ export interface CoveApi {
   conductorClose: (workspaceId: string, chatId: string) => Promise<void>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
+  /** The person marks an agent done, or not done (Idle), from its card. */
+  conductorMark: (workspaceId: string, chatId: string, state: 'done' | 'idle') => Promise<boolean>
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
   /** Cleaning up old finished agents (main/conductor-cleanup.ts). */
   conductorCleanupView: (workspaceId: string) => Promise<ConductorCleanupView>
@@ -2199,6 +2204,7 @@ const cove: CoveApi = {
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
+  conductorMark: (ws, chatId, state) => ipcRenderer.invoke('conductor:mark', ws, chatId, state),
   conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),
   conductorCleanupSetDays: (d) => ipcRenderer.invoke('conductor:cleanup-set-days', d),
   conductorCleanupPreview: (d) => ipcRenderer.invoke('conductor:cleanup-preview', d),

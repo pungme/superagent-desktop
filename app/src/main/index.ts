@@ -96,6 +96,7 @@ import {
   registerConductorIpc,
   conductorTurnPrefix,
   setGeneratingProbe,
+  setBackgroundProbe,
   setCleanupProbes,
   setStoppedProbe,
   watchConductor
@@ -175,6 +176,7 @@ import {
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently, handleRpc } from './companion/rpc'
+import { backgroundOfChat, trackBackground } from './companion/reaper'
 
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
@@ -446,6 +448,8 @@ app.whenReady().then(async () => {
   setTurnPrefixProbe(conductorTurnPrefix)
   setGeneratingProbe(chatIsGenerating)
   setStoppedProbe((id) => stoppedRecently(id))
+  trackBackground()
+  setBackgroundProbe(backgroundOfChat)
   watchConductor(logBus, hookBus)
   // Old finished agents: swept at launch and every 12 h (a test run leaves it alone).
   startConductorCleanup({

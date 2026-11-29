@@ -339,7 +339,13 @@ export function initStore(): void {
     // Verification: the review of this work (JSON, shared/conductor-review.ts), and on a reviewer's own
     // row what it reviews (the author's chat id, or 'main').
     ['conductorReview', 'TEXT'],
-    ['conductorReviewOf', 'TEXT']
+    ['conductorReviewOf', 'TEXT'],
+    // Where it stands (shared/conductor-state.ts): judged from its last reply at each turn end, or
+    // marked by the person / Conductor; the rules version it was judged with, and why.
+    ['conductorState', 'TEXT'],
+    ['conductorStateWhy', 'TEXT'],
+    ['conductorStateBy', 'TEXT'],
+    ['conductorStateVersion', 'INTEGER']
   ] as const)
     if (conductorChatCols.length > 0 && !conductorChatCols.some((c) => c.name === col))
       db.exec(`ALTER TABLE chats ADD COLUMN ${col} ${def}`)

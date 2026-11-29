@@ -20,13 +20,14 @@ const liveBackground = new Map<string, number>()
 const backgroundAgents = new Map<string, Set<string>>()
 let timer: ReturnType<typeof setInterval> | null = null
 
-export function startReaper(): void {
-  if (timer) return
-  const touch = ({ id }: { id: string }): void => {
-    lastActivity.set(id, Date.now())
-  }
-  agentBus.on('started', touch)
-  agentBus.on('event', touch)
+let tracking = false
+/**
+ * Follow each session's background tasks and sub-agents. Started by the reaper, and by itself for
+ * the Conductor's states (`backgroundOfChat`), whether or not a phone is paired.
+ */
+export function trackBackground(): void {
+  if (tracking) return
+  tracking = true
   agentBus.on('event', ({ id, event }: { id: string; event?: Record<string, unknown> }) => {
     if (event?.type === 'system' && event.subtype === 'background_tasks_changed')
       liveBackground.set(id, liveTaskIds(event as { tasks?: LiveTask[] }).size)
@@ -46,11 +47,23 @@ export function startReaper(): void {
       backgroundAgents.set(id, set)
     }
   })
+  agentBus.on('exit', ({ id }: { id: string }) => {
+    liveBackground.delete(id)
+    backgroundAgents.delete(id)
+  })
+}
+
+export function startReaper(): void {
+  if (timer) return
+  trackBackground()
+  const touch = ({ id }: { id: string }): void => {
+    lastActivity.set(id, Date.now())
+  }
+  agentBus.on('started', touch)
+  agentBus.on('event', touch)
   agentBus.on('user', touch)
   agentBus.on('exit', ({ id }: { id: string }) => {
     lastActivity.delete(id)
-    liveBackground.delete(id)
-    backgroundAgents.delete(id)
   })
   timer = setInterval(() => {
     const now = Date.now()
@@ -74,10 +87,23 @@ export function startReaper(): void {
   timer.unref?.()
 }
 
+/**
+ * Background tasks and sub-agents still live for a chat's agent: the Conductor counts an agent
+ * with a build or deploy running in the background as Working, not idle or done.
+ */
+export function backgroundOfChat(chatId: string): number {
+  let n = 0
+  for (const s of listSessions())
+    if (s.chatId === chatId)
+      n += Math.max(liveBackground.get(s.id) ?? 0, backgroundAgents.get(s.id)?.size ?? 0)
+  return n
+}
+
 /** Tests only: a fresh reaper, on whatever clock the test runs. */
 export function _resetReaperForTests(): void {
   if (timer) clearInterval(timer)
   timer = null
+  tracking = false
   agentBus.removeAllListeners()
   lastActivity.clear()
   liveBackground.clear()

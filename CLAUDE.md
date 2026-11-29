@@ -414,6 +414,20 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   hookBus)`) are handed in from index.ts.
 - `watchConductor` writes a one-line summary when a worker's turn ends and marks "Needs you"
   while an approval of its is open; the panel and sidebar read them.
+- **Agent states are honest** (`shared/conductor-state.ts`; set after a card showed DONE for a
+  proposal awaiting a go and for builds still running). `agentState` is the one place: closed >
+  open approval > turn running > ask block > live background tasks/sub-agents (`backgroundOfChat`
+  in companion/reaper.ts, via `setBackgroundProbe`) > a person/Conductor mark > Conductor's
+  "Needs you:" keep-going note > the state judged from the last reply (`judgeReply`, saved at each
+  turn end in `chats.conductorState/StateWhy/StateBy/StateVersion`). `judgeReply` reads the worker's
+  status line first (DONE / NEEDS YOU: … / WAITING ON …, asked for in every brief by
+  `guardDelegation` with `STATUS_LINE_RULE`), then needs-you, waiting, done words; unsure is Idle,
+  never Done. Bump `STATE_RULES_VERSION` when the rules change: `recomputeStates` re-judges older
+  rows on start. A user message clears marks and the keep-going note. `ConductorSession.state` is
+  the truth; `status` keeps four values for older phones (`legacyStatus`). The overview (sidebar,
+  phone, companion `conductor: 4`) counts the same states. Marks: `conductor_mark_session` (Main),
+  `conductor:mark` (card's Mark done / Not done). Colours for Waiting: `agent-state.css`.
+  Real-data check: `e2e/conductor-states-real.spec.ts` (COVE_PERF_DATA, STATES_SHOTS).
 - Routing (Confirm / Auto) is a pill in Main's composer (`RoutingPill`); the mode is in the Main's briefing.
 - e2e: `conductor.spec.ts` (tools over HTTP; a stand-in `claude` for spawn/send/summary).
 - Sessions that need you also show as Approve / Deny cards inside the Main chat

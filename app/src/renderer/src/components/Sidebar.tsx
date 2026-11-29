@@ -2,6 +2,7 @@ import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
 import { overviewParts, overviewText } from '../../../shared/conductor-overview'
+import './agent-state.css'
 import { branchLabel, cleanUpQuestion, otherBranchesLabel } from '../../../shared/other-branches'
 import { createPortal } from 'react-dom'
 import {
@@ -2517,6 +2518,9 @@ function ConductorRow({
     total: number
     needsYou: number
     working: number
+    waiting?: number
+    idle?: number
+    done?: number
     reviewing?: number
     needsFixes?: number
   }
@@ -2610,6 +2614,9 @@ function ConductorSection(): React.JSX.Element | null {
       total: number
       needsYou: number
       working: number
+      waiting?: number
+      idle?: number
+      done?: number
     }[]
   >([])
   const [open, setOpen] = useState(true)

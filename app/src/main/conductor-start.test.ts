@@ -32,7 +32,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       position INTEGER NOT NULL DEFAULT 0, incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT,
       ticketNumber INTEGER, conductorClosedAt INTEGER, conductorSummary TEXT,
-      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT);
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER);
     INSERT INTO workspaces (id) VALUES ('w1');
   `)
   h.db = db

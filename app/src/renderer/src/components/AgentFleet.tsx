@@ -14,6 +14,7 @@ import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
 import { PILL, fleetCounts, fleetOrder } from '../lib/agent-fleet'
 import './agent-open.css'
+import './agent-state.css'
 
 /**
  * The look of an OPENED agent in the Conductor (SessionInspector): it is one of the agents the
@@ -24,9 +25,11 @@ import './agent-open.css'
 
 /** What the agent is doing right now, for a hover card and a screen reader. */
 function stepOf(s: ConductorSession, doing: string | undefined): string {
-  if (s.status === 'needs-you') return 'Waiting for you to answer'
-  if (s.status === 'working' && doing) return doing
-  if (s.status === 'working') return 'Working'
+  const g = groupOf(s)
+  if (g === 'needs-you') return s.stateWhy ? `Needs you: ${s.stateWhy}` : 'Waiting for you to answer'
+  if (g === 'working' && doing) return doing
+  if (g === 'working') return 'Working'
+  if (g === 'waiting' && s.stateWhy) return s.stateWhy[0].toUpperCase() + s.stateWhy.slice(1)
   return summaryLine(s.summary || s.preview || '', (s.images ?? []).length) || PILL[groupOf(s)]
 }
 
@@ -289,7 +292,7 @@ export function FleetAsk({
   openId: string
   onSwitch: (chatId: string) => void
 }): React.JSX.Element | null {
-  const asking = fleetOrder(sessions).filter((s) => s.chatId !== openId && s.status === 'needs-you')
+  const asking = fleetOrder(sessions).filter((s) => s.chatId !== openId && groupOf(s) === 'needs-you')
   if (asking.length === 0) return null
   return (
     <button

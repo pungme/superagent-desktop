@@ -1,6 +1,15 @@
 import type Database from 'better-sqlite3'
 import { FIRST_TICKET, dedupeParagraphs, type ConductorRouting } from '../shared/conductor'
 import type { ReviewInfo } from '../shared/conductor-review'
+import type { ReplyState } from '../shared/conductor-state'
+
+export type StateBy = 'agent' | 'person' | 'conductor'
+export interface SavedState {
+  state: ReplyState
+  why: string
+  by: StateBy
+  version: number
+}
 
 /**
  * Conductor's rows (plan: .superagent/cto-mode/plan.md). A project's Main chat is
@@ -35,6 +44,8 @@ export interface SessionRow {
   review: ReviewInfo | null
   /** Set on a reviewer's own row: the author's chat id, or 'main' for a check of the combined result. */
   reviewOf: string | null
+  /** Where it stood when its last turn ended, or as marked; null when never judged. */
+  saved: SavedState | null
 }
 
 type Db = Database.Database
@@ -121,7 +132,8 @@ export function listSessions(
   const rows = db
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
-              conductorKeepOff, conductorNudges, conductorKeepNote, conductorReview, conductorReviewOf
+              conductorKeepOff, conductorNudges, conductorKeepNote, conductorReview, conductorReviewOf,
+              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -138,6 +150,10 @@ export function listSessions(
     conductorKeepNote: string | null
     conductorReview: string | null
     conductorReviewOf: string | null
+    conductorState: string | null
+    conductorStateWhy: string | null
+    conductorStateBy: string | null
+    conductorStateVersion: number | null
   }[]
   return rows
     .filter((r) => opts.includeClosed || r.conductorClosedAt == null)
@@ -153,7 +169,8 @@ export function listSessions(
       nudges: r.conductorNudges ?? 0,
       keepNote: r.conductorKeepNote ?? '',
       review: parseReview(r.conductorReview),
-      reviewOf: r.conductorReviewOf ?? null
+      reviewOf: r.conductorReviewOf ?? null,
+      saved: parseSaved(r)
     }))
 }
 
@@ -251,6 +268,41 @@ export function bumpNudges(db: Db, chatId: string): void {
 
 export function setKeepNote(db: Db, chatId: string, note: string): void {
   db.prepare('UPDATE chats SET conductorKeepNote = ? WHERE id = ?').run(note.slice(0, 300), chatId)
+}
+
+const REPLY_STATES = ['needs-you', 'waiting', 'idle', 'done']
+function parseSaved(r: {
+  conductorState: string | null
+  conductorStateWhy: string | null
+  conductorStateBy: string | null
+  conductorStateVersion: number | null
+}): SavedState | null {
+  if (!r.conductorState || !REPLY_STATES.includes(r.conductorState)) return null
+  const by = r.conductorStateBy
+  return {
+    state: r.conductorState as ReplyState,
+    why: r.conductorStateWhy ?? '',
+    by: by === 'person' || by === 'conductor' ? by : 'agent',
+    version: r.conductorStateVersion ?? 0
+  }
+}
+
+/** Save where an agent stands: judged from its reply (`agent`), or marked by the person / Conductor. */
+export function setState(
+  db: Db,
+  chatId: string,
+  s: { state: ReplyState; why: string; by: StateBy; version: number }
+): void {
+  db.prepare(
+    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ? WHERE id = ?'
+  ).run(s.state, s.why.slice(0, 200), s.by, s.version, chatId)
+}
+
+/** Its next turn starts: a mark and Conductor's note no longer hold (the turn end judges again). */
+export function clearMarks(db: Db, chatId: string): void {
+  db.prepare(
+    "UPDATE chats SET conductorKeepNote = '', conductorStateBy = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'agent' ELSE conductorStateBy END, conductorState = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'idle' ELSE conductorState END WHERE id = ? AND conductorParentId IS NOT NULL"
+  ).run(chatId)
 }
 
 function parseReview(raw: string | null): ReviewInfo | null {

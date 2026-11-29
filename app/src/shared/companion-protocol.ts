@@ -309,7 +309,12 @@ export interface WireMachine {
    * The Conductor methods this Mac answers: 1 = get/routing/enable/messages/send/session/memory/merge,
    * 2 = also `conductor.overview` and `conductor.image`, and `route` on a Conductor receipt's tool event,
    * 3 = also `review` on each session of `conductor.get` ({state: reviewing|verified|needs-fixes|inconclusive, verdict, summary, …})
-   * and `reviewing` / `needsFixes` counts on a `conductor.overview` project. All optional: a phone that does not know them ignores them.
+   * and `reviewing` / `needsFixes` counts on a `conductor.overview` project,
+   * 4 = also `state` (working | needs-you | waiting | idle | done | closed) and `stateWhy` on each session of
+   * `conductor.get`, and `waiting` / `idle` / `done` counts on a `conductor.overview` project; `needsYou` and
+   * `working` now count the same honest states (a flagged decision is needs-you, a live background build is
+   * working). `status` keeps its four values for older phones (waiting and done read as idle).
+   * All optional: a phone that does not know them ignores them.
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
    */
   conductor?: number
