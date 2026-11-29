@@ -1,3 +1,4 @@
+import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
 import { execFile, execFileSync } from 'child_process'
@@ -526,6 +527,8 @@ export async function createWorktree(
   const autoNamed = opts?.autoName ?? (!opts?.branch && !opts?.newBranch)
   const added = await run(args, projectPath)
   if (added.code !== 0) return null
+  // The folder of copies stays out of Time Machine and Spotlight (agent-folders.ts).
+  if (basename(dirname(dir)) === '.worktrees') markAgentHolder(dirname(dir))
   // Record the base inside the worktree's own gitdir. `git worktree remove`
   // deletes it with everything else, and merge/status read it back.
   try {

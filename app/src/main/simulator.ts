@@ -616,6 +616,15 @@ export function chatHoldingSimulator(udid: string, exceptChatId?: string | null)
   return null
 }
 
+/** Every conversation using this device: its owner and any other whose pane shows it (shared). */
+export function chatsOnSimulator(udid: string): string[] {
+  const out = new Set<string>()
+  const owner = simOwners.ownerOf(udid)
+  if (owner) out.add(owner)
+  for (const [chatId, id] of simByChat) if (id === udid) out.add(chatId)
+  return [...out]
+}
+
 /** Every device a conversation currently has, for listing and for cleanup. */
 export function simulatorsByChat(): ReadonlyMap<string, string> {
   const out = new Map<string, string>()

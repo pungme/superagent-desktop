@@ -313,6 +313,17 @@ export const SCRATCH_PROMPT =
 // 2026-11-02: one chat showed seven "Running in background" pills, five of them
 // the same deploy watch started again each time the last one seemed to be gone.
 // Each one keeps the agent process (and its memory) alive.
+/**
+ * Many agents share one Mac: eight building and testing at once took a load average to 238. The
+ * heavy-job gate (governor.ts) enforces the slots for Claude; this says why, for every agent.
+ */
+export const RESOURCE_PROMPT =
+  'This Mac is shared with other agents. Heavy commands (type checks, builds, whole test suites, e2e runs, ' +
+  'installs, xcodebuild) take one of a few shared build slots and may wait for one first: that is normal, ' +
+  'do not work around it. Prefer targeted tests (the files you changed) over full suites, never run two ' +
+  'builds or suites at once, run e2e tests in their quiet mode (no windows on screen), and shut down any ' +
+  'simulator you booted when you are finished with it.'
+
 export const BACKGROUND_PROMPT =
   // The user's messages reach the agent only between steps: a ten-minute build
   // in the foreground is ten minutes of them not being heard.
@@ -468,6 +479,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     INLINE_IMAGE_PROMPT,
     SIMULATOR_PROMPT,
     BACKGROUND_PROMPT,
+    RESOURCE_PROMPT,
     // The Computer chat has a scratch directory of its own (DESKTOP_PROMPT); a
     // browser project has no code to keep files beside.
     ctx.browserProject || ctx.workspaceId === DESKTOP_WORKSPACE_ID ? '' : SCRATCH_PROMPT,

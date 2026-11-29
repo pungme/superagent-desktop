@@ -31,8 +31,12 @@ import {
   dialog,
   session,
   nativeImage,
+  powerMonitor,
   screen
 } from 'electron'
+import { setBatteryProbe } from './session-git'
+import { startGovernor } from './governor'
+import { registerPerfIpc } from './perf-watch'
 import { basename } from 'path'
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
@@ -302,6 +306,19 @@ function createWindow(): BrowserWindow {
   appWindow = mainWindow
   mainWindow.on('restore', sight(true))
   mainWindow.on('show', sight(true))
+  // A window that starts hidden (or loses focus before the page is ready) was never said to be: the
+  // page assumed it was on screen and drew frames for nobody (37 % of a core, measured). Say how it
+  // really is once the page has loaded. A quiet test run's window is never shown; its specs expect
+  // the page to behave as on screen, so it says "visible" unless the perf budget asks for the truth.
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (mainWindow.isDestroyed()) return
+    const pretend = QUIET && process.env.COVE_E2E_TRUE_SIGHT !== '1'
+    mainWindow.webContents.send(
+      'app:window-visible',
+      pretend || (mainWindow.isVisible() && !mainWindow.isMinimized())
+    )
+    if (!pretend) mainWindow.webContents.send('app:focus', mainWindow.isFocused())
+  })
   let reloads: number[] = []
   mainWindow.webContents.on('render-process-gone', (_e, d) => {
     healthLog(`CRASH main window renderer gone: reason=${d.reason} exit=${d.exitCode}`)
@@ -441,6 +458,10 @@ app.whenReady().then(async () => {
   registerLoops()
   // Must attach before any session starts: it is what the phone reads from.
   startCompanionLog()
+  // Heavy jobs (builds, test suites, installs) share a few slots; results give them back.
+  startGovernor(agentBus, { get: kvGet, set: kvSet })
+  // Settings → Advanced: what Superagent costs; a dev warning when timers or watchers keep growing.
+  registerPerfIpc()
   registerSkillsIpc()
   registerFloatChatIpc()
   registerRoutinesIpc()
@@ -461,8 +482,14 @@ app.whenReady().then(async () => {
     for (const [n, id] of knownDeviceNames()) if (id === udid) name = n
     return { chatId, name }
   })
-  setGeneratingProbe(chatIsGenerating)
+  // A perf run shows every open agent as working (the moving lights) without running any agent.
+  // Test-only: COVE_E2E_* is stripped from a packaged build (harden.ts).
+  setGeneratingProbe(
+    !app.isPackaged && process.env.COVE_E2E_FAKE_WORKING === '1' ? () => true : chatIsGenerating
+  )
   setStoppedProbe((id) => stoppedRecently(id))
+  // No background git fetch on battery (session-git.ts).
+  setBatteryProbe(() => powerMonitor.isOnBatteryPower())
   {
     // The person is typing to a chat: a draft written in the last two minutes that is not empty.
     const typedAt = new Map<string, number>()
@@ -565,7 +592,8 @@ app.whenReady().then(async () => {
   // Simulators agents leave behind: cleared by hand from Settings, or by themselves once idle.
   registerSimCleanupIpc()
   // A conversation's simulator is in use while its agent runs.
-  setSimAgentProbe((chatId) => findSessionByChat(chatId) !== undefined)
+  // A conversation's simulator is in use while its agent is in a turn (sim-idle.ts).
+  setSimAgentProbe((chatId) => chatIsGenerating(chatId))
   startSimCleanup()
   // A simulator whose SpringBoard crashes in a loop is restarted; the pop-ups can be hidden.
   registerSimWatchIpc()
@@ -1292,6 +1320,14 @@ const detectedIcons = new Map<string, DetectedIcon | null>()
 // answers are kept between launches (a week), and the ones still to find go one at a time with a
 // breath between, so a click or a keystroke is never stuck behind them.
 const ICON_KEEP_MS = 7 * 24 * 3600 * 1000
+/**
+ * `force` (an agent finished in the project) reads again at most this often per project. Every
+ * agent's turn end asked, from every row showing the project's icon, and each answer walked the
+ * folder five levels deep and decoded its images on the main thread: with ~15 Conductor agents it was
+ * a third of everything main did (measured in the app's own hot-main profiles, beta.79).
+ */
+export const ICON_FORCE_GAP_MS = 10 * 60_000
+const iconForcedAt = new Map<string, number>()
 let iconQueue: Promise<unknown> = Promise.resolve()
 const breath = (): Promise<void> => new Promise((r) => setTimeout(r, 15))
 ipcMain.handle(
@@ -1304,6 +1340,11 @@ ipcMain.handle(
   ): Promise<DetectedIcon | { source: 'custom'; dataUri: string } | null> => {
     const override = kvGet(iconKvKey(workspaceId))
     if (override) return { source: 'custom', dataUri: override }
+    if (force) {
+      const last = iconForcedAt.get(path) ?? 0
+      if (Date.now() - last < ICON_FORCE_GAP_MS && detectedIcons.has(path)) force = false
+      else iconForcedAt.set(path, Date.now())
+    }
     if (!force && detectedIcons.has(path)) return detectedIcons.get(path) ?? null
     const key = `iconDetected:${path}`
     if (!force) {

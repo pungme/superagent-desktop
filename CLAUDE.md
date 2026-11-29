@@ -484,6 +484,35 @@ e2e: `context-menu.spec.ts`.
   found one at a time.
 - Opt-in perf specs: `PERF=1 npx playwright test e2e/perf` (22-session Conductor, idle cost), and
   `COVE_PERF_DATA=<folder with copies of cove.db and transcripts.sqlite>` for a real-sized store.
+- **The CPU budget** (`e2e/perf/budget-perf.spec.ts`, report in `.superagent/keep/perf-report.md`): idle,
+  window hidden, nobody driving, all app processes < 2 % over 60 s (`PERF=1 COVE_PERF_DATA=…`; measured
+  18.6 % → 1.0 % on the real store, 25 agents). The Playwright-driven test reports each state
+  (Conductor focused / unfocused / hidden, git per minute, running animations); with Playwright attached
+  Chromium never reports a page hidden, so it does not assert. `PERF_APP_MAIN` measures another build.
+- Rules that keep it there: no frame loop that runs when nothing moves (`useAnimatedNumber` and
+  `useArrivingText` each asked for a frame every frame forever: the GPU helper never slept); pollers go
+  through `visiblePoll` (lib/sight.ts) and anything main can push is an event; while another app is in
+  front only endless loops pause (entrances still play), hidden pauses all (`app-asleep`); main tells
+  the page the window's real state on load. Git reads (session-git.ts): counts kept by commit (an
+  unchanged agent costs 2 git processes), `touchGit` on an agent's tool results and turn end, max ages
+  60 s working / 5 min idle / 30 min closed, `GIT_OPTIONAL_LOCKS=0`, fetch every 10 min and never on
+  battery. Project icons: `force` at most every 10 min per project (it was a third of main's time with
+  15 agents). The installed app's own hot-main profiles are in `<userData>/diagnostics/main-*.cpuprofile`.
+- **Resource governor** (`governor.ts`, `heavy-gate.ts`, `shared/heavy-jobs.ts`): an agent's heavy shell
+  command (type check, build, test suite, e2e, install, xcodebuild; parsed by `shared/shell-parts.ts`,
+  quoted text never counts, named test files do not wait) takes one of a few slots in the PreToolUse hook
+  (2 by default, 1 while load > cores × 1.5). Released on the command's `tool_result`, turn end, exit, a
+  dead hook request, or a 20 min lease; a wait over 9 min runs anyway; "Run now" on the card skips; a
+  permission prompt gives the slot back while the person decides. Settings → Advanced: "Hold back agents
+  when the Mac is busy" and "Heavy jobs at once" (kv `governor`, applied live). The Conductor delays
+  keep-going nudges while loaded (10 min at most) and shows a Mac load line (`MacLoad.tsx`, CPU / load /
+  slots); held spawns, Main's load lines and the busy rules are `conductor-load.ts`, which reads the gate
+  through `setGateView` (wired in `startGovernor`) and the same `loadSample` (calm in a test run). Claude
+  only (Codex and Antigravity get the prompt rule, `RESOURCE_PROMPT`).
+- Agent folders (`agent-folders.ts`): an install in a copy turns the linked node_modules into a
+  copy-on-write clone first (never writes through the link), `npm ci` becomes advice to use install;
+  holders get a Time Machine exclusion. Simulators (`sim-idle.ts`): only a conversation's own, 3 min after
+  its turn, never one nobody owns or another conversation shares mid-turn, nothing while Simulator.app is open.
 - Compacting the stores (`storage-compact.ts`): Settings → Advanced asks, the app restarts, and
   `runPendingCompact` VACUUMs with the system `/usr/bin/sqlite3` before anything opens the stores.
 

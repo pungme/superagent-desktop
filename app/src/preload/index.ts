@@ -933,6 +933,10 @@ export interface CoveApi {
   setAppIcon: (png: Uint8Array | null) => Promise<boolean>
   /** Disk usage by category; bytes are measured with du, not estimated. */
   storageUsage: () => Promise<{ key: string; label: string; bytes: number }[]>
+  /** What Superagent costs now: its CPU (% of one core, all processes), git runs a minute, agent folders. */
+  perfUsage: (opts?: {
+    folders?: boolean
+  }) => Promise<{ cpu: number; gitPerMinute: number; folderBytes: number | null }>
   /** Each conversation store's size and the free space inside it that compacting gives back. */
   storageSpace: () => Promise<{ file: string; bytes: number; freeBytes: number }[]>
   /** Asks (native dialog), then restarts the app to compact. False when cancelled. */
@@ -1367,6 +1371,14 @@ export interface CoveApi {
   contactsRemoveField: (workspaceId: string, key: string) => Promise<boolean>
   onContactsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
+  /** The Mac's load and the heavy-job slots, for the Conductor view's "Mac load" line. */
+  governorLoad: () => Promise<import('../shared/heavy-jobs').MacLoad>
+  governorSettings: () => Promise<import('../shared/heavy-jobs').GovernorSettings>
+  governorSet: (
+    s: import('../shared/heavy-jobs').GovernorSettings
+  ) => Promise<import('../shared/heavy-jobs').GovernorSettings>
+  /** "Run now": this agent's waiting build or test run goes ahead of the limit. */
+  governorSkip: (chatId: string) => Promise<boolean>
   /** Fast-forward the local main from origin when it is behind (asked for, never automatic). */
   conductorPullMain: (workspaceId: string) => Promise<{ ok: boolean; error?: string }>
   conductorCancelWatch: (workspaceId: string, id: string) => Promise<boolean>
@@ -1947,6 +1959,7 @@ const cove: CoveApi = {
   setTheme: (source) => ipcRenderer.send('theme:set', source),
   setAppIcon: (png) => ipcRenderer.invoke('app:set-icon', png),
   storageUsage: () => ipcRenderer.invoke('app:storage-usage'),
+  perfUsage: (opts) => ipcRenderer.invoke('perf:usage', opts),
   storageSpace: () => ipcRenderer.invoke('storage:space'),
   storageCompact: () => ipcRenderer.invoke('storage:compact'),
   storageCompactResult: () => ipcRenderer.invoke('storage:compact-result'),
@@ -2198,6 +2211,10 @@ const cove: CoveApi = {
   contactsRemoveField: (ws, key) => ipcRenderer.invoke('contacts:remove-field', ws, key),
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
+  governorLoad: () => ipcRenderer.invoke('governor:load'),
+  governorSettings: () => ipcRenderer.invoke('governor:settings'),
+  governorSet: (v) => ipcRenderer.invoke('governor:set', v),
+  governorSkip: (chatId) => ipcRenderer.invoke('governor:skip', chatId),
   conductorPullMain: (ws) => ipcRenderer.invoke('conductor:pull-main', ws),
   conductorCancelWatch: (ws, id) => ipcRenderer.invoke('conductor:cancel-watch', ws, id),
   conductorStartHeld: (chatId) => ipcRenderer.invoke('conductor:start-held', chatId),

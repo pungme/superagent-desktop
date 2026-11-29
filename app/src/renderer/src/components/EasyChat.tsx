@@ -1,3 +1,4 @@
+import { visiblePoll } from '../lib/sight'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { describeApproval } from '../../../shared/approval-words'
 import './approval-ask.css'
@@ -789,8 +790,9 @@ function WorkingTimer(): React.JSX.Element | null {
   const [secs, setSecs] = useState(0)
   useEffect(() => {
     const start = Date.now()
-    const t = setInterval(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000)
-    return () => clearInterval(t)
+    // A clock nobody can see does not tick (lib/sight.ts); it catches up when the window is seen.
+    const t = visiblePoll(() => setSecs(Math.floor((Date.now() - start) / 1000)), 1000)
+    return t
   }, [])
   if (secs < 1) return null
   return <span className="easy-elapsed">Working {secs}s</span>
@@ -807,8 +809,8 @@ function StepNow({
 }): React.JSX.Element | null {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
+    const t = visiblePoll(() => setNow(Date.now()), 1000)
+    return t
   }, [])
   const secs = Math.floor((now - step.since) / 1000)
   if (secs < 5) return null
@@ -838,8 +840,8 @@ function StepWaiting({
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
+    const t = visiblePoll(() => setNow(Date.now()), 1000)
+    return t
   }, [])
   const secs = Math.max(0, Math.floor((now - step.since) / 1000))
   const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`

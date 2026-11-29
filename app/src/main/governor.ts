@@ -1,0 +1,219 @@
+import { app, ipcMain } from 'electron'
+import type { EventEmitter } from 'events'
+import { cpus } from 'os'
+import { loadSample, setGateView } from './conductor-load'
+import {
+  DEFAULT_GOVERNOR,
+  governorNow,
+  heavyKind,
+  parseGovernor,
+  type GovernorSettings,
+  type MacLoad
+} from '../shared/heavy-jobs'
+import { createHeavyGate } from './heavy-gate'
+
+/**
+ * Superagent's resource governor: it keeps a Mac with many agents usable.
+ *  - the heavy-job gate (heavy-gate.ts): builds, test suites, e2e, installs and xcodebuild take one
+ *    of a few shared slots (2 by default, 1 while the Mac is loaded) in the PreToolUse hook;
+ *  - the Mac's load, for the Conductor (it waits before spawning or nudging while the Mac is loaded)
+ *    and for the "Mac load" line in the Conductor view.
+ * Claude agents only: Codex and Antigravity run their commands without our hook and get the prompt
+ * rule alone.
+ */
+
+/**
+ * The person's switches (Settings → Advanced), held here and read on every decision, so a change
+ * applies at once. Kept per Mac in the store's kv (`governor`), loaded by startGovernor.
+ */
+let settings: GovernorSettings = DEFAULT_GOVERNOR
+export function governorSettings(): GovernorSettings {
+  return settings
+}
+export function setGovernorSettings(next: GovernorSettings): void {
+  settings = parseGovernor(next)
+  // More slots, or none at all: whoever waits may go now.
+  gate.recheck()
+}
+/**
+ * The Mac's load as the Conductor reads it (conductor-load.ts): the real load average, a test's
+ * stand-in (COVE_E2E_LOAD), and calm in any other test run, so a spec never passes or fails with the
+ * load of the Mac it runs on.
+ */
+const now = (): { slots: number; holdBack: boolean } => {
+  const l = loadSample()
+  return governorNow(settings, l.cores, l.load1)
+}
+
+let onChange: (chatIds: string[]) => void = () => undefined
+/** Who to tell when a chat starts or stops waiting (index.ts: the Conductor's windows). */
+export function setGovernorChangeHandler(fn: (chatIds: string[]) => void): void {
+  onChange = fn
+}
+
+export const gate = createHeavyGate({
+  slots: () => now().slots,
+  onChange: (ids) => onChange(ids)
+})
+
+/**
+ * The Mac is loaded right now (load average over cores × 1.5) and the person wants agents held back
+ * then. False whenever "Hold back agents when the Mac is busy" is off.
+ */
+export function macIsLoaded(): boolean {
+  return now().holdBack
+}
+
+export function macLoadLine(): string {
+  const { load1: l, cores } = loadSample()
+  const n = now()
+  const limit = Number.isFinite(n.slots) ? `${n.slots} at once` : 'no limit'
+  return `Mac load ${l.toFixed(1)} on ${cores} cores${n.holdBack ? ' (busy: holding back)' : ''}; heavy jobs ${limit}, running ${gate.running().length}, waiting ${gate.waiting().length}`
+}
+
+/**
+ * The hook's step for a shell command: a heavy one waits here for a slot. Returns when it may run
+ * (granted, or after waiting too long). Never throws, never blocks an ordinary command.
+ */
+export async function heavyBeforeTool(
+  toolName: string,
+  input: unknown,
+  chatId: string | null | undefined,
+  toolUseId: unknown,
+  /** The hook's request went away (the agent died while an earlier step ran): take no slot. */
+  gone: () => boolean = () => false
+): Promise<void> {
+  if (toolName !== 'Bash' || !chatId) return
+  const i = (input ?? {}) as { command?: unknown; run_in_background?: unknown }
+  const kind = heavyKind(typeof i.command === 'string' ? i.command : '')
+  if (!kind) return
+  const id = typeof toolUseId === 'string' && toolUseId ? toolUseId : `${chatId}:${Date.now()}`
+  if (gone()) return
+  const how = await gate.acquire({
+    chatId,
+    toolUseId: id,
+    kind,
+    background: i.run_in_background === true
+  })
+  // Died while it waited: the slot it was just given goes straight back.
+  if (gone()) return gate.cancel(id)
+  if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited too long; let through`)
+}
+
+/** Slots come back when the command's result arrives, the turn ends, or the agent exits. */
+export function startGovernor(
+  agentBus: EventEmitter,
+  store?: { get: (k: string) => string | undefined; set: (k: string, v: string) => void }
+): void {
+  try {
+    const raw = store?.get('governor')
+    if (raw) settings = parseGovernor(JSON.parse(raw))
+  } catch {
+    settings = DEFAULT_GOVERNOR
+  }
+  // The Conductor's load rules (conductor-load.ts) read the gate through this view.
+  setGateView({
+    jobs: () => [
+      ...gate
+        .running()
+        .map((j) => ({
+          chatId: j.chatId,
+          kind: j.kind,
+          state: 'running' as const,
+          since: j.since
+        })),
+      ...gate
+        .waiting()
+        .map((j) => ({ chatId: j.chatId, kind: j.kind, state: 'waiting' as const, since: j.since }))
+    ],
+    holdBack: () => settings.holdBack
+  })
+  ipcMain.handle('governor:settings', () => settings)
+  ipcMain.handle('governor:set', (_e, next: unknown) => {
+    setGovernorSettings(parseGovernor(next))
+    try {
+      store?.set('governor', JSON.stringify(settings))
+    } catch {
+      // kept for this run; the store is gone (quitting)
+    }
+    return settings
+  })
+  // "Run now" on a card: this agent's waiting build goes ahead of the limit.
+  ipcMain.handle(
+    'governor:skip',
+    (_e, chatId: unknown) => typeof chatId === 'string' && gate.skip(chatId)
+  )
+  agentBus.on('event', ({ chatId, event }: { chatId?: string; event: Record<string, unknown> }) => {
+    if (!chatId) return
+    if (event.type === 'result') return gate.turnEnded(chatId)
+    if (event.type !== 'user') return
+    const content = (event.message as { content?: unknown } | undefined)?.content
+    if (!Array.isArray(content)) return
+    for (const c of content as { type?: string; tool_use_id?: string }[]) {
+      if (c?.type === 'tool_result' && c.tool_use_id) gate.releaseTool(c.tool_use_id)
+    }
+  })
+  agentBus.on('exit', ({ chatId }: { chatId?: string }) => chatId && gate.releaseChat(chatId))
+}
+
+// ---- the Mac's load, sampled when asked (never on a timer of its own) -----------------------------
+
+let lastCpu: { at: number; idle: number; total: number } | null = null
+let lastApp: { at: number; cpu: Map<number, number> } | null = null
+let cached: { at: number; load: MacLoad } | null = null
+
+function cpuNow(): { idle: number; total: number } {
+  let idle = 0
+  let total = 0
+  for (const c of cpus()) {
+    idle += c.times.idle
+    total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq
+  }
+  return { idle, total }
+}
+
+/** Superagent's own processes, % of one core summed, since the last call. */
+export function superagentCpu(): number {
+  const now = Date.now()
+  const cur = new Map<number, number>()
+  for (const m of app.getAppMetrics()) {
+    const c = (m.cpu as unknown as { cumulativeCPUUsage?: number }).cumulativeCPUUsage
+    if (typeof c === 'number') cur.set(m.pid, c)
+  }
+  const prev = lastApp
+  lastApp = { at: now, cpu: cur }
+  if (!prev || now - prev.at < 200) {
+    // First look: Electron's own figure since the process started its sampling.
+    return Math.round(app.getAppMetrics().reduce((s, m) => s + (m.cpu.percentCPUUsage ?? 0), 0))
+  }
+  let s = 0
+  for (const [pid, c] of cur) s += Math.max(0, c - (prev.cpu.get(pid) ?? c))
+  return Math.round((s / ((now - prev.at) / 1000)) * 100)
+}
+
+export function macLoad(): MacLoad {
+  const now = Date.now()
+  if (cached && now - cached.at < 2000) return cached.load
+  const c = cpuNow()
+  let cpu = 0
+  if (lastCpu && c.total > lastCpu.total) {
+    cpu = Math.round((1 - (c.idle - lastCpu.idle) / (c.total - lastCpu.total)) * 100)
+  }
+  lastCpu = { at: now, ...c }
+  const { load1, cores } = loadSample()
+  const n = governorNow(settings, cores, load1)
+  const load: MacLoad = {
+    cpu,
+    load1: Math.round(load1 * 10) / 10,
+    cores,
+    high: load1 > cores * 1.5,
+    superagentCpu: superagentCpu(),
+    slots: Number.isFinite(n.slots) ? n.slots : null,
+    holdingBack: n.holdBack,
+    settings,
+    heavy: gate.running().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
+    waiting: gate.waiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since }))
+  }
+  cached = { at: now, load }
+  return load
+}

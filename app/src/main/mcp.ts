@@ -37,7 +37,7 @@ import {
   postureAngle
 } from './simulator'
 import { withoutStealingFocus } from './browser'
-import { shutDownAllSimulators, deleteSimulatorsWithConsent } from './sim-cleanup'
+import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
 import { recordFileHandover } from './companion/log'
 import { nativeImage } from 'electron'
 import { readFileSync, unlinkSync } from 'fs'
@@ -508,6 +508,8 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
         udid = own.udid
         swapped = own.note ?? ''
       }
+      // At most two booted (sim-idle.ts): an idle agent's simulator makes room first.
+      const crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
       await simctl(['boot', udid]).catch((e) => {
         if (!String(e).includes('current state: Booted')) throw e
       })
@@ -534,11 +536,14 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
         content: [
           {
             type: 'text',
-            text: swapped
-              ? swapped
-              : otherName
-                ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
-                : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`
+            text:
+              (swapped
+                ? swapped
+                : otherName
+                  ? `Booted ${udid}. "${otherName}" is using this simulator too, as asked: installing or launching here replaces what it is running.`
+                  : `Booted ${udid}. This conversation now drives that device; other conversations can use their own.`) +
+              (crowded ? ` ${crowded}` : '') +
+              ' It is shut down by itself 3 minutes after your turn ends unless the pane shows it.'
           }
         ]
       }

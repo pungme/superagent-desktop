@@ -16201,8 +16201,8 @@ button {
   cursor: pointer;
 }
 
-/* Nobody can see the window (minimized, hidden, covered): no animation runs,
-   so no frames are drawn for it. */
+/* Nobody can see the window (minimized, hidden, covered): no animation runs, so no frames are drawn
+   for it. With another app in front only the endless loops pause (lib/sight.ts). */
 :root.app-asleep *,
 :root.app-asleep *::before,
 :root.app-asleep *::after {
@@ -20241,6 +20241,15 @@ button.easy-run-agent {
 @keyframes cd-spine-flow {
   from { transform: translateY(-48px); }
   to { transform: translateY(var(--tree-h, 600px)); }
+}
+/* A card off screen, or past the few that may move, keeps no loop running (lib/conductor-motion.ts). */
+.cr[data-still] .cr-flow {
+  display: none;
+}
+.cr[data-still] .cr-live,
+.cr[data-still]::after,
+.cr[data-still] .cd-pill i {
+  animation: none !important;
 }
 /* A hidden window keeps no loop running. */
 html[data-win-hidden] .cd-tree *,

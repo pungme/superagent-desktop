@@ -1,3 +1,4 @@
+import { visiblePoll } from '../lib/sight'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { BoardCard, CalendarEvent, Chat, Contact } from '../../../preload'
 import { useStore } from '../state'
@@ -87,13 +88,13 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     if (!visible) return
     // Off the effect's own turn: the first read lands like every later one.
     const first = setTimeout(() => void load(), 0)
-    const t = setInterval(() => void load(), 5000)
+    const t = visiblePoll(() => void load(), 5000)
     const onBoard = (): void => void load()
     const off = window.cove.onBoardChanged?.(onBoard)
     const offContacts = window.cove.onContactsChanged?.(onBoard)
     return () => {
       clearTimeout(first)
-      clearInterval(t)
+      t()
       off?.()
       offContacts?.()
     }

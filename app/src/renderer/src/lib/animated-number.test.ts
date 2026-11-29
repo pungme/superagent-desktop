@@ -24,3 +24,21 @@ describe('stepToward', () => {
     expect(next).toBeGreaterThan(0)
   })
 })
+
+describe('the easing stops when it arrives', () => {
+  it('moving is false once the number is there, so no frame is asked for', async () => {
+    const { moving, stepToward } = await import('./animated-number')
+    expect(moving(100, 100)).toBe(false)
+    expect(moving(null, 100)).toBe(false)
+    expect(moving(10, 100)).toBe(true)
+    // from 0 to 100 at 60 frames a second, it arrives (and stops) within a second
+    let d = 0
+    let frames = 0
+    while (moving(d, 100) && frames < 1000) {
+      d = stepToward(d, 100, 16)
+      frames++
+    }
+    expect(d).toBe(100)
+    expect(frames).toBeLessThan(70)
+  })
+})

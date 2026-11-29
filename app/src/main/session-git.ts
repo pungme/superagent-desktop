@@ -29,7 +29,9 @@ export interface GitFacts {
   repo?: string
 }
 
-const cache = new Map<string, { at: number; facts: GitFacts }>()
+const cache = new Map<string, { at: number; facts: GitFacts; gen: number }>()
+/** How often each folder was touched (touchGit); a read remembers the count it started from. */
+const touched = new Map<string, number>()
 const inflight = new Map<string, Promise<GitFacts>>()
 /** A fact this old is read again (in the background) the next time it is wanted. */
 const DEFAULT_MAX_AGE = 8_000
@@ -64,12 +66,25 @@ async function slot<T>(f: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Reads never write: with optional locks off, `git status` does not refresh the index, so a look at an
+ * agent's copy neither fights the agent's own git for index.lock nor touches a file (every write there
+ * wakes fseventsd, Spotlight and Finder).
+ */
+const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+/** Git processes started, for the perf budget and Settings → Advanced. */
+let spawned = 0
+export function gitSpawnCount(): number {
+  return spawned
+}
+
 function git(cwd: string, args: string[]): Promise<string | null> {
+  spawned++
   return new Promise((resolve) => {
     execFile(
       'git',
       ['-C', cwd, ...args],
-      { encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024 },
+      { encoding: 'utf8', timeout: 8000, maxBuffer: 4 * 1024 * 1024, env: READ_ENV },
       (err, out) => resolve(err ? null : out)
     )
   })
@@ -96,9 +111,17 @@ function git(cwd: string, args: string[]): Promise<string | null> {
 // be landed, only the paths that still differ from the base are listed (plus uncommitted work).
 
 /** The remote refs are kept fresh by a background fetch at most this often per repository. */
-export const FETCH_EVERY = 5 * 60_000
+export const FETCH_EVERY = 10 * 60_000
 /** A remote-tracking ref older than this makes the number approximate ("~"). */
-export const STALE_AFTER = 15 * 60_000
+export const STALE_AFTER = 30 * 60_000
+/** A copy that was written to is read again, but not more often than this. */
+export const TOUCH_GAP = 10_000
+
+/** On battery, no background fetch (the count reads "~" until the Mac is plugged in or Pull is pressed). */
+let onBattery: () => boolean = () => false
+export function setBatteryProbe(fn: () => boolean): void {
+  onBattery = fn
+}
 const MAX_PATHS = 300
 const PATCH_LOOKBACK = 200
 
@@ -111,9 +134,20 @@ const fetched = new Map<string, number>() // common dir -> when we last fetched 
 const fetchTried = new Map<string, number>() // common dir -> when we last tried (ms)
 const fetching = new Map<string, Promise<boolean>>()
 
+function gitRaw(cwd: string, args: string[]): Promise<string | null> {
+  return git(cwd, args)
+}
+function gitInRaw(cwd: string, args: string[], input: string): Promise<string | null> {
+  return gitIn(cwd, args, input)
+}
+
 function gitIn(cwd: string, args: string[], input: string): Promise<string | null> {
+  spawned++
   return new Promise((resolve) => {
-    const child = spawn('git', ['-C', cwd, ...args], { stdio: ['pipe', 'pipe', 'ignore'] })
+    const child = spawn('git', ['-C', cwd, ...args], {
+      stdio: ['pipe', 'pipe', 'ignore'],
+      env: READ_ENV
+    })
     let out = ''
     const timer = setTimeout(() => child.kill(), 15_000)
     child.stdout.setEncoding('utf8')
@@ -129,8 +163,8 @@ function gitIn(cwd: string, args: string[], input: string): Promise<string | nul
 }
 
 /** Refresh origin's refs in the background (never awaited by a read); quiet when offline. */
-function fetchSoon(commonDir: string, cwd: string): void {
-  if (!fetchEnabled) return
+function fetchSoon(commonDir: string, cwd: string, force = false): void {
+  if (!force && (!fetchEnabled || onBattery())) return
   const last = fetchTried.get(commonDir) ?? 0
   if (fetching.has(commonDir) || Date.now() - last < FETCH_EVERY) return
   fetchTried.set(commonDir, Date.now())
@@ -145,7 +179,8 @@ function fetchSoon(commonDir: string, cwd: string): void {
             env: {
               ...process.env,
               GIT_TERMINAL_PROMPT: '0',
-              GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=10'
+              GIT_SSH_COMMAND:
+                process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=10'
             }
           },
           (err) => resolve(!err)
@@ -155,8 +190,9 @@ function fetchSoon(commonDir: string, cwd: string): void {
     .then((ok) => {
       if (ok) {
         fetched.set(commonDir, Date.now())
-        // Every cached answer may have been counted against the old refs: read them again.
-        for (const e of cache.values()) e.at = 0
+        // This repository's answers may have been counted against the old refs: read them again
+        // (only its own copies; the counts are kept by commit, so an unchanged origin costs nothing).
+        for (const cwd of cache.keys()) if (commonDirs.get(cwd) === commonDir) touchGit(cwd)
         notifySoon()
       }
       return ok
@@ -170,19 +206,21 @@ export async function fetchNow(cwd: string): Promise<boolean> {
   const dir = await commonDirOf(cwd)
   if (!dir) return false
   fetchTried.delete(dir)
-  const was = fetchEnabled
-  fetchEnabled = true
-  try {
-    fetchSoon(dir, cwd)
-    return (await fetching.get(dir)) ?? false
-  } finally {
-    fetchEnabled = was
-  }
+  // The person asked (Pull) or a test: fetch whatever the switches say, without touching them.
+  fetchSoon(dir, cwd, true)
+  return (await fetching.get(dir)) ?? false
 }
 
+/** A copy's repository does not change: asked once per folder. */
+const commonDirs = new Map<string, string>()
 async function commonDirOf(cwd: string): Promise<string | null> {
+  const known = commonDirs.get(cwd)
+  if (known) return known
   const out = await git(cwd, ['rev-parse', '--git-common-dir'])
-  return out ? resolve(cwd, out.trim()) : null
+  if (!out) return null
+  const dir = resolve(cwd, out.trim())
+  commonDirs.set(cwd, dir)
+  return dir
 }
 
 function remoteRefsAt(commonDir: string): number | undefined {
@@ -200,6 +238,8 @@ function remoteRefsAt(commonDir: string): number | undefined {
 interface Base {
   /** What the count is against, e.g. "origin/main" or "main". */
   ref: string
+  /** The commits the local and remote refs point at: the key the counts are kept by. */
+  key: string
   localRef?: string
   remoteRef?: string
   /** Local branch is this many commits behind the remote one. */
@@ -211,7 +251,7 @@ interface Base {
 async function findBase(cwd: string): Promise<Base | null> {
   const refs = await git(cwd, [
     'for-each-ref',
-    '--format=%(refname) %(symref)',
+    '--format=%(refname) %(objectname) %(symref)',
     'refs/heads/main',
     'refs/heads/master',
     'refs/remotes/origin/main',
@@ -220,28 +260,63 @@ async function findBase(cwd: string): Promise<Base | null> {
   ])
   if (refs === null) return null
   const have = new Set<string>()
+  const oid = new Map<string, string>()
   let head: string | undefined
   for (const line of refs.split('\n')) {
-    const [name, sym] = line.split(' ')
+    const [name, id, sym] = line.split(' ')
     if (!name) continue
     if (name === 'refs/remotes/origin/HEAD') {
       if (sym?.startsWith('refs/remotes/origin/')) head = sym.slice('refs/remotes/origin/'.length)
-    } else have.add(name)
+    } else {
+      have.add(name)
+      if (id) oid.set(name, id)
+    }
   }
   const exists = (n: string): boolean =>
     have.has(`refs/heads/${n}`) || have.has(`refs/remotes/origin/${n}`)
-  const name = head && exists(head) ? head : exists('main') ? 'main' : exists('master') ? 'master' : null
+  const name =
+    head && exists(head) ? head : exists('main') ? 'main' : exists('master') ? 'master' : null
   if (!name) return null
   const localRef = have.has(`refs/heads/${name}`) ? name : undefined
   const remoteRef = have.has(`refs/remotes/origin/${name}`) ? `origin/${name}` : undefined
+  const key = `${oid.get(`refs/heads/${name}`) ?? ''}:${oid.get(`refs/remotes/origin/${name}`) ?? ''}`
   if (localRef && remoteRef) {
-    const lr = await git(cwd, ['rev-list', '--left-right', '--count', `${localRef}...${remoteRef}`])
-    const [ahead, behind] = (lr ?? '0 0').trim().split(/\s+/).map(Number)
+    let lr = aheadBehind.get(key)
+    if (lr === undefined) {
+      const out = await git(cwd, [
+        'rev-list',
+        '--left-right',
+        '--count',
+        `${localRef}...${remoteRef}`
+      ])
+      lr = out ?? '0 0'
+      if (out !== null) keep(aheadBehind, key, out)
+    }
+    const [ahead, behind] = lr.trim().split(/\s+/).map(Number)
     // Prefer the remote unless local main alone is ahead of it (unpushed work on main).
     const useRemote = (behind || 0) > 0 || !ahead
-    return { ref: useRemote ? remoteRef : localRef, localRef, remoteRef, behind: behind || 0, name }
+    return {
+      ref: useRemote ? remoteRef : localRef,
+      key,
+      localRef,
+      remoteRef,
+      behind: behind || 0,
+      name
+    }
   }
-  return { ref: (remoteRef ?? localRef)!, localRef, remoteRef, name }
+  return { ref: (remoteRef ?? localRef)!, key, localRef, remoteRef, name }
+}
+
+/**
+ * What was counted for a branch, by commit: the same HEAD against the same main gives the same answer,
+ * so a look at an agent that did not commit (the usual case) costs two git processes, not a dozen.
+ */
+const counts = new Map<string, { committed: string[]; counted: Counted | null }>()
+const aheadBehind = new Map<string, string>()
+const KEEP = 2000
+function keep<V>(m: Map<string, V>, k: string, v: V): void {
+  m.set(k, v)
+  if (m.size > KEEP) m.delete(m.keys().next().value as string)
 }
 
 interface Counted {
@@ -250,7 +325,26 @@ interface Counted {
   landedAdjusted?: string[]
 }
 
-async function countUnmerged(cwd: string, b: Base, touched: string[]): Promise<Counted | null> {
+/**
+ * The count, and whether every git call answered. Only a complete count is kept by commit: one that
+ * gave up (a timeout under load, too much output) would pin a wrong number to this commit for good.
+ */
+async function countUnmerged(
+  cwd: string,
+  b: Base,
+  touched: string[],
+  seen: { gaveUp: boolean }
+): Promise<Counted | null> {
+  const git = async (c: string, args: string[]): Promise<string | null> => {
+    const out = await gitRaw(c, args)
+    if (out === null) seen.gaveUp = true
+    return out
+  }
+  const gitIn = async (c: string, args: string[], input: string): Promise<string | null> => {
+    const out = await gitInRaw(c, args, input)
+    if (out === null) seen.gaveUp = true
+    return out
+  }
   const not = [b.localRef, b.remoteRef].filter((x): x is string => !!x)
   const listed = await git(cwd, ['rev-list', '--no-merges', 'HEAD', '--not', ...not])
   if (listed === null) return null
@@ -262,7 +356,8 @@ async function countUnmerged(cwd: string, b: Base, touched: string[]): Promise<C
   if (cherry !== null) {
     remaining = new Set<string>()
     for (const line of cherry.split('\n'))
-      if (line.startsWith('+ ') && unmerged.has(line.slice(2).trim())) remaining.add(line.slice(2).trim())
+      if (line.startsWith('+ ') && unmerged.has(line.slice(2).trim()))
+        remaining.add(line.slice(2).trim())
   }
   const rebased = remaining.size < unmerged.size
   if (!remaining.size) return { unmerged: 0, landedAdjusted: [] }
@@ -281,11 +376,18 @@ async function countUnmerged(cwd: string, b: Base, touched: string[]): Promise<C
     if (mine && mine.trim()) {
       const id = (await gitIn(cwd, ['patch-id', '--stable'], mine))?.split(' ')[0]
       const log = await git(cwd, [
-        'log', '-p', '-U0', '--no-merges', '--format=commit %H', `-n${PATCH_LOOKBACK}`, `${mb}..${b.ref}`
+        'log',
+        '-p',
+        '-U0',
+        '--no-merges',
+        '--format=commit %H',
+        `-n${PATCH_LOOKBACK}`,
+        `${mb}..${b.ref}`
       ])
       if (id && log) {
         const ids = await gitIn(cwd, ['patch-id', '--stable'], log)
-        if (ids?.split('\n').some((l) => l.startsWith(id + ' '))) return { unmerged: 0, landedAdjusted: [] }
+        if (ids?.split('\n').some((l) => l.startsWith(id + ' ')))
+          return { unmerged: 0, landedAdjusted: [] }
       }
     }
   }
@@ -296,9 +398,11 @@ async function read(cwd: string): Promise<GitFacts> {
   const head = await git(cwd, ['status', '--porcelain=v2', '--branch'])
   if (head === null) return {}
   let branch: string | undefined
+  let headOid = ''
   const dirty: string[] = []
   for (const line of head.split('\n')) {
-    if (line.startsWith('# branch.head ')) {
+    if (line.startsWith('# branch.oid ')) headOid = line.slice('# branch.oid '.length).trim()
+    else if (line.startsWith('# branch.head ')) {
       const b = line.slice('# branch.head '.length).trim()
       branch = b && b !== '(detached)' ? b : undefined
     } else if (line.startsWith('1 ') || line.startsWith('2 ')) {
@@ -311,9 +415,20 @@ async function read(cwd: string): Promise<GitFacts> {
   const [base, commonDir] = await Promise.all([findBase(cwd), commonDirOf(cwd)])
   if (!base) return { branch }
   if (base.remoteRef && commonDir) fetchSoon(commonDir, cwd)
-  const diff = await git(cwd, ['diff', '--name-only', `${base.ref}...HEAD`])
-  const committed = (diff ?? '').split('\n').filter(Boolean)
-  const counted = diff === null ? null : await countUnmerged(cwd, base, committed)
+  const countKey =
+    headOid && headOid !== '(initial)' ? `${commonDir}|${headOid}|${base.ref}|${base.key}` : ''
+  let known = countKey ? counts.get(countKey) : undefined
+  if (!known) {
+    const diff = await git(cwd, ['diff', '--name-only', `${base.ref}...HEAD`])
+    const committedNow = (diff ?? '').split('\n').filter(Boolean)
+    const seen = { gaveUp: false }
+    known = {
+      committed: committedNow,
+      counted: diff === null ? null : await countUnmerged(cwd, base, committedNow, seen)
+    }
+    if (countKey && diff !== null && !seen.gaveUp) keep(counts, countKey, known)
+  }
+  const { committed, counted } = known
   const files = counted?.landedAdjusted ?? committed
   const baseAt = base.remoteRef && commonDir ? remoteRefsAt(commonDir) : undefined
   const usesRemote = base.ref === base.remoteRef
@@ -342,10 +457,12 @@ const same = (a: GitFacts, b: GitFacts): boolean => JSON.stringify(a) === JSON.s
 export function freshGit(cwd: string): Promise<GitFacts> {
   const running = inflight.get(cwd)
   if (running) return running
+  // What it was touched up to when the read began: a touch during the read is still pending after.
+  const gen = touched.get(cwd) ?? 0
   const p = slot(() => read(cwd))
     .then((facts) => {
       const before = cache.get(cwd)?.facts
-      cache.set(cwd, { at: Date.now(), facts })
+      cache.set(cwd, { at: Date.now(), facts, gen })
       if (!before || !same(before, facts)) notifySoon()
       return facts
     })
@@ -358,14 +475,34 @@ export function freshGit(cwd: string): Promise<GitFacts> {
 export function cachedGit(cwd: string | null, maxAge = DEFAULT_MAX_AGE): GitFacts {
   if (!cwd) return {}
   const hit = cache.get(cwd)
-  if (!hit || Date.now() - hit.at > maxAge) void freshGit(cwd)
+  const age = hit ? Date.now() - hit.at : Infinity
+  const pending = hit ? (touched.get(cwd) ?? 0) > hit.gen : false
+  if (!hit || age > maxAge || (pending && age > TOUCH_GAP)) void freshGit(cwd)
   return hit?.facts ?? {}
+}
+
+/**
+ * Something in this copy changed (its agent wrote a file, ran a command or ended a turn): the next
+ * look reads it again, at most every TOUCH_GAP. Nothing is read now; nobody may be looking.
+ */
+export function touchGit(cwd: string | null | undefined): void {
+  if (!cwd) return
+  touched.set(cwd, (touched.get(cwd) ?? 0) + 1)
 }
 
 /** Forget what is cached (a session closed, or its folder went). */
 export function forgetGit(cwd?: string): void {
-  if (cwd) cache.delete(cwd)
-  else cache.clear()
+  if (cwd) {
+    cache.delete(cwd)
+    commonDirs.delete(cwd)
+    touched.delete(cwd)
+  } else {
+    cache.clear()
+    commonDirs.clear()
+    touched.clear()
+    counts.clear()
+    aheadBehind.clear()
+  }
 }
 
 /**
@@ -382,7 +519,11 @@ export async function pullMain(
   const out = await new Promise<string | null>((res) =>
     execFile(
       'git',
-      ['-C', repo, ...(cur === name ? ['merge', '--ff-only', upstream] : ['fetch', '.', `${upstream}:${name}`])],
+      [
+        '-C',
+        repo,
+        ...(cur === name ? ['merge', '--ff-only', upstream] : ['fetch', '.', `${upstream}:${name}`])
+      ],
       { timeout: 30_000, encoding: 'utf8' },
       (err, _o, e) => res(err ? String(e || err.message).split('\n')[0] : null)
     )

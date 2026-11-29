@@ -2,7 +2,21 @@ import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { getChat, kvGet, kvSet } from './store'
-import { chatHoldingSimulator, openSimulators, releaseSimulatorHelpers } from './simulator'
+import {
+  chatHoldingSimulator,
+  chatsOnSimulator,
+  isMirroring,
+  openSimulators,
+  releaseSimulatorHelpers,
+  simOwners
+} from './simulator'
+import {
+  SIM_TURN_IDLE_MS,
+  roomForBoot,
+  simulatorsNamedByCommands,
+  simulatorsOfChat,
+  usedByAnyone
+} from './sim-idle'
 import { healthLog } from './health'
 import {
   IDLE_MS,
@@ -202,43 +216,143 @@ export async function autoCleanSimulators(): Promise<SimRow[]> {
 // --- booted and left: shut down once unused ---------------------------------
 
 /**
- * Whether a conversation's agent is running. Set by index.ts (agent.ts knows
- * the sessions; importing it here would pull the agents into this module).
- * Until it is set, every agent counts as running: nothing is shut down blind.
+ * Whether a conversation's agent is in the middle of a turn. Set by index.ts (the
+ * companion log knows; importing it here would pull the agents into this module).
+ * Until it is set, every agent counts as working: nothing is shut down blind.
  */
 let agentRunning: (chatId: string) => boolean = () => true
 export function setSimAgentProbe(fn: (chatId: string) => boolean): void {
   agentRunning = fn
 }
 
+/** Not in a test run (COVE_USER_DATA) unless the test asks, and behind the clean-up switch. */
+function idleRulesOn(): boolean {
+  if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return false
+  return autoCleanOn()
+}
+
+/**
+ * Simulators someone is using right now, beyond what the rules in sim-idle see: one whose any user
+ * (its owner, or another conversation sharing it) is mid-turn. And Apple's Simulator.app being open
+ * at all means a person (or Xcode's Run) may be using any of them: Superagent's own pane never opens
+ * it, so then nothing is shut down by itself.
+ */
+function busyWithAnyUser(udid: string): boolean {
+  return usedByAnyone(chatsOnSimulator(udid), agentRunning)
+}
+async function simulatorAppOpen(): Promise<boolean> {
+  try {
+    await run('pgrep', ['-x', 'Simulator'])
+    return true // pgrep exits 0 when it found one
+  } catch (e) {
+    // exit 1: none running. Anything else: cannot tell, so assume someone is using it.
+    return (e as { code?: number }).code !== 1
+  }
+}
+
+/** Simulators that a running command (an xcodebuild test left in the background) names. */
+async function namedByCommands(udids: string[]): Promise<Set<string>> {
+  if (!udids.length) return new Set()
+  try {
+    const { stdout } = await run('ps', ['-Ao', 'args'], { maxBuffer: 16 * 1024 * 1024 })
+    return simulatorsNamedByCommands(stdout.split('\n'), udids)
+  } catch {
+    // Cannot tell: count them all as in use rather than shut one down under a test.
+    return new Set(udids.map((u) => u.toUpperCase()))
+  }
+}
+
+async function shutDown(udid: string, why: string, devices: SimInfo[]): Promise<void> {
+  releaseSimulatorHelpers(udid)
+  await run('xcrun', ['simctl', 'shutdown', udid], { timeout: 60_000 }).catch(() => {})
+  idleSince.delete(udid)
+  const name = devices.find((d) => d.udid === udid)?.name ?? udid.slice(0, 8)
+  healthLog(`simulator ${name} (${udid.slice(0, 8)}) shut down: ${why}`)
+}
+
 const idleSince = new Map<string, number>()
 
 /**
- * Shut down the simulators conversations booted and left: no pane shows them,
- * their agent is not running, for ten minutes (shared/sim-cleanup.ts). Each
- * holds a whole iOS; left alone they ran into the thousands of processes.
- * Behind the same switch as the clean-up ("Clear out unused simulators").
+ * Shut down the simulators conversations booted and left: no pane shows them, no command
+ * names them, and their agent's turn ended three minutes ago (sim-idle.ts; a new turn
+ * starts the wait again). Each holds a whole iOS; left alone they ran into the thousands
+ * of processes. Behind the same switch as the clean-up ("Clear out unused simulators").
  */
 export async function sleepIdleSimulators(now = Date.now()): Promise<string[]> {
-  if (!autoCleanOn()) return []
+  if (!idleRulesOn()) return []
   const devices = await scanSimulators()
   const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
+  if (!booted.length) {
+    idleSince.clear()
+    return []
+  }
+  if (await simulatorAppOpen()) return []
+  const named = await namedByCommands(booted)
+  for (const u of booted) if (busyWithAnyUser(u)) named.add(u.toUpperCase())
   const gone = simulatorsToSleep({
     booted,
     ownerOf: (udid) => chatHoldingSimulator(udid),
     baseline: baseline(devices),
-    shown: new Set(openSimulators().map((o) => o.udid)),
+    // On screen means frames are going to a pane, not that a conversation once opened it.
+    shown: new Set(booted.filter((u) => isMirroring(u) || named.has(u.toUpperCase()))),
     agentRunning,
     idleSince,
-    now
+    now,
+    idleMs: SIM_TURN_IDLE_MS
   })
-  for (const udid of gone) {
-    releaseSimulatorHelpers(udid)
-    await run('xcrun', ['simctl', 'shutdown', udid], { timeout: 60_000 }).catch(() => {})
-    idleSince.delete(udid)
-    const name = devices.find((d) => d.udid === udid)?.name ?? udid.slice(0, 8)
-    healthLog(`simulator ${name} (${udid.slice(0, 8)}) shut down: unused for 10 minutes`)
+  for (const udid of gone) await shutDown(udid, "its agent's turn ended 3 minutes ago", devices)
+  return gone
+}
+
+/**
+ * Before an agent boots `udid`: keep to MAX_BOOTED (sim-idle.ts) by shutting down the least
+ * recently used simulator whose agent is idle. Returns a sentence for the tool's reply when
+ * the cap could not be kept (every other one in use), else ''.
+ */
+export async function makeRoomForBoot(udid: string, chatId?: string): Promise<string> {
+  if (!idleRulesOn()) return ''
+  try {
+    const devices = await scanSimulators()
+    const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
+    if (await simulatorAppOpen()) return ''
+    const named = await namedByCommands(booted)
+    for (const u of booted) if (busyWithAnyUser(u)) named.add(u.toUpperCase())
+    const owned = new Map(simOwners.entries().map(([u, o]) => [u.toUpperCase(), o.at]))
+    const room = roomForBoot(
+      {
+        booted,
+        ownerOf: (u) => chatHoldingSimulator(u),
+        baseline: baseline(devices),
+        mirroring: isMirroring,
+        generating: agentRunning,
+        inUse: named,
+        lastUsed: (u) =>
+          owned.get(u.toUpperCase()) ?? devices.find((d) => d.udid === u)?.lastUsedAt ?? 0,
+        selfChat: chatId
+      },
+      udid
+    )
+    for (const u of room.shutDown) await shutDown(u, 'room for another (at most 2 booted)', devices)
+    return room.over
+      ? `${booted.length} simulators are already booted and in use, so this makes ${booted.length + 1}: each is a whole iOS and slows the Mac. Shut this one down (or let it go idle) as soon as you are done.`
+      : ''
+  } catch {
+    return ''
   }
+}
+
+/** A conversation closed or deleted: its simulators go now, unless a pane shows one. */
+export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
+  if (!idleRulesOn()) return []
+  const devices = await scanSimulators().catch(() => [] as SimInfo[])
+  const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
+  if (await simulatorAppOpen()) return []
+  const named = await namedByCommands(booted)
+  // Not one another conversation still shares, nor one a running command (a test) names.
+  const gone = simulatorsOfChat(chatId, booted, (u) => chatHoldingSimulator(u), isMirroring).filter(
+    (u) => !named.has(u.toUpperCase()) && !chatsOnSimulator(u).some((c) => c !== chatId)
+  )
+  for (const udid of gone) await shutDown(udid, 'its conversation was closed', devices)
   return gone
 }
 

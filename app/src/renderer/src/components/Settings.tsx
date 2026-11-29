@@ -1,3 +1,5 @@
+import { defaultSlots } from '../../../shared/heavy-jobs'
+import { visiblePoll } from '../lib/sight'
 import type { ComputerStatus } from '../../../preload'
 import {
   DOT_HOTKEYS,
@@ -1436,6 +1438,34 @@ export function Settings({
     return id ? s.tree.flatMap((g) => g.workspaces).find((w) => w.id === id) : undefined
   })
   const [diagCopied, setDiagCopied] = useState(false)
+  // "Superagent is using X% CPU, Y GB for agent folders": the folders once on entering Advanced
+  // (du walks gigabytes), the CPU every few seconds while the window can be seen.
+  // The CPU comes at once; the folders' size arrives when du is done (or "unknown" after a time limit).
+  const [usage, setUsage] = useState<{ cpu: number; folderBytes?: number | null } | null>(null)
+  const [gov, setGov] = useState<import('../../../shared/heavy-jobs').GovernorSettings | null>(null)
+  const [cores, setCores] = useState(0)
+  useEffect(() => {
+    if (section !== 'advanced') return
+    let alive = true
+    let folders: number | null | undefined
+    void window.cove.governorSettings?.().then((g) => alive && setGov(g))
+    void window.cove.governorLoad?.().then((m) => alive && setCores(m.cores))
+    const cpu = (): void => {
+      void window.cove
+        .perfUsage?.()
+        .then((u) => alive && setUsage({ cpu: u.cpu, folderBytes: folders }))
+    }
+    cpu()
+    void window.cove.perfUsage?.({ folders: true }).then((u) => {
+      folders = u.folderBytes
+      if (alive) setUsage({ cpu: u.cpu, folderBytes: folders })
+    })
+    const stop = visiblePoll(cpu, 3000)
+    return () => {
+      alive = false
+      stop()
+    }
+  }, [section])
   /** Measured on entering Advanced, not on every render — du walks gigabytes. */
   const [storage, setStorage] = useState<{ key: string; label: string; bytes: number }[] | null>(
     null
@@ -2178,6 +2208,51 @@ export function Settings({
           {section === 'keyboard' && <KeyboardSettings />}
           {section === 'advanced' && (
             <section className="settings-section">
+              <Row
+                title="What Superagent uses"
+                desc="All of its processes together, as Activity Monitor counts them (100% is one core), and the copies agents work in (each project's .worktrees), not counting node_modules and build caches: copies share the main checkout's node_modules."
+              >
+                <span className="settings-usage" data-testid="settings-usage">
+                  {usage
+                    ? `Superagent is using ${usage.cpu}% CPU, ${usage.folderBytes === undefined ? '…' : usage.folderBytes === null ? 'unknown' : fmtBytes(usage.folderBytes)} for agent folders`
+                    : 'Measuring…'}
+                </span>
+              </Row>
+              <Row
+                title="Hold back agents when the Mac is busy"
+                desc="While the Mac's load is high (over one and a half times its cores), builds and test runs go one at a time and the Conductor waits before keeping agents going (ten minutes at most). Off: agents run as they ask."
+              >
+                <Toggle
+                  checked={gov?.holdBack ?? true}
+                  onChange={(v) =>
+                    gov && void window.cove.governorSet({ ...gov, holdBack: v }).then(setGov)
+                  }
+                />
+              </Row>
+              <Row
+                title="Heavy jobs at once"
+                desc="Builds, type checks, test suites, e2e runs and installs started by agents. More wait their turn, and the agent's card says so with Run now. Applies at once."
+              >
+                <select
+                  className="settings-select"
+                  aria-label="Heavy jobs at once"
+                  data-testid="settings-heavy-slots"
+                  value={String(gov?.slots ?? 'auto')}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    const slots = v === 'auto' || v === 'none' ? v : (Number(v) as 2 | 3 | 4)
+                    if (gov) void window.cove.governorSet({ ...gov, slots }).then(setGov)
+                  }}
+                >
+                  <option value="auto">
+                    Automatic{cores ? ` (${defaultSlots(cores)} on this Mac)` : ''}
+                  </option>
+                  <option value="2">2</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="none">No limit</option>
+                </select>
+              </Row>
               <Row
                 stacked
                 title="Storage"

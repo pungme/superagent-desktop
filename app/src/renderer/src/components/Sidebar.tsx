@@ -1,3 +1,4 @@
+import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -1758,11 +1759,11 @@ function useAllChats(): Chat[] {
     load()
     const onIdle = (): void => load()
     window.addEventListener('cove:workspace-idle', onIdle)
-    const t = setInterval(load, 5000)
+    const stop = visiblePoll(load, 5000)
     return () => {
       alive = false
       window.removeEventListener('cove:workspace-idle', onIdle)
-      clearInterval(t)
+      stop()
     }
   }, [])
   return chats
@@ -2643,11 +2644,12 @@ function ConductorSection(): React.JSX.Element | null {
     }
     load()
     const off = window.cove.onConductorChanged(load)
-    const t = window.setInterval(load, 5000)
+    // Changes are pushed (conductor:changed); this is a safety net, never while nobody can see it.
+    const stop = visiblePoll(load, 30_000)
     return () => {
       alive = false
       off()
-      window.clearInterval(t)
+      stop()
     }
   }, [tree])
   if (rows.length === 0) return null

@@ -131,7 +131,8 @@ describe('simulators left booted by conversations', () => {
     const idleSince = new Map<string, number>()
     expect(simulatorsToSleep(ctx({ idleSince, now: 0 }))).toEqual([])
     expect(simulatorsToSleep(ctx({ idleSince, now: SIM_IDLE_MS - 1 }))).toEqual([])
-    expect(simulatorsToSleep(ctx({ idleSince, now: SIM_IDLE_MS }))).toEqual([A, B, NEW])
+    // NEW is nobody's: it may be one the person booted by hand after launch, so it is left alone.
+    expect(simulatorsToSleep(ctx({ idleSince, now: SIM_IDLE_MS }))).toEqual([A, B])
   })
   it('never one the person started, one on screen, or one whose agent is working', () => {
     const idleSince = new Map<string, number>()
@@ -140,8 +141,8 @@ describe('simulators left booted by conversations', () => {
         ctx({ idleSince, now, shown: new Set([B]), agentRunning: (id) => id === 'chat-a' })
       )
     c(0)
-    // MINE (there at the first look, nobody's) is never on the list.
-    expect(c(SIM_IDLE_MS * 2)).toEqual([NEW])
+    // Nobody's (MINE, there at the first look, and NEW, booted later by hand) is never on the list.
+    expect(c(SIM_IDLE_MS * 2)).toEqual([])
   })
   it('starts the wait over when it is used again in between', () => {
     const idleSince = new Map<string, number>()

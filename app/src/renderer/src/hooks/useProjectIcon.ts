@@ -55,6 +55,18 @@ function remember(key: string, icon: ProjectIconState): void {
  */
 const inFlight = new Map<string, Promise<ProjectIconState>>()
 const fetched = new Set<string>()
+/**
+ * An agent finishing in a project reads its icon again at most this often (and main keeps the same
+ * gap): with many agents, a turn ended every few seconds and each one re-walked the project folder.
+ */
+export const FORCE_GAP_MS = 10 * 60_000
+const forcedAt = new Map<string, number>()
+/** Whether an idle refresh of this project should go to disk now (and note it if so). Pure but for the map. */
+export function mayForce(key: string, now = Date.now()): boolean {
+  if (now - (forcedAt.get(key) ?? -Infinity) < FORCE_GAP_MS) return false
+  forcedAt.set(key, now)
+  return true
+}
 function fetchIcon(
   key: string,
   workspaceId: string,
@@ -100,8 +112,9 @@ export function useProjectIcon(workspaceId: string, path: string, kind: string):
         .catch(() => {})
     }
     refresh(false)
-    // The agent finished in this project: its files may have changed, read again.
-    const onIdle = idleFor(workspaceId, () => refresh(true))
+    // The agent finished in this project: its files may have changed, read again (not more than
+    // every FORCE_GAP_MS for the project, however many rows show it and agents finish).
+    const onIdle = idleFor(workspaceId, () => mayForce(key) && refresh(true))
     window.addEventListener('cove:workspace-idle', onIdle)
     return () => {
       alive = false

@@ -1,3 +1,4 @@
+import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -27,6 +28,7 @@ import { createProgress } from './agent-progress'
 import {
   cachedGit,
   forgetGit,
+  touchGit,
   freshGit,
   pullMain,
   setGitUpdateHandler,
@@ -775,6 +777,7 @@ export function watchConductor(
       limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
     onLimit: (chatId) => checkMovedOffLimit(chatId),
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
+    loaded: () => macIsLoaded(),
     delayMs: keepDelayMs
   })
   keeperPending = (id) => keeper.pending(id)
@@ -810,6 +813,14 @@ export function watchConductor(
       }
     }
     if (data.kind === 'assistant' && data.text) lastReply.set(chatId, data.text)
+    // A tool ran or a turn ended: the copy may have changed. Read again on the next look (not now).
+    if (data.kind === 'tool_result' || data.kind === 'turn_end') {
+      try {
+        if (conductorOfWorker(getDb(), chatId)) touchGit(getChat(chatId)?.cwd)
+      } catch {
+        // the store is gone (quitting)
+      }
+    }
     if (data.kind === 'turn_end') {
       const text = lastReply.get(chatId)
       lastReply.delete(chatId)
@@ -841,6 +852,15 @@ export function watchConductor(
       } catch {
         // the store is gone (quitting)
       }
+    }
+  }) as never)
+  // Starting or stopping work changes a card's status without changing the list: say so, so the
+  // windows need not poll for it.
+  logBus.on('busy', (({ chatId }: { chatId: string }) => {
+    try {
+      touch(chatId)
+    } catch {
+      // the store is gone (quitting)
     }
   }) as never)
   hookBus.on('approval', (({
@@ -1121,7 +1141,8 @@ function behindFact(info: ConductorInfo): GitFacts | null {
   ]
   let best: GitFacts | null = null
   for (const cwd of cwds) {
-    const g = cachedGit(cwd ?? null, 60_000)
+    // Kept fresh by the sessions' own looks (and the fetch); this never asks git by itself.
+    const g = cachedGit(cwd ?? null, 10 * 60_000)
     if (g.behind && (!best || g.behind > (best.behind ?? 0))) best = g
   }
   return best
@@ -1151,10 +1172,11 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
   const db = getDb()
   return listSessions(db, info.workspaceId, { includeClosed }).map((r) => {
     const cwd = getChat(r.chatId)?.cwd ?? null
-    // A session that is not at work changes slowly: look at it less often.
+    // A closed session every half hour (a merge may land it), an idle one every 5 min, a working one
+    // every minute; its agent's writes and turn ends mark it sooner (touchGit, in watchConductor).
     const git = cachedGit(
       cwd,
-      r.closedAt != null ? 60_000 : isGenerating(r.chatId) ? 5_000 : 20_000
+      r.closedAt != null ? 30 * 60_000 : isGenerating(r.chatId) ? 60_000 : 5 * 60_000
     )
     // A limit line is not where the work stands (the card says so with its own chip).
     const summary = r.summary && !limitLine(r.summary) ? r.summary : ''
@@ -1205,6 +1227,11 @@ function stateFields(
 ): Pick<ConductorSession, 'status' | 'state' | 'stateWhy'> {
   const { state, why } = statusOfRow(r, unmerged)
   return { status: legacyStatus(state), state, ...(why ? { stateWhy: why } : {}) }
+}
+
+/** A closed session's simulators go too (loaded lazily: simulator.ts is a big graph). */
+function shutDownSimulatorsOf(chatId: string): Promise<unknown> {
+  return import('./sim-cleanup').then((m) => m.shutDownSimulatorsOf(chatId))
 }
 
 /** This agent's heavy job, from the gate: running, or waiting with N ahead of it. */
@@ -1531,7 +1558,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   if (ws?.path) {
     // From the cache: this runs in front of every message, and git must never hold one up.
-    const g = cachedGit(ws.path, 15_000)
+    const g = cachedGit(ws.path, 60_000)
     if (g.branch)
       parts.push(
         `Project git: ${g.branch}${g.files?.length ? `, ${g.files.length} file(s) changed against main` : ', nothing changed against main'}.`
@@ -1889,6 +1916,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         }
       }
       closeSession(getDb(), s.chatId)
+      void shutDownSimulatorsOf(s.chatId).catch(() => undefined)
       forgetHeld(s.chatId)
       // What it did stays known after it is gone from the list: its record, plus how it ended.
       recordSession(s.chatId)
@@ -2369,6 +2397,7 @@ export function conductorSessionAction(
     if (action === 'close') {
       closeSession(db, chatId)
       forgetHeld(chatId)
+      void shutDownSimulatorsOf(chatId).catch(() => undefined)
     } else if (action === 'reopen') reopenSession(db, chatId)
     else disconnectChat(db, chatId)
   }
@@ -2604,6 +2633,18 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
 }
 
 export function registerConductorIpc(): void {
+  // A heavy job started, finished or is waiting: that session's Conductor looks again.
+  setGovernorChangeHandler((ids) => {
+    const seen = new Set<string>()
+    for (const id of ids) {
+      const c = conductorOfWorker(getDb(), id)
+      if (c && !seen.has(c.workspaceId)) {
+        seen.add(c.workspaceId)
+        changed(c.workspaceId)
+      }
+    }
+  })
+  ipcMain.handle('governor:load', () => macLoad())
   // A background git read that found a session changed: every open Conductor looks again.
   setGitUpdateHandler(() => {
     for (const o of conductorOverview()) changed(o.workspaceId)
@@ -2722,6 +2763,7 @@ export function registerConductorIpc(): void {
   ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
   ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {
     closeSession(getDb(), String(chatId))
+    void shutDownSimulatorsOf(String(chatId)).catch(() => undefined)
     forgetHeld(String(chatId))
     changed(String(ws))
   })

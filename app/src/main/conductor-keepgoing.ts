@@ -42,7 +42,15 @@ export interface KeeperDeps {
   onLimit?: (chatId: string) => void
   /** How long a session has to stay idle before it is read; lets a queued message or a stop win. */
   delayMs?: number
+  /** The Mac is loaded (governor.ts): a nudge waits, LOAD_RETRY_MS at a time, up to MAX_LOAD_WAITS. */
+  loaded?: () => boolean
+  /** Tests shorten the wait for the load to fall. */
+  loadRetryMs?: number
 }
+
+export const LOAD_RETRY_MS = 60_000
+/** Ten minutes at most: a Mac that stays loaded still gets its sessions kept going, one at a time. */
+export const MAX_LOAD_WAITS = 10
 
 interface Turn {
   reply: string
@@ -63,6 +71,7 @@ export function createKeeper(deps: KeeperDeps): {
   const nudging = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const told = new Map<string, string>()
+  const loadWaits = new Map<string, number>()
 
   const blank = (): Turn => ({ reply: '', tools: 0, ok: true })
 
@@ -94,9 +103,27 @@ export function createKeeper(deps: KeeperDeps): {
       return null
     }
 
+    const verdict = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
+    // Keeping it going would start more work on a Mac that is already loaded: look again later.
+    if (verdict.kind === 'continue' && deps.loaded?.()) {
+      const n = (loadWaits.get(chatId) ?? 0) + 1
+      if (n <= MAX_LOAD_WAITS) {
+        loadWaits.set(chatId, n)
+        turns.set(chatId, turn)
+        clearTimeout(timers.get(chatId))
+        timers.set(
+          chatId,
+          setTimeout(() => {
+            timers.delete(chatId)
+            void check(chatId).catch(() => undefined)
+          }, deps.loadRetryMs ?? LOAD_RETRY_MS)
+        )
+        return null
+      }
+    }
+    loadWaits.delete(chatId)
     const run = runs.get(chatId) ?? freshRun()
     runs.set(chatId, run)
-    const verdict = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
     const decision = decide(run, verdict, { tools: turn.tools, reply: turn.reply })
     const label = row.ticketNumber != null ? ticketLabel(row.ticketNumber) : 'a session'
     const name = row.title || label
@@ -142,6 +169,12 @@ export function createKeeper(deps: KeeperDeps): {
       if (at !== undefined && Date.now() - at < 30_000) return
       runs.delete(chatId)
       told.delete(chatId)
+      // The person (or Main) wrote: a check still pending for the last turn, or waiting out the
+      // Mac's load, is about a turn that is over. Dropped, so it cannot read or eat the new one.
+      clearTimeout(timers.get(chatId))
+      timers.delete(chatId)
+      turns.delete(chatId)
+      loadWaits.delete(chatId)
       return
     }
     if (data.kind === 'tool') {

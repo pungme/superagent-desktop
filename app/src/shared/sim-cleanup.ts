@@ -129,7 +129,9 @@ export function simulatorsToSleep(c: SleepContext): string[] {
   for (const udid of [...c.idleSince.keys()]) if (!booted.has(udid)) c.idleSince.delete(udid)
   for (const udid of c.booted) {
     const owner = c.ownerOf(udid)
-    const ours = owner !== null || !c.baseline.has(udid)
+    // Only a conversation's own: one nobody owns is the person's (booted by hand or from Xcode),
+    // whenever it appeared, and is never put to sleep.
+    const ours = owner !== null
     const inUse = c.shown.has(udid) || (owner !== null && c.agentRunning(owner))
     if (!ours || inUse) {
       c.idleSince.delete(udid)

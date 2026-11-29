@@ -1,3 +1,5 @@
+import { installBeforeShell } from './agent-folders'
+import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { EventEmitter } from 'events'
@@ -188,7 +190,12 @@ async function decidePermission(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const preview = toolPreview(toolName, body.tool_input)
+  // A heavy command took its build slot in PreToolUse; nobody else should wait while the person
+  // decides. Given back now, taken again (in turn) only if they say yes.
+  const chatId = toolName === 'Bash' ? getChatIdBySession(sessionId) : null
+  const paused = chatId ? gate.pauseChat(chatId) : []
   const approved = await requestApproval(workspaceId, sessionId, toolName, preview, 'permission')
+  if (approved) for (const j of paused) await gate.acquire(j).catch(() => undefined)
   return JSON.stringify({
     hookSpecificOutput: {
       hookEventName: 'PermissionRequest',
@@ -267,7 +274,28 @@ const DENY_JSON = (reason: string): string =>
  * to block. Fail-open: anything we can't reason about is allowed, so the gate can
  * never wedge the agent.
  */
-async function decidePreTool(workspaceId: string, body: Record<string, unknown>): Promise<string> {
+async function decidePreTool(
+  workspaceId: string,
+  body: Record<string, unknown>,
+  gone: () => boolean = () => false
+): Promise<string> {
+  const verdict = await judgePreTool(workspaceId, body)
+  // Allowed, and heavy (a build, a test suite, an install…): it waits for a shared slot first, so
+  // eight agents do not build at once (governor.ts). Ordinary commands never wait.
+  if (verdict === '' && body.tool_name === 'Bash') {
+    const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
+    await heavyBeforeTool(
+      'Bash',
+      body.tool_input,
+      sessionId ? getChatIdBySession(sessionId) : null,
+      body.tool_use_id,
+      gone
+    ).catch(() => undefined)
+  }
+  return verdict
+}
+
+async function judgePreTool(workspaceId: string, body: Record<string, unknown>): Promise<string> {
   const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
@@ -283,6 +311,18 @@ async function decidePreTool(workspaceId: string, body: Record<string, unknown>)
     typeof body.cwd === 'string' ? body.cwd : undefined
   ).catch(() => null)
   if (held) return DENY_JSON(held)
+  // An install in an agent's copy: share the main checkout's node_modules instead of a 1 GB install
+  // per agent (agent-folders.ts).
+  if (toolName === 'Bash') {
+    const cmd = (body.tool_input as { command?: unknown } | undefined)?.command
+    const installCwd =
+      typeof body.cwd === 'string' ? body.cwd : chatId ? getChat(chatId)?.cwd : undefined
+    const shared =
+      typeof cmd === 'string'
+        ? await installBeforeShell(cmd, installCwd ?? undefined).catch(() => null)
+        : null
+    if (shared) return DENY_JSON(shared)
+  }
   // A watcher too many: the agent is told to stop one first.
   const crowded = backgroundCapBeforeTool(toolName, body.tool_input, chatId)
   if (crowded) return DENY_JSON(crowded)
@@ -513,7 +553,16 @@ export function startHookServer(): Promise<string> {
     // read by Claude Code ('' = allow, deny JSON = block). Everything else is a
     // fire-and-forget status ping answered with 'ok'.
     if (event === 'PreToolUse') {
-      const verdict = await decidePreTool(workspaceId, body)
+      // The agent went away while its command waited for a build slot (killed, crashed, curl gave
+      // up): its place in the queue goes too, so nobody waits behind a command that will never run.
+      const toolUseId = typeof body.tool_use_id === 'string' ? body.tool_use_id : ''
+      let gone = false
+      res.on('close', () => {
+        if (res.writableFinished) return
+        gone = true
+        if (toolUseId) gate.cancel(toolUseId)
+      })
+      const verdict = await decidePreTool(workspaceId, body, () => gone)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
       return
     }

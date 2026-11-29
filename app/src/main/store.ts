@@ -2560,6 +2560,9 @@ function registerStoreIpcTail(): void {
     broadcastToWindows('projects:changed', {})
     const { pushChats } = await import('./companion')
     pushChats()
+    // Its simulators have nobody left to use them.
+    const { shutDownSimulatorsOf } = await import('./sim-cleanup')
+    void shutDownSimulatorsOf(id).catch(() => undefined)
   })
   ipcMain.handle(
     'chat:update',

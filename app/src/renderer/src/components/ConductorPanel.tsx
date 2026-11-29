@@ -1,3 +1,6 @@
+import { MacLoadLine } from './MacLoad'
+import { visiblePoll } from '../lib/sight'
+import { useMotionBudget } from '../lib/conductor-motion'
 import { ProgressEdge, ProgressText } from './AgentProgress'
 import { Choices } from './Choices'
 import './conductor-compact.css'
@@ -238,14 +241,12 @@ export function ConductorPanel({
   useEffect(() => {
     load()
     const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
-    // A worker starts and stops working without any change to the list: look again now and then,
-    // but not while the window is hidden.
-    const t = setInterval(() => {
-      if (!document.hidden) load()
-    }, 5000)
+    // Starting and stopping work is pushed (conductor:changed on busy); this is only a safety net,
+    // and never while nobody can see the window.
+    const stop = visiblePoll(load, 30_000)
     return () => {
       off()
-      clearInterval(t)
+      stop()
     }
   }, [workspaceId, load])
 
@@ -367,6 +368,8 @@ export function ConductorPanel({
     document.addEventListener('visibilitychange', set)
     return () => document.removeEventListener('visibilitychange', set)
   }, [])
+  // Only cards on screen move, and only a few (lib/conductor-motion.ts).
+  useMotionBudget(treeRef)
   // Height of the tree, so the light on the spine runs its whole length.
   useLayoutEffect(() => {
     const t = treeRef.current
@@ -617,6 +620,32 @@ export function ConductorPanel({
               <span className="cr-line live">
                 <i className="cr-live" />
                 {summaryLine(doing)}
+              </span>
+            )}
+            {s.slot?.state === 'waiting' && (
+              // The pill says it waits for a build slot; this lets the person run it anyway.
+              <span className="cr-line cr-slot waiting" data-testid="conductor-slot">
+                {s.slot.ahead ? `${s.slot.ahead} ahead` : 'Next'}
+                {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
+                <span
+                  role="button"
+                  tabIndex={0}
+                  className="cr-slot-skip"
+                  data-testid="conductor-slot-skip"
+                  title="Let this one run now, over the limit"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void window.cove.governorSkip(s.chatId)
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' && e.key !== ' ') return
+                    e.preventDefault()
+                    e.stopPropagation()
+                    void window.cove.governorSkip(s.chatId)
+                  }}
+                >
+                  Run now
+                </span>
               </span>
             )}
             {(hasChips || s.review) && (
@@ -1037,6 +1066,7 @@ export function ConductorPanel({
             )}
           </div>
           <MacBusyLine load={state.load} />
+          <MacLoadLine titleOf={(id) => state.sessions.find((x) => x.chatId === id)?.title ?? ''} />
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
@@ -1208,7 +1238,12 @@ export function ConductorPanel({
       {!!state.watches?.length && (
         <div className="cd-watches" data-testid="conductor-watches">
           {state.watches.map((w) => (
-            <p className="cd-watch" key={w.id} title={`Then: ${w.then}`} data-testid="conductor-watch">
+            <p
+              className="cd-watch"
+              key={w.id}
+              title={`Then: ${w.then}`}
+              data-testid="conductor-watch"
+            >
               <span className="cd-watch-ico" aria-hidden="true">
                 ⏱
               </span>
@@ -1223,7 +1258,12 @@ export function ConductorPanel({
                   onClick={() => void window.cove.conductorCancelWatch(workspaceId, w.id)}
                 >
                   <svg viewBox="0 0 16 16" width="9" height="9" aria-hidden="true">
-                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                    <path
+                      d="M4 4l8 8M12 4l-8 8"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
                   </svg>
                 </button>
               )}
