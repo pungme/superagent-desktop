@@ -186,39 +186,7 @@
   right: 8px;
 }
 
-/* The dot on the card's edge at row 1's middle; the wire ends in it. */
-.cd-list .cd-tree.cards:not(.compact) .cr-dot {
-  top: 14.5px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr::before {
-  top: -4px;
-  height: 23px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-flow {
-  animation-name: cr-flow-compact-card;
-}
-@keyframes cr-flow-compact-card {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0);
-  }
-  10% {
-    opacity: 1;
-  }
-  45% {
-    opacity: 1;
-    transform: translate(0, 21px);
-  }
-  70% {
-    opacity: 0.95;
-    transform: translate(7px, 23px);
-  }
-  85%,
-  100% {
-    opacity: 0;
-    transform: translate(17px, 23px);
-  }
-}
+/* The dot, the branch and the working light follow row 1 by themselves (conductor-wires.css). */
 
 .cd-list .cd-tree.cards:not(.compact) .cr-bloom,
 .cd-list .cd-tree.cards:not(.compact) .cr.needs-you::after {
@@ -290,9 +258,7 @@
 .cd-list .cd-tree.cards:not(.compact) .cr-rest-in > :first-child {
   margin-top: 3px;
 }
-.cd-list .cd-tree.cards:not(.compact) .cr-open,
-.cd-list .cd-tree.cards:not(.compact) .cr-dot,
-.cd-list .cd-tree.cards:not(.compact) .cr::before {
+.cd-list .cd-tree.cards:not(.compact) .cr-open {
   transition:
     padding 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
     top 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
@@ -332,13 +298,6 @@
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill {
   font-size: 10.5px;
   font-weight: 500;
-}
-/* The dot and the wire's end follow row 1's middle: 6px padding + half of the 20px row. */
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-dot {
-  top: 11.5px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr.slim::before {
-  height: 20px;
 }
 /* Done is the quietest. */
 .cd-list .cd-tree.cards:not(.compact) .cr.slim.done {
@@ -403,8 +362,7 @@
     animation: none;
   }
   .cd-list .cd-tree.cards:not(.compact) .cr-rest,
-  .cd-list .cd-tree.cards:not(.compact) .cr-open,
-  .cd-list .cd-tree.cards:not(.compact) .cr-dot {
+  .cd-list .cd-tree.cards:not(.compact) .cr-open {
     transition: none;
   }
 }

@@ -1,0 +1,223 @@
+/* ── The agents list's wires (full list and compact column) ─────────────────────────────────
+   One source on the Conductor chat's edge, a spine in a lane of its own, and a branch from the
+   spine into each card's dot. Set after the user's screenshots of 2026-11-29: the node had to stay
+   on the chat when the list scrolls, the spine must not run on top of the column divider, and the
+   dot sat off the wire with a diagonal stub beside it.
+
+   - The source (.cd-root) is sticky: it stays at the top of the list's view while cards scroll
+     past. A mask on the list (fixed to the list, not the scrolled content) hides the gutter above
+     it, so nothing of a card that went by shows there. No colour is painted over anything (the
+     list's background is translucent over the window's vibrancy) and scrolling runs no script.
+   - The spine is one element (.cd-spine) from the source's bend to where the last card's branch
+     starts to curve (measured: --spine-end), so it never changes colour or width along its length.
+     Each branch is one quarter curve leaving it tangentially, and scrolls away with its card.
+   - Branch, dot and the working light are placed from the card's first row (its topic tile, an
+     anchor scoped to the card), not from pixel heights: cards are being redesigned.
+   - Lines are 1px at 1x and 1.5px (three device pixels) at 2x. The dot and the branch's end are
+     placed from the same anchor value, so they meet exactly; the wire colour is opaque, so where
+     two pieces overlap nothing darkens. */
+
+.cd-list:is(.cards, .compact) {
+  --lane: 15px; /* card's left edge to the spine's left edge */
+  --ww: 1px; /* wire width */
+  --dot: 9px;
+  --r: 8px; /* the branch's bend */
+  --gap: 14px; /* between cards */
+  --node-x: 8.5px; /* the source's centre: its ring touches the Conductor chat's edge */
+  --node-y: 10px;
+  --anchor-h: 26px;
+  --sticky-y: 4px; /* where a sticky box stops: the list's top padding */
+  --wire: color-mix(in srgb, #7f7f7f 62%, var(--bg-content));
+}
+@media (min-resolution: 2dppx) {
+  .cd-list:is(.cards, .compact) {
+    --ww: 1.5px;
+  }
+}
+.cd-tree.cards {
+  /* Opaque (the lists' own --wire is a translucent grey, which darkens where two pieces meet). */
+  --wire: color-mix(in srgb, #7f7f7f 62%, var(--bg-content));
+  --pad-t: 6px;
+  padding-top: var(--pad-t);
+  /* Under a device pixel, so the spine lands on whole pixels (lib/wire-snap.ts). */
+  translate: var(--snap-x, 0px) 0;
+}
+/* A narrow agents column keeps the gutter wide enough for the spine to stay clear of the divider
+   (which sits about 14px into it): spine 31px in, 16+ px from the divider. */
+@container cdcol (max-width: 460px) {
+  .split-main.conductor .cd-list.cards {
+    --gut: 46px;
+  }
+}
+.cd-list.compact {
+  --gap: 6px;
+  --node-y: 9px;
+  --anchor-h: 22px;
+  --sticky-y: 0px;
+}
+.cd-tree.cards.compact {
+  --pad-t: 4px;
+  padding-top: var(--pad-t);
+}
+
+/* The gutter above the pinned source is hidden: everything left of the cards above the source's
+   ring, and the spine's lane above the source's wire (so no piece of spine pokes above its bend).
+   Three opaque layers make the visible part: the cards, the gutter below the ring, the lane
+   below the wire. */
+.split-main.conductor .cd-list.cards,
+.cd-list.compact {
+  --ny: calc(var(--sticky-y) + var(--node-y));
+  --lane-l: calc(var(--gut) - var(--lane) - var(--r) - 2px);
+  mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000), linear-gradient(#000, #000);
+  mask-repeat: no-repeat;
+  mask-position:
+    var(--gut) 0,
+    0 calc(var(--ny) - 8px),
+    var(--lane-l) calc(var(--ny) - var(--ww) / 2);
+  mask-size:
+    calc(100% - var(--gut)) 100%,
+    var(--lane-l) 100%,
+    calc(var(--gut) - var(--lane-l)) 100%;
+}
+
+/* Each card scopes its own first-row anchor. */
+.cd-tree.cards .cr {
+  anchor-scope: --cr-row;
+  margin-bottom: var(--gap);
+}
+.cd-tree.cards .cr-top > .cr-icon {
+  anchor-name: --cr-row;
+}
+
+/* The source: on the chat's edge, sticky at the top of the list's view. */
+.cd-tree.cards .cd-root {
+  position: sticky;
+  top: 0;
+  left: auto;
+  z-index: 3;
+  display: block;
+  width: var(--gut);
+  height: var(--anchor-h);
+  margin: 0 0 0 calc(-1 * var(--gut));
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  /* Around the bend only (away from the chat's shadow, where the list is plain --bg-content):
+     a card's spine passing under the source would show as a stub beside the curve. */
+  background: linear-gradient(var(--bg-content), var(--bg-content)) no-repeat
+    calc(var(--gut) - var(--lane) - var(--r) - 1px) 0 / calc(var(--r) + var(--ww) + 2px)
+    calc(var(--node-y) + var(--r));
+}
+.cd-tree.cards .cd-root::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--node-x) - 5.5px);
+  top: calc(var(--node-y) - 5.5px);
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--wire);
+  background: var(--bg-content);
+  box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.16);
+}
+/* Across the gutter and down into the spine, ending at the box's bottom: the first card's top. */
+.cd-tree.cards .cd-root::after {
+  content: '';
+  position: absolute;
+  left: var(--node-x);
+  right: calc(var(--lane) - var(--ww));
+  top: calc(var(--node-y) - var(--ww) / 2);
+  bottom: 0;
+  border-top: var(--ww) solid var(--wire);
+  border-right: var(--ww) solid var(--wire);
+  border-top-right-radius: var(--r);
+}
+
+/* The branch: one quarter curve off the spine, then straight into the dot on the card's edge. */
+.cd-tree.cards .cr::before {
+  content: '';
+  position: absolute;
+  left: calc(-1px - var(--lane));
+  top: auto;
+  width: calc(var(--lane) + 1px);
+  height: calc(var(--r) + var(--ww));
+  /* anchor() in an inset: here the distance from the card's bottom to the row's centre. */
+  bottom: calc(anchor(--cr-row center) - var(--ww) / 2 - var(--snap-y, 0px));
+  box-sizing: border-box;
+  border: 0;
+  border-left: var(--ww) solid var(--wire);
+  border-bottom: var(--ww) solid var(--wire);
+  border-bottom-left-radius: var(--r);
+  pointer-events: none;
+}
+/* The dot, centred on the card's border and on the wire's end. */
+.cd-tree.cards .cr-dot {
+  position: absolute;
+  z-index: 1;
+  left: calc(-0.5px - var(--dot) / 2);
+  top: calc(anchor(--cr-row center) - var(--dot) / 2 + var(--snap-y, 0px));
+  width: var(--dot);
+  height: var(--dot);
+  margin: 0;
+  box-shadow: 0 0 0 2px var(--bg-content);
+}
+
+/* Working: a small light runs down the spine and round the bend into the dot. */
+.cd-tree.cards .cr-flow {
+  left: calc(-1px - var(--lane) + var(--ww) / 2 - 1.5px);
+  top: calc(anchor(--cr-row center) - 1.5px - 22px + var(--snap-y, 0px));
+  animation-name: cr-wire-flow;
+}
+@keyframes cr-wire-flow {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  10% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 1;
+    transform: translate(0, 14px);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translate(2.3px, 19.7px);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: translate(9px, 22px);
+  }
+}
+
+/* The spine, and the light that runs down it while an agent works. It ends where the last
+   branch begins its curve; the source covers it at the top when the list is scrolled. */
+.cd-tree.cards .cd-spine {
+  left: calc(var(--gut) - var(--lane));
+  top: calc(var(--pad-t) + var(--anchor-h));
+  bottom: calc(var(--spine-end, 0px) + var(--r));
+  width: var(--ww);
+  background: var(--wire);
+}
+.cd-tree.cards .cd-spine-flow {
+  width: 100%;
+}
+
+/* A pulse leaves the source, runs the spine and turns into its card (positions measured on emit). */
+.cd-tree.cards .cd-pulses {
+  z-index: 4;
+}
+.cd-tree.cards .cd-pulse {
+  left: calc(var(--sp) - 3.5px);
+  top: calc(var(--y0) - 3.5px);
+}
+.cd-tree.cards .cd-ping {
+  left: calc(var(--nx) - 5.5px);
+  top: calc(var(--y0) - 5.5px);
+  width: 11px;
+  height: 11px;
+}

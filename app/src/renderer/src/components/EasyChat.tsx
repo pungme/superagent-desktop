@@ -6989,10 +6989,15 @@ export function EasyChat({
               )
             })()}
         </div>
+        {/* Its own strip under the transcript, not floating over it: drawn over the scroll area
+          it always sat on some line of text (the reviewer caught it on the Conductor's). The
+          strip shrinks the view from the bottom only, so what you are reading does not move. */}
         {!atBottom && items.length > 0 && (
-          <button className="easy-scrolldown" onClick={scrollToBottom} title="Scroll to bottom">
-            ↓
-          </button>
+          <div className="easy-scrolldown-bar">
+            <button className="easy-scrolldown" onClick={scrollToBottom} title="Scroll to bottom">
+              ↓
+            </button>
+          </div>
         )}
       </div>
       {dictation.error && (

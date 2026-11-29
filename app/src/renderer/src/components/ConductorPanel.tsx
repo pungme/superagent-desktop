@@ -5,6 +5,8 @@ import './card-motion.css'
 import { ProgressInline } from './AgentProgress'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
+import './conductor-wires.css'
+import { useWireSnap } from '../lib/wire-snap'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
@@ -55,14 +57,17 @@ import { useAgentFilter } from '../lib/agent-filter'
 interface Pulse {
   id: number
   dir: 'send' | 'back'
+  /** Down the spine from the source to the card's row, then across to its dot (px). */
   y: number
   x: number
+  /** Where it starts: the source's row, the spine's centre, the source's centre (tree px). */
+  y0: number
+  sp: number
+  nx: number
   dur: number
   delay: number
   color: string
 }
-/** A card's dot below its top edge when it cannot be measured: row 1's middle (agent-cards.css). */
-const CARD_DOT_Y = 20
 const STATUS_COLOR: Record<string, string> = {
   working: '#5b8def',
   'needs-you': '#e0912f',
@@ -324,17 +329,27 @@ export function ConductorPanel({
     if (!tree || !rowEl) return null
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduce || document.hidden) return 0
-    // The row's own dot (a slim row's and a full card's sit at different heights): its middle.
-    const dot = rowEl.querySelector<HTMLElement>('.cr-dot')?.getBoundingClientRect()
-    const mid = dot
-      ? dot.top + dot.height / 2 - rowEl.getBoundingClientRect().top
-      : mini
-        ? 19
-        : CARD_DOT_Y
-    const y = rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + mid - 9
+    // Measured, not assumed: the source is sticky (it moves with the scroll) and the dot sits on
+    // the card's first row, whatever height the card has (conductor-wires.css).
+    const root = tree.querySelector<HTMLElement>(':scope > .cd-root')
+    const dot = rowEl.querySelector<HTMLElement>('.cr-dot')
+    if (!root || !dot) return null
+    const cs = getComputedStyle(tree)
+    const v = (name: string): number => parseFloat(cs.getPropertyValue(name)) || 0
+    const tb = tree.getBoundingClientRect()
+    const rb = root.getBoundingClientRect()
+    const db = dot.getBoundingClientRect()
+    const nx = rb.left - tb.left + v('--node-x')
+    const y0 = rb.top - tb.top + v('--node-y')
+    const sp = rowEl.getBoundingClientRect().left - tb.left - v('--lane') + v('--ww') / 2
+    const y = db.top + db.height / 2 - tb.top - y0
+    const x = db.left + db.width / 2 - tb.left - sp
     const dur = Math.round(Math.min(900, 560 + Math.max(0, y) * 0.9))
     const id = ++pulseId.current
-    setPulses((p) => [...p.slice(-40), { id, dir, y: Math.max(0, y), dur, delay, color, x: 15 }])
+    setPulses((p) => [
+      ...p.slice(-40),
+      { id, dir, y: Math.max(0, y), x, y0, sp, nx, dur, delay, color }
+    ])
     window.setTimeout(() => setPulses((p) => p.filter((q) => q.id !== id)), delay + dur + 400)
     return dur
   }
@@ -421,6 +436,8 @@ export function ConductorPanel({
     reset: workspaceId,
     isSpawn: (id) => seen.current !== null && !seen.current.has(id)
   })
+  // The wires on whole device pixels (lib/wire-snap.ts).
+  useWireSnap(treeRef)
   // Height of the tree, so the light on the spine runs its whole length.
   useLayoutEffect(() => {
     const t = treeRef.current
@@ -528,7 +545,17 @@ export function ConductorPanel({
                     <ApprovalLine approval={s.approval} />
                   </span>
                 ) : (
-                  <span className="cr-line">{line}</span>
+                  <span className="cr-line">
+                    {line.split(/(\s+)/).map((w, i) =>
+                      i % 2 ? (
+                        w
+                      ) : w ? (
+                        <span key={i} className="cr-w">
+                          {w}
+                        </span>
+                      ) : null
+                    )}
+                  </span>
                 )}
                 {nudge && <NudgeChip chip={nudge} compact />}
                 {pics.length > 0 && (
@@ -1230,6 +1257,9 @@ export function ConductorPanel({
                       {
                         '--y': `${p.y}px`,
                         '--x': `${p.x}px`,
+                        '--y0': `${p.y0}px`,
+                        '--sp': `${p.sp}px`,
+                        '--sx': `${p.nx - p.sp}px`,
                         '--dur': `${p.dur}ms`,
                         '--delay': `${p.delay}ms`,
                         '--c': p.color
@@ -1241,7 +1271,9 @@ export function ConductorPanel({
                     style={
                       {
                         '--delay': `${p.dir === 'send' ? p.delay : p.delay + p.dur - 120}ms`,
-                        '--c': p.color
+                        '--c': p.color,
+                        '--y0': `${p.y0}px`,
+                        '--nx': `${p.nx}px`
                       } as React.CSSProperties
                     }
                   />

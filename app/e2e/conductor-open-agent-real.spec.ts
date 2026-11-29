@@ -120,7 +120,11 @@ test('real data: an opened agent among many', async () => {
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await expect(panel.locator('.cr.working')).toHaveCount(1, { timeout: 30_000 })
-    await expect(panel.locator('.cr.needs-you')).toHaveCount(1, { timeout: 30_000 })
+    // The asking agent needs you; real data may already hold others that do (saved marks, open asks).
+    await expect(panel.locator(`.cr.needs-you[data-chat="${asking}"]`)).toHaveCount(1, {
+      timeout: 30_000
+    })
+    expect(await panel.locator('.cr.needs-you').count()).toBeGreaterThanOrEqual(1)
     mkdirSync(OUT!, { recursive: true })
     const shot = async (name: string): Promise<void> => {
       await page.screenshot({ path: join(OUT!, `openagent-${name}.png`) })

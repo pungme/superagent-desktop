@@ -4085,14 +4085,17 @@ button {
   }
 }
 
+/* A strip of its own under the transcript (never over a line of text). */
+.easy-scrolldown-bar {
+  flex: none;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .easy-scrolldown {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--border-strong);
   border-radius: 50%;
   background: var(--bg-panel);
@@ -19932,39 +19935,6 @@ button.easy-run-agent {
   }
 }
 
-/* The narrow list: a dot and a short title, spine and elbows kept. */
-.cd-tree.mini {
-  padding-left: 18px;
-}
-.cd-tree.mini .cd-spine { left: 5px; }
-.cd-tree.mini .cd-root { left: 1px; }
-.cd-tree.mini .cd-grp-dot { left: -17px; }
-.cr.cr-mini {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  width: 100%;
-  min-height: 26px;
-  padding: 0 6px;
-  border: 0;
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: default;
-}
-.cr.cr-mini:hover { background: var(--hover); }
-.cr.cr-mini.here { background: var(--active, var(--hover)); }
-.cr.cr-mini::before {
-  left: -13px;
-  top: -4px;
-  width: 15px;
-  height: 17px;
-  border-bottom-left-radius: 8px;
-}
-.cr.cr-mini .cr-dot { margin-top: 0; }
-.cr.cr-mini .cr-title { font-size: 12.5px; }
-
 /* The agent's topic tile, before its title. */
 .cr-icon {
   flex: none;
@@ -19988,7 +19958,6 @@ button.easy-run-agent {
 .cr-icon.docs { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
 .cr-icon.chat { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
 .cr-top .cr-icon { align-self: center; }
-.cr.cr-mini .cr-icon { margin-left: -1px; }
 
 /* An agent's number, as the Conductor says it (#106): small and quiet. */
 .cd-num {
@@ -20060,16 +20029,6 @@ button.easy-run-agent {
   background: var(--text-tertiary);
   opacity: 0.7;
 }
-.cr-mini-card {
-  position: fixed;
-  z-index: 2900;
-  padding: 6px;
-  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
-  border-radius: 10px;
-  background: var(--bg-elevated, var(--bg));
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-}
-.cr-mini-card .at-strip { margin-top: 0; }
 .cr-pics { padding: 0 8px 6px 34px; }
 .cr-pics .at-strip { margin-top: 0; }
 
@@ -20104,7 +20063,6 @@ button.easy-run-agent {
   will-change: transform, opacity;
   animation: cd-pulse-out var(--dur) cubic-bezier(0.65, 0, 0.35, 1) var(--delay) both;
 }
-.cd-tree.mini .cd-pulse { left: 1.5px; }
 .cd-pulse.back {
   animation-name: cd-pulse-back;
 }
@@ -20132,7 +20090,6 @@ button.easy-run-agent {
   opacity: 0;
   animation: cd-ping 0.7s ease-out var(--delay) both;
 }
-.cd-tree.mini .cd-ping { left: 1px; }
 @keyframes cd-ping {
   0% { opacity: 0.9; transform: scale(1); }
   100% { opacity: 0; transform: scale(2.6); }
@@ -20175,9 +20132,8 @@ button.easy-run-agent {
   to { transform: none; opacity: 1; }
 }
 
-/* Needs you: a soft amber breath until answered. */
-.cr.needs-you:not(.cr-mini)::after,
-.cr.cr-mini.needs-you::after {
+/* Needs you: a soft amber breath until answered. (The :not() only keeps this rule's weight.) */
+.cr.needs-you:not(.cr-mini)::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -20227,20 +20183,12 @@ button.easy-run-agent {
   pointer-events: none;
   animation: cr-flow 2.4s ease-in-out infinite;
 }
-.cr.cr-mini .cr-flow { left: -14.5px; animation-name: cr-flow-mini; }
 @keyframes cr-flow {
   0% { opacity: 0; transform: translate(0, 0); }
   10% { opacity: 1; }
   45% { opacity: 1; transform: translate(0, 19px); }
   70% { opacity: 0.9; transform: translate(9px, 22px); }
   85%, 100% { opacity: 0; transform: translate(22px, 22px); }
-}
-@keyframes cr-flow-mini {
-  0% { opacity: 0; transform: translate(0, 0); }
-  10% { opacity: 1; }
-  45% { opacity: 1; transform: translate(0, 13px); }
-  70% { opacity: 0.9; transform: translate(6px, 16px); }
-  85%, 100% { opacity: 0; transform: translate(15px, 16px); }
 }
 .cd-spine-flow {
   position: absolute;
@@ -20297,8 +20245,7 @@ html[data-win-hidden] .cd-tree *::after {
 
 /* ── Agents as cards (wide list) ───────────────────────────────────────────────────────────
    Each agent is its own card. Its wire runs from the spine at the left to the status dot that
-   sits on the card's left edge (the baton pulses, the working light and the bloom all follow it).
-   The narrow list (.cd-tree.mini) keeps its compact rows. */
+   sits on the card's left edge (the baton pulses, the working light and the bloom all follow it). */
 .cd-filters-row {
   align-self: flex-start;
   margin: 2px 0 6px;
@@ -20307,15 +20254,6 @@ html[data-win-hidden] .cd-tree *::after {
   padding: 14px 7px 12px 22px;
   overflow-x: clip;
   --wire: rgba(127, 127, 127, 0.62);
-}
-.cd-tree.cards .cd-spine {
-  background: linear-gradient(to bottom, var(--wire) 0, var(--wire) calc(100% - 36px), transparent);
-  width: 1.5px;
-}
-.cd-tree.cards .cd-root {
-  width: 10px;
-  height: 10px;
-  left: 2.5px;
 }
 .cd-tree.cards .cr {
   margin: 0 0 10px;
@@ -20342,26 +20280,6 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-tree.cards .cr.closed {
   box-shadow: none;
   opacity: 0.8;
-}
-/* The wire: from the spine, bending into the dot on the card's edge. */
-.cd-tree.cards .cr::before {
-  left: -16px;
-  top: -4px;
-  width: 16px;
-  height: 25px;
-  border-left: 1.5px solid var(--wire);
-  border-bottom: 1.5px solid var(--wire);
-  border-bottom-left-radius: 10px;
-}
-.cd-tree.cards .cr-dot {
-  position: absolute;
-  left: -5px;
-  top: 16px;
-  width: 9px;
-  height: 9px;
-  margin: 0;
-  box-shadow: 0 0 0 3px var(--bg-content, var(--bg-panel));
-  z-index: 1;
 }
 .cd-tree.cards .cr-dot.shift::after {
   inset: 0;
@@ -20478,32 +20396,6 @@ html[data-win-hidden] .cd-tree *::after {
   padding: 4px 14px 22px 0;
   scrollbar-gutter: stable;
 }
-.split-main.conductor .cd-list.mini {
-  --gut: 14px;
-}
-/* The narrow list keeps its straight trunk. */
-.split-main.conductor .cd-tree.mini {
-  --wire: rgba(127, 127, 127, 0.62);
-  padding-left: calc(var(--gut) + 18px);
-}
-.split-main.conductor .cd-tree.mini::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 4px;
-  width: calc(var(--gut) + 4px);
-  height: 1.5px;
-  background: var(--wire);
-  pointer-events: none;
-}
-.split-main.conductor .cd-tree.mini .cd-spine { left: calc(var(--gut) + 5px); }
-.split-main.conductor .cd-tree.mini .cd-root { left: calc(var(--gut) + 1px); }
-.split-main.conductor .cd-tree.mini .cd-pulse {
-  left: calc(var(--gut) + 1.5px);
-  --sx: calc(-1 * var(--gut) - 4px);
-}
-.split-main.conductor .cd-tree.mini .cd-ping { left: calc(var(--gut) + 1px); }
-
 /* Header row: AGENTS and its count on the left, the filter tabs on the right. */
 .split-main.conductor .cd-list.cards .cd-listhead {
   gap: 10px 12px;
@@ -20528,44 +20420,6 @@ html[data-win-hidden] .cd-tree *::after {
   padding: 18px 8px 8px var(--gut);
   overflow-x: clip;
   overflow-y: visible;
-}
-.cd-tree.cards .cd-root {
-  left: -1px;
-  top: 3.5px;
-  width: 11px;
-  height: 11px;
-  background: var(--bg-content, #fff);
-  border: 2px solid var(--wire);
-  box-sizing: border-box;
-  box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.16);
-  z-index: 2;
-}
-/* The wire from the node: across the gutter, curving down into the spine. */
-.cd-tree.cards::before {
-  content: '';
-  position: absolute;
-  left: 9px;
-  top: 8.25px;
-  width: calc(var(--gut) - 15px - 9px + 0.75px);
-  height: 18px;
-  border-top: 1.5px solid var(--wire);
-  border-right: 1.5px solid var(--wire);
-  border-top-right-radius: 16px;
-  pointer-events: none;
-}
-.cd-tree.cards .cd-spine {
-  left: calc(var(--gut) - 15px);
-  top: 26px;
-}
-.cd-tree.cards .cd-pulse {
-  left: calc(var(--gut) - 15px - 3px);
-  --sx: calc(-1 * var(--gut) + 20px);
-}
-.cd-tree.cards .cd-ping {
-  left: -1px;
-  top: 3.5px;
-  width: 11px;
-  height: 11px;
 }
 
 /* Cards: room to breathe. */
@@ -20629,24 +20483,6 @@ html[data-win-hidden] .cd-tree *::after {
   top: 12px;
   right: 14px;
 }
-/* The dot sits on the card's edge at the title's height. */
-.cd-tree.cards .cr-dot {
-  top: 21px;
-}
-.cd-tree.cards .cr::before {
-  top: -4px;
-  height: 30px;
-}
-.cd-tree.cards .cr-flow {
-  animation-name: cr-flow-card;
-}
-@keyframes cr-flow-card {
-  0% { opacity: 0; transform: translate(0, 0); }
-  10% { opacity: 1; }
-  45% { opacity: 1; transform: translate(0, 29px); }
-  70% { opacity: 0.95; transform: translate(7px, 30px); }
-  85%, 100% { opacity: 0; transform: translate(17px, 30px); }
-}
 
 /* The drag handle in the gutter: a wide hit area, a quiet line and grip when it matters. */
 .split-main.conductor .split-side.desk {
@@ -20703,9 +20539,6 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-split-handle:focus-visible::after,
 .cd-split-handle.dragging::after {
   opacity: 1;
-}
-.-split-handle.dragging::before {
-  opacity: 0.7;
 }
 body.cd-resizing {
   cursor: col-resize !important;

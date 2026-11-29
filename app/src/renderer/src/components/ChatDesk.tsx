@@ -623,8 +623,11 @@ export function ChatDesk({
             : 0.55
     )
   }
+  // Never in the Conductor: its columns are fixed (page | chat | agents), so "browser first"
+  // (a chat floating over the page) is not one of its layouts, whatever other chats chose.
   const floating =
     !dock &&
+    !isMain &&
     browserFirst &&
     pageOnDesk &&
     visible &&
@@ -1126,7 +1129,8 @@ export function ChatDesk({
           {/* Where the chat sits is a view control, so it belongs here with the
             others rather than among the New chat pills. The glyph shows the
             arrangement you would move to; no label, it is not worth a word. */}
-          {pageOnDesk && !inSplit && !mini && layout === 'side' && (
+          {/* Not in the Conductor: its columns are fixed, so neither layout applies there. */}
+          {pageOnDesk && !inSplit && !mini && layout === 'side' && !isMain && (
             <div className="desk-mode-switch" role="group" aria-label="Chat layout">
               {/* Two glyphs, like the other toolbar buttons: the chat in a column
                   beside the page, or a small chat floating on a page that fills it. */}

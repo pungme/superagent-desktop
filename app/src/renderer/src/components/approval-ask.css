@@ -128,17 +128,6 @@
 .cd-insp-approval .cr-ask-btns {
   margin-left: auto;
 }
-/* The compact column's row grows a second line for the ask. */
-.cr-mini .cr-mini-body {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.cr-mini .cr-mini-body .cr-title {
-  min-width: 0;
-}
-
 :root[data-theme='light'] .apx-careful {
   border-color: rgba(176, 102, 10, 0.45);
   background: rgba(224, 145, 47, 0.14);

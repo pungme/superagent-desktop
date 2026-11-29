@@ -70,7 +70,7 @@
 
 /* Header: AGENTS and its count, on the cards' left edge. */
 .cd-list.compact {
-  --gut: 34px;
+  --gut: 38px; /* the spine 15px inside it stays 16+ px clear of the drag edge */
   --wire: rgba(127, 127, 127, 0.62);
   padding: 0 0 12px;
   gap: 0;
@@ -95,14 +95,6 @@
    spine, cards from --gut. */
 .cd-tree.cards.compact {
   padding: 14px 8px 4px var(--gut);
-}
-.cd-tree.cards.compact::before {
-  width: calc(var(--gut) - 15px - 9px + 0.75px);
-  height: 14px;
-  border-top-right-radius: 10px;
-}
-.cd-tree.cards.compact .cd-spine {
-  top: 22px;
 }
 .cd-tree.cards.compact .cr {
   margin: 0 0 6px;
@@ -169,6 +161,8 @@
   line-height: 16px;
   color: var(--text-secondary);
 }
+/* One line with an ellipsis. Each word is its own atomic box (.cr-w), so a word that does not fit
+   is dropped whole and the "…" follows the last whole word ("The…" / "loadin…" before). */
 .cd-tree.cards.compact .cr-sub .cr-line {
   display: block;
   flex: 1;
@@ -180,6 +174,9 @@
   font-size: 11px;
   line-height: 16px;
   color: var(--text-secondary);
+}
+.cd-tree.cards.compact .cr-line .cr-w {
+  display: inline-block;
 }
 .cr-sub .cr-live {
   flex: none;
@@ -221,27 +218,9 @@
   font-size: 11px;
 }
 
-/* The dot on the card's edge at the title's height; the wire bends into it. */
-.cd-tree.cards.compact .cr-dot {
-  top: 14.5px;
-}
-.cd-tree.cards.compact .cr::before {
-  top: -4px;
-  height: 23px;
-}
 .cd-tree.cards.compact .cr-bloom,
 .cd-tree.cards.compact .cr.needs-you::after {
   border-radius: 10px;
-}
-.cd-tree.cards.compact .cr-flow {
-  animation-name: cr-flow-compact;
-}
-@keyframes cr-flow-compact {
-  0% { opacity: 0; transform: translate(0, 0); }
-  10% { opacity: 1; }
-  45% { opacity: 1; transform: translate(0, 22px); }
-  70% { opacity: 0.95; transform: translate(7px, 23px); }
-  85%, 100% { opacity: 0; transform: translate(17px, 23px); }
 }
 
 /* A narrow column: the pill keeps its colour dot, not its word. */
@@ -257,7 +236,7 @@
 /* Narrower than the minimum: tile and title only (never bare circles). The status is the dot on
    the wire and the card's colour. */
 .cd-compact-col.slim .cd-list.compact {
-  --gut: 28px;
+  --gut: 36px;
 }
 .cd-compact-col.slim .cr-sub,
 .cd-compact-col.slim .cr-pill {
