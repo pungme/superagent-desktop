@@ -313,7 +313,15 @@ process.stdin.on('data', (c) => {
     if (msg.type !== 'user') continue
     const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
     fs.appendFileSync(process.env.FAKE_LOG, text + '\\n---\\n')
-    if (text.includes('ROUTE-IT')) out({ type: 'assistant', message: { id: 'r' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + Date.now(), name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 101, text: 'Please also check the footer spacing.' } }, { type: 'tool_use', id: 'tv' + Date.now(), name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 102, text: 'Second note for the pricing page.' } }] } })
+    if (text.includes('ROUTE-IT')) {
+      // As the real tools answer: a refused spawn (no session, so no "Started"), then two sends
+      // whose results name the agent they reached ([agent:<id>]; the receipt finds it by number).
+      const t = Date.now()
+      out({ type: 'assistant', message: { id: 'r' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'ts' + t, name: 'mcp__cove-browser__conductor_spawn_session', input: { title: 'Refused brief', task: 'Do the refused thing.' } }] } })
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'ts' + t, is_error: true, content: [{ type: 'text', text: 'Not delegated: the person has not asked for that yet.' }] }] } })
+      out({ type: 'assistant', message: { id: 'r' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + t, name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 101, text: 'Please also check the footer spacing.' } }, { type: 'tool_use', id: 'tv' + t, name: 'mcp__cove-browser__conductor_send_to_session', input: { ticket: 102, text: 'Second note for the pricing page.' } }] } })
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu' + t, content: [{ type: 'text', text: 'Sent to #101. [agent:e2e-101]' }] }, { type: 'tool_result', tool_use_id: 'tv' + t, content: [{ type: 'text', text: 'Sent to #102. [agent:e2e-102]' }] }] } })
+    }
     out({ type: 'assistant', message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'I fixed the header so it never wraps. Everything else is as it was.' }] } })
     out({ type: 'result', subtype: 'success', is_error: false, result: 'done' })
   }
@@ -432,6 +440,10 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     await input.press('Enter')
     const receipt = page.locator('.easy-receipt.sent:visible').first()
     await expect(receipt).toBeVisible({ timeout: 20_000 })
+    // The refused spawn created nothing: a quiet "Not started" line, never a "Started" receipt.
+    const refused = page.getByTestId('receipt-failed').filter({ hasText: 'Refused brief' })
+    await expect(refused).toContainText('Not started')
+    await expect(page.locator('.easy-receipt.new:visible')).toHaveCount(0)
     // The receipt names its target (title, number chip), and two in a row each name their own.
     await expect(receipt).toContainText('Sent to')
     await expect(receipt.getByTestId('receipt-agent')).toContainText('Fix the header')

@@ -100,6 +100,13 @@ import {
 } from './ConductorReceipt'
 import { agentIdOf } from '../../../shared/conductor'
 import {
+  outcomeOfResult,
+  receiptVerdicts,
+  routingTool,
+  type ReceiptOutcome,
+  type ReceiptVerdict
+} from '../lib/conductor-receipts'
+import {
   compactMentions,
   expandMentions,
   pillBefore,
@@ -228,6 +235,12 @@ interface ToolCall {
   route?: { text: string; ticket?: number; chatId?: string }
   /** The agent a Conductor routing call points at: from its input, then its result. */
   ref?: ReceiptRef
+  /** A routing call's outcome, from its result (lib/conductor-receipts.ts): a refusal is no "Started". */
+  outcome?: ReceiptOutcome
+  /** Why a routing call failed, in the tool's words. */
+  why?: string
+  /** What its receipt shows; worked out per transcript in toRows, never stored. */
+  verdict?: ReceiptVerdict
 }
 
 interface DiffHunk {
@@ -1430,9 +1443,37 @@ function Receipt({
   )
 }
 
+/** What a refused or failed routing call says: quiet, and plainly not a success. */
+const NOT_DONE: Record<string, string> = {
+  conductor_spawn_session: 'Not started',
+  conductor_send_to_session: 'Not sent',
+  conductor_merge_session: 'Not merged',
+  conductor_close_session: 'Not closed',
+  conductor_adopt_session: 'Not connected',
+  conductor_rename_session: 'Not renamed',
+  conductor_reopen_session: 'Not reopened'
+}
+
+function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
+  const word = NOT_DONE[routingTool(t.name) ?? ''] ?? 'Not done'
+  const ref = t.ref ?? {}
+  const what = ref.title || (ref.ticket != null ? `#${ref.ticket}` : '')
+  return (
+    <span className="easy-receipt failed" title={t.why || t.detail} data-testid="receipt-failed">
+      <span className="easy-receipt-head">
+        <span className="easy-receipt-word">{word}</span>
+        {what && <span className="easy-receipt-title">{what}</span>}
+      </span>
+      {t.why && <ReceiptPreview text={t.why} />}
+    </span>
+  )
+}
+
 function toolChip(t: ToolCall, cls: string, key: string, workspaceId?: string): React.JSX.Element {
   const receipt = receiptOf(t.name)
-  if (receipt) return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
+  if (receipt && t.verdict === 'failed') return <FailedReceipt key={key} tool={t} />
+  if (receipt && t.verdict !== 'hide')
+    return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
   const { icon, verb } = toolLabel(t.name)
   return (
     <span key={key} className={cls} title={t.detail}>
@@ -1477,7 +1518,7 @@ const ActivityStrip = memo(function ActivityStrip({
 
   const tools = entries.flatMap((e) => (e.kind === 'tool' ? [e.tool] : []))
   // Routing receipts stay in view: what Main started or sent is the point of its turn.
-  const receipts = tools.filter((t) => receiptOf(t.name))
+  const receipts = tools.filter((t) => receiptOf(t.name) && t.verdict !== 'hide')
   const edits = entries.filter((e) => e.kind === 'diff').length
   const parts: string[] = []
   if (tools.length) parts.push(`${tools.length} step${tools.length > 1 ? 's' : ''}`)
@@ -1674,6 +1715,9 @@ function toRows(items: Item[]): Row[] {
   // down under the pinned scrollTop: the "jumps up when I type" bug. Drop the
   // second copy so ids stay unique and each row reconciles in place.
   const seenMsg = new Set<string>()
+  // Conductor receipts are judged over the whole transcript: a refused spawn that was retried
+  // shows nothing, one that was not shows a quiet "Not started" line.
+  const verdicts = receiptVerdicts(items.flatMap((it) => (it.kind === 'tool' ? [it.tool] : [])))
   const runTarget = (): Row | undefined => {
     let i = rows.length - 1
     while (i >= 0 && rows[i].kind === 'thinking') i--
@@ -1703,7 +1747,12 @@ function toRows(items: Item[]): Row[] {
     if (it.kind === 'tool' || it.kind === 'diff' || it.kind === 'file') {
       const entry: Activity =
         it.kind === 'tool'
-          ? { kind: 'tool', tool: it.tool }
+          ? {
+              kind: 'tool',
+              tool: verdicts.has(it.tool.id)
+                ? { ...it.tool, verdict: verdicts.get(it.tool.id) }
+                : it.tool
+            }
           : it.kind === 'diff'
             ? { kind: 'diff', diff: it.diff }
             : { kind: 'file', file: it.file }
@@ -2688,6 +2737,8 @@ export function EasyChat({
   // notification can quote the last message. (React state lags a render, so a ref
   // is the reliable source at the finalize point.)
   const streamTextRef = useRef('')
+  // Conductor routing calls still waiting for their result (so other tools' results skip the scan).
+  const routingPendingRef = useRef(new Set<string>())
   // Coalesce streamed deltas into ONE transcript update per animation frame.
   // Each token used to fire its own setItems — dozens of full re-renders/sec on a
   // long transcript. We buffer deltas and flush on rAF, so re-renders track the
@@ -4165,6 +4216,7 @@ export function EasyChat({
                 ? String((block.input as { path: string }).path)
                 : null
             setStep({ id, name, detail: toolDetail(block.input), since: Date.now() })
+            if (routingTool(name)) routingPendingRef.current.add(id)
             const card: Item = diff
               ? { kind: 'diff', diff }
               : handedOver
@@ -4177,7 +4229,8 @@ export function EasyChat({
                       detail: toolDetail(block.input),
                       about: toolAbout(block.input),
                       route: routeOf(name, block.input),
-                      ref: refOf(name, block.input)
+                      ref: refOf(name, block.input),
+                      ...(routingTool(name) ? { outcome: 'pending' as const } : {})
                     }
                   }
             // Keyed on the tool_use id, so a backend that re-states a call it
@@ -4250,23 +4303,28 @@ export function EasyChat({
             // says whether it has finished.
             const resultFor = typeof block.tool_use_id === 'string' ? block.tool_use_id : null
             if (resultFor) setStep((st) => (st && st.id === resultFor ? null : st))
-            // A Conductor routing result names the agent it acted on: the receipt reads it.
+            // A Conductor routing result says whether it happened and names the agent it acted
+            // on: the receipt reads both (a refused spawn created nothing, so no "Started").
             const named = agentIdOf(text)
-            if (resultFor && named) {
-              const renamed = /"([^"]*)" to "[^"]*"\.?/.exec(text)
+            const isError = block.is_error === true
+            if (resultFor && routingPendingRef.current.delete(resultFor)) {
+              const renamed = named ? /"([^"]*)" to "[^"]*"\.?/.exec(text) : null
               setItems((prev) => {
                 const at = prev.findIndex((it) => it.kind === 'tool' && it.tool.id === resultFor)
                 if (at < 0) return prev
+                const it = prev[at]
+                if (it.kind !== 'tool' || !routingTool(it.tool.name)) return prev
                 const next = [...prev]
-                const it = next[at]
-                if (it.kind === 'tool')
-                  next[at] = {
-                    ...it,
-                    tool: {
-                      ...it.tool,
-                      ref: { ...it.tool.ref, chatId: named, from: renamed?.[1] }
-                    }
+                const { outcome, why } = outcomeOfResult(text, isError)
+                next[at] = {
+                  ...it,
+                  tool: {
+                    ...it.tool,
+                    outcome,
+                    why,
+                    ref: named ? { ...it.tool.ref, chatId: named, from: renamed?.[1] } : it.tool.ref
                   }
+                }
                 return next
               })
             }
@@ -6413,7 +6471,11 @@ export function EasyChat({
     return window.cove.onAccountsResume?.((n) => {
       if (n.chatId !== chatId) return
       const again = inFlightSendRef.current ?? { text: n.text, images: [], replyTo: undefined }
-      pendingSendsRef.current.push({ text: again.text, images: again.images, replyTo: again.replyTo })
+      pendingSendsRef.current.push({
+        text: again.text,
+        images: again.images,
+        replyTo: again.replyTo
+      })
       setGenerating(true)
       setThinking(true)
       applyRespawnRef.current()
