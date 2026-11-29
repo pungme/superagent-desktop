@@ -18,6 +18,9 @@ export type NoticeKind =
   | 'overlap'
   | 'promise'
   | 'keep-going'
+  | 'watch'
+  | 'heartbeat'
+  | 'resume'
   | 'other'
 
 export interface NoticeView {
@@ -120,6 +123,24 @@ export function describeNotice(text: string): NoticeView {
       ticket: num(m[2]),
       label: 'finished a turn that a promise was waiting on'
     })
+
+  if ((m = /^Watch "(.+?)" fired: (.+?)\. You said/s.exec(detail)))
+    return view({
+      kind: 'watch',
+      label: `⏱ ${m[1]}: ${trimDot(m[2])}, so the Conductor carries on`
+    })
+
+  if ((m = /^Watch(?:es)? (.+?) never came true/.exec(detail)))
+    return view({ kind: 'watch', label: `⏱ ${m[1]} never came true and was removed` })
+
+  if ((m = /^heartbeat: nothing happened for (\d+) min\./.exec(detail)))
+    return view({
+      kind: 'heartbeat',
+      label: `Heartbeat: quiet for ${m[1]} min, the Conductor checks what waits`
+    })
+
+  if ((m = /^The Mac is free now \(load ([\d.]+)\)/.exec(detail)))
+    return view({ kind: 'resume', label: `The Mac is free (load ${m[1]}): sent on with its run` })
 
   if (/^"[^"]+"(?: and "[^"]+")+ all changed /.test(detail))
     return view({

@@ -110,6 +110,17 @@ import {
   workSignature,
   type ReviewInfo
 } from '../shared/conductor-review'
+import {
+  addWatch,
+  cancelWatch,
+  createWatcher,
+  describeWatches,
+  listWatches,
+  type WatchAgent,
+  type Watcher
+} from './conductor-watches'
+import { describeCond, parseTime, SLOT_LOAD_BELOW, type WatchCond } from '../shared/conductor-watch'
+import { loadavg } from 'node:os'
 import { existsSync, readFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
@@ -146,6 +157,12 @@ export function setCleanupProbes(p: {
 let backgroundOf: (chatId: string) => number = () => 0
 export function setBackgroundProbe(fn: (chatId: string) => number): void {
   backgroundOf = fn
+}
+
+/** The person is typing to this chat (a fresh draft); handed in by index.ts like the probes above. */
+let typingProbe: (chatId: string) => boolean = () => false
+export function setTypingProbe(fn: (chatId: string) => boolean): void {
+  typingProbe = fn
 }
 
 /** Conductor's keeper is about to look at (or just sent on) a session; set by watchConductor. */
@@ -605,6 +622,94 @@ export function summaryOf(text: string): string {
  * finishes a turn leaves a one-line summary, and one that is waiting on an approval shows as
  * "Needs you". The emitters are handed in (index.ts), not imported: see setGeneratingProbe.
  */
+let watcher: Watcher | null = null
+
+/**
+ * The load the watches read: the Mac's 1-minute load average, or (test runs only; harden.ts strips
+ * COVE_E2E_* from a packaged app) a number in the file COVE_E2E_LOAD_FILE.
+ */
+function currentLoad(): number {
+  const f = process.env.COVE_E2E_LOAD_FILE
+  if (f) {
+    try {
+      const n = Number(readFileSync(f, 'utf8').trim())
+      if (Number.isFinite(n)) return n
+    } catch {
+      // no file yet: the real load
+    }
+  }
+  return loadavg()[0]
+}
+
+/** The open agents of a project as the watches need them: cheap, no previews or images. */
+function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
+  return listSessions(getDb(), workspaceId).map((r) => {
+    const git = withGit ? cachedGit(getChat(r.chatId)?.cwd ?? null, 60_000) : undefined
+    const { state, why } = statusOfRow(r, git?.unmerged)
+    return {
+      chatId: r.chatId,
+      title: r.title,
+      ticket: r.ticket,
+      working: isGenerating(r.chatId),
+      idleSince: r.updatedAt,
+      state,
+      stateWhy: why,
+      branch: git?.branch,
+      unmerged: git?.unmerged,
+      closed: r.closedAt != null
+    }
+  })
+}
+
+function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: boolean }>): void {
+  if (watcher) return
+  watcher = createWatcher({
+    db: getDb,
+    now: () => Date.now(),
+    load: currentLoad,
+    conductors: () =>
+      getDb()
+        .prepare('SELECT id AS workspaceId, conductorChatId AS chatId FROM workspaces WHERE conductorChatId IS NOT NULL')
+        .all() as { workspaceId: string; chatId: string }[],
+    agents: watchAgentsOf,
+    isGenerating: (id) => isGenerating(id),
+    typing: (id) => typingProbe(id),
+    promises: (ws) => openPromises(ws).map((p) => p.what),
+    send,
+    changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
+  })
+  const ms = Number(process.env.COVE_E2E_WATCH_MS) || 30_000
+  // Unit tests drive watchConductor without a clock to spare: the timer starts only in the app.
+  if (!process.env.VITEST) watcher.start(ms)
+}
+
+/** The watches for the Conductor view: "⏱ waiting for: load < 30", and who waits for the build slot. */
+export function watchesFor(workspaceId: string): { id: string; label: string; then: string }[] {
+  try {
+    const list = listWatches(getDb(), workspaceId).map((w) => ({
+      id: w.id,
+      label: describeCond(w.cond),
+      then: w.then
+    }))
+    const slot = watcher?.slot(workspaceId)
+    if (slot?.waiting.length) {
+      const rows = listSessions(getDb(), workspaceId)
+      const name = (id: string): string => {
+        const r = rows.find((x) => x.chatId === id)
+        return r?.ticket != null ? `#${r.ticket}` : (r?.title ?? 'an agent')
+      }
+      list.push({
+        id: 'slot',
+        label: `load < ${SLOT_LOAD_BELOW} for ${slot.waiting.map(name).join(', ')}`,
+        then: 'Superagent sends them on, oldest first, one at a time'
+      })
+    }
+    return list
+  } catch {
+    return []
+  }
+}
+
 export function watchConductor(
   logBus: EventEmitter,
   hookBus: EventEmitter,
@@ -637,6 +742,8 @@ export function watchConductor(
     delayMs: keepDelayMs
   })
   keeperPending = (id) => keeper.pending(id)
+  // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
+  startWatcher(send)
   const touch = (chatId: string): void => {
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
@@ -647,6 +754,7 @@ export function watchConductor(
     event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
   }) => {
     const { chatId, data } = event
+    watcher?.onEvent(chatId, data.kind)
     try {
       keeper.onEvent(chatId, data)
     } catch {
@@ -1217,6 +1325,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     )
   const promised = describePromises(openPromises(info.workspaceId))
   if (promised) parts.push(promised)
+  const watched = describeWatches(listWatches(getDb(), info.workspaceId))
+  if (watched) parts.push(watched)
   // What the person decided, preferred or directed, newest first: short, so it survives compaction.
   const decided = recall(getDb(), info.workspaceId, { limit: 500 })
     .filter((r) => r.kind === 'decision' || r.kind === 'preference' || r.kind === 'plan')
@@ -1631,6 +1741,64 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_watch',
+    {
+      description:
+        'Have Superagent wake you when something comes true, instead of waiting for the person to ask "status?". Superagent checks it itself every 30 s (no cost) and sends you a [Superagent] message naming the watch when it fires; one-shot unless repeat. Use it every time you tell the person "I\'ll do X once Y" (alongside conductor_promise for X) and whenever agents wait on something outside them. Conditions: load_below (value: the 1-minute load average, e.g. 30), idle (agent: #number, minutes), on_main (agent: its commits are on main), all_idle (agents: every one idle or done), time (at: "21:00" or "in 20 min"). The same condition again replaces the watch.',
+      inputSchema: {
+        when: z.enum(['load_below', 'idle', 'on_main', 'all_idle', 'time']),
+        value: z.number().positive().max(1000).optional().describe('load_below: the load to fall under'),
+        agent: z.number().int().optional().describe('idle / on_main: the agent\'s number, 101 for #101'),
+        agents: z.array(z.number().int()).max(40).optional().describe('all_idle: the agents\' numbers'),
+        minutes: z.number().positive().max(1440).optional().describe('idle: how long, default 10'),
+        at: z.string().max(40).optional().describe('time: "21:00" or "in 20 min"'),
+        then: z.string().min(1).max(300).describe('What you will do when it fires'),
+        repeat: z.boolean().optional()
+      }
+    },
+    async ({ when, value, agent, agents, minutes, at, then, repeat }) => {
+      let cond: WatchCond
+      if (when === 'load_below') {
+        if (!value) return said('load_below needs value, the load to fall under (e.g. 30).', true)
+        cond = { kind: 'load-below', n: value }
+      } else if (when === 'idle' || when === 'on_main') {
+        if (agent == null) return said(`${when} needs agent, the agent's number (101 for #101).`, true)
+        cond =
+          when === 'idle'
+            ? { kind: 'idle', ticket: agent, minutes: minutes ?? 10 }
+            : { kind: 'on-main', ticket: agent }
+      } else if (when === 'all_idle') {
+        if (!agents?.length) return said('all_idle needs agents, their numbers.', true)
+        cond = { kind: 'all-idle', tickets: [...new Set(agents)] }
+      } else {
+        const t = at ? parseTime(at, Date.now()) : null
+        if (t == null) return said('time needs at, like "21:00" or "in 20 min".', true)
+        cond = { kind: 'time', at: t }
+      }
+      const w = addWatch(getDb(), ws, cond, then, { repeat })
+      changed(ws)
+      return said(
+        `Watching: ${describeCond(w.cond)}. Superagent wakes you with a [Superagent] message when it comes true${w.repeat ? ', every time' : ', once'}; you do not need the person to ask.`
+      )
+    }
+  )
+
+  server.registerTool(
+    'conductor_cancel_watch',
+    {
+      description:
+        'Remove a watch that no longer matters. Pass its words as the state block shows them ("load < 30", "#135 idle 10 min").',
+      inputSchema: { which: z.string().min(1).max(120) }
+    },
+    async ({ which }) => {
+      const w = cancelWatch(getDb(), ws, which)
+      if (!w) return said('No such watch. The open ones are listed in the Conductor state.', true)
+      changed(ws)
+      return said(`Stopped watching: ${describeCond(w.cond)}.`)
+    }
+  )
+
+  server.registerTool(
     'conductor_recall',
     {
       description:
@@ -1839,6 +2007,8 @@ export interface ConductorState {
   unlinked: { chatId: string; title: string }[]
   /** Local main is behind its remote (from the cached git facts; older phones ignore it). */
   mainBehind?: MainBehind
+  /** What the Conductor waits for, checked by Superagent ("load < 30"); older phones ignore it. */
+  watches?: { id: string; label: string; then: string }[]
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -1849,7 +2019,8 @@ function stateOf(workspaceId: string): ConductorState | null {
     routing: info.routing,
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
-    mainBehind: mainBehindOf(info)
+    mainBehind: mainBehindOf(info),
+    watches: watchesFor(workspaceId)
   }
 }
 
@@ -2123,6 +2294,11 @@ export function registerConductorIpc(): void {
   )
   ipcMain.handle('conductor:get', (_e, ws: string) => stateOf(String(ws)))
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
+  ipcMain.handle('conductor:cancel-watch', (_e, ws: string, id: string) => {
+    const ok = !!cancelWatch(getDb(), String(ws), String(id))
+    if (ok) changed(String(ws))
+    return ok
+  })
   ipcMain.handle('conductor:overview', () => conductorOverview())
   // Which chat is a project's Main (a lookup, no git): what every desk asks.
   ipcMain.handle(

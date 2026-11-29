@@ -347,6 +347,8 @@ export interface ConductorState {
   sessions: ConductorSession[]
   unlinked: { chatId: string; title: string }[]
   mainBehind?: { branch: string; remote: string; behind: number }
+  /** What the Conductor waits for, checked by Superagent itself ("load < 30"). */
+  watches?: { id: string; label: string; then: string }[]
 }
 
 export interface CoveApi {
@@ -1366,6 +1368,7 @@ export interface CoveApi {
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
   /** Fast-forward the local main from origin when it is behind (asked for, never automatic). */
   conductorPullMain: (workspaceId: string) => Promise<{ ok: boolean; error?: string }>
+  conductorCancelWatch: (workspaceId: string, id: string) => Promise<boolean>
   conductorMainId: (workspaceId: string) => Promise<string | null>
   conductorOverview: () => Promise<
     {
@@ -2184,6 +2187,7 @@ const cove: CoveApi = {
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorPullMain: (ws) => ipcRenderer.invoke('conductor:pull-main', ws),
+  conductorCancelWatch: (ws, id) => ipcRenderer.invoke('conductor:cancel-watch', ws, id),
   conductorMainId: (ws) => ipcRenderer.invoke('conductor:main-id', ws),
   conductorOverview: () => ipcRenderer.invoke('conductor:overview'),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),

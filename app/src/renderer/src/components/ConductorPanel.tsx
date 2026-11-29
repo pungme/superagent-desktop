@@ -32,6 +32,7 @@ import { removesIn } from '../../../shared/conductor-cleanup'
 import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
+import './conductor-watches.css'
 
 /** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
 function MiniImages({
@@ -1187,6 +1188,32 @@ export function ConductorPanel({
           </button>
           {pullError && <span className="cd-behind-err">{pullError}</span>}
         </p>
+      )}
+      {!!state.watches?.length && (
+        <div className="cd-watches" data-testid="conductor-watches">
+          {state.watches.map((w) => (
+            <p className="cd-watch" key={w.id} title={`Then: ${w.then}`} data-testid="conductor-watch">
+              <span className="cd-watch-ico" aria-hidden="true">
+                ⏱
+              </span>
+              <span className="cd-watch-text">
+                waiting for: <b>{w.label}</b>
+              </span>
+              {w.id !== 'slot' && (
+                <button
+                  className="cd-watch-x"
+                  aria-label={`Stop waiting for ${w.label}`}
+                  title="Stop waiting for this"
+                  onClick={() => void window.cove.conductorCancelWatch(workspaceId, w.id)}
+                >
+                  <svg viewBox="0 0 16 16" width="9" height="9" aria-hidden="true">
+                    <path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                  </svg>
+                </button>
+              )}
+            </p>
+          ))}
+        </div>
       )}
       <div className="cd-views">
         {leaving && (

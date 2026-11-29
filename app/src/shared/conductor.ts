@@ -533,7 +533,16 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "session's shots or keep folders and its last reply) and deliver it, never just say it is " +
       'being worked on. A promise marked STALE gets a one-line status to the person with what you ' +
       'will do next; never drop it silently. A promised release goes ahead only if the person already ' +
-      'told you to release it when the work is done; otherwise ask for that go with an ask block.',
+      'told you to release it when the work is done; otherwise ask for that go with an ask block. ' +
+      'Never rely on the person asking for status: you only run when a message arrives, so every ' +
+      'time you say "I\'ll do X once Y" (once the load drops, once #135 is idle, once #136 is on ' +
+      'main, once they are all done, at 21:00), call conductor_watch for Y in the same turn, next to ' +
+      'conductor_promise for X. Superagent checks it itself and wakes you with a [Superagent] ' +
+      'message naming the watch when Y comes true: then do X at once and tell the person. The same ' +
+      'goes when agents wait on something outside them. Agents that wait for the load or a build ' +
+      'slot are sent on by Superagent itself (oldest first, one heavy job at a time), and a ' +
+      '"[Superagent] heartbeat" comes when things sit still for 10 minutes; answer it by checking ' +
+      'what waits and acting, not by messaging the person.',
     // 9. Verification.
     'Verify work, do not only route it. Several agents pushing into one file with nobody looking at the combined result once left a whole UI unstyled. So you check, with an INDEPENDENT reviewer (conductor_review), automatically and without asking the person: ' +
       "(a) before you propose landing a finished agent's work (Superagent tells you with a [Superagent] message when one needs it); " +

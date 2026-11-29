@@ -99,6 +99,7 @@ import {
   setBackgroundProbe,
   setCleanupProbes,
   setStoppedProbe,
+  setTypingProbe,
   watchConductor
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
@@ -129,7 +130,7 @@ import { registerSignInsIpc } from './sign-ins'
 import { registerResetIpc } from './reset'
 import { registerAccountsIpc } from './accounts'
 import { registerConnectorsIpc } from './connectors'
-import { registerDrafts } from './drafts'
+import { registerDrafts, draftBus, draftOf } from './drafts'
 import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
@@ -448,6 +449,12 @@ app.whenReady().then(async () => {
   setTurnPrefixProbe(conductorTurnPrefix)
   setGeneratingProbe(chatIsGenerating)
   setStoppedProbe((id) => stoppedRecently(id))
+  {
+    // The person is typing to a chat: a draft written in the last two minutes that is not empty.
+    const typedAt = new Map<string, number>()
+    draftBus.on('changed', (d: { chatId: string }) => typedAt.set(d.chatId, Date.now()))
+    setTypingProbe((id) => Date.now() - (typedAt.get(id) ?? 0) < 120_000 && !!draftOf(id).trim())
+  }
   trackBackground()
   setBackgroundProbe(backgroundOfChat)
   watchConductor(logBus, hookBus)
