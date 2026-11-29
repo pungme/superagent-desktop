@@ -185,6 +185,17 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(guardDelegation('main', 'Fix the header').ok && true).toBe(true)
   })
 
+  it('adds the real-data verification brief to UI work and reviews, once', () => {
+    h.said = ['redesign the sidebar']
+    const r = guardDelegation('main', 'Redesign the sidebar rows.')
+    expect(r.ok && r.text).toContain('REAL-shaped data')
+    const twice = guardDelegation('main', r.ok ? r.text : '')
+    expect(twice.ok && twice.text.match(/REAL-shaped data/g)).toHaveLength(1)
+    expect(guardDelegation('main', 'Rotate the keys.').ok && true).toBe(true)
+    const plain = guardDelegation('main', 'Rotate the keys.')
+    expect(plain.ok && plain.text).not.toContain('REAL-shaped data')
+  })
+
   it('refuses deploys, releases, mail and merges to main the person did not ask for', () => {
     h.said = ['fix the header']
     for (const t of [

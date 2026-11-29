@@ -5,6 +5,7 @@
  */
 import type { IdleVerdict } from './conductor-keepgoing'
 import { MAX_REVIEWS, verifiedLine, workSignature, type ReviewInfo } from './conductor-review'
+import { hasRealDataEvidence } from './conductor'
 
 export interface LandingInput {
   title: string
@@ -36,7 +37,7 @@ export interface LandingInput {
 }
 
 export type LandingAdvice =
-  { ask: false; why: string } | { ask: true; signature: string; text: string }
+  { ask: false; why: string; verify?: string } | { ask: true; signature: string; text: string }
 
 /** What the work looked like when we asked: asking again needs this to change. */
 export const landingSignature = workSignature
@@ -70,6 +71,19 @@ export function landingAdvice(i: LandingInput): LandingAdvice {
   if (i.reviewNeeded && !(rv?.state === 'verified' && current)) return no('review it first')
   const signature = landingSignature(i.unmerged, i.files)
   if (i.askedBefore === signature) return no('already asked, nothing changed')
+  // A UI change needs real-data evidence before it is called done or proposed for landing.
+  // (A passed independent review carries its own evidence.)
+  if (
+    !(rv?.state === 'verified' && current) &&
+    !i.reviewSkip &&
+    i.files.some((f) => /\.(tsx|css|html)$|renderer\//.test(f)) &&
+    !hasRealDataEvidence(i.reply)
+  )
+    return {
+      ask: false,
+      why: 'no real-data evidence',
+      verify: `[Superagent] "${i.title || 'Untitled'}"${i.ticket != null ? ` (#${i.ticket})` : ''} finished a UI change but its report shows no test with real-shaped data. Do not tell the person it is done and do not propose landing it. Send that session the verification request (conductor_send_to_session): test with copies of the real stores, long outputs, errors, images, thousands of messages, 17+ agents, a running agent, light and dark, attach the real-data screenshots, and re-open the exact view from any screenshot the bug came with. Until it reports back, say plainly to the person that it was not tested with real data.`
+    }
 
   const overlap = i.others
     .map((o) => ({ title: o.title, shared: o.files.filter((f) => i.files.includes(f)) }))

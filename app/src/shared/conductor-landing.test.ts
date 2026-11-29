@@ -11,7 +11,7 @@ const base: LandingInput = {
   ticket: 106,
   branch: 'agents-list',
   unmerged: 3,
-  files: ['Sidebar.tsx', 'main.css'],
+  files: ['store.ts', 'util.ts'],
   idle: true,
   verdict: 'finished',
   reply: 'Done. All tests pass.',
@@ -46,9 +46,9 @@ describe('landing: propose the merge once, as an ask block, never merge unasked'
   it('says what overlaps with other agents', () => {
     const r = landingAdvice({
       ...base,
-      others: [{ title: 'Pill removal', files: ['main.css', 'x.ts'] }]
+      others: [{ title: 'Pill removal', files: ['util.ts', 'x.ts'] }]
     })
-    expect(r.ask && r.text).toContain('overlaps with "Pill removal" (main.css): expect a conflict')
+    expect(r.ask && r.text).toContain('overlaps with "Pill removal" (util.ts): expect a conflict')
   })
 
   it('offers several ready agents one at a time, dependencies first', () => {
@@ -67,12 +67,31 @@ describe('landing: propose the merge once, as an ask block, never merge unasked'
   })
 
   it('never asks twice for the same work, but asks again when it changed', () => {
-    const sig = landingSignature(3, ['Sidebar.tsx', 'main.css'])
+    const sig = landingSignature(3, ['store.ts', 'util.ts'])
     expect(why({ askedBefore: sig })).toBe('already asked, nothing changed')
     expect(why({ askedBefore: sig, unmerged: 4 })).toBe('ASK')
-    expect(why({ askedBefore: sig, files: ['Sidebar.tsx', 'main.css', 'new.ts'] })).toBe('ASK')
+    expect(why({ askedBefore: sig, files: ['store.ts', 'util.ts', 'new.ts'] })).toBe('ASK')
     // file order does not count as a change
     expect(landingSignature(2, ['b', 'a'])).toBe(landingSignature(2, ['a', 'b']))
+  })
+
+  it('a UI change is not called done or proposed for landing without real-data evidence', () => {
+    const ui = { files: ['Sidebar.tsx', 'main.css'], reply: 'Done. Fixture tests pass.' }
+    const r = landingAdvice({ ...base, ...ui })
+    expect(r.ask).toBe(false)
+    expect(!r.ask && r.why).toBe('no real-data evidence')
+    expect(!r.ask && r.verify).toContain(
+      'Do not tell the person it is done and do not propose landing it'
+    )
+    expect(!r.ask && r.verify).toContain('not tested with real data')
+    // With the evidence in the report, it is proposed as usual.
+    const ok = landingAdvice({
+      ...base,
+      files: ui.files,
+      reply:
+        'Done. Tested on a copy of the real stores (COVE_PERF_DATA), 17 agents, light and dark; screenshots attached.'
+    })
+    expect(ok.ask).toBe(true)
   })
 
   it('reads a project rule that agents push to main themselves', () => {

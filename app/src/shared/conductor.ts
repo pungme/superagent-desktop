@@ -202,6 +202,27 @@ export function stateChangeIn(text: string): string | null {
 export const TICKET_HANDS_OFF =
   "Do not change the ticket's status, tags, assignee, dates or description."
 
+/**
+ * What every brief for UI work (and every review) carries: a fixture is not enough. Added to
+ * delegated briefs that touch the UI; the agent's report must show this evidence.
+ */
+export const VERIFY_BRIEF =
+  "Verification (required before you report done): test with REAL-shaped data, not only a fixture: read-only copies of the user's real stores (COVE_PERF_DATA style), long outputs, errors, images, thousands of messages, 17+ agents, a running agent, in light and dark. Attach the real-data screenshots to your report. If the bug came with a screenshot, re-open that exact view after the fix and compare. If you could not test this way, say so plainly."
+
+/** Whether a brief is about UI work or a review of it. */
+export function isUiWork(text: string): boolean {
+  return /\b(ui|screen|sidebar|inspector|layout|css|style|styling|render|rendering|component|view|panel|pane|window|button|icon|animation|dark mode|light mode|screenshot|redesign|review)\b/i.test(
+    text
+  )
+}
+
+/** Whether a report shows real-data evidence (the author said what real data it used). */
+export function hasRealDataEvidence(report: string): boolean {
+  return /\breal[- ](?:shaped |world )?(?:data|store|stores|transcript|transcripts|project|projects)\b|\bCOVE_PERF_DATA\b|\bcopies? of (?:the |my |your )?(?:user'?s )?real\b/i.test(
+    report
+  )
+}
+
 /** The first tracker id ("WD-231") in a title or a task, or null. */
 export function ticketKeyIn(text: string): string | null {
   return /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/.exec(text)?.[0] ?? null
@@ -404,6 +425,17 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "person as an ask block with the worker's real options (its own wording, best first) plus a " +
       'last option "Other" with the hint "type your own answer", then send the answer back to that ' +
       'session.',
+    // 7b. Verification.
+    'A fixture is not enough. A UI change is verified with REAL-shaped data before anyone calls it ' +
+      "done: read-only copies of the person's real stores (COVE_PERF_DATA style), long outputs, " +
+      'errors, images, thousands of messages, 17 or more sessions, a running agent, in light and ' +
+      'dark. Authors verify this before reporting done and reviewers check it again; the real-data ' +
+      'screenshots go with the verdict. When a bug came with a screenshot, re-open the exact view ' +
+      'from that screenshot after the fix and compare. Do not tell the person something is done, ' +
+      'and do not propose landing it, until that evidence exists; if you have to report without it, ' +
+      'say plainly that it was not tested with real data. Wrong, from a real project: the agent ' +
+      'inspector drew tool steps as squashed bars on a real transcript although every fixture test ' +
+      'passed. When you brief or review UI work, include the Verification brief below.',
     // 8. Follow-through.
     'Follow through without being asked. The moment you tell the person you will do something later ' +
       '("I\'ll show you when it\'s there", "I\'ll cut the beta when both are done", "I\'ll rename ' +

@@ -6,6 +6,8 @@ import {
   autoTitle,
   cleanTitle,
   closeGate,
+  isUiWork,
+  VERIFY_BRIEF,
   ticketKeyIn,
   stateChangeIn,
   TICKET_HANDS_OFF,
@@ -63,7 +65,12 @@ import { createKeeper } from './conductor-keepgoing'
 import { accountForChat, limitFromEvent, listAccounts } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
-import { landingAdvice, projectPushesToMain, type LandingAdvice } from '../shared/conductor-landing'
+import {
+  landingAdvice,
+  landingSignature,
+  projectPushesToMain,
+  type LandingAdvice
+} from '../shared/conductor-landing'
 import {
   describePromises,
   formatPromise,
@@ -231,6 +238,12 @@ export async function considerLanding(
           )
           if (sent.ok) remember(getDb(), info.workspaceId, key, 'fact', sig)
         }
+      }
+      // Needs evidence first: tell Main once per state of the work, instead of proposing a merge.
+      if (advice.verify) {
+        const sig = `verify:${landingSignature(git.unmerged ?? 0, git.files ?? [])}`
+        if (before?.text !== sig && (await send(info.chatId, advice.verify)).ok)
+          remember(getDb(), info.workspaceId, landingKey(chatId), 'fact', sig)
       }
       return advice
     }
@@ -859,9 +872,12 @@ export function guardDelegation(
       ok: false,
       why: `Not sent: the brief asks the session to make ${wants}, and the person has not asked for that. Take it out and send again; if you noticed a mismatch, report it and offer the change as an ask option instead.`
     }
+  let out = text
   if (ticketKeyIn(text) && !stateChangeIn(asked) && !/do not change the ticket/i.test(text))
-    return { ok: true, text: `${text}\n\n${TICKET_HANDS_OFF}` }
-  return { ok: true, text }
+    out = `${out}\n\n${TICKET_HANDS_OFF}`
+  // UI work and reviews carry the real-data verification brief, once.
+  if (isUiWork(text) && !/real-shaped data/i.test(text)) out = `${out}\n\n${VERIFY_BRIEF}`
+  return { ok: true, text: out }
 }
 
 /** The open promises of a project, oldest first. */

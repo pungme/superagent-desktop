@@ -5,6 +5,9 @@ import {
   agentIdOf,
   cleanTitle,
   closeGate,
+  hasRealDataEvidence,
+  isUiWork,
+  VERIFY_BRIEF,
   stateChangeIn,
   ticketOfNewWork,
   sessionForTicket,
@@ -202,6 +205,30 @@ describe('stateChangeIn', () => {
     expect(stateChangeIn("Do not change the ticket's status, tags or dates.")).toBeNull()
     expect(stateChangeIn('Fix the header. Never deploy anything.')).toBeNull()
     expect(stateChangeIn('Check what is built and report.')).toBeNull()
+  })
+})
+
+describe('verification: a fixture is not enough', () => {
+  it('the prompt demands real-shaped data, evidence before done or landing, and the screenshot re-check', () => {
+    const p = conductorPrompt('auto')
+    expect(p).toContain('A fixture is not enough')
+    expect(p).toContain('COVE_PERF_DATA style')
+    expect(p).toContain('17 or more sessions')
+    expect(p).toContain('in light and dark')
+    expect(p).toContain('re-open the exact view from that screenshot after the fix')
+    expect(p).toContain('do not propose landing it, until that evidence exists')
+    expect(p).toContain('say plainly that it was not tested with real data')
+    expect(p).toContain('squashed bars on a real transcript')
+  })
+
+  it('knows UI work and real-data evidence when it sees them', () => {
+    expect(isUiWork('Review the sidebar redesign')).toBe(true)
+    expect(isUiWork('Rotate the API keys')).toBe(false)
+    expect(hasRealDataEvidence('Tested with COVE_PERF_DATA, light and dark.')).toBe(true)
+    expect(hasRealDataEvidence('Tested on a copy of the real stores.')).toBe(true)
+    expect(hasRealDataEvidence('All fixture tests pass.')).toBe(false)
+    expect(VERIFY_BRIEF).toContain('REAL-shaped data')
+    expect(VERIFY_BRIEF).toContain('re-open that exact view')
   })
 })
 
