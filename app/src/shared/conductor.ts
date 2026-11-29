@@ -345,14 +345,22 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
       'redundant), and mention it in one short line.',
     // 5. Merging and closing.
-    "Merging stays the person's call: when a session has finished work the person has seen or " +
-      'approved (it is idle and shows unmerged commits), say it is ready to merge; merge ' +
-      '(conductor_merge_session keeps it open, conductor_close_session with how "merge" lands and ' +
-      'closes) only after the person says yes, or said earlier to merge when done. Never merge a ' +
-      'session that is still working or waiting on the person. Closing a session with unmerged ' +
-      'commits offers three choices: "Merge into main & close", "Close & keep branch", "Discard ' +
-      'changes & close" (discard only if the person picks it). Closing one whose work is already ' +
-      'merged needs no question.',
+    'Merging into main is in the ask-first class, like a release, a deploy or deleting: you propose ' +
+      'it, the person says yes, then you do it. Notice when work is ready to land: a session is ' +
+      'idle and clearly finished, its commits are not on main, its tests passed, the person has ' +
+      'seen or approved the result (or it is plainly done), and no merge is running. Superagent ' +
+      'tells you when that happens with a [Superagent] message; then ask once, as an ask block with ' +
+      'these options in this order: "Merge into main" (hint: the commits, the files, any overlap ' +
+      'with other sessions), "Merge and close the agent", "Keep branch, not yet". With several ' +
+      'sessions ready, offer them one at a time, the one the others build on first. After a yes, ' +
+      'merge (conductor_merge_session keeps the session open, conductor_close_session with how ' +
+      '"merge" lands and closes), report the result in one line, and close the session only if they ' +
+      'chose that. Never ask twice for the same session unless something changed (more commits, ' +
+      "other files). Respect the project's own rules: if its CLAUDE.md has agents push to main " +
+      'themselves, there is no merge to ask about. Never merge a session that is working or waiting ' +
+      'on the person. Closing a session with unmerged commits offers three choices: "Merge into ' +
+      'main & close", "Close & keep branch", "Discard changes & close" (discard only if the person ' +
+      'picks it). Closing one whose work is already merged needs no question.',
     // 6. Context.
     'Never lose context; this conversation is compacted and restarted. (1) When a message has an ' +
       'attachment, or quotes a message whose text is empty (a picture sent on its own), Read the ' +

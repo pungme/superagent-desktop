@@ -7,11 +7,24 @@ import { join } from 'node:path'
 /** What survives compaction: decisions in the state block, and the pictures the person sent. */
 const h = vi.hoisted(() => ({ db: null as unknown, said: [] as string[] }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
+const git = vi.hoisted(() => ({
+  facts: { branch: 'b', unmerged: 2, files: ['a.ts'] } as {
+    branch?: string
+    unmerged?: number
+    files?: string[]
+  }
+}))
+vi.mock('./session-git', () => ({
+  cachedGit: () => git.facts,
+  freshGit: async () => git.facts,
+  forgetGit: () => undefined,
+  setGitUpdateHandler: () => undefined
+}))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
 vi.mock('./store', () => ({
   getDb: () => h.db,
-  getChat: () => ({ cwd: null, title: 'x' }),
+  getChat: () => ({ cwd: '/tmp/wt', title: 'x' }),
   getWorkspace: () => ({ name: 'proj', path: '' }),
   createChat: () => 'x',
   listChatEvents: () => [],
@@ -23,7 +36,8 @@ vi.mock('./store', () => ({
   openCards: () => []
 }))
 
-const { conductorTurnPrefix, remindOfPromises, guardDelegation } = await import('./conductor-tools')
+const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding } =
+  await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
 const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
@@ -192,5 +206,56 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(p).toContain('report it and offer the fix as an option in an ask block')
     expect(p).toContain('do not change the ticket')
     expect(p).toContain('move WD-231 from doing back to todo')
+  })
+})
+
+describe('Main proposes landing finished work once', () => {
+  const setup = (): {
+    said: string[]
+    send: (c: string, t: string) => Promise<{ ok: boolean }>
+  } => {
+    const db = h.db as Database.Database
+    db.prepare(
+      "INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('wk', 'w1', 'Agents list redesign', 2)"
+    ).run()
+    connectChat(db as never, 'w1', 'wk')
+    const said: string[] = []
+    return { said, send: async (_c, t) => (said.push(t), { ok: true }) }
+  }
+
+  it('sends one ask-block brief for finished work with unmerged commits, and not a second time', async () => {
+    git.facts = { branch: 'b', unmerged: 2, files: ['a.ts'] }
+    const { said, send } = setup()
+    const first = await considerLanding('wk', 'Done. Tests pass.', send)
+    expect(first?.ask).toBe(true)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain(
+      '"Agents list redesign" (#101) finished and is ready to land: 2 commits'
+    )
+    await considerLanding('wk', 'Done. Tests pass.', send)
+    expect(said).toHaveLength(1)
+    // More commits since: worth asking again.
+    git.facts = { branch: 'b', unmerged: 3, files: ['a.ts'] }
+    await considerLanding('wk', 'Done again. Tests pass.', send)
+    expect(said).toHaveLength(2)
+  })
+
+  it('says nothing for unfinished work, no unmerged commits, or a project that pushes to main itself', async () => {
+    git.facts = { branch: 'b', unmerged: 2, files: ['a.ts'] }
+    const { said, send } = setup()
+    await considerLanding('wk', 'Want me to continue with the rest?', send)
+    git.facts = { branch: 'b', unmerged: 0, files: [] }
+    await considerLanding('wk', 'Done. Tests pass.', send)
+    expect(said).toEqual([])
+  })
+
+  it('the prompt puts merging in the ask-first class', () => {
+    const p = conductorPrompt('auto')
+    expect(p).toContain('Merging into main is in the ask-first class')
+    expect(p).toContain('"Merge into main" (hint: the commits, the files, any overlap')
+    expect(p).toContain('"Merge and close the agent", "Keep branch, not yet"')
+    expect(p).toContain('one at a time, the one the others build on first')
+    expect(p).toContain('Never ask twice for the same session unless something changed')
+    expect(p).toContain('if its CLAUDE.md has agents push to main themselves')
   })
 })

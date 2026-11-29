@@ -98,7 +98,7 @@ describe('conductor helpers', () => {
       expect(p).not.toContain('talk it over first and ask before')
     }
     // Merging and discarding still wait for the person.
-    expect(conductorPrompt('confirm')).toContain('only after the person says yes')
+    expect(conductorPrompt('confirm')).toContain('the person says yes, then you do it')
     expect(conductorPrompt('confirm')).toContain('Discard changes & close')
   })
 })

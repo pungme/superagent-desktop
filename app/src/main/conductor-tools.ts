@@ -48,6 +48,8 @@ import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { setAttachmentSink } from './attachment-log'
+import { judgeIdle } from '../shared/conductor-keepgoing'
+import { landingAdvice, projectPushesToMain, type LandingAdvice } from '../shared/conductor-landing'
 import {
   describePromises,
   formatPromise,
@@ -56,7 +58,8 @@ import {
   promisesWaitingOn,
   type Promise_
 } from '../shared/conductor-promises'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 /**
  * Whether a chat's agent is working. Handed in by index.ts rather than imported: the event log
@@ -108,6 +111,74 @@ export async function remindOfPromises(
     )
   } catch {
     // a reminder that cannot be sent is tried again on the next message
+  }
+}
+
+/** Merges running now, per project: a second one waits (the notice comes again at the next finish). */
+const merging = new Map<string, number>()
+async function whileMerging<T>(workspaceId: string, f: () => Promise<T>): Promise<T> {
+  merging.set(workspaceId, (merging.get(workspaceId) ?? 0) + 1)
+  try {
+    return await f()
+  } finally {
+    merging.set(workspaceId, (merging.get(workspaceId) ?? 1) - 1)
+  }
+}
+
+const landingKey = (chatId: string): string => `landing asked ${chatId.slice(0, 8)}`
+
+/**
+ * A session finished a turn: when its work is ready to land, tell Main to propose the merge once,
+ * as an ask block (never merging by itself). Silent unless every condition holds.
+ */
+export async function considerLanding(
+  chatId: string,
+  reply: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<LandingAdvice | null> {
+  try {
+    const info = conductorOfWorker(getDb(), chatId)
+    const chat = getChat(chatId)
+    if (!info || !chat?.cwd) return null
+    const row = listSessions(getDb(), info.workspaceId).find((r) => r.chatId === chatId)
+    if (!row) return null
+    const git = await freshGit(chat.cwd)
+    const ws = getWorkspace(info.workspaceId)
+    let rules = ''
+    try {
+      rules = ws?.path ? readFileSync(join(ws.path, 'CLAUDE.md'), 'utf8') : ''
+    } catch {
+      // no CLAUDE.md
+    }
+    const all = sessionsOf(info)
+    const others = all.filter((x) => x.chatId !== chatId && x.status !== 'closed')
+    const before = recall(getDb(), info.workspaceId, { limit: 500 }).find(
+      (r) => r.key === landingKey(chatId)
+    )
+    const advice = landingAdvice({
+      title: row.title,
+      ticket: row.ticket,
+      branch: git.branch,
+      unmerged: git.unmerged ?? 0,
+      files: git.files ?? [],
+      idle: !isGenerating(chatId) && !needsYou.has(chatId),
+      verdict: judgeIdle(reply, { hasOpenApproval: needsYou.has(chatId) }).kind,
+      reply,
+      others: others.map((x) => ({ title: x.title, files: x.files ?? [] })),
+      alsoReady: others
+        .filter((x) => x.status === 'idle' && (x.unmerged ?? 0) > 0)
+        .map((x) => x.title),
+      mergeRunning: (merging.get(info.workspaceId) ?? 0) > 0,
+      askedBefore: before?.text ?? null,
+      pushesToMain: projectPushesToMain(rules)
+    })
+    if (!advice.ask) return advice
+    const sent = await send(info.chatId, advice.text)
+    // Remember we asked, so the same work is not asked about twice; a failed send is tried again.
+    if (sent.ok) remember(getDb(), info.workspaceId, landingKey(chatId), 'fact', advice.signature)
+    return advice
+  } catch {
+    return null
   }
 }
 
@@ -180,6 +251,7 @@ export function watchConductor(
           setSummary(getDb(), chatId, summaryOf(text))
           recordSession(chatId)
           void remindOfPromises(chatId, send)
+          setTimeout(() => void considerLanding(chatId, text, send), 3000)
         }
         touch(chatId)
       } catch {
@@ -781,7 +853,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
         const { mergeCopy } = await import('./chat-copy')
-        const r = await mergeCopy(wsRow.path, chat.cwd, s.title || 'Conductor session')
+        const r = await whileMerging(ws, () =>
+          mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+        )
         if (!r.ok && r.reason !== 'nothing')
           return said(`Could not merge it (${r.reason}). Nothing was closed.`, true)
         forgetGit(chat.cwd)
@@ -928,7 +1002,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const wsRow = getWorkspace(ws)
       if (!wsRow) return said('That project is gone.', true)
       const { mergeCopy } = await import('./chat-copy')
-      const r = await mergeCopy(wsRow.path, chat.cwd, s.title || 'Conductor session')
+      const r = await whileMerging(ws, () =>
+        mergeCopy(wsRow.path, chat.cwd!, s.title || 'Conductor session')
+      )
       if (!r.ok && r.reason !== 'nothing')
         return said(`Could not merge ${label} (${r.reason}).`, true)
       refresh()
