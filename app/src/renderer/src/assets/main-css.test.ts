@@ -38,7 +38,7 @@ describe('main.css', () => {
     lines.forEach((line, i) => {
       if (
         depth !== 0 &&
-        /^(@(media|keyframes|container|supports|font-face|layer)\b|[.#:a-zA-Z*\[][^\s{}]*[^{}]*\{\s*$)/.test(
+        /^(@(media|keyframes|container|supports|font-face|layer)\b|[.#:a-zA-Z*[][^\s{}]*[^{}]*\{\s*$)/.test(
           line
         )
       ) {
