@@ -20041,14 +20041,18 @@ button.easy-run-agent {
   background: var(--hover);
   color: var(--text-secondary);
 }
+/* One hue per kind, round the wheel; the tint reads on light and dark alike. */
 .cr-icon.bug { background: rgba(217, 83, 79, 0.14); color: #d9534f; }
-.cr-icon.design { background: rgba(155, 114, 224, 0.15); color: #9b72e0; }
-.cr-icon.backend { background: rgba(91, 141, 239, 0.15); color: #5b8def; }
+.cr-icon.feature { background: rgba(230, 122, 50, 0.15); color: #df7430; }
+.cr-icon.release { background: rgba(224, 168, 30, 0.17); color: #c08f00; }
 .cr-icon.test { background: rgba(62, 207, 142, 0.16); color: #2fb47a; }
-.cr-icon.release { background: rgba(224, 145, 47, 0.16); color: #c98a00; }
 .cr-icon.research { background: rgba(64, 180, 200, 0.16); color: #2a9db0; }
+.cr-icon.backend { background: rgba(91, 141, 239, 0.15); color: #5b8def; }
+.cr-icon.phone { background: rgba(120, 120, 230, 0.16); color: #7474e0; }
+.cr-icon.design { background: rgba(155, 114, 224, 0.15); color: #9b72e0; }
+.cr-icon.performance { background: rgba(214, 84, 150, 0.15); color: #d05a90; }
 .cr-icon.docs { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
-.cr-icon.chat { background: rgba(224, 112, 160, 0.15); color: #d05a90; }
+.cr-icon.chat { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
 .cr-top .cr-icon { align-self: center; }
 .cr.cr-mini .cr-icon { margin-left: -1px; }
 

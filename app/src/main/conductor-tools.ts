@@ -15,6 +15,10 @@ import {
   ticketOfNewWork,
   ticketLabel,
   agentMark,
+  guessTopic,
+  isAgentTopic,
+  PICKABLE_TOPICS,
+  type AgentTopic,
   type ConductorSession
 } from '../shared/conductor'
 import {
@@ -45,6 +49,7 @@ import {
   listSessions,
   listUnlinked,
   reopenSession,
+  setSessionIcon,
   setSummary,
   setState,
   clearMarks,
@@ -57,6 +62,7 @@ import {
   getChatProvider,
   getDb,
   getWorkspace,
+  firstUserText,
   lastChatPreview,
   recentChatTexts,
   listChatEvents,
@@ -814,6 +820,41 @@ export async function sessionsOfFresh(
 
 /** A session's last message, read at most every 30 s: the list is asked for every few seconds and
  *  a chat's events table can be large. */
+/**
+ * Each session's brief (its first message) never changes once written, so it is read once; the
+ * guess from it is kept until the title changes. A list of 20 agents costs no query after the first.
+ */
+const briefs = new Map<string, string>()
+const briefMisses = new Map<string, number>()
+const topics = new Map<string, { title: string; topic: AgentTopic }>()
+function briefOf(chatId: string): string {
+  const hit = briefs.get(chatId)
+  if (hit !== undefined) return hit
+  // Nothing written yet (a brief on its way): look again in a while, not on every list.
+  if (Date.now() - (briefMisses.get(chatId) ?? 0) < 30_000) return ''
+  let text: string | null = null
+  try {
+    text = firstUserText(chatId)
+  } catch {
+    text = null
+  }
+  if (text) briefs.set(chatId, text)
+  else briefMisses.set(chatId, Date.now())
+  return text ?? ''
+}
+
+/** The icon a session shows: the Conductor's choice, else the guess from its title and brief. */
+export function topicOf(chatId: string, title: string, set: string | null): AgentTopic {
+  if (isAgentTopic(set)) return set
+  const hit = topics.get(chatId)
+  if (hit && hit.title === title) return hit.topic
+  const brief = briefOf(chatId)
+  const topic = guessTopic(title, brief)
+  // Cache only a guess made with the brief, so a brief arriving later still counts.
+  if (brief) topics.set(chatId, { title, topic })
+  return topic
+}
+
 const previews = new Map<string, { at: number; text: string | undefined }>()
 const imageCache = new Map<string, { at: number; summary: string; images: string[] }>()
 /** The pictures a session sent or saved lately: found in its last few messages, read at most every 30 s. */
@@ -991,6 +1032,8 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       title: r.title,
       ticket: r.ticket,
       summary,
+      // Always a key, worked out again on every launch unless the Conductor set one.
+      icon: topicOf(r.chatId, r.title, r.icon),
       // Sessions from before summaries were kept still say something: their last message.
       preview: preview && !limitLine(preview) ? preview : undefined,
       images: imagesOf(r.chatId, r.summary),
@@ -1517,10 +1560,16 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .optional()
           .describe(
             'Start it even though the Mac is busy. Only when the person asked for it now; otherwise a spawn on a busy Mac is held until the load drops.'
+          ),
+        icon: z
+          .enum(PICKABLE_TOPICS)
+          .optional()
+          .describe(
+            "The agent's topic icon: bug (fix, crash, regression), design (UI, layout, style, animation, icons), release (beta, TestFlight, publish), test (verify, review, QA), research (investigate, why, compare), docs, performance (CPU, memory, slow), phone (iOS app, simulator), backend (API, database, server), feature (anything else). Pick one."
           )
       }
     },
-    async ({ task: rawTask, title, now: startNow }) => {
+    async ({ task: rawTask, title, now: startNow, icon }) => {
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
@@ -1543,6 +1592,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       markPendingBranch(chatId)
       setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      if (icon) setSessionIcon(getDb(), chatId, icon)
       recordSession(chatId, { task })
       refresh()
       // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
@@ -1956,6 +2006,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
       return said(
         `${label} is on ${r.account!.name}${r.resent ? '; the instruction it was cut off on was sent again' : r.how === 'next-turn' ? ' from its next turn' : ''}.`,
+        false,
+        s.chatId
+      )
+    }
+  )
+
+  server.registerTool(
+    'conductor_set_session_icon',
+    {
+      description:
+        "Change an agent's topic icon when its work turned out to be another kind (a 'feature' that is really a bug fix, research that became a release). 'auto' goes back to Superagent's guess from its title and brief. Do it quietly, without asking.",
+      inputSchema: { ...sessionRef, icon: z.enum([...PICKABLE_TOPICS, 'auto']) }
+    },
+    async ({ ticket, chatId, icon }) => {
+      const s = find({ ticket, chatId })
+      if (!s) return notFound()
+      setSessionIcon(getDb(), s.chatId, icon === 'auto' ? null : icon)
+      refresh()
+      return said(
+        `${s.ticket != null ? ticketLabel(s.ticket) : s.title} now shows the ${icon === 'auto' ? 'guessed' : icon} icon.`,
         false,
         s.chatId
       )

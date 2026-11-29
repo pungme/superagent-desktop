@@ -46,6 +46,8 @@ export interface SessionRow {
   reviewOf: string | null
   /** Where it stood when its last turn ended, or as marked; null when never judged. */
   saved: SavedState | null
+  /** The topic icon the Conductor set for it; null when it is guessed. */
+  icon: string | null
 }
 
 type Db = Database.Database
@@ -133,7 +135,7 @@ export function listSessions(
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
               conductorKeepOff, conductorNudges, conductorKeepNote, conductorReview, conductorReviewOf,
-              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion
+              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorIcon
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -154,6 +156,7 @@ export function listSessions(
     conductorStateWhy: string | null
     conductorStateBy: string | null
     conductorStateVersion: number | null
+    conductorIcon: string | null
   }[]
   return rows
     .filter((r) => opts.includeClosed || r.conductorClosedAt == null)
@@ -170,7 +173,8 @@ export function listSessions(
       keepNote: r.conductorKeepNote ?? '',
       review: parseReview(r.conductorReview),
       reviewOf: r.conductorReviewOf ?? null,
-      saved: parseSaved(r)
+      saved: parseSaved(r),
+      icon: r.conductorIcon || null
     }))
 }
 
@@ -473,4 +477,11 @@ export function memoryIndex(db: Db, workspaceId: string, max = 30): string {
   return rows
     .map((r) => `- [${r.kind}] ${r.key}: ${r.text.replace(/\s+/g, ' ').slice(0, 90)}`)
     .join('\n')
+}
+
+/** Set (or with null, clear back to the guess) the topic icon the Conductor chose for a session. */
+export function setSessionIcon(db: Db, chatId: string, icon: string | null): void {
+  db.prepare(
+    'UPDATE chats SET conductorIcon = ? WHERE id = ? AND conductorParentId IS NOT NULL'
+  ).run(icon, chatId)
 }

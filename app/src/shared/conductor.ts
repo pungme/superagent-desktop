@@ -63,7 +63,10 @@ export interface ConductorSession {
   keepOff?: boolean
   /** Why Conductor stopped pushing it or left it to the person. */
   keepNote?: string
-  /** What the agent is about (an AgentTopic). Set by the Conductor to override the guess made from the title. */
+  /**
+   * What the agent is about (an AgentTopic key): the Conductor's choice, else the Mac's guess from
+   * the title and the brief. Phones that do not know a key fall back to their own guess.
+   */
   icon?: string
   /** Pictures it sent or saved lately (absolute paths or web addresses), newest first. */
   images?: string[]
@@ -478,7 +481,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'same message the title alone. Never write a number the list above does not give you, and ' +
       'never a number in place of the title the first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
-      'redundant), and mention it in one short line.',
+      'redundant), and mention it in one short line. Give every new session its topic icon with ' +
+      "conductor_spawn_session's icon (bug, design, release, test, research, docs, performance, " +
+      'phone, backend or feature: the kind of work, judged from the whole request, a bug report is ' +
+      'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +
+      'it with conductor_set_session_icon without asking. Without one Superagent guesses from the ' +
+      'title and the brief.',
     // 5. Merging and closing.
     'Merging into main is in the ask-first class, like a release, a deploy or deleting: you propose ' +
       'it, the person says yes, then you do it. Notice when work is ready to land: a session is ' +
@@ -677,44 +685,190 @@ export function orderAgents(
 }
 
 export type AgentTopic =
-  'bug' | 'design' | 'backend' | 'test' | 'release' | 'research' | 'docs' | 'chat' | 'default'
+  | 'bug'
+  | 'design'
+  | 'release'
+  | 'test'
+  | 'research'
+  | 'docs'
+  | 'performance'
+  | 'phone'
+  | 'backend'
+  | 'feature'
+  | 'chat'
+  | 'default'
 
-const TOPICS: AgentTopic[] = [
+/** Every icon an agent can carry; `chat` and `default` are only ever set, never guessed. */
+export const AGENT_TOPICS: AgentTopic[] = [
   'bug',
   'design',
-  'backend',
-  'test',
   'release',
+  'test',
   'research',
   'docs',
+  'performance',
+  'phone',
+  'backend',
+  'feature',
   'chat',
   'default'
 ]
 
-/** Simple keyword rules, first match wins; the order puts the sharper words first. */
+/** The kinds the Conductor picks from when it starts an agent (its tool's enum). */
+export const PICKABLE_TOPICS = [
+  'bug',
+  'design',
+  'release',
+  'test',
+  'research',
+  'docs',
+  'performance',
+  'phone',
+  'backend',
+  'feature'
+] as const
+
+export function isAgentTopic(v: unknown): v is AgentTopic {
+  return typeof v === 'string' && (AGENT_TOPICS as string[]).includes(v)
+}
+
+/**
+ * Keywords per kind, in tie-break order (a tie goes to the earlier kind: "Fix the release script"
+ * is a bug, "Release notes" a release, "Verify main before the beta" a check). Whole words only; plurals and -ing forms included.
+ */
 const TOPIC_RULES: [AgentTopic, RegExp][] = [
-  ['bug', /\b(bug|fix|crash|broken|error|regression|hotfix|wrong|fails?|issue)\b/i],
-  ['test', /\b(tests?|e2e|spec|coverage|qa|check)\b/i],
-  ['release', /\b(release|deploy|ship|publish|version|rollout|migration)\b/i],
-  ['design', /\b(design|ui|ux|layout|style|css|header|button|screen|page|copy|onboarding)\b/i],
   [
-    'backend',
-    /\b(api|backend|server|database|db|payout|invoice|payment|wallet|downpayment|queue|endpoint|analytics|monitoring|targeting)\b/i
+    'bug',
+    /\b(bugs?|fix(?:es|ed|ing)?|hotfix|broken|breaks?|regressions?|regressed|crash(?:es|ed|ing)?|errors?|fails?|failing|failures?|wrong|glitch(?:es)?|defects?|not working|doesn'?t work|stuck|missing)\b/gi
   ],
-  ['docs', /\b(docs?|readme|notes|changelog|requirements|spec(?:ification)?)\b/i],
+  [
+    'test',
+    /\b(tests?|testing|e2e|verify|verif(?:ies|ied|ication)|review(?:s|ed|ing)?|qa|coverage|playwright|vitest|unit tests?)\b/gi
+  ],
+  [
+    'release',
+    /\b(releases?|releasing|beta|testflight|publish(?:es|ed|ing)?|ship(?:s|ped|ping)?|deploy(?:s|ed|ing|ment)?|rollout|roll out|version bump|bump the version|notari[sz]e|app store|play store|go live|launch(?:es|ed|ing)?)\b/gi
+  ],
+  [
+    'performance',
+    /\b(performance|perf|cpu|memory|ram|slow(?:er|ness|ly)?|lag(?:s|gy)?|latency|speed(?:\s?up)?|faster|freez(?:e|es|ing)|frozen|hangs?|jank(?:y)?|fps|leaks?|battery|throttl(?:e|ing))\b/gi
+  ],
+  [
+    'design',
+    /\b(design(?:s|ed|ing|ers?)?|redesign|motion|ui|ux|layout|styl(?:e|es|ing)|css|animat(?:e|es|ed|ion|ions)|icons?|mockups?|polish|theme|dark mode|light mode|spacing|colou?rs?|typography|fonts?|visual|looks?(?! into| at| for)|look and feel|pixel|header|button|sidebar|onboarding|screen)\b/gi
+  ],
   [
     'research',
-    /\b(research|investigate|explore|spike|review|discovery|compare|audit|analy[sz]e)\b/i
+    /\b(research|investigat(?:e|es|ed|ing|ion)|why|compare|comparison|explor(?:e|ing|ation)|spike|audit|analy[sz](?:e|is|ing)|look into|find out|figure out|evaluat(?:e|ion)|discovery|understand|options)\b/gi
   ],
-  ['chat', /\b(question|how|why|what|help|discuss|chat|idea)\b/i]
+  [
+    'docs',
+    /\b(docs?|documentation|document(?:ed|ing)?|readme|notes|changelog|guide|write-?up|claude\.md|wiki|spec(?:ification)?s?)\b/gi
+  ],
+  ['phone', /\b(ios|iphone|ipad|simulator|swift(?:ui)?|xcode|android|watchos|companion app)\b/gi],
+  [
+    'backend',
+    /\b(api|apis|backend|back-end|server|database|db|sql|sqlite|postgres|mysql|endpoints?|migrations?|schema|queue|webhooks?|lambda|relay|cron|payouts?|invoices?|payments?|wallet|downpayment|analytics|monitoring|targeting)\b/gi
+  ],
+  [
+    'feature',
+    /\b(add(?:s|ed|ing)?|build(?:s|ing)?|implement(?:s|ed|ing)?|new|support|create|introduce|allow|enable|feature|let|make|shows?|turn into|wire up)\b/gi
+  ]
 ]
 
-/** What an agent is about: the Conductor's own choice when it set one, else a guess from its words. */
-export function agentTopic(s: Pick<ConductorSession, 'title' | 'summary' | 'icon'>): AgentTopic {
-  if (s.icon && (TOPICS as string[]).includes(s.icon)) return s.icon as AgentTopic
-  const title = titleWithoutKey(s.title)
-  for (const [topic, re] of TOPIC_RULES) if (re.test(title)) return topic
-  return 'default'
+/** Strip what carries no meaning for the kind: paths, links, markdown, a leading tracker key. */
+function topicText(text: string): string {
+  return (
+    titleWithoutKey(text)
+      // A quote inside a quote (another agent's title in a notice) is not this work.
+      .replace(/\\"[^"]*\\"/g, ' ')
+      .replace(/https?:\/\/\S+/g, ' ')
+      // A path or a link says nothing ("…/superagent-desktop/app"); "UI/UX" or "Next/previous" does.
+      .replace(/\S*[/\\]\S*/g, (w) =>
+        /^[~/\\.("']/.test(w) || /[/\\].*[/\\]/.test(w) || /\.\w/.test(w)
+          ? ' '
+          : w.replace(/[/\\]/g, ' ')
+      )
+      .replace(/[`*_#>~[\]()]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
+}
+
+/** The first sentence of a brief (up to the first stop or line break), and the rest of its start. */
+function splitBrief(brief: string): { first: string; rest: string } {
+  // "e.g." and "i.e." do not end a sentence.
+  const t = brief.slice(0, 1500).replace(/\b(e\.g|i\.e|etc|vs)\./gi, '$1')
+  const m = /[.!?](?=\s)|\n/.exec(t)
+  const cut = m ? m.index + 1 : t.length
+  return { first: topicText(t.slice(0, cut)), rest: topicText(t.slice(cut, 1200)) }
+}
+
+/**
+ * Points per kind in one piece of text: distinct keywords (at most 2) times its weight, plus `lead`
+ * when the text opens with one (a brief that starts "Bug in …" or "Build …" says what it is).
+ */
+function score(into: Map<AgentTopic, number>, text: string, weight: number, lead = 0): void {
+  if (!text) return
+  const opening = text.slice(0, 40).toLowerCase()
+  for (const [topic, re] of TOPIC_RULES) {
+    const hits = new Set<string>()
+    let leads = false
+    for (const m of text.matchAll(re)) {
+      hits.add(m[0].toLowerCase())
+      // "Bug in …", "Fix the …", "Release 2.1": the opening word says the most.
+      if (m.index !== undefined && m.index <= 2 && opening.startsWith(m[0].toLowerCase()))
+        leads = true
+    }
+    if (!hits.size) continue
+    into.set(topic, (into.get(topic) ?? 0) + Math.min(2, hits.size) * weight + (leads ? lead : 0))
+  }
+}
+
+function best(points: Map<AgentTopic, number>): AgentTopic | null {
+  let top: AgentTopic | null = null
+  let n = 0
+  // TOPIC_RULES order breaks ties: Map iteration is insertion order, which follows it.
+  for (const [topic] of TOPIC_RULES) {
+    const p = points.get(topic) ?? 0
+    if (p > n) {
+      top = topic
+      n = p
+    }
+  }
+  return top
+}
+
+/**
+ * A guess at what an agent is about from its title and its brief (the first message it got).
+ * The title and the brief's first sentence decide; the rest of the brief only when they say
+ * nothing. Words with no keyword are a feature; the neutral icon is only for no words at all.
+ */
+export function guessTopic(title: string, brief = ''): AgentTopic {
+  // A placeholder title ("New chat") says nothing about the work.
+  const t = /^(new chat|untitled|new conversation)$/i.test(title.trim()) ? '' : topicText(title)
+  const { first, rest } = splitBrief(brief)
+  const strong = new Map<AgentTopic, number>()
+  score(strong, t, 3, 2)
+  score(strong, first, 4, 6)
+  const pick = best(strong)
+  if (pick) return pick
+  const weak = new Map<AgentTopic, number>()
+  score(weak, rest, 1)
+  const fallback = best(weak)
+  // One stray word deep in a brief is not enough to name it.
+  if (fallback && (weak.get(fallback) ?? 0) >= 2) return fallback
+  const words = `${t} ${first} ${rest}`
+  return /[a-z]{3}/i.test(words) ? 'feature' : 'default'
+}
+
+/** What an agent is about: the icon it carries (set or worked out by the Mac), else a guess. */
+export function agentTopic(
+  s: Pick<ConductorSession, 'title' | 'summary' | 'icon'>,
+  brief = ''
+): AgentTopic {
+  if (isAgentTopic(s.icon)) return s.icon
+  return guessTopic(s.title, brief)
 }
 
 /** A line reduced for comparing: no markdown, case, spacing or closing punctuation. */
