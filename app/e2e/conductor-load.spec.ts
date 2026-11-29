@@ -329,6 +329,10 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     await expect.poll(said, { timeout: 20_000 }).toContain('HEAVY-b run the suite')
     await page.waitForTimeout(1500)
     expect(said()).not.toContain('GRANTED-b')
+    // Not on the card yet: a wait shows only after 10 s (a short queue never flashes).
+    const early = await page.evaluate((ws) => window.cove.conductorGet(ws), wsId)
+    expect(early!.sessions.find((s) => s.ticket === 102)!.slot).toBeUndefined()
+    await page.waitForTimeout(10_000)
 
     // The state says so: #102 waits for the slot, #101 holds it.
     const st = await page.evaluate((ws) => window.cove.conductorGet(ws), wsId)
