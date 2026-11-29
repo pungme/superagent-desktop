@@ -42,6 +42,7 @@ describe('sessionMessages steps', () => {
       text: 'Bash List files',
       detail: 'ls -la'
     })
+    // eslint-disable-next-line no-control-regex
     expect(m[0].result).not.toMatch(/[\u0000-\u0008\u001f]/)
     expect(m[0].result!.length).toBeLessThanOrEqual(3000)
     expect(m[1]).toMatchObject({ failed: true, result: 'boom' })
