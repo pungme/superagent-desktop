@@ -132,6 +132,7 @@ describe('the watcher', () => {
     ]
     const w = make()
     await w.tick()
+    w.onEvent('a1', 'turn_end')
     expect(sent).toEqual([])
     now += HEARTBEAT_AFTER_MS
     await w.tick()
@@ -160,6 +161,27 @@ describe('the watcher', () => {
     now += HEARTBEAT_AFTER_MS
     await w.tick()
     expect(sent).toHaveLength(2)
+  })
+
+  it('never for a project with no activity since launch (a dormant Conductor)', async () => {
+    agents = [
+      {
+        chatId: 'a1',
+        title: 'P',
+        ticket: 135,
+        working: false,
+        idleSince: now,
+        state: 'waiting',
+        stateWhy: 'CI'
+      }
+    ]
+    promises = ['something old']
+    const w = make()
+    for (let i = 0; i < 4; i++) {
+      await w.tick()
+      now += HEARTBEAT_AFTER_MS
+    }
+    expect(sent).toEqual([])
   })
 
   it('no heartbeat while an agent turn just ended (activity)', async () => {
@@ -216,5 +238,17 @@ describe('the watcher', () => {
     now += 30_000
     await w.tick()
     expect(resumes()).toEqual(['a1', 'a2'])
+    // a1 stops on the load again right away: not sent again within the cool-down.
+    agents = [
+      { ...agents[0], state: 'waiting', stateWhy: 'CPU' },
+      { ...agents[1], working: false, state: 'done' }
+    ]
+    w.onEvent('a2', 'turn_end')
+    now += 30_000
+    await w.tick()
+    expect(resumes()).toEqual(['a1', 'a2'])
+    now += 10 * 60_000
+    await w.tick()
+    expect(resumes()).toEqual(['a1', 'a2', 'a1'])
   })
 })

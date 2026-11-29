@@ -132,6 +132,11 @@ export function describeWatches(list: Watch[]): string {
     .join('\n')}`
 }
 
+/** A heartbeat only for a project that had real activity (a turn, a message) this recently. */
+export const ACTIVE_WITHIN_MS = 6 * 3_600_000
+/** An agent sent on for the build slot is not sent again for this long. */
+export const RESUME_COOLDOWN_MS = 10 * 60_000
+
 export interface Watcher {
   tick: () => Promise<void>
   /** An event of a chat's agent: turn ends and messages count as activity. */
@@ -148,6 +153,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
   const activity = new Map<string, number>()
   const lastBeat = new Map<string, string>()
   const queues = new Map<string, SlotQueue>()
+  const resumedAt = new Map<string, number>()
   /** Chats whose events count for a Main (filled each tick). */
   const mainOf = new Map<string, string>()
   let timer: ReturnType<typeof setInterval> | null = null
@@ -160,7 +166,6 @@ export function createWatcher(deps: WatchDeps): Watcher {
   async function tickOne(c: { workspaceId: string; chatId: string }, load1: number): Promise<void> {
     const db = deps.db()
     const now = deps.now()
-    if (!activity.has(c.chatId)) activity.set(c.chatId, now)
     mainOf.set(c.chatId, c.chatId)
     const watches = listWatches(db, c.workspaceId)
     const withGit = watches.some((w) => w.cond.kind === 'on-main')
@@ -200,8 +205,10 @@ export function createWatcher(deps: WatchDeps): Watcher {
     }
 
     // 2. The build-slot queue: agents that wait on the load are sent on, oldest first, one at a time.
+    // One just sent on that stops on the load again waits a while before it is sent again.
     const waitingNow = agents
       .filter((a) => !a.closed && !a.working && waitsOnLoad(a.state, a.stateWhy))
+      .filter((a) => now - (resumedAt.get(a.chatId) ?? 0) > RESUME_COOLDOWN_MS)
       .map((a) => a.chatId)
     const q0 = queues.get(c.workspaceId) ?? { waiting: [], holder: null }
     const step = stepSlotQueue(q0, {
@@ -213,6 +220,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
     })
     queues.set(c.workspaceId, step.queue)
     if (step.resume) {
+      resumedAt.set(step.resume, now)
       await deps.send(step.resume, resumeMessage(load1))
       bump(c.chatId)
       deps.changed(c.workspaceId)
@@ -222,9 +230,12 @@ export function createWatcher(deps: WatchDeps): Watcher {
     const waiting = agents
       .filter((a) => !a.closed && !a.working && (a.state === 'waiting' || a.state === 'idle'))
       .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'not finished' }))
+    // Only a project that has been at work since launch: a dormant one is never woken.
+    const last = activity.get(c.chatId)
+    if (last == null || now - last > ACTIVE_WITHIN_MS) return
     const beat = heartbeatDecision({
       now: deps.now(),
-      lastActivity: activity.get(c.chatId) ?? now,
+      lastActivity: last,
       promises: deps.promises(c.workspaceId),
       waiting,
       load1,
