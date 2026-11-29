@@ -410,6 +410,11 @@ export function startCompanionLog(): void {
     if (chatId) record(chatId, { kind: 'notice', text })
   })
 
+  // A message held back until an account resets: no turn is running for it.
+  agentBus.on('held', ({ chatId, workspaceId }: { chatId?: string; workspaceId?: string }) => {
+    if (chatId) setGenerating(chatId, workspaceId, false)
+  })
+
   agentBus.on('resume-lost', ({ chatId }: { chatId?: string }) => {
     if (chatId)
       record(chatId, {

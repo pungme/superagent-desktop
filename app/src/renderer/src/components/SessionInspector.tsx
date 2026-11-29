@@ -6,6 +6,7 @@ import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
 import { Choices, ChoicesAnswered, ChoicesStale } from './Choices'
 import { splitAssistant } from './assistantSegments'
+import { AgentAccountPill } from './AgentAccountPill'
 
 type Msg = {
   role: 'user' | 'agent' | 'tool'
@@ -207,6 +208,16 @@ export function SessionInspector({
           }
         />
       </div>
+      {session.account && (
+        <div className="cd-insp-account" data-testid="conductor-inspector-account">
+          <span>Runs on</span>
+          <AgentAccountPill
+            chatId={session.chatId}
+            name={session.account}
+            limitedUntil={session.accountLimitedUntil}
+          />
+        </div>
+      )}
       <FleetAsk sessions={sessions} openId={session.chatId} onSwitch={onSwitch} />
       <div className="cd-insp-body" ref={bodyRef}>
         {msgs === null ? (

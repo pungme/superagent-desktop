@@ -35,6 +35,11 @@ export interface KeeperDeps {
    * then fight the switch (two messages, or "continue" sent to the account that is out).
    */
   isLimitText?: (text: string) => boolean
+  /**
+   * The turn ended on that message. Superagent moves the chat and sends again by itself;
+   * this is the Conductor's check that it really did (it moves the agent if not).
+   */
+  onLimit?: (chatId: string) => void
   /** How long a session has to stay idle before it is read; lets a queued message or a stop win. */
   delayMs?: number
 }
@@ -82,7 +87,10 @@ export function createKeeper(deps: KeeperDeps): {
     // A turn that failed, was stopped, or is already followed by another one is not "went idle".
     if (!turn.ok || deps.stopped(chatId) || deps.isGenerating(chatId)) return null
 
-    if (turn.reply && deps.isLimitText?.(turn.reply)) return null
+    if (turn.reply && deps.isLimitText?.(turn.reply)) {
+      deps.onLimit?.(chatId)
+      return null
+    }
 
     const run = runs.get(chatId) ?? freshRun()
     runs.set(chatId, run)

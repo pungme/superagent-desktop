@@ -364,6 +364,21 @@ switch in the desk toolbar or ⌘⇧B; ⌘J opens the box, ⌘⇧J the whole cha
 - Each `config` account has its own persistent cookie jar; connecting a
   connector opens claude.ai's start-auth page there (claude.ai holds the
   connection, Claude Code does no local OAuth for these).
+- **Usage limits** (`shared/account-limits.ts` pure rules, `accounts.ts`, `agent.ts`
+  `carryOnAfterLimit`, `account-move.ts`). An account is out while its mark in `limits`
+  or its own usage (a non-model window at 100% until its reset, `exhaustedUntil`) says
+  so; a report naming only some windows keeps the others (it used to erase the mark).
+  The limit line's reset ("resets Nov 30 at 9pm (Europe/Berlin)", "resets 9:20pm") is
+  parsed (`resetFromText`). Where a chat goes: the preferred (default) account while it
+  has room, else the most headroom (`bestAccount`); a chat moved there stays (accountForChat
+  honours `moved`; it used to walk the order again and start on another full account).
+  The instruction is sent again once: by main for chats no window shows, by the window
+  with `notice.again` otherwise. A message to a session whose account is out moves first
+  (`limit-before-send`). Every account out: one `⏸` line, a timer to the earliest reset
+  (`scheduleResume`), never a loop. Conductor: `conductor_set_account` (agent + account or
+  "best", `all_limited`), the Account pill on cards and the inspector, "Move all to…",
+  and a 15 s check after a worker ends on the line (`checkMovedOffLimit`, not in Ask mode).
+  e2e: `limit-switch.spec.ts` (stand-in claude per account: weekly / 5h / full / ok).
 - Tests never touch the real ~/.claude or Keychain: a test instance's Keychain
   is a no-op (`liveUsage`), unit tests set HOME, and the e2e
   (`accounts-signin.spec.ts`) runs a stand-in `claude` through

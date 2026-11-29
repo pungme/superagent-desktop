@@ -8,6 +8,7 @@ import {
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
+import { allOutText, switchedText } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
@@ -6222,12 +6223,16 @@ export function EasyChat({
       off?.()
     }
   }, [chatId])
-  const switchAccount = (accountId: string): void => {
+  const switchAccount = (accountId: string, fallbackText?: string): void => {
     setLimitNotice(null)
     pendingSwitchBackRef.current = null
     limitPendingRef.current = false
     void window.cove.accountsSwitch(chatId, accountId)
-    const again = inFlightSendRef.current
+    // What was typed here, else what main says the turn was given (a message from the
+    // phone or the Conductor never went through this window's in-flight slot).
+    const again =
+      inFlightSendRef.current ??
+      (fallbackText ? { text: fallbackText, images: [], replyTo: undefined } : null)
     if (again) {
       pendingSendsRef.current.push({
         text: again.text,
@@ -6331,10 +6336,7 @@ export function EasyChat({
       limitPendingRef.current = true
       const to = n.switchedTo
       if (to) {
-        // Auto mode: main already moved the chat; say so and carry on.
-        const when = n.until
-          ? ` until ${new Date(n.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-          : ''
+        // Auto mode: main already moved the chat; say so quietly and carry on.
         setItems((prev) => [
           ...prev,
           {
@@ -6343,13 +6345,37 @@ export function EasyChat({
               id: `sys-limit-${Date.now()}`,
               at: Date.now(),
               role: 'assistant',
-              text: `↻ ${n.account.name} is out of allowance${when} — continuing on ${to.name}.`,
+              text: `↻ ${switchedText(to.name, n.account.name, n.window, n.until)}`,
               system: true
             }
           }
         ])
         // The failed result may still be on its way; let it pass quietly.
-        setTimeout(() => switchAccountRef.current(to.id), 300)
+        setTimeout(() => switchAccountRef.current(to.id, n.again), 300)
+        return
+      }
+      if (n.resumeAt && !n.switchedToAgent) {
+        // Every account is out: one line, and main sends it again at the reset.
+        limitPendingRef.current = false
+        setItems((prev) =>
+          prev.some((it) => it.kind === 'msg' && it.msg.id.startsWith(`sys-allout-${n.resumeAt}`))
+            ? prev
+            : [
+                ...prev,
+                {
+                  kind: 'msg',
+                  msg: {
+                    id: `sys-allout-${n.resumeAt}-${Date.now()}`,
+                    at: Date.now(),
+                    role: 'assistant',
+                    text: `⏸ ${allOutText(n.resumeAt ?? null)}`,
+                    system: true
+                  }
+                }
+              ]
+        )
+        setGenerating(false)
+        setThinking(false)
         return
       }
       const agent = n.switchedToAgent
@@ -6379,6 +6405,18 @@ export function EasyChat({
       setLimitNotice(n)
       setGenerating(false)
       setThinking(false)
+    })
+  }, [chatId])
+  useEffect(() => {
+    // An account reset after every one was out: restart on it and send the
+    // instruction that was cut off.
+    return window.cove.onAccountsResume?.((n) => {
+      if (n.chatId !== chatId) return
+      const again = inFlightSendRef.current ?? { text: n.text, images: [], replyTo: undefined }
+      pendingSendsRef.current.push({ text: again.text, images: again.images, replyTo: again.replyTo })
+      setGenerating(true)
+      setThinking(true)
+      applyRespawnRef.current()
     })
   }, [chatId])
   applyRespawnRef.current = applyRespawn

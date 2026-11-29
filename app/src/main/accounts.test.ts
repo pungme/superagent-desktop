@@ -133,8 +133,18 @@ describe('what the CLIs say when an account runs dry', () => {
       message: { model: '<synthetic>', content: [{ text }] }
     }
     const result = { type: 'result', is_error: true, result: text }
-    expect(limitFromEvent(synthetic)).toEqual({ until: null })
-    expect(limitFromEvent(result)).toEqual({ until: null })
+    // The reset time and the window are read off the words.
+    const said = limitFromEvent(synthetic)!
+    expect(said.window).toBe(`${window} limit`)
+    expect(
+      new Date(said.until!).toLocaleTimeString('en-GB', {
+        timeZone: 'Europe/Berlin',
+        hour: '2-digit',
+        minute: '2-digit'
+      })
+    ).toBe('12:40')
+    expect(said.until!).toBeGreaterThan(Date.now())
+    expect(limitFromEvent(result)).toEqual(said)
     gate.hold(limitFromEvent(synthetic)!)
     gate.hold(limitFromEvent(result)!)
     const limit = gate.result(result)!
@@ -162,7 +172,7 @@ describe('what the CLIs say when an account runs dry', () => {
       const gate = new LimitGate()
       gate.hold(limitFromEvent(synthetic)!)
       gate.limitSaid()
-      expect(gate.result(ok)).toEqual({ until: null })
+      expect(gate.result(ok)).toEqual(limitFromEvent(synthetic))
     })
 
     it('does not act when the agent went on after it', () => {
@@ -178,7 +188,7 @@ describe('what the CLIs say when an account runs dry', () => {
       gate.said() // "I'm deploying to prod now", a tool call
       gate.hold(limitFromEvent(synthetic)!)
       gate.limitSaid()
-      expect(gate.result(ok)).toEqual({ until: null })
+      expect(gate.result(ok)).toMatchObject({ window: '5-hour limit' })
     })
 
     it('a model that fell back is not an account out', () => {
@@ -245,7 +255,7 @@ describe('what the CLIs say when an account runs dry', () => {
         type: 'rate_limit_event',
         rate_limit_info: { status: 'rejected', resetsAt: 1_800_000_000, rateLimitType: 'five_hour' }
       })
-    ).toEqual({ until: 1_800_000_000_000 })
+    ).toEqual({ until: 1_800_000_000_000, window: '5-hour limit' })
     expect(
       limitFromEvent({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning' } })
     ).toBeNull()
@@ -257,8 +267,8 @@ describe('what the CLIs say when an account runs dry', () => {
         type: 'result',
         is_error: true,
         result: "You've hit your limit · resets 3pm"
-      })
-    ).toEqual({ until: null })
+      })?.until
+    ).toBeGreaterThan(Date.now())
     expect(
       limitFromEvent({
         type: 'result',
@@ -1139,5 +1149,95 @@ describe('account priority order', () => {
     const list = listAccounts('claude')
     expect(list.map((a) => a.id)).toEqual([LOGIN_ID.claude, spare.id, work.id])
     expect(list[0].isDefault).toBe(true)
+  })
+})
+
+describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your limit")', () => {
+  const H = 3_600_000
+  const usage = (windows: { label: string; percent: number; resetsAt: number | null }[]) => ({
+    windows,
+    at: Date.now()
+  })
+  const setup = (): { admin: string; pung: string; team: string; campaigns: string } => {
+    _setLoginForTests('claude', { detail: 'Max', signedIn: true })
+    const admin = addClaudeToken('admin@', TOKEN).id
+    const pung = addClaudeToken('pung@', TOKEN).id
+    const team = addClaudeToken('wepush-team', TOKEN).id
+    const campaigns = addClaudeToken('campaigns@', TOKEN).id
+    reorderAccounts('claude', [admin, pung, team, campaigns, LOGIN_ID.claude])
+    return { admin, pung, team, campaigns }
+  }
+
+  it('moves to the account with the most room, not the next one in the order', () => {
+    const a = setup()
+    recordUsage(a.pung, usage([{ label: 'Weekly', percent: 92, resetsAt: Date.now() + 5 * H }]))
+    recordUsage(a.team, usage([{ label: 'Weekly', percent: 76, resetsAt: Date.now() + 50 * H }]))
+    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
+    recordUsage(LOGIN_ID.claude, usage([{ label: 'Weekly', percent: 60, resetsAt: Date.now() + 5 * H }]))
+    const n = reportLimit('w1', 'claude', a.admin, Date.now() + 26 * H, 'weekly limit')
+    expect(n.switchedTo?.name).toBe('campaigns@')
+    expect(n.window).toBe('weekly limit')
+    expect(n.resumeAt).toBeNull()
+  })
+
+  it('the chat starts on the account it was moved to, not the first free one in the order', () => {
+    const a = setup()
+    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
+    recordUsage(a.pung, usage([{ label: 'Weekly', percent: 50, resetsAt: Date.now() + 100 * H }]))
+    reportLimit('w1', 'claude', a.admin, Date.now() + 26 * H)
+    // The run that resends: it used to walk the order again and land on pung@ / wepush-team.
+    expect(accountForChat('claude', 'w1', { switchBack: true }).name).toBe('campaigns@')
+  })
+
+  it('an account its numbers show full is skipped before any chat fails on it', () => {
+    const a = setup()
+    recordUsage(a.admin, usage([{ label: 'Weekly', percent: 100, resetsAt: Date.now() + 26 * H }]))
+    recordUsage(a.pung, usage([{ label: 'Weekly', percent: 100, resetsAt: Date.now() + 2 * H }]))
+    recordUsage(a.team, usage([{ label: '5-hour', percent: 100, resetsAt: Date.now() + 2 * H }]))
+    const list = listAccounts('claude')
+    expect(list.find((x) => x.id === a.pung)?.limitedUntil).toBeGreaterThan(Date.now())
+    // A new chat (admin is the default) starts where there is room.
+    expect(accountForChat('claude', 'fresh').name).toBe('campaigns@')
+  })
+
+  it('a report naming only one window does not erase a mark or the other window', () => {
+    const a = setup()
+    recordUsage(a.team, usage([
+      { label: '5-hour', percent: 100, resetsAt: Date.now() + 2 * H },
+      { label: 'Weekly', percent: 76, resetsAt: Date.now() + 50 * H }
+    ]))
+    markLimited(a.team, Date.now() + 2 * H)
+    // An older CLI's warning about the weekly window only.
+    recordUsage(a.team, usage([{ label: 'Weekly', percent: 77, resetsAt: Date.now() + 50 * H }]))
+    const team = listAccounts('claude').find((x) => x.id === a.team)!
+    expect(team.limitedUntil).toBeGreaterThan(Date.now())
+    expect(team.usage?.windows.map((w) => w.label).sort()).toEqual(['5-hour', 'Weekly'])
+    // Fresh numbers for every window, all below 100: free again.
+    recordUsage(a.team, usage([
+      { label: '5-hour', percent: 3, resetsAt: Date.now() + 5 * H },
+      { label: 'Weekly', percent: 77, resetsAt: Date.now() + 50 * H }
+    ]))
+    expect(listAccounts('claude').find((x) => x.id === a.team)!.limitedUntil).toBeNull()
+  })
+
+  it('every account out: no move, and the time the first one is free', () => {
+    const a = setup()
+    const soon = Date.now() + 2 * H
+    markLimited(a.pung, soon)
+    markLimited(a.team, Date.now() + 3 * H)
+    markLimited(a.campaigns, Date.now() + 4 * H)
+    markLimited(LOGIN_ID.claude, Date.now() + 5 * H)
+    const n = reportLimit('w1', 'claude', a.admin, Date.now() + 26 * H, 'weekly limit', 'continue')
+    expect(n.switchedTo).toBeNull()
+    expect(n.resumeAt).toBe(soon)
+    expect(n.again).toBe('continue')
+  })
+
+  it('the preferred account wins while it has room', () => {
+    const a = setup()
+    setDefaultAccount('claude', a.team)
+    recordUsage(a.team, usage([{ label: 'Weekly', percent: 70, resetsAt: Date.now() + 50 * H }]))
+    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
+    expect(reportLimit('w1', 'claude', a.admin, null).switchedTo?.name).toBe('wepush-team')
   })
 })

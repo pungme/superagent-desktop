@@ -36,8 +36,10 @@ import {
   modelLimitedUntil,
   recordUsage,
   reportLimit,
+  listAccounts,
   type LimitNotice
 } from './accounts'
+import { allOutText, switchedText } from '../shared/account-limits'
 import { usageFromClaudeEvent } from './usage'
 import { connectorsAskedFor, knownConnectors } from './connectors'
 import { fallbackModelFor, modelFallbackFrom, modelFamily } from '../shared/model-fallback'
@@ -95,6 +97,9 @@ interface AgentSession {
   lastInit?: Record<string, unknown>
   /** What was last sent, so a chat no window has open can send it again after a limit. */
   lastSend?: { text: string; images: AgentImage[] }
+  /** The account this run is on (its CLAUDE_CONFIG_DIR / token / CODEX_HOME). */
+  accountId?: string
+  provider?: AgentProvider
 }
 
 const sessions = new Map<string, AgentSession>()
@@ -431,13 +436,15 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         owner,
         chatId: opts.chatId,
         workspaceId: opts.workspaceId,
-        opts
+        opts,
+        accountId: account.id,
+        provider
       })
       agentBus.emit('started', meta)
       agentLog(
         'start',
         id,
-        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'}`
+        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'} account=${account.name}`
       )
     },
     event(event) {
@@ -549,7 +556,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               fallback: agyTo,
               trigger: 'usage_limit'
             })
-            carryOnWithoutWindow(id, opts.chatId, null)
+            carryOnAfterLimit(id, opts.chatId, null)
           } else if (out.model && fallback) {
             // One model is out, not the account: remember it until the reset
             // (runModelFor starts chats on the next one down meanwhile) and
@@ -567,12 +574,12 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               fallback,
               trigger: 'usage_limit'
             })
-            carryOnWithoutWindow(id, opts.chatId, null)
+            carryOnAfterLimit(id, opts.chatId, null)
           } else
-            carryOnWithoutWindow(
+            carryOnAfterLimit(
               id,
               opts.chatId,
-              reportLimit(opts.chatId, provider, account.id, out.until)
+              reportLimit(opts.chatId, provider, account.id, out.until, out.window, sessions.get(id)?.lastSend?.text)
             )
         }
       }
@@ -729,21 +736,100 @@ export function setResendWithoutWindow(
   resendWithoutWindow = fn
 }
 
+/** The account a session runs on, when it is known to be out of allowance now. */
+function limitedAccountOf(s: AgentSession): { id: string; name: string; limitedUntil: number } | null {
+  if (!s.accountId || !s.provider || !s.chatId) return null
+  try {
+    const a = listAccounts(s.provider).find((x) => x.id === s.accountId)
+    return a?.limitedUntil ? { id: a.id, name: a.name, limitedUntil: a.limitedUntil } : null
+  } catch {
+    return null
+  }
+}
+
+/** Chats waiting for an account to reset, with what to send then. One timer each. */
+const resumes = new Map<
+  string,
+  { at: number; timer: ReturnType<typeof setTimeout>; again?: { text: string; images: AgentImage[] } }
+>()
+
+/** The live session of a chat, if any. */
+function sessionOfChat(chatId: string): AgentSession | undefined {
+  for (const s of sessions.values()) if (s.chatId === chatId && !s.killed) return s
+  return undefined
+}
+
 /**
- * A limit hit a chat that no window has open (the phone sent it): the window is what
- * moves a chat to another account or agent and sends the message again, so with none
- * the chat simply stopped. Main does the same here: stop this agent, move the chat,
- * and send the last message again on the new one. `notice` null is a model running out
- * (main already starts it on the next model down).
+ * Every account is out: carry on by itself when the first one resets, once. A second
+ * limit, or another "continue", while one is waiting only updates what is sent then:
+ * no new notice and no new timer, so nothing loops.
  */
-function carryOnWithoutWindow(id: string, chatId: string, notice: LimitNotice | null): void {
+function scheduleResume(
+  chatId: string,
+  at: number,
+  again: { text: string; images: AgentImage[] } | undefined
+): boolean {
+  const had = resumes.get(chatId)
+  if (had) {
+    if (again) had.again = again
+    return false
+  }
+  // A minute after the reset, so the account really is free again.
+  const delay = Math.max(5_000, at - Date.now() + 60_000)
+  const timer = setTimeout(() => {
+    const r = resumes.get(chatId)
+    resumes.delete(chatId)
+    if (!r?.again) return
+    agentLog('limit-resume', chatId.slice(0, 8), `chat=${chatId}`)
+    const s = sessionOfChat(chatId)
+    if (s?.owner && !s.owner.isDestroyed()) {
+      // The window restarts its agent and sends it (EasyChat's onAccountsResume).
+      broadcastToWindows('accounts:resume', { chatId, text: r.again.text })
+      return
+    }
+    if (s) stopAgent(s.id, 'out of allowance: resuming after the reset')
+    if (resendWithoutWindow) void resendWithoutWindow(chatId, r.again.text, r.again.images).catch(() => false)
+  }, delay)
+  ;(timer as { unref?: () => void }).unref?.()
+  resumes.set(chatId, { at, timer, ...(again ? { again } : {}) })
+  return true
+}
+
+/** Waiting for a reset, and when (the phone and the panel can say so). */
+export function resumeAtFor(chatId: string): number | null {
+  return resumes.get(chatId)?.at ?? null
+}
+
+/**
+ * A turn ended on the account running out (or a message was about to go to an
+ * account that is out). Move the chat and send the interrupted instruction again,
+ * once, on the new account.
+ *
+ * A window that owns the session does the restart itself (EasyChat's
+ * onAccountsLimit), with the text carried in the notice: a message the window did not
+ * type (from the phone, the Conductor, a nudge) was never in its in-flight slot, so
+ * the switch happened and nothing was sent again (2026-11-29). With no window, main
+ * stops this agent, and sends the message again on the new one. `notice` null is a
+ * model running out (main already starts it on the next model down).
+ */
+function carryOnAfterLimit(id: string, chatId: string, notice: LimitNotice | null): void {
   const s = sessions.get(id)
-  if (!s || (s.owner && !s.owner.isDestroyed())) return
+  if (!s) return
   const again = s.lastSend
+  if (notice && !notice.switchedTo && !notice.switchedToAgent && notice.resumeAt) {
+    const first = scheduleResume(chatId, notice.resumeAt, again)
+    if (first && !(s.owner && !s.owner.isDestroyed())) {
+      const said = allOutText(notice.resumeAt)
+      agentLog('limit-wait', id, `chat=${chatId} until=${notice.resumeAt}`)
+      agentBus.emit('carry-on', { chatId, text: `⏸ ${said}` })
+    }
+    return
+  }
+  if (s.owner && !s.owner.isDestroyed()) return
   let said: string
   if (notice === null) said = 'The model ran out of allowance; continuing on the next one down.'
   else if (notice.switchedTo)
-    said = `${notice.account.name} is out of allowance; continuing on ${notice.switchedTo.name}.`
+    said = switchedText(notice.switchedTo.name, notice.account.name, notice.window, notice.until)
   else if (notice.switchedToAgent) {
     // As the phone's own "switch agent" does: the new agent gets the conversation as a recap.
     // One that ran this chat before resumes its own thread and is told what it missed.
@@ -766,6 +852,89 @@ function carryOnWithoutWindow(id: string, chatId: string, notice: LimitNotice | 
     if (again && resendWithoutWindow)
       void resendWithoutWindow(chatId, again.text, again.images).catch(() => false)
   }, 300)
+}
+
+/**
+ * Move a chat to another account now (the Conductor's tool, the panel's Account pill,
+ * "Move all limited agents"). The conversation goes on under the new account: the
+ * account folders share ~/.claude/projects, so `--resume` finds it. A session that is
+ * idle is stopped so the next turn starts on the new account; with `resend`, the
+ * instruction it was given last is sent again (it ended on a limit).
+ */
+export function applyAccountMove(
+  chatId: string,
+  accountId: string,
+  resend: boolean,
+  busy = false
+): 'window' | 'restarted' | 'next-turn' {
+  const s = sessionOfChat(chatId)
+  const pending = resumes.get(chatId)
+  if (pending) {
+    clearTimeout(pending.timer)
+    resumes.delete(chatId)
+  }
+  const again = s?.lastSend ?? pending?.again ?? lastInstruction(chatId)
+  agentLog(
+    'account-move',
+    (s?.id ?? chatId).slice(0, 8),
+    `chat=${chatId} to=${accountId} resend=${resend && !!again} by=${s?.owner ? 'window' : 'main'}`
+  )
+  if (s?.owner && !s.owner.isDestroyed()) {
+    // The window restarts its own agent: with the instruction when it ended on a limit.
+    if (resend && again) broadcastToWindows('accounts:resume', { chatId, text: again.text })
+    else broadcastToWindows('accounts:picked', { chatId, accountId })
+    return 'window'
+  }
+  if (s && busy) return 'next-turn'
+  if (s) stopAgent(s.id, 'account changed')
+  if (resend && again && resendWithoutWindow) {
+    void resendWithoutWindow(chatId, again.text, again.images).catch(() => false)
+    return 'restarted'
+  }
+  return s ? 'restarted' : 'next-turn'
+}
+
+/** The last thing the person (or the Conductor) asked in a chat, from its transcript. */
+function lastInstruction(chatId: string): { text: string; images: AgentImage[] } | undefined {
+  try {
+    const items = loadChatItems(chatId) as LegacyItem[]
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system && it.msg.text.trim())
+        return { text: it.msg.text, images: [] }
+    }
+  } catch {
+    // no transcript: nothing to send again
+  }
+  return undefined
+}
+
+/**
+ * The chat's last word is the CLI's limit message and nothing came after it: the turn
+ * was cut off and is waiting to be sent again.
+ */
+export function endedOnLimit(chatId: string): boolean {
+  try {
+    const items = loadChatItems(chatId) as LegacyItem[]
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i]
+      if (it.kind !== 'msg') continue
+      if (it.msg.system || it.msg.source === 'superagent') continue
+      if (it.msg.role === 'user') return false
+      return isLimitText(it.msg.text)
+    }
+  } catch {
+    // unreadable: not known to be stuck
+  }
+  return false
+}
+
+/** The CLI's own "you've hit your limit" words. */
+export function isLimitText(text: string): boolean {
+  return (
+    text.length < 400 &&
+    limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
+  )
 }
 
 export function sendToAgent(
@@ -793,6 +962,7 @@ export function sendToAgent(
   if (!session || !session.backend.writable) return false
   session.lastSend = { text, images }
   const origText = text
+  const blocked = limitedAccountOf(session)
   // One id for the durable event, its saved thumbnails, and the live renderer
   // notification. Previously the live path had no id at all, so an image sent
   // from the iOS share sheet could not ask main for its thumbnail.
@@ -817,6 +987,18 @@ export function sendToAgent(
     const o = session.owner
     if (o && !o.isDestroyed())
       o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source))
+  }
+  // The account this session runs on is out (a "continue" typed after the limit, a
+  // nudge, a message from the phone): move first and send it there, rather than
+  // asking the same account again and getting the same limit line back.
+  if (blocked && session.chatId) {
+    agentLog('limit-before-send', id, `chat=${session.chatId} account=${blocked.name}`)
+    const notice = reportLimit(session.chatId, session.provider!, blocked.id, blocked.limitedUntil, null, text)
+    carryOnAfterLimit(id, session.chatId, notice)
+    // Held until a reset: nothing is running, so nothing should look busy.
+    if (!notice.switchedTo && !notice.switchedToAgent)
+      agentBus.emit('held', { chatId: session.chatId, workspaceId: session.workspaceId })
+    return true
   }
   // The agent behind this chat has no memory of what is on screen. Hand it the
   // conversation, once, ahead of the message. The `user` event above already

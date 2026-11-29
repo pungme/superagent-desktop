@@ -56,6 +56,12 @@ export interface ConductorSession {
   images?: string[]
   /** The account it runs on; set only when its agent has more than one account. */
   account?: string
+  /** That account's id (the Account pill marks it). */
+  accountId?: string
+  /** That account is out of allowance until then. */
+  accountLimitedUntil?: number
+  /** Its last turn ended on the usage-limit message and nothing was sent since. */
+  stalledOnLimit?: boolean
   /**
    * Its independent review (chip: reviewing / verified / needs fixes). Absent when it was never
    * reviewed, and ignored by older phones.

@@ -28,6 +28,8 @@ import { summaryLine } from '../../../shared/agent-images'
 import { createPortal } from 'react-dom'
 import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './ConductorCleanup'
 import { removesIn } from '../../../shared/conductor-cleanup'
+import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
+import { formatReset } from '../../../shared/account-limits'
 
 /** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
 function MiniImages({
@@ -548,9 +550,8 @@ export function ConductorPanel({
                 {summaryLine(doing)}
               </span>
             )}
-            {(hasChips || s.account || s.review) && (
+            {(hasChips || s.review) && (
               <span className="cr-chips">
-                {s.account && <span className="cr-chip account">{s.account}</span>}
                 <ReviewChip review={s.review} />
                 {s.branch && (
                   <span className="cr-chip" title={s.branch}>
@@ -669,6 +670,36 @@ export function ConductorPanel({
               key={`${s.chatId}:${s.ask.question ?? ''}:${s.ask.options.length}`}
               spec={s.ask}
               onAnswer={(a) => void window.cove.conductorSend(s.chatId, a)}
+            />
+          </div>
+        )}
+        {s.account && s.status !== 'closed' && (
+          <div
+            className={s.stalledOnLimit ? 'cr-limit' : 'cr-account'}
+            data-testid="conductor-account-row"
+          >
+            {s.stalledOnLimit && (
+              <span>
+                Stopped on a usage limit
+                {s.accountLimitedUntil
+                  ? ` (${s.account} is out until ${formatReset(s.accountLimitedUntil)})`
+                  : ''}
+                .
+              </span>
+            )}
+            {s.stalledOnLimit && (
+              <button
+                data-testid="conductor-limit-continue"
+                onClick={() => void window.cove.conductorSetAccount(s.chatId, 'best')}
+              >
+                Continue on the best account
+              </button>
+            )}
+            <AgentAccountPill
+              chatId={s.chatId}
+              name={s.account}
+              limitedUntil={s.accountLimitedUntil}
+              compact
             />
           </div>
         )}
@@ -963,6 +994,30 @@ export function ConductorPanel({
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}
+          {!mini &&
+            (() => {
+              const stuck = state.sessions.filter((x) => x.status !== 'closed' && x.stalledOnLimit)
+              if (!stuck.length) return null
+              return (
+                <div className="cd-limited-bar" data-testid="conductor-limited-bar">
+                  <span>
+                    {stuck.length} {stuck.length === 1 ? 'agent' : 'agents'} stopped on a usage
+                    limit.
+                  </span>
+                  <AccountMenuButton
+                    listFor={stuck[0].chatId}
+                    testId="conductor-move-limited"
+                    label={`Move ${stuck.length === 1 ? 'it' : 'all'} to…`}
+                    title="Move every agent held up by a usage limit to another account; each is sent the instruction it stopped on again"
+                    onPick={async (target, name) => {
+                      const r = await window.cove.conductorMoveLimited(workspaceId, target)
+                      if (!r.moved.length) return r.error ?? 'Nothing to move'
+                      return `Moved ${r.moved.length} to ${r.moved[0]?.account ?? name}`
+                    }}
+                  />
+                </div>
+              )
+            })()}
           {(mini ? groups.length === 0 : flat.length === 0) && (
             <p className="cd-hint">
               {searching

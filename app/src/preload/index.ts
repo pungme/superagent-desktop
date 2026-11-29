@@ -47,6 +47,21 @@ export interface Connector {
   status: 'connected' | 'needs-auth' | 'failed' | 'other'
 }
 
+/** What the Account pill on a Conductor agent lists. */
+export interface ConductorAccountChoices {
+  current: string | null
+  best: string | null
+  accounts: {
+    id: string
+    name: string
+    detail: string
+    limitedUntil: number | null
+    isDefault: boolean
+    needsAuth: string | null
+    usage: { windows: { label: string; model?: string; percent: number; resetsAt: number | null }[]; at: number } | null
+  }[]
+}
+
 /** An account ran dry mid-chat; what the window may do about it. */
 export interface LimitNotice {
   chatId: string
@@ -62,6 +77,12 @@ export interface LimitNotice {
   switchedToAgent: 'claude' | 'codex' | 'antigravity' | null
   /** With an order across agents: the other agent's account the chat moved to. */
   switchedToAccount?: { id: string; name: string } | null
+  /** "weekly limit", "5-hour limit", when the CLI named it. */
+  window?: string | null
+  /** The instruction to send again on the new account (it may not be one this window typed). */
+  again?: string
+  /** Every account is out: when the first resets; main carries the chat on then. */
+  resumeAt?: number | null
 }
 
 export interface BrowserState {
@@ -1065,6 +1086,8 @@ export interface CoveApi {
   /** Which account a chat runs on: its own pick, else the first with allowance. */
   accountsForChat: (provider: Account['provider'], chatId: string) => Promise<Account>
   onAccountsLimit: (cb: (n: LimitNotice) => void) => () => void
+  /** An account reset after every one was out: send this again now. */
+  onAccountsResume: (cb: (n: { chatId: string; text: string }) => void) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
   /** An account this chat was moved off has allowance again: go back to it. */
@@ -1369,6 +1392,18 @@ export interface CoveApi {
     }[]
   >
   conductorSend: (chatId: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  /** The accounts an agent can run on, which one it is on, and the best one now. */
+  conductorAccounts: (chatId: string) => Promise<ConductorAccountChoices | null>
+  /** Put an agent on an account ('best' = preferred while it has room, else most room). */
+  conductorSetAccount: (
+    chatId: string,
+    target: string
+  ) => Promise<{ ok: boolean; account?: { id: string; name: string }; resent?: boolean; error?: string }>
+  /** Every agent stuck on a usage limit goes to `target` and is sent its instruction again. */
+  conductorMoveLimited: (
+    workspaceId: string,
+    target: string
+  ) => Promise<{ moved: { chatId: string; account: string }[]; error?: string }>
   conductorAnswer: (workspaceId: string, requestId: string, approve: boolean) => Promise<boolean>
   conductorEnable: (workspaceId: string, adoptChatIds: string[]) => Promise<ConductorState | null>
   conductorSetRouting: (workspaceId: string, mode: 'confirm' | 'auto') => Promise<void>
@@ -1987,6 +2022,8 @@ const cove: CoveApi = {
   accountsPick: (chatId, id) => ipcRenderer.invoke('accounts:pick', chatId, id),
   accountsForChat: (provider, chatId) => ipcRenderer.invoke('accounts:for-chat', provider, chatId),
   onAccountsLimit: (cb) => subscribe('accounts:limit', (n) => cb(n as LimitNotice)),
+  onAccountsResume: (cb) =>
+    subscribe('accounts:resume', (n) => cb(n as { chatId: string; text: string })),
   onAccountsPicked: (cb) =>
     subscribe('accounts:picked', (p) => cb(p as { chatId: string; accountId: string })),
   onAccountsSwitchBack: (cb) =>
@@ -2147,6 +2184,11 @@ const cove: CoveApi = {
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),
   conductorSend: (chatId, text) => ipcRenderer.invoke('conductor:send', chatId, text),
+  conductorAccounts: (chatId) => ipcRenderer.invoke('conductor:accounts', chatId),
+  conductorSetAccount: (chatId, target) =>
+    ipcRenderer.invoke('conductor:set-account', chatId, target),
+  conductorMoveLimited: (workspaceId, target) =>
+    ipcRenderer.invoke('conductor:move-limited', workspaceId, target),
   conductorAnswer: (ws, requestId, approve) =>
     ipcRenderer.invoke('conductor:answer', ws, requestId, approve),
   conductorEnable: (ws, adopt) => ipcRenderer.invoke('conductor:enable', ws, adopt),

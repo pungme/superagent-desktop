@@ -28,6 +28,14 @@ import {
 } from '../shared/account-priority'
 import { AGENT_PROVIDERS } from '../shared/agent-provider'
 import {
+  bestAccount,
+  earliestReset,
+  exhaustedUntil,
+  headroom,
+  limitWindowFrom,
+  resetFromText
+} from '../shared/account-limits'
+import {
   usageFromAntigravity,
   usageFromClaudeApi,
   usageFromClaudeHeaders,
@@ -162,6 +170,16 @@ export interface LimitNotice {
   account: { id: string; name: string }
   until: number | null
   alternatives: { id: string; name: string }[]
+  /** Which window ran out, in the CLI's words ("weekly limit"), when it said. */
+  window?: string | null
+  /**
+   * The instruction the turn was given, to send again on the new account. The window
+   * only knows what it typed itself; a message from the phone or the Conductor was
+   * not resent after a switch.
+   */
+  again?: string
+  /** Every account is out: when the first one resets, and the chat carries on by itself. */
+  resumeAt?: number | null
   /** Set when the mode is auto and the chat already moved. */
   switchedTo: { id: string; name: string } | null
   /** With an order across agents: the other agent's account the chat moved to. */
@@ -273,14 +291,18 @@ function decrypt(b64: string): string {
 
 function limitedUntil(id: string): number | null {
   const f = load()
+  // What the account's own numbers say: a window at 100% until it starts over. A
+  // chat used to have to fail on an account before Superagent would skip it, even
+  // with Settings showing it full (2026-11-29).
+  const full = exhaustedUntil(f.usage[id])
   const until = f.limits[id]
-  if (!until) return null
-  if (until <= Date.now()) {
+  if (until && until <= Date.now()) {
     delete f.limits[id]
     save()
-    return null
+    return full
   }
-  return until
+  if (!until) return full
+  return Math.max(until, full ?? 0)
 }
 
 /** Every account for a provider, the CLI's own login first. */
@@ -440,11 +462,22 @@ export function accountForChat(
   const pinned = chatId ? all.find((a) => a.id === f.chats[chatId]) : undefined
   // Picked by hand: that one, while it has allowance.
   if (pinned && chatId && f.picked[chatId] && !pinned.limitedUntil) return pinned
-  // Otherwise the order: the chosen default first, then the rest as listed.
+  // Moved there because the account before ran out: it stays while it has room. The
+  // order used to be walked again here, so a chat announced as "continuing on
+  // campaigns@" started on the first account in the order that was not yet marked,
+  // which had run out too (2026-11-29).
+  if (pinned && chatId && f.moved[chatId]?.to === pinned.id && !pinned.limitedUntil && !pinned.needsAuth)
+    return pinned
+  // Otherwise the preferred account (the default) while it has room, else the one
+  // with the most room.
   const chosen = all.find((a) => a.isDefault)
-  const ordered = chosen ? [chosen, ...all.filter((a) => a !== chosen)] : all
-  const first = ordered.find((a) => !a.limitedUntil && !a.needsAuth)
-  return first ?? ordered.find((a) => !a.limitedUntil) ?? pinned ?? chosen ?? all[0]
+  return (
+    bestAccount(all) ??
+    all.find((a) => !a.limitedUntil) ??
+    pinned ??
+    chosen ??
+    all[0]
+  )
 }
 
 /** Put a chat on an account for now (a limit moved it, or it went back): the order still rules. */
@@ -628,7 +661,14 @@ export function switchBackFor(chatId: string): Account | null {
     return null
   }
   const preferred: Account[] = f.priority?.length ? priorityList() : listAccounts(m.from)
-  const target = switchBackTarget(preferred, m.to, usableAccount)
+  const current = preferred.find((a) => a.id === m.to)
+  // Back up the order only to an account with at least as much room as the one the
+  // chat is on: a chat moved by headroom would otherwise go straight back to a
+  // nearly-full account above it.
+  const roomy = (a: Account): boolean =>
+    usableAccount(a) &&
+    (!current || !!current.limitedUntil || headroom(a.usage) >= headroom(current.usage))
+  const target = switchBackTarget(preferred, m.to, roomy)
   if (!target && preferred[0]?.id === m.to) {
     // Back on the top account: nothing left to go back to.
     delete f.moved[chatId]
@@ -670,12 +710,18 @@ export function reportLimit(
   chatId: string,
   provider: AgentProvider,
   accountId: string,
-  until: number | null
+  until: number | null,
+  window?: string | null,
+  again?: string
 ): LimitNotice {
   const at = markLimited(accountId, until)
   const all = listAccounts(provider)
   const account = all.find((a) => a.id === accountId) ?? all[0]
-  const alternatives = all.filter((a) => a.id !== accountId && !a.limitedUntil)
+  // Every account that can take the chat, the best one first (preferred while it has
+  // room, else the most headroom).
+  const open = all.filter((a) => a.id !== accountId && !a.limitedUntil)
+  const best = bestAccount(open)
+  const alternatives = best ? [best, ...open.filter((a) => a !== best)] : open
   const mode = limitMode()
   let switchedTo: Account | null = null
   let switchedToAgent: AgentProvider | null = null
@@ -710,11 +756,15 @@ export function reportLimit(
       noteMoved(chatId, provider, accountId, to.id)
     }
   }
+  const nothingLeft = !switchedTo && !switchedToAgent && !switchedToAccount && !alternatives.length
   const notice: LimitNotice = {
     chatId,
     provider,
     account: { id: account.id, name: account.name },
     until: at,
+    window: window ?? null,
+    ...(again ? { again } : {}),
+    resumeAt: nothingLeft ? (earliestReset(all) ?? at) : null,
     alternatives: alternatives.map((a) => ({ id: a.id, name: a.name })),
     switchedTo: switchedTo ? { id: switchedTo.id, name: switchedTo.name } : null,
     switchedToAccount: switchedToAccount
@@ -738,6 +788,8 @@ export function reportLimit(
  */
 export interface Limit {
   until: number | null
+  /** "weekly limit", "5-hour limit": the window the CLI named. */
+  window?: string
   /**
    * Set when only one model is out ("You've reached your Fable limit"), not the
    * account: the chat moves to the next model down rather than to another
@@ -749,6 +801,11 @@ export interface Limit {
 
 /** A model limit that does not name the model: the one the session is running. */
 export const CURRENT_MODEL = 'current'
+
+const RATE_LIMIT_WINDOWS: Record<string, string> = {
+  five_hour: '5-hour limit',
+  seven_day: 'weekly limit'
+}
 
 const MODEL_LIMIT_TYPES: Record<string, string> = {
   seven_day_opus: 'opus',
@@ -762,7 +819,8 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
       { status?: string; resetsAt?: number; rateLimitType?: string } | undefined
     if (info?.status !== 'rejected') return null
     const model = MODEL_LIMIT_TYPES[info.rateLimitType ?? '']
-    return { until: epochMs(info.resetsAt), ...(model ? { model } : {}) }
+    const window = RATE_LIMIT_WINDOWS[info.rateLimitType ?? '']
+    return { until: epochMs(info.resetsAt), ...(model ? { model } : {}), ...(window ? { window } : {}) }
   }
   // The failed result, or the synthetic assistant message the CLI puts the
   // same words in.
@@ -802,8 +860,12 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
     /hit your (?:(?:usage|weekly|daily|\d+[- ](?:hour|day|week)) )?limit|usage limit|out of (usage|credits)|limit reached/i.test(
       text
     )
-  )
-    return { until: null }
+  ) {
+    // "You've hit your weekly limit · resets Nov 30 at 9pm (Europe/Berlin)": the time
+    // is in the words, and with no rate_limit_event ahead of it, it is all there is.
+    const window = limitWindowFrom(text)
+    return { until: resetFromText(text), ...(window ? { window } : {}) }
+  }
   return null
 }
 
@@ -839,7 +901,8 @@ export class LimitGate {
     // which model. Keep both, whichever order they come in.
     const until = this.held?.until ?? limit.until
     const model = this.held?.model ?? limit.model
-    this.held = { until, ...(model ? { model } : {}) }
+    const window = this.held?.window ?? limit.window
+    this.held = { until, ...(model ? { model } : {}), ...(window ? { window } : {}) }
   }
 
   /**
@@ -1559,10 +1622,14 @@ export function recordUsage(accountId: string, usage: Usage): void {
   // A model's own window is only reported on a turn of that model (Fable's
   // comes back on a Fable request), so a turn on another model would wipe it.
   // Keep it until it starts over or is read again.
+  // The same for the account's own windows: a report that names only the weekly
+  // window (an older CLI's warning, a header read) said nothing about the 5-hour one.
+  // Dropping it, and then the mark, sent chats back to an account that was out until
+  // 9:20pm (2026-11-29). A window is kept until its own reset.
   const kept = (before?.windows ?? []).filter(
     (w) =>
-      w.model &&
-      (!w.resetsAt || w.resetsAt > usage.at) &&
+      !!w.resetsAt &&
+      w.resetsAt > usage.at &&
       !usage.windows.some((n) => n.label === w.label)
   )
   if (kept.length) usage = { ...usage, windows: [...usage.windows, ...kept] }

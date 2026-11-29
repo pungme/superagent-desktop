@@ -576,6 +576,7 @@ export function watchConductor(
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) =>
       limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
+    onLimit: (chatId) => checkMovedOffLimit(chatId),
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
     delayMs: keepDelayMs
   })
@@ -600,8 +601,12 @@ export function watchConductor(
       const text = lastReply.get(chatId)
       lastReply.delete(chatId)
       imageCache.delete(chatId)
+      // Its last word changed: the card's preview (and whether it stopped on a limit) with it.
+      previews.delete(chatId)
       try {
-        if (text && conductorOfWorker(getDb(), chatId)) {
+        // The limit line is not where the work stands: the agent moves on and carries on.
+        const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
+        if (text && !isLimit && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
           recordSession(chatId)
           // Done now: its folder goes after the grace, if it is safe.
@@ -738,6 +743,71 @@ function previewOf(chatId: string): string | undefined {
   return text
 }
 
+/**
+ * A worker's turn ended on the usage-limit message. Superagent moves it to another
+ * account and sends the instruction again by itself (agent.ts); a while later the
+ * Conductor looks: still idle on that message means the move did not happen, so it
+ * makes it, to the account with the most room, and sends again. Once per limit.
+ */
+const limitChecks = new Map<string, ReturnType<typeof setTimeout>>()
+export function checkMovedOffLimit(chatId: string, afterMs = 15_000): void {
+  if (limitChecks.has(chatId)) return
+  const t = setTimeout(() => {
+    limitChecks.delete(chatId)
+    void (async () => {
+      try {
+        if (isGenerating(chatId)) return
+        // "Ask" in Settings: the person decides where it goes (the card offers it).
+        const { limitMode } = await import('./accounts')
+        if (limitMode() === 'ask') return
+        const { endedOnLimit, resumeAtFor } = await import('./agent')
+        if (!endedOnLimit(chatId) || resumeAtFor(chatId)) return
+        const { moveChatToAccount } = await import('./account-move')
+        const r = await moveChatToAccount(chatId, 'best', { resend: true })
+        const c = conductorOfWorker(getDb(), chatId)
+        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+        const { agentLog } = await import('./agent-log')
+        agentLog(
+          'conductor-limit-move',
+          chatId.slice(0, 8),
+          `chat=${chatId} ok=${r.ok} to=${r.account?.name ?? '-'} how=${r.how ?? '-'} ${r.error ?? ''}`
+        )
+      } catch {
+        // the store is gone (quitting)
+      }
+    })()
+  }, afterMs)
+  ;(t as { unref?: () => void }).unref?.()
+  limitChecks.set(chatId, t)
+}
+
+/** The CLI's "you've hit your limit" words. */
+function limitLine(text: string): boolean {
+  return text.length < 400 && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
+}
+
+/**
+ * Whether a session is held up by a usage limit: its account is out (until when), or
+ * its last turn ended on the limit message and nothing was sent since.
+ */
+function limitStateOf(chatId: string): { accountId?: string; accountLimitedUntil?: number; stalledOnLimit?: boolean } {
+  try {
+    const provider = getChatProvider(chatId)
+    const list = listAccounts(provider)
+    if (list.length < 2) return {}
+    const a = accountForChat(provider, chatId)
+    const lastText = previewOf(chatId) ?? ''
+    const stalled = !isGenerating(chatId) && limitLine(lastText)
+    return {
+      accountId: a.id,
+      ...(a.limitedUntil ? { accountLimitedUntil: a.limitedUntil } : {}),
+      ...(stalled ? { stalledOnLimit: true } : {})
+    }
+  } catch {
+    return {}
+  }
+}
+
 /** Which account a session runs on, named only when its agent has more than one. */
 export function accountNameOf(chatId: string): string | undefined {
   try {
@@ -792,13 +862,16 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       cwd,
       r.closedAt != null ? 60_000 : isGenerating(r.chatId) ? 5_000 : 20_000
     )
+    // A limit line is not where the work stands (the card says so with its own chip).
+    const summary = r.summary && !limitLine(r.summary) ? r.summary : ''
+    const preview = summary ? undefined : previewOf(r.chatId)
     return {
       chatId: r.chatId,
       title: r.title,
       ticket: r.ticket,
-      summary: r.summary,
+      summary,
       // Sessions from before summaries were kept still say something: their last message.
-      preview: r.summary ? undefined : previewOf(r.chatId),
+      preview: preview && !limitLine(preview) ? preview : undefined,
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
@@ -823,6 +896,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
       account: accountNameOf(r.chatId),
+      ...limitStateOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.
       review: r.review ?? undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
@@ -1552,6 +1626,42 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_set_account',
+    {
+      description:
+        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Use it on your own, without asking, whenever a session is stuck on a limit; Superagent usually does it by itself first. "all_limited": true moves every session stuck on a limit at once.',
+      inputSchema: {
+        ...sessionRef,
+        account: z.string().min(1).max(120).default('best'),
+        all_limited: z.boolean().optional()
+      }
+    },
+    async ({ ticket, chatId, account, all_limited }) => {
+      const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
+      if (all_limited) {
+        const ids = listSessions(getDb(), ws).map((r) => r.chatId)
+        const r = await moveLimitedChats(ids, account, (id) => isGenerating(id))
+        refresh()
+        if (!r.moved.length) return said(r.error ?? 'No session is stuck on a limit.', !!r.error)
+        return said(
+          `Moved ${r.moved.length} session${r.moved.length === 1 ? '' : 's'}: ${r.moved.map((m) => `${getChat(m.chatId)?.title ?? m.chatId} → ${m.account}`).join('; ')}.`
+        )
+      }
+      const s = find({ ticket, chatId })
+      if (!s) return notFound()
+      const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
+      refresh()
+      if (!r.ok) return said(r.error ?? 'Could not move it.', true)
+      const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+      return said(
+        `${label} is on ${r.account!.name}${r.resent ? '; the instruction it was cut off on was sent again' : r.how === 'next-turn' ? ' from its next turn' : ''}.`,
+        false,
+        s.chatId
+      )
+    }
+  )
+
+  server.registerTool(
     'conductor_note_session',
     {
       description:
@@ -1882,6 +1992,32 @@ export function registerConductorIpc(): void {
   ipcMain.handle('conductor:messages', (_e, chatId: string) =>
     conductorOfWorker(getDb(), String(chatId)) ? sessionMessages(String(chatId)) : []
   )
+  // The Account pill on an agent, and "Move all limited agents".
+  ipcMain.handle('conductor:accounts', async (_e, chatId: string) => {
+    const { accountChoices } = await import('./account-move')
+    try {
+      return accountChoices(String(chatId))
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle('conductor:set-account', async (_e, chatId: string, target: string) => {
+    const id = String(chatId)
+    const { moveChatToAccount } = await import('./account-move')
+    const r = await moveChatToAccount(id, String(target || 'best'), { busy: isGenerating(id) })
+    const wsId = conductorOfWorker(getDb(), id)?.workspaceId ?? conductorOfMain(getDb(), id)?.workspaceId
+    if (wsId) broadcastToWindows('conductor:changed', { workspaceId: wsId })
+    return r
+  })
+  ipcMain.handle('conductor:move-limited', async (_e, ws: string, target: string) => {
+    const workspaceId = String(ws)
+    const { moveLimitedChats } = await import('./account-move')
+    const main = getConductor(getDb(), workspaceId)?.chatId
+    const ids = [...(main ? [main] : []), ...listSessions(getDb(), workspaceId).map((r) => r.chatId)]
+    const r = await moveLimitedChats(ids, String(target || 'best'), (id) => isGenerating(id))
+    broadcastToWindows('conductor:changed', { workspaceId })
+    return r
+  })
   ipcMain.handle('conductor:send', async (_e, chatId: string, text: string) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not a session' }
     const t = String(text ?? '').trim()
