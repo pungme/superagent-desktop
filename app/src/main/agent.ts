@@ -894,6 +894,31 @@ export function applyAccountMove(
   return s ? 'restarted' : 'next-turn'
 }
 
+/**
+ * A Conductor agent follows its Main chat's account. When Main moved, a live run of
+ * the agent on another account is restarted on Main's (from its next turn; never
+ * mid-turn: `busy` says to wait) and its chat gets one quiet line saying so. Returns
+ * what happened: nothing running or already there ('same'), wait for the turn to end
+ * ('busy'), or moved.
+ */
+export function followAccount(
+  chatId: string,
+  to: { id: string; name: string },
+  busy: boolean
+): 'same' | 'busy' | 'moved' {
+  const s = sessionOfChat(chatId)
+  if (!s?.accountId || s.accountId === to.id) return 'same'
+  if (busy) return 'busy'
+  const from = s.provider ? listAccounts(s.provider).find((a) => a.id === s.accountId) : undefined
+  applyAccountMove(chatId, to.id, false, false)
+  const said = `Switched to ${to.name} with the Conductor${
+    from?.limitedUntil ? ` — ${from.name} hit its limit` : ''
+  }.`
+  agentLog('account-follow', chatId.slice(0, 8), `chat=${chatId} ${said}`)
+  agentBus.emit('carry-on', { chatId, text: `↻ ${said}` })
+  return 'moved'
+}
+
 /** The last thing the person (or the Conductor) asked in a chat, from its transcript. */
 function lastInstruction(chatId: string): { text: string; images: AgentImage[] } | undefined {
   try {

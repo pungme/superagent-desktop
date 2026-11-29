@@ -1,0 +1,438 @@
+/* The Conductor's agent cards, compact (2026-11-29: "cards can be more compact and shorter").
+   Two rows at rest, about 60px a card:
+     row 1  tile (20px) · title · ~60% · status pill
+     row 2  one line of what it says or does · #157 · 16 msgs · now · two tiny pictures
+   and the progress as one short bar with its number on row 1 (ProgressInline), nowhere else. Expanding a card (its chevron) shows the whole
+   summary, the chips and the bigger picture strip. The card's dot sits on its left edge at row 1's
+   middle (CARD_DOT_Y in ConductorPanel.tsx), the spine's wire bends into it. The compact column
+   (.cd-tree.compact, conductor-compact.css) has its own rows and is not touched here.
+   `.cd-list` in every selector: these beat main.css's `.cd-tree.cards …` rules whatever the order. */
+
+.cd-list .cd-tree.cards:not(.compact) .cr {
+  margin: 0 0 8px;
+  border-radius: 12px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-open {
+  min-height: 0;
+  padding: 9px 12px 9px 14px;
+  border-radius: 12px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-main {
+  gap: 3px;
+}
+
+/* Row 1 */
+.cd-list .cd-tree.cards:not(.compact) .cr-top {
+  flex-wrap: nowrap;
+  gap: 8px;
+  height: 20px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-top .cr-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.05px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  transition: opacity 0.12s;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pill {
+  display: inline-block;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: 0;
+  order: 0;
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 16px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pill i {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+  vertical-align: 1px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr:hover .cr-top .ap-inline,
+.cd-list .cd-tree.cards:not(.compact) .cr:focus-within .cr-top .ap-inline {
+  opacity: 0;
+}
+
+/* Row 2, and every line under the title, starts under the title. */
+.cd-list .cd-tree.cards:not(.compact) .cr-row2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  margin-left: 28px;
+  line-height: 18px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-line,
+.cd-list .cd-tree.cards:not(.compact) .cr-chips {
+  margin-left: 28px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-line {
+  display: block;
+  -webkit-line-clamp: unset;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-row2 .cr-line {
+  flex: 1 1 0;
+  min-width: 40px;
+  margin-left: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-row2 .cr-line.live {
+  display: block;
+  color: var(--text-tertiary);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-row2 .cr-line.live .cr-live {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-when {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 48%;
+  min-height: 0;
+  margin: 0 0 0 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+/* Room at row 2's end for the two tiny pictures, which sit over the card (they are buttons of
+   their own, so they cannot be inside the card's button). */
+.cd-list .cd-tree.cards:not(.compact) .cr-pics-room {
+  flex: none;
+  width: 62px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline {
+  position: absolute;
+  right: 12px;
+  top: 31px;
+  padding: 0;
+  z-index: 2;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-strip {
+  gap: 4px;
+  height: 22px;
+  margin: 0;
+  flex-wrap: nowrap;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-thumb {
+  width: 27px;
+  height: 22px;
+  border-radius: 5px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-more {
+  padding: 0 5px;
+  font-size: 10.5px;
+}
+
+/* Expanded: the whole summary, the chips, the bigger strip. */
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-row2 {
+  flex-wrap: wrap;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-row2 .cr-line {
+  flex-basis: 100%;
+  white-space: normal;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-pics-room {
+  display: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-chips {
+  gap: 5px;
+  margin-top: 2px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics {
+  padding: 0 12px 9px 42px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-ask {
+  margin: 0 12px 10px 42px;
+  padding: 10px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr > .cd-kept,
+.cd-list .cd-tree.cards:not(.compact) .cr-limit {
+  margin: 0 12px 8px 42px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-question {
+  margin: 0 12px 8px 42px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-more {
+  padding: 0 12px 10px 42px;
+}
+
+/* The quiet actions take the pill's place on hover, on row 1. */
+.cd-list .cd-tree.cards:not(.compact) .cr-actions {
+  top: 6px;
+  right: 8px;
+}
+
+/* The dot on the card's edge at row 1's middle; the wire ends in it. */
+.cd-list .cd-tree.cards:not(.compact) .cr-dot {
+  top: 14.5px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr::before {
+  top: -4px;
+  height: 23px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-flow {
+  animation-name: cr-flow-compact-card;
+}
+@keyframes cr-flow-compact-card {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  10% {
+    opacity: 1;
+  }
+  45% {
+    opacity: 1;
+    transform: translate(0, 21px);
+  }
+  70% {
+    opacity: 0.95;
+    transform: translate(7px, 23px);
+  }
+  85%,
+  100% {
+    opacity: 0;
+    transform: translate(17px, 23px);
+  }
+}
+
+.cd-list .cd-tree.cards:not(.compact) .cr-bloom,
+.cd-list .cd-tree.cards:not(.compact) .cr.needs-you::after {
+  border-radius: 11px;
+}
+
+/* A narrow agents column: the title keeps its room. The progress bar gets shorter (22px below
+   460px, 16px below 400px; its number stays), below 400px the status pill keeps only its coloured
+   dot (its words are its tooltip) and the meta keeps less. */
+@container cdcol (max-width: 460px) {
+  .cd-list .cd-tree.cards:not(.compact) .ap-inline-bar {
+    width: 22px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-when {
+    max-width: 40%;
+  }
+}
+@container cdcol (max-width: 400px) {
+  .cd-list .cd-tree.cards:not(.compact) .ap-inline-bar {
+    width: 16px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-row2 {
+    gap: 6px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-row2 .cr-line {
+    min-width: 24px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-when {
+    max-width: 30%;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-pill {
+    flex: none;
+    width: 17px;
+    height: 17px;
+    padding: 0;
+    font-size: 0;
+    line-height: 17px;
+    text-align: center;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-pill i {
+    width: 7px;
+    height: 7px;
+    margin: 0;
+    vertical-align: middle;
+  }
+}
+
+/* ── Hierarchy (2026-11-29: "it should be more clear which one is working… make the rest smaller")
+   Working agents are the hero cards above; every other agent is a slim one-line row (~34px):
+   tile · title · quiet status chip. A slim row opens to the full card while the pointer rests on
+   it (ConductorPanel's peek) or when expanded; an ask, an approval or a limit keeps it open. */
+.cd-list .cd-tree.cards:not(.compact) .cr-main {
+  gap: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-rest {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 0.18s;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-rest-in {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  overflow: hidden;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-rest-in > :first-child {
+  margin-top: 3px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-open,
+.cd-list .cd-tree.cards:not(.compact) .cr-dot,
+.cd-list .cd-tree.cards:not(.compact) .cr::before {
+  transition:
+    padding 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
+    top 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
+    height 0.22s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+/* Slim */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim {
+  margin-bottom: 5px;
+  border-radius: 10px;
+  box-shadow: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-open {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  border-radius: 10px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-rest {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-title {
+  font-size: 13px;
+  font-weight: 500;
+}
+/* Lines under the card (a kept note, "Check this agent", details) wait for the full card. */
+.cd-list
+  .cd-tree.cards:not(.compact)
+  .cr.slim
+  > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow) {
+  display: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline,
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pics.inline {
+  display: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill {
+  font-size: 10.5px;
+  font-weight: 500;
+}
+/* The dot and the wire's end follow row 1's middle: 6px padding + half of the 20px row. */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-dot {
+  top: 11.5px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim::before {
+  height: 20px;
+}
+/* Done is the quietest. */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.done {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--border) 70%, transparent);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.done .cr-title {
+  color: var(--text-secondary);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.done .cr-icon {
+  opacity: 0.7;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.done .cr-pill {
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+/* Hero: a working agent. The eye lands here first. */
+.cd-list .cd-tree.cards:not(.compact) .cr.hero {
+  border-color: color-mix(in srgb, #5b8def 48%, var(--border));
+  background: color-mix(in srgb, #5b8def 6%, var(--bg-panel));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, #5b8def 14%, transparent),
+    0 8px 20px -10px color-mix(in srgb, #5b8def 45%, transparent);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.hero:hover,
+.cd-list .cd-tree.cards:not(.compact) .cr.hero:focus-within {
+  background: color-mix(in srgb, #5b8def 8%, var(--bg-panel));
+  border-color: color-mix(in srgb, #5b8def 65%, var(--border));
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot {
+  animation: cr-hero-dot 1.6s ease-in-out infinite;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-pill i {
+  animation: cr-hero-pill 1.6s ease-in-out infinite;
+}
+@keyframes cr-hero-dot {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 3px var(--bg-content, var(--bg-panel)),
+      0 0 0 3px rgba(91, 141, 239, 0.45);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px var(--bg-content, var(--bg-panel)),
+      0 0 0 7px rgba(91, 141, 239, 0);
+  }
+}
+@keyframes cr-hero-pill {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot,
+  .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-pill i {
+    animation: none;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-rest,
+  .cd-list .cd-tree.cards:not(.compact) .cr-open,
+  .cd-list .cd-tree.cards:not(.compact) .cr-dot {
+    transition: none;
+  }
+}
+
+/* The thin, quiet label where a group starts. */
+.cd-list .cd-tree.cards:not(.compact) .cr-grp-label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 12px 0 5px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-grp-label:first-of-type {
+  margin-top: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-grp-label em {
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-grp-label.needs-you {
+  color: #d9822b;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-grp-label.working {
+  color: #5b8def;
+}

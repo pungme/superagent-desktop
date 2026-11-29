@@ -172,6 +172,8 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     await expect(pop).toHaveCount(0)
     const card = page.locator('[data-testid="conductor-session"]', { hasText: 'Pricing page' })
     await expect(card.getByTestId('conductor-pill')).toHaveText('Queued: Mac busy')
+    // A queued agent is a slim row; its "Start now" shows once the pointer rests on it.
+    await card.hover()
     await expect(card.getByTestId('conductor-held')).toBeVisible()
     if (process.env.SHOTS) {
       const dir = join(__dirname, '..', '..', '..', '.superagent', 'conductor-load')
@@ -357,6 +359,8 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     await expect(pop).toHaveCount(0)
     const cardB = page.locator('[data-testid="conductor-session"]', { hasText: 'Suite B' })
     await expect(cardB.getByTestId('conductor-pill')).toHaveText('Waiting for a build slot')
+    // A slim row: its "Run now" shows once the pointer rests on it.
+    await cardB.hover()
     await expect(cardB.getByTestId('conductor-slot')).toBeVisible()
     const cardA = page.locator('[data-testid="conductor-session"]', { hasText: 'Suite A' })
     await expect(cardA.getByTestId('conductor-pill')).not.toHaveText('Waiting for a build slot')

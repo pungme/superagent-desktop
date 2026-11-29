@@ -1,6 +1,6 @@
 import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
-import { ProgressEdge, ProgressText } from './AgentProgress'
+import { ProgressInline } from './AgentProgress'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -42,7 +42,8 @@ import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
 import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
 import { removesIn } from '../../../shared/conductor-cleanup'
-import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
+import './agent-limit.css'
+import './agent-cards.css'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import './conductor-watches.css'
@@ -58,6 +59,8 @@ interface Pulse {
   delay: number
   color: string
 }
+/** A card's dot below its top edge when it cannot be measured: row 1's middle (agent-cards.css). */
+const CARD_DOT_Y = 20
 const STATUS_COLOR: Record<string, string> = {
   working: '#5b8def',
   'needs-you': '#e0912f',
@@ -94,6 +97,19 @@ export function ConductorPanel({
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useAgentFilter(workspaceId)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // A slim row the pointer rests on opens to the full card (after a moment, so moving the pointer
+  // down the list does not open every row it crosses).
+  const [resting, setResting] = useState<string | null>(null)
+  const peekTimer = useRef<number | null>(null)
+  const peekOn = (chatId: string): void => {
+    if (peekTimer.current) window.clearTimeout(peekTimer.current)
+    peekTimer.current = window.setTimeout(() => setResting(chatId), 350)
+  }
+  const peekOff = (): void => {
+    if (peekTimer.current) window.clearTimeout(peekTimer.current)
+    peekTimer.current = null
+    setResting(null)
+  }
   const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
@@ -306,8 +322,14 @@ export function ConductorPanel({
     if (!tree || !rowEl) return null
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduce || document.hidden) return 0
-    const y =
-      rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + (mini ? 19 : 26) - 9
+    // The row's own dot (a slim row's and a full card's sit at different heights): its middle.
+    const dot = rowEl.querySelector<HTMLElement>('.cr-dot')?.getBoundingClientRect()
+    const mid = dot
+      ? dot.top + dot.height / 2 - rowEl.getBoundingClientRect().top
+      : mini
+        ? 19
+        : CARD_DOT_Y
+    const y = rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + mid - 9
     const dur = Math.round(Math.min(900, 560 + Math.max(0, y) * 0.9))
     const id = ++pulseId.current
     setPulses((p) => [...p.slice(-40), { id, dir, y: Math.max(0, y), dur, delay, color, x: 15 }])
@@ -448,7 +470,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}`}
+        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}`}
         style={
           cued[s.chatId]
             ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
@@ -461,7 +483,6 @@ export function ConductorPanel({
       >
         <i className="cr-bloom" aria-hidden="true" />
         {grp === 'working' && <i className="cr-flow" aria-hidden="true" />}
-        <ProgressEdge progress={prog} />
         <button
           className="cr-open"
           onClick={inspect}
@@ -509,7 +530,7 @@ export function ConductorPanel({
                     title={`${pics.length} picture${pics.length === 1 ? '' : 's'} in this agent's chat`}
                   />
                 )}
-                <ProgressText progress={prog} />
+                <ProgressInline progress={prog} />
                 {num && <span className="cr-num">{num}</span>}
               </span>
             )}
@@ -558,6 +579,25 @@ export function ConductorPanel({
     const files = s.files ?? []
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
     const keepOff = !!s.keepOff && s.status !== 'closed'
+    // The quiet meta at the end of row 2: key · #n · msgs · age (and the cleanup's word).
+    const meta = [
+      key,
+      s.ticket != null ? ticketLabel(s.ticket) : '',
+      s.messages ? `${s.messages.toLocaleString()} msgs` : '',
+      when(s.updatedAt),
+      // The cleanup of finished agents: why one is kept, when a closed one goes, or that
+      // its folder already went (its next message cuts a fresh one).
+      s.keptReason ??
+        (s.status === 'closed' && s.removesInDays != null ? removesIn(s.removesInDays) : ''),
+      s.folderGone ? 'folder cleaned up' : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+    // Working agents are the hero cards; every other agent is a slim one-line row until the
+    // pointer rests on it or it is expanded. An ask or an approval keeps its buttons in view.
+    const hero = working && !slotPill(s) && !s.queued
+    const actionable = !!s.approval || (!!s.ask && s.status !== 'closed') || !!s.stalledOnLimit
+    const slim = !hero && !actionable && !full && resting !== s.chatId
     const hasChips =
       !!nudge ||
       keepOff ||
@@ -568,7 +608,9 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}`}
+        onMouseEnter={full ? undefined : () => peekOn(s.chatId)}
+        onMouseLeave={full ? undefined : peekOff}
         style={
           cued[s.chatId]
             ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
@@ -581,7 +623,6 @@ export function ConductorPanel({
       >
         <i className="cr-bloom" aria-hidden="true" />
         {working && <i className="cr-flow" aria-hidden="true" />}
-        <ProgressEdge progress={s.progress} />
         <button
           className="cr-open"
           onClick={() => {
@@ -602,168 +643,164 @@ export function ConductorPanel({
             }
           />
           <span className="cr-main">
+            {/* Row 1: tile · title · progress and the status pill. */}
             <span className="cr-top">
-              <AgentIcon topic={agentTopic(s)} size={32} />
+              <AgentIcon topic={agentTopic(s)} size={20} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
               <span
                 className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
                 data-testid="conductor-pill"
-                title={s.stateWhy || undefined}
+                // In a narrow column the pill is only its dot: the words live on as its tooltip.
+                title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
               >
                 <i />
                 {slotPill(s) ?? stateLabel(s)}
               </span>
             </span>
-            {fallback && !s.approval && <span className="cr-line">{fallback}</span>}
-            {s.queued && (
-              <span className="cr-line" data-testid="conductor-held">
-                Starts when the Mac is less busy
-                {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="cr-held-start"
-                  data-testid="conductor-held-start"
-                  title="Start this agent now, busy or not"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void window.cove.conductorStartHeld(s.chatId)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'Enter' && e.key !== ' ') return
-                    e.preventDefault()
-                    e.stopPropagation()
-                    void window.cove.conductorStartHeld(s.chatId)
-                  }}
-                >
-                  Start now
-                </span>
-              </span>
-            )}
-            {doing && (
-              <span className="cr-line live">
-                <i className="cr-live" />
-                {summaryLine(doing)}
-              </span>
-            )}
-            {s.slot?.state === 'waiting' && (
-              // The pill says it waits for a build slot; this lets the person run it anyway.
-              <span className="cr-line cr-slot waiting" data-testid="conductor-slot">
-                {s.slot.ahead ? `${s.slot.ahead} ahead` : 'Next'}
-                {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="cr-slot-skip"
-                  data-testid="conductor-slot-skip"
-                  title="Let this one run now, over the limit"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void window.cove.governorSkip(s.chatId)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key !== 'Enter' && e.key !== ' ') return
-                    e.preventDefault()
-                    e.stopPropagation()
-                    void window.cove.governorSkip(s.chatId)
-                  }}
-                >
-                  Run now
-                </span>
-              </span>
-            )}
-            {(hasChips || s.review) && (
-              <span className="cr-chips">
-                <ReviewChip review={s.review} />
-                {s.branch && (
-                  <span className="cr-chip" title={s.branch}>
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="11"
-                      height="11"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                    >
-                      <circle cx="4.5" cy="3.4" r="1.4" />
-                      <circle cx="4.5" cy="12.6" r="1.4" />
-                      <circle cx="11.5" cy="5" r="1.4" />
-                      <path d="M4.5 4.8v6.4M11.5 6.4c0 3.2-7 2.2-7 4.8" />
-                    </svg>
-                    <span className="cr-chip-t">{s.branch}</span>
-                    {files.length > 0 && (
-                      <em>
-                        {files.length} {files.length === 1 ? 'file' : 'files'}
-                      </em>
-                    )}
-                    {s.unmerged ? (
-                      <em
-                        className={s.unmergedApprox ? 'cr-approx' : undefined}
-                        title={unmergedTitle(s)}
-                        data-testid="conductor-unmerged"
-                      >
-                        {s.unmergedApprox ? '~' : ''}
-                        {s.unmerged} unmerged
-                      </em>
-                    ) : null}
-                  </span>
-                )}
-                {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
-                {agents.length > 0 && (
-                  <span className="cr-chip live">
-                    <i className="cr-live" />
-                    {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
-                  </span>
-                )}
-                {nudge && <NudgeChip chip={nudge} />}
-                {keepOff && (
-                  <span
-                    className="cr-chip cr-nudge off"
-                    data-testid="conductor-nudge-off"
-                    title="You switched this off: the Conductor will not tell it to continue when it stops early."
-                  >
-                    nudges off
-                  </span>
-                )}
-                {todo.length > 0 && b?.generating && (
-                  <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
-                    <span className="cr-bar">
-                      <i style={{ width: `${(doneN / todo.length) * 100}%` }} />
+            {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}
+            <span className="cr-rest">
+              <span className="cr-rest-in">
+                {/* Row 2: one line of what it says or does, the meta at its end. */}
+                <span className="cr-row2">
+                  {doing ? (
+                    <span className="cr-line live">
+                      <i className="cr-live" />
+                      {summaryLine(doing)}
                     </span>
-                    {doneN}/{todo.length}
+                  ) : (
+                    <span className="cr-line">{s.approval ? '' : fallback}</span>
+                  )}
+                  <span className="cr-when">{meta}</span>
+                  {pics.length > 0 && <span className="cr-pics-room" aria-hidden="true" />}
+                </span>
+                {s.queued && (
+                  <span className="cr-line" data-testid="conductor-held">
+                    Starts when the Mac is less busy
+                    {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="cr-held-start"
+                      data-testid="conductor-held-start"
+                      title="Start this agent now, busy or not"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void window.cove.conductorStartHeld(s.chatId)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void window.cove.conductorStartHeld(s.chatId)
+                      }}
+                    >
+                      Start now
+                    </span>
+                  </span>
+                )}
+                {s.slot?.state === 'waiting' && (
+                  // The pill says it waits for a build slot; this lets the person run it anyway.
+                  <span className="cr-line cr-slot waiting" data-testid="conductor-slot">
+                    {s.slot.ahead ? `${s.slot.ahead} ahead` : 'Next'}
+                    {/* Inside the card's own button: a span that acts as one (no nested <button>). */}
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      className="cr-slot-skip"
+                      data-testid="conductor-slot-skip"
+                      title="Let this one run now, over the limit"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        void window.cove.governorSkip(s.chatId)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key !== 'Enter' && e.key !== ' ') return
+                        e.preventDefault()
+                        e.stopPropagation()
+                        void window.cove.governorSkip(s.chatId)
+                      }}
+                    >
+                      Run now
+                    </span>
+                  </span>
+                )}
+                {(s.review || ((full || resting === s.chatId) && hasChips)) && (
+                  <span className="cr-chips">
+                    <ReviewChip review={s.review} />
+                    {s.branch && (
+                      <span className="cr-chip" title={s.branch}>
+                        <svg
+                          viewBox="0 0 16 16"
+                          width="11"
+                          height="11"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        >
+                          <circle cx="4.5" cy="3.4" r="1.4" />
+                          <circle cx="4.5" cy="12.6" r="1.4" />
+                          <circle cx="11.5" cy="5" r="1.4" />
+                          <path d="M4.5 4.8v6.4M11.5 6.4c0 3.2-7 2.2-7 4.8" />
+                        </svg>
+                        <span className="cr-chip-t">{s.branch}</span>
+                        {files.length > 0 && (
+                          <em>
+                            {files.length} {files.length === 1 ? 'file' : 'files'}
+                          </em>
+                        )}
+                        {s.unmerged ? (
+                          <em
+                            className={s.unmergedApprox ? 'cr-approx' : undefined}
+                            title={unmergedTitle(s)}
+                            data-testid="conductor-unmerged"
+                          >
+                            {s.unmergedApprox ? '~' : ''}
+                            {s.unmerged} unmerged
+                          </em>
+                        ) : null}
+                      </span>
+                    )}
+                    {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
+                    {agents.length > 0 && (
+                      <span className="cr-chip live">
+                        <i className="cr-live" />
+                        {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
+                      </span>
+                    )}
+                    {nudge && <NudgeChip chip={nudge} />}
+                    {keepOff && (
+                      <span
+                        className="cr-chip cr-nudge off"
+                        data-testid="conductor-nudge-off"
+                        title="You switched this off: the Conductor will not tell it to continue when it stops early."
+                      >
+                        nudges off
+                      </span>
+                    )}
+                    {todo.length > 0 && b?.generating && (
+                      <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
+                        <span className="cr-bar">
+                          <i style={{ width: `${(doneN / todo.length) * 100}%` }} />
+                        </span>
+                        {doneN}/{todo.length}
+                      </span>
+                    )}
                   </span>
                 )}
               </span>
-            )}
-            <span className="cr-when">
-              {s.progress && s.status !== 'closed' && (
-                <>
-                  <ProgressText progress={s.progress} />
-                  {' · '}
-                </>
-              )}
-              {[
-                key,
-                s.ticket != null ? ticketLabel(s.ticket) : '',
-                s.messages ? `${s.messages.toLocaleString()} msgs` : '',
-                when(s.updatedAt),
-                // The cleanup of finished agents: why one is kept, when a closed one goes, or that
-                // its folder already went (its next message cuts a fresh one).
-                s.keptReason ??
-                  (s.status === 'closed' && s.removesInDays != null
-                    ? removesIn(s.removesInDays)
-                    : ''),
-                s.folderGone ? 'folder cleaned up' : ''
-              ]
-                .filter(Boolean)
-                .join(' · ')}
             </span>
           </span>
         </button>
         {pics.length > 0 && (
-          <div className="cr-pics">
-            <AgentThumbs images={pics} onOpen={openImage} />
+          // Resting: two small ones at the end of row 2. Expanded: the full strip below.
+          <div className={full ? 'cr-pics' : 'cr-pics inline'}>
+            <AgentThumbs
+              images={pics}
+              max={full ? 3 : pics.length > 2 ? 1 : 2}
+              onOpen={openImage}
+            />
           </div>
         )}
         {s.approval && (
@@ -796,34 +833,22 @@ export function ConductorPanel({
           onReply={() => replyTo(s.chatId)}
           onCheck={() => switchTo(s.chatId)}
         />
-        {s.account && s.status !== 'closed' && (
-          <div
-            className={s.stalledOnLimit ? 'cr-limit' : 'cr-account'}
-            data-testid="conductor-account-row"
-          >
-            {s.stalledOnLimit && (
-              <span>
-                Stopped on a usage limit
-                {s.accountLimitedUntil
-                  ? ` (${s.account} is out until ${formatReset(s.accountLimitedUntil)})`
-                  : ''}
-                .
-              </span>
-            )}
-            {s.stalledOnLimit && (
-              <button
-                data-testid="conductor-limit-continue"
-                onClick={() => void window.cove.conductorSetAccount(s.chatId, 'best')}
-              >
-                Continue on the best account
-              </button>
-            )}
-            <AgentAccountPill
-              chatId={s.chatId}
-              name={s.account}
-              limitedUntil={s.accountLimitedUntil}
-              compact
-            />
+        {s.stalledOnLimit && s.status !== 'closed' && (
+          // Superagent moves a stopped agent by itself; this is the rare case it could not yet.
+          <div className="cr-limit" data-testid="conductor-account-row">
+            <span>
+              Stopped on a usage limit
+              {s.account && s.accountLimitedUntil
+                ? ` (${s.account} is out until ${formatReset(s.accountLimitedUntil)})`
+                : ''}
+              .
+            </span>
+            <button
+              data-testid="conductor-limit-continue"
+              onClick={() => void window.cove.conductorSetAccount(s.chatId, 'best')}
+            >
+              Continue on the best account
+            </button>
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
@@ -1142,17 +1167,13 @@ export function ConductorPanel({
                     {stuck.length} {stuck.length === 1 ? 'agent' : 'agents'} stopped on a usage
                     limit.
                   </span>
-                  <AccountMenuButton
-                    listFor={stuck[0].chatId}
-                    testId="conductor-move-limited"
-                    label={`Move ${stuck.length === 1 ? 'it' : 'all'} to…`}
-                    title="Move every agent held up by a usage limit to another account; each is sent the instruction it stopped on again"
-                    onPick={async (target, name) => {
-                      const r = await window.cove.conductorMoveLimited(workspaceId, target)
-                      if (!r.moved.length) return r.error ?? 'Nothing to move'
-                      return `Moved ${r.moved.length} to ${r.moved[0]?.account ?? name}`
-                    }}
-                  />
+                  <button
+                    data-testid="conductor-move-limited"
+                    title="Each goes to the account with the most room and is sent the instruction it stopped on again"
+                    onClick={() => void window.cove.conductorMoveLimited(workspaceId, 'best')}
+                  >
+                    Continue {stuck.length === 1 ? 'it' : 'all'} on the best account
+                  </button>
                 </div>
               )
             })()}
@@ -1209,7 +1230,26 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {flat.map(row)}
+              {flat.map((s, i) => {
+                // A thin quiet label where a group starts (Needs you, Working, Waiting, Done) when
+                // the list holds more than one group; not in the compact column or a search.
+                const g = groupOf(s)
+                const first = i === 0 || groupOf(flat[i - 1]) !== g
+                if (mini || !first || query.trim() || new Set(flat.map(groupOf)).size < 2)
+                  return row(s)
+                const n = flat.filter((x) => groupOf(x) === g).length
+                return [
+                  <div
+                    key={`grp-${g}`}
+                    className={`cr-grp-label ${g}`}
+                    data-testid="conductor-group-label"
+                  >
+                    {GROUP_LABEL[g]}
+                    <em>{n}</em>
+                  </div>,
+                  row(s)
+                ]
+              })}
             </div>
           )}
         </div>

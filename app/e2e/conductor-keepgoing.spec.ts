@@ -166,6 +166,8 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     await page.getByTestId('sidebar-conductor-row').first().click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const header = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
+    // A waiting agent is a slim row: its chips show once the pointer rests on it.
+    await header.hover()
     await expect(header.getByTestId('conductor-nudged')).toHaveText('nudged 1×')
     await expect(header.getByTestId('conductor-nudged')).toHaveAttribute(
       'title',
@@ -182,6 +184,8 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     })
     const footer = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix footer' })
     await footer.getByTestId('conductor-keepgoing-toggle').click({ force: true })
+    // The chips (here "nudges off") are on the opened card: hover opens it.
+    await footer.hover()
     await expect(footer.getByTestId('conductor-nudge-off')).toHaveText('nudges off')
     await page.waitForTimeout(6000)
     expect((await sessions()).find((s) => s.ticket === 103)?.keptGoing ?? 0).toBe(0)

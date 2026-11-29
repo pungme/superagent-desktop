@@ -178,7 +178,14 @@ for (const [variant, says] of [
         .toEqual(['login', 'aaaaaa'])
       expect(r.runs()[1].text).toContain('Rename the screenshots on my desktop')
       // The quiet notice names the account, the window and the reset.
-      expect(r.log()).toContain(`Switched to Second account (Your Claude login ${says})`)
+      // "9:20pm" is today's until 9:20pm and tomorrow's ("Nov 30, 9:20pm") after it.
+      const until = says.replace(/until (.*)$/, '')
+      const at = says.match(/until (.*)$/)![1]
+      expect(r.log()).toMatch(
+        new RegExp(
+          `Switched to Second account \\(Your Claude login ${until}until (\\w{3} \\d+, )?${at.replace(/^\w{3} \d+, /, '')}\\)`
+        )
+      )
       // The login is remembered as out until the time in the words.
       const f = JSON.parse(readFileSync(join(r.data, 'accounts.json'), 'utf8')) as {
         limits: Record<string, number>
@@ -277,13 +284,11 @@ test('Conductor: a worker on a full account moves by itself; a stuck one shows i
     const bar = r.page.getByTestId('conductor-limited-bar')
     await expect(bar).toBeVisible({ timeout: 15_000 })
     await expect(r.page.getByTestId('conductor-limit-continue')).toBeVisible()
-    await expect(r.page.getByTestId('agent-account-pill').first()).toBeVisible()
+    // No account control on the cards: agents follow Main, a limit moves them by itself.
+    await expect(r.page.getByTestId('agent-account-pill')).toHaveCount(0)
     await r.page.screenshot({ path: 'test-results/limit-conductor-stuck.png' })
+    await expect(r.page.getByTestId('conductor-move-limited')).toContainText('best account')
     await r.page.getByTestId('conductor-move-limited').click()
-    await expect(r.page.getByTestId('account-menu')).toBeVisible()
-    await expect(r.page.getByTestId('account-best')).toContainText('campaigns@')
-    await r.page.screenshot({ path: 'test-results/limit-conductor-menu.png' })
-    await r.page.getByTestId('account-best').click()
     await expect
       .poll(
         () =>

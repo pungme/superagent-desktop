@@ -75,6 +75,7 @@ import {
   priorityList,
   clearLimit,
   switchBackFor,
+  setFollowProbe,
   _setLoginForTests
 } from './accounts'
 
@@ -1239,5 +1240,70 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
     recordUsage(a.team, usage([{ label: 'Weekly', percent: 70, resetsAt: Date.now() + 50 * H }]))
     recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
     expect(reportLimit('w1', 'claude', a.admin, null).switchedTo?.name).toBe('wepush-team')
+  })
+})
+
+describe('a Conductor agent follows its Main chat\'s account (2026-11-29)', () => {
+  const setup = (): { admin: string; campaigns: string; moved: string[][] } => {
+    _setLoginForTests('claude', { detail: 'Max', signedIn: true })
+    const admin = addClaudeToken('admin@', TOKEN).id
+    const campaigns = addClaudeToken('campaigns@', TOKEN).id
+    reorderAccounts('claude', [admin, campaigns, LOGIN_ID.claude])
+    const moved: string[][] = []
+    setFollowProbe({
+      mainOf: (id) => (id.startsWith('worker') ? 'main' : null),
+      workersOf: (id) => (id === 'main' ? ['worker1', 'worker2'] : []),
+      providerOf: () => 'claude',
+      mainMoved: (mainId, accountId) => moved.push([mainId, accountId])
+    })
+    return { admin, campaigns, moved }
+  }
+  afterEach(() => setFollowProbe(null))
+
+  it('a new agent starts on the account Main runs on, not the default', () => {
+    const a = setup()
+    pickChatAccount('main', a.campaigns)
+    expect(accountForChat('claude', 'fresh').name).toBe('admin@')
+    expect(accountForChat('claude', 'worker1', { switchBack: true }).name).toBe('campaigns@')
+  })
+
+  it('stays in step when Main moves, and the move is announced once', () => {
+    const a = setup()
+    pickChatAccount('main', a.campaigns)
+    pinChatAccount('main', a.admin)
+    expect(accountForChat('claude', 'worker2').name).toBe('admin@')
+    expect(a.moved).toEqual([
+      ['main', a.campaigns],
+      ['main', a.admin]
+    ])
+    // The same account again: nothing to tell.
+    pinChatAccount('main', a.admin)
+    expect(a.moved).toHaveLength(2)
+  })
+
+  it('an old pick of its own no longer holds while Main has room', () => {
+    const a = setup()
+    pickChatAccount('worker1', a.admin)
+    pickChatAccount('main', a.campaigns)
+    expect(accountForChat('claude', 'worker1').name).toBe('campaigns@')
+  })
+
+  it('a limit moves it to the next account with room, and it rejoins Main when Main moves there', () => {
+    const a = setup()
+    pickChatAccount('main', a.campaigns)
+    const n = reportLimit('worker1', 'claude', a.campaigns, Date.now() + 3_600_000, 'weekly limit')
+    expect(n.switchedTo?.name).toBe('admin@')
+    // Main is still on the full account: the agent goes its own way.
+    expect(accountForChat('claude', 'worker1', { switchBack: true }).name).toBe('admin@')
+    // Main hits it too and moves: they are together again.
+    reportLimit('main', 'claude', a.campaigns, Date.now() + 3_600_000)
+    expect(accountForChat('claude', 'main').name).toBe('admin@')
+    expect(accountForChat('claude', 'worker1').name).toBe('admin@')
+  })
+
+  it('a chat that is not a Conductor agent is not affected', () => {
+    const a = setup()
+    pickChatAccount('main', a.campaigns)
+    expect(accountForChat('claude', 'other').name).toBe('admin@')
   })
 })

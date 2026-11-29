@@ -128,7 +128,7 @@ import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
-import { accountForChat, limitFromEvent, listAccounts } from './accounts'
+import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import {
@@ -827,6 +827,8 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      // Main moved while this agent was mid-turn: it follows now (after this event).
+      if (followPending.has(chatId)) setTimeout(() => void followMain(chatId), 500)
       const text = lastReply.get(chatId)
       lastReply.delete(chatId)
       imageCache.delete(chatId)
@@ -1102,6 +1104,42 @@ export function checkMovedOffLimit(chatId: string, afterMs = 15_000): void {
   ;(t as { unref?: () => void }).unref?.()
   limitChecks.set(chatId, t)
 }
+
+/**
+ * Conductor agents run on their Main chat's account (accounts.ts `followedAccount`).
+ * When Main moves, idle agents running elsewhere restart on it now, busy ones when
+ * their turn ends (`followPending`, stepped from watchConductor's turn_end).
+ */
+const followPending = new Set<string>()
+async function followMain(workerId: string): Promise<void> {
+  try {
+    const provider = getChatProvider(workerId)
+    const to = accountForChat(provider, workerId)
+    const { followAccount } = await import('./agent')
+    const r = followAccount(workerId, { id: to.id, name: to.name }, isGenerating(workerId))
+    if (r === 'busy') followPending.add(workerId)
+    else followPending.delete(workerId)
+    if (r === 'moved') {
+      const c = conductorOfWorker(getDb(), workerId)
+      if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+    }
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+setFollowProbe({
+  mainOf: (chatId) => conductorOfWorker(getDb(), chatId)?.chatId ?? null,
+  workersOf: (chatId) => {
+    const c = conductorOfMain(getDb(), chatId)
+    return c ? listSessions(getDb(), c.workspaceId).map((r) => r.chatId) : []
+  },
+  providerOf: (chatId) => getChatProvider(chatId),
+  mainMoved: (mainId) => {
+    const c = conductorOfMain(getDb(), mainId)
+    if (!c) return
+    for (const r of listSessions(getDb(), c.workspaceId)) void followMain(r.chatId)
+  }
+})
 
 /** The CLI's "you've hit your limit" words. */
 function limitLine(text: string): boolean {
@@ -2221,7 +2259,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_set_account',
     {
       description:
-        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Use it on your own, without asking, whenever a session is stuck on a limit; Superagent usually does it by itself first. "all_limited": true moves every session stuck on a limit at once.',
+        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Sessions run on your own (Main) account while it has room and follow it when it changes, so use this only when a session is stuck on a limit; Superagent usually moves it by itself first. "all_limited": true moves every session stuck on a limit at once.',
       inputSchema: {
         ...sessionRef,
         account: z.string().min(1).max(120).default('best'),

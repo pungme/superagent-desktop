@@ -84,3 +84,33 @@ export function ProgressRing({
     </svg>
   )
 }
+
+/**
+ * The card's one progress mark: a short thin bar with its number right beside it ("▬▬▭ 78%").
+ * On a Conductor card this replaces both the bar along the bottom edge and the "~78%" in the
+ * meta line (2026-11-29: "just show a bar with a percentage there"). A guess is fainter; that it
+ * is a guess, and what it is based on, is the tooltip.
+ */
+export function ProgressInline({
+  progress
+}: {
+  progress: AgentProgress | undefined
+}): React.JSX.Element | null {
+  if (!progress) return null
+  return (
+    <span
+      className={`ap-inline ${tone(progress)}`}
+      data-testid="agent-progress"
+      title={progressTitle(progress)}
+    >
+      <i className="ap-inline-bar" aria-hidden="true">
+        <i
+          data-testid="agent-progress-bar"
+          data-pct={progress.pct}
+          style={{ width: `${progress.pct}%` }}
+        />
+      </i>
+      <span className="ap-inline-n">{progress.pct}%</span>
+    </span>
+  )
+}

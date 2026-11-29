@@ -1,6 +1,6 @@
 /**
  * Moving an agent to another account on purpose: the Conductor's
- * `conductor_set_account`, the Account pill on a Conductor agent, "Move all limited
+ * `conductor_set_account`, "Continue on the best account" on a Conductor agent, "Continue all limited
  * agents", and the Conductor's own move when a worker ends on a limit message.
  *
  * The conversation goes on under the new account: every account's config folder
@@ -109,7 +109,7 @@ export async function moveLimitedChats(
   return { moved, ...(error && !moved.length ? { error } : {}) }
 }
 
-/** What the Account pill on a Conductor agent lists. */
+/** The accounts an agent could run on, how full each is, and the best one. */
 export function accountChoices(chatId: string): {
   current: string | null
   accounts: {

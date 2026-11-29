@@ -239,17 +239,9 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     })
     await shot(page, 'docked')
 
-    await check('the Account pill is back in the opened agent and opens the menu', async () => {
-      const row = page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-account')
-      await expect(row).toBeVisible()
-      const pill = row.getByTestId('agent-account-pill')
-      await expect(pill).toBeVisible()
-      await pill.click()
-      await expect(page.getByTestId('account-menu')).toBeVisible()
-      await expect(page.getByTestId('account-best')).toBeVisible()
-      await shot(page, 'account-menu')
-      await page.getByTestId('account-menu').press('Escape')
-      await expect(page.getByTestId('account-menu')).toHaveCount(0)
+    await check('no account control in the opened agent: it follows the Conductor', async () => {
+      await expect(page.getByTestId('conductor-inspector-account')).toHaveCount(0)
+      await expect(page.getByTestId('agent-account-pill')).toHaveCount(0)
     })
 
     await check('markdown: bold, lists, inline code, links', async () => {

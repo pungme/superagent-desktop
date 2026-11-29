@@ -457,6 +457,11 @@ export function accountForChat(
       return back
     }
   }
+  // A Conductor agent runs on its Main chat's account while that has room, and so stays
+  // in step when Main moves. Only when Main's account is out does the agent go its own
+  // way (moved by its limit, else the best). There is no per-agent control any more.
+  const followed = chatId ? followedAccount(provider, chatId) : null
+  if (followed) return followed
   const f = load()
   const all = listAccounts(provider)
   const pinned = chatId ? all.find((a) => a.id === f.chats[chatId]) : undefined
@@ -480,21 +485,73 @@ export function accountForChat(
   )
 }
 
+/**
+ * Who a Conductor agent follows: its Main chat, and Main's agents. Handed in by
+ * conductor-tools (no store import here: unit tests load this module bare).
+ */
+export interface FollowProbe {
+  /** The Main chat a worker reports to, or null for any other chat. */
+  mainOf(chatId: string): string | null
+  /** The open workers of a Main chat (empty for any other chat). */
+  workersOf(chatId: string): string[]
+  /** A chat's agent kind (the store's getChatProvider). */
+  providerOf(chatId: string): AgentProvider
+  /** Main's account changed to `accountId`: bring its idle workers along. */
+  mainMoved(mainId: string, accountId: string): void
+}
+let follow: FollowProbe | null = null
+export function setFollowProbe(p: FollowProbe | null): void {
+  follow = p
+}
+
+/** Main's account, when `chatId` is a Conductor agent of the same agent kind and it has room. */
+function followedAccount(provider: AgentProvider, chatId: string): Account | null {
+  let mainId: string | null = null
+  try {
+    mainId = follow?.mainOf(chatId) ?? null
+  } catch {
+    return null
+  }
+  if (!mainId || mainId === chatId) return null
+  let mainProvider: AgentProvider
+  try {
+    mainProvider = follow!.providerOf(mainId)
+  } catch {
+    return null
+  }
+  if (mainProvider !== provider) return null
+  const main = accountForChat(provider, mainId)
+  return usableAccount(main) ? main : null
+}
+
+/** Tell the followers of a Main chat that its account changed. */
+function announceMainMoved(chatId: string, accountId: string): void {
+  try {
+    if (follow && follow.workersOf(chatId).length) follow.mainMoved(chatId, accountId)
+  } catch {
+    // Following is a convenience: a failure here must not stop the move itself.
+  }
+}
+
 /** Put a chat on an account for now (a limit moved it, or it went back): the order still rules. */
 export function pinChatAccount(chatId: string, accountId: string): void {
   const f = load()
+  const was = f.chats[chatId]
   f.chats[chatId] = accountId
   delete f.picked[chatId]
   save()
+  if (was !== accountId) announceMainMoved(chatId, accountId)
 }
 
 /** The user picked this chat's account: it stays there until they pick another or it runs out. */
 export function pickChatAccount(chatId: string, accountId: string): void {
   const f = load()
+  const was = f.chats[chatId]
   f.chats[chatId] = accountId
   f.picked[chatId] = true
   delete f.moved[chatId]
   save()
+  if (was !== accountId) announceMainMoved(chatId, accountId)
 }
 
 /** The env additions that make a CLI run as this account. None for its own login. */

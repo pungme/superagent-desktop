@@ -201,10 +201,13 @@
   color: #d08a1c;
 }
 
-/* Progress: the shared bar along the card's bottom edge (AgentProgress), and "56%" by the number. */
-.cr-sub .ap-text {
-  flex: none;
+/* Progress: one short bar with its "56%" beside the number (ProgressInline), nowhere else. */
+.cr-sub .ap-inline {
   font-size: 10.5px;
+  gap: 4px;
+}
+.cr-sub .ap-inline-bar {
+  width: 20px;
 }
 
 /* Needs you: compact Approve / Deny, still a real answer. */
@@ -277,4 +280,10 @@
 /* The inspector opened in the column keeps to its width. */
 .cd-compact-col .cd-insp {
   min-width: 0;
+}
+
+/* A working agent stands out in the compact column too (the full list's hero card, quieter). */
+.cd-tree.cards.compact .cr.hero {
+  border-color: color-mix(in srgb, #5b8def 48%, var(--border));
+  background: color-mix(in srgb, #5b8def 6%, var(--bg-panel));
 }
