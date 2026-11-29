@@ -155,7 +155,21 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     // The person sees it: the card says queued, not working, and the header line says why.
     await page.getByTestId('sidebar-conductor-row').first().click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId('conductor-mac-busy')).toHaveText('Mac busy · 1 queued')
+    // One status in the agents header; the numbers and the waiting agent are in its popover.
+    const status = page.getByTestId('conductor-mac-busy')
+    // The whole line is its label; on a narrow header it shows a shorter form ("Busy · 1 waiting").
+    await expect(status).toHaveAttribute('aria-label', 'Mac busy · 1 agent waiting')
+    await expect(status).toHaveText(/^(Mac busy · 1 agent waiting|Busy · 1 waiting|Busy)$/, {
+      useInnerText: true
+    })
+    await status.click()
+    const pop = page.getByTestId('mac-status-pop')
+    await expect(pop).toContainText('Load89 on 18 cores')
+    await expect(pop).toContainText('Waiting to start 1')
+    await expect(pop).toContainText('#102 Pricing page')
+    await expect(pop.getByTestId('mac-status-holdback')).toBeChecked()
+    await status.click()
+    await expect(pop).toHaveCount(0)
     const card = page.locator('[data-testid="conductor-session"]', { hasText: 'Pricing page' })
     await expect(card.getByTestId('conductor-pill')).toHaveText('Queued: Mac busy')
     await expect(card.getByTestId('conductor-held')).toBeVisible()
@@ -184,7 +198,8 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
       .poll(async () => (await page.evaluate((ws) => window.cove.conductorGet(ws), wsId))!.load)
       .toBeUndefined()
     await expect(card.getByTestId('conductor-pill')).not.toHaveText('Queued: Mac busy')
-    await expect(page.getByTestId('conductor-mac-busy')).toHaveCount(0)
+    // Calm again: only the small dot stays, with no words.
+    await expect(page.getByTestId('conductor-mac-busy')).toHaveText('', { useInnerText: true })
   } finally {
     await app.close()
   }
@@ -324,13 +339,22 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     // The person sees it: the header line, and B's pill says it waits, not "Working".
     await page.getByTestId('sidebar-conductor-row').first().click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId('conductor-mac-busy')).toHaveText(
-      'Mac busy · 1 agent waiting for a build slot'
+    // One status line in the header (#129's numbers line is gone: its numbers are in the popover).
+    const status = page.locator('.cd-list [data-testid="conductor-mac-busy"]')
+    await expect(status).toHaveAttribute(
+      'aria-label',
+      'Mac busy · 1 agent waiting · 1/1 build slots',
+      { timeout: 15_000 }
     )
-    // #129's numbers line stays, but does not say busy or the waiting count a second time.
-    await expect(page.getByTestId('mac-load')).toContainText('1/1 build slots')
-    await expect(page.getByTestId('mac-load')).not.toContainText('busy')
-    await expect(page.getByTestId('mac-load')).not.toContainText('waiting')
+    await expect(page.getByTestId('mac-load')).toHaveCount(0)
+    await status.click()
+    const pop = page.getByTestId('mac-status-pop')
+    await expect(pop).toContainText('Build slots1 of 1 in use')
+    await expect(pop).toContainText('Waiting for a build slot 1')
+    await expect(pop).toContainText('#102 Suite B · tests')
+    await expect(pop).toContainText('#101 Suite A · tests')
+    await status.click()
+    await expect(pop).toHaveCount(0)
     const cardB = page.locator('[data-testid="conductor-session"]', { hasText: 'Suite B' })
     await expect(cardB.getByTestId('conductor-pill')).toHaveText('Waiting for a build slot')
     await expect(cardB.getByTestId('conductor-slot')).toBeVisible()
@@ -382,7 +406,11 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     release('a')
     await expect.poll(said, { timeout: 30_000 }).toContain('GRANTED-b')
     await expect(cardB.getByTestId('conductor-pill')).not.toHaveText('Waiting for a build slot')
-    await expect(page.locator('.cd-list [data-testid="conductor-mac-busy"]')).toHaveText('Mac busy')
+    await expect(page.locator('.cd-list [data-testid="conductor-mac-busy"]')).toHaveAttribute(
+      'aria-label',
+      'Mac busy · 1/1 build slots',
+      { timeout: 15_000 }
+    )
     release('b')
   } finally {
     await app.close()

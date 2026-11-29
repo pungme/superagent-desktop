@@ -11,6 +11,8 @@ import {
   shortAge,
   slotPill,
   spawnDecision,
+  shortStatusLine,
+  statusLine,
   workerLoadNote
 } from './conductor-load'
 
@@ -204,5 +206,24 @@ describe('workers and the person', () => {
     expect(busyLine({ busy: false, waiting: 2, queued: 0 })).toBe(
       '2 agents waiting for a build slot'
     )
+  })
+
+  it('the one status line of the header', () => {
+    expect(statusLine({ busy: false, waiting: 0, queued: 0, running: 1, slots: 2 })).toBeNull()
+    expect(statusLine({ busy: true, waiting: 0, queued: 1, running: 1, slots: 1 })).toBe(
+      'Mac busy · 1 agent waiting · 1/1 build slots'
+    )
+    expect(statusLine({ busy: true, waiting: 2, queued: 1 })).toBe('Mac busy · 3 agents waiting')
+    expect(statusLine({ busy: false, waiting: 2, queued: 0, running: 2, slots: null })).toBe(
+      '2 agents waiting'
+    )
+    expect(statusLine({ busy: true, waiting: 0, queued: 0, running: 0, slots: 1 })).toBe('Mac busy')
+  })
+
+  it('the short status for a narrow header', () => {
+    expect(shortStatusLine({ busy: true, waiting: 1, queued: 1 })).toBe('Busy · 2 waiting')
+    expect(shortStatusLine({ busy: true, waiting: 0, queued: 0 })).toBe('Busy')
+    expect(shortStatusLine({ busy: false, waiting: 0, queued: 3 })).toBe('3 waiting')
+    expect(shortStatusLine({ busy: false, waiting: 0, queued: 0 })).toBeNull()
   })
 })

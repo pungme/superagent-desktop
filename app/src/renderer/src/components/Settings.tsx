@@ -60,7 +60,7 @@ const AGENT_COPY: Record<AgentProvider, { signIn: string; terminal: string; inst
 }
 
 interface SettingsProps {
-  initialSection?: 'general' | 'connections' | 'skills'
+  initialSection?: 'general' | 'connections' | 'skills' | 'agents' | 'advanced'
   onClose: () => void
 }
 

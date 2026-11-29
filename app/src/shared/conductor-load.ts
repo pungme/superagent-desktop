@@ -233,3 +233,36 @@ export interface ConductorLoad {
   load1: number
   cores: number
 }
+
+/**
+ * The Conductor header's one status line: "Mac busy · 2 agents waiting · 1/1 build slots". Null when
+ * the Mac is calm and nobody waits (the header then shows only a small neutral dot). Queued starts and
+ * builds waiting for a slot count together as "waiting"; the popover tells them apart. The slots
+ * part only appears next to something worth saying, and only when there is a limit.
+ */
+export function statusLine(input: {
+  busy: boolean
+  waiting: number
+  queued: number
+  running?: number
+  slots?: number | null
+}): string | null {
+  const n = input.waiting + input.queued
+  if (!input.busy && !n) return null
+  const bits: string[] = []
+  if (input.busy) bits.push('Mac busy')
+  if (n) bits.push(`${n} ${n === 1 ? 'agent' : 'agents'} waiting`)
+  if (input.running && input.slots != null) bits.push(`${input.running}/${input.slots} build slots`)
+  return bits.join(' · ')
+}
+
+/** The same status for a narrow header: "Busy · 2 waiting". Null when statusLine is. */
+export function shortStatusLine(input: {
+  busy: boolean
+  waiting: number
+  queued: number
+}): string | null {
+  const n = input.waiting + input.queued
+  if (!input.busy && !n) return null
+  return [input.busy ? 'Busy' : '', n ? `${n} waiting` : ''].filter(Boolean).join(' · ')
+}

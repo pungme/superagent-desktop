@@ -116,7 +116,7 @@ function App(): React.JSX.Element {
   const startGuardrailListener = useStore((s) => s.startGuardrailListener)
   const allWorkspaces = tree.flatMap((g) => g.workspaces)
   const [settingsInitialSection, setSettingsInitialSection] = useState<
-    'general' | 'connections' | 'skills'
+    'general' | 'connections' | 'skills' | 'agents' | 'advanced'
   >('general')
   const [connectionsOffered, setConnectionsOffered] = useState(
     () => localStorage.getItem('cove.connectionsOffered') === '1'
@@ -647,7 +647,12 @@ function App(): React.JSX.Element {
   ])
 
   useEffect(() => {
-    const openSettings = (): void => setSettingsOpen(true)
+    // `detail.section` opens it at that section (the Conductor's Mac status links to Advanced).
+    const openSettings = (e: Event): void => {
+      const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
+      if (section === 'agents' || section === 'advanced') setSettingsInitialSection(section)
+      setSettingsOpen(true)
+    }
     window.addEventListener('cove:open-settings', openSettings)
     return () => window.removeEventListener('cove:open-settings', openSettings)
   }, [])

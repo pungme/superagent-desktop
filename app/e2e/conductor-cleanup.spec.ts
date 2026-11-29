@@ -140,7 +140,11 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   await expect(first).toContainText('Change days')
   await expect(first).toContainText('Staying: 2')
   for (const f of Object.values(folders)) expect(existsSync(f)).toBe(true)
-  await expect(page.getByTestId('folders-line')).toContainText('5 agent folders')
+  // The folder count moved from its own row into the Mac status popover (and Settings → Agents).
+  await expect(page.getByTestId('folders-line')).toHaveCount(0)
+  await page.getByTestId('conductor-mac-busy').click()
+  await expect(page.getByTestId('mac-status-pop')).toContainText('5 agent folders · Clean up…')
+  await page.getByTestId('conductor-mac-busy').click()
   await page.getByTestId('conductor-filter-closed').click()
   for (const theme of ['light', 'dark']) {
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)

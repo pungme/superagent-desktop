@@ -1,4 +1,3 @@
-import { MacLoadLine } from './MacLoad'
 import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { ProgressEdge, ProgressText } from './AgentProgress'
@@ -30,14 +29,15 @@ import {
 import { useStore, useOverlayLock } from '../state'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
-import { MacBusyLine } from './MacBusy'
+import { MacStatus } from './MacStatus'
+import './mac-load.css'
 import { slotPill } from '../../../shared/conductor-load'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
-import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './ConductorCleanup'
+import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
 import { removesIn } from '../../../shared/conductor-cleanup'
 import { AccountMenuButton, AgentAccountPill } from './AgentAccountPill'
 import { formatReset } from '../../../shared/account-limits'
@@ -1054,6 +1054,7 @@ export function ConductorPanel({
             >
               Agents <span className="cd-count">{liveCount}</span>
             </span>
+            <MacStatus load={state.load} sessions={state.sessions} />
             {state.unlinked.length > 0 && (
               <button
                 className="cd-connect-btn"
@@ -1082,11 +1083,6 @@ export function ConductorPanel({
               </span>
             )}
           </div>
-          <MacBusyLine load={state.load} />
-          <MacLoadLine
-            titleOf={(id) => state.sessions.find((x) => x.chatId === id)?.title ?? ''}
-            headline={!!state.load}
-          />
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
@@ -1122,7 +1118,6 @@ export function ConductorPanel({
               onChange={(e) => setQuery(e.target.value)}
             />
           )}
-          {!mini && <FoldersLine compact />}
           {!mini && (
             <ConductorCleanupNotices
               workspaceId={workspaceId}
