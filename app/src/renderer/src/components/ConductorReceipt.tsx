@@ -1,3 +1,4 @@
+import { ReviewChip } from './ReviewChip'
 import { useEffect, useState } from 'react'
 import { AgentIcon } from './AgentIcon'
 import {
@@ -87,6 +88,7 @@ export function AgentName({
         </span>
       )}
       {closed && <span className="easy-receipt-closed">closed</span>}
+      <ReviewChip review={agent.review} />
     </button>
   )
 }

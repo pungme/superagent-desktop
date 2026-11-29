@@ -52,7 +52,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT, conductorKeepOff INTEGER NOT NULL DEFAULT 0,
-      conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT);
+      conductorNudges INTEGER NOT NULL DEFAULT 0, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT);
     INSERT INTO workspaces (id) VALUES ('w1');
     INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1);
   `)
@@ -224,7 +224,7 @@ describe('Main proposes landing finished work once', () => {
   }
 
   it('sends one ask-block brief for finished work with unmerged commits, and not a second time', async () => {
-    git.facts = { branch: 'b', unmerged: 2, files: ['a.ts'] }
+    git.facts = { branch: 'b', unmerged: 2, files: ['notes.md'] }
     const { said, send } = setup()
     const first = await considerLanding('wk', 'Done. Tests pass.', send)
     expect(first?.ask).toBe(true)
@@ -235,9 +235,21 @@ describe('Main proposes landing finished work once', () => {
     await considerLanding('wk', 'Done. Tests pass.', send)
     expect(said).toHaveLength(1)
     // More commits since: worth asking again.
-    git.facts = { branch: 'b', unmerged: 3, files: ['a.ts'] }
+    git.facts = { branch: 'b', unmerged: 3, files: ['notes.md'] }
     await considerLanding('wk', 'Done again. Tests pass.', send)
     expect(said).toHaveLength(2)
+  })
+
+  it('asks for a review first when the work is not trivial, once, and never a landing ask before it passes', async () => {
+    git.facts = { branch: 'b', unmerged: 2, files: ['a.ts'] }
+    const { said, send } = setup()
+    const first = await considerLanding('wk', 'Done. Tests pass.', send)
+    expect(first?.ask).toBe(false)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('conductor_review')
+    expect(said[0]).not.toContain('ready to land')
+    await considerLanding('wk', 'Done. Tests pass.', send)
+    expect(said).toHaveLength(1)
   })
 
   it('says nothing for unfinished work, no unmerged commits, or a project that pushes to main itself', async () => {

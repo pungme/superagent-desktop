@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
+import { ReviewChip } from './ReviewChip'
 import {
   agentTopic,
   groupSessions,
@@ -394,6 +395,7 @@ export function ConductorPanel({
           <i className={`cr-dot ${groupSessions([s])[0]?.key}`} />
           <AgentIcon topic={agentTopic(s)} size={16} />
           <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+          <ReviewChip review={s.review} />
           {pics.length > 0 && <i className="cr-img-dot" data-testid="conductor-img-dot" />}
         </button>
       )
@@ -460,6 +462,7 @@ export function ConductorPanel({
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              <ReviewChip review={s.review} />
               <span className="cr-when">
                 {[
                   key,

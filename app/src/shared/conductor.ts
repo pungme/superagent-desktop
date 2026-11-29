@@ -4,6 +4,8 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
+import type { ReviewInfo } from './conductor-review'
+
 export type ConductorRouting = 'confirm' | 'auto'
 
 export interface ConductorSession {
@@ -39,6 +41,11 @@ export interface ConductorSession {
   images?: string[]
   /** The account it runs on; set only when its agent has more than one account. */
   account?: string
+  /**
+   * Its independent review (chip: reviewing / verified / needs fixes). Absent when it was never
+   * reviewed, and ignored by older phones.
+   */
+  review?: ReviewInfo
 }
 
 /** Pairs of live sessions that both changed the same files: where their work will collide. */
@@ -412,6 +419,13 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'being worked on. A promise marked STALE gets a one-line status to the person with what you ' +
       'will do next; never drop it silently. A promised release goes ahead only if the person already ' +
       'told you to release it when the work is done; otherwise ask for that go with an ask block.',
+    // 9. Verification.
+    'Verify work, do not only route it. Several agents pushing into one file with nobody looking at the combined result once left a whole UI unstyled. So you check, with an INDEPENDENT reviewer (conductor_review), automatically and without asking the person: ' +
+      '(a) before you propose landing a finished agent\'s work (Superagent tells you with a [Superagent] message when one needs it); ' +
+      '(b) after two or more agents changed the same files or a shared stylesheet or schema: a check of the combined result on current main (target "main"); ' +
+      '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
+      'Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person\'s own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author\'s summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. ' +
+      'Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer\'s screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent\'s row shows a chip (reviewing, verified, needs fixes).',
     how
   ].join('\n\n')
 }

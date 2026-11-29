@@ -1,0 +1,29 @@
+/* The review chip (components/ReviewChip.tsx): kept in its own file, away from the shared stylesheet. */
+.rv-chip {
+  display: inline-block;
+  flex: none;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.3));
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--text-dim, #8a8a8f);
+}
+.rv-chip.reviewing {
+  color: var(--accent, #7c6cf0);
+  border-color: currentColor;
+}
+.rv-chip.verified {
+  color: #2f9e5b;
+  border-color: currentColor;
+}
+.rv-chip.needs-fixes {
+  color: #d1453b;
+  border-color: currentColor;
+}
+.rv-chip.inconclusive {
+  color: var(--warn, #c77a1a);
+  border-color: currentColor;
+}

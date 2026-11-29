@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { FIRST_TICKET, type ConductorRouting } from '../shared/conductor'
+import type { ReviewInfo } from '../shared/conductor-review'
 
 /**
  * Conductor's rows (plan: .superagent/cto-mode/plan.md). A project's Main chat is
@@ -30,6 +31,10 @@ export interface SessionRow {
   nudges: number
   /** Why Conductor stopped pushing it or left it to the person, until it works again. */
   keepNote: string
+  /** Its independent review, when it has had one. */
+  review: ReviewInfo | null
+  /** Set on a reviewer's own row: the author's chat id, or 'main' for a check of the combined result. */
+  reviewOf: string | null
 }
 
 type Db = Database.Database
@@ -116,7 +121,7 @@ export function listSessions(
   const rows = db
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
-              conductorKeepOff, conductorNudges, conductorKeepNote
+              conductorKeepOff, conductorNudges, conductorKeepNote, conductorReview, conductorReviewOf
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -131,6 +136,8 @@ export function listSessions(
     conductorKeepOff: number | null
     conductorNudges: number | null
     conductorKeepNote: string | null
+    conductorReview: string | null
+    conductorReviewOf: string | null
   }[]
   return rows
     .filter((r) => opts.includeClosed || r.conductorClosedAt == null)
@@ -144,7 +151,9 @@ export function listSessions(
       parentId: r.conductorParentId,
       keepOff: !!r.conductorKeepOff,
       nudges: r.conductorNudges ?? 0,
-      keepNote: r.conductorKeepNote ?? ''
+      keepNote: r.conductorKeepNote ?? '',
+      review: parseReview(r.conductorReview),
+      reviewOf: r.conductorReviewOf ?? null
     }))
 }
 
@@ -242,6 +251,41 @@ export function bumpNudges(db: Db, chatId: string): void {
 
 export function setKeepNote(db: Db, chatId: string, note: string): void {
   db.prepare('UPDATE chats SET conductorKeepNote = ? WHERE id = ?').run(note.slice(0, 300), chatId)
+}
+
+function parseReview(raw: string | null): ReviewInfo | null {
+  if (!raw) return null
+  try {
+    const r = JSON.parse(raw) as ReviewInfo
+    return r && typeof r.state === 'string' ? r : null
+  } catch {
+    return null
+  }
+}
+
+/** Keep (or clear, with null) the review of a piece of work on its row. */
+export function setReview(db: Db, chatId: string, review: ReviewInfo | null): void {
+  db.prepare('UPDATE chats SET conductorReview = ? WHERE id = ?').run(
+    review ? JSON.stringify(review) : null,
+    chatId
+  )
+}
+
+export function getReview(db: Db, chatId: string): ReviewInfo | null {
+  const r = db.prepare('SELECT conductorReview FROM chats WHERE id = ?').get(chatId) as
+    { conductorReview: string | null } | undefined
+  return parseReview(r?.conductorReview ?? null)
+}
+
+/** Mark a chat as a reviewer of `target` (an author's chat id, or 'main'). */
+export function setReviewOf(db: Db, chatId: string, target: string | null): void {
+  db.prepare('UPDATE chats SET conductorReviewOf = ? WHERE id = ?').run(target, chatId)
+}
+
+export function reviewOfChat(db: Db, chatId: string): string | null {
+  const r = db.prepare('SELECT conductorReviewOf FROM chats WHERE id = ?').get(chatId) as
+    { conductorReviewOf: string | null } | undefined
+  return r?.conductorReviewOf ?? null
 }
 
 /** Which session a "#101" or a chat id means, among a project's sessions. */

@@ -16,7 +16,17 @@ import {
   type ConductorSession
 } from '../shared/conductor'
 import { cachedGit, forgetGit, freshGit, setGitUpdateHandler } from './session-git'
-import { MEMORY_KINDS, forget, memoryIndex, recall, remember } from './conductor-store'
+import {
+  MEMORY_KINDS,
+  forget,
+  getReview,
+  memoryIndex,
+  recall,
+  remember,
+  reviewOfChat,
+  setReview,
+  setReviewOf
+} from './conductor-store'
 import {
   closeSession,
   conductorOfMain,
@@ -41,6 +51,7 @@ import {
   tailChatEvents,
   openCards,
   markPendingBranch,
+  setChatCwd,
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
@@ -61,7 +72,20 @@ import {
   promisesWaitingOn,
   type Promise_
 } from '../shared/conductor-promises'
+import {
+  combinedDecision,
+  combinedRequestText,
+  parseVerdict,
+  reviewDecision,
+  reviewerBrief,
+  reviewRequestText,
+  stateOfVerdict,
+  verdictMessage,
+  workSignature,
+  type ReviewInfo
+} from '../shared/conductor-review'
 import { existsSync, readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 
 /**
@@ -160,7 +184,17 @@ export async function considerLanding(
     const before = recall(getDb(), info.workspaceId, { limit: 500 }).find(
       (r) => r.key === landingKey(chatId)
     )
+    const isReviewer = reviewOfChat(getDb(), chatId) != null
+    const dec = reviewDecision({
+      files: git.files ?? [],
+      unmerged: git.unmerged ?? 0,
+      isReviewer,
+      review: row.review
+    })
     const advice = landingAdvice({
+      reviewNeeded: dec.review,
+      reviewSkip: !dec.review && /trivial/.test(dec.why) ? dec.why : undefined,
+      review: row.review,
       title: row.title,
       ticket: row.ticket,
       branch: git.branch,
@@ -177,13 +211,286 @@ export async function considerLanding(
       askedBefore: before?.text ?? null,
       pushesToMain: projectPushesToMain(rules)
     })
-    if (!advice.ask) return advice
+    if (!advice.ask) {
+      // Finished work that needs a reviewer first: tell Main once per state of the work.
+      if (dec.review && advice.why === 'review it first') {
+        const key = `review asked ${chatId.slice(0, 8)}`
+        const sig = workSignature(git.unmerged ?? 0, git.files ?? [])
+        const had = recall(getDb(), info.workspaceId, { limit: 500 }).find((r) => r.key === key)
+        if (had?.text !== sig) {
+          const sent = await send(
+            info.chatId,
+            reviewRequestText({
+              title: row.title,
+              ticket: row.ticket,
+              unmerged: git.unmerged ?? 0,
+              files: git.files ?? [],
+              ui: dec.ui,
+              round: dec.round
+            })
+          )
+          if (sent.ok) remember(getDb(), info.workspaceId, key, 'fact', sig)
+        }
+      }
+      return advice
+    }
     const sent = await send(info.chatId, advice.text)
     // Remember we asked, so the same work is not asked about twice; a failed send is tried again.
     if (sent.ok) remember(getDb(), info.workspaceId, landingKey(chatId), 'fact', advice.signature)
     return advice
   } catch {
     return null
+  }
+}
+
+// ---- verification: an independent reviewer checks the work -------------------------------------------
+
+const gitOut = (cwd: string, args: string[], timeout = 20_000): Promise<string | null> =>
+  new Promise((res) =>
+    execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout }, (err, out) =>
+      res(err ? null : out.trim())
+    )
+  )
+
+/** What "current main" is for a check: origin/main after a fetch, else the project's own branch. */
+async function mainRefOf(projectPath: string): Promise<string> {
+  await gitOut(projectPath, ['fetch', '--quiet', 'origin'], 30_000)
+  for (const ref of ['origin/main', 'origin/master'])
+    if ((await gitOut(projectPath, ['rev-parse', '--verify', '--quiet', ref])) !== null) return ref
+  return (await gitOut(projectPath, ['symbolic-ref', '--short', 'HEAD'])) || 'HEAD'
+}
+
+const reviewPromise = (what: string): string => `Review of ${what}`
+
+export interface ReviewRequest {
+  workspaceId: string
+  /** The author's chat id; omitted for a check of the combined result on main. */
+  author?: string
+  asked: string
+  claims: string
+  criteria: string
+  how?: string
+  ui?: boolean
+}
+
+/**
+ * Start a reviewer: its own worktree on the author's branch (or on current main), a brief written
+ * around the Conductor's, and the review state on the work's row. The rules (caps, trivial changes,
+ * no reviewer of a reviewer) are shared/conductor-review.ts. Returns what the Conductor is told.
+ */
+export async function startReview(
+  r: ReviewRequest
+): Promise<{ ok: boolean; text: string; chatId?: string }> {
+  const db = getDb()
+  const info = getConductor(db, r.workspaceId)
+  const project = getWorkspace(r.workspaceId)
+  if (!info || !project) return { ok: false, text: 'That project has no Conductor.' }
+  const rows = listSessions(db, r.workspaceId, { includeClosed: true })
+  const author = r.author ? rows.find((x) => x.chatId === r.author) : undefined
+  if (r.author && !author)
+    return { ok: false, text: 'No agent of this project has that number or id.' }
+  const authorCwd = author ? getChat(author.chatId)?.cwd : undefined
+  const git = authorCwd && existsSync(authorCwd) ? await freshGit(authorCwd) : {}
+  let ui = r.ui ?? true
+  let round = 1
+  if (author) {
+    const dec = reviewDecision({
+      files: git.files ?? [],
+      unmerged: git.unmerged ?? 0,
+      isReviewer: reviewOfChat(db, author.chatId) != null,
+      review: author.review
+    })
+    if (!dec.review)
+      return { ok: false, text: `Not reviewed: ${dec.why}. Carry on without a reviewer.` }
+    ui = r.ui ?? dec.ui
+    round = dec.round
+  } else if (rows.some((x) => x.reviewOf === 'main' && x.review?.state === 'reviewing'))
+    return { ok: false, text: 'Not reviewed: a check of main is already running.' }
+  const { copyKind } = await import('./chat-copy')
+  const { createWorktree } = await import('./files')
+  if (copyKind(project.path) !== 'repo')
+    return { ok: false, text: 'Reviewers need a project that is one git repository.' }
+
+  const target: 'branch' | 'main' = author ? 'branch' : 'main'
+  const base = author && git.branch ? git.branch : await mainRefOf(project.path)
+  const title = author ? author.title || 'Untitled' : 'the combined result on main'
+  const wt = await createWorktree(project.path, {
+    newBranch: `review-${Date.now().toString(36)}`,
+    base
+  })
+  if (!wt) return { ok: false, text: 'Could not cut a worktree for the reviewer.' }
+  const chatId = createChat(r.workspaceId)
+  setChatTitle(
+    chatId,
+    `Review: ${cleanTitle(author?.title || 'combined result on main', project.name)}`.slice(0, 80)
+  )
+  const ticket = connectChat(db, r.workspaceId, chatId)
+  setReviewOf(db, chatId, author ? author.chatId : 'main')
+  setChatCwd(chatId, wt.path)
+  const holder = author ? author.chatId : chatId
+  const what = reviewPromise(
+    author
+      ? `${author.title || 'agent'}${author.ticket != null ? ` (#${author.ticket})` : ''}`
+      : 'the combined result on main'
+  )
+  const signature = workSignature(git.unmerged ?? 0, git.files ?? [])
+  const review: ReviewInfo = {
+    state: 'reviewing',
+    rounds: round,
+    reviewerChatId: chatId,
+    reviewerTicket: ticket,
+    target,
+    signature,
+    promise: promiseKey(what),
+    at: Date.now()
+  }
+  setReview(db, holder, review)
+  remember(
+    db,
+    r.workspaceId,
+    promiseKey(what),
+    'promise',
+    formatPromise({
+      what,
+      waitingOn: ticket != null ? ticketLabel(ticket) : chatId.slice(0, 8),
+      doneWhen: 'the verdict arrived and was routed (pass: continue; fail: fixes, one re-review)'
+    })
+  )
+  recordSession(chatId, { task: `Review: ${title}` })
+  const { askFromDot } = await import('./companion/rpc')
+  const sent = await askFromDot(
+    chatId,
+    reviewerBrief({
+      asked: r.asked,
+      claims: r.claims,
+      criteria: r.criteria,
+      how: r.how,
+      target,
+      branch: git.branch,
+      ui,
+      title
+    })
+  )
+  changed(r.workspaceId)
+  if (!sent.ok) {
+    setReview(db, holder, author?.review ?? null)
+    forget(db, r.workspaceId, promiseKey(what))
+    return {
+      ok: false,
+      text: `The reviewer was created but its brief was not sent: ${sent.error}`,
+      chatId
+    }
+  }
+  cue(r.workspaceId, chatId, 'spawn')
+  return {
+    ok: true,
+    chatId,
+    text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
+  }
+}
+
+/**
+ * A reviewer finished a turn: read its verdict, keep it on the work's row (the chip), and tell Main
+ * what to do with it (pass: continue; fail: fixes, one re-review). A reply with no verdict line is
+ * asked for once, then recorded as inconclusive.
+ */
+export async function handleReviewTurn(
+  chatId: string,
+  text: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<boolean> {
+  const db = getDb()
+  const of = reviewOfChat(db, chatId)
+  if (!of) return false
+  const holder = of === 'main' ? chatId : of
+  const review = getReview(db, holder)
+  if (!review || review.state !== 'reviewing' || review.reviewerChatId !== chatId) return true
+  const info = conductorOfWorker(db, chatId)
+  if (!info) return true
+  const parsed = parseVerdict(text)
+  if (!parsed && (review.asked ?? 0) < 1) {
+    setReview(db, holder, { ...review, asked: 1 })
+    await send(
+      chatId,
+      '[Superagent] Your review ended without a verdict line. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed.'
+    )
+    return true
+  }
+  const rows = listSessions(db, info.workspaceId, { includeClosed: true })
+  const author = of === 'main' ? undefined : rows.find((x) => x.chatId === of)
+  const title = author ? author.title : 'the combined result on main'
+  const done: ReviewInfo = parsed
+    ? {
+        ...review,
+        state: stateOfVerdict(parsed.verdict),
+        verdict: parsed.verdict,
+        summary: parsed.summary
+      }
+    : { ...review, state: 'inconclusive', summary: 'The reviewer ended without a verdict.' }
+  setReview(db, holder, done)
+  const message = parsed
+    ? verdictMessage({
+        title,
+        ticket: author?.ticket ?? null,
+        verdict: parsed.verdict,
+        summary: parsed.summary,
+        round: review.rounds,
+        target: review.target,
+        authorAlive: !!author && author.closedAt == null
+      })
+    : `[Superagent] The reviewer of "${title}" ended twice without a verdict, so the work is NOT verified. Tell the person so; do not propose landing it. Look at the reviewer's last reply (conductor_inspect_session) and decide whether to ask for the verdict yourself.`
+  const sent = await send(info.chatId, message)
+  // The follow-up is delivered: the promise has done its job unless the work still has to be fixed.
+  if (sent.ok && review.promise && done.state !== 'needs-fixes')
+    forget(db, info.workspaceId, review.promise)
+  broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+  return true
+}
+
+/** Files each session was seen to change (a session that pushes to main shows none later). */
+const touchedFiles = new Map<string, Set<string>>()
+
+/**
+ * A session finished: when two or more live agents changed the same files or a shared
+ * stylesheet/schema, tell Main (once per set of files) to check the combined result on main.
+ */
+export async function considerCombined(
+  chatId: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<void> {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    if (!info) return
+    const rows = listSessions(db, info.workspaceId).filter((r) => !r.reviewOf)
+    const agents: { title: string; ticket: number | null; files: string[] }[] = []
+    for (const r of rows) {
+      const cwd = getChat(r.chatId)?.cwd
+      const g = cwd ? await freshGit(cwd) : {}
+      const seen = touchedFiles.get(r.chatId) ?? new Set<string>()
+      for (const f of g.files ?? []) seen.add(f)
+      touchedFiles.set(r.chatId, seen)
+      // Agents still at work are not "done": the check is for what they leave behind together.
+      if (isGenerating(r.chatId) || needsYou.has(r.chatId)) continue
+      agents.push({ title: r.title, ticket: r.ticket, files: [...seen] })
+    }
+    const key = `combined asked ${info.workspaceId.slice(0, 8)}`
+    const dec = combinedDecision({
+      agents,
+      checkedBefore:
+        recall(db, info.workspaceId, { limit: 500 }).find((r) => r.key === key)?.text ?? null,
+      running: listSessions(db, info.workspaceId).some(
+        (r) => r.reviewOf === 'main' && r.review?.state === 'reviewing'
+      )
+    })
+    if (!dec.check) return
+    const sent = await send(
+      info.chatId,
+      combinedRequestText({ titles: dec.titles, shared: dec.shared })
+    )
+    if (sent.ok) remember(db, info.workspaceId, key, 'fact', dec.signature)
+  } catch {
+    // a check that cannot be asked for is asked at the next finish
   }
 }
 
@@ -257,8 +564,15 @@ export function watchConductor(
         if (text && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
           recordSession(chatId)
-          void remindOfPromises(chatId, send)
-          setTimeout(() => void considerLanding(chatId, text, send), 3000)
+          void (async () => {
+            // A reviewer's verdict is routed before the promise reminder, which it makes redundant.
+            const wasReviewer = await handleReviewTurn(chatId, text, send)
+            await remindOfPromises(chatId, send)
+            if (!wasReviewer) {
+              setTimeout(() => void considerLanding(chatId, text, send), 3000)
+              setTimeout(() => void considerCombined(chatId, send), 6000)
+            }
+          })()
         }
         touch(chatId)
       } catch {
@@ -402,7 +716,9 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keptGoing: r.nudges,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
-      account: accountNameOf(r.chatId)
+      account: accountNameOf(r.chatId),
+      // A check of the combined result keeps its state on the reviewer's own row.
+      review: r.review ?? undefined
     }
   })
 }
@@ -909,11 +1225,52 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
       )
       refresh()
-      return said(
-        `Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`,
-        false,
-        s.chatId
-      )
+      return said(`Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`, false, s.chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_review',
+    {
+      description:
+        "VERIFY work: start an independent REVIEWER agent in its own worktree, on an agent's branch (target 'branch', give its number) or on current origin/main (target 'main', for the combined result after several agents touched the same files or a shared stylesheet/schema). You write the brief: what the person asked in their own words, what the author claims, acceptance criteria, how to verify. The reviewer does not trust the author's summary, builds and runs the real production app, looks at the screens (screenshots in light and dark for anything visible), reads the risky parts of the diff, checks conflicts with recent pushes, never edits the author's code, and ends with VERDICT pass / pass with notes / fail plus findings. Do this yourself, without asking, before proposing to land a finished agent's work. Skip trivial changes (copy, comments, tests only). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer (refused here). The verdict comes back to you as a [Superagent] message; a pending review is already recorded as a promise.",
+      inputSchema: {
+        ...sessionRef,
+        target: z
+          .enum(['branch', 'main'])
+          .optional()
+          .describe(
+            "'branch' (default) reviews the agent; 'main' reviews the combined result on current origin/main"
+          ),
+        asked: z.string().min(1).max(4000).describe('What the person asked, in their words'),
+        claims: z.string().max(4000).optional().describe('What the author says it did'),
+        criteria: z.string().min(1).max(4000).describe('What must be true for a pass'),
+        how: z.string().max(2000).optional().describe('Anything specific to check or exercise'),
+        ui: z
+          .boolean()
+          .optional()
+          .describe(
+            'Force the light/dark screenshot requirement on or off (default: from the changed files)'
+          )
+      }
+    },
+    async ({ ticket, chatId, target, asked, claims, criteria, how, ui }) => {
+      let author: string | undefined
+      if (target !== 'main') {
+        const s = find({ ticket, chatId })
+        if (!s) return notFound()
+        author = s.chatId
+      }
+      const r = await startReview({
+        workspaceId: ws,
+        author,
+        asked,
+        claims: claims ?? '',
+        criteria,
+        how,
+        ui
+      })
+      return said(r.text, !r.ok, author)
     }
   )
 
@@ -1240,6 +1597,9 @@ export interface ConductorOverview {
   total: number
   needsYou: number
   working: number
+  /** Agents with a review running / with a failed review. Absent counts mean none (older phones ignore them). */
+  reviewing?: number
+  needsFixes?: number
 }
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
@@ -1257,7 +1617,9 @@ export function conductorOverview(): ConductorOverview[] {
       mainChatId: info.chatId,
       total: live.length,
       needsYou: live.filter((r) => needsYou.has(r.chatId)).length,
-      working: live.filter((r) => !needsYou.has(r.chatId) && isGenerating(r.chatId)).length
+      working: live.filter((r) => !needsYou.has(r.chatId) && isGenerating(r.chatId)).length,
+      reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
+      needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length
     })
   }
   return out

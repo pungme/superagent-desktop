@@ -4,6 +4,7 @@
  * decision and wording here; the watching and the sending are in main/conductor-tools.ts.
  */
 import type { IdleVerdict } from './conductor-keepgoing'
+import { MAX_REVIEWS, verifiedLine, workSignature, type ReviewInfo } from './conductor-review'
 
 export interface LandingInput {
   title: string
@@ -26,14 +27,19 @@ export interface LandingInput {
   askedBefore: string | null
   /** The project's own rules say agents push to main themselves. */
   pushesToMain: boolean
+  /** Its independent review, when it has had one (optional: older callers have none). */
+  review?: ReviewInfo | null
+  /** The rules say this work gets a reviewer before it is proposed (see reviewDecision). */
+  reviewNeeded?: boolean
+  /** Why no review was run, to say so in the proposal (e.g. trivial change). */
+  reviewSkip?: string
 }
 
 export type LandingAdvice =
   { ask: false; why: string } | { ask: true; signature: string; text: string }
 
 /** What the work looked like when we asked: asking again needs this to change. */
-export const landingSignature = (unmerged: number, files: string[]): string =>
-  `${unmerged}|${[...files].sort().join(',')}`
+export const landingSignature = workSignature
 
 /** A project whose own CLAUDE.md has agents push to main themselves needs no merge ask. */
 export function projectPushesToMain(claudeMd: string): boolean {
@@ -53,6 +59,15 @@ export function landingAdvice(i: LandingInput): LandingAdvice {
   if (i.verdict !== 'finished') return no('not clearly finished')
   if (TESTS_FAILING.test(i.reply.slice(-600))) return no('its tests are not passing')
   if (i.mergeRunning) return no('another merge is running')
+  // Never propose landing on a failed, running or unclear review; unreviewed work that needs one waits for it.
+  const rv = i.review
+  const current = rv?.signature === landingSignature(i.unmerged, i.files)
+  if (rv?.state === 'reviewing') return no('its review is running')
+  if (rv?.state === 'needs-fixes' && current) return no('its review failed: fixes first')
+  if (rv?.state === 'inconclusive' && current) return no('its review was inconclusive')
+  if (rv?.state === 'needs-fixes' && rv.rounds >= MAX_REVIEWS)
+    return no('its re-review still failed: the person decides')
+  if (i.reviewNeeded && !(rv?.state === 'verified' && current)) return no('review it first')
   const signature = landingSignature(i.unmerged, i.files)
   if (i.askedBefore === signature) return no('already asked, nothing changed')
 
@@ -68,6 +83,11 @@ export function landingAdvice(i: LandingInput): LandingAdvice {
     (overlap.length
       ? `It overlaps with ${overlap.map((o) => `"${o.title}" (${o.shared.slice(0, 2).join(', ')})`).join('; ')}: expect a conflict if both land. `
       : 'No other agent touches the same files. ') +
+    (rv?.state === 'verified' && current
+      ? verifiedLine(rv)
+      : i.reviewSkip
+        ? `No independent review was run: ${i.reviewSkip}. `
+        : '') +
     `Check the project's CLAUDE.md for its own rules first. Ask the person ONCE, as an ask block with these options in this order: ` +
     `"Merge into main" (hint: the commits, the files and any overlap), "Merge and close the agent", "Keep branch, not yet". ` +
     `Merge only after they pick a merge option, then report the result in one line and close the agent only if they chose that. ` +

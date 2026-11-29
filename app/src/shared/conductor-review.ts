@@ -1,0 +1,283 @@
+/**
+ * Verification: the Conductor does not only route work, it checks it. A REVIEWER agent, independent
+ * of the author, looks at the work (or at the combined result on main) and ends with a verdict.
+ * Pure rules here (when to review, caps, the brief, the verdict, how it is routed); the starting
+ * and watching are in main/conductor-tools.ts.
+ */
+
+/** What the work looked like when it was looked at: a changed signature means new work. */
+export const workSignature = (unmerged: number, files: string[]): string =>
+  `${unmerged}|${[...files].sort().join(',')}`
+
+export type ReviewVerdict = 'pass' | 'pass-with-notes' | 'fail'
+/** reviewing: a reviewer is at it. verified: pass / pass with notes. needs-fixes: fail. inconclusive: it ended with no verdict. */
+export type ReviewState = 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive'
+
+/** What the agent record and the overview carry. Optional everywhere: older phones ignore it. */
+export interface ReviewInfo {
+  state: ReviewState
+  verdict?: ReviewVerdict
+  /** The verdict's own words (summary and findings), trimmed. */
+  summary?: string
+  /** How many reviews this work has had (the cap is MAX_REVIEWS). */
+  rounds: number
+  /** The reviewer's chat id and number, so the row can open it. */
+  reviewerChatId?: string
+  reviewerTicket?: number | null
+  /** `branch` = the author's branch, `main` = the combined result on main. */
+  target: 'branch' | 'main'
+  /** What the work looked like when the review started (landingSignature): a re-review needs it changed. */
+  signature: string
+  /** Times the reviewer was told to end with a verdict line. */
+  asked?: number
+  /** The Conductor's promise to follow this review up (conductor_promise key). */
+  promise?: string
+  at: number
+}
+
+/** One review, and at most one re-review after fixes. A reviewer is never reviewed. */
+export const MAX_REVIEWS = 2
+
+export const reviewChip = (r: ReviewInfo | undefined | null): string | null =>
+  !r
+    ? null
+    : r.state === 'reviewing'
+      ? 'reviewing'
+      : r.state === 'verified'
+        ? r.verdict === 'pass-with-notes'
+          ? 'verified · notes'
+          : 'verified'
+        : r.state === 'needs-fixes'
+          ? 'needs fixes'
+          : 'review unclear'
+
+// ---- when to review ---------------------------------------------------------------------------
+
+const TRIVIAL_FILE =
+  /(\.test\.[jt]sx?$|\.spec\.[jt]sx?$|(^|\/)(e2e|tests?|__tests__)\/|\.mdx?$|\.txt$|(^|\/)locales?\/|\.snap$)/i
+const UI_FILE = /\.(tsx|jsx|css|scss|html|svg)$|(^|\/)renderer\//i
+/** Files many agents write to: a stylesheet or a schema. */
+const SHARED_FILE = /\.(css|scss)$|schema|migrations?\/|\.sql$|(^|\/)store\.ts$/i
+
+export const isTrivialChange = (files: string[]): boolean =>
+  files.length > 0 && files.every((f) => TRIVIAL_FILE.test(f))
+export const touchesUi = (files: string[]): boolean => files.some((f) => UI_FILE.test(f))
+
+export interface ReviewDecisionInput {
+  /** Files the work changed against main. */
+  files: string[]
+  unmerged: number
+  /** This chat is itself a reviewer: nobody reviews a reviewer. */
+  isReviewer: boolean
+  /** Its current review, if any. */
+  review?: ReviewInfo | null
+}
+
+export type ReviewDecision =
+  { review: false; why: string } | { review: true; ui: boolean; round: number }
+
+/** Before landing a finished agent's work: does it get a reviewer now? */
+export function reviewDecision(i: ReviewDecisionInput): ReviewDecision {
+  const no = (why: string): ReviewDecision => ({ review: false, why })
+  if (i.isReviewer) return no('a reviewer is never reviewed')
+  if (!i.unmerged && !i.files.length) return no('nothing to review')
+  if (isTrivialChange(i.files)) return no('trivial change (copy, comments or tests only)')
+  const r = i.review
+  const sig = workSignature(i.unmerged, i.files)
+  if (r?.state === 'reviewing') return no('a reviewer is already at it')
+  if (r && r.rounds >= MAX_REVIEWS) return no('review cap reached (one review, one re-review)')
+  if (r && r.signature === sig) {
+    if (r.state === 'needs-fixes') return no('waiting for the fixes')
+    return no('already reviewed, nothing changed')
+  }
+  return { review: true, ui: touchesUi(i.files), round: (r?.rounds ?? 0) + 1 }
+}
+
+export interface CombinedInput {
+  agents: { title: string; ticket: number | null; files: string[] }[]
+  /** What was last checked on main (signature), to not repeat. */
+  checkedBefore: string | null
+  /** A check of main is running. */
+  running: boolean
+}
+
+export type CombinedDecision =
+  | { check: false; why: string }
+  | { check: true; signature: string; shared: string[]; titles: string[] }
+
+/** Two or more agents changed the same files, or a shared stylesheet/schema: look at the combined result. */
+export function combinedDecision(i: CombinedInput): CombinedDecision {
+  const no = (why: string): CombinedDecision => ({ check: false, why })
+  if (i.running) return no('a check of main is already running')
+  const live = i.agents.filter((a) => a.files.length && !isTrivialChange(a.files))
+  const count = new Map<string, Set<number>>()
+  live.forEach((a, n) => a.files.forEach((f) => count.set(f, (count.get(f) ?? new Set()).add(n))))
+  const sameFile = [...count].filter(([, s]) => s.size >= 2).map(([f]) => f)
+  const sharedKind = [...count.keys()].filter((f) => SHARED_FILE.test(f))
+  const sharedAgents = new Set<number>()
+  for (const f of sharedKind) count.get(f)!.forEach((n) => sharedAgents.add(n))
+  const shared = sameFile.length ? sameFile : sharedAgents.size >= 2 ? sharedKind : []
+  if (!shared.length)
+    return no('no two agents changed the same files or a shared stylesheet/schema')
+  const titles = live
+    .filter((a) => a.files.some((f) => shared.includes(f)))
+    .map((a) => a.title || 'Untitled')
+  const signature = `${[...shared].sort().join(',')}|${titles.length}`
+  if (i.checkedBefore === signature) return no('already checked, nothing changed')
+  return { check: true, signature, shared, titles }
+}
+
+// ---- the reviewer's brief ------------------------------------------------------------------------
+
+export interface BriefInput {
+  /** The person's own words. */
+  asked: string
+  /** What the author says it did (the reviewer does not take its word). */
+  claims: string
+  criteria: string
+  /** Anything specific the Conductor wants checked. */
+  how?: string
+  target: 'branch' | 'main'
+  branch?: string
+  ui: boolean
+  title: string
+}
+
+/** The standing rules of an independent review, around the brief the Conductor wrote. */
+export function reviewerBrief(b: BriefInput): string {
+  return [
+    `You are an independent REVIEWER of "${b.title}". You are in your own worktree, on ${
+      b.target === 'main'
+        ? 'a copy of the current main branch (the combined result of everyone’s pushes)'
+        : `a copy of the author's branch${b.branch ? ` (${b.branch})` : ''}`
+    }. You did not write this work and you do not trust its summary.`,
+    `WHAT THE PERSON ASKED (their words):\n${b.asked.trim()}`,
+    `WHAT THE AUTHOR CLAIMS (verify it, do not repeat it):\n${b.claims.trim() || '(nothing stated)'}`,
+    `ACCEPTANCE CRITERIA:\n${b.criteria.trim()}`,
+    'HOW TO VERIFY. Do all that apply and record the evidence:\n' +
+      '1. Typecheck and run the tests; say the commands and the result.\n' +
+      '2. Build the real PRODUCTION app (not a dev server) and run it.\n' +
+      '3. For anything visible: open it and LOOK at the screens. Take screenshots of the built app' +
+      `${b.ui ? ', in BOTH light and dark mode, and read them back: unstyled, overlapping, clipped, empty or broken screens are a fail even when tests are green' : ' where something is visible'}. Save them under .superagent/review/ in your worktree and show them as markdown images with absolute paths.\n` +
+      '4. Exercise the flows the criteria name, as a person would, including the failure paths.\n' +
+      '5. Read the diff against main for the risky parts (data loss, security, shared files, migrations, removed behaviour).\n' +
+      '6. Check conflicts and interactions with what other agents pushed to main recently (git fetch, git log origin/main, then merge-tree or a trial merge in your worktree).' +
+      (b.how ? `\nAlso: ${b.how.trim()}` : ''),
+    'RULES. You never edit the author’s code and never push: you report. Throwaway test files in your own worktree are fine. ' +
+      'Do not change tickets, deploy, release or message anyone. If something cannot be verified, say so; unverified is not passed.',
+    'END with exactly this, and nothing after it:\n' +
+      'VERDICT: pass | pass with notes | fail\n' +
+      'SUMMARY: two sentences.\n' +
+      'FINDINGS: one per line as `[blocker|major|minor] what is wrong — evidence (screenshot path, command output, file:line) — suggested fix`. Write `none` when there are none.'
+  ].join('\n\n')
+}
+
+// ---- the verdict ----------------------------------------------------------------------------------
+
+export interface ParsedVerdict {
+  verdict: ReviewVerdict
+  summary: string
+}
+
+/** The last "VERDICT: …" in a reviewer's reply, with what follows it; null when there is none. */
+export function parseVerdict(text: string): ParsedVerdict | null {
+  const all = [
+    ...text.matchAll(
+      /^[\s>*_`#-]*VERDICT\s*:\s*\**\s*(pass with notes|pass-with-notes|pass|fail)\b/gim
+    )
+  ]
+  const m = all[all.length - 1]
+  if (!m) return null
+  const word = m[1].toLowerCase()
+  const verdict: ReviewVerdict =
+    word === 'fail'
+      ? 'fail'
+      : word.startsWith('pass with') || word === 'pass-with-notes'
+        ? 'pass-with-notes'
+        : 'pass'
+  const rest = text
+    .slice(m.index! + m[0].length)
+    .replace(/^[\s*_`]*/, '')
+    .trim()
+  return { verdict, summary: rest.slice(0, 3000) }
+}
+
+export const stateOfVerdict = (v: ReviewVerdict): ReviewState =>
+  v === 'fail' ? 'needs-fixes' : 'verified'
+
+export interface VerdictRouteInput {
+  title: string
+  ticket: number | null
+  verdict: ReviewVerdict
+  summary: string
+  round: number
+  target: 'branch' | 'main'
+  /** The author is still a live agent of the project. */
+  authorAlive: boolean
+}
+
+const who = (title: string, ticket: number | null): string =>
+  `"${title || 'Untitled'}"${ticket != null ? ` (#${ticket})` : ''}`
+
+/** What Main is told when a review ends: continue, or fix and re-review. Never lands on a fail. */
+export function verdictMessage(i: VerdictRouteInput): string {
+  const head = `[Superagent] The reviewer's verdict on ${who(i.title, i.ticket)}${i.target === 'main' ? ' (the combined result on main)' : ''}: ${i.verdict.replace(/-/g, ' ').toUpperCase()}.\n${i.summary}\n\n`
+  if (i.verdict === 'fail') {
+    const next =
+      i.target === 'main'
+        ? 'Start ONE fixer agent (conductor_spawn_session) with these findings, naming the agents whose pushes collided.'
+        : i.authorAlive
+          ? `Send the findings to that agent now (conductor_send_to_session, same topic) so it fixes them, then when it reports back call conductor_review ONE more time on it.`
+          : 'The author agent is gone: start ONE fixer agent (conductor_spawn_session) on the branch with these findings, then review once more.'
+    return (
+      head +
+      `This is a FAIL. Do not propose landing it. ${next} ${i.round >= MAX_REVIEWS ? 'This was already the re-review: the cap is reached, so tell the person plainly that it still fails and show the findings; do not review again. ' : ''}Tell the person in two lines that the review failed and what is wrong (never hide a fail), and keep the promise open until it is fixed.`
+    )
+  }
+  return (
+    head +
+    (i.verdict === 'pass-with-notes'
+      ? 'Passed with notes: mention the notes to the person. '
+      : '') +
+    'Close the review promise (conductor_close_promise). ' +
+    (i.target === 'main'
+      ? 'Tell the person the combined result is verified (with the verdict and any screenshots inline as markdown images).'
+      : "Now continue: the landing proposal (if the work has commits to land) must include this verdict summary and the reviewer's screenshots inline as markdown images, above the ask block.")
+  )
+}
+
+/** The line the landing proposal carries after a pass, so the person sees the verdict next to the merge options. */
+export function verifiedLine(r: ReviewInfo): string {
+  return `Reviewed by an independent reviewer: ${r.verdict === 'pass-with-notes' ? 'PASS WITH NOTES' : 'PASS'}. ${(r.summary ?? '').slice(0, 600)} Put this verdict summary and the reviewer's screenshots (markdown images, absolute paths) above the ask block. `
+}
+
+/** Main is told, once per state of the work, to have it verified before it proposes landing. */
+export function reviewRequestText(i: {
+  title: string
+  ticket: number | null
+  unmerged: number
+  files: string[]
+  ui: boolean
+  round: number
+}): string {
+  return (
+    `[Superagent] ${who(i.title, i.ticket)} finished (${i.unmerged} commit${i.unmerged === 1 ? '' : 's'}, ${i.files.length} file${i.files.length === 1 ? '' : 's'}). ` +
+    `Before you propose landing it, have it VERIFIED by an independent reviewer: call conductor_review now${i.ticket != null ? ` with ticket ${i.ticket}` : ''}, no asking the person. ` +
+    `Write the brief yourself: the person's own words for this work (conductor_recall / conductor_inspect_session find them), what the agent claims in its last reply, concrete acceptance criteria, and how to verify. ` +
+    (i.ui
+      ? 'It changes what people see: the reviewer must build the real production app and look at the screens in light and dark. '
+      : '') +
+    (i.round > 1 ? 'This is the one re-review after fixes: there is no third. ' : '') +
+    'Then carry on with other work; the verdict comes back to you as a [Superagent] message.'
+  )
+}
+
+/** Main is told to check the combined result on main when agents collided on shared files. */
+export function combinedRequestText(i: { titles: string[]; shared: string[] }): string {
+  return (
+    `[Superagent] ${i.titles.map((t) => `"${t}"`).join(' and ')} all changed ${i.shared.slice(0, 4).join(', ')}${i.shared.length > 4 ? ` +${i.shared.length - 4} more` : ''}, ` +
+    'a place where agents overwrite each other. Nobody has looked at the combined result. Call conductor_review now with target "main" (no asking the person): ' +
+    'brief the reviewer with what each of those agents was asked to do, so it checks that ALL of it still works together on current origin/main. ' +
+    'It must build the real production app and look at the screens in light and dark when anything visible is involved.'
+  )
+}
