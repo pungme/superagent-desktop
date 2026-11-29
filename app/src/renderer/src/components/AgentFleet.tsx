@@ -176,7 +176,7 @@ export function AgentFleetStrip({
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => {
       const r = el.getBoundingClientRect()
-      setTip({ id, x: r.left + r.width / 2, y: r.bottom + 6 })
+      setTip({ id, x: r.left + r.width / 2, y: Math.max(8, r.bottom + 6) })
     }, 140)
   }
   const hide = (): void => {
@@ -196,8 +196,6 @@ export function AgentFleetStrip({
   }, [openId, order.length, narrow])
 
   if (order.length === 0) return null
-  const others = order.filter((s) => s.chatId !== openId)
-  const asking = others.filter((s) => s.status === 'needs-you')
   const counts = fleetCounts(sessions)
   const tipOf = tip ? order.find((s) => s.chatId === tip.id) : undefined
 
@@ -267,22 +265,6 @@ export function AgentFleetStrip({
           ))}
         </span>
       </nav>
-      {asking.length > 0 && (
-        <button
-          className="of-ask"
-          data-testid="fleet-ask"
-          data-chat={asking[0].chatId}
-          onClick={() => onSwitch(asking[0].chatId)}
-          title={`${titleWithoutKey(asking[0].title)} needs you. Go there.`}
-        >
-          <i aria-hidden="true" />
-          <span className="of-ask-t">
-            <b>Needs you</b> · {titleWithoutKey(asking[0].title) || 'Untitled'}
-          </span>
-          {asking.length > 1 && <span className="of-ask-n">+{asking.length - 1}</span>}
-          <span aria-hidden="true">›</span>
-        </button>
-      )}
       {tip && tipOf && (
         <Tip
           at={tip}
@@ -292,5 +274,35 @@ export function AgentFleetStrip({
         />
       )}
     </>
+  )
+}
+
+/** Another agent needs you: a small amber chip that jumps there without leaving the pane. */
+export function FleetAsk({
+  sessions,
+  openId,
+  onSwitch
+}: {
+  sessions: ConductorSession[]
+  openId: string
+  onSwitch: (chatId: string) => void
+}): React.JSX.Element | null {
+  const asking = fleetOrder(sessions).filter((s) => s.chatId !== openId && s.status === 'needs-you')
+  if (asking.length === 0) return null
+  return (
+    <button
+      className="of-ask"
+      data-testid="fleet-ask"
+      data-chat={asking[0].chatId}
+      onClick={() => onSwitch(asking[0].chatId)}
+      title={`${titleWithoutKey(asking[0].title)} needs you. Go there.`}
+    >
+      <i aria-hidden="true" />
+      <span className="of-ask-t">
+        <b>Needs you</b> · {titleWithoutKey(asking[0].title) || 'Untitled'}
+      </span>
+      {asking.length > 1 && <span className="of-ask-n">+{asking.length - 1}</span>}
+      <span aria-hidden="true">›</span>
+    </button>
   )
 }

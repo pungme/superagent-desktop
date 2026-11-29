@@ -24,7 +24,7 @@
 .oa-gut-a .oa-line {
   position: absolute;
   left: 5.25px;
-  top: 12px;
+  top: calc(50% + 4px);
   bottom: -8px;
   width: 1.5px;
   background: var(--oa-wire);
@@ -32,7 +32,7 @@
 .oa-root {
   position: absolute;
   left: 2px;
-  top: 8px;
+  top: calc(50% - 4px);
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -78,7 +78,7 @@
 }
 .oa-flow.a {
   left: 6px;
-  top: 12px;
+  top: calc(50% + 4px);
   animation: oa-flow-a 2.4s ease-in-out infinite;
 }
 .oa-flow.b {
@@ -87,7 +87,7 @@
   animation: oa-flow-b 2.4s ease-in-out infinite;
 }
 @keyframes oa-flow-a {
-  0% { opacity: 0; top: 12px; }
+  0% { opacity: 0; top: calc(50% + 4px); }
   8% { opacity: 1; }
   48% { opacity: 1; top: calc(100% + 8px); }
   50%, 100% { opacity: 0; top: calc(100% + 8px); }
@@ -114,7 +114,7 @@
 }
 .oa-pulse.a {
   left: 6px;
-  top: 12px;
+  top: calc(50% + 4px);
   animation: oa-pulse-a 0.34s cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 .oa-pulse.b {
@@ -123,7 +123,7 @@
   animation: oa-pulse-b 0.4s cubic-bezier(0.65, 0, 0.35, 1) 0.32s both;
 }
 @keyframes oa-pulse-a {
-  0% { opacity: 0; top: 12px; }
+  0% { opacity: 0; top: calc(50% + 4px); }
   15% { opacity: 1; }
   100% { opacity: 1; top: calc(100% + 8px); }
 }
@@ -544,8 +544,26 @@
 .of.narrow .of-sum {
   gap: 7px;
 }
-/* The row above the card: Back on the left, one quiet icon on the right. */
+/* The top row, which stays put while the transcript scrolls below: Back, the fleet strip, and one
+   quiet icon. */
+.oa-top .cd-insp-head {
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+}
+.oa-top .cd-insp-head .of {
+  flex: 1;
+  min-width: 0;
+}
+.oa-top .cd-insp-back {
+  flex: none;
+  white-space: nowrap;
+}
+.oa-narrow .oa-long {
+  display: none;
+}
 .cd-insp-head .oa-full {
+  flex: none;
   margin-left: auto;
   display: grid;
   place-items: center;
@@ -598,4 +616,30 @@ html[data-win-hidden] .cd-insp *::before {
   .oa-card.needs-you::after {
     opacity: 1;
   }
+}
+
+/* Narrow: Back and the icon share the first line, the strip gets a line of its own under them. */
+.oa-narrow .oa-top .cd-insp-head {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.oa-narrow .oa-top .cd-insp-head .of {
+  display: contents;
+}
+.oa-narrow .oa-top .cd-insp-head .of-sum {
+  order: 1;
+  margin-left: 4px;
+}
+.oa-narrow .oa-top .cd-insp-head .oa-full {
+  order: 2;
+}
+.oa-narrow .oa-top .cd-insp-head .of-scroll {
+  order: 3;
+  flex: 1 0 100%;
+}
+.oa-narrow .oa-root {
+  top: 9px;
+}
+.oa-narrow .oa-gut-a .oa-line {
+  top: 17px;
 }

@@ -130,10 +130,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()
     await expect(page.getByTestId('agent-number')).toContainText(/#10\d/)
     await shot(page, 'small-inspector')
-    await page
-      .getByRole('button', { name: /Agents/ })
-      .first()
-      .click()
+    await page.getByTestId('conductor-inspector-back').first().click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(3)
     await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
 
@@ -250,10 +247,7 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()
     await page.waitForTimeout(400)
     await shot(page, 'many-todo-inspector')
-    await page
-      .getByRole('button', { name: /Agents/ })
-      .first()
-      .click()
+    await page.getByTestId('conductor-inspector-back').first().click()
     // Closing To-dos brings the full layout back.
     await page.getByRole('button', { name: 'Todo' }).click()
     await expect(page.locator('.cd-tree.mini')).toHaveCount(0)

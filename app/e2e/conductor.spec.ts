@@ -243,7 +243,8 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
     await page
       .getByTestId('conductor-inspector')
-      .getByRole('button', { name: /Agents/ })
+
+      .getByTestId('conductor-inspector-back')
       .click()
     await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Approve' }).click()
     expect(await asked3).toContain('allow')

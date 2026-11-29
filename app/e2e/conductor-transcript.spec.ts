@@ -277,7 +277,8 @@ test('inspector on copies of the real stores: real agents, every step kind', asy
       await shots(page, `real-${ids.indexOf(id) + 1}`)
       await page
         .getByTestId('conductor-inspector')
-        .getByRole('button', { name: /Agents/ })
+
+        .getByTestId('conductor-inspector-back')
         .click()
     }
   } finally {

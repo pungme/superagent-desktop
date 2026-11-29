@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
 import { Markdown } from './Markdown'
-import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
+import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
 import { Choices, ChoicesAnswered, ChoicesStale } from './Choices'
 import { splitAssistant } from './assistantSegments'
@@ -157,10 +157,17 @@ export function SessionInspector({
                 className="cd-insp-back"
                 onClick={onBack}
                 title="Back to the agents"
+                aria-label="Back to the agents"
                 data-testid="conductor-inspector-back"
               >
-                ‹ Agents
+                ‹<span className="oa-long"> Agents</span>
               </button>
+              <AgentFleetStrip
+                sessions={sessions}
+                openId={session.chatId}
+                narrow={narrow}
+                onSwitch={onSwitch}
+              />
               <button
                 className="oa-full"
                 onClick={onOpenChat}
@@ -186,12 +193,7 @@ export function SessionInspector({
           }
         />
       </div>
-      <AgentFleetStrip
-        sessions={sessions}
-        openId={session.chatId}
-        narrow={narrow}
-        onSwitch={onSwitch}
-      />
+      <FleetAsk sessions={sessions} openId={session.chatId} onSwitch={onSwitch} />
       <div className="cd-insp-body" ref={bodyRef}>
         {msgs === null ? (
           <p className="cd-hint">Loading…</p>
