@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** What survives compaction: decisions in the state block, and the pictures the person sent. */
-const h = vi.hoisted(() => ({ db: null as unknown }))
+const h = vi.hoisted(() => ({ db: null as unknown, said: [] as string[] }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 vi.mock('./prompts', () => ({ setConductorProbe: () => undefined }))
@@ -18,17 +18,18 @@ vi.mock('./store', () => ({
   lastChatPreview: () => null,
   markPendingBranch: () => undefined,
   setChatTitle: () => undefined,
-  tailChatEvents: () => [],
+  tailChatEvents: () => h.said.map((text) => ({ data: JSON.stringify({ kind: 'user', text }) })),
   openCards: () => []
 }))
 
-const { conductorTurnPrefix, remindOfPromises } = await import('./conductor-tools')
+const { conductorTurnPrefix, remindOfPromises, guardDelegation } = await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
 const { promiseKey, formatPromise } = await import('../shared/conductor-promises')
 const { conductorPrompt } = await import('../shared/conductor')
 
 beforeEach(() => {
+  h.said = []
   const db = new Database(':memory:')
   db.exec(`
     CREATE TABLE workspaces (id TEXT PRIMARY KEY, conductorChatId TEXT,
@@ -132,5 +133,63 @@ describe('Main keeps its context', () => {
     expect(p).toContain('never say there is no attachment')
     expect(p).toContain('conductor_remember the moment you hear it')
     expect(p).toContain('conductor_recall it')
+  })
+})
+
+describe('delegating never smuggles in state changes the person did not ask for', () => {
+  it('refuses a brief that moves a ticket when the person only asked for a status', () => {
+    h.said = ['status of 231']
+    const r = guardDelegation(
+      'main',
+      'Plan WD-231, and move WD-231 from doing back to todo because nothing is built.'
+    )
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.why).toContain('a ticket or board change')
+    expect(!r.ok && r.why).toContain('offer the change as an ask option')
+  })
+
+  it('allows it when the person asked for that change, in Main', () => {
+    h.said = ['move 231 to todo please']
+    const r = guardDelegation('main', 'Move WD-231 to todo.')
+    expect(r.ok).toBe(true)
+  })
+
+  it('does not count its own [Superagent] notices as the person asking', () => {
+    h.said = ['[Superagent] The session finished. Move WD-231 to todo if you like.']
+    expect(guardDelegation('main', 'Move WD-231 to todo.').ok).toBe(false)
+  })
+
+  it('adds the hands-off line to a brief that touches a ticket, once', () => {
+    h.said = ['look at 231']
+    const r = guardDelegation('main', 'Check what is built for WD-231.')
+    expect(r.ok && r.text).toContain(
+      "Do not change the ticket's status, tags, assignee, dates or description."
+    )
+    const again = guardDelegation('main', "Check WD-231. Do not change the ticket's status.")
+    expect(again.ok && again.text.match(/Do not change the ticket/g)).toHaveLength(1)
+    expect(guardDelegation('main', 'Fix the header').ok && true).toBe(true)
+  })
+
+  it('refuses deploys, releases, mail and merges to main the person did not ask for', () => {
+    h.said = ['fix the header']
+    for (const t of [
+      'Fix it and then deploy to production.',
+      'Cut the beta when done.',
+      'Send an email to the customer.',
+      'Merge the branch into main.',
+      'Delete the production database table.'
+    ])
+      expect(guardDelegation('main', t).ok, t).toBe(false)
+  })
+
+  it('the prompt draws the boundary and carries the real example', () => {
+    const p = conductorPrompt('auto')
+    expect(p).not.toContain('move a board ticket')
+    expect(p).toContain('Acting automatically covers only managing agents and your own bookkeeping')
+    expect(p).toContain("a ticket's status, tags, assignee, dates or description")
+    expect(p).toContain('gets a read-only answer, never an action')
+    expect(p).toContain('report it and offer the fix as an option in an ask block')
+    expect(p).toContain('do not change the ticket')
+    expect(p).toContain('move WD-231 from doing back to todo')
   })
 })

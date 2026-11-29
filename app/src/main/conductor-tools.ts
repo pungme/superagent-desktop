@@ -6,6 +6,9 @@ import {
   autoTitle,
   cleanTitle,
   closeGate,
+  ticketKeyIn,
+  stateChangeIn,
+  TICKET_HANDS_OFF,
   sessionForTicket,
   ticketOfNewWork,
   ticketLabel,
@@ -393,6 +396,48 @@ setAttachmentSink((chatId, text, paths) => {
   remember(getDb(), info.workspaceId, ATTACH_KEY, 'fact', lines.join('\n'))
 })
 
+/** What the person has written to Main lately (their words only), newest last. */
+function personsWords(mainChatId: string): string {
+  const out: string[] = []
+  for (const e of tailChatEvents(mainChatId, 60)) {
+    try {
+      const d = JSON.parse(e.data) as { kind?: string; text?: string }
+      // Our own [Superagent] notices arrive as user messages too; they are not the person.
+      if (d.kind === 'user' && d.text && !d.text.startsWith('[Superagent]')) out.push(d.text)
+    } catch {
+      // skip
+    }
+  }
+  return out.join('\n')
+}
+
+/**
+ * A message to a session must not change anything outside Superagent unless the person asked for it
+ * (in Main, lately). Returns the refusal, or the text to send (with a hands-off line when it touches a
+ * ticket the person did not ask to change).
+ */
+export function guardDelegation(
+  mainChatId: string,
+  text: string
+): { ok: true; text: string } | { ok: false; why: string } {
+  const asked = (() => {
+    try {
+      return personsWords(mainChatId)
+    } catch {
+      return ''
+    }
+  })()
+  const wants = stateChangeIn(text)
+  if (wants && !stateChangeIn(asked))
+    return {
+      ok: false,
+      why: `Not sent: the brief asks the session to make ${wants}, and the person has not asked for that. Take it out and send again; if you noticed a mismatch, report it and offer the change as an ask option instead.`
+    }
+  if (ticketKeyIn(text) && !stateChangeIn(asked) && !/do not change the ticket/i.test(text))
+    return { ok: true, text: `${text}\n\n${TICKET_HANDS_OFF}` }
+  return { ok: true, text }
+}
+
 /** The open promises of a project, oldest first. */
 export function openPromises(workspaceId: string): Promise_[] {
   return recall(getDb(), workspaceId, { kind: 'promise', limit: 200 })
@@ -587,8 +632,11 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"')
       }
     },
-    async ({ task, title }) => {
+    async ({ task: rawTask, title }) => {
       const c = now()
+      const guarded = guardDelegation(c.chatId, rawTask)
+      if (!guarded.ok) return said(guarded.why, true)
+      const task = guarded.text
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
@@ -629,9 +677,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Send a follow-up or an instruction to one of this project's sessions, as the person would type it there. Say which session you sent it to when you answer.",
       inputSchema: { ...sessionRef, text: z.string().min(1).max(8000) }
     },
-    async ({ ticket, chatId, text }) => {
+    async ({ ticket, chatId, text: rawText }) => {
       const s = find({ ticket, chatId })
       if (!s) return notFound()
+      const guarded = guardDelegation(now().chatId, rawText)
+      if (!guarded.ok) return said(guarded.why, true)
+      const text = guarded.text
       // Work for a finished session goes to it: bring it back first rather than refuse.
       if (s.closedAt != null) {
         reopenSession(getDb(), s.chatId)

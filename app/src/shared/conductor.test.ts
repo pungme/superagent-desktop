@@ -3,6 +3,7 @@ import {
   autoTitle,
   cleanTitle,
   closeGate,
+  stateChangeIn,
   ticketOfNewWork,
   sessionForTicket,
   ticketKeyIn,
@@ -185,11 +186,20 @@ describe('asking: clickable choices, never a prose question', () => {
 describe('numbers: the person sees them, always with the title first', () => {
   it('lets Main use a session number, paired with its title the first time', () => {
     const p = conductorPrompt('auto')
-    expect(p).toContain('The person sees each session\'s number (#106) in the app')
+    expect(p).toContain("The person sees each session's number (#106) in the app")
     expect(p).toContain('"Agents list redesign (#106)"')
     expect(p).toContain('the title alone')
     expect(p).toContain('Never write a number the list above does not give you')
     expect(p).not.toContain('only handles for your tools')
+  })
+})
+
+describe('stateChangeIn', () => {
+  it('flags asking for a change, not forbidding it', () => {
+    expect(stateChangeIn('Move WD-231 to todo')).toBe('a ticket or board change')
+    expect(stateChangeIn("Do not change the ticket's status, tags or dates.")).toBeNull()
+    expect(stateChangeIn('Fix the header. Never deploy anything.')).toBeNull()
+    expect(stateChangeIn('Check what is built and report.')).toBeNull()
   })
 })
 

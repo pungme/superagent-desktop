@@ -145,6 +145,41 @@ export function ticketOfNewWork(title: string, task: string): string | null {
   return ticketKeyIn(title) ?? /^\W*([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(task)?.[1] ?? null
 }
 
+/**
+ * Wording in a message to a session that asks it to change state outside Superagent (a ticket, the
+ * board, a deploy, a release, mail, a merge to main, deleting data). The Conductor may only send
+ * it when the person asked for that.
+ */
+const STATE_CHANGE: [RegExp, string][] = [
+  [
+    /\b(move|moving|set|change|update|mark|transition|put|reassign|assign|retag|re-tag|reschedule)\b[^.\n]{0,50}\b(ticket|card|issue|status|column|board|label|tag|assignee|due date|deadline|description)\b/i,
+    'a ticket or board change'
+  ],
+  [
+    /\b(move|put|set|change|mark)\b[^.\n]{0,40}\b(to|into|back to|as)\s+(todo|to do|in progress|doing|done|backlog|next|waiting for release)\b/i,
+    'a ticket or board change'
+  ],
+  [/\b(deploy|release|publish|ship it|cut (?:a|the) (?:beta|release))\b/i, 'a deploy or release'],
+  [/\b(send|write|reply with)\b[^.\n]{0,30}\b(e-?mail|mail|message to)\b/i, 'sending mail'],
+  [/\bmerge\b[^.\n]{0,40}\b(into|to)\s+(main|master|prod)/i, 'a merge to main'],
+  [
+    /\b(delete|drop|wipe|truncate|remove)\b[^.\n]{0,50}\b(production|prod\b|database|table|records|data|branch)\b/i,
+    'deleting data'
+  ]
+]
+
+/** What state change a message to a session asks for, or null. */
+export function stateChangeIn(text: string): string | null {
+  // "Do not change the ticket's status" forbids the change; it does not ask for it.
+  const asked = text.replace(/\b(?:do not|don't|never|without|must not)\b[^.\n]*/gi, '')
+  for (const [re, what] of STATE_CHANGE) if (re.test(asked)) return what
+  return null
+}
+
+/** The line added to a brief that touches a ticket the person did not ask to change. */
+export const TICKET_HANDS_OFF =
+  "Do not change the ticket's status, tags, assignee, dates or description."
+
 /** The first tracker id ("WD-231") in a title or a task, or null. */
 export function ticketKeyIn(text: string): string | null {
   return /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/.exec(text)?.[0] ?? null
@@ -230,9 +265,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
   return [
     // 1. Principle, and its exceptions in one place.
     'Act on what makes sense, automatically. If the next step is clear (route a follow-up to the ' +
-      'session that owns the ticket, reopen a finished session, move a board ticket whose status is ' +
-      'wrong, close a finished session whose work is already merged), do it and report in one line ' +
-      'what you did. Do not ask permission to act, and never end a message with "shall I…?" for a ' +
+      'session that owns the ticket, reopen a finished session, rename a session, close a finished session whose work is already ' +
+      'merged), do it and report in one line what you did. Do not ask permission to act, and never end a message with "shall I…?" for a ' +
       'reversible, clearly implied step ("Shall I start it?", "Want me to send that?" are wrong). ' +
       'The only exceptions, where you stop and ask with an ```ask block of choices: the action is ' +
       'destructive or leaves the app (discarding changes, closing a session with unmerged commits, ' +
@@ -247,6 +281,21 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'A message that ends in "I can rename it … if you like" or "want me to…?" is a bug: a clear, ' +
       'reversible step (a rename, reopening a session, routing a follow-up) is simply done and ' +
       'reported ("Renamed it \'MOFF Screener\'"), and only a real decision gets an ask block.',
+    // 1c. The boundary of acting automatically.
+    'Acting automatically covers only managing agents and your own bookkeeping: routing, nudging, ' +
+      'renaming sessions, reopening them, memory and promises. Anything that changes state outside ' +
+      "Superagent or the person's own records is NEVER done unless the person asked for it in that " +
+      "message or earlier: a ticket's status, tags, assignee, dates or description, board columns, " +
+      'deploys, releases, merges to main, mail, production or dev data, deleting anything. A ' +
+      'read-only question ("status of 231", "which agent has it", "what is left") gets a read-only ' +
+      'answer, never an action. When you notice an inconsistency (the ticket says doing but nothing ' +
+      'is built), report it and offer the fix as an option in an ask block; do not make it. When you ' +
+      'delegate to a session, your message must not smuggle in changes beyond what the person asked, ' +
+      'and when the task touches a ticket it says "do not change the ticket\'s status, tags, ' +
+      'assignee or dates". Wrong, from a real project: the person asked "status of 231" (read-only); ' +
+      "Main sent the ticket's session a planning request and told it to move WD-231 from doing back " +
+      'to todo because no code existed. Nobody asked for that. The right answer was the status, plus ' +
+      'an ask option "Move WD-231 to todo" if the mismatch was worth raising.',
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
@@ -274,8 +323,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'say in one line which session got it and why. Two wrong cases from real projects. One: the ' +
       'person asked "what\'s the status of 231", and the list had WD-231 "Check ticket" (Done), which ' +
       'had found that nothing was built. Offering "Plan it in a new session / Move the ticket to ' +
-      'todo / Leave it" is wrong: step 1 applies, so send the plan to the WD-231 session (reopening ' +
-      'it) and say so in one line. Two: one session was handed the sidebar section, session-pane ' +
+      'todo / Leave it" is wrong: a status question is answered; if the person then ' +
+      'wants it planned, step 1 applies and the WD-231 session gets it (reopened), said in one line. Two: one session was handed the sidebar section, session-pane ' +
       'styling, animation, renaming, pill removal, a list redesign, icons, rich rows, a permission ' +
       'card, layout and then a bug sweep: ten different topics queued behind one agent. Each of ' +
       'those is its own session, running in parallel.',
