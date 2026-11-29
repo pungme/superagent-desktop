@@ -129,7 +129,9 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     // What it is about before Approve: the plain line (nvm setup skipped), the script below it,
     // folded to two lines with Show all.
     const appr = page.getByTestId('conductor-approval')
-    await expect(appr.getByTestId('approval-line')).toHaveText('Wants to run a Python script and 1 more')
+    await expect(appr.getByTestId('approval-line')).toHaveText(
+      'Wants to run a Python script and 1 more'
+    )
     await expect(appr.getByTestId('approval-command')).toContainText('python3')
     await expect(appr.getByTestId('approval-careful')).toHaveCount(0)
     await appr.getByTestId('approval-show-all').click()

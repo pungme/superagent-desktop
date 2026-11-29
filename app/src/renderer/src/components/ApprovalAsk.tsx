@@ -30,8 +30,7 @@ export function ApprovalWhat({
   )
   const [all, setAll] = useState(false)
   const command = words.command?.trim()
-  const long =
-    !!command && (command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS)
+  const long = !!command && (command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS)
   const line = lead ? words.line.replace(/^Wants/, 'wants') : words.line
   return (
     <div className={`apx${compact ? ' compact' : ''}`} data-testid="approval-what">
@@ -42,7 +41,11 @@ export function ApprovalWhat({
           {line}
         </span>
         {words.risk && (
-          <span className="apx-careful" title={`Careful: ${words.risk}`} data-testid="approval-careful">
+          <span
+            className="apx-careful"
+            title={`Careful: ${words.risk}`}
+            data-testid="approval-careful"
+          >
             careful · {words.risk}
           </span>
         )}

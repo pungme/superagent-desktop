@@ -12,7 +12,7 @@ describe('describeShell', () => {
       `cd ${ROOT}/app`,
       "python3 - <<'EOF'",
       'import json, sys',
-      "rm -rf / # not a command, only text in the script",
+      'rm -rf / # not a command, only text in the script',
       'print(json.dumps({"ok": True}))',
       'EOF'
     ].join('\n')
@@ -101,7 +101,9 @@ describe('describeShell', () => {
   })
 
   it('clips a long command to one short line', () => {
-    const r = describeShell('npx playwright test e2e/conductor.spec.ts e2e/conductor-asks.spec.ts --reporter=line --workers=1')
+    const r = describeShell(
+      'npx playwright test e2e/conductor.spec.ts e2e/conductor-asks.spec.ts --reporter=line --workers=1'
+    )
     expect(r.line.length).toBeLessThanOrEqual('Wants to run: '.length + 64)
     expect(r.line.endsWith('…')).toBe(true)
   })
@@ -126,9 +128,9 @@ describe('describeApproval', () => {
     expect(describeApproval('(shell command)').line).toBe('Wants to run a command')
   })
   it('browser and mail tools', () => {
-    expect(describeApproval('mcp__cove-browser__browser_navigate: https://portal.example.com/x').line).toBe(
-      'Wants to open https://portal.example.com/x'
-    )
+    expect(
+      describeApproval('mcp__cove-browser__browser_navigate: https://portal.example.com/x').line
+    ).toBe('Wants to open https://portal.example.com/x')
     const mail = describeApproval('Send email from a@b.c to x@y.z\nSubject: Hi\n\nBody')
     expect(mail.line).toBe('Wants to send an email to x@y.z')
     expect(mail.risk).toBe('sends an email')

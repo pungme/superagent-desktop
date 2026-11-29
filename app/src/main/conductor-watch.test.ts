@@ -69,7 +69,11 @@ describe('conductor: what the workers say without being asked', () => {
   it('shows Needs you, and what it asks, until the approval is answered', () => {
     hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', preview: 'Run: rm -rf build' })
     expect(sessions()[0].status).toBe('needs-you')
-    expect(sessions()[0].approval).toEqual({ requestId: 'r1', preview: 'Run: rm -rf build' })
+    expect(sessions()[0].approval).toMatchObject({ requestId: 'r1', preview: 'Run: rm -rf build' })
+    expect(sessions()[0].approval).toMatchObject({
+      line: 'Wants to remove build and everything in it',
+      risk: 'deletes recursively'
+    })
     hookBus.emit('approval-end', { requestId: 'r1' })
     expect(sessions()[0].status).toBe('idle')
     expect(sessions()[0].approval).toBeUndefined()

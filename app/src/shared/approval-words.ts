@@ -33,12 +33,14 @@ export function shortPath(p: string, root?: string): string {
   else if (path.startsWith('/')) {
     const home = /^\/Users\/[^/]+\/(.*)$/.exec(path)
     const rest = (home ? home[1] : path.slice(1)).split('/')
-    path = (home ? '~/' : '/') + (rest.length > 3 ? '…/' + rest.slice(-3).join('/') : rest.join('/'))
+    path =
+      (home ? '~/' : '/') + (rest.length > 3 ? '…/' + rest.slice(-3).join('/') : rest.join('/'))
   }
   return path
 }
 
-const TEMP = /^(\/tmp|\/private\/tmp|\/var\/folders|\/private\/var\/folders|\/dev\/(null|stdout|stderr))(\/|$)/
+const TEMP =
+  /^(\/tmp|\/private\/tmp|\/var\/folders|\/private\/var\/folders|\/dev\/(null|stdout|stderr))(\/|$)/
 
 /** True when an absolute path is outside the project (and not a temporary or device path). */
 function outside(path: string, root?: string): boolean {
@@ -96,11 +98,30 @@ function splitCommands(line: string): string[] {
 function isSetup(cmd: string): boolean {
   const c = cmd.replace(/^\s*(?:time|command|builtin)\s+/, '')
   if (/^#/.test(c)) return true
-  if (/^(cd|pushd|popd|set|shopt|export|unset|alias|true|:|wait|clear|ulimit|umask|trap|exec\s+\d?[<>])(\s|$)/.test(c)) return true
-  if (/^(source|\.)\s+\S*(nvm\.sh|\.bashrc|\.zshrc|\.profile|\.bash_profile|\.zprofile|\.env\b|venv\/bin\/activate|activate)/.test(c)) return true
+  if (
+    /^(cd|pushd|popd|set|shopt|export|unset|alias|true|:|wait|clear|ulimit|umask|trap|exec\s+\d?[<>])(\s|$)/.test(
+      c
+    )
+  )
+    return true
+  if (
+    /^(source|\.)\s+\S*(nvm\.sh|\.bashrc|\.zshrc|\.profile|\.bash_profile|\.zprofile|\.env\b|venv\/bin\/activate|activate)/.test(
+      c
+    )
+  )
+    return true
   if (/^\[\s+-s\s.*nvm/.test(c) || /^\\?\.\s+"?\$NVM_DIR/.test(c)) return true
-  if (/^(nvm|fnm|volta|pyenv|rbenv|asdf|corepack)\s+(use|shell|local|enable|activate|install)\b/.test(c)) return true
-  if (/^eval\s+["']?\$\((?:\S+\s+)?(shellenv|env|init|activate|hook)/.test(c) || /^eval\s+"\$\(.*(brew|pyenv|rbenv|direnv|fnm|conda).*\)"/.test(c)) return true
+  if (
+    /^(nvm|fnm|volta|pyenv|rbenv|asdf|corepack)\s+(use|shell|local|enable|activate|install)\b/.test(
+      c
+    )
+  )
+    return true
+  if (
+    /^eval\s+["']?\$\((?:\S+\s+)?(shellenv|env|init|activate|hook)/.test(c) ||
+    /^eval\s+"\$\(.*(brew|pyenv|rbenv|direnv|fnm|conda).*\)"/.test(c)
+  )
+    return true
   // NAME=value alone, nothing after it.
   if (/^[A-Za-z_][A-Za-z0-9_]*=("[^"]*"|'[^']*'|\S*)$/.test(c)) return true
   if (/^(echo|printf)\s/.test(c) && !/[>]/.test(c)) return true
@@ -216,17 +237,23 @@ function sayCommand(c: string, lang: string | undefined, root?: string): string 
       return recursive ? `Wants to remove ${p} and everything in it` : `Wants to remove ${p}`
     }
     if (args.length > 1) {
-      const dirs = new Set(args.map((a) => (a.includes('/') ? a.slice(0, a.lastIndexOf('/')) : '.')))
+      const dirs = new Set(
+        args.map((a) => (a.includes('/') ? a.slice(0, a.lastIndexOf('/')) : '.'))
+      )
       const where = dirs.size === 1 ? [...dirs][0] : ''
       const n = `${args.length} ${recursive ? 'items' : 'files'}`
-      return where && where !== '.' ? `Wants to remove ${n} in ${shortPath(where, root)}` : `Wants to remove ${n}`
+      return where && where !== '.'
+        ? `Wants to remove ${n} in ${shortPath(where, root)}`
+        : `Wants to remove ${n}`
     }
   }
   if (verb === 'open' && w[1] && /^https?:\/\//.test(w[w.length - 1]))
     return `Wants to open ${clip(w[w.length - 1], 56)}`
   if ((verb === 'curl' || verb === 'wget') && w.some((x) => /^https?:\/\//.test(x))) {
     const url = w.find((x) => /^https?:\/\//.test(x))!
-    const send = w.some((x) => /^-X$|^--request$/.test(x)) || w.some((x) => /^(-d|--data\S*|-F|--form)$/.test(x))
+    const send =
+      w.some((x) => /^-X$|^--request$/.test(x)) ||
+      w.some((x) => /^(-d|--data\S*|-F|--form)$/.test(x))
     return `Wants to ${send ? 'send to' : 'fetch'} ${clip(url, 52)}`
   }
   return `Wants to run: ${clip(c)}`
@@ -239,32 +266,65 @@ function riskOf(cmd: string, root?: string): string | undefined {
   const k = core(c)
   const w = words(k)
   const verb = (w[0] ?? '').split('/').pop() ?? ''
-  if ((verb === 'rm' && w.some((x) => /^-[a-zA-Z]*[rR]/.test(x) || x === '--recursive')) || (verb === 'git' && w[1] === 'rm' && w.includes('-r')))
+  if (
+    (verb === 'rm' && w.some((x) => /^-[a-zA-Z]*[rR]/.test(x) || x === '--recursive')) ||
+    (verb === 'git' && w[1] === 'rm' && w.includes('-r'))
+  )
     return 'deletes recursively'
   if (verb === 'git') {
     const sub = w[1]
-    if (sub === 'push' && w.some((x) => /^(-f|--force|--force-with-lease|--mirror|--delete|-d)$/.test(x) || /^\+/.test(x) || x.startsWith('--force')))
+    if (
+      sub === 'push' &&
+      w.some(
+        (x) =>
+          /^(-f|--force|--force-with-lease|--mirror|--delete|-d)$/.test(x) ||
+          /^\+/.test(x) ||
+          x.startsWith('--force')
+      )
+    )
       return 'force push'
     if (sub === 'push') return 'pushes'
     if (sub === 'reset' && w.includes('--hard')) return 'hard reset'
     if (sub === 'clean' && w.some((x) => /^-[a-zA-Z]*f/.test(x))) return 'deletes untracked files'
     if (sub === 'branch' && w.some((x) => x === '-D')) return 'deletes a branch'
-    if ((sub === 'checkout' || sub === 'restore') && w.some((x) => x === '.' || x === '--')) return 'discards changes'
+    if ((sub === 'checkout' || sub === 'restore') && w.some((x) => x === '.' || x === '--'))
+      return 'discards changes'
     if (sub === 'tag' && w.some((x) => x === '-d')) return 'deletes a tag'
   }
   if (/^(npm|pnpm|yarn)$/.test(verb) && /\b(publish|release|deploy)\b/.test(k)) return 'publishes'
-  if (/^(npm|pnpm|yarn)$/.test(verb) && w[1] === 'run' && /^(release|deploy|publish|ship)/.test(w[2] ?? '')) return 'publishes'
-  if (verb === 'gh' && /\b(release\s+(create|upload|delete|edit)|pr\s+merge|repo\s+delete|workflow\s+run)\b/.test(k)) return 'publishes'
-  if (/^(vercel|netlify|firebase|fly|flyctl|wrangler|heroku|eas)$/.test(verb) && /\b(deploy|--prod|publish|submit)\b/.test(k)) return 'publishes'
+  if (
+    /^(npm|pnpm|yarn)$/.test(verb) &&
+    w[1] === 'run' &&
+    /^(release|deploy|publish|ship)/.test(w[2] ?? '')
+  )
+    return 'publishes'
+  if (
+    verb === 'gh' &&
+    /\b(release\s+(create|upload|delete|edit)|pr\s+merge|repo\s+delete|workflow\s+run)\b/.test(k)
+  )
+    return 'publishes'
+  if (
+    /^(vercel|netlify|firebase|fly|flyctl|wrangler|heroku|eas)$/.test(verb) &&
+    /\b(deploy|--prod|publish|submit)\b/.test(k)
+  )
+    return 'publishes'
   if (verb === 'docker' && /\bpush\b/.test(k)) return 'publishes'
-  if (verb === 'kubectl' && /\b(apply|delete|rollout|scale|patch|replace)\b/.test(k)) return 'changes a cluster'
+  if (verb === 'kubectl' && /\b(apply|delete|rollout|scale|patch|replace)\b/.test(k))
+    return 'changes a cluster'
   if (verb === 'terraform' && /\b(apply|destroy)\b/.test(k)) return 'changes infrastructure'
-  if (/^(fastlane|xcrun)$/.test(verb) && /\b(release|deliver|pilot|upload|altool|notarytool\s+submit)\b/.test(k)) return 'publishes'
-  if (/^(cargo|twine|gem|pod)$/.test(verb) && /\b(publish|upload|push|trunk\s+push)\b/.test(k)) return 'publishes'
+  if (
+    /^(fastlane|xcrun)$/.test(verb) &&
+    /\b(release|deliver|pilot|upload|altool|notarytool\s+submit)\b/.test(k)
+  )
+    return 'publishes'
+  if (/^(cargo|twine|gem|pod)$/.test(verb) && /\b(publish|upload|push|trunk\s+push)\b/.test(k))
+    return 'publishes'
   if (verb === 'make' && /\b(deploy|release|publish|ship)\b/.test(k)) return 'publishes'
   if (/^(dd|mkfs\S*|diskutil|shred|chown)$/.test(verb)) return 'changes the disk'
-  if (verb === 'chmod' && w.some((x) => /^-[a-zA-Z]*R/.test(x))) return 'changes permissions recursively'
-  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM)\b/i.test(k)) return 'deletes data'
+  if (verb === 'chmod' && w.some((x) => /^-[a-zA-Z]*R/.test(x)))
+    return 'changes permissions recursively'
+  if (/\b(DROP\s+(TABLE|DATABASE|SCHEMA)|TRUNCATE\s+TABLE|DELETE\s+FROM)\b/i.test(k))
+    return 'deletes data'
   if (/^(launchctl|crontab)$/.test(verb)) return 'changes what runs on this Mac'
   if (verb === 'kill' || verb === 'killall' || verb === 'pkill') return undefined
   // Writing a file outside the project: redirection, tee, cp/mv into an absolute path.
@@ -287,10 +347,16 @@ export function describeShell(script: string, root?: string): ApprovalWords {
   let risk: string | undefined
   for (const c of all) if ((risk = riskOf(c, root))) break
   if (!risk && /\bsudo\b/.test(text.split('\n')[0])) risk = 'runs as administrator'
-  if (commands.length === 0) return { line: `Wants to run: ${clip(all[all.length - 1] ?? text)}`, command: text, ...(risk ? { risk } : {}) }
+  if (commands.length === 0)
+    return {
+      line: `Wants to run: ${clip(all[all.length - 1] ?? text)}`,
+      command: text,
+      ...(risk ? { risk } : {})
+    }
   // The first command that is not a read-only look is the point of the script when there is one
   // (`git status && git commit …` is about the commit); plain looks lead otherwise.
-  const look = /^(git\s+(status|log|diff|show|branch|fetch|rev-parse|remote)|ls|cat|head|tail|grep|rg|find|wc|stat|file|du|df|ps|lsof|test|\[)(\s|$)/
+  const look =
+    /^(git\s+(status|log|diff|show|branch|fetch|rev-parse|remote)|ls|cat|head|tail|grep|rg|find|wc|stat|file|du|df|ps|lsof|test|\[)(\s|$)/
   let at = commands.findIndex((c) => !look.test(c))
   if (at < 0) at = 0
   let line = sayCommand(commands[at], inline.get(at), root)
@@ -319,27 +385,44 @@ export function describeApproval(preview: string, root?: string): ApprovalWords 
     }
   }
   const mail = /^Send email\b.*?\bto ([^\n]+)/.exec(p)
-  if (mail) return { line: `Wants to send an email to ${clip(mail[1], 48)}`, command: p, risk: 'sends an email' }
+  if (mail)
+    return {
+      line: `Wants to send an email to ${clip(mail[1], 48)}`,
+      command: p,
+      risk: 'sends an email'
+    }
   if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
   if (/^Upload to the page\b/.test(p)) {
     const n = p.split('\n').slice(1).filter(Boolean).length
-    return { line: n > 1 ? `Wants to upload ${n} files to a web page` : 'Wants to upload a file to a web page', command: p, risk: 'publishes' }
+    return {
+      line:
+        n > 1 ? `Wants to upload ${n} files to a web page` : 'Wants to upload a file to a web page',
+      command: p,
+      risk: 'publishes'
+    }
   }
   const tool = /^((?:mcp__)?[A-Za-z][\w-]*): ([\s\S]*)$/.exec(p)
   if (tool) {
     const name = tool[1]
     const arg = tool[2].trim()
-    if (name === 'Bash') return describeShell(arg, root)
+    if (
+      /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i.test(
+        name
+      )
+    )
+      return describeShell(arg, root)
     const short = name.replace(/^mcp__.*__/, '')
     if (/^https?:\/\//.test(arg) && (/navigate|open|fetch|url/i.test(short) || name === 'WebFetch'))
       return { line: `Wants to open ${clip(arg, 56)}`, command: arg }
-    if (name === 'WebSearch') return { line: `Wants to search the web for ${clip(arg, 48)}`, command: arg }
+    if (name === 'WebSearch')
+      return { line: `Wants to search the web for ${clip(arg, 48)}`, command: arg }
     const t = short.replace(/_/g, ' ')
     return { line: `Wants to use ${t}`, command: arg || undefined }
   }
   // Anything else from the gate is a shell script (Bash's preview is the command itself).
   if (/^[A-Za-z][\w-]*$/.test(p) && !p.includes(' ')) {
-    if (/^(mcp__|[A-Z])/.test(p)) return { line: `Wants to use ${p.replace(/^mcp__.*__/, '').replace(/_/g, ' ')}` }
+    if (/^(mcp__|[A-Z])/.test(p))
+      return { line: `Wants to use ${p.replace(/^mcp__.*__/, '').replace(/_/g, ' ')}` }
   }
   return describeShell(p, root)
 }
