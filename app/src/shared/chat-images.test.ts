@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  baseName,
+  imageName,
+  neighbours,
+  pathGallery,
   chatImageRefs,
   dataUrlParts,
   dayLabel,
@@ -129,5 +133,45 @@ describe('a picture whose path has a space in it', () => {
       'no pictures here (at all)'
     ])
       expect(spacedImagePaths(same)).toBe(same)
+  })
+})
+
+describe('the lightbox gallery', () => {
+  it('names a picture by its file, decoded, without a query', () => {
+    expect(baseName('/Users/me/shots/flow%20one.png')).toBe('flow one.png')
+    expect(baseName('https://x.test/a/b.webp?w=200#top')).toBe('b.webp')
+    expect(baseName('data:image/png;base64,AAAA')).toBe('')
+    expect(baseName('/bad/%E0%A4%A.png')).toBe('%E0%A4%A.png')
+  })
+
+  it('says what a picture with no file is', () => {
+    expect(
+      imageName({ kind: 'path', key: 'k', from: 'agent', src: '/tmp/a/shot.png', alt: 'x' })
+    ).toBe('shot.png')
+    expect(imageName({ kind: 'remote', key: 'k', from: 'agent', id: 't', index: 0 })).toBe(
+      'Screenshot'
+    )
+    expect(imageName({ kind: 'remote', key: 'k', from: 'you', id: 'm', index: 0 })).toBe(
+      'Attachment'
+    )
+    expect(imageName({ kind: 'data', key: 'k', from: 'you', src: 'data:x' })).toBe('Attachment')
+  })
+
+  it("turns an agent's pictures into a gallery in order, each once", () => {
+    const g = pathGallery(['/a.png', '/b.png', '/a.png', '', 'https://x/c.png'])
+    expect(g.map((x) => (x.kind === 'path' ? x.src : ''))).toEqual([
+      '/a.png',
+      '/b.png',
+      'https://x/c.png'
+    ])
+    expect(new Set(g.map((x) => x.key)).size).toBe(3)
+  })
+
+  it('keeps only the picture on screen and its two neighbours', () => {
+    expect(neighbours(0, 12)).toEqual([0, 1])
+    expect(neighbours(5, 12)).toEqual([5, 4, 6])
+    expect(neighbours(11, 12)).toEqual([11, 10])
+    expect(neighbours(0, 1)).toEqual([0])
+    expect(neighbours(-1, 3)).toEqual([])
   })
 })

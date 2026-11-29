@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
+import { markdownImages } from '../../../shared/chat-images'
 import { Markdown } from './Markdown'
 import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
@@ -69,8 +70,9 @@ export function SessionInspector({
   onSwitch: (chatId: string) => void
   onBack: () => void
   onOpenChat: () => void
-  /** A picture in a message was clicked: the panel's lightbox shows it. */
-  onImage?: (src: string, origin?: string) => void
+  /** A picture in a message was clicked: the panel's lightbox shows it, among `all` the
+   *  conversation's pictures (in order) so ← / → can step through them. */
+  onImage?: (src: string, origin: string | undefined, all: string[]) => void
 }): React.JSX.Element {
   const [msgs, setMsgs] = useState<Msg[] | null>(null)
   const [draft, setDraft] = useState('')
@@ -86,6 +88,18 @@ export function SessionInspector({
     ro.observe(el)
     return () => ro.disconnect()
   }, [mini])
+  // Every picture of the conversation shown here, in order, for the lightbox.
+  const pictures = useMemo(
+    () =>
+      (msgs ?? []).flatMap((m) =>
+        m.role === 'tool' ? [] : markdownImages(m.text).map((i) => i.src)
+      ),
+    [msgs]
+  )
+  const showImage = useMemo(
+    () => (onImage ? (src: string, origin?: string) => onImage(src, origin, pictures) : undefined),
+    [onImage, pictures]
+  )
   const cue = useCue(workspaceId, session.chatId)
   const order = fleetOrder(sessions)
   const index = order.findIndex((x) => x.chatId === session.chatId)
@@ -212,7 +226,7 @@ export function SessionInspector({
                   {m.role === 'agent' ? (
                     splitAssistant(m.text).map((seg, si) =>
                       'md' in seg ? (
-                        <Markdown key={si} text={seg.md} onImage={onImage} />
+                        <Markdown key={si} text={seg.md} onImage={showImage} />
                       ) : answerOf(i) !== null ? (
                         <ChoicesAnswered key={si} text={answerOf(i)!} />
                       ) : i === lastTalk && session.status !== 'closed' ? (
@@ -222,7 +236,7 @@ export function SessionInspector({
                       )
                     )
                   ) : (
-                    <Markdown text={m.text} onImage={onImage} />
+                    <Markdown text={m.text} onImage={showImage} />
                   )}
                 </div>
               </div>

@@ -23,6 +23,7 @@ import { SessionInspector } from './SessionInspector'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
+import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
 import { createPortal } from 'react-dom'
 import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './ConductorCleanup'
@@ -35,7 +36,7 @@ function MiniImages({
   children
 }: {
   images: string[]
-  onOpen: (src: string) => void
+  onOpen: (src: string, all: string[]) => void
   children: React.ReactNode
 }): React.JSX.Element {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
@@ -148,7 +149,13 @@ export function ConductorPanel({
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [shown])
-  const openImage = (src: string): void => void openAgentImage(src, setShown)
+  // The pictures the open one is among, for ← / → in the lightbox: the agent's strip, or
+  // every picture of the conversation open in the inspector.
+  const [gallery, setGallery] = useState<ChatImageRef[]>([])
+  const openImage = (src: string, all: string[] = [src]): void => {
+    setGallery(pathGallery(all))
+    void openAgentImage(src, setShown)
+  }
   const [spot, setSpot] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
@@ -853,7 +860,10 @@ export function ConductorPanel({
           onSwitch={switchTo}
           onBack={() => setInspecting(null)}
           onOpenChat={() => open(id)}
-          onImage={(src, origin) => setShown({ src, origin })}
+          onImage={(src, origin, all) => {
+            setGallery(all ? pathGallery(all, 'insp') : [])
+            setShown({ src, origin })
+          }}
         />
       ) : (
         <div className={`cd-list ${mini ? 'mini' : 'cards'}`}>
@@ -1051,7 +1061,7 @@ export function ConductorPanel({
 
   return (
     <div className="cd" data-testid="conductor-panel" ref={rootRef}>
-      {shown && <Lightbox image={shown} onClose={() => setShown(null)} />}
+      {shown && <Lightbox image={shown} gallery={gallery} onClose={() => setShown(null)} />}
       {state.mainBehind && (
         <p className="cd-behind" data-testid="conductor-main-behind">
           <span>

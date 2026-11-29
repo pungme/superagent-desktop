@@ -168,6 +168,30 @@ test('an agent that sent screenshots shows them in its row', async () => {
     await expect(page.locator('.easy-lightbox')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.locator('.easy-lightbox')).toHaveCount(0)
+    // An agent with several: the lightbox steps through all of them, the ones behind "+N" too.
+    // Five named, the last one deleted: only the pictures next to the open one are read, so the
+    // gone file counts until it is reached, then it is skipped and drops out of the count.
+    const first = row('Gone file').getByTestId('agent-thumb').first()
+    const firstName = await first.getAttribute('title')
+    await first.click()
+    const lb = page.getByTestId('lightbox')
+    const count = lb.getByTestId('lightbox-count')
+    const name = lb.getByTestId('lightbox-name')
+    await expect(count).toHaveText('1 / 5')
+    await expect(name).toHaveText(firstName!)
+    const seen = [firstName]
+    for (const n of [2, 3, 4]) {
+      if (n === 2) await page.keyboard.press('ArrowRight')
+      else await lb.getByTestId('lightbox-next').click()
+      await expect(count).toHaveText(new RegExp(`^${n} / [45]$`))
+      seen.push(await name.innerText())
+    }
+    expect([...seen].sort()).toEqual(['shot-1.png', 'shot-3.png', 'shot-4.png', 'shot-5.png'])
+    await page.keyboard.press('ArrowRight')
+    await expect(count).toHaveText('4 / 4')
+    await expect(lb.getByTestId('lightbox-next')).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(lb).toHaveCount(0)
     // Narrow list: a dot on the row, the pictures in a card on hover.
     await page.getByRole('button', { name: 'Todo' }).click()
     await expect(page.locator('.cd-tree.mini')).toBeVisible()

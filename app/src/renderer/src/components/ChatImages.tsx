@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOverlayLock } from '../state'
-import { imagesByDay, type ChatImageRef } from '../../../shared/chat-images'
+import {
+  baseName,
+  imageName,
+  imagesByDay,
+  neighbours,
+  type ChatImageRef
+} from '../../../shared/chat-images'
 
 /** A picture being shown large, and the file it came from when there is one. */
 export interface Shown {
@@ -112,9 +118,17 @@ export function SaveCorner({ image, cwd }: { image: Shown; cwd?: string }): Reac
   )
 }
 
+/** A horizontal two-finger swipe this long (px of wheel delta) steps one picture. */
+const SWIPE_WHEEL = 80
+/** A drag (finger or pointer) this long steps one picture. */
+const SWIPE_DRAG = 50
+
 /**
  * A picture, full size, over the chat: click outside or Esc to close, and a way
- * to keep it. Given the conversation's pictures, ← and → step through them.
+ * to keep it. Given the pictures around it (the conversation's, an agent's),
+ * the side arrows, ← / →, a two-finger swipe or a drag step through them; it
+ * stops at either end. Only the picture on screen and its two neighbours are
+ * read and decoded, so a chat of a hundred screenshots costs three.
  */
 export function Lightbox({
   image: opened,
@@ -129,13 +143,50 @@ export function Lightbox({
 }): React.JSX.Element {
   const [image, setImage] = useState(opened)
   const [at, setAt] = useState(() => placeIn(gallery, opened))
-  useEffect(() => {
+  // Pictures found missing (their file deleted): left out of the count and skipped.
+  const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set())
+  // Only a newly opened picture starts over; the gallery growing does not.
+  const [openedWas, setOpenedWas] = useState(opened)
+  if (openedWas !== opened) {
+    setOpenedWas(opened)
     setImage(opened)
     setAt(placeIn(gallery, opened))
-    // Only a newly opened picture starts over; the gallery growing does not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opened])
+    setGone(new Set())
+  }
   const { saving, saved, error, save } = useSave(image, cwd)
+  // Pictures read (and decoded) ahead of time, by key: the one on screen and
+  // its neighbours. Anything further away is let go.
+  const cache = useRef(new Map<string, Promise<string | null>>())
+  const fetchAt = useCallback(
+    (i: number): Promise<string | null> => {
+      const g = gallery[i]
+      let got = cache.current.get(g.key)
+      if (!got) {
+        got = loadImage(g, cwd).then(async (src) => {
+          if (!src) setGone((was) => (was.has(g.key) ? was : new Set(was).add(g.key)))
+          if (src) {
+            // Decoded off the main thread now, so the step itself does not stutter.
+            const pre = new Image()
+            pre.src = src
+            await pre.decode().catch(() => undefined)
+          }
+          return src
+        })
+        cache.current.set(g.key, got)
+      }
+      return got
+    },
+    [gallery, cwd]
+  )
+  useEffect(() => {
+    if (at < 0 || at >= gallery.length) return
+    const keep = new Set(neighbours(at, gallery.length).map((i) => gallery[i].key))
+    for (const k of cache.current.keys()) if (!keep.has(k)) cache.current.delete(k)
+    const here = gallery[at].key
+    if (!cache.current.has(here)) cache.current.set(here, Promise.resolve(image.src))
+    for (const i of neighbours(at, gallery.length)) if (i !== at) void fetchAt(i)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at, gallery, fetchAt])
   // Step to the next picture that still exists, skipping any whose file is gone.
   const step = useRef(0)
   const go = useCallback(
@@ -144,7 +195,8 @@ export function Lightbox({
       const ticket = ++step.current
       void (async () => {
         for (let i = at + by; i >= 0 && i < gallery.length; i += by) {
-          const src = await loadImage(gallery[i], cwd)
+          if (gone.has(gallery[i].key)) continue
+          const src = await fetchAt(i)
           if (ticket !== step.current) return
           if (!src) continue
           const g = gallery[i]
@@ -154,11 +206,12 @@ export function Lightbox({
         }
       })()
     },
-    [at, gallery, cwd]
+    [at, gallery, fetchAt, gone]
   )
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
       // Caught before the composer, where the arrows would move its cursor.
       e.preventDefault()
       e.stopPropagation()
@@ -167,43 +220,113 @@ export function Lightbox({
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [go])
-  const many = at >= 0 && gallery.length > 1
+  // Where it sits among the pictures that still exist, and whether any lie either way.
+  const live = (i: number): boolean => !gone.has(gallery[i].key)
+  const total = gallery.length - gallery.filter((g) => gone.has(g.key)).length
+  const position = at < 0 ? -1 : gallery.slice(0, at).filter((g) => !gone.has(g.key)).length
+  const anyBefore = at > 0 && gallery.slice(0, at).some((_, i) => live(i))
+  const anyAfter = at >= 0 && gallery.slice(at + 1).some((_, i) => live(at + 1 + i))
+  const many = at >= 0 && total > 1
+  // A two-finger swipe on the trackpad arrives as a run of sideways wheel
+  // events, momentum included: one run steps once. A pinch (ctrl + wheel) is
+  // left alone.
+  const wheel = useRef({ sum: 0, fired: false, quiet: 0 })
+  const onWheel = (e: React.WheelEvent): void => {
+    if (!many || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+    const w = wheel.current
+    window.clearTimeout(w.quiet)
+    w.quiet = window.setTimeout(() => {
+      w.sum = 0
+      w.fired = false
+    }, 200)
+    if (w.fired) return
+    w.sum += e.deltaX
+    if (Math.abs(w.sum) >= SWIPE_WHEEL) {
+      w.fired = true
+      go(w.sum > 0 ? 1 : -1)
+    }
+  }
+  // A drag across the picture (a finger, or the mouse held down) steps too;
+  // the click that ends it does not close the view.
+  const drag = useRef<{ x: number; y: number } | null>(null)
+  const dragged = useRef(false)
+  const onPointerDown = (e: React.PointerEvent): void => {
+    dragged.current = false
+    if ((e.target as HTMLElement).closest('button')) return
+    drag.current = { x: e.clientX, y: e.clientY }
+  }
+  const onPointerUp = (e: React.PointerEvent): void => {
+    const d = drag.current
+    drag.current = null
+    if (!d || !many) return
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (Math.abs(dx) >= SWIPE_DRAG && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      dragged.current = true
+      go(dx < 0 ? 1 : -1)
+    }
+  }
+  const name =
+    at >= 0 && gallery[at] ? imageName(gallery[at]) : image.origin ? baseName(image.origin) : ''
   return (
-    <div className="easy-lightbox" onClick={onClose}>
+    <div
+      className={`easy-lightbox${many ? ' gallery' : ''}`}
+      data-testid="lightbox"
+      role="dialog"
+      aria-label={name ? `Picture: ${name}` : 'Picture'}
+      onClick={() => {
+        if (dragged.current) dragged.current = false
+        else onClose()
+      }}
+      onWheel={onWheel}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+    >
       {many && (
         <>
           <button
             className="easy-lightbox-nav prev"
+            data-testid="lightbox-prev"
             onClick={(e) => {
               e.stopPropagation()
               go(-1)
             }}
-            disabled={at === 0}
+            disabled={!anyBefore}
             aria-label="Previous picture"
             title="Previous (←)"
           >
-            ‹
+            <Chevron dir="left" />
           </button>
           <button
             className="easy-lightbox-nav next"
+            data-testid="lightbox-next"
             onClick={(e) => {
               e.stopPropagation()
               go(1)
             }}
-            disabled={at === gallery.length - 1}
+            disabled={!anyAfter}
             aria-label="Next picture"
             title="Next (→)"
           >
-            ›
+            <Chevron dir="right" />
           </button>
         </>
       )}
+      {(many || name) && (
+        <div className="easy-lightbox-caption" onClick={(e) => e.stopPropagation()}>
+          {many && (
+            <span className="easy-lightbox-count" data-testid="lightbox-count">
+              {position + 1} / {total}
+            </span>
+          )}
+          {name && (
+            <span className="easy-lightbox-name" data-testid="lightbox-name" title={name}>
+              {name}
+            </span>
+          )}
+        </div>
+      )}
       <div className="easy-lightbox-bar" onClick={(e) => e.stopPropagation()}>
-        {many && (
-          <span className="easy-lightbox-count">
-            {at + 1} of {gallery.length}
-          </span>
-        )}
         {saved ? (
           <span className="easy-lightbox-note" role="status">
             Saved to Downloads as {saved.name}
@@ -232,10 +355,23 @@ export function Lightbox({
           ×
         </button>
       </div>
-      <img src={image.src} alt="attachment" />
+      <img src={image.src} alt={name || 'attachment'} draggable={false} decoding="async" />
     </div>
   )
 }
+
+const Chevron = ({ dir }: { dir: 'left' | 'right' }): React.JSX.Element => (
+  <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      d={dir === 'left' ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
 
 /** One picture of the grid: found where it lives, then shown. */
 function Tile({

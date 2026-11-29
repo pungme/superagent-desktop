@@ -14930,40 +14930,6 @@ button {
   margin-top: 24px;
 }
 
-.easy-lightbox-nav {
-  position: absolute;
-  top: 50%;
-  width: 40px;
-  height: 56px;
-  margin-top: -28px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 10px;
-  background: rgba(30, 31, 36, 0.86);
-  color: #fff;
-  font-size: 28px;
-  line-height: 1;
-  cursor: pointer;
-  z-index: 1;
-}
-.easy-lightbox-nav.prev {
-  left: 16px;
-}
-.easy-lightbox-nav.next {
-  right: 16px;
-}
-.easy-lightbox-nav:hover:not(:disabled) {
-  background: rgba(52, 54, 62, 0.95);
-}
-.easy-lightbox-nav:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-.easy-lightbox-count {
-  color: rgba(255, 255, 255, 0.8);
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* The streamed picture, labelled as such, top-left of the stage. */
 .sim-streaming {
   position: absolute;
@@ -21408,3 +21374,106 @@ body.cd-resizing * {
   color: var(--text-tertiary);
   cursor: pointer;
 }
+
+/* ===== Lightbox gallery: side arrows, "3 / 12" and the file name (components/ChatImages.tsx Lightbox) ===== */
+.easy-lightbox {
+  touch-action: pan-y pinch-zoom;
+  user-select: none;
+}
+.easy-lightbox img {
+  -webkit-user-drag: none;
+}
+/* Room either side for the arrows, so they never sit on the picture. */
+.easy-lightbox.gallery {
+  padding: 64px 72px 40px;
+}
+.easy-lightbox-nav {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 56px;
+  margin-top: -28px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  background: rgba(30, 31, 36, 0.86);
+  color: #fff;
+  cursor: pointer;
+  transition:
+    background 0.12s ease,
+    opacity 0.12s ease;
+}
+.easy-lightbox-nav.prev {
+  left: 16px;
+}
+.easy-lightbox-nav.next {
+  right: 16px;
+}
+.easy-lightbox-nav:hover:not(:disabled) {
+  background: rgba(52, 54, 62, 0.95);
+}
+.easy-lightbox-nav:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.easy-lightbox-caption {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 300px);
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(30, 31, 36, 0.86);
+  color: #fff;
+  font-size: 12.5px;
+  cursor: default;
+}
+.easy-lightbox-count {
+  flex: none;
+  color: rgba(255, 255, 255, 0.7);
+  font-variant-numeric: tabular-nums;
+}
+.easy-lightbox-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-theme='light'] .easy-lightbox {
+  background: rgba(246, 246, 248, 0.92);
+}
+:root[data-theme='light'] .easy-lightbox img {
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.22);
+}
+:root[data-theme='light'] .easy-lightbox-nav,
+:root[data-theme='light'] .easy-lightbox-caption,
+:root[data-theme='light'] .easy-lightbox-btn,
+:root[data-theme='light'] .easy-lightbox-note {
+  border-color: rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.94);
+  color: #1d1d1f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+:root[data-theme='light'] .easy-lightbox-nav:hover:not(:disabled),
+:root[data-theme='light'] .easy-lightbox-btn:hover:not(:disabled) {
+  background: #fff;
+  border-color: rgba(0, 0, 0, 0.18);
+}
+:root[data-theme='light'] .easy-lightbox-count {
+  color: rgba(0, 0, 0, 0.55);
+}
+:root[data-theme='light'] .easy-lightbox-note button {
+  color: #0a64d8;
+}
+/* ===== end Lightbox gallery ===== */

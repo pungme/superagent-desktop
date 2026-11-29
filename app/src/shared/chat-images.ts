@@ -169,3 +169,40 @@ export function imagesByDay(
   }
   return groups
 }
+
+/** A file's name from a path or address: the last part, decoded, without a query. */
+export function baseName(src: string): string {
+  if (/^data:/i.test(src)) return ''
+  const clean = src.replace(/[?#].*$/, '').replace(/\/+$/, '')
+  const last = clean.slice(clean.lastIndexOf('/') + 1)
+  try {
+    return decodeURIComponent(last)
+  } catch {
+    return last
+  }
+}
+
+/** What a picture is called in the viewer: its file name, else what it is. */
+export function imageName(image: ChatImageRef): string {
+  if (image.kind === 'path') return baseName(image.src) || image.alt || 'Picture'
+  if (image.kind === 'remote' && image.from === 'agent') return 'Screenshot'
+  return 'Attachment'
+}
+
+/** Files and addresses (an agent's pictures, a reply's) as a gallery, in order, without repeats. */
+export function pathGallery(srcs: string[], prefix = 'p'): ChatImageRef[] {
+  const seen = new Set<string>()
+  const out: ChatImageRef[] = []
+  for (const src of srcs) {
+    if (!src || seen.has(src)) continue
+    seen.add(src)
+    out.push({ kind: 'path', key: `${prefix}:${out.length}:${src}`, from: 'agent', src, alt: '' })
+  }
+  return out
+}
+
+/** The pictures to keep decoded around position `at`: it and its neighbours, nothing more. */
+export function neighbours(at: number, length: number): number[] {
+  if (at < 0 || at >= length) return []
+  return [at, at - 1, at + 1].filter((i) => i >= 0 && i < length)
+}

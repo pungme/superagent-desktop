@@ -123,7 +123,8 @@ export function AgentThumbs({
 }: {
   images: string[]
   max?: number
-  onOpen: (src: string) => void
+  /** The picture clicked, and every picture of the strip (the hidden "+N" too), for the lightbox to step through. */
+  onOpen: (src: string, all: string[]) => void
 }): React.JSX.Element | null {
   const [gone, setGone] = useState<Set<string>>(new Set())
   const onGone = (src: string): void => setGone((g) => (g.has(src) ? g : new Set(g).add(src)))
@@ -133,7 +134,7 @@ export function AgentThumbs({
   return (
     <span className="at-strip" data-testid="agent-thumbs">
       {shown.map((s) => (
-        <Thumb key={s} src={s} onOpen={onOpen} onGone={onGone} />
+        <Thumb key={s} src={s} onOpen={(src) => onOpen(src, alive)} onGone={onGone} />
       ))}
       {alive.length > max && <span className="at-more">+{alive.length - max}</span>}
     </span>
