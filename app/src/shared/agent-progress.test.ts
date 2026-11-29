@@ -176,6 +176,23 @@ describe('heuristics (nothing better)', () => {
     ).toBeLessThanOrEqual(85)
   })
 
+  it('a guess alone shows no number once the agent stopped (Waiting, Idle) or sat for hours', () => {
+    const t = freshTrack()
+    feedAll(t, [tool('Read', 'a.ts'), { kind: 'turn_end' }])
+    expect(rawEstimate(t, { group: 'waiting', now: T0 })).toBeNull()
+    expect(rawEstimate(t, { group: 'idle', now: T0 })).toBeNull()
+    expect(estimateProgress(t, { group: 'waiting', now: T0 + 61 * 86_400_000 })).toBeUndefined()
+    expect(rawEstimate(t, { group: 'needs-you', now: T0 + 7 * 3600_000 })).toBeNull()
+    expect(rawEstimate(t, { group: 'needs-you', now: T0 })).toMatchObject({ source: 'phase' })
+    // A real signal keeps its number when waiting
+    const u = freshTrack()
+    feedAll(u, [todo('completed', 'pending'), { kind: 'turn_end' }])
+    expect(rawEstimate(u, { group: 'waiting', now: T0 + 61 * 86_400_000 })).toMatchObject({
+      pct: 50,
+      source: 'tasks'
+    })
+  })
+
   it('typical run is the median of at least three', () => {
     expect(typicalRun([1000, 2000])).toBeUndefined()
     expect(typicalRun([3000, 1000, 2000])).toBe(2000)

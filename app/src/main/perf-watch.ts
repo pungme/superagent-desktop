@@ -4,6 +4,7 @@ import { agentFoldersBytes, markAgentHolder } from './agent-folders'
 import { superagentCpu } from './governor'
 import { gitSpawnCount } from './session-git'
 import { getTree } from './store'
+import { cleanupMode } from '../shared/conductor-cleanup'
 import { resourceGrowth, type ResourceSample } from '../shared/resource-growth'
 
 /**
@@ -18,11 +19,13 @@ const projectPaths = (): string[] =>
     .filter((p): p is string => typeof p === 'string' && p.length > 0)
 
 export function registerPerfIpc(): void {
-  ipcMain.handle('perf:usage', async (_e, opts?: { folders?: boolean }) => ({
-    cpu: superagentCpu(),
-    gitPerMinute: gitRate(),
-    folderBytes: opts?.folders ? await foldersWithin(FOLDERS_WAIT_MS) : null
-  }))
+  // The CPU only: opening Settings never walks folders.
+  ipcMain.handle('perf:usage', () => ({ cpu: superagentCpu(), gitPerMinute: gitRate() }))
+  // The size of the agent folders, only when the person clicks Calculate (du walks gigabytes).
+  ipcMain.handle('perf:folders', async () => {
+    if (!foldersAllowed()) return { bytes: null, disabled: true }
+    return { bytes: await foldersWithin(FOLDERS_WAIT_MS), disabled: false }
+  })
   // Copies made before this build: their folders get the same exclusions, once, a minute in.
   setTimeout(() => {
     try {
@@ -32,6 +35,14 @@ export function registerPerfIpc(): void {
     }
   }, 60_000).unref()
   if (!app.isPackaged && !process.env.VITEST) watchResources()
+}
+
+/** Never in a test or e2e instance, nor on a copy of real data (COVE_PERF_DATA): no whole-folder scans there. */
+export function foldersAllowed(
+  env: Record<string, string | undefined> = process.env,
+  packaged: boolean = app.isPackaged
+): boolean {
+  return cleanupMode(env, packaged).mode === 'on'
 }
 
 /** Settings never waits longer than this for du; the size keeps being measured and is cached. */

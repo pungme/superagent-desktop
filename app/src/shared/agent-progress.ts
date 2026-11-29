@@ -11,6 +11,8 @@
  *  3. only when neither exists: the phases seen (reading → editing → testing → pushing) and the
  *     time since it started against how long this project's agents usually take. Shown with "~",
  *     and never near 100.
+ *     A guess is only shown while the agent works (or needs you, recently): a stopped (Waiting,
+ *     Idle) or long-quiet one shows none.
  * Nothing seen at all → no number, rather than a made-up one. Done = 100. The shown number moves
  * smoothly: it never falls back wildly (a longer task list may pull it back a little at a time).
  */
@@ -38,6 +40,8 @@ export const PHASE_NAMES = ['', 'reading', 'editing', 'testing', 'pushing'] as c
 const PHASE_PCT = [0, 12, 35, 60, 80]
 /** A guess never claims more than this. */
 const GUESS_CAP = 85
+/** A turn that ended longer ago than this no longer gets a guessed number. */
+const STALE_GUESS_MS = 6 * 3600_000
 /** A real list may pull the shown number back, but at most this much per change. */
 const MAX_DROP = 8
 
@@ -256,6 +260,10 @@ export function rawEstimate(t: ProgressTrack, ctx: EstimateContext): AgentProgre
     }
   }
   if (t.phase === 0) return null
+  // A guess from phases and time alone says nothing once the agent has stopped (Waiting, Idle) or sat
+  // for hours: every such agent read "~12%", a 61-day-old one too. No number is more honest.
+  if (ctx.group === 'waiting' || ctx.group === 'idle') return null
+  if (t.ended && t.endedAt != null && ctx.now - t.endedAt > STALE_GUESS_MS) return null
   let pct = PHASE_PCT[t.phase]
   if (ctx.typicalMs && ctx.typicalMs > 0 && t.startedAt != null) {
     const end = t.ended && t.endedAt ? t.endedAt : ctx.now

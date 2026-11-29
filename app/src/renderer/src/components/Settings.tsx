@@ -1438,28 +1438,30 @@ export function Settings({
     return id ? s.tree.flatMap((g) => g.workspaces).find((w) => w.id === id) : undefined
   })
   const [diagCopied, setDiagCopied] = useState(false)
-  // "Superagent is using X% CPU, Y GB for agent folders": the folders once on entering Advanced
-  // (du walks gigabytes), the CPU every few seconds while the window can be seen.
-  // The CPU comes at once; the folders' size arrives when du is done (or "unknown" after a time limit).
-  const [usage, setUsage] = useState<{ cpu: number; folderBytes?: number | null } | null>(null)
+  // "Superagent is using X% CPU": the CPU every few seconds while the window can be seen. The agent
+  // folders' size (du walks gigabytes) is only measured when the person clicks Calculate.
+  const [usage, setUsage] = useState<{ cpu: number } | null>(null)
+  const [folders, setFolders] = useState<
+    { state: 'idle' } | { state: 'busy' } | { state: 'done'; bytes: number | null; off: boolean }
+  >({ state: 'idle' })
+  const calcFolders = (): void => {
+    setFolders({ state: 'busy' })
+    void window.cove.perfFolders?.().then(
+      (r) => setFolders({ state: 'done', bytes: r.bytes, off: r.disabled }),
+      () => setFolders({ state: 'done', bytes: null, off: false })
+    )
+  }
   const [gov, setGov] = useState<import('../../../shared/heavy-jobs').GovernorSettings | null>(null)
   const [cores, setCores] = useState(0)
   useEffect(() => {
     if (section !== 'advanced') return
     let alive = true
-    let folders: number | null | undefined
     void window.cove.governorSettings?.().then((g) => alive && setGov(g))
     void window.cove.governorLoad?.().then((m) => alive && setCores(m.cores))
     const cpu = (): void => {
-      void window.cove
-        .perfUsage?.()
-        .then((u) => alive && setUsage({ cpu: u.cpu, folderBytes: folders }))
+      void window.cove.perfUsage?.().then((u) => alive && setUsage({ cpu: u.cpu }))
     }
     cpu()
-    void window.cove.perfUsage?.({ folders: true }).then((u) => {
-      folders = u.folderBytes
-      if (alive) setUsage({ cpu: u.cpu, folderBytes: folders })
-    })
     const stop = visiblePoll(cpu, 3000)
     return () => {
       alive = false
@@ -2213,10 +2215,20 @@ export function Settings({
                 desc="All of its processes together, as Activity Monitor counts them (100% is one core), and the copies agents work in (each project's .worktrees), not counting node_modules and build caches: copies share the main checkout's node_modules."
               >
                 <span className="settings-usage" data-testid="settings-usage">
-                  {usage
-                    ? `Superagent is using ${usage.cpu}% CPU, ${usage.folderBytes === undefined ? '…' : usage.folderBytes === null ? 'unknown' : fmtBytes(usage.folderBytes)} for agent folders`
-                    : 'Measuring…'}
+                  {usage ? `Superagent is using ${usage.cpu}% CPU` : 'Measuring…'}
+                  {folders.state === 'done' &&
+                    `, ${folders.off ? 'folder size is off in a test copy' : folders.bytes === null ? 'agent folders: unknown' : `${fmtBytes(folders.bytes)} for agent folders`}`}
                 </span>
+                {folders.state !== 'done' && (
+                  <button
+                    className="settings-agent-btn ghost"
+                    data-testid="settings-folders-calc"
+                    disabled={folders.state === 'busy'}
+                    onClick={calcFolders}
+                  >
+                    {folders.state === 'busy' ? 'Calculating…' : 'Calculate agent folders'}
+                  </button>
+                )}
               </Row>
               <Row
                 title="Hold back agents when the Mac is busy"

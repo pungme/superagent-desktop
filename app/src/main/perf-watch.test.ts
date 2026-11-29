@@ -29,3 +29,17 @@ describe('Settings → Advanced usage line never hangs', () => {
     expect(await foldersWithin(1000, async () => 42)).toBe(42)
   })
 })
+
+describe('agent folders are only measured on a click, never in tests or on copies of real data', () => {
+  it('off under COVE_PERF_DATA, COVE_E2E*, VITEST, COVE_USER_DATA, PLAYWRIGHT_TEST', async () => {
+    const { foldersAllowed } = await import('./perf-watch')
+    expect(foldersAllowed({}, true)).toBe(true)
+    for (const k of ['COVE_PERF_DATA', 'COVE_E2E', 'VITEST', 'COVE_USER_DATA', 'PLAYWRIGHT_TEST'])
+      expect(foldersAllowed({ [k]: '1' }, true)).toBe(false)
+  })
+  it('the usage handler never takes a folders option', async () => {
+    const { readFileSync } = await import('fs')
+    const src = readFileSync(new URL('./perf-watch.ts', import.meta.url), 'utf8')
+    expect(src).not.toMatch(/opts\?\.folders/)
+  })
+})

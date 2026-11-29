@@ -934,9 +934,9 @@ export interface CoveApi {
   /** Disk usage by category; bytes are measured with du, not estimated. */
   storageUsage: () => Promise<{ key: string; label: string; bytes: number }[]>
   /** What Superagent costs now: its CPU (% of one core, all processes), git runs a minute, agent folders. */
-  perfUsage: (opts?: {
-    folders?: boolean
-  }) => Promise<{ cpu: number; gitPerMinute: number; folderBytes: number | null }>
+  perfUsage: () => Promise<{ cpu: number; gitPerMinute: number }>
+  /** The agent folders' size (du, 20 s limit, cached); only on a click. disabled: a test or copy of real data. */
+  perfFolders: () => Promise<{ bytes: number | null; disabled: boolean }>
   /** Each conversation store's size and the free space inside it that compacting gives back. */
   storageSpace: () => Promise<{ file: string; bytes: number; freeBytes: number }[]>
   /** Asks (native dialog), then restarts the app to compact. False when cancelled. */
@@ -1959,7 +1959,8 @@ const cove: CoveApi = {
   setTheme: (source) => ipcRenderer.send('theme:set', source),
   setAppIcon: (png) => ipcRenderer.invoke('app:set-icon', png),
   storageUsage: () => ipcRenderer.invoke('app:storage-usage'),
-  perfUsage: (opts) => ipcRenderer.invoke('perf:usage', opts),
+  perfUsage: () => ipcRenderer.invoke('perf:usage'),
+  perfFolders: () => ipcRenderer.invoke('perf:folders'),
   storageSpace: () => ipcRenderer.invoke('storage:space'),
   storageCompact: () => ipcRenderer.invoke('storage:compact'),
   storageCompactResult: () => ipcRenderer.invoke('storage:compact-result'),
