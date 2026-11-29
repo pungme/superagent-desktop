@@ -97,6 +97,15 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
         },
         made.main
       )
+    // A summary that repeats itself (the message itself did): shown once on its card.
+    await call(
+      'conductor_note_session',
+      {
+        ticket: 109,
+        summary: 'Prefix covered. Now the e2e spec.\n\nPrefix covered. Now the e2e spec.'
+      },
+      made.main
+    )
     // Closed: the last two.
     for (const id of made.ids.slice(-2))
       await page.evaluate(([w, c]) => window.cove.conductorClose(w, c), [made.ws, id])
@@ -123,6 +132,12 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     await expect(page.locator('.cr-ask-cmd')).toContainText('python3')
     await expect(page.locator('.cd-peek, .cr-line').first()).not.toContainText('**')
     await expect(page.locator('.cr-line', { hasText: '![' })).toHaveCount(0)
+    const dup = page.locator('.cr', { hasText: 'Prefix covered' })
+    await expect(dup).toHaveCount(1)
+    expect(
+      (await dup.innerText()).split('Prefix covered. Now the e2e spec').length - 1,
+      'the sentence shows once on its card'
+    ).toBe(1)
     // The ticket id is in the meta line, not in front of the title; every row has its topic icon.
     await expect(page.locator('.cr-title', { hasText: /^WD-/ })).toHaveCount(0)
     await expect(page.locator('.cr-when', { hasText: 'WD-' }).first()).toBeVisible()

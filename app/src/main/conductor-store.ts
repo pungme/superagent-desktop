@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { FIRST_TICKET, type ConductorRouting } from '../shared/conductor'
+import { FIRST_TICKET, dedupeParagraphs, type ConductorRouting } from '../shared/conductor'
 import type { ReviewInfo } from '../shared/conductor-review'
 
 /**
@@ -145,7 +145,7 @@ export function listSessions(
       chatId: r.id,
       title: r.title ?? '',
       ticket: r.ticketNumber,
-      summary: r.conductorSummary ?? '',
+      summary: dedupeParagraphs(r.conductorSummary ?? ''),
       closedAt: r.conductorClosedAt,
       updatedAt: r.updatedAt,
       parentId: r.conductorParentId,
@@ -226,7 +226,7 @@ export function setRouting(db: Db, workspaceId: string, mode: ConductorRouting):
 
 export function setSummary(db: Db, chatId: string, summary: string): void {
   db.prepare('UPDATE chats SET conductorSummary = ? WHERE id = ?').run(
-    summary.slice(0, 400),
+    dedupeParagraphs(summary).slice(0, 400),
     chatId
   )
 }

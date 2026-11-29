@@ -87,18 +87,21 @@ test('an agent that sent screenshots shows them in its row', async () => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await expect.poll(() => existsSync(urlFile)).toBe(true)
     const mcp = readFileSync(urlFile, 'utf8')
-    const made = await page.evaluate(async (names) => {
-      const tree = await window.cove.storeTree()
-      const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === 'e2e-project')!
-      const ids: string[] = []
-      for (const n of names) {
-        const id = await window.cove.chatCreate(w.id)
-        await window.cove.chatUpdate(id, { title: n })
-        ids.push(id)
-      }
-      const st = await window.cove.conductorEnable(w.id, ids)
-      return { ws: w.id, ids, main: st!.chatId }
-    }, ['WD-440 Revert the dashboard', 'WD-441 Landing shots', 'WD-442 Gone file', 'WD-443 Plain'])
+    const made = await page.evaluate(
+      async (names) => {
+        const tree = await window.cove.storeTree()
+        const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === 'e2e-project')!
+        const ids: string[] = []
+        for (const n of names) {
+          const id = await window.cove.chatCreate(w.id)
+          await window.cove.chatUpdate(id, { title: n })
+          ids.push(id)
+        }
+        const st = await window.cove.conductorEnable(w.id, ids)
+        return { ws: w.id, ids, main: st!.chatId }
+      },
+      ['WD-440 Revert the dashboard', 'WD-441 Landing shots', 'WD-442 Gone file', 'WD-443 Plain']
+    )
     const note = async (ticket: number, summary: string): Promise<void> => {
       const res = await fetch(`${mcp}?ws=${made.ws}&chat=${made.main}`, {
         method: 'POST',
@@ -151,7 +154,8 @@ test('an agent that sent screenshots shows them in its row', async () => {
       mkdirSync(process.env.SHOT, { recursive: true })
       for (const theme of ['light', 'dark']) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-        await page.getByTestId('conductor-panel').hover({ position: { x: 4, y: 4 } })
+        // Off the thumbnails, away from the gutter's drag handle.
+        await page.locator('.cd-h2').hover()
         await page.waitForTimeout(500)
         await page.getByTestId('conductor-panel').screenshot({
           path: join(process.env.SHOT, `agent-images-${theme}.png`)

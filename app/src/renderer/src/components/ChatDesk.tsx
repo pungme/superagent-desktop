@@ -10,6 +10,13 @@ import { ConductorMiniRail } from './ConductorMiniRail'
 import { FileTree } from './FileTree'
 import { ConductorPanel } from './ConductorPanel'
 import { openConductor } from '../lib/open-conductor'
+import { ConductorSplitHandle } from './ConductorSplitHandle'
+import {
+  AGENTS_MIN,
+  CHAT_MIN,
+  CHAT_WIDTH_KEY,
+  readChatWidth
+} from '../../../shared/conductor-split'
 import { FileViewer } from './FileViewer'
 import { RoutineRunView } from './RoutineRunView'
 import { BranchMenu } from './BranchMenu'
@@ -160,6 +167,12 @@ export function ChatDesk({
     const saved = Number(localStorage.getItem(`desk:${ws.id}`))
     return Number.isFinite(saved) && saved > 0.2 && saved < 0.85 ? saved : 0.62
   })
+  /** The Conductor chat column's width in px (null: the default share). Kept per Mac, not per project. */
+  const [chatPx, setChatPx] = useState<number | null>(() =>
+    readChatWidth(localStorage.getItem(CHAT_WIDTH_KEY))
+  )
+  const splitRef = useRef<HTMLDivElement>(null)
+  const chatColRef = useRef<HTMLDivElement>(null)
   // Remembered like the other surfaces: leaving the board up and restarting
   // should put you back on the board, not silently on the chat.
   const [boardOpen, setBoardOpen] = useState(
@@ -1166,6 +1179,7 @@ export function ChatDesk({
         {/* Sits between the tree and the chat: a file you click on the left opens
             next to it, rather than across the window. Chat keeps the far side. */}
         <div
+          ref={splitRef}
           className={`split-main ${layout === 'bottom' && !conductorView ? 'vert' : ''} ${conductorView ? 'conductor' : ''}`}
         >
           {/* A hidden desk (a busy or recent chat kept alive) shows no panes:
@@ -1188,14 +1202,26 @@ export function ChatDesk({
                         transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
                       }
                     : {
-                        flexBasis: conductorView
-                          ? cdMini
-                            ? '264px'
-                            : '58%'
-                          : `${(1 - ratio) * 100}%`
+                        flexBasis: conductorView ? (cdMini ? '264px' : 0) : `${(1 - ratio) * 100}%`,
+                        // The agents take what the chat leaves, never less than their minimum.
+                        ...(conductorView && !cdMini
+                          ? {
+                              flexGrow: 1,
+                              // 360, but in a window too small for both columns the agents give way
+                              // (down to 200) rather than run off the edge.
+                              minWidth: `min(${AGENTS_MIN}px, max(200px, calc(100% - ${CHAT_MIN}px)))`
+                            }
+                          : {})
                       }
                 }
               >
+                {conductorView && !cdMini && !floating && (
+                  <ConductorSplitHandle
+                    chatRef={chatColRef}
+                    splitRef={splitRef}
+                    onChange={setChatPx}
+                  />
+                )}
                 {surface && (
                   <div
                     className="desk-card"
@@ -1261,7 +1287,8 @@ export function ChatDesk({
             </div>
           )}
           <div
-            className={`split-side split-side-chat ${floating ? 'floating' : ''}${miniRail ? ' with-rail' : ''}`}
+            ref={chatColRef}
+            className={`split-side split-side-chat ${floating ? 'floating' : ''}${miniRail ? ' with-rail' : ''}${conductorView && !cdMini ? ' cd-wide' : ''}`}
             style={
               floating
                 ? // Still mounted (its agent lives here), out of the way.
@@ -1272,7 +1299,9 @@ export function ChatDesk({
                       flexBasis: conductorView
                         ? cdMini
                           ? 'calc(100% - 264px)'
-                          : '42%'
+                          : chatPx !== null
+                            ? `${chatPx}px`
+                            : '42%'
                         : paneOpen && !hidden && !mini
                           ? `${ratio * 100}%`
                           : '100%'
@@ -1301,7 +1330,6 @@ export function ChatDesk({
             {conductorView && (
               <div className="cd-mainhead" data-testid="conductor-mainhead">
                 <b>Conductor</b>
-                <span>· Your project&rsquo;s orchestrator</span>
               </div>
             )}
             {activeChat && (

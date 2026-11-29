@@ -96,7 +96,10 @@ test('split view opens from Pinned and Activity rows too', async () => {
     await window.getByRole('tab', { name: 'Activity' }).click()
     const activity = window.locator('.activity-row[data-split-chat]')
     await expect(activity.first()).toBeVisible()
-    await activity.filter({ hasNotText: 'Pinned chat' }).first().click({ modifiers: ['Alt'] })
+    await activity
+      .filter({ hasNotText: 'Pinned chat' })
+      .first()
+      .click({ modifiers: ['Alt'] })
     await expect(desks(window)).not.toHaveCount(0)
   } finally {
     await app.close().catch(() => {})

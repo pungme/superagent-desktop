@@ -111,3 +111,21 @@ export function liveLine(entries: LiveEntry[]): string {
   if (last.kind === 'tool') return plainStep(last.verb, last.target)
   return 'Thinking'
 }
+
+/**
+ * Only the current step, never the agent's words: a tool's own description, a plain verb, or
+ * Thinking. Undefined while the agent is writing its reply (the reply is the summary's line).
+ */
+export function stepLine(entries: LiveEntry[]): string | undefined {
+  let start = 0
+  for (let i = entries.length - 1; i >= 0; i--)
+    if (entries[i].kind === 'user') {
+      start = i + 1
+      break
+    }
+  const last = entries.slice(start).pop()
+  if (!last || last.kind === 'say' || last.kind === 'user') return undefined
+  if (last.kind === 'think') return 'Thinking'
+  if (last.about) return cut(last.about.replace(/\s+/g, ' ').trim())
+  return plainStep(last.verb, last.target)
+}

@@ -666,3 +666,42 @@ export function agentTopic(s: Pick<ConductorSession, 'title' | 'summary' | 'icon
   for (const [topic, re] of TOPIC_RULES) if (re.test(title)) return topic
   return 'default'
 }
+
+/** A line reduced for comparing: no markdown, case, spacing or closing punctuation. */
+function lineKey(text: string): string {
+  return plainText(text)
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?:;,…-]+$/, '')
+    .trim()
+}
+
+/** Two lines say the same thing: equal, or one is the start of / inside the other. */
+export function sameLine(a: string | undefined, b: string | undefined): boolean {
+  const x = lineKey(a ?? '')
+  const y = lineKey(b ?? '')
+  if (!x || !y) return false
+  return x === y || x.includes(y) || y.includes(x)
+}
+
+/** A message that repeats itself: each paragraph (and each repeated sentence run) once. */
+export function dedupeParagraphs(text: string): string {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const p of text.split(/\n\s*\n/)) {
+    const k = lineKey(p)
+    if (k && seen.has(k)) continue
+    if (k) seen.add(k)
+    out.push(p)
+  }
+  let joined = out.join('\n\n').trim()
+  // One paragraph that is the same sentences twice over ("A. B. A. B.").
+  const sentences = joined.split(/(?<=[.!?])\s+/)
+  const n = sentences.length
+  if (n >= 2 && n % 2 === 0) {
+    const half = n / 2
+    if (lineKey(sentences.slice(0, half).join(' ')) === lineKey(sentences.slice(half).join(' ')))
+      joined = sentences.slice(0, half).join(' ')
+  }
+  return joined
+}

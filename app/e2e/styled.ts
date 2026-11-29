@@ -50,12 +50,12 @@ export async function expectConductorStyled(
   expect(r.row?.position, msg('.cr row')).toBe('relative')
   // Wide list: each agent is its own bordered, rounded card with a soft shadow.
   if (!opts.mini) {
-    expect(r.row?.radius, msg('.cr card radius')).toBe('14px')
+    expect(r.row?.radius, msg('.cr card radius')).toBe('16px')
     expect(r.row?.border, msg('.cr card border')).toBe('1px')
     expect(r.row?.shadow, msg('.cr card shadow')).not.toBe('none')
   }
   expect(r.icon?.display, msg('.cr-icon tile')).toMatch(/^(inline-)?flex$/)
-  expect(r.icon?.radius, msg('.cr-icon tile')).toBe('6px')
+  expect(r.icon?.radius, msg('.cr-icon tile')).toMatch(/^(6|9)px$/)
   if (!opts.mini) expect(r.search?.radius, msg('.cd-search')).toBe('8px')
   if (r.pill) {
     expect(r.pill.display, msg('.cd-pill')).toMatch(/^(inline-)?flex$/)

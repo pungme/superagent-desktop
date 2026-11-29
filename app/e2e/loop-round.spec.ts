@@ -36,7 +36,10 @@ test('a loop round shows what was asked, marked as a loop, without its instructi
       window.cove.chatSave(
         chatId,
         JSON.stringify([
-          { kind: 'msg', msg: { id: 'u0', role: 'user', text: 'typed by hand, an ordinary message' } },
+          {
+            kind: 'msg',
+            msg: { id: 'u0', role: 'user', text: 'typed by hand, an ordinary message' }
+          },
           { kind: 'msg', msg: { id: 'a0', role: 'assistant', text: 'Understood.' } },
           { kind: 'msg', msg: { id: 'u1', role: 'user', text: 'polish everything please' + note } },
           { kind: 'msg', msg: { id: 'a1', role: 'assistant', text: 'One more thing tidied.' } },
@@ -70,7 +73,11 @@ test('a loop round shows what was asked, marked as a loop, without its instructi
     await expect(typed).not.toHaveClass(/easy-loop-round/)
     await expect(typed.locator('.easy-loop-chip')).toHaveCount(0)
     if (process.env.SHOT)
-      await page.locator('.easy-messages, .easy-scroll').first().screenshot({ path: '/tmp/sa-loop-round.png' }).catch(() => page.screenshot({ path: '/tmp/sa-loop-round.png' }))
+      await page
+        .locator('.easy-messages, .easy-scroll')
+        .first()
+        .screenshot({ path: '/tmp/sa-loop-round.png' })
+        .catch(() => page.screenshot({ path: '/tmp/sa-loop-round.png' }))
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

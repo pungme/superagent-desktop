@@ -70,9 +70,15 @@ test('a reply arrives a word at a time, and settles as plain text', async () => 
     await stream({ type: 'content_block_start', content_block: { type: 'text' } })
     // In bursts, as an agent sends it: a few words, a pause, a long run at once.
     const half = reply.indexOf('so I gave')
-    await stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: reply.slice(0, 24) } })
+    await stream({
+      type: 'content_block_delta',
+      delta: { type: 'text_delta', text: reply.slice(0, 24) }
+    })
     await page.waitForTimeout(120)
-    await stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: reply.slice(24, half) } })
+    await stream({
+      type: 'content_block_delta',
+      delta: { type: 'text_delta', text: reply.slice(24, half) }
+    })
 
     const arriving = page.locator('.md-arriving')
     await expect(arriving).toBeVisible({ timeout: 10_000 })
@@ -81,7 +87,10 @@ test('a reply arrives a word at a time, and settles as plain text', async () => 
     // …and not all of a burst is on screen the instant it lands.
     const early = await arriving.locator('.sw').count()
     if (process.env.SHOT) await page.screenshot({ path: '/tmp/sa-arrive-1.png' })
-    await stream({ type: 'content_block_delta', delta: { type: 'text_delta', text: reply.slice(half) } })
+    await stream({
+      type: 'content_block_delta',
+      delta: { type: 'text_delta', text: reply.slice(half) }
+    })
     await page.waitForTimeout(90)
     if (process.env.SHOT) await page.screenshot({ path: '/tmp/sa-arrive-2.png' })
     await expect
@@ -92,7 +101,10 @@ test('a reply arrives a word at a time, and settles as plain text', async () => 
 
     // The turn ends: the last words still come in, then it is plain text.
     await stream({ type: 'content_block_stop' })
-    await send({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: reply }] } })
+    await send({
+      type: 'assistant',
+      message: { id: 'm1', content: [{ type: 'text', text: reply }] }
+    })
     await send({ type: 'result', subtype: 'success', usage: {} })
     const bubble = page.locator('.easy-msg.easy-assistant:visible').last()
     await expect(bubble).toContainText('all green here.', { timeout: 10_000 })

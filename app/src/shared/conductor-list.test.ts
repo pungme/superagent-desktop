@@ -94,3 +94,34 @@ describe('orderAgents', () => {
     expect(orderAgents(list, 'active', 'gon').map((x) => x.title)).toEqual(['gone'])
   })
 })
+
+import { sameLine, dedupeParagraphs } from './conductor'
+import { stepLine } from './chat-now'
+describe('one line per source on a card', () => {
+  const text = 'Prefix covered. Now the e2e spec.'
+  it('sees the live line and the summary as the same line', () => {
+    expect(sameLine(text, text)).toBe(true)
+    expect(
+      sameLine('prefix covered. now the e2e spec', '**Prefix covered.** Now the e2e spec!')
+    ).toBe(true)
+    expect(sameLine('Prefix covered', text)).toBe(true)
+    expect(sameLine('Running the tests', text)).toBe(false)
+    expect(sameLine('', text)).toBe(false)
+  })
+  it('a message that repeats itself is shown once', () => {
+    expect(dedupeParagraphs(`${text}\n\n${text}`)).toBe(text)
+    expect(dedupeParagraphs(`${text} ${text}`)).toBe(text)
+    expect(dedupeParagraphs('A first.\n\nA second.')).toBe('A first.\n\nA second.')
+  })
+  it('the live line is the step, never the reply being written', () => {
+    expect(stepLine([{ kind: 'user' }, { kind: 'say', text }])).toBeUndefined()
+    expect(
+      stepLine([
+        { kind: 'user' },
+        { kind: 'say', text },
+        { kind: 'tool', verb: 'Bash', about: 'Run the e2e spec' }
+      ])
+    ).toBe('Run the e2e spec')
+    expect(stepLine([{ kind: 'user' }, { kind: 'think' }])).toBe('Thinking')
+  })
+})

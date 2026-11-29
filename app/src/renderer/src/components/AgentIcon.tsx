@@ -67,8 +67,8 @@ export function AgentIcon({
     <span className={`cr-icon ${topic}`} style={{ width: size, height: size }} aria-hidden="true">
       <svg
         viewBox="0 0 16 16"
-        width={size - 6}
-        height={size - 6}
+        width={size >= 28 ? 17 : size - 6}
+        height={size >= 28 ? 17 : size - 6}
         fill="none"
         stroke="currentColor"
         strokeWidth="1.4"

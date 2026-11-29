@@ -158,7 +158,11 @@ async function ask(id: string, question: string, options: string[]): Promise<voi
       id,
       text:
         'A thought first.\n\n```ask\n' +
-        JSON.stringify({ question, multiple: false, options: options.map((label) => ({ label })) }) +
+        JSON.stringify({
+          question,
+          multiple: false,
+          options: options.map((label) => ({ label }))
+        }) +
         '\n```'
     }
   )

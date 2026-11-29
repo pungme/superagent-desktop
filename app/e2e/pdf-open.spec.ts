@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +27,12 @@ test.beforeAll(async () => {
   writeFileSync(join(projectDir, 'bravo.pdf'), pdf('bravo'))
   app = await electron.launch({
     args: [join(__dirname, '..', 'out', 'main', 'index.js')],
-    env: { ...process.env, COVE_USER_DATA: userDataDir, COVE_E2E_PROJECT: projectDir, NODE_ENV: 'production' }
+    env: {
+      ...process.env,
+      COVE_USER_DATA: userDataDir,
+      COVE_E2E_PROJECT: projectDir,
+      NODE_ENV: 'production'
+    }
   })
   window = await app.firstWindow()
   await window.waitForLoadState('domcontentloaded')
@@ -59,16 +70,19 @@ test('clicking a second PDF after closing the pane shows THAT pdf', async () => 
   // The truth lives in main: what URL does the native pane actually have?
   const paneUrls = (): Promise<string[]> =>
     app.evaluate(({ webContents }) =>
-      webContents.getAllWebContents().map((w) => w.getURL()).filter((u) => u.startsWith('file:'))
+      webContents
+        .getAllWebContents()
+        .map((w) => w.getURL())
+        .filter((u) => u.startsWith('file:'))
     )
-  await expect.poll(paneUrls, { timeout: 10_000 }).toEqual(
-    expect.arrayContaining([expect.stringContaining('alpha.pdf')])
-  )
+  await expect
+    .poll(paneUrls, { timeout: 10_000 })
+    .toEqual(expect.arrayContaining([expect.stringContaining('alpha.pdf')]))
 
   // Click the OTHER pdf. Before the fix the pane woke with alpha and kept it.
   await window.click('.file-tree :text("bravo.pdf")')
   await expect(window.locator('.workspace-doc-name')).toHaveText('bravo.pdf', { timeout: 10_000 })
-  await expect.poll(paneUrls, { timeout: 10_000 }).toEqual(
-    expect.arrayContaining([expect.stringContaining('bravo.pdf')])
-  )
+  await expect
+    .poll(paneUrls, { timeout: 10_000 })
+    .toEqual(expect.arrayContaining([expect.stringContaining('bravo.pdf')]))
 })

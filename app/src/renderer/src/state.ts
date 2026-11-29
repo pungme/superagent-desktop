@@ -543,6 +543,8 @@ interface CoveState {
       what?: string[]
       /** What the agent is at right now, in a line: its current step, or the reply so far. */
       doing?: string
+      /** Only the current step (a tool, Thinking), never the reply's words: the cards' live line. */
+      step?: string
     }
   >
   /**
@@ -562,7 +564,13 @@ interface CoveState {
   markRead: (chatId: string) => void
   setBusy: (
     chatId: string,
-    state: { generating: boolean; background: number; what?: string[]; doing?: string }
+    state: {
+      generating: boolean
+      background: number
+      what?: string[]
+      doing?: string
+      step?: string
+    }
   ) => void
   clearBusy: (chatId: string) => void
 
@@ -1805,7 +1813,8 @@ export const useStore = create<CoveState>((set, get) => ({
         prev.generating === state.generating &&
         prev.background === state.background &&
         (prev.what ?? []).join('\n') === (state.what ?? []).join('\n') &&
-        (prev.doing ?? '') === (state.doing ?? '')
+        (prev.doing ?? '') === (state.doing ?? '') &&
+        (prev.step ?? '') === (state.step ?? '')
       ) {
         return s
       }

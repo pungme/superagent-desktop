@@ -10,7 +10,7 @@ import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
 import { promptLink } from '../../../shared/prompt-link'
-import { chatNow, liveLine, type LiveEntry } from '../../../shared/chat-now'
+import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
 import { SystemNoticeRow } from './SystemNotice'
@@ -1430,8 +1430,7 @@ function Receipt({
 
 function toolChip(t: ToolCall, cls: string, key: string, workspaceId?: string): React.JSX.Element {
   const receipt = receiptOf(t.name)
-  if (receipt)
-    return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
+  if (receipt) return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
   const { icon, verb } = toolLabel(t.name)
   return (
     <span key={key} className={cls} title={t.detail}>
@@ -4946,8 +4945,8 @@ export function EasyChat({
   // What this chat is at, in a line, for a warning that names what a restart
   // would stop: the step under way, or the reply as far as it has got, rather
   // than "the agent is replying" three times over.
-  const doing = useMemo((): string | undefined => {
-    if (!(generating || thinking)) return undefined
+  const [doing, liveStep] = useMemo((): [string | undefined, string | undefined] => {
+    if (!(generating || thinking)) return [undefined, undefined]
     // The last stretch is enough: liveLine only reads this turn.
     const entries: LiveEntry[] = []
     for (const it of items.slice(-40)) {
@@ -4964,7 +4963,7 @@ export function EasyChat({
         entries.push({ kind: 'tool', verb: 'Editing', target: it.diff.file.split('/').pop() })
       } else if (it.kind === 'thinking') entries.push({ kind: 'think' })
     }
-    return liveLine(entries)
+    return [liveLine(entries), stepLine(entries)]
   }, [items, generating, thinking])
   useEffect(() => {
     bgTasksRef.current = bgTasks
@@ -4973,6 +4972,7 @@ export function EasyChat({
     setBusy(chatId, {
       generating: generating || thinking,
       doing,
+      step: liveStep,
       background: bgTasks.length + bgAgents,
       // Named, so a warning that restarting stops them can say what they are.
       what: [
@@ -4981,7 +4981,7 @@ export function EasyChat({
       ]
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, generating, thinking, doing, bgWhat, bgAgents, setBusy])
+  }, [chatId, generating, thinking, doing, liveStep, bgWhat, bgAgents, setBusy])
   useEffect(() => () => clearBusy(chatId), [chatId, clearBusy])
 
   // A loop round main wants sent from here, as if typed: this view owns the

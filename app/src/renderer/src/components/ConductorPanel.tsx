@@ -7,6 +7,7 @@ import {
   agentTopic,
   groupSessions,
   humanApproval,
+  sameLine,
   orderAgents,
   GROUP_LABEL,
   type AgentFilter,
@@ -306,7 +307,8 @@ export function ConductorPanel({
     if (!tree || !rowEl) return null
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduce || document.hidden) return 0
-    const y = rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + 20 - 9
+    const y =
+      rowEl.getBoundingClientRect().top - tree.getBoundingClientRect().top + (mini ? 20 : 26) - 9
     const dur = Math.round(Math.min(900, 560 + Math.max(0, y) * 0.9))
     const id = ++pulseId.current
     setPulses((p) => [
@@ -472,13 +474,15 @@ export function ConductorPanel({
     const working = groupSessions([s])[0]?.key === 'working'
     const todo = todos[s.chatId] ?? []
     const doneN = todo.filter((t) => t.status === 'completed').length
-    const doing = s.status === 'working' || b?.generating ? b?.doing : undefined
+    // The live line is the current step only; never the latest message, which is the summary line.
+    const step = s.status === 'working' || b?.generating ? b?.step : undefined
     const agents = b?.what ?? []
     const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
     const ask = s.approval ? humanApproval(s.approval.preview) : null
     const pics = s.images ?? []
     const fallback = summaryLine(s.summary || s.preview || '', pics.length)
+    const doing = step && !sameLine(step, fallback) ? step : undefined
     const files = s.files ?? []
     const hasChips =
       !!s.branch ||
@@ -521,7 +525,7 @@ export function ConductorPanel({
           />
           <span className="cr-main">
             <span className="cr-top">
-              <AgentIcon topic={agentTopic(s)} />
+              <AgentIcon topic={agentTopic(s)} size={32} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               <span
                 className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}`}
@@ -854,7 +858,7 @@ export function ConductorPanel({
           }}
         />
       ) : (
-        <div className="cd-list">
+        <div className={`cd-list ${mini ? 'mini' : 'cards'}`}>
           <div className="cd-listhead">
             <span
               className="cd-h2"
@@ -870,6 +874,24 @@ export function ConductorPanel({
               >
                 ↪ Connect agent
               </button>
+            )}
+            {!mini && (
+              <span className="cd-seg cd-filters-row" data-testid="conductor-filters">
+                {(['active', 'needs', 'closed'] as const).map((f) => (
+                  <button
+                    key={f}
+                    className={filter === f ? 'on' : ''}
+                    onClick={() => setFilter(f)}
+                    data-testid={`conductor-filter-${f}`}
+                  >
+                    {f === 'active'
+                      ? 'Active'
+                      : f === 'needs'
+                        ? 'Needs you'
+                        : `Closed (${state.sessions.filter((x) => x.status === 'closed').length})`}
+                  </button>
+                ))}
+              </span>
             )}
           </div>
           {connecting && state.unlinked.length > 0 && (
@@ -906,24 +928,6 @@ export function ConductorPanel({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-          )}
-          {!mini && (
-            <span className="cd-seg cd-filters-row" data-testid="conductor-filters">
-              {(['active', 'needs', 'closed'] as const).map((f) => (
-                <button
-                  key={f}
-                  className={filter === f ? 'on' : ''}
-                  onClick={() => setFilter(f)}
-                  data-testid={`conductor-filter-${f}`}
-                >
-                  {f === 'active'
-                    ? 'Active'
-                    : f === 'needs'
-                      ? 'Needs you'
-                      : `Closed (${state.sessions.filter((x) => x.status === 'closed').length})`}
-                </button>
-              ))}
-            </span>
           )}
           {(mini ? groups.length === 0 : flat.length === 0) && (
             <p className="cd-hint">

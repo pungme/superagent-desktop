@@ -20374,7 +20374,7 @@ button.easy-run-agent {
   animation-name: cd-pulse-back;
 }
 @keyframes cd-pulse-out {
-  0% { opacity: 0; transform: translate(-14px, 0) scale(0.7); }
+  0% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
   12% { opacity: 1; transform: translate(0, 0) scale(1); }
   82% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
   100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
@@ -20383,7 +20383,7 @@ button.easy-run-agent {
   0% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
   18% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
   88% { opacity: 1; transform: translate(0, 0) scale(1); }
-  100% { opacity: 0; transform: translate(-14px, 0) scale(0.7); }
+  100% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
 }
 /* The ring on the Conductor's own node, as a pulse leaves or lands. */
 .cd-ping {
@@ -20715,12 +20715,313 @@ html[data-win-hidden] .cd-tree *::after {
   box-shadow: 0 0 7px 2px rgba(91, 141, 239, 0.8);
   animation-name: cr-flow-card;
 }
+
+/* ── The Conductor view's layout: outer padding, a gutter that holds the connection ───────────
+   The chat is a floating card with the same margin as everything else. A node sits on its right
+   edge; the wire curves out of it across the gutter into the spine, which runs down beside the
+   agents column and bends into each card's dot. Header, search and cards share one left edge. */
+.split-main.conductor {
+  padding: 22px;
+}
+.split-main.conductor .split-side-chat {
+  box-shadow:
+    0 12px 32px -10px rgba(0, 0, 0, 0.2),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.split-main.conductor .cd-list.cards {
+  --gut: 48px; /* chat edge to the cards' left edge */
+  --wire: rgba(127, 127, 127, 0.62);
+  padding: 4px 14px 22px 0;
+  scrollbar-gutter: stable;
+}
+.split-main.conductor .cd-list.mini {
+  --gut: 14px;
+}
+/* The narrow list keeps its straight trunk. */
+.split-main.conductor .cd-tree.mini {
+  --wire: rgba(127, 127, 127, 0.62);
+  padding-left: calc(var(--gut) + 18px);
+}
+.split-main.conductor .cd-tree.mini::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: calc(var(--gut) + 4px);
+  height: 1.5px;
+  background: var(--wire);
+  pointer-events: none;
+}
+.split-main.conductor .cd-tree.mini .cd-spine { left: calc(var(--gut) + 5px); }
+.split-main.conductor .cd-tree.mini .cd-root { left: calc(var(--gut) + 1px); }
+.split-main.conductor .cd-tree.mini .cd-pulse {
+  left: calc(var(--gut) + 1.5px);
+  --sx: calc(-1 * var(--gut) - 4px);
+}
+.split-main.conductor .cd-tree.mini .cd-ping { left: calc(var(--gut) + 1px); }
+
+/* Header row: AGENTS and its count on the left, the filter tabs on the right. */
+.split-main.conductor .cd-list.cards .cd-listhead {
+  gap: 10px 12px;
+  padding: 6px 0 4px var(--gut);
+}
+.split-main.conductor .cd-list.cards .cd-filters-row {
+  margin: 0;
+  align-self: auto;
+}
+.split-main.conductor .cd-list.cards .cd-search {
+  width: auto;
+  margin: 12px 0 4px var(--gut);
+  padding: 8px 12px;
+}
+.split-main.conductor .cd-list.cards .cd-hint,
+.split-main.conductor .cd-list.cards .cd-connect-pop {
+  margin: 4px 0 12px var(--gut);
+}
+
+/* The tree: cards start at --gut; the spine runs 15px to their left; the node is on the chat edge. */
+.cd-tree.cards {
+  padding: 18px 8px 8px var(--gut);
+  overflow-x: clip;
+  overflow-y: visible;
+}
+.cd-tree.cards .cd-root {
+  left: -1px;
+  top: 3.5px;
+  width: 11px;
+  height: 11px;
+  background: var(--bg-content, #fff);
+  border: 2px solid var(--wire);
+  box-sizing: border-box;
+  box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.16);
+  z-index: 2;
+}
+/* The wire from the node: across the gutter, curving down into the spine. */
+.cd-tree.cards::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 8.25px;
+  width: calc(var(--gut) - 15px - 9px + 0.75px);
+  height: 18px;
+  border-top: 1.5px solid var(--wire);
+  border-right: 1.5px solid var(--wire);
+  border-top-right-radius: 16px;
+  pointer-events: none;
+}
+.cd-tree.cards .cd-spine {
+  left: calc(var(--gut) - 15px);
+  top: 26px;
+}
+.cd-tree.cards .cd-pulse {
+  left: calc(var(--gut) - 15px - 3px);
+  --sx: calc(-1 * var(--gut) + 20px);
+}
+.cd-tree.cards .cd-ping {
+  left: -1px;
+  top: 3.5px;
+  width: 11px;
+  height: 11px;
+}
+
+/* Cards: room to breathe. */
+.cd-tree.cards .cr {
+  margin: 0 0 14px;
+  border-radius: 16px;
+}
+.cd-tree.cards .cr-open {
+  padding: 16px 16px 14px 18px;
+  border-radius: 16px;
+}
+.cd-tree.cards .cr-main {
+  gap: 6px;
+}
+.cd-tree.cards .cr-top {
+  gap: 10px;
+}
+.cd-tree.cards .cr-top .cr-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.cd-tree.cards .cr-title {
+  font-size: 15px;
+  letter-spacing: -0.1px;
+}
+/* The lines under the title line up with the title, not the tile. */
+.cd-tree.cards .cr-line,
+.cd-tree.cards .cr-chips,
+.cd-tree.cards .cr-when {
+  margin-left: 42px;
+}
+.cd-tree.cards .cr-when {
+  font-size: 12px;
+}
+.cd-tree.cards .cr-line {
+  font-size: 13px;
+}
+.cd-tree.cards .cr-chips {
+  gap: 6px;
+}
+.cd-tree.cards .cr-pics {
+  padding: 0 16px 14px 18px;
+}
+.cd-tree.cards .cr-pics .at-strip {
+  flex-wrap: wrap;
+  height: auto;
+}
+.cd-tree.cards .cr-ask {
+  margin: 0 16px 16px 18px;
+  padding: 12px;
+  gap: 8px 12px;
+}
+.cd-tree.cards .cr > .cd-kept {
+  margin: 0 16px 14px 18px;
+}
+.cd-tree.cards .cr-more {
+  padding: 0 16px 14px 60px;
+}
+.cd-tree.cards .cr-actions {
+  top: 12px;
+  right: 14px;
+}
+/* The dot sits on the card's edge at the title's height. */
+.cd-tree.cards .cr-dot {
+  top: 21px;
+}
+.cd-tree.cards .cr::before {
+  top: -4px;
+  height: 30px;
+}
+.cd-tree.cards .cr-flow {
+  animation-name: cr-flow-card;
+}
 @keyframes cr-flow-card {
   0% { opacity: 0; transform: translate(0, 0); }
   10% { opacity: 1; }
-  45% { opacity: 1; transform: translate(0, 24px); }
-  70% { opacity: 0.95; transform: translate(7px, 25px); }
-  85%, 100% { opacity: 0; transform: translate(17px, 25px); }
+  45% { opacity: 1; transform: translate(0, 29px); }
+  70% { opacity: 0.95; transform: translate(7px, 30px); }
+  85%, 100% { opacity: 0; transform: translate(17px, 30px); }
+}
+
+/* The drag handle in the gutter: a wide hit area, a quiet line and grip when it matters. */
+.split-main.conductor .split-side.desk {
+  position: relative;
+}
+.split-main.conductor > .split-side.split-side-chat.cd-wide {
+  min-width: 320px;
+  max-width: calc(100% - 360px);
+  transition: none; /* follows the pointer exactly while it is dragged */
+}
+.cd-split-handle {
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.cd-split-handle::before {
+  content: '';
+  position: absolute;
+  left: 13px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent, #4c8dff);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.cd-split-handle::after {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  width: 6px;
+  height: 34px;
+  margin-top: -17px;
+  border-radius: 3px;
+  background: var(--bg-panel, #fff);
+  border: 1px solid var(--text-tertiary);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.cd-split-handle:hover::before,
+.cd-split-handle:focus-visible::before,
+.cd-split-handle.dragging::before {
+  opacity: 0.55;
+}
+.cd-split-handle:hover::after,
+.cd-split-handle:focus-visible::after,
+.cd-split-handle.dragging::after {
+  opacity: 1;
+}
+.-split-handle.dragging::before {
+  opacity: 0.7;
+}
+body.cd-resizing {
+  cursor: col-resize !important;
+  user-select: none;
+}
+body.cd-resizing * {
+  cursor: col-resize !important;
+}
+
+/* A tight agents column (a narrow window): a smaller gutter and padding, and the status pill
+   drops below the title instead of squeezing it. */
+.split-main.conductor .cd {
+  container-type: inline-size;
+  container-name: cdcol;
+}
+.cd-seg button {
+  white-space: nowrap;
+}
+.cd-tree.cards .cr-top {
+  flex-wrap: wrap;
+}
+.cd-tree.cards .cr-title {
+  flex: 1 1 96px;
+}
+@container cdcol (max-width: 460px) {
+  .split-main.conductor .cd-list.cards {
+    overflow-x: hidden;
+  }
+  .cd-list.cards .cd-seg {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .cd-list.cards .cd-seg button {
+    padding: 3px 6px;
+    font-size: 11.5px;
+  }
+  .split-main.conductor .cd-list.cards {
+    --gut: 34px;
+    padding-right: 10px;
+  }
+  .cd-tree.cards .cr-open {
+    padding: 14px 12px 12px 14px;
+  }
+  .cd-tree.cards .cr-line,
+  .cd-tree.cards .cr-chips,
+  .cd-tree.cards .cr-when {
+    margin-left: 0;
+  }
+  .cd-tree.cards .cr-pill {
+    margin-left: 0;
+    order: 3;
+  }
+  .cd-tree.cards .cr-pics,
+  .cd-tree.cards .cr-ask {
+    margin-left: 14px;
+    padding-left: 0;
+  }
+  .cd-tree.cards .cr-ask {
+    padding: 12px;
+  }
 }
 
 /* Settings → Keyboard */
