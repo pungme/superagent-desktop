@@ -112,6 +112,22 @@ export function setGeneratingProbe(fn: (chatId: string) => boolean): void {
   isGenerating = fn
 }
 
+/**
+ * The cleanup of finished agents (conductor-cleanup.ts), handed in from index.ts like the other
+ * probes: what a card says about it, and a nudge when an agent closes or finishes.
+ */
+type CardInfo = { removesInDays?: number; keptReason?: string; folderGone?: boolean }
+let cardInfo: (chatId: string, closedAt: number | null, updatedAt: number, cwd: string | null) => CardInfo =
+  () => ({})
+let pokeFolderCleanup: () => void = () => undefined
+export function setCleanupProbes(p: {
+  cardInfo: typeof cardInfo
+  poke: () => void
+}): void {
+  cardInfo = p.cardInfo
+  pokeFolderCleanup = p.poke
+}
+
 /** Whether a chat was stopped on purpose a moment ago; handed in by index.ts like the probe above. */
 let stoppedProbe: (chatId: string) => boolean = () => false
 export function setStoppedProbe(fn: (chatId: string) => boolean): void {
@@ -588,6 +604,8 @@ export function watchConductor(
         if (text && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
           recordSession(chatId)
+          // Done now: its folder goes after the grace, if it is safe.
+          pokeFolderCleanup()
           void (async () => {
             // A reviewer's verdict is routed before the promise reminder, which it makes redundant.
             const wasReviewer = await handleReviewTurn(chatId, text, send)
@@ -806,7 +824,9 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keepNote: r.keepNote || undefined,
       account: accountNameOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.
-      review: r.review ?? undefined
+      review: r.review ?? undefined,
+      // A closed card says when the cleanup removes it, or why it was kept.
+      ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd)
     }
   })
 }
@@ -1680,6 +1700,8 @@ const cue = (workspaceId: string, chatId: string, kind: 'send' | 'spawn'): void 
 }
 
 const changed = (workspaceId: string): void => {
+  // An agent closed or finished: its folder may be due for the fast cleanup.
+  pokeFolderCleanup()
   broadcastToWindows('conductor:changed', { workspaceId })
   broadcastToWindows('projects:changed', {})
 }

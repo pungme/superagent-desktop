@@ -1,5 +1,12 @@
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { ConductorSession } from '../shared/conductor'
+import type {
+  ConductorCleanupView,
+  ConductorCleanupPreviewItem,
+  ConductorFolderItem,
+  ConductorFoldersView,
+  FolderChoice
+} from '../shared/conductor-cleanup'
 import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
@@ -1371,6 +1378,28 @@ export interface CoveApi {
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
+  /** Cleaning up old finished agents (main/conductor-cleanup.ts). */
+  conductorCleanupView: (workspaceId: string) => Promise<ConductorCleanupView>
+  conductorCleanupSetDays: (days: number) => Promise<number>
+  conductorCleanupPreview: (days: number) => Promise<ConductorCleanupPreviewItem[]>
+  conductorCleanupRun: (
+    days: number,
+    only?: string[]
+  ) => Promise<{ removed: number; freed: number; kept: number }>
+  conductorCleanupFirst: (
+    choice: 'now' | 'keep'
+  ) => Promise<{ removed: number; freed: number; kept: number } | null>
+  conductorCleanupTold: (chatIds: string[]) => Promise<void>
+  conductorCleanupKeep: (chatId: string) => Promise<void>
+  conductorCleanupDiscard: (chatId: string) => Promise<{ ok: boolean; reason?: string }>
+  conductorCleanupDismiss: (workspaceId: string) => Promise<void>
+  /** The fast layer: finished agents' folders (main/conductor-cleanup.ts). */
+  conductorFolders: () => Promise<ConductorFoldersView>
+  conductorFoldersSet: (choice: FolderChoice) => Promise<FolderChoice>
+  conductorFoldersPreview: () => Promise<ConductorFolderItem[]>
+  conductorFoldersRun: (
+    only?: string[]
+  ) => Promise<{ cleaned: number; freed: number; kept: number }>
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   /** The Conductor sent to an agent or started one: the panel runs a pulse down the wire. */
   onConductorCue: (
@@ -2128,6 +2157,19 @@ const cove: CoveApi = {
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
+  conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),
+  conductorCleanupSetDays: (d) => ipcRenderer.invoke('conductor:cleanup-set-days', d),
+  conductorCleanupPreview: (d) => ipcRenderer.invoke('conductor:cleanup-preview', d),
+  conductorCleanupRun: (d, only) => ipcRenderer.invoke('conductor:cleanup-run', d, only),
+  conductorCleanupFirst: (c) => ipcRenderer.invoke('conductor:cleanup-first', c),
+  conductorCleanupTold: (ids) => ipcRenderer.invoke('conductor:cleanup-told', ids),
+  conductorCleanupKeep: (id) => ipcRenderer.invoke('conductor:cleanup-keep', id),
+  conductorCleanupDiscard: (id) => ipcRenderer.invoke('conductor:cleanup-discard', id),
+  conductorCleanupDismiss: (ws) => ipcRenderer.invoke('conductor:cleanup-dismiss', ws),
+  conductorFolders: () => ipcRenderer.invoke('conductor:folders'),
+  conductorFoldersSet: (c) => ipcRenderer.invoke('conductor:folders-set', c),
+  conductorFoldersPreview: () => ipcRenderer.invoke('conductor:folders-preview'),
+  conductorFoldersRun: (only) => ipcRenderer.invoke('conductor:folders-run', only),
   onConductorChanged: (cb) =>
     subscribe('conductor:changed', (p) => cb(p as { workspaceId: string })),
   onConductorCue: (cb) =>

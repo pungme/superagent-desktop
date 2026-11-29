@@ -376,6 +376,12 @@ export async function ensureChatBranch(projectPath: string, hint: string): Promi
  * a second after the delete. If the chat is gone by the time its branch exists,
  * throw the branch away too.
  */
+/** Told when a chat gets a copy (index.ts hands in the Conductor's cleanup; no import cycle). */
+let onCut: ((chatId: string, cwd: string) => void) | null = null
+export function setChatCutProbe(fn: ((chatId: string, cwd: string) => void) | null): void {
+  onCut = fn
+}
+
 export async function cutChatBranch(
   chatId: string,
   projectPath: string,
@@ -390,6 +396,11 @@ export async function cutChatBranch(
     return null
   }
   setChatCwd(chatId, cwd)
+  try {
+    onCut?.(chatId, cwd)
+  } catch {
+    // only a notice
+  }
   return cwd
 }
 

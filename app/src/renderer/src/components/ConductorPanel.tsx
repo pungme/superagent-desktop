@@ -25,6 +25,8 @@ import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { Lightbox, type Shown } from './ChatImages'
 import { summaryLine } from '../../../shared/agent-images'
 import { createPortal } from 'react-dom'
+import { CleanupPreview, ConductorCleanupNotices, FoldersLine } from './ConductorCleanup'
+import { removesIn } from '../../../shared/conductor-cleanup'
 
 /** Mini row: a tiny dot, and the pictures in a card beside the row while it is hovered. */
 function MiniImages({
@@ -111,6 +113,13 @@ export function ConductorPanel({
   const [pullError, setPullError] = useState('')
   // Closed starts folded; a search opens it. Which rows show their detail; which show their command.
   const [closedOpen, setClosedOpen] = useState(false)
+  const [cleanOpen, setCleanOpen] = useState(false)
+  // Clean up now uses the saved days; with auto Off it previews the default.
+  const [cleanDays, setCleanDays] = useState(30)
+  useEffect(() => {
+    if (!cleanOpen) return
+    void window.cove.conductorCleanupView(workspaceId).then((v) => setCleanDays(v.days || 30))
+  }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<AgentFilter>('active')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -588,7 +597,14 @@ export function ConductorPanel({
                 key,
                 s.ticket != null ? ticketLabel(s.ticket) : '',
                 s.messages ? `${s.messages.toLocaleString()} msgs` : '',
-                when(s.updatedAt)
+                when(s.updatedAt),
+                // The cleanup of finished agents: why one is kept, when a closed one goes, or that
+                // its folder already went (its next message cuts a fresh one).
+                s.keptReason ??
+                  (s.status === 'closed' && s.removesInDays != null
+                    ? removesIn(s.removesInDays)
+                    : ''),
+                s.folderGone ? 'folder cleaned up' : ''
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -910,6 +926,28 @@ export function ConductorPanel({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+          )}
+          {!mini && <FoldersLine compact />}
+          {!mini && (
+            <ConductorCleanupNotices
+              workspaceId={workspaceId}
+              onReview={(id) => {
+                setPicked(id)
+                setInspecting(id)
+              }}
+            />
+          )}
+          {filter === 'closed' && !mini && (
+            <div className="cc-closed-tools">
+              <button
+                className="cc-link"
+                data-testid="cleanup-open"
+                onClick={() => setCleanOpen((v) => !v)}
+              >
+                {cleanOpen ? 'Hide clean-up' : 'Clean up old agents now…'}
+              </button>
+              {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
+            </div>
           )}
           {(mini ? groups.length === 0 : flat.length === 0) && (
             <p className="cd-hint">

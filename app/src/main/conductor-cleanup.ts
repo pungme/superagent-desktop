@@ -1,0 +1,704 @@
+import { execFile } from 'child_process'
+import { ipcMain } from 'electron'
+import { appendChatEvent, deleteChat, getDb, kvGet, kvSet, markPendingBranch } from './store'
+import { forgetGit } from './session-git'
+import { broadcastToWindows } from './util'
+import {
+  agentFolders,
+  applyCleanup,
+  applyFolderCleanup,
+  discardAgent,
+  planFolders,
+  type FolderRunResult,
+  lineFor,
+  planCleanup,
+  startSchedule,
+  type Deps,
+  type PlanItem,
+  type RunResult
+} from './conductor-cleanup-core'
+import {
+  CLEANUP_EVERY_MS,
+  CLEANUP_FIRST_MS,
+  clockStart,
+  daysLeft,
+  FOLDER_EVERY_MS,
+  folderGraceMs,
+  formatBytes,
+  keptLabel,
+  normalizeDays,
+  normalizeFolderChoice,
+  type ConductorFolderItem,
+  type ConductorFoldersView,
+  type FolderChoice,
+  type ConductorCleanupPreviewItem as PreviewItem,
+  type ConductorCleanupProposal,
+  type ConductorCleanupView as CleanupView,
+  type RefuseReason
+} from '../shared/conductor-cleanup'
+
+/**
+ * Cleaning up old finished Conductor agents (2.1.3): the wiring. The rules are in
+ * shared/conductor-cleanup.ts, the work in conductor-cleanup-core.ts.
+ *
+ * One setting per Mac (`conductor.cleanupDays`, 0 is Off, default 30). A background job at launch
+ * and every 12 hours judges each closed (or Done and idle) agent older than that: its folder and
+ * branch go only when safe, then its record, after one history line has gone to the Conductor's
+ * memory. The first time it would delete anything it asks instead (`first: 'ask'`), in the
+ * Conductor view. An agent with unmerged or uncommitted work is never deleted: it is kept and
+ * the person is told once.
+ */
+const DAYS_KEY = 'conductor.cleanupDays'
+/**
+ * Reasons that only mean "this agent never had a copy of its own" (it worked in the project folder,
+ * or somewhere that is not a Superagent worktree): it is never touched, and it is not news either.
+ * Such a chat may be the person's own chat they connected, so its record is never deleted.
+ */
+const NOT_A_COPY: RefuseReason[] = ['project-folder', 'outside-worktrees']
+const STATE_KEY = 'conductor.cleanupState'
+
+interface Kept {
+  reason: RefuseReason
+  workspaceId: string
+  since: number
+  /** The person has seen it (dismissed the banner, or chose Review / Keep). */
+  told: boolean
+}
+
+interface State {
+  first: 'ask' | 'ok' | 'keep'
+  proposal: ConductorCleanupProposal | null
+  kept: Record<string, Kept>
+  /** Chats the person chose to Keep: never cleaned automatically. */
+  exempt: string[]
+  /** The last run's line per project, shown in its Conductor chat until dismissed. */
+  lines: Record<string, { text: string; at: number }>
+  /** Fast layer: finished agents whose folder stays, and why ("kept: unsaved work"). */
+  folderKept: Record<string, RefuseReason>
+  /** Fast layer: agents whose folder went (and its branch); cleared when a fresh one is cut. */
+  folderGone: Record<string, { at: number; branch: string | null; workspaceId: string }>
+}
+
+const blank = (): State => ({
+  first: 'ask',
+  proposal: null,
+  kept: {},
+  exempt: [],
+  lines: {},
+  folderKept: {},
+  folderGone: {}
+})
+
+// Read for every row of every list a window asks for: held in memory, written through.
+let memo: State | null = null
+
+function read(): State {
+  if (memo) return structuredClone(memo)
+  try {
+    const raw = kvGet(STATE_KEY)
+    memo = raw ? { ...blank(), ...(JSON.parse(raw) as Partial<State>) } : blank()
+  } catch {
+    memo = blank()
+  }
+  return structuredClone(memo)
+}
+
+function write(s: State): void {
+  memo = structuredClone(s)
+  kvSet(STATE_KEY, JSON.stringify(s))
+}
+
+/** Tests only. */
+export function _resetCleanupMemo(): void {
+  memo = null
+}
+
+export function cleanupDays(): number {
+  return normalizeDays(kvGet(DAYS_KEY))
+}
+
+const FOLDER_KEY = 'conductor.folderCleanup'
+export function folderChoice(): FolderChoice {
+  return normalizeFolderChoice(kvGet(FOLDER_KEY))
+}
+
+// --- Dependencies on the machine ---------------------------------------------------------------
+
+let busyProbe: (chatId: string) => boolean = () => false
+export function setCleanupBusyProbe(fn: (chatId: string) => boolean): void {
+  busyProbe = fn
+}
+
+const sizeOf = (path: string): Promise<number> =>
+  new Promise((resolve) =>
+    execFile('du', ['-sk', path], { timeout: 60_000 }, (err, out) => {
+      const kb = Number(/^\s*(\d+)/.exec(out ?? '')?.[1])
+      resolve(err || !Number.isFinite(kb) ? 0 : kb * 1024)
+    })
+  )
+
+/** Working folders of every process (one lsof for the whole run). null when it could not look. */
+const cwdsInUse = (): Promise<string[] | null> =>
+  new Promise((resolve) =>
+    execFile(
+      'lsof',
+      ['-d', 'cwd', '-Fpn'],
+      { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+      // lsof exits 1 when some process could not be read; what it did list is still good.
+      (_err, out) => {
+        const paths = (out ?? '')
+          .split('\n')
+          .filter((l) => l.startsWith('n'))
+          .map((l) => l.slice(1))
+        resolve(paths.length ? paths : null)
+      }
+    )
+  )
+
+function realDeps(): Deps {
+  return {
+    now: () => Date.now(),
+    isRunning: (id) => busyProbe(id),
+    cwdsInUse,
+    sizeOf,
+    removeCopy: async (project, wt) => {
+      const { removeCopy } = await import('./chat-copy')
+      return removeCopy(project, wt)
+    },
+    deleteChat,
+    forgetGit,
+    wasCleaned: (id) => !!read().folderGone[id],
+    detached: (id) => {
+      // The next message, from the window or the phone, cuts a fresh folder from main.
+      markPendingBranch(id)
+    }
+  }
+}
+
+let override: Deps | null = null
+/** Tests only: run with stand-ins for the machine. */
+export function _setCleanupDeps(d: Deps | null): void {
+  override = d
+}
+const deps = (): Deps => override ?? realDeps()
+
+// --- What the windows see ---------------------------------------------------------------------
+
+const toPreview = (i: PlanItem): PreviewItem => ({
+  chatId: i.chatId,
+  workspaceId: i.workspaceId,
+  project: i.project,
+  title: i.title,
+  ticket: i.ticket,
+  state: i.state,
+  idleDays: i.idleDays,
+  bytes: i.bytes,
+  safe: i.verdict.safe,
+  label: i.verdict.safe ? undefined : keptLabel(i.verdict.reason)
+})
+
+let running = false
+
+function titleOf(chatId: string): string {
+  const r = getDb().prepare('SELECT title FROM chats WHERE id = ?').get(chatId) as
+    { title: string | null } | undefined
+  return r?.title ?? ''
+}
+
+function stillClosed(chatId: string): boolean {
+  const r = getDb().prepare('SELECT conductorClosedAt AS c FROM chats WHERE id = ?').get(chatId) as
+    { c: number | null } | undefined
+  return r?.c != null
+}
+
+export function cleanupView(workspaceId: string): CleanupView {
+  const s = read()
+  return {
+    days: cleanupDays(),
+    first: s.first,
+    proposal: s.proposal,
+    keptNotice: Object.entries(s.kept)
+      .filter(([id, k]) => !k.told && stillClosed(id))
+      .map(([chatId, k]) => ({
+        chatId,
+        workspaceId: k.workspaceId,
+        title: titleOf(chatId),
+        label: keptLabel(k.reason)
+      })),
+    line: s.lines[workspaceId]?.text ?? null,
+    running
+  }
+}
+
+/** Closed cards: "removes in N days", or why it is kept. Absent when auto is Off. */
+export function cardInfo(
+  chatId: string,
+  closedAt: number | null,
+  updatedAt: number,
+  cwd: string | null = null
+): { removesInDays?: number; keptReason?: string; folderGone?: boolean } {
+  const s = read()
+  const gone = s.folderGone[chatId] ? { folderGone: true } : {}
+  const k = s.kept[chatId]
+  if (k && closedAt != null) return { keptReason: keptLabel(k.reason), ...gone }
+  // The fast layer kept its folder: shown on a finished agent, closed or Done.
+  const fk = s.folderKept[chatId]
+  const folder = fk ? { keptReason: keptLabel(fk) } : {}
+  const days = cleanupDays()
+  // Working somewhere that is not a copy of its own (the project folder): never cleaned up.
+  const ownCopy = !cwd || cwd.includes('/.worktrees/')
+  if (days <= 0 || closedAt == null || s.exempt.includes(chatId) || !ownCopy)
+    return { ...folder, ...gone }
+  return {
+    removesInDays: daysLeft(clockStart({ closedAt, updatedAt }), days, Date.now()),
+    ...folder,
+    ...gone
+  }
+}
+
+function changedAll(workspaceIds: Iterable<string>): void {
+  for (const workspaceId of new Set(workspaceIds))
+    broadcastToWindows('conductor:changed', { workspaceId })
+  broadcastToWindows('projects:changed', {})
+}
+
+/** What a run would do, for the person to read first. Changes nothing. */
+export async function previewCleanup(days: number): Promise<PreviewItem[]> {
+  const s = read()
+  const items = await planCleanup(getDb(), days, deps(), new Set(s.exempt))
+  return items.map(toPreview).sort((a, b) => b.bytes - a.bytes)
+}
+
+function noteKept(s: State, r: RunResult): void {
+  const now = Date.now()
+  for (const k of r.kept) {
+    if (NOT_A_COPY.includes(k.reason)) {
+      delete s.kept[k.chatId]
+      continue
+    }
+    const was = s.kept[k.chatId]
+    s.kept[k.chatId] = {
+      reason: k.reason,
+      workspaceId: k.workspaceId,
+      since: was?.since ?? now,
+      // A different reason is news again.
+      told: was && was.reason === k.reason ? was.told : false
+    }
+  }
+  for (const gone of r.removed) delete s.kept[gone.chatId]
+}
+
+function postLines(s: State, r: RunResult): string[] {
+  const touched = new Set<string>()
+  for (const w of new Set([...r.removed, ...r.kept].map((x) => x.workspaceId))) {
+    const text = lineFor(r, w)
+    if (!text) continue
+    s.lines[w] = { text, at: Date.now() }
+    const main = getDb()
+      .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
+      .get(w) as { id: string | null } | undefined
+    if (main?.id) {
+      try {
+        appendChatEvent(main.id, 'assistant', { kind: 'assistant', text })
+      } catch {
+        // the line is also shown in the chat by the view
+      }
+    }
+    touched.add(w)
+  }
+  return [...touched]
+}
+
+/** Do a run now for the given chats (or everything due). Used by the job and by Clean up now. */
+export async function runCleanup(days: number, only: string[] | null): Promise<RunResult | null> {
+  if (running || days <= 0) return null
+  running = true
+  broadcastToWindows('conductor:cleanup-running', { running: true })
+  try {
+    const s0 = read()
+    const all = await applyCleanup(getDb(), days, deps(), only, new Set(s0.exempt))
+    const r: RunResult = { ...all, kept: all.kept.filter((k) => !NOT_A_COPY.includes(k.reason)) }
+    // Read again: the state may have changed while it ran (Keep pressed, days changed).
+    const s = read()
+    noteKept(s, r)
+    s.proposal = null
+    const workspaces = postLines(s, r)
+    write(s)
+    changedAll([
+      ...workspaces,
+      ...r.kept.map((k) => k.workspaceId),
+      ...r.removed.map((k) => k.workspaceId)
+    ])
+    return r
+  } finally {
+    running = false
+    broadcastToWindows('conductor:cleanup-running', { running: false })
+  }
+}
+
+/**
+ * The scheduled run. With auto on: closed agents with unmerged work are marked kept; and when
+ * something would be deleted for the first time, a proposal is made for the person instead.
+ */
+export async function autoRun(): Promise<RunResult | null | 'asked'> {
+  const days = cleanupDays()
+  if (days <= 0) return null
+  const s = read()
+  if (s.first === 'keep') return null
+  if (s.first === 'ask') {
+    if (running) return null
+    const plan = await planCleanup(getDb(), days, deps(), new Set(s.exempt))
+    const safe = plan.filter((i) => i.verdict.safe)
+    const kept = plan.filter((i) => !i.verdict.safe && !NOT_A_COPY.includes(i.verdict.reason))
+    // Kept ones are marked now (nothing is deleted by marking), so they are told about too.
+    const fresh = read()
+    noteKept(fresh, {
+      days,
+      removed: [],
+      kept: kept.map((i) => ({
+        chatId: i.chatId,
+        workspaceId: i.workspaceId,
+        title: i.title,
+        reason: (i.verdict as { reason: RefuseReason }).reason
+      })),
+      freed: 0
+    })
+    fresh.proposal = safe.length
+      ? {
+          at: Date.now(),
+          days,
+          bytes: safe.reduce((n, i) => n + i.bytes, 0),
+          items: safe.map((i) => ({
+            chatId: i.chatId,
+            title: i.title,
+            project: i.project,
+            bytes: i.bytes
+          })),
+          kept: kept.map((i) => ({
+            chatId: i.chatId,
+            title: i.title,
+            label: i.verdict.safe ? '' : keptLabel(i.verdict.reason)
+          }))
+        }
+      : null
+    write(fresh)
+    changedAll(plan.map((i) => i.workspaceId))
+    return 'asked'
+  }
+  return runCleanup(days, null)
+}
+
+// --- Choices ---------------------------------------------------------------------------------
+
+export async function setCleanupDays(raw: unknown): Promise<number> {
+  const days = normalizeDays(raw)
+  kvSet(DAYS_KEY, String(days))
+  const s = read()
+  // A proposal made for other days is stale.
+  if (s.proposal) {
+    s.proposal = null
+    write(s)
+  }
+  if (days > 0 && s.first === 'keep') {
+    s.first = 'ask'
+    write(s)
+  }
+  broadcastToWindows('conductor:changed', {})
+  if (days > 0 && s.first === 'ask') void autoRun().catch(() => undefined)
+  return days
+}
+
+/** The first-run question: 'now' cleans up and lets it run quietly after; 'keep' turns it off. */
+export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult | null> {
+  const s = read()
+  if (choice === 'keep') {
+    s.first = 'keep'
+    s.proposal = null
+    write(s)
+    kvSet(DAYS_KEY, '0')
+    changedAll([])
+    return null
+  }
+  s.first = 'ok'
+  s.proposal = null
+  write(s)
+  return runCleanup(cleanupDays() || 30, null)
+}
+
+/** The kept notice was seen: stop showing it. The closed card keeps its label. */
+export function markTold(chatIds: string[]): void {
+  const s = read()
+  for (const id of chatIds) if (s.kept[id]) s.kept[id].told = true
+  write(s)
+  changedAll(chatIds.map((id) => s.kept[id]?.workspaceId).filter((x): x is string => !!x))
+}
+
+/** Keep: never cleaned automatically, and no more notice about it. */
+export function keepForever(chatId: string): void {
+  const s = read()
+  const ws = s.kept[chatId]?.workspaceId
+  if (!s.exempt.includes(chatId)) s.exempt.push(chatId)
+  delete s.kept[chatId]
+  write(s)
+  changedAll(ws ? [ws] : [])
+}
+
+/** Discard: the person's own word. Folder (when it is a worktree of the project) and record go. */
+export async function discardKept(chatId: string): Promise<{ ok: boolean; reason?: string }> {
+  const ws = getDb().prepare('SELECT workspaceId FROM chats WHERE id = ?').get(chatId) as
+    { workspaceId: string } | undefined
+  const r = await discardAgent(getDb(), chatId, deps())
+  if (r.ok) {
+    const s = read()
+    delete s.kept[chatId]
+    s.exempt = s.exempt.filter((x) => x !== chatId)
+    write(s)
+    changedAll(ws ? [ws.workspaceId] : [])
+  }
+  return r.ok ? { ok: true } : { ok: false, reason: r.reason ? keptLabel(r.reason) : 'unknown' }
+}
+
+export function dismissLine(workspaceId: string): void {
+  const s = read()
+  delete s.lines[workspaceId]
+  write(s)
+  changedAll([workspaceId])
+}
+
+// --- The fast layer: a finished agent's folder ------------------------------------------------
+
+let folderBusy = false
+
+function mainOf(workspaceId: string): string | null {
+  const r = getDb()
+    .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
+    .get(workspaceId) as { id: string | null } | undefined
+  return r?.id ?? null
+}
+
+/** A line in the project's Conductor chat (Main), where the person reads what the Conductor did. */
+function sayInMain(workspaceId: string, text: string): void {
+  const main = mainOf(workspaceId)
+  if (!main) return
+  try {
+    appendChatEvent(main, 'assistant', { kind: 'assistant', text })
+  } catch {
+    // the card still says it
+  }
+  const s = read()
+  s.lines[workspaceId] = { text, at: Date.now() }
+  write(s)
+}
+
+function folderWords(r: FolderRunResult, workspaceId: string): string | null {
+  const done = r.cleaned.filter((x) => x.workspaceId === workspaceId)
+  if (!done.length) return null
+  const freed = done.reduce((n, x) => n + x.bytes, 0)
+  const kept = r.kept.filter((x) => x.workspaceId === workspaceId && !NOT_A_COPY.includes(x.reason))
+  const unsaved = kept.filter((k) => k.reason === 'dirty').length
+  const rescued = done.filter((x) => x.rescued).length
+  return (
+    `Cleaned up the folder${done.length === 1 ? '' : 's'} of ${done.length} finished agent${done.length === 1 ? '' : 's'}` +
+    `${freed > 0 ? `, freed ${formatBytes(freed)}` : ''}. They keep their chats; a new message gives them a fresh folder from main.` +
+    `${rescued ? ` Their .superagent files were moved to the project's .superagent/from-agents.` : ''}` +
+    `${unsaved ? ` Kept ${unsaved} with unsaved work.` : ''}`
+  )
+}
+
+/** One pass of the fast layer. `only`/`manual`: Clean up now, all finished agents, no grace. */
+export async function runFolderCleanup(
+  opts: { only?: string[]; manual?: boolean } = {}
+): Promise<FolderRunResult | null> {
+  const grace = opts.manual ? null : folderGraceMs(folderChoice())
+  if (!opts.manual && grace == null) return null
+  if (folderBusy) return null
+  folderBusy = true
+  try {
+    const r = await applyFolderCleanup(
+      getDb(),
+      grace,
+      deps(),
+      opts.only ?? null,
+      new Set(read().exempt)
+    )
+    const s = read()
+    for (const k of r.kept) {
+      if (NOT_A_COPY.includes(k.reason)) delete s.folderKept[k.chatId]
+      else s.folderKept[k.chatId] = k.reason
+    }
+    for (const c of r.cleaned) {
+      delete s.folderKept[c.chatId]
+      s.folderGone[c.chatId] = { at: Date.now(), branch: null, workspaceId: c.workspaceId }
+    }
+    write(s)
+    const touched = new Set([...r.cleaned, ...r.kept].map((x) => x.workspaceId))
+    for (const w of touched) {
+      const line = folderWords(r, w)
+      if (line) sayInMain(w, line)
+    }
+    if (r.cleaned.length) usage = null
+    changedAll(touched)
+    return r
+  } finally {
+    folderBusy = false
+  }
+}
+
+let pokeTimer: ReturnType<typeof setTimeout> | null = null
+/**
+ * Something changed in a Conductor (an agent closed, finished a turn): look again soon. Cheap when
+ * nothing is due (the database alone answers), so it may be called often.
+ */
+export function pokeFolderCleanup(): void {
+  if (!stop || pokeTimer || folderGraceMs(folderChoice()) == null) return
+  pokeTimer = setTimeout(() => {
+    pokeTimer = null
+    void runFolderCleanup().catch((e) => console.error('[conductor-cleanup] folders', e))
+  }, 5_000)
+  pokeTimer.unref?.()
+}
+
+/**
+ * A chat whose folder the fast layer took got a fresh one (its next message cut it): tell the
+ * Conductor, once, so neither it nor the person wonders where the old branch went.
+ */
+export function freshFolderCut(chatId: string, cwd: string): void {
+  const s = read()
+  const gone = s.folderGone[chatId]
+  if (!gone) return
+  delete s.folderGone[chatId]
+  write(s)
+  const r = getDb().prepare('SELECT title, ticketNumber FROM chats WHERE id = ?').get(chatId) as
+    { title: string | null; ticketNumber: number | null } | undefined
+  const name = `${r?.ticketNumber != null ? `#${r.ticketNumber} ` : ''}${r?.title || 'An agent'}`
+  sayInMain(
+    gone.workspaceId,
+    `${name} got a fresh folder from current main (${cwd.split('/.worktrees/')[1] ?? cwd}); its old one was cleaned up after it finished.`
+  )
+  changedAll([gone.workspaceId])
+}
+
+// The "Folders" line: what the agents' folders take on disk. du walks gigabytes: measured in the
+// background, kept for ten minutes.
+let usage: { at: number; count: number; bytes: number } | null = null
+let measuring: Promise<void> | null = null
+
+function measure(): void {
+  if (measuring) return
+  measuring = (async () => {
+    const list = agentFolders(getDb())
+    let bytes = 0
+    for (const f of list) bytes += await sizeOf(f.cwd)
+    usage = { at: Date.now(), count: list.length, bytes }
+    changedAll([])
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      measuring = null
+    })
+}
+
+export function foldersView(): ConductorFoldersView {
+  if (!usage || Date.now() - usage.at > 10 * 60_000) measure()
+  const count = usage?.count ?? agentFolders(getDb()).length
+  return { choice: folderChoice(), count, bytes: usage ? usage.bytes : null, running: folderBusy }
+}
+
+export async function foldersPreview(): Promise<ConductorFolderItem[]> {
+  const list = await planFolders(getDb(), null, deps(), new Set(read().exempt))
+  return list
+    .filter((i) => !(!i.verdict.safe && NOT_A_COPY.includes(i.verdict.reason)))
+    .map((i) => ({
+      chatId: i.chatId,
+      workspaceId: i.workspaceId,
+      project: i.project,
+      title: i.title,
+      ticket: i.ticket,
+      state: i.state,
+      bytes: i.bytes,
+      safe: i.verdict.safe,
+      label: i.verdict.safe ? undefined : keptLabel(i.verdict.reason)
+    }))
+    .sort((a, b) => b.bytes - a.bytes)
+}
+
+export function setFolderChoice(raw: unknown): FolderChoice {
+  const c = normalizeFolderChoice(raw)
+  kvSet(FOLDER_KEY, c)
+  changedAll([])
+  pokeFolderCleanup()
+  return c
+}
+
+// --- Start ------------------------------------------------------------------------------------
+
+let stop: (() => void) | null = null
+
+/** At launch (after a short wait) and every 12 hours. A test run leaves it alone. */
+export function startConductorCleanup(opts: { busy: (chatId: string) => boolean }): void {
+  setCleanupBusyProbe(opts.busy)
+  if (stop) return
+  if (process.env.COVE_USER_DATA && !process.env.COVE_E2E_CLEANUP) return
+  const quick = !!process.env.COVE_E2E_CLEANUP
+  // The e2e (COVE_E2E_CLEANUP) wants the real scheduled paths, just sooner.
+  const slow = startSchedule(() => autoRun(), {
+    first: quick ? 800 : CLEANUP_FIRST_MS,
+    every: CLEANUP_EVERY_MS
+  })
+  const fast = startSchedule(() => runFolderCleanup(), {
+    first: quick ? 400 : CLEANUP_FIRST_MS / 2,
+    every: quick ? 1500 : FOLDER_EVERY_MS
+  })
+  stop = () => {
+    slow()
+    fast()
+  }
+}
+
+export function registerConductorCleanupIpc(): void {
+  ipcMain.handle('conductor:cleanup-view', (_e, ws: string) => cleanupView(String(ws)))
+  ipcMain.handle('conductor:cleanup-set-days', (_e, d: unknown) => setCleanupDays(d))
+  ipcMain.handle('conductor:cleanup-preview', (_e, d: unknown) =>
+    previewCleanup(normalizeDays(d) || 30)
+  )
+  ipcMain.handle('conductor:cleanup-run', async (_e, d: unknown, only: unknown) => {
+    const ids = Array.isArray(only) ? only.map(String) : null
+    const s = read()
+    if (s.first !== 'ok') {
+      s.first = 'ok'
+      s.proposal = null
+      write(s)
+    }
+    const r = await runCleanup(normalizeDays(d) || 30, ids)
+    return r
+      ? { removed: r.removed.length, freed: r.freed, kept: r.kept.length }
+      : { removed: 0, freed: 0, kept: 0 }
+  })
+  ipcMain.handle('conductor:cleanup-first', (_e, c: unknown) =>
+    answerFirstRun(c === 'keep' ? 'keep' : 'now').then((r) =>
+      r ? { removed: r.removed.length, freed: r.freed, kept: r.kept.length } : null
+    )
+  )
+  ipcMain.handle('conductor:cleanup-told', (_e, ids: unknown) =>
+    markTold(Array.isArray(ids) ? ids.map(String) : [])
+  )
+  ipcMain.handle('conductor:cleanup-keep', (_e, id: string) => keepForever(String(id)))
+  ipcMain.handle('conductor:cleanup-discard', (_e, id: string) => discardKept(String(id)))
+  ipcMain.handle('conductor:cleanup-dismiss', (_e, ws: string) => dismissLine(String(ws)))
+  ipcMain.handle('conductor:folders', () => foldersView())
+  ipcMain.handle('conductor:folders-set', (_e, c: unknown) => setFolderChoice(c))
+  ipcMain.handle('conductor:folders-preview', () => foldersPreview())
+  ipcMain.handle('conductor:folders-run', async (_e, only: unknown) => {
+    const r = await runFolderCleanup({
+      manual: true,
+      only: Array.isArray(only) ? only.map(String) : undefined
+    })
+    return r
+      ? {
+          cleaned: r.cleaned.length,
+          freed: r.freed,
+          kept: r.kept.filter((k) => !NOT_A_COPY.includes(k.reason)).length
+        }
+      : { cleaned: 0, freed: 0, kept: 0 }
+  })
+}

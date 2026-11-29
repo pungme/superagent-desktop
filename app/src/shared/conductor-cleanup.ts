@@ -1,0 +1,375 @@
+/**
+ * Cleaning up old finished Conductor agents: the rules, with no I/O so they can be tested
+ * without a disk, a clock or git. `main/conductor-cleanup.ts` reads the facts and acts on them.
+ *
+ * Two layers, in this order: (a) the agent's git worktree folder and local branch, removed ONLY
+ * when `judgeWorktree` says it is safe; (b) the agent's record (row, summary, transcript), after
+ * one history line has gone to the Conductor's memory. An agent that fails any safety check is
+ * kept whole.
+ */
+
+export const DAY_MS = 86_400_000
+/** What the setting means: 0 is Off. */
+export const CLEANUP_CHOICES = [0, 7, 14, 30, 60, 90] as const
+export const DEFAULT_CLEANUP_DAYS = 30
+export const CLEANUP_EVERY_MS = 12 * 3_600_000
+/** First run after launch: late enough that start-up is done. */
+export const CLEANUP_FIRST_MS = 45_000
+
+/** The setting as stored (a string) or typed (a number): one of the choices, else the default. */
+export function normalizeDays(raw: unknown): number {
+  if (raw == null || raw === '') return DEFAULT_CLEANUP_DAYS
+  const n = typeof raw === 'number' ? raw : Number(String(raw).trim())
+  return (CLEANUP_CHOICES as readonly number[]).includes(n) ? n : DEFAULT_CLEANUP_DAYS
+}
+
+export const daysLabel = (d: number): string => (d === 0 ? 'Off' : `${d} days`)
+
+/** When the clock of a candidate started: when it was closed, or when a Done agent last moved. */
+export function clockStart(c: { closedAt: number | null; updatedAt: number }): number {
+  return c.closedAt ?? c.updatedAt
+}
+
+/** Due once it has been closed (or idle) for MORE than `days`. Off (0) is never due. */
+export function isDue(start: number, days: number, now: number): boolean {
+  return days > 0 && now - start > days * DAY_MS
+}
+
+/** Whole days left before it goes ("removes in 3 days"); 0 means at the next run. */
+export function daysLeft(start: number, days: number, now: number): number {
+  return Math.max(0, Math.ceil((start + days * DAY_MS - now) / DAY_MS))
+}
+
+export const removesIn = (n: number): string =>
+  n <= 0 ? 'removes soon' : `removes in ${n} day${n === 1 ? '' : 's'}`
+
+// --- The fast layer: a finished agent's folder ----------------------------------------------------
+
+/**
+ * How soon a finished (Done or closed) agent's worktree folder and branch go once they are safe.
+ * The agent itself (chat, summary, ticket) stays; its next message cuts a fresh folder from main.
+ */
+export const FOLDER_CHOICES = ['off', 'now', '30m', '1d'] as const
+export type FolderChoice = (typeof FOLDER_CHOICES)[number]
+export const DEFAULT_FOLDER_CHOICE: FolderChoice = '30m'
+export const FOLDER_LABEL: Record<FolderChoice, string> = {
+  off: 'Off',
+  now: 'Right away',
+  '30m': 'After 30 minutes',
+  '1d': 'After 1 day'
+}
+const FOLDER_MS: Record<FolderChoice, number | null> = {
+  off: null,
+  now: 0,
+  '30m': 30 * 60_000,
+  '1d': DAY_MS
+}
+/**
+ * A Done agent (not closed) is given at least this long even with "Right away": the Conductor may
+ * still send it on (keep-going waits seconds), and an idle chat's process is let go after 2 minutes.
+ */
+export const DONE_FLOOR_MS = 3 * 60_000
+/** How often the fast layer looks (it is also poked when an agent is closed or finishes). */
+export const FOLDER_EVERY_MS = 5 * 60_000
+
+export function normalizeFolderChoice(raw: unknown): FolderChoice {
+  return (FOLDER_CHOICES as readonly string[]).includes(String(raw))
+    ? (String(raw) as FolderChoice)
+    : DEFAULT_FOLDER_CHOICE
+}
+
+/** The grace in ms, or null when Off. */
+export const folderGraceMs = (c: FolderChoice): number | null => FOLDER_MS[c]
+
+/** Has a finished agent waited long enough? Closed: from its close; Done: from its last move. */
+export function folderDue(
+  c: { state: 'closed' | 'done'; closedAt: number | null; updatedAt: number },
+  graceMs: number,
+  now: number
+): boolean {
+  const wait = c.state === 'done' ? Math.max(graceMs, DONE_FLOOR_MS) : graceMs
+  return now - clockStart(c) >= wait
+}
+
+/**
+ * Ignored files a worktree may hold that are safe to lose: they are rebuilt (dependencies, build
+ * output, caches). Anything else ignored (a .env, local settings, notes) is somebody's unsaved work.
+ * `.superagent` is not on it: it is moved to the project, never deleted.
+ */
+const REBUILDABLE = new Set([
+  '.angular',
+  '.nx',
+  '.expo',
+  '.dart_tool',
+  'node_modules',
+  'out',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  '.cache',
+  '.vite',
+  '.parcel-cache',
+  '.svelte-kit',
+  'coverage',
+  'test-results',
+  'playwright-report',
+  'blob-report',
+  '__pycache__',
+  '.pytest_cache',
+  '.mypy_cache',
+  '.ruff_cache',
+  '.venv',
+  'venv',
+  'target',
+  '.gradle',
+  'DerivedData',
+  'Pods',
+  '.DS_Store',
+  '.eslintcache',
+  '.worktrees'
+])
+
+/** Is an ignored path (as git lists it, dirs end in /) rebuildable? */
+export function isRebuildable(path: string): boolean {
+  const parts = path.replace(/\/+$/, '').split('/').filter(Boolean)
+  if (parts.some((p) => REBUILDABLE.has(p))) return true
+  const base = parts[parts.length - 1] ?? ''
+  return /\.(log|tsbuildinfo|pyc)$/.test(base)
+}
+
+const MAKES =
+  /\b(generated|regenerated|compiled|copied|fetched|downloaded|built|builds?|caches?|output|artifacts?|rebuil\w*|xcodegen)\b/i
+const PRECIOUS =
+  /(never commit|secrets?|credentials?|passwords?|tokens?|private|\bkeys?\b|keychain|\.env\b|personal|\bnotes?\b)/i
+
+/**
+ * What the repo itself says about an ignore rule: the comment block it sits under in its
+ * .gitignore ("# compiled by native/build.sh", "# fetched by scripts/…", "# generated by xcodegen").
+ * Rebuildable only when that comment says it is made, and says nothing of secrets or notes.
+ * `lines` is the ignore file, `lineNo` the rule's line (1-based), as `git check-ignore -v` gives.
+ */
+export function commentSaysRebuildable(lines: string[], lineNo: number): boolean {
+  let i = lineNo - 2
+  // Up over the rules of the same block to the comment above them.
+  while (i >= 0 && lines[i].trim() && !lines[i].trim().startsWith('#')) i--
+  const comment: string[] = []
+  while (i >= 0 && lines[i].trim().startsWith('#')) comment.unshift(lines[i--])
+  const text = comment.join(' ')
+  return !!text && MAKES.test(text) && !PRECIOUS.test(text)
+}
+
+/** The ignored paths that are NOT safe to lose (`.superagent` is handled apart: it is moved). */
+export function unsavedIgnored(paths: string[]): string[] {
+  return paths.filter((p) => {
+    const top = p.split('/')[0]
+    return top !== '.superagent' && !isRebuildable(p)
+  })
+}
+
+// --- The safety decision -----------------------------------------------------------------------
+
+/** What is known about an agent's folder. `null` is "could not tell", and always refuses. */
+export interface WorktreeFacts {
+  /** The agent's own folder; null when it has none (it never got a copy). */
+  path: string | null
+  /** Where path really is (links resolved); null when it is gone or unreadable. */
+  resolved: string | null
+  exists: boolean
+  /** The folder itself is a symbolic link. */
+  isLink: boolean
+  /** The folder's parent is a folder named `.worktrees`. */
+  inWorktreesDir: boolean
+  /** That `.worktrees` belongs to this agent's own project (its parent is the project folder). */
+  belongsToProject: boolean
+  /** The folder is, holds or sits inside the folder some project lives in. */
+  isProjectFolder: boolean
+  /** A process runs in it, or the agent itself is running. */
+  running: boolean | null
+  /** Uncommitted or untracked changes (or loose files, for a set of repos). */
+  dirty: boolean | null
+  /** Every commit of the branch is in main / its base. */
+  merged: boolean | null
+  /** Another chat that stays uses the same folder. */
+  sharedWithOther: boolean
+}
+
+export type RefuseReason =
+  | 'project-folder'
+  | 'outside-worktrees'
+  | 'link'
+  | 'running'
+  | 'dirty'
+  | 'unmerged'
+  | 'shared'
+  | 'unknown'
+  | 'failed'
+
+export type Verdict =
+  | {
+      safe: true
+      /** There is a folder to remove (false: only the record goes). */ remove: boolean
+    }
+  | { safe: false; reason: RefuseReason }
+
+export const REFUSE_LABEL: Record<RefuseReason, string> = {
+  'project-folder': 'works in your project folder',
+  'outside-worktrees': 'its folder is not a Superagent worktree',
+  link: 'its folder is a link',
+  running: 'still in use',
+  dirty: 'unsaved work',
+  unmerged: 'unmerged work',
+  shared: 'its folder is shared with another chat',
+  unknown: 'could not check its folder',
+  failed: 'its folder could not be removed'
+}
+
+/** The label on a kept agent's card: "kept: unmerged work". */
+export const keptLabel = (r: RefuseReason): string => `kept: ${REFUSE_LABEL[r]}`
+
+/**
+ * May this agent's folder and branch be removed? Every doubt refuses. The order is the order of
+ * seriousness, so the reason shown is the worst one.
+ */
+export function judgeWorktree(f: WorktreeFacts): Verdict {
+  // The user's own folder: never removed, whatever else is true of it.
+  if (f.isProjectFolder) return { safe: false, reason: 'project-folder' }
+  if (f.path == null) return { safe: true, remove: false }
+  // Nothing on disk to lose. (A branch left in the repo is never deleted without its folder.)
+  if (!f.exists)
+    return f.running ? { safe: false, reason: 'running' } : { safe: true, remove: false }
+  if (!f.inWorktreesDir || !f.belongsToProject) return { safe: false, reason: 'outside-worktrees' }
+  if (f.isLink || f.resolved == null) return { safe: false, reason: f.isLink ? 'link' : 'unknown' }
+  if (f.running !== false) return { safe: false, reason: f.running ? 'running' : 'unknown' }
+  if (f.dirty !== false) return { safe: false, reason: f.dirty ? 'dirty' : 'unknown' }
+  if (f.merged !== true) return { safe: false, reason: f.merged === false ? 'unmerged' : 'unknown' }
+  if (f.sharedWithOther) return { safe: false, reason: 'shared' }
+  return { safe: true, remove: true }
+}
+
+// --- Words -------------------------------------------------------------------------------------
+
+export function formatBytes(n: number): string {
+  if (!(n > 0)) return '0 KB'
+  const u = ['KB', 'MB', 'GB', 'TB']
+  let v = n / 1024
+  let i = 0
+  while (v >= 1024 && i < u.length - 1) {
+    v /= 1024
+    i++
+  }
+  const s = v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(1)
+  return `${s.replace(/\.0$/, '')} ${u[i]}`
+}
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+
+/** What was kept, in words: "1 with unmerged work", "2 with uncommitted changes". */
+export function keptWords(kept: RefuseReason[]): string {
+  const by = (r: RefuseReason[]): number => kept.filter((k) => r.includes(k)).length
+  const parts: string[] = []
+  const unmerged = by(['unmerged'])
+  const dirty = by(['dirty'])
+  const other = kept.length - unmerged - dirty
+  if (unmerged) parts.push(`${unmerged} with unmerged work`)
+  if (dirty) parts.push(`${dirty} with unsaved work`)
+  if (other) parts.push(`${other} that could not be removed safely`)
+  return parts.join(', ')
+}
+
+/** The one line the Conductor chat gets after a run. */
+export function summaryLine(r: {
+  removed: number
+  days: number
+  freed: number
+  kept: RefuseReason[]
+}): string {
+  const head =
+    r.removed > 0
+      ? `Cleaned up ${plural(r.removed, 'agent')} older than ${r.days} days${
+          r.freed > 0 ? `, freed ${formatBytes(r.freed)}` : ''
+        }`
+      : `Cleaned up nothing older than ${r.days} days`
+  return r.kept.length ? `${head}; kept ${keptWords(r.kept)}` : head
+}
+
+/** One line for the Conductor's memory, so "which agent did X?" still works after the record goes. */
+export function historyLine(h: {
+  title: string
+  key: string | null
+  ticket: number | null
+  summary: string
+  closedAt: number | null
+  merged: boolean | null
+  removedAt: number
+}): string {
+  const ids = [h.key, h.ticket != null ? `#${h.ticket}` : null].filter(Boolean).join(' ')
+  const day = (t: number): string => new Date(t).toISOString().slice(0, 10)
+  const did = h.summary.replace(/\s+/g, ' ').trim().slice(0, 240)
+  const state =
+    h.merged === true ? 'merged' : h.merged === false ? 'not merged' : 'no folder to check'
+  return (
+    `Cleaned-up agent: ${h.title || 'untitled'}${ids ? ` (${ids})` : ''}. ` +
+    `${did ? `Did: ${did}. ` : ''}` +
+    `${h.closedAt != null ? `Closed ${day(h.closedAt)}. ` : 'Idle and done. '}` +
+    `Work: ${state}. Record removed ${day(h.removedAt)}.`
+  )
+}
+
+// --- What the windows are shown ----------------------------------------------------------------
+
+export interface ConductorCleanupPreviewItem {
+  chatId: string
+  workspaceId: string
+  project: string
+  title: string
+  ticket: number | null
+  state: 'closed' | 'done'
+  idleDays: number
+  bytes: number
+  safe: boolean
+  /** Why it is kept, when it is not safe. */
+  label?: string
+}
+
+/** What the first-run question shows: what would go, how much room it frees, what stays. */
+export interface ConductorCleanupProposal {
+  at: number
+  days: number
+  bytes: number
+  items: { chatId: string; title: string; project: string; bytes: number }[]
+  kept: { chatId: string; title: string; label: string }[]
+}
+
+export interface ConductorCleanupView {
+  days: number
+  first: 'ask' | 'ok' | 'keep'
+  proposal: ConductorCleanupProposal | null
+  /** Kept for unmerged or uncommitted work and not yet seen by the person. */
+  keptNotice: { chatId: string; workspaceId: string; title: string; label: string }[]
+  /** The last run's line for this project, until dismissed. */
+  line: string | null
+  running: boolean
+}
+
+/** A finished agent's folder in the "Folders" dry run. */
+export interface ConductorFolderItem {
+  chatId: string
+  workspaceId: string
+  project: string
+  title: string
+  ticket: number | null
+  state: 'closed' | 'done'
+  bytes: number
+  safe: boolean
+  label?: string
+}
+
+/** The "Folders" line: how many agent folders there are and what they take (null: measuring). */
+export interface ConductorFoldersView {
+  choice: FolderChoice
+  count: number
+  bytes: number | null
+  running: boolean
+}

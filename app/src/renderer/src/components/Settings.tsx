@@ -25,6 +25,8 @@ import { useStore, ACCENTS, ICON_COLOURS, applyAccent, iconFill } from '../state
 import { IconEditor } from './IconEditor'
 import type { IconPlace } from '../app-icon'
 import { PhoneSettings } from './PhoneSettings'
+import { CleanupPreview, DaysSelect, FolderSelect, FoldersLine } from './ConductorCleanup'
+import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
 import {
   AGENT_PROVIDERS,
@@ -973,6 +975,59 @@ function ClaudeCodeUpdates(): React.JSX.Element {
         </button>
         <Toggle checked={on} onChange={toggle} />
       </Row>
+    </>
+  )
+}
+
+/** Old finished Conductor agents: how long they stay (per Mac), and a preview before a manual clean-up. */
+function ConductorCleanupSetting(): React.JSX.Element {
+  const [days, setDays] = useState<number | null>(null)
+  const [folders, setFolders] = useState<FolderChoice | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    void window.cove.conductorCleanupView?.('').then((v) => setDays(v.days))
+    void window.cove.conductorFolders?.().then((v) => setFolders(v.choice))
+  }, [])
+  if (days === null || folders === null) return <></>
+  return (
+    <>
+      <Row
+        title="Remove a finished agent's folder"
+        desc={
+          folders === 'off'
+            ? "Off. A finished agent's working folder stays on disk (often about 1 GB each, with its node_modules) until the agent is cleaned up."
+            : "When an agent is Done or closed, its working folder and branch are removed once nothing in them is unsaved, unmerged or in use. The agent keeps its chat, summary and number; its next message gets a fresh folder from main. A .superagent folder in it is moved to the project's .superagent/from-agents."
+        }
+      >
+        <FolderSelect
+          value={folders}
+          onChange={(c) => {
+            setFolders(c)
+            void window.cove.conductorFoldersSet(c)
+          }}
+        />
+      </Row>
+      <FoldersLine />
+      <Row
+        title="Clean up closed agents after"
+        desc={
+          days === 0
+            ? 'Off. Closed agents, their worktree folders and their records stay until you remove them. "Clean up now" still works.'
+            : `Closed (or done and idle) Conductor agents older than ${days} days lose their worktree folder and record, but only when nothing in them is unmerged or uncommitted; the Conductor keeps one line of history. Applies to every project on this Mac.`
+        }
+      >
+        <button className="settings-cli-check" data-testid="cleanup-now" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide' : 'Clean up now…'}
+        </button>
+        <DaysSelect
+          value={days}
+          onChange={(d) => {
+            setDays(d)
+            void window.cove.conductorCleanupSetDays(d)
+          }}
+        />
+      </Row>
+      {open && <CleanupPreview days={days || 30} onClose={() => setOpen(false)} />}
     </>
   )
 }
@@ -2257,6 +2312,8 @@ export function Settings({
                   )}
                 </div>
               </Row>
+              <GroupLabel>Conductor</GroupLabel>
+              <ConductorCleanupSetting />
               <GroupLabel>Developer</GroupLabel>
               <Row title="Developer mode" desc="Show DevTools and verbose details.">
                 <Toggle checked={devMode} onChange={toggleDev} />

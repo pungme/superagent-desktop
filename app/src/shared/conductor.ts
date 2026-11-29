@@ -61,6 +61,12 @@ export interface ConductorSession {
    * reviewed, and ignored by older phones.
    */
   review?: ReviewInfo
+  /** A closed agent: whole days before the automatic cleanup removes it. Absent when cleanup is Off. */
+  removesInDays?: number
+  /** A closed agent the cleanup refused to remove ("kept: unmerged work"). Ignored by older phones. */
+  keptReason?: string
+  /** Its worktree folder was cleaned up after it finished; its next message cuts a fresh one. */
+  folderGone?: boolean
 }
 
 /** The person's local main is this far behind its remote (shown quietly, with a Pull they ask for). */

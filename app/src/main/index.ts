@@ -5,6 +5,13 @@ import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from
 import { registerTodayIpc } from './today'
 import { duplicateChat } from './chat-duplicate'
 import { registerCliUpdaterIpc, startCliAutoUpdate } from './cli-updater'
+import {
+  cardInfo as cleanupCardInfo,
+  freshFolderCut,
+  pokeFolderCleanup,
+  registerConductorCleanupIpc,
+  startConductorCleanup
+} from './conductor-cleanup'
 import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-cleanup'
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
 import './harden'
@@ -89,6 +96,7 @@ import {
   registerConductorIpc,
   conductorTurnPrefix,
   setGeneratingProbe,
+  setCleanupProbes,
   setStoppedProbe,
   watchConductor
 } from './conductor-tools'
@@ -125,7 +133,7 @@ import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
 import { registerImageSaveIpc } from './image-save'
-import { registerChatCopyIpc, copyStatus } from './chat-copy'
+import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
 import {
   registerSimulatorIpc,
   stopAllSimStreams,
@@ -430,11 +438,19 @@ app.whenReady().then(async () => {
   registerFloatChatIpc()
   registerRoutinesIpc()
   registerConductorIpc()
+  registerConductorCleanupIpc()
+  // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
+  setChatCutProbe(freshFolderCut)
+  setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup })
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   setGeneratingProbe(chatIsGenerating)
   setStoppedProbe((id) => stoppedRecently(id))
   watchConductor(logBus, hookBus)
+  // Old finished agents: swept at launch and every 12 h (a test run leaves it alone).
+  startConductorCleanup({
+    busy: (id) => chatIsGenerating(id) || findSessionByChat(id) !== undefined
+  })
   registerContactsIpc()
   registerCtxMenuIpc()
   registerEnvironmentIpc()
