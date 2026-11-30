@@ -1,5 +1,10 @@
+import { useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
 import { Choices } from './Choices'
+
+/** Questions put aside with "Not now" (this session): nothing was sent, the agent still waits. */
+const setAside = new Set<string>()
+const askKey = (chatId: string, q: string | undefined, n: number): string => `${chatId}:${q ?? ''}:${n}`
 
 /**
  * What an agent's card in the Conductor list asks of the person, answered right there
@@ -28,6 +33,7 @@ export function ConductorCardAsk({
   onAnswer: (text: string) => void
   onCheck: () => void
 }): React.JSX.Element | null {
+  const [, bump] = useState(0)
   if (s.status === 'closed') return null
   if (sent)
     return (
@@ -37,6 +43,24 @@ export function ConductorCardAsk({
       </span>
     )
   if (s.approval) return null
+  if (s.ask && setAside.has(askKey(s.chatId, s.ask.question, s.ask.options.length))) {
+    const key = askKey(s.chatId, s.ask.question, s.ask.options.length)
+    return (
+      <span className="cr-aside" data-testid="conductor-ask-aside">
+        Question set aside
+        <button
+          className="cr-check"
+          data-testid="conductor-ask-show"
+          onClick={() => {
+            setAside.delete(key)
+            bump((n) => n + 1)
+          }}
+        >
+          Show
+        </button>
+      </span>
+    )
+  }
   if (s.ask)
     return (
       <div className={`cr-question${compact ? ' compact' : ''}`} data-testid="conductor-card-ask">
@@ -46,6 +70,17 @@ export function ConductorCardAsk({
           other
           onAnswer={onAnswer}
         />
+        <button
+          className="cr-check"
+          data-testid="conductor-ask-dismiss"
+          title="Hide this question without answering. The agent keeps waiting; Show brings it back."
+          onClick={() => {
+            setAside.add(askKey(s.chatId, s.ask?.question, s.ask?.options.length ?? 0))
+            bump((n) => n + 1)
+          }}
+        >
+          Not now
+        </button>
         {s.ask.next && (
           <span className="cr-next" data-testid="conductor-ask-next">
             {s.ask.next}

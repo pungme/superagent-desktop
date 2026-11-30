@@ -67,4 +67,10 @@ describe('the card answers from the Conductor list (2026-11-30)', () => {
   it('a permission keeps its own Allow / Deny row: nothing extra here', () => {
     expect(html(card(ASK, { approval: { requestId: 'r', preview: 'git push' } }))).toBe('')
   })
+
+  it('a question can be put aside with Not now, which sends nothing', () => {
+    const out = html(card(ASK))
+    expect(out).toContain('data-testid="conductor-ask-dismiss"')
+    expect(out).toContain('Not now')
+  })
 })

@@ -154,3 +154,20 @@
 .cr-check:hover {
   color: var(--text-primary);
 }
+
+/* "Not now" under a card's question, and the quiet line a set-aside question leaves. */
+.cr-question .cr-check {
+  margin: 6px 0 0;
+}
+.cr-aside {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 16px 10px 18px;
+  font-size: 12px;
+  color: var(--text-dim, #8a8a8f);
+}
+.cr-aside .cr-check {
+  display: inline;
+  margin: 0;
+}
