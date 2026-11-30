@@ -389,7 +389,7 @@ export function buildManifest(input: {
     const bits = [
       s.ticket != null ? ticketLabel(s.ticket) : '—',
       s.title || 'Untitled',
-      STATE_WORD[groupOf(s)] + (s.stateWhy && groupOf(s) !== 'working' ? ` (${s.stateWhy})` : ''),
+      stateLabel(s),
       s.hand
         ? `state set by ${s.hand.by === 'person' ? 'the person' : 'you'} by hand, holds until its next turn${s.hand.note ? `; their note: ${JSON.stringify(s.hand.note)}` : ''}`
         : '',
@@ -716,7 +716,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
       "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
       "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes).",
-      "Agent states in the list are honest: Working (its turn runs), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Later (the person or you set it aside: work is left, nothing runs; its note says what), Waiting (its turn ended but the work is not finished: a background task or Monitor, a build slot, the load, CI, a deploy, a review, a reply, or it stopped short; the card says why), Done (a finished report with nothing still running; 'not on main yet' when its commits are only on its branch). Workers end each report with a status line (DONE / NEEDS YOU: … / WAITING ON …), which Superagent reads. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done; never mark done while something runs, is unchecked or waits for a go. A state the person set by hand (a Later or Not finished with a note, shown in the list) holds until the agent starts a new turn: respect it, and do not re-mark it.",
+      "Agent states in the list are honest: Working (its turn, sub-agents or background tasks run), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Later (the person or you set it aside: work is left, nothing runs; its note says what), Waiting (its turn ended but the work is not finished: a build slot, the load, CI, a deploy, a review, a reply, or it stopped short; the card says why), Done (a finished report with nothing still running; 'not on main yet' when its commits are only on its branch). Workers end each report with a status line (DONE / NEEDS YOU: … / WAITING ON …), which Superagent reads. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done; never mark done while something runs, is unchecked or waits for a go. A state the person set by hand (a Later or Not finished with a note, shown in the list) holds until the agent starts a new turn: respect it, and do not re-mark it.",
     how
   ].join('\n\n')
 }
@@ -770,7 +770,7 @@ export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'state
     const p = waitPhrase(s.stateWhy)
     return p.startsWith('for ') ? `Waiting ${p}` : `Waiting · ${p}`
   }
-  const why = g === 'done' ? s.stateWhy : undefined
+  const why = g === 'done' || g === 'working' ? s.stateWhy : undefined
   return why ? `${GROUP_LABEL[g]} · ${why}` : GROUP_LABEL[g]
 }
 

@@ -565,6 +565,8 @@ interface CoveState {
     string,
     {
       generating: boolean
+      /** A turn still owns resources, including while an approval pauses its visible work. */
+      turnActive?: boolean
       background: number
       /** What the background work is, in the words its pills use. */
       what?: string[]
@@ -593,6 +595,8 @@ interface CoveState {
     chatId: string,
     state: {
       generating: boolean
+      /** A turn still owns resources, including while an approval pauses its visible work. */
+      turnActive?: boolean
       background: number
       what?: string[]
       doing?: string
@@ -1862,6 +1866,7 @@ export const useStore = create<CoveState>((set, get) => ({
       if (
         prev &&
         prev.generating === state.generating &&
+        prev.turnActive === state.turnActive &&
         prev.background === state.background &&
         (prev.what ?? []).join('\n') === (state.what ?? []).join('\n') &&
         (prev.doing ?? '') === (state.doing ?? '') &&

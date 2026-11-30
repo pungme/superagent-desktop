@@ -441,7 +441,7 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   `agentStatus` is the one place and returns a short reason: closed > open approval > turn running
   > ask block or plain-text question > a person/Conductor mark > live
   background tasks/Monitors/sub-agents (`backgroundOfChat` in companion/reaper.ts via
-  `setBackgroundProbe`; Waiting, never Done) > keeper about to nudge (`keeper.pending`) > review >
+  `setBackgroundProbe`; Working, never Waiting or Done) > keeper about to nudge (`keeper.pending`) > review >
   the state judged from the last reply (`judgeReply`, saved at each turn end in
   `chats.conductorState/StateWhy/StateBy/StateVersion`). Done needs a finished report and nothing
   alive; commits only on its branch read "Done · not on main yet". Reasons are a word or two
@@ -483,7 +483,14 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   real data `e2e/conductor-needs-you-real.spec.ts` (COVE_PERF_DATA, NEEDS_SHOTS, NEEDS_LABEL,
   NEEDS_BEFORE + COVE_APP_OUT for an old build). Real-data check:
   `e2e/conductor-states-real.spec.ts` (COVE_PERF_DATA, STATES_SHOTS).
-- **States set by hand** (2026-11-30; `AgentStateMenu.tsx`, `agent-state-menu.css`, `handStatus` in shared/conductor-state.ts). A ⋯ menu on every card (and in its expanded actions) offers Not finished (Waiting · not finished), **Later** (new state: work left, nothing running; quiet hollow-ring look; list order Needs you → Working → Later → Waiting → Done; own filter segment, sidebar count, fleet group), Finished, and Reopen for closed ones; Not finished / Later take a one-line note shown on the card (`ConductorSession.hand`, and in Main's state block). `setHandState` in conductor-tools is the ONE way (the card's `conductor:mark` and `conductor_mark_session` both use it); stored in `chats.conductorState*` with `conductorStateNote/At`. A mark beats everything automatic except closed, an open approval and a running turn; it holds until the agent's next turn (`clearMarks` on the `user` event; a turn end does not overwrite a mark). Tests: `conductor-state.test.ts`, `conductor-store.test.ts`; real data `e2e/conductor-hand-state-real.spec.ts` (COVE_PERF_DATA, HAND_SHOTS, HAND_BEFORE + COVE_APP_OUT for an old build).
+- **One visible working state** (2026-11-30): `EasyChat`'s live timer and floating chat read the
+  published Conductor session, like the card/header/fleet/sidebar/relay. Local generating/thinking
+  flags still assemble the stream and drive retries; they do not decide a Conductor status.
+  `stateLabel` retains Working reasons. `companion/reaper.ts` tracks live task IDs (full lists
+  replace, finish notifications remove), broadcasts activity changes, and never infers activity
+  from a `WAITING ON` report. Targeted real-store check: `e2e/conductor-working-real.spec.ts`
+  (`COVE_PERF_DATA`, `WORKING_SHOTS`), including parent-running → children-running → children-finished.
+- **States set by hand** (2026-11-30; `AgentStateMenu.tsx`, `agent-state-menu.css`, `handStatus` in shared/conductor-state.ts). A ⋯ menu on every card (and in its expanded actions) offers Not finished (Waiting · not finished), **Later** (new state: work left, nothing running; quiet hollow-ring look; list order Needs you → Working → Later → Waiting → Done; own filter segment, sidebar count, fleet group), Finished, and Reopen for closed ones; Not finished / Later take a one-line note shown on the card (`ConductorSession.hand`, and in Main's state block). `setHandState` in conductor-tools is the ONE way (the card's `conductor:mark` and `conductor_mark_session` both use it); stored in `chats.conductorState*` with `conductorStateNote/At`. A mark beats idle automatic judgements, but not closed, an open approval or actual activity (turn, sub-agent or background task); it holds until the agent's next turn (`clearMarks` on the `user` event; a turn end does not overwrite a mark). Tests: `conductor-state.test.ts`, `conductor-store.test.ts`; real data `e2e/conductor-hand-state-real.spec.ts` (COVE_PERF_DATA, HAND_SHOTS, HAND_BEFORE + COVE_APP_OUT for an old build).
 - Routing (Confirm / Auto) is a pill in Main's composer (`RoutingPill`); the mode is in the Main's briefing.
 - e2e: `conductor.spec.ts` (tools over HTTP; a stand-in `claude` for spawn/send/summary).
 - Sessions that need you also show as Approve / Deny cards inside the Main chat

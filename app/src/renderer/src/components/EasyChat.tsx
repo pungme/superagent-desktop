@@ -101,7 +101,8 @@ import {
   useAgents,
   type ReceiptRef
 } from './ConductorReceipt'
-import { agentIdOf } from '../../../shared/conductor'
+import { agentIdOf, stateLabel, type ConductorSession } from '../../../shared/conductor'
+import { agentStatus } from '../../../shared/conductor-state'
 import {
   outcomeOfResult,
   receiptVerdicts,
@@ -786,7 +787,7 @@ function toolDiff(name: string, id: string, input: unknown): FileDiff | null {
  * not the whole chat. (Ticking `elapsed` on the parent re-rendered the entire
  * transcript twice a second, pinning the renderer on long turns.)
  */
-function WorkingTimer(): React.JSX.Element | null {
+function WorkingTimer({ label }: { label: string }): React.JSX.Element | null {
   const [secs, setSecs] = useState(0)
   useEffect(() => {
     const start = Date.now()
@@ -795,7 +796,11 @@ function WorkingTimer(): React.JSX.Element | null {
     return t
   }, [])
   if (secs < 1) return null
-  return <span className="easy-elapsed">Working {secs}s</span>
+  return (
+    <span className="easy-elapsed">
+      {label} {secs}s
+    </span>
+  )
 }
 
 /**
@@ -5056,6 +5061,49 @@ export const EasyChat = memo(function EasyChat({
 
   // Publish what this chat has in flight, so an app-wide action (installing an
   // update quits the app, which kills every agent) can warn before discarding it.
+  // Conductor's published result owns every visible status, including the live line.
+  // Local generating/thinking still drive stream assembly and retries, never a second verdict.
+  const [publishedStatus, setPublishedStatus] = useState<ConductorSession | null | undefined>()
+  useEffect(() => {
+    let alive = true
+    let revision = 0
+    const load = (): void => {
+      const requested = ++revision
+      void window.cove
+        .conductorGet(workspaceId)
+        .then((state) => {
+          if (alive && requested === revision)
+            setPublishedStatus(state?.sessions.find((s) => s.chatId === chatId) ?? null)
+        })
+        .catch(() => undefined)
+    }
+    const off = window.cove.onConductorChanged((p) => {
+      if (p.workspaceId === workspaceId) load()
+    })
+    load()
+    return () => {
+      alive = false
+      off()
+    }
+  }, [workspaceId, chatId])
+  const localStatus = agentStatus({
+    closed: false,
+    approval: !!myGuardrailAsk,
+    ask: false,
+    generating,
+    background: bgTasks.length + bgAgents,
+    subAgents: bgAgents
+  })
+  const visibleStatus =
+    publishedStatus === undefined
+      ? null
+      : (publishedStatus ?? {
+          status: 'idle' as const,
+          state: localStatus.state,
+          stateWhy: localStatus.why
+        })
+  const visiblyWorking = visibleStatus?.state === 'working'
+  const workingLabel = visibleStatus ? stateLabel(visibleStatus) : ''
   const setBusy = useStore((s) => s.setBusy)
   const clearBusy = useStore((s) => s.clearBusy)
   // What this chat is at, in a line, for a warning that names what a restart
@@ -5086,7 +5134,8 @@ export const EasyChat = memo(function EasyChat({
     // Background sub-agents count as background work too: this number is what
     // keeps a hidden chat mounted, and unmounting it stops its process.
     setBusy(chatId, {
-      generating: generating || thinking,
+      generating: visiblyWorking,
+      turnActive: generating || thinking,
       doing,
       step: liveStep,
       background: bgTasks.length + bgAgents,
@@ -5097,7 +5146,7 @@ export const EasyChat = memo(function EasyChat({
       ]
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId, generating, thinking, doing, liveStep, bgWhat, bgAgents, setBusy])
+  }, [chatId, visiblyWorking, generating, thinking, doing, liveStep, bgWhat, bgAgents, setBusy])
   useEffect(() => () => clearBusy(chatId), [chatId, clearBusy])
 
   // A loop round main wants sent from here, as if typed: this view owns the
@@ -5587,13 +5636,25 @@ export const EasyChat = memo(function EasyChat({
         agent: agentName,
         provider,
         messages,
-        working: generating || thinking,
-        status,
+        working: visiblyWorking,
+        status: visiblyWorking ? workingLabel : status,
         needsYou: floatNeedsYou
       })
     }, 120)
     return () => clearTimeout(t)
-  }, [floating, items, generating, thinking, doing, chatId, agentName, provider, floatNeedsYou])
+  }, [
+    floating,
+    items,
+    generating,
+    thinking,
+    doing,
+    chatId,
+    agentName,
+    provider,
+    floatNeedsYou,
+    visiblyWorking,
+    workingLabel
+  ])
 
   // Auto mode: when a turn ends, ask the agent whether anything is left, and let it
   // carry on, until it says it is done (shared/auto-mode.ts holds every reason to
@@ -6993,14 +7054,14 @@ export const EasyChat = memo(function EasyChat({
               })}
             </div>
           )}
-          {generating && (
-            <div className="easy-thinking">
+          {visiblyWorking && (
+            <div className="easy-thinking" data-agent-state={visibleStatus?.state}>
               {/* The brand mark, thinking: a light dot orbiting inside the black
                   tile — the app's own icon, in motion. */}
               <span className="easy-think-mark" aria-hidden="true">
                 <span className="easy-think-dot" />
               </span>
-              <WorkingTimer />
+              <WorkingTimer label={workingLabel} />
               {liveTokens !== null && (
                 <span className="easy-live-tokens">
                   {fmtTokens(Math.round(animatedLiveTokens ?? liveTokens))} tokens

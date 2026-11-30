@@ -104,7 +104,11 @@ describe('companion log', () => {
     const { appendChatEvent } = await import('../store')
     record('cm', { kind: 'user', id: 'u1', text: 'status?', from: 'ios' })
     record('cm', { kind: 'assistant', id: 'a1', text: 'working' })
-    appendChatEvent('cm', 'assistant', { kind: 'assistant', id: 'c1', text: 'Cleaned up 6 folders.' })
+    appendChatEvent('cm', 'assistant', {
+      kind: 'assistant',
+      id: 'c1',
+      text: 'Cleaned up 6 folders.'
+    })
     record('cm', { kind: 'assistant', id: 'a2', text: 'All six agents are working.' })
     expect(eventsAfter('cm', 0).events.map((e) => e.seq)).toEqual([1, 2, 3, 4])
     expect(eventsAfter('cm', 2).events.map((e) => e.seq)).toEqual([3, 4])
@@ -250,7 +254,14 @@ describe('a turn that starts by itself (#133, 2026-11-30)', () => {
     ev({ type: 'result', subtype: 'success' })
     expect(isGenerating('c1')).toBe(false)
   })
-  it('a sub-agent\'s own messages do not start the parent\'s turn', () => {
+  it('a child result cannot end the parent turn', () => {
+    fakeBus.emit('user', { id: 's1', chatId: 'c1', text: 'audit', images: [], from: 'desktop' })
+    ev({ type: 'result', parent_tool_use_id: 'child' })
+    expect(isGenerating('c1')).toBe(true)
+    ev({ type: 'result' })
+    expect(isGenerating('c1')).toBe(false)
+  })
+  it("a sub-agent's own messages do not start the parent's turn", () => {
     ev({ type: 'assistant', parent_tool_use_id: 'toolu_1', message: { id: 'm2', content: [] } })
     expect(isGenerating('c1')).toBe(false)
     expect(startsTurnByItself({ type: 'system', subtype: 'background_tasks_changed' })).toBe(false)

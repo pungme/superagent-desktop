@@ -78,7 +78,7 @@ describe('the reaper for chats the phone started', () => {
     expect(h.stopped).toEqual(['agy'])
   })
 
-  it('counts a chat\'s running sub-agents apart from its shell tasks', () => {
+  it("counts a chat's running sub-agents apart from its shell tasks", () => {
     startReaper()
     h.sessions.push({ id: 's1', owned: false, chatId: 'c1' })
     h.bus.emit('event', {
@@ -96,8 +96,65 @@ describe('the reaper for chats the phone started', () => {
     expect(subAgentsOfChat('c1')).toBe(2)
     h.bus.emit('event', {
       id: 's1',
-      event: { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'c', task_type: 'local_bash' }] }
+      event: {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 'c', task_type: 'local_bash' }]
+      }
     })
+    expect(subAgentsOfChat('c1')).toBe(0)
+  })
+  it('a full empty live list clears earlier task_started children and notifies status consumers', async () => {
+    const { logBus } = await import('./log')
+    const changed = vi.fn()
+    logBus.on('busy', changed)
+    startReaper()
+    h.sessions.push({ id: 's1', owned: false, chatId: 'c1' })
+    h.bus.emit('event', {
+      id: 's1',
+      event: {
+        type: 'system',
+        subtype: 'task_started',
+        task_type: 'local_agent',
+        tool_use_id: 'tool',
+        task_id: 'child',
+        is_backgrounded: true
+      }
+    })
+    expect(subAgentsOfChat('c1')).toBe(1)
+    h.bus.emit('event', {
+      id: 's1',
+      event: {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: []
+      }
+    })
+    expect(subAgentsOfChat('c1')).toBe(0)
+    expect(changed).toHaveBeenCalledTimes(2)
+    logBus.off('busy', changed)
+  })
+
+  it('a finish notification by task id clears a child from the full list without another list', () => {
+    startReaper()
+    h.sessions.push({ id: 's1', owned: false, chatId: 'c1' })
+    h.bus.emit('event', {
+      id: 's1',
+      event: {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          { task_id: 'a', task_type: 'local_agent' },
+          { task_id: 'b', task_type: 'local_agent' }
+        ]
+      }
+    })
+    expect(subAgentsOfChat('c1')).toBe(2)
+    for (const task_id of ['a', 'b'])
+      h.bus.emit('event', {
+        id: 's1',
+        event: { type: 'system', subtype: 'task_notification', task_id }
+      })
     expect(subAgentsOfChat('c1')).toBe(0)
   })
 })

@@ -39,7 +39,7 @@ function stepOf(s: ConductorSession, doing: string | undefined): string {
   const held = slotPill(s)
   if (held) return held
   if (g === 'working' && doing) return doing
-  if (g === 'working') return 'Working'
+  if (g === 'working') return stateLabel(s)
   if (g === 'waiting' || (g === 'done' && s.stateWhy)) return stateLabel(s)
   return summaryLine(s.summary || s.preview || '', (s.images ?? []).length) || PILL[groupOf(s)]
 }

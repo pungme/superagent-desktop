@@ -470,8 +470,11 @@ export function ConductorPanel({
   // status pulses compare against, as when the view had nothing to draw (so it is set even when
   // it reads the same).
   const cachedState = useRef(state)
+  const statusRevision = useRef(0)
   const load = useCallback(() => {
+    const revision = ++statusRevision.current
     void window.cove.conductorGet(workspaceId).then((next) => {
+      if (revision !== statusRevision.current) return
       const json = JSON.stringify(next)
       const first = cachedState.current !== undefined
       cachedState.current = undefined
@@ -1323,7 +1326,7 @@ export function ConductorPanel({
                 Peek
               </button>
               {(() => {
-                const running = working || !!busy[s.chatId]?.generating
+                const running = working || !!busy[s.chatId]?.turnActive
                 const can = s.ticket != null
                 return (
                   <button

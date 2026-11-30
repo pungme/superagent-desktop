@@ -329,8 +329,10 @@ export function startCompanionLog(): void {
       owned?: boolean
     }) => {
       if (!chatId) return
-      if (event.type === 'result' && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, false)
-      else if (startsTurnByItself(event) && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, true)
+      if (event.type === 'result' && !event.parent_tool_use_id && !replacedBy(chatId, id))
+        setGenerating(chatId, workspaceId, false)
+      else if (startsTurnByItself(event) && !replacedBy(chatId, id))
+        setGenerating(chatId, workspaceId, true)
       let p = projectors.get(id)
       if (!p) {
         p = new TranscriptProjector()

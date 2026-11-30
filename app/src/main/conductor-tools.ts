@@ -269,7 +269,7 @@ let subAgentsOf: (chatId: string) => number = () => 0
  * the one question every surface asks instead of `isGenerating` alone.
  */
 export function activeNow(chatId: string): boolean {
-  return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOf(chatId) })
+  return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOf(chatId), background: backgroundOf(chatId) })
 }
 
 /**

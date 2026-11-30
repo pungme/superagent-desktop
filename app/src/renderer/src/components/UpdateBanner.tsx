@@ -172,7 +172,7 @@ export function UpdateBanner(): React.JSX.Element | null {
     // informed one: "1 background task" could be a dev server nobody minds
     // losing or an hour-long job.
     const running = Object.entries(busy)
-      .filter(([, b]) => b.generating || b.background > 0)
+      .filter(([, b]) => b.generating || b.turnActive || b.background > 0)
       .map(([chatId, b]) => {
         const chat = Object.values(chats)
           .flat()

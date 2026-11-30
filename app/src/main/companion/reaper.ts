@@ -1,7 +1,7 @@
 import { agentBus, listSessions, stopAgent } from '../agent'
-import { isGenerating } from './log'
+import { isGenerating, logBus } from './log'
 import { isActive } from '../../shared/conductor-state'
-import { liveTaskIds, type LiveTask } from '../../shared/bg-tasks'
+import { type LiveTask } from '../../shared/bg-tasks'
 
 /**
  * Sessions the phone started have no window to close them. The renderer reaps
@@ -16,11 +16,10 @@ const lastActivity = new Map<string, number>()
  * last `background_tasks_changed` said. A sub-agent can work for a long time
  * without a word to the main stream; idle by events is not idle then.
  */
-const liveBackground = new Map<string, number>()
-/** Of those, the sub-agents (task_type local_agent) per session, from the same event. */
-const liveSubAgents = new Map<string, number>()
-/** Sub-agents announced as working in the background and not yet finished, per session. */
-const backgroundAgents = new Map<string, Set<string>>()
+// Keep identities, not separate counters: a finish notification and a replacement
+// list must remove the same child, even when no further parent output arrives.
+const liveTasks = new Map<string, Map<string, { kind?: string; tool?: string }>>()
+const taskAliases = new Map<string, Map<string, string>>()
 let timer: ReturnType<typeof setInterval> | null = null
 
 let tracking = false
@@ -31,33 +30,36 @@ let tracking = false
 export function trackBackground(): void {
   if (tracking) return
   tracking = true
-  agentBus.on('event', ({ id, event }: { id: string; event?: Record<string, unknown> }) => {
-    if (event?.type === 'system' && event.subtype === 'background_tasks_changed')
-    {
-      const tasks = (event as { tasks?: LiveTask[] }).tasks
-      liveBackground.set(id, liveTaskIds(event as { tasks?: LiveTask[] }).size)
-      liveSubAgents.set(id, (tasks ?? []).filter((t) => t.task_type === 'local_agent').length)
+  agentBus.on(
+    'event',
+    ({ id, chatId, event }: { id: string; chatId?: string; event?: Record<string, unknown> }) => {
+      if (!event || event.type !== 'system') return
+      const tasks = liveTasks.get(id) ?? new Map<string, { kind?: string; tool?: string }>()
+      const aliases = taskAliases.get(id) ?? new Map<string, string>()
+      const task = typeof event.task_id === 'string' ? event.task_id : undefined
+      const tool = typeof event.tool_use_id === 'string' ? event.tool_use_id : undefined
+      if (event.subtype === 'background_tasks_changed') {
+        tasks.clear()
+        for (const t of (event.tasks as LiveTask[] | undefined) ?? [])
+          if (t.task_id) tasks.set(t.task_id, { kind: t.task_type })
+      } else if (event.subtype === 'task_started' && (task || tool)) {
+        const key = task ?? tool!
+        if (tool) aliases.set(tool, key)
+        tasks.set(key, { kind: String(event.task_type ?? ''), tool })
+      } else if (event.subtype === 'task_notification' && (task || tool)) {
+        tasks.delete(task ?? aliases.get(tool!) ?? tool!)
+        if (tool) aliases.delete(tool)
+      } else return
+      liveTasks.set(id, tasks)
+      taskAliases.set(id, aliases)
+      const chat = chatId ?? listSessions().find((s) => s.id === id)?.chatId
+      if (chat) logBus.emit('busy', { chatId: chat })
     }
-    // A sub-agent said to be running in the background, and its end. Antigravity
-    // reports nothing else: its parent sits silent while its sub-agents work, and
-    // a funding search was stopped half-way as "idle" (2026-11-25).
-    const tool = typeof event?.tool_use_id === 'string' ? event.tool_use_id : null
-    if (event?.type === 'system' && tool) {
-      const set = backgroundAgents.get(id) ?? new Set<string>()
-      if (
-        event.subtype === 'task_started' &&
-        event.task_type === 'local_agent' &&
-        event.is_backgrounded
-      )
-        set.add(tool)
-      if (event.subtype === 'task_notification') set.delete(tool)
-      backgroundAgents.set(id, set)
-    }
-  })
-  agentBus.on('exit', ({ id }: { id: string }) => {
-    liveBackground.delete(id)
-    liveSubAgents.delete(id)
-    backgroundAgents.delete(id)
+  )
+  agentBus.on('exit', ({ id, chatId }: { id: string; chatId?: string }) => {
+    liveTasks.delete(id)
+    taskAliases.delete(id)
+    if (chatId) logBus.emit('busy', { chatId })
   })
 }
 
@@ -78,8 +80,7 @@ export function startReaper(): void {
     for (const s of listSessions()) {
       if (
         s.owned ||
-        (liveBackground.get(s.id) ?? 0) > 0 ||
-        (backgroundAgents.get(s.id)?.size ?? 0) > 0 ||
+        (liveTasks.get(s.id)?.size ?? 0) > 0 ||
         // A turn in progress is not idle however quiet it is: a long deploy or build prints
         // nothing for many minutes, and the session was stopped under it.
         (s.chatId ? isGenerating(s.chatId) : false)
@@ -101,9 +102,7 @@ export function startReaper(): void {
  */
 export function backgroundOfChat(chatId: string): number {
   let n = 0
-  for (const s of listSessions())
-    if (s.chatId === chatId)
-      n += Math.max(liveBackground.get(s.id) ?? 0, backgroundAgents.get(s.id)?.size ?? 0)
+  for (const s of listSessions()) if (s.chatId === chatId) n += liveTasks.get(s.id)?.size ?? 0
   return n
 }
 
@@ -115,13 +114,17 @@ export function subAgentsOfChat(chatId: string): number {
   let n = 0
   for (const s of listSessions())
     if (s.chatId === chatId)
-      n += Math.max(liveSubAgents.get(s.id) ?? 0, backgroundAgents.get(s.id)?.size ?? 0)
+      n += [...(liveTasks.get(s.id)?.values() ?? [])].filter((t) => t.kind === 'local_agent').length
   return n
 }
 
 /** Anything of this chat's agent running (turn or sub-agents): shared/conductor-state.ts `isActive`. */
 export function isChatActive(chatId: string): boolean {
-  return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOfChat(chatId) })
+  return isActive({
+    generating: isGenerating(chatId),
+    subAgents: subAgentsOfChat(chatId),
+    background: backgroundOfChat(chatId)
+  })
 }
 
 /** Tests only: a fresh reaper, on whatever clock the test runs. */
@@ -131,7 +134,6 @@ export function _resetReaperForTests(): void {
   tracking = false
   agentBus.removeAllListeners()
   lastActivity.clear()
-  liveBackground.clear()
-  liveSubAgents.clear()
-  backgroundAgents.clear()
+  liveTasks.clear()
+  taskAliases.clear()
 }

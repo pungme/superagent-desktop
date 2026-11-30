@@ -2,7 +2,7 @@
  * Where a Conductor agent honestly stands. Pure: main judges and saves it, every surface (the
  * cards, the compact column, the fleet strip, the sidebar counts, the phone) reads the same answer.
  *
- * - working:   its turn is running.
+ * - working:   its turn, delegated children or background tasks are actually running.
  * - needs-you: ONLY a request with choices the card answers in one click: an open approval
  *              (Allow / Deny) or an ask block (its options, plus Other…). A question in plain text,
  *              a "NEEDS YOU:" line without an ask block, words that only sound like the person is
@@ -10,7 +10,7 @@
  *              (2026-11-30: "just a text question would not count"): the agent is Done or Waiting
  *              ("Waiting · your answer"), its question reads as its summary, and `check` puts a
  *              quiet "Check this agent" link on cards that only sound like they need the person.
- * - waiting:   its turn ended but its work is not finished: a live background task or Monitor, a
+ * - waiting:   its turn ended but its work is not finished: a
  *              build slot or the load, CI, a deploy, a review, a reply, Conductor about to send it
  *              on, or it simply stopped short. Always with a short reason ("build slot", "e2e run").
  * - done:      a finished report with no task still alive (or marked done); "not on main yet" when
@@ -311,13 +311,17 @@ export interface AgentStatus {
  * ended while its work is not finished; Done is a finished report with no task still alive.
  */
 /**
- * Is anything of the agent's actually running? Its turn, or sub-agents doing its work after the
+ * Is anything of the agent's actually running? Its turn, or live children / background tasks doing its work after the
  * turn ended. THE one definition: the card state, the stall detector, the watches, the Active
  * count, the honest-Done check and the phone's list all ask this (2026-11-30: each asked
  * `isGenerating` alone and called an agent with nine running sub-agents Waiting / not working).
  */
-export function isActive(i: { generating: boolean; subAgents?: number }): boolean {
-  return i.generating || (i.subAgents ?? 0) > 0
+export function isActive(i: {
+  generating: boolean
+  subAgents?: number
+  background?: number
+}): boolean {
+  return i.generating || (i.subAgents ?? 0) > 0 || (i.background ?? 0) > 0
 }
 
 export function agentStatus(i: StateInput): AgentStatus {
@@ -326,8 +330,8 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
   if (i.generating) return { state: 'working' }
-  // A hand mark sticks (until its next turn clears it): the automatic rules below never move it.
-  const hand = handStatus(i)
+  // A hand mark controls idle work; it cannot contradict actual activity.
+  const hand = !isActive(i) ? handStatus(i) : null
   if (hand) return hand
   // `ask` is an open ask block: its choices are on the card. Nothing else asks the person.
   if (i.ask)
@@ -339,7 +343,10 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (isActive(i))
     return {
       state: 'working',
-      why: i.subAgents === 1 ? 'its sub-agent is running' : `${i.subAgents} sub-agents running`
+      why:
+        (i.subAgents ?? 0) > 0
+          ? `${i.subAgents} sub-agent${i.subAgents === 1 ? '' : 's'} running`
+          : `${i.background} background task${i.background === 1 ? '' : 's'} running`
     }
   const s = agentStatusQuiet(i, saved, savedWhy)
   // Nothing on the card to act on: never Needs you. Say "check it" quietly instead.
@@ -365,7 +372,7 @@ export function handMark(saved: StateInput['saved']): boolean {
 /**
  * What a hand mark says, or null when it leaves the automatic logic in charge (a "needs-you" mark
  * is only a note: it needs the card's action to be amber). Done, Later and Not finished (waiting /
- * idle) hold against live tasks, the keeper, a review and the words of its last report.
+ * idle) hold against the keeper, a review and the words of its last report, once work is idle.
  */
 function handStatus(i: StateInput): AgentStatus | null {
   const sv = i.saved
@@ -385,13 +392,6 @@ function agentStatusQuiet(
   savedWhy: string | undefined
 ): AgentStatus {
   // Something of its is still alive or about to happen: not done, whatever the words say.
-  if (i.background > 0) {
-    const r =
-      saved === 'waiting' && savedWhy && savedWhy !== 'later'
-        ? savedWhy
-        : waitReason(i.reply ?? '', 'background task')
-    return { state: 'waiting', why: r }
-  }
   if (i.keeperPending) return { state: 'waiting', why: 'Conductor nudge' }
   // A follow-up it has not taken up yet: its last report is not the end of its work.
   if ((i.unread ?? 0) > 0)
@@ -494,7 +494,10 @@ export function honestDone(i: {
   if (i.lastTurn === 'error') return { done: false, why: 'its last turn stopped on an error' }
   if (i.lastTurn === 'stopped') return { done: false, why: 'it was stopped before finishing' }
   if (i.background > 0)
-    return { done: false, why: `${i.background} background task${i.background === 1 ? ' is' : 's are'} still running` }
+    return {
+      done: false,
+      why: `${i.background} background task${i.background === 1 ? ' is' : 's are'} still running`
+    }
   if (i.unread > 0)
     return {
       done: false,

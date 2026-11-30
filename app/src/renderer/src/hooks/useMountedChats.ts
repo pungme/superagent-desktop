@@ -29,6 +29,7 @@ export function useMountedChats<T extends { id: string }>(
       c.id === activeChatId ||
       recent.includes(c.id) ||
       busy[c.id]?.generating ||
+      busy[c.id]?.turnActive ||
       (busy[c.id]?.background ?? 0) > 0
   )
 }

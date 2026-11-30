@@ -71,10 +71,10 @@ describe('the first report: not Done', () => {
     expect(c).toMatchObject({ state: 'waiting', check: 'it needs a decision from you' })
   })
 
-  it('monitoring: builds running → Waiting · build, with or without the background task', () => {
+  it('monitoring text is a wait; a live task is Working', () => {
     expect(judgeReply(MONITORING_REPLY)).toMatchObject({ state: 'waiting', why: 'build' })
     expect(stateLabel(after(MONITORING_REPLY))).toBe('Waiting for the build')
-    expect(after(MONITORING_REPLY, { background: 2 }).state).toBe('waiting')
+    expect(after(MONITORING_REPLY, { background: 2 }).state).toBe('working')
   })
 })
 
@@ -115,11 +115,11 @@ describe('each Waiting signal on its own', () => {
   const finished = { state: 'done' as const, by: 'agent' as const }
   it('a live background task or Monitor: never Done, whatever the words', () => {
     const c = card('x', { saved: finished, background: 1, reply: 'Pushed to main.' })
-    expect(c.state).toBe('waiting')
-    expect(c.stateWhy).toBe('background task')
+    expect(c.state).toBe('working')
+    expect(c.stateWhy).toBe('1 background task running')
     expect(
       card('x', { saved: finished, background: 1, reply: 'Watching the e2e run.' }).stateWhy
-    ).toBe('e2e run')
+    ).toBe('1 background task running')
   })
   it('queued for a build slot (the load gate)', () => {
     expect(judgeReply('Queued for a build slot; it starts when the gate lets it.')).toMatchObject({
@@ -169,13 +169,14 @@ describe('truly done: only its own DONE line (rules v5)', () => {
     expect(judgeReply(reply)).toEqual({ state: 'idle', why: 'no DONE line' })
     expect(stateLabel(after(reply, { unmerged: 0 }))).toBe("Waiting · it hasn't said it is done")
   })
-  it.each([...sounds.map((r) => `${r}\n\nDONE`), 'All done: the export runs nightly now.\n\nDONE', 'Status: done'])(
-    '%s → Done',
-    (reply) => {
-      expect(judgeReply(reply).state).toBe('done')
-      expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Done')
-    }
-  )
+  it.each([
+    ...sounds.map((r) => `${r}\n\nDONE`),
+    'All done: the export runs nightly now.\n\nDONE',
+    'Status: done'
+  ])('%s → Done', (reply) => {
+    expect(judgeReply(reply).state).toBe('done')
+    expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Done')
+  })
 
   it('a mark by the person or Conductor is Done until it works again', () => {
     expect(card('x', { saved: { state: 'done', by: 'person' } }).state).toBe('done')
@@ -325,7 +326,9 @@ describe('Needs you = a request with choices, only', () => {
 
   it('a stale "Needs you" note from an earlier turn does not hang on a finished agent', () => {
     expect(
-      after2(`${REAL.foldableSplitView}\n\nDONE`, { keepNote: 'Needs you: it needs a decision from you' })
+      after2(`${REAL.foldableSplitView}\n\nDONE`, {
+        keepNote: 'Needs you: it needs a decision from you'
+      })
     ).toEqual({ state: 'done' })
   })
 
@@ -388,11 +391,11 @@ describe('hand-set states', () => {
     saved: { state, why: `marked ${state} by you`, by: 'person', note }
   })
 
-  it('Later holds against everything the automatic logic says', () => {
+  it('Later holds while idle, but actual work overrides it', () => {
     const c = (extra: Partial<StateInput>): string =>
       agentStatus({ ...base, ...hand('later', 'still need the iPad check'), ...extra }).state
     expect(c({})).toBe('later')
-    expect(c({ background: 2 })).toBe('later')
+    expect(c({ background: 2 })).toBe('working')
     expect(c({ keeperPending: true })).toBe('later')
     expect(c({ review: 'reviewing' })).toBe('later')
     expect(c({ keepNote: 'Needs you: x' })).toBe('later')
@@ -410,7 +413,7 @@ describe('hand-set states', () => {
     expect(agentState({ ...base, saved: { state: 'done', why: '', by: 'agent' } })).toBe('done')
   })
 
-  it('Not finished is Waiting with a plain reason, Finished is Done even with live tasks', () => {
+  it('Not finished is Waiting with a plain reason; live work overrides Finished', () => {
     expect(
       agentStatus({
         ...base,
@@ -419,14 +422,15 @@ describe('hand-set states', () => {
       })
     ).toEqual({ state: 'waiting', why: 'not finished' })
     expect(agentStatus({ ...base, ...hand('done'), background: 1, unmerged: 2 })).toEqual({
-      state: 'done'
+      state: 'working',
+      why: '1 background task running'
     })
   })
 
   it('a judged state is never a mark: a status line DONE still yields to live tasks', () => {
     expect(
       agentState({ ...base, saved: { state: 'done', why: 'x', by: 'agent' }, background: 1 })
-    ).toBe('waiting')
+    ).toBe('working')
   })
 
   it('Later sits between Working and Waiting in the list, has its own segment, and reads Waiting/idle on old phones', () => {
@@ -470,8 +474,12 @@ describe('honest Done', () => {
   it('#182: a short reply to a side remark is not a finished report', () => {
     const reply = 'Yes, the chain-link button is gone on main too.'
     expect(after(reply).state).toBe('waiting')
-    expect(stateLabel(after('Removed it, pushed to main.'))).toBe("Waiting · it hasn't said it is done")
-    expect(honestDone({ reply, unread: 0, generating: false, background: 0, lastTurn: 'ok' })).toEqual({
+    expect(stateLabel(after('Removed it, pushed to main.'))).toBe(
+      "Waiting · it hasn't said it is done"
+    )
+    expect(
+      honestDone({ reply, unread: 0, generating: false, background: 0, lastTurn: 'ok' })
+    ).toEqual({
       done: false,
       why: 'its latest report has no DONE line'
     })
@@ -480,49 +488,67 @@ describe('honest Done', () => {
   it('#179: a DONE report with follow-ups sent after it is not Done', () => {
     expect(stateLabel(after(R179))).toBe('Done')
     expect(stateLabel(after(R179, { unread: 1 }))).toBe('Waiting for it to pick up a new message')
-    expect(stateLabel(after(R179, { unread: 2 }))).toBe('Waiting for it to pick up the new messages')
-    expect(honestDone({ reply: R179, unread: 2, generating: false, background: 0, lastTurn: 'ok' })).toMatchObject({
+    expect(stateLabel(after(R179, { unread: 2 }))).toBe(
+      'Waiting for it to pick up the new messages'
+    )
+    expect(
+      honestDone({ reply: R179, unread: 2, generating: false, background: 0, lastTurn: 'ok' })
+    ).toMatchObject({
       done: false,
       why: '2 messages sent to it after its report are not taken up yet'
     })
   })
 
   it('a background test still running is never Done, whatever the report says', () => {
-    expect(after(R179, { background: 1 }).state).toBe('waiting')
-    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 1, lastTurn: 'ok' })).toMatchObject({
+    expect(after(R179, { background: 1 }).state).toBe('working')
+    expect(
+      honestDone({ reply: R179, unread: 0, generating: false, background: 1, lastTurn: 'ok' })
+    ).toMatchObject({
       done: false
     })
   })
 
   it('a turn that stopped on an error or a limit is not Done (the saved state says why)', () => {
     for (const why of ['stopped on an error', 'stopped on a usage limit'])
-      expect(stateLabel(card('x', { saved: { state: 'waiting', why, by: 'agent' } }))).toBe(`Waiting · ${why}`)
-    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'limit' })).toMatchObject({
+      expect(stateLabel(card('x', { saved: { state: 'waiting', why, by: 'agent' } }))).toBe(
+        `Waiting · ${why}`
+      )
+    expect(
+      honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'limit' })
+    ).toMatchObject({
       done: false,
       why: 'its last turn stopped on a usage limit'
     })
-    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'error' })).toMatchObject({
+    expect(
+      honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'error' })
+    ).toMatchObject({
       done: false
     })
   })
 
   it('Done when every condition holds', () => {
-    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'ok' })).toEqual({ done: true })
+    expect(
+      honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'ok' })
+    ).toEqual({ done: true })
   })
 
   it('a new message to a Done agent: Waiting at once, then Working once it starts', () => {
     // main saves "a new message" on the user event; agentStatus shows it until the turn starts.
-    expect(stateLabel(card('x', { saved: { state: 'waiting', why: 'a new message', by: 'agent' } }))).toBe(
-      'Waiting for it to pick up a new message'
-    )
-    expect(card('x', { saved: { state: 'waiting', why: 'a new message', by: 'agent' }, generating: true }).state).toBe(
-      'working'
-    )
+    expect(
+      stateLabel(card('x', { saved: { state: 'waiting', why: 'a new message', by: 'agent' } }))
+    ).toBe('Waiting for it to pick up a new message')
+    expect(
+      card('x', {
+        saved: { state: 'waiting', why: 'a new message', by: 'agent' },
+        generating: true
+      }).state
+    ).toBe('working')
   })
 })
 
 describe('sub-agents running after its turn ended (#133, 2026-11-30)', () => {
-  const reply = "Understood. I'm favouring thoroughness over speed. Nine auditors are running in parallel."
+  const reply =
+    "Understood. I'm favouring thoroughness over speed. Nine auditors are running in parallel."
   const saved = { state: 'waiting' as const, why: 'the 9 audit agents', by: 'agent' as const }
 
   it('is Working, not Waiting, while its sub-agents run', () => {
@@ -530,17 +556,31 @@ describe('sub-agents running after its turn ended (#133, 2026-11-30)', () => {
     expect(s.state).toBe('working')
     expect(s.why).toBe('9 sub-agents running')
   })
-  it('a background build with no sub-agent is still a wait, and says on what', () => {
-    const s = agentStatus({ ...base, background: 1, subAgents: 0, saved: { state: 'waiting', why: 'build slot' } })
-    expect(s.state).toBe('waiting')
-    expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toBe('Waiting for a build slot')
+  it('a live background build outranks a stale build-slot report', () => {
+    const s = agentStatus({
+      ...base,
+      background: 1,
+      subAgents: 0,
+      saved: { state: 'waiting', why: 'build slot' }
+    })
+    expect(s.state).toBe('working')
+    expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toBe(
+      'Working · 1 background task running'
+    )
   })
-  it('a hand mark still holds over running sub-agents', () => {
-    const s = agentStatus({ ...base, background: 2, subAgents: 2, saved: { state: 'later', by: 'person' } })
-    expect(s.state).toBe('later')
+  it('actual child activity outranks a stale hand mark', () => {
+    const s = agentStatus({
+      ...base,
+      background: 2,
+      subAgents: 2,
+      saved: { state: 'later', by: 'person' }
+    })
+    expect(s.state).toBe('working')
   })
   it('an approval still needs you, a closed agent stays closed', () => {
-    expect(agentStatus({ ...base, approval: true, background: 2, subAgents: 2 }).state).toBe('needs-you')
+    expect(agentStatus({ ...base, approval: true, background: 2, subAgents: 2 }).state).toBe(
+      'needs-you'
+    )
     expect(agentStatus({ ...base, closed: true, background: 2, subAgents: 2 }).state).toBe('closed')
   })
 })
