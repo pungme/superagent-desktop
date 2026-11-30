@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
 
 /**
  * One failing component must not blank the whole window. Without a boundary an exception while
@@ -28,12 +28,12 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   render(): ReactNode {
+    // No element of its own: a wrapper (even `display: contents`) sits between a parent and its
+    // children, and selectors like `.workspace-host.in-split > .workspace-view` stop matching. That
+    // took split view's `pointer-events: auto` and window look away from 2026-11-27 to 11-30: the
+    // windows were placed but took no clicks. The keyed Fragment still redraws on Try again.
     if (!this.state.error)
-      return (
-        <div key={this.state.attempt} style={{ display: 'contents' }}>
-          {this.props.children}
-        </div>
-      )
+      return <Fragment key={this.state.attempt}>{this.props.children}</Fragment>
     const app = this.props.scope === 'app'
     return (
       <div role="alert" className="error-boundary">
