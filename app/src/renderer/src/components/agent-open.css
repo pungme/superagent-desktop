@@ -283,8 +283,8 @@
   gap: 3px;
 }
 .cd-insp-head .of .of-grp + .of-grp {
-  margin-left: 8px;
-  padding-left: 8px;
+  margin-left: 5px;
+  padding-left: 5px;
 }
 .cd-insp-head .of .of-grp + .of-grp::before {
   content: '';
@@ -315,7 +315,7 @@
 .cd-insp-head .of .of-lab {
   flex: none;
   height: 26px;
-  padding: 0 6px;
+  padding: 0 4px;
   border-radius: 7px;
   display: inline-flex;
   align-items: center;
@@ -338,45 +338,29 @@
 .cd-insp-head .of .of-lab:hover b {
   color: var(--text-primary);
 }
-.cd-insp-head .of .of-grp.needs-you .of-lab,
-.cd-insp-head .of .of-grp.needs-you .of-lab b {
-  color: color-mix(in srgb, var(--oa-ask) 82%, var(--text-primary));
-}
 .cd-insp-head .of .of-lab-w {
   /* Keeps the space after the number (a flex item drops a leading one). */
   white-space: pre;
 }
-.cd-insp-head .of .of-grp.working .of-lab,
-.cd-insp-head .of .of-grp.working .of-lab b {
-  color: color-mix(in srgb, var(--oa-working) 80%, var(--text-primary));
+/* Every label in its state's colour, words and number alike ("1 working · 1 waiting · 2 done"),
+   the same colour as the dot in each of its tiles. Mixed toward the text colour so it reads on
+   light and dark. */
+.cd-insp-head .of .of-grp {
+  --of-c: var(--oa-idle);
 }
-.cd-insp-head .of.terse .of-lab-w {
-  display: none;
+.cd-insp-head .of .of-grp.needs-you { --of-c: var(--oa-ask); }
+.cd-insp-head .of .of-grp.working { --of-c: var(--oa-working); }
+.cd-insp-head .of .of-grp.waiting { --of-c: var(--agent-waiting, #2aa7b5); }
+.cd-insp-head .of .of-grp.done { --of-c: var(--oa-done); }
+.cd-insp-head .of .of-lab,
+.cd-insp-head .of .of-lab b,
+.cd-insp-head .of .of-lab:hover,
+.cd-insp-head .of .of-lab:hover b {
+  color: color-mix(in srgb, var(--of-c) 78%, var(--text-primary));
 }
-.cd-insp-head .of.terse .of-lab {
-  padding: 0 4px;
+.cd-insp-head .of .of-lab:hover {
+  background: color-mix(in srgb, var(--of-c) 12%, transparent);
 }
-.cd-insp-head .of.terse .of-grp + .of-grp {
-  margin-left: 6px;
-  padding-left: 6px;
-}
-/* Tight: a dot in the state's colour before the number, the same dot the tiles carry. */
-.of-key {
-  display: none;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  margin-right: 4px;
-  border-radius: 50%;
-  background: var(--oa-idle);
-}
-.of.terse .of-key {
-  display: block;
-}
-.of-key.working { background: var(--oa-working); }
-.of-key.needs-you { background: var(--oa-ask); }
-.of-key.waiting { background: var(--agent-waiting, #2aa7b5); }
-.of-key.done { background: var(--oa-done); }
 
 /* A tile: the agent's topic glyph on a quiet square, its state dot under the glyph. */
 .cd-insp-head .of .of-chip {
@@ -417,12 +401,18 @@
 }
 .of-dot.needs-you { background: var(--oa-ask); }
 .of-dot.done { background: var(--oa-done); }
-/* The open agent: the one ringed tile. */
+/* The open agent: the one ringed tile, a firm ring with a gap so it reads at a glance. */
 .cd-insp-head .of .of-chip.here .cr-icon {
   background: color-mix(in srgb, var(--text-primary) 13%, transparent);
   box-shadow:
     0 0 0 2px var(--bg-content, #fff),
-    0 0 0 3.5px color-mix(in srgb, var(--text-primary) 62%, transparent);
+    0 0 0 3.5px color-mix(in srgb, var(--text-primary) 78%, transparent);
+}
+.of-tip-here {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
 }
 
 /* "+6": the rest of the group, in the list. */
@@ -489,11 +479,13 @@
   height: 6px;
   margin-top: 5px;
   border-radius: 50%;
-  background: var(--oa-idle);
+  /* The tip is portaled to <body>, outside .cd-insp's colours: each has its value as fallback. */
+  background: var(--oa-idle, #8b8f99);
 }
-.of-tip-step.working i { background: var(--oa-working); }
-.of-tip-step.needs-you i { background: var(--oa-ask); }
-.of-tip-step.done i { background: var(--oa-done); }
+.of-tip-step.working i { background: var(--oa-working, #5b8def); }
+.of-tip-step.needs-you i { background: var(--oa-ask, #e0912f); }
+.of-tip-step.waiting i { background: var(--agent-waiting, #2aa7b5); }
+.of-tip-step.done i { background: var(--oa-done, #3ecf8e); }
 /* The Conductor sent it on after it stopped early (NudgeChip). */
 .of-tip-nudge {
   display: flex;
@@ -519,6 +511,14 @@
 .oa-top .cd-insp-head .of {
   flex: 1;
   min-width: 0;
+}
+/* The agents by state and the expand icon: one row, the icon at its right end. */
+.oa-top .cd-insp-head .oa-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .oa-top .cd-insp-back {
   flex: none;
@@ -635,17 +635,23 @@ html[data-win-hidden] .cd-insp *::before {
   flex-wrap: wrap;
   row-gap: 4px;
 }
-.oa-narrow .oa-top .cd-insp-head .of {
-  order: 3;
+/* Narrow: Back on the first line, the summary row (states, tiles, the expand icon) a deliberate
+   second line, its first label's number exactly under Back's left edge (the card's edge), so the
+   two lines read as one header. */
+.oa-narrow .oa-top .cd-insp-head {
+  row-gap: 6px;
+}
+.oa-narrow .oa-top .cd-insp-head .oa-summary {
   flex: 1 0 100%;
-  /* The first label's number under Back's chevron. */
-  padding-left: 4px;
-  margin-top: 2px;
 }
-.oa-narrow .oa-top .cd-insp-head .oa-full {
-  order: 2;
+.oa-narrow .oa-top .cd-insp-head .of .of-groups {
+  margin-left: -8px;
+  padding-left: 8px;
 }
-/* The root dot and the spine start at the first line's middle. */
+.oa-narrow .oa-top .cd-insp-head .of .of-grp:first-child .of-lab {
+  margin-left: -4px;
+}
+/* The root dot and the spine start at Back's middle (Back is 28px tall). */
 .oa-narrow .oa-root {
   top: 10px;
 }

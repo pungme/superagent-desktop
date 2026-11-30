@@ -70,7 +70,12 @@ export function AgentHeaderCard({
   useOaWire(wireRef, session.chatId)
   return (
     <>
-      <svg ref={wireRef} className={`oa-wire ${g}`} aria-hidden="true" data-testid="agent-wire-path">
+      <svg
+        ref={wireRef}
+        className={`oa-wire ${g}`}
+        aria-hidden="true"
+        data-testid="agent-wire-path"
+      >
         <path fill="none" strokeLinecap="butt" strokeLinejoin="round" />
       </svg>
       <div className="oa-gut oa-gut-a" aria-hidden="true">
@@ -147,18 +152,33 @@ export function AgentHeaderCard({
   )
 }
 
+/** A chip's hover line: always its state in words first ("Working · Running tests"), then its
+ *  progress and step, never the step alone. */
+function tipStep(s: ConductorSession, doing: string | undefined): string {
+  const g = groupOf(s)
+  const state = PILL[g]
+  const step = stepOf(s, doing)
+  const said = step.toLowerCase().startsWith(state.toLowerCase())
+  const progress = s.progress && g !== 'closed' ? progressWords(s.progress) : ''
+  // "Working · ~78% done", "Waiting · not finished · ~40% done", "Done · Shipped the fix".
+  return [said ? step : state, progress, said ? '' : step].filter(Boolean).join(' · ')
+}
+
 /** The hover card of a chip: the title and what it is at right now. */
 function Tip({
   at,
   title,
   step,
   status,
+  here,
   nudge
 }: {
   at: { x: number; y: number }
   title: string
   step: string
   status: SessionGroupKey
+  /** The agent open below. */
+  here?: boolean
   nudge?: { label: string; title: string; last?: string } | null
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
@@ -176,6 +196,7 @@ function Tip({
       data-testid="fleet-tip"
     >
       <b>{title}</b>
+      {here && <em className="of-tip-here">Open now</em>}
       <span className={`of-tip-step ${status}`}>
         <i />
         {step}
@@ -195,15 +216,8 @@ function Tip({
 const TILE = 26
 const TILE_GAP = 3
 const MORE = 28
-const LABEL_PAD = 12
-const SEP = 17
-/** The same two, tighter, when the labels are bare numbers (.terse). */
-const LABEL_PAD_TERSE = 8
-const SEP_TERSE = 13
-/** Below this many tiles in view, the labels drop their words and keep the number. */
-const WORDS_NEED = 5
-/** The state dot before a bare number (.terse). */
-const KEY_DOT = 10
+const LABEL_PAD = 8
+const SEP = 11
 
 /** Text width in the strip's label font, without touching the layout. */
 let ctx: CanvasRenderingContext2D | null = null
@@ -277,30 +291,26 @@ export function AgentFleetStrip({
   if (order.length === 0) return null
   const tipOf = tip ? order.find((s) => s.chatId === tip.id) : undefined
 
-  // Labels with their words when that still leaves room for a few tiles, else the numbers alone.
-  const labelCost = (gs: FleetGroup[], words: boolean): number =>
+  // Every label keeps its words ("1 working"): a bare number with a coloured dot told nobody which
+  // state it was. Tight, the tiles give way first; only when even the words do not fit do the last
+  // states fold into one "+N" that opens the whole list.
+  const labelCost = (gs: FleetGroup[]): number =>
     gs.reduce(
-      (n, g) =>
-        n +
-        (words ? LABEL_PAD : LABEL_PAD_TERSE + KEY_DOT) +
-        textWidth(words ? `${g.items.length} ${g.word}` : `${g.items.length}`, font) +
-        TILE_GAP,
+      (n, g) => n + LABEL_PAD + textWidth(`${g.items.length} ${g.word}`, font) + TILE_GAP,
       0
     ) +
-    (words ? SEP : SEP_TERSE) * (gs.length - 1)
+    SEP * (gs.length - 1)
   const tileCost = TILE + TILE_GAP
   const w = width || 9999
-  const words = w - labelCost(groups, true) >= Math.min(order.length, WORDS_NEED) * tileCost
-  // Not even the labels fit: the last states fold into one "+N" that opens the whole list.
   let labeled = groups
-  let room = w - labelCost(labeled, words)
+  let room = w - labelCost(labeled)
   for (;;) {
     if (room >= 0 || labeled.length < 2) break
     // The last state that does not hold the open agent goes first.
     const drop = labeled.findLastIndex((g) => !g.items.some((s) => s.chatId === openId))
     if (drop < 0) break
     labeled = labeled.filter((_, i) => i !== drop)
-    room = w - labelCost(labeled, words) - (words ? SEP : SEP_TERSE) - MORE
+    room = w - labelCost(labeled) - SEP - MORE
   }
   const folded = order.length - labeled.reduce((n, g) => n + g.items.length, 0)
   const fits = fitFleet(labeled, openId, room, tileCost, MORE + TILE_GAP)
@@ -319,7 +329,7 @@ export function AgentFleetStrip({
   return (
     <>
       <nav
-        className={`of${narrow ? ' narrow' : ''}${words ? '' : ' terse'}`}
+        className={`of${narrow ? ' narrow' : ''}`}
         aria-label="Agents"
         data-testid="agent-fleet"
         ref={navRef}
@@ -348,7 +358,6 @@ export function AgentFleetStrip({
                   title={`${PILL[g.key]}: ${n}. Show them in the list`}
                   onClick={() => onShowGroup?.(g.filter)}
                 >
-                  <i className={`of-key ${g.key}`} aria-hidden="true" />
                   <b>{n}</b>
                   <span className="of-lab-w"> {g.word}</span>
                 </button>
@@ -418,7 +427,8 @@ export function AgentFleetStrip({
         <Tip
           at={tip}
           title={titleWithoutKey(tipOf.title) || 'Untitled'}
-          step={`${tipOf.progress && groupOf(tipOf) !== 'closed' ? `${progressWords(tipOf.progress)} · ` : ''}${stepOf(tipOf, busy[tipOf.chatId]?.doing)}`}
+          step={tipStep(tipOf, busy[tipOf.chatId]?.doing)}
+          here={tipOf.chatId === openId}
           status={groupOf(tipOf)}
           nudge={nudgeChip(tipOf)}
         />

@@ -22,6 +22,12 @@ import { tmpdir } from 'os'
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.STRIP_SHOTS
 const PROJECT = process.env.STRIP_PROJECT ?? 'wepush'
+/** The fewest live agents the project must have (25+ is the point; 4 for the person's own view). */
+const MIN = Number(process.env.STRIP_MIN ?? 25)
+/** STRIP_LIVE=0: open an agent as the store has it, nothing made to run or ask. */
+const LIVE = process.env.STRIP_LIVE !== '0'
+/** Another build (a "before" picture). */
+const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 
 const FAKE = `#!${process.execPath}
 const args = process.argv.slice(2)
@@ -72,7 +78,7 @@ test('real data: the agents strip above an opened agent', async () => {
   chmodSync(join(fake, 'claude'), 0o755)
   const urlFile = join(fake, 'mcp-url.txt')
   const app = await electron.launch({
-    args: ['--force-device-scale-factor=2', join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: ['--force-device-scale-factor=2', join(APP_OUT, 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: DATA!,
@@ -116,12 +122,13 @@ test('real data: the agents strip above an opened agent', async () => {
       }
     }, PROJECT)
     console.log('STRIP real project', JSON.stringify(info))
-    expect(info.count).toBeGreaterThanOrEqual(25)
+    expect(info.count).toBeGreaterThanOrEqual(MIN)
 
     // One agent runs, another asks for permission (an Approve / Deny on its card).
     const [running, asking, asking2] = info.quiet
-    await page.evaluate(([id]) => void window.cove.conductorSend(id, 'Keep going.'), [running])
-    for (const [i, id] of [asking, asking2].entries()) {
+    if (LIVE)
+      await page.evaluate(([id]) => void window.cove.conductorSend(id, 'Keep going.'), [running])
+    for (const [i, id] of (LIVE ? [asking, asking2] : []).entries()) {
       void fetch(`${mcp}?ws=${info.ws}&chat=${id}`, {
         method: 'POST',
         headers: {
@@ -147,12 +154,14 @@ test('real data: the agents strip above an opened agent', async () => {
     await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
-    await expect(panel.locator(`.cr[data-chat="${running}"].working`)).toHaveCount(1, {
-      timeout: 30_000
-    })
-    await expect(panel.locator(`.cr[data-chat="${asking}"].needs-you`)).toHaveCount(1, {
-      timeout: 30_000
-    })
+    await expect(panel.locator(`.cr[data-chat="${running}"]${LIVE ? '.working' : ''}`)).toHaveCount(
+      1,
+      { timeout: 30_000 }
+    )
+    if (LIVE)
+      await expect(panel.locator(`.cr[data-chat="${asking}"].needs-you`)).toHaveCount(1, {
+        timeout: 30_000
+      })
     await panel.locator(`.cr[data-chat="${running}"] .cr-open`).click()
     await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
     await expect(
@@ -162,6 +171,11 @@ test('real data: the agents strip above an opened agent', async () => {
 
     mkdirSync(OUT!, { recursive: true })
     const both = async (name: string): Promise<void> => {
+      const shown = page.locator('.cd-view:not(.cd-out) .oa-top .cd-insp-head').last()
+      if (!(await shown.isVisible().catch(() => false))) {
+        console.log('STRIP', name, 'no opened agent on screen at this size: skipped')
+        return
+      }
       for (const dark of [false, true]) {
         await theme(page, dark)
         await page.waitForTimeout(350)
@@ -216,7 +230,9 @@ test('real data: the agents strip above an opened agent', async () => {
     console.log('STRIP sideways overflow (px)', overflow)
 
     // 2. Hover: the agent's title in a tooltip.
-    await fleet.getByTestId('fleet-chip').nth(2).hover()
+    // Words come first: a tight row may show no tiles at all.
+    if ((await fleet.getByTestId('fleet-chip').count()) > 0)
+      await fleet.getByTestId('fleet-chip').last().hover()
     await page.waitForTimeout(500)
     await page.screenshot({ path: join(OUT!, 'window-hover-light.png') })
     await page.mouse.move(5, 5)
@@ -229,7 +245,8 @@ test('real data: the agents strip above an opened agent', async () => {
     // 4. Beside the browser: the agents move to the compact column.
     await size(1440, 900)
     await page.waitForTimeout(600)
-    await page.getByTestId('conductor-inspector-back').last().click()
+    const back = page.getByTestId('conductor-inspector-back').last()
+    if (await back.isVisible().catch(() => false)) await back.click()
     await page.waitForTimeout(500)
     await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     const compact = page.getByTestId('conductor-compact')

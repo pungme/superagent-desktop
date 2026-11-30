@@ -58,7 +58,13 @@ function useDock(
       }
       const cur = useStore.getState().dock
       // A move under half a pixel is not a move: no store update, no render of the desk.
-      if (!live && cur && cur.chatId === chatId && cur.ws === workspaceId && sameRect(cur.rect, rect))
+      if (
+        !live &&
+        cur &&
+        cur.chatId === chatId &&
+        cur.ws === workspaceId &&
+        sameRect(cur.rect, rect)
+      )
         return
       const docked =
         live && cur?.chatId === chatId && cur.ws === workspaceId
@@ -199,34 +205,38 @@ export function SessionInspector({
                 All agents
               </button>
               <i className="oa-back-sep" aria-hidden="true" />
-              <AgentFleetStrip
-                sessions={sessions}
-                openId={session.chatId}
-                narrow={narrow}
-                onSwitch={onSwitch}
-                onShowGroup={onShowGroup}
-              />
-              <button
-                className="oa-full"
-                onClick={onOpenChat}
-                title="Open as full chat"
-                aria-label="Open as full chat"
-                data-testid="conductor-inspector-full"
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="14"
-                  height="14"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              {/* The agents by state and the expand icon are one row: beside Back when there is
+                  room, else a second line of its own starting at the card's left edge. */}
+              <div className="oa-summary" data-testid="agent-summary-row">
+                <AgentFleetStrip
+                  sessions={sessions}
+                  openId={session.chatId}
+                  narrow={narrow}
+                  onSwitch={onSwitch}
+                  onShowGroup={onShowGroup}
+                />
+                <button
+                  className="oa-full"
+                  onClick={onOpenChat}
+                  title="Open as full chat"
+                  aria-label="Open as full chat"
+                  data-testid="conductor-inspector-full"
                 >
-                  <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
-                </svg>
-              </button>
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
+                  </svg>
+                </button>
+              </div>
             </div>
           }
         />
