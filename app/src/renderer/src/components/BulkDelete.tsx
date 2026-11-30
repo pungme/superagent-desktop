@@ -99,6 +99,7 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
       return n
     })
   const kept = ask.plan.items.length - go.length
+  const one = ask.plan.items.length === 1 ? ask.plan.items[0] : null
   return (
     <div
       className="sc-scrim"
@@ -111,11 +112,20 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
         aria-labelledby="bd-title"
         data-testid="bulk-confirm"
       >
-        <h2 id="bd-title">{bulkTitle(go.length, ask.filter)}</h2>
+        <h2 id="bd-title">
+          {one
+            ? `Delete ${label(one)}${one.ticket != null ? ` (#${one.ticket})` : ''}?`
+            : bulkTitle(go.length, ask.filter)}
+        </h2>
         <p className="sc-sub">
-          Their chats, transcripts and leftover folders and branches go.
+          {one
+            ? 'Its chat, transcript, folder and branch go.'
+            : 'Their chats, transcripts and leftover folders and branches go.'}
           {groups.tick.length > 0 &&
-            ' Tick the ones with work that is not on main to delete those too.'}
+            (one
+              ? ` ${one.flag ? `${one.flag[0].toUpperCase()}${one.flag.slice(1)}` : 'It has work that is not on main'}: tick the box to delete it anyway.`
+              : ' Tick the ones with work that is not on main to delete those too.')}
+          {one && groups.refuse.length > 0 && ` ${one.flag ?? 'It cannot be deleted now.'}`}
         </p>
         <div className="bd-scroll">
           {groups.go.length > 0 && (
@@ -171,7 +181,7 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
             data-testid="bulk-delete"
             autoFocus
           >
-            Delete {go.length}
+            {one ? 'Delete' : `Delete ${go.length}`}
           </button>
         </div>
       </div>

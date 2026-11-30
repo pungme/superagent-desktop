@@ -1251,25 +1251,43 @@ export function ConductorPanel({
                 </svg>
                 Peek
               </button>
-              <button
-                className="cr-act quiet-danger"
-                title="Close this agent"
-                aria-label="Close"
-                onClick={() => void window.cove.conductorClose(workspaceId, s.chatId)}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                >
-                  <path d="M4 4l8 8M12 4l-8 8" />
-                </svg>
-                Close
-              </button>
+              {(() => {
+                const running = working || !!busy[s.chatId]?.generating
+                const can = s.ticket != null
+                return (
+                  <button
+                    className="cr-act quiet-danger"
+                    title={
+                      running
+                        ? 'Running now: stop it first, then it can be deleted'
+                        : 'Delete agent'
+                    }
+                    aria-label="Delete agent"
+                    data-testid="conductor-delete"
+                    disabled={running || !can}
+                    onClick={() =>
+                      void window.cove.conductorBulkStart(workspaceId, {
+                        kind: 'numbers',
+                        tickets: [s.ticket as number]
+                      })
+                    }
+                  >
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8M6.8 7v4M9.2 7v4" />
+                    </svg>
+                    Delete
+                  </button>
+                )
+              })()}
             </>
           )}
         </span>
