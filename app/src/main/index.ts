@@ -38,6 +38,7 @@ import {
 import { setBatteryProbe } from './session-git'
 import { startGovernor, setGovernorExtras } from './governor'
 import { startReclaim } from './agent-reclaim'
+import { startTempCleanup } from './temp-cleanup'
 import { loadSample } from './conductor-load'
 import { simBootCap } from '../shared/load-policy'
 import { registerPerfIpc } from './perf-watch'
@@ -603,6 +604,19 @@ app.whenReady().then(async () => {
   // A conversation's simulator is in use while its agent is in a turn (sim-idle.ts).
   setSimAgentProbe((chatId) => chatIsGenerating(chatId))
   startSimCleanup()
+  // Superagent's own leftovers in $TMPDIR (temp-cleanup.ts): scratch after 3 hours, pasted images after a
+  // week, never what the Conductor's memory names, never another app's.
+  startTempCleanup({
+    memory: () => {
+      try {
+        return (getDb().prepare('SELECT text FROM conductor_memory').all() as { text: string }[]).map((r) => r.text)
+      } catch {
+        return []
+      }
+    },
+    busy: () => loadSample().busy === true,
+    log: healthLog
+  })
   {
     // Superagent frees what an agent leaves (processes it started, its simulators) when the agent is
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
