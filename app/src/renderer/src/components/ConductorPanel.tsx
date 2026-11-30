@@ -1252,26 +1252,6 @@ export function ConductorPanel({
                 Peek
               </button>
               <button
-                className="cr-act"
-                title="Keep the chat, but not under the Conductor"
-                aria-label="Detach"
-                onClick={() => void window.cove.conductorDisconnect(workspaceId, s.chatId)}
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="13"
-                  height="13"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M6.5 9.5l3-3M5 8L3.6 9.4a2.1 2.1 0 0 0 3 3L8 11M11 8l1.4-1.4a2.1 2.1 0 0 0-3-3L8 5" />
-                </svg>
-                Detach
-              </button>
-              <button
                 className="cr-act quiet-danger"
                 title="Close this agent"
                 aria-label="Close"

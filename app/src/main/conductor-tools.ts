@@ -3025,10 +3025,6 @@ export function registerConductorIpc(): void {
       return true
     }
   )
-  ipcMain.handle('conductor:disconnect', (_e, ws: string, chatId: string) => {
-    disconnectChat(getDb(), String(chatId))
-    changed(String(ws))
-  })
   // "Start now" on a card held for the load.
   ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
   ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {

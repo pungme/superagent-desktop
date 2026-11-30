@@ -1444,7 +1444,6 @@ export interface CoveApi {
   conductorEnable: (workspaceId: string, adoptChatIds: string[]) => Promise<ConductorState | null>
   conductorSetRouting: (workspaceId: string, mode: 'confirm' | 'auto') => Promise<void>
   conductorConnect: (workspaceId: string, chatId: string) => Promise<number | null>
-  conductorDisconnect: (workspaceId: string, chatId: string) => Promise<void>
   conductorClose: (workspaceId: string, chatId: string) => Promise<void>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
@@ -2255,7 +2254,6 @@ const cove: CoveApi = {
   conductorEnable: (ws, adopt) => ipcRenderer.invoke('conductor:enable', ws, adopt),
   conductorSetRouting: (ws, mode) => ipcRenderer.invoke('conductor:set-routing', ws, mode),
   conductorConnect: (ws, chatId) => ipcRenderer.invoke('conductor:connect', ws, chatId),
-  conductorDisconnect: (ws, chatId) => ipcRenderer.invoke('conductor:disconnect', ws, chatId),
   conductorClose: (ws, chatId) => ipcRenderer.invoke('conductor:close', ws, chatId),
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
