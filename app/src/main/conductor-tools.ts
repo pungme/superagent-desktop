@@ -133,12 +133,13 @@ function workerWorkspace(chatId: string): string | null {
 }
 import { conductorPrompt } from '../shared/conductor'
 import { parseBefore } from '../shared/conductor-bulk-delete'
-import { clipTail, forConductor, openQuestion, type ChoiceSpec } from '../shared/ask-block'
+import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
+import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
@@ -260,7 +261,7 @@ function statusOfRow(
   const background = closed ? 0 : backgroundOf(r.chatId)
   return agentStatus({
     closed,
-    approval: needsYou.has(r.chatId),
+    approval: approvals.has(r.chatId),
     ask: !closed && !generating && pendingAskOf(r.chatId) !== undefined,
     generating,
     background,
@@ -380,8 +381,8 @@ export async function considerLanding(
       unmerged: git.unmerged ?? 0,
       approx: git.approx,
       files: git.files ?? [],
-      idle: !isGenerating(chatId) && !needsYou.has(chatId),
-      verdict: judgeIdle(reply, { hasOpenApproval: needsYou.has(chatId) }).kind,
+      idle: !isGenerating(chatId) && !approvals.has(chatId),
+      verdict: judgeIdle(reply, { hasOpenApproval: approvals.has(chatId) }).kind,
       reply,
       others: others.map((x) => ({ title: x.title, files: x.files ?? [] })),
       alsoReady: others
@@ -657,7 +658,7 @@ export async function considerCombined(
       for (const f of g.files ?? []) seen.add(f)
       touchedFiles.set(r.chatId, seen)
       // Agents still at work are not "done": the check is for what they leave behind together.
-      if (isGenerating(r.chatId) || needsYou.has(r.chatId)) continue
+      if (isGenerating(r.chatId) || approvals.has(r.chatId)) continue
       agents.push({ title: r.title, ticket: r.ticket, files: [...seen] })
     }
     const key = `combined asked ${info.workspaceId.slice(0, 8)}`
@@ -680,11 +681,8 @@ export async function considerCombined(
   }
 }
 
-/** Chats waiting on a yes or no from the person (an approval is open). */
-const needsYou = new Set<string>()
-const approvalChat = new Map<string, string>()
-/** Each open approval of a session: what it asks. The latest of a chat is the one shown. */
-const approvalInfo = new Map<string, { chatId: string; preview: string }>()
+/** The permission prompts really waiting for the person (pending-approvals.ts). */
+const approvals = new PendingApprovals()
 
 /** The first sentence of a reply, without Markdown, as the one-line summary. */
 export function summaryOf(text: string): string {
@@ -798,7 +796,7 @@ export function watchConductor(
   const keeper = createKeeper({
     db: getDb,
     isGenerating: (id) => isGenerating(id),
-    hasOpenApproval: (id) => needsYou.has(id) || openApproval(id) !== undefined,
+    hasOpenApproval: (id) => approvals.has(id) || openApproval(id) !== undefined,
     // A nudge to an agent with no task list also asks it to say where it is.
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
@@ -857,6 +855,9 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      // A permission prompt cannot outlive its turn: a lost approval-end must not leave the card
+      // amber with nothing to answer.
+      approvals.turnEnded(chatId)
       // Main moved while this agent was mid-turn: it follows now (after this event).
       if (followPending.has(chatId)) setTimeout(() => void followMain(chatId), 500)
       const text = lastReply.get(chatId)
@@ -912,18 +913,12 @@ export function watchConductor(
     sessionId: string
     preview?: string
   }) => {
-    approvalChat.set(requestId, sessionId)
-    approvalInfo.set(requestId, { chatId: sessionId, preview: String(preview ?? '').slice(0, 4000) })
-    needsYou.add(sessionId)
+    approvals.open(requestId, sessionId, String(preview ?? ''))
     touch(sessionId)
   }) as never)
   hookBus.on('approval-end', (({ requestId }: { requestId: string }) => {
-    const chat = approvalChat.get(requestId)
-    approvalChat.delete(requestId)
-    approvalInfo.delete(requestId)
-    if (!chat) return
-    if (![...approvalChat.values()].includes(chat)) needsYou.delete(chat)
-    touch(chat)
+    const chat = approvals.end(requestId)
+    if (chat) touch(chat)
   }) as never)
 }
 
@@ -963,10 +958,9 @@ export function recomputeStates(): number {
 }
 
 function openApproval(chatId: string, root?: string): ConductorSession['approval'] {
-  let found: { requestId: string; preview: string } | undefined
-  for (const [requestId, a] of approvalInfo)
-    if (a.chatId === chatId) found = { requestId, preview: a.preview }
-  if (!found) return undefined
+  const open = approvals.latest(chatId)
+  if (!open) return undefined
+  const found = { requestId: open.requestId, preview: open.preview }
   // Said once here, so the phone (and any older window) gets the same words as the cards.
   const words = describeApproval(found.preview, root)
   return {
@@ -1098,8 +1092,8 @@ export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
       }
       if (d.kind === 'user') break
       if (d.kind === 'assistant' && d.text) {
-        // Its ask block, else a question it ended on in plain words (the card adds buttons).
-        ask = openQuestion(d.text) ?? undefined
+        // Only an ask block asks the person: a plain-text question is not Needs you (2026-11-30).
+        ask = pendingAsk(d.text) ?? undefined
         break
       }
     }
@@ -2835,7 +2829,7 @@ export function registerConductorIpc(): void {
     'conductor:answer',
     async (_e, ws: string, requestId: string, approve: unknown) => {
       // Only an approval that belongs to a session of this project's Conductor.
-      const a = approvalInfo.get(String(requestId))
+      const a = approvals.get(String(requestId))
       if (!a || !conductorOfWorker(getDb(), a.chatId)) return false
       const { resolveGate } = await import('./hooks')
       const ok = resolveGate(String(requestId), approve === true, false, 'desktop')

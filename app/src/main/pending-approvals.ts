@@ -1,0 +1,57 @@
+/**
+ * The permission prompts of the Conductor's agents that are really waiting for the person. An
+ * agent is "Needs you" for a permission only while one of these is open (2026-11-30: "It open the
+ * agent that says need you but inside it doesnt need anything from me"): it opens with the hook's
+ * `approval` event and goes with its `approval-end`, and ALSO when the agent's turn ends, since a
+ * prompt cannot outlive the turn that asked it (a killed process or a lost hook request used to
+ * leave the card amber with nothing to answer). No Electron: unit-tested on its own.
+ */
+export interface PendingApproval {
+  requestId: string
+  chatId: string
+  /** What it wants to do, as the hook described it. */
+  preview: string
+  at: number
+}
+
+export class PendingApprovals {
+  private byId = new Map<string, PendingApproval>()
+
+  open(requestId: string, chatId: string, preview: string, at = Date.now()): void {
+    this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at })
+  }
+
+  /** Answered, denied or expired: the chat it belonged to, if it was open. */
+  end(requestId: string): string | undefined {
+    const a = this.byId.get(requestId)
+    this.byId.delete(requestId)
+    return a?.chatId
+  }
+
+  /** The agent's turn ended: none of its prompts can still be waiting. True when one was dropped. */
+  turnEnded(chatId: string): boolean {
+    let dropped = false
+    for (const [id, a] of this.byId)
+      if (a.chatId === chatId) {
+        this.byId.delete(id)
+        dropped = true
+      }
+    return dropped
+  }
+
+  has(chatId: string): boolean {
+    for (const a of this.byId.values()) if (a.chatId === chatId) return true
+    return false
+  }
+
+  /** The newest open prompt of a chat: the one its card shows. */
+  latest(chatId: string): PendingApproval | undefined {
+    let found: PendingApproval | undefined
+    for (const a of this.byId.values()) if (a.chatId === chatId) found = a
+    return found
+  }
+
+  get(requestId: string): PendingApproval | undefined {
+    return this.byId.get(requestId)
+  }
+}

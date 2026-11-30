@@ -438,20 +438,34 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   phones (`legacyStatus`); the overview (sidebar, phone, companion `conductor: 4`) counts the same
   states. Marks: `conductor_mark_session` (Main), `conductor:mark` (card's Mark done / Not done).
   Waiting's look (calm cyan, hourglass, slow breath): `agent-state.css`.
-  **Needs you only with its action on the card** (rules v3, 2026-11-29, after finished agents sat
-  amber with nothing to click): an open approval (Approve / Deny), an ask block (its options), or a
-  plain-text question the agent ENDED on / its "NEEDS YOU: <what>" line, which `textAsk`
-  (shared/ask-block.ts) turns into a choice (`fromText`: Yes / No for a yes-no question, always a
-  Reply that opens the agent with its composer focused; `ConductorCardAsk.tsx`; Main is told to
-  relay it as its own ask block). Words that only sound like the person is needed ("needs your
-  go", a proposal), an answered old ask, a saved needs-you and Conductor's "Needs you:" keep-going
-  note never make it amber: Done when finished (a report opening with "pushed … to main" counts),
-  else Waiting, with `check` putting a quiet "Check this agent" link on the card. Quoted words are
-  not the agent's own state. The keep-going note is cleared at every turn end. Every brief carries
-  `ASK_RULE` (asks as ask blocks, 2-4 options, best first, "Other"; permissions via the approval
-  card). Progress shows no phase guess for a stopped or asking agent, Done is 100%, and the card's
-  number does not repeat "needs you". Tests: `conductor-state.test.ts` (the three real replies in
-  `shared/fixtures/needs-you-finished-2026-11-29.json`), `conductor-card-ask.test.ts`. Real-data check:
+  **Needs you = a request with choices, answered on the card** (rules v4, 2026-11-30; v3 had let a
+  plain-text question through and users opened agents that asked for nothing). Only two things are
+  Needs you, both from a real pending object, never wording: an open permission prompt
+  (`PendingApprovals` in main/pending-approvals.ts: opens with the hook's `approval`, ends with its
+  `approval-end` AND with the agent's turn end) and an ask block (`pendingAsk`: question, options,
+  `next` = one line on what happens after the choice, from the block or the sentence before it).
+  Everything else is never amber: a plain-text question (`endsOnQuestion`) makes an unfinished agent
+  "Waiting · your answer" and a finished one Done; a NEEDS YOU status line without an ask block is
+  Waiting; "needs your go" wording, a proposal, an old saved needs-you and Conductor's keep-going
+  note give Waiting/Done plus a quiet "Check this agent" (`check`). The card shows the request
+  itself (`ConductorCardAsk.tsx`): question, option buttons, "Other…" for an own answer, the next
+  line; permissions get Allow / Deny. One click sends it like a click in the chat (`conductor:send`
+  / `conductor:answer`) and the card leaves Needs you at once with "Sent: …" (`lib/card-answer.ts`
+  keeps the answer until main catches up or it expires; a failed send shows the request again
+  with why). Opening an agent that has a request lands on it (`cove:show-request`: EasyChat scrolls
+  the live ask / permission into view and flashes it). There is no second Needs you banner anywhere
+  (the strip `FleetAsk` in an opened agent was removed). Every brief carries `ASK_RULE` (ask blocks
+  with 2-4 options and a `next` line; permissions via the approval card); Main is told to send a
+  plain-text question back to be re-asked as an ask block. **Phone** (companion `conductor: 5`):
+  `ConductorSession.ask` ({question, next?, multiple, options:[{label, hint?}]}) and `.approval`
+  ({requestId, preview, line, risk?, root?}) are on every `conductor.get` session that needs you;
+  answer an ask with `conductor.send` {chatId, text} and a permission with `approval.answer` {id,
+  approve}. Progress shows no phase guess for a stopped or asking agent, Done is 100%, and the
+  number never repeats "needs you". Tests: `conductor-state.test.ts` (real replies in
+  `shared/fixtures/needs-you-finished-2026-11-29.json`), `pending-approvals.test.ts`,
+  `card-answer.test.ts`, `conductor-card-ask.test.ts`, `e2e/conductor-answer-card.spec.ts`;
+  real data `e2e/conductor-needs-you-real.spec.ts` (COVE_PERF_DATA, NEEDS_SHOTS, NEEDS_LABEL,
+  NEEDS_BEFORE + COVE_APP_OUT for an old build). Real-data check:
   `e2e/conductor-states-real.spec.ts` (COVE_PERF_DATA, STATES_SHOTS).
 - Routing (Confirm / Auto) is a pill in Main's composer (`RoutingPill`); the mode is in the Main's briefing.
 - e2e: `conductor.spec.ts` (tools over HTTP; a stand-in `claude` for spawn/send/summary).

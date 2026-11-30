@@ -63,6 +63,7 @@ describe('what the Conductor reads', () => {
     expect(pendingAsk(LONG)).toEqual({
       question: 'Go ahead with the fix?',
       multiple: false,
+      next: "Next step I'd suggest: put the fix on Hetzner dev.",
       options: [
         {
           label: 'Fix on dev, then Ingenia test',
@@ -87,5 +88,20 @@ describe('what the Conductor reads', () => {
     const text = buildManifest({ project: 'P', routing: 'auto', sessions: [s], unlinked: [] })
     expect(text).toContain('ASKS THE PERSON')
     expect(text).toContain('Fix on dev, then Ingenia test')
+  })
+})
+
+describe('what happens next, for the card and the phone', () => {
+  it("takes the block's own next line", () => {
+    const t =
+      'Ready.\n\n```ask\n{"question":"Run the capture pass now?","next":"After you choose, it runs the capture pass on all 17 screens","options":[{"label":"Yes, run it"},{"label":"Later"}]}\n```'
+    expect(pendingAsk(t)?.next).toBe('After you choose, it runs the capture pass on all 17 screens')
+  })
+  it('else the sentence right before the block', () => {
+    expect(pendingAsk(LONG)?.next).toBe("Next step I'd suggest: put the fix on Hetzner dev.")
+  })
+  it('never the question again, and nothing when there is no prose', () => {
+    expect(pendingAsk(`Go ahead with the fix?\n\n${ASK}`)?.next).toBeUndefined()
+    expect(pendingAsk(ASK)?.next).toBeUndefined()
   })
 })

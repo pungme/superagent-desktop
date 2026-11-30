@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentFilter, ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
-import { AgentFleetStrip, AgentHeaderCard, FleetAsk } from './AgentFleet'
+import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
 import { fleetOrder, useCue } from '../lib/agent-fleet'
 import { MacBusyLine } from './MacBusy'
 import type { ConductorLoad } from '../../../shared/conductor-load'
@@ -123,7 +123,7 @@ export function SessionInspector({
   mini?: boolean
   /** The copy that slides out: it draws the frame only and never takes the chat. */
   ghost?: boolean
-  /** Another agent was picked from the strip, the keys or the needs-you chip. */
+  /** Another agent was picked from the strip, or the keys. */
   onSwitch: (chatId: string) => void
   onBack: () => void
   /** A state's label or "+N" in the strip: the list, filtered to that state. */
@@ -203,7 +203,6 @@ export function SessionInspector({
         />
       </div>
       <MacBusyLine load={load} compact />
-      <FleetAsk sessions={sessions} openId={session.chatId} onSwitch={onSwitch} />
       <div className="oa-chat-slot" ref={slotRef} data-testid="agent-chat-slot" />
     </div>
   )

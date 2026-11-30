@@ -319,6 +319,12 @@ export interface WireMachine {
    * `conductor.get`, and `waiting` / `idle` / `done` counts on a `conductor.overview` project; `needsYou` and
    * `working` now count the same honest states (a flagged decision is needs-you, a live background build is
    * working). `status` keeps its four values for older phones (waiting and done read as idle).
+   * 5 = a session is needs-you ONLY while it carries the request itself (2026-11-30): `ask`
+   * ({question, next?, multiple, options: [{label, hint?}]}, an open ask block; `next` is one line on
+   * what the agent does after the choice) or `approval` ({requestId, preview, line, risk?, root?}, a
+   * permission prompt). A plain-text question is never needs-you. Answer an ask with `conductor.send`
+   * {chatId, text: the option's label or the person's own words}, a permission with
+   * `approval.answer` {id: requestId, approve}. Both go as soon as the agent moves on or its turn ends.
    * All optional: a phone that does not know them ignores them.
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
    */

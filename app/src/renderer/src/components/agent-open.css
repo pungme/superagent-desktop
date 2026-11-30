@@ -456,56 +456,6 @@
     transform: scale(0.86);
   }
 }
-.of-ask {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  min-width: 0;
-  padding: 5px 10px;
-  border: 1px solid rgba(224, 145, 47, 0.5);
-  border-radius: 9px;
-  background: rgba(224, 145, 47, 0.1);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: default;
-}
-.of-ask:hover {
-  background: rgba(224, 145, 47, 0.18);
-}
-.of-ask:focus-visible {
-  outline: 2px solid var(--oa-ask);
-  outline-offset: 1px;
-}
-.of-ask > i {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--oa-ask);
-  animation: oa-blink 1.6s ease-in-out infinite;
-}
-.of-ask-t {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.of-ask-t b {
-  font-weight: 600;
-  color: color-mix(in srgb, var(--oa-ask) 70%, var(--text-primary));
-}
-.of-ask-n {
-  flex: none;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: rgba(224, 145, 47, 0.22);
-  font-size: 11px;
-  font-weight: 600;
-}
 .of-tip {
   position: fixed;
   z-index: 2900;
@@ -628,7 +578,6 @@ html[data-win-hidden] .cd-insp *::before {
   }
   .oa-card.needs-you::after,
   .of-dot.working,
-  .of-ask > i,
   .oa-pill.working i {
     animation: none;
   }

@@ -166,7 +166,8 @@ test('an agent waiting on a question: options on its card and in the agent, answ
     const card = page.getByTestId('conductor-card-ask')
     await expect(card).toBeVisible({ timeout: 15_000 })
     await expect(card).toContainText('Go ahead with the fix?')
-    await expect(card.getByRole('button')).toHaveCount(3)
+    // Three options and "Other…" for an answer of your own.
+    await expect(card.getByRole('button')).toHaveCount(4)
     await shot('card')
     await card.getByRole('button', { name: /Only Hetzner dev for now/ }).click()
     await expect

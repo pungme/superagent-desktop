@@ -16,7 +16,7 @@ import {
 } from '../../../shared/conductor'
 import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
-import { PILL, fitFleet, fleetGroups, fleetOrder, type FleetGroup } from '../lib/agent-fleet'
+import { PILL, fitFleet, fleetGroups, type FleetGroup } from '../lib/agent-fleet'
 import { slotPill } from '../../../shared/conductor-load'
 import { ProgressEdge, ProgressText } from './AgentProgress'
 import { progressWords } from '../../../shared/agent-progress'
@@ -420,37 +420,5 @@ export function AgentFleetStrip({
         />
       )}
     </>
-  )
-}
-
-/** Another agent needs you: a small amber chip that jumps there without leaving the pane. */
-export function FleetAsk({
-  sessions,
-  openId,
-  onSwitch
-}: {
-  sessions: ConductorSession[]
-  openId: string
-  onSwitch: (chatId: string) => void
-}): React.JSX.Element | null {
-  const asking = fleetOrder(sessions).filter(
-    (s) => s.chatId !== openId && groupOf(s) === 'needs-you'
-  )
-  if (asking.length === 0) return null
-  return (
-    <button
-      className="of-ask"
-      data-testid="fleet-ask"
-      data-chat={asking[0].chatId}
-      onClick={() => onSwitch(asking[0].chatId)}
-      title={`${titleWithoutKey(asking[0].title)} needs you. Go there.`}
-    >
-      <i aria-hidden="true" />
-      <span className="of-ask-t">
-        <b>Needs you</b> · {titleWithoutKey(asking[0].title) || 'Untitled'}
-      </span>
-      {asking.length > 1 && <span className="of-ask-n">+{asking.length - 1}</span>}
-      <span aria-hidden="true">›</span>
-    </button>
   )
 }

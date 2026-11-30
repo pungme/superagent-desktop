@@ -406,9 +406,7 @@ export function buildManifest(input: {
         : '',
       s.summary,
       s.ask
-        ? s.ask.fromText
-          ? `ASKS THE PERSON IN PLAIN WORDS (turn it into your own ask block with 2-4 options, best first, plus "Other", naming this agent, and send the click back to it): ${JSON.stringify(s.ask.question ?? '')}`
-          : `ASKS THE PERSON (relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
+        ? `ASKS THE PERSON (its options are buttons on its card; relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
         : '',
       s.check ? `may need the person, nothing to click on its card (${s.check}): check it` : '',
       s.images?.length
@@ -479,6 +477,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'prose, never tell the person to open the agent to see the options, and never say you cannot see them: ' +
       'call conductor_inspect_session if the options are not in front of you. When the person picks one, ' +
       'send exactly that answer to that agent with conductor_send_to_session.',
+    'A worker that ends on a question in plain words (no ask block) is NOT shown to the person as ' +
+      'needing them: their list and phone show only ask blocks and permission prompts as requests. ' +
+      'Answer it yourself when you can; otherwise send it back with conductor_send_to_session: "Ask ' +
+      'that again as an ```ask block with 2-4 choices and a next line, so the person can answer from ' +
+      'the list."',
     // 1c. The boundary of acting automatically.
     'Acting automatically covers only managing agents and your own bookkeeping: routing, nudging, ' +
       'renaming sessions, reopening them, memory and promises. Anything that changes state outside ' +
@@ -648,7 +651,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
       "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
       "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes).",
-      "Agent states in the list are honest: Working (its turn runs), Needs you (an approval, an ask block, a question or a proposal waiting for a go), Waiting (its turn ended but the work is not finished: a background task or Monitor, a build slot, the load, CI, a deploy, a review, a reply, or it stopped short; the card says why), Done (a finished report with nothing still running; 'not on main yet' when its commits are only on its branch). Workers end each report with a status line (DONE / NEEDS YOU: … / WAITING ON …), which Superagent reads. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done; never mark done while something runs, is unchecked or waits for a go.",
+      "Agent states in the list are honest: Working (its turn runs), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Waiting (its turn ended but the work is not finished: a background task or Monitor, a build slot, the load, CI, a deploy, a review, a reply, or it stopped short; the card says why), Done (a finished report with nothing still running; 'not on main yet' when its commits are only on its branch). Workers end each report with a status line (DONE / NEEDS YOU: … / WAITING ON …), which Superagent reads. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done; never mark done while something runs, is unchecked or waits for a go.",
     how
   ].join('\n\n')
 }

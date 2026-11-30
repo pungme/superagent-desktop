@@ -178,10 +178,13 @@ test('real data: an opened agent among many', async () => {
     await shot('real-hover-working')
     await page.mouse.move(5, 5)
 
-    // 4. The needs-you chip of another agent: jump there.
-    await expect(page.getByTestId('fleet-ask')).toBeVisible()
+    // 4. No second Needs you banner in an opened agent; the strip's tile of a needs-you agent jumps there.
+    await expect(page.getByTestId('fleet-ask')).toHaveCount(0)
     await shot('real-needs-you-chip')
-    await page.getByTestId('fleet-ask').click()
+    await page
+      .locator('[data-testid=fleet-chip]:not([aria-current=true])[data-state=needs-you], [data-testid=fleet-chip]:not([aria-current=true])[data-status=needs-you]')
+      .first()
+      .click()
     await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
     await page.waitForTimeout(700)
     await shot('real-needs-you-open')

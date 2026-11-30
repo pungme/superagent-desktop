@@ -3571,6 +3571,35 @@ export const EasyChat = memo(function EasyChat({
     return () => window.removeEventListener('cove:command-focus-composer', onFocus)
   }, [focused])
 
+  // The Conductor opened this agent because it needs the person: land on what it asks (its live
+  // ask block, or its permission prompt), scrolled into view and highlighted for a moment.
+  useEffect(() => {
+    const onShow = (e: Event): void => {
+      if ((e as CustomEvent<{ chatId?: string }>).detail?.chatId !== chatId) return
+      let tries = 0
+      const find = (): void => {
+        const live = scrollRef.current?.querySelectorAll<HTMLElement>(
+          '.easy-choices:not(.answered):not(.stale)'
+        )
+        const el = guardRef.current ?? (live?.length ? live[live.length - 1] : null)
+        if (!el) {
+          if (++tries < 30) setTimeout(find, 100)
+          return
+        }
+        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
+        el.classList.remove('request-flash')
+        void el.offsetWidth
+        el.classList.add('request-flash')
+        el.dataset.requestShown = '1'
+        setTimeout(() => el.classList.remove('request-flash'), 2400)
+      }
+      find()
+    }
+    window.addEventListener('cove:show-request', onShow)
+    return () => window.removeEventListener('cove:show-request', onShow)
+  }, [chatId])
+
   // Command palette → Copy prompt link: a superagent:// link that opens this
   // prompt drafted, in this project. What is in the box, else the last thing
   // you sent here.

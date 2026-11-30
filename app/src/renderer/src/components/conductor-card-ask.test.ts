@@ -2,63 +2,69 @@ import { describe, it, expect } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ConductorCardAsk } from './ConductorCardAsk'
-import { openQuestion } from '../../../shared/ask-block'
+import { pendingAsk } from '../../../shared/ask-block'
 import type { ConductorSession } from '../../../shared/conductor'
 
 type Card = Pick<ConductorSession, 'chatId' | 'ask' | 'approval' | 'check' | 'status'>
 const noop = (): void => undefined
-const html = (s: Card): string =>
+const html = (s: Card, extra: { sent?: string; failed?: string; compact?: boolean } = {}): string =>
   renderToStaticMarkup(
-    createElement(ConductorCardAsk, { s, onAnswer: noop, onReply: noop, onCheck: noop })
+    createElement(ConductorCardAsk, { s, onAnswer: noop, onCheck: noop, ...extra })
   )
 const card = (reply: string, extra: Partial<Card> = {}): Card => ({
   chatId: 'a',
   status: 'needs-you',
-  ask: openQuestion(reply) ?? undefined,
+  ask: pendingAsk(reply) ?? undefined,
   ...extra
 })
+const ASK =
+  'Done with the load gate.\n\n```ask\n{"question":"Wire in #129\'s gate myself?","options":[{"label":"Yes, watch main and wire it in"},{"label":"Leave it on the board"}]}\n```'
 
-describe('the card shows the action, never a bare Needs you', () => {
-  it('an ask block renders its options as buttons, no Reply', () => {
-    const out = html(
-      card(
-        'Done with the load gate.\n\n```ask\n{"question":"Wire in #129\'s gate myself?","options":[{"label":"Yes, watch main and wire it in"},{"label":"Leave it on the board"}]}\n```'
-      )
-    )
+describe('the card answers from the Conductor list (2026-11-30)', () => {
+  it('an ask block shows its question, its options as buttons, and Other… for your own answer', () => {
+    const out = html(card(ASK))
     expect(out).toContain('Wire in #129&#x27;s gate myself?')
     expect(out).toContain('Yes, watch main and wire it in')
     expect(out).toContain('Leave it on the board')
-    expect(out).not.toContain('conductor-card-reply')
+    expect(out).toContain('data-testid="choices-other"')
+    expect(out).not.toContain('Reply')
   })
 
-  it('a plain-text yes/no question becomes Yes / No and Reply', () => {
-    const out = html(card('Merged to main.\n\nWant me to cut a beta with it?'))
-    expect(out).toContain('Want me to cut a beta with it?')
-    expect(out).toContain('Yes, go ahead')
-    expect(out).toContain('>No<')
-    expect(out).toContain('data-testid="conductor-card-reply"')
+  it('the compact column gets the same options', () => {
+    const out = html(card(ASK), { compact: true })
+    expect(out).toContain('cr-question compact')
+    expect(out).toContain('Leave it on the board')
+    expect(out).toContain('choices-other')
   })
 
-  it('an open plain-text question still gets a Reply button', () => {
-    const out = html(card('Both work.\n\nWhich spacing do you want, 8 or 12 px?'))
-    expect(out).toContain('Which spacing do you want, 8 or 12 px?')
-    expect(out).toContain('Reply…')
+  it('a plain-text question is not a request: nothing to answer on the card', () => {
+    expect(pendingAsk('Pushed.\n\nShall I cut a beta?')).toBeNull()
+    expect(html(card('Pushed.\n\nShall I cut a beta?'))).toBe('')
   })
 
-  it('nothing to click: a quiet "Check this agent" link, not amber', () => {
-    const out = html({ chatId: 'a', status: 'idle', check: 'it needs a decision from you' })
-    expect(out).toContain('Check this agent')
-    expect(out).not.toContain('cr-question')
+  it('once answered the card says what was sent, not the options', () => {
+    const out = html(
+      { ...card(ASK), ask: undefined, status: 'working' },
+      { sent: 'Leave it on the board' }
+    )
+    expect(out).toContain('Sent: Leave it on the board')
+    expect(out).not.toContain('easy-choice')
+  })
+
+  it('a send that failed keeps the options and says why', () => {
+    const out = html(card(ASK), { failed: 'the agent could not be reached' })
+    expect(out).toContain('Not sent: the agent could not be reached')
+    expect(out).toContain('Leave it on the board')
+  })
+
+  it('nothing to click: a quiet "Check this agent" link in the list, nothing in the compact one', () => {
+    const s: Card = { chatId: 'a', status: 'idle', check: 'it needs a decision from you' }
+    expect(html(s)).toContain('Check this agent')
+    expect(html(s, { compact: true })).toBe('')
     expect(html({ chatId: 'a', status: 'idle' })).toBe('')
   })
 
-  it('an approval has its own Approve / Deny row: nothing extra here', () => {
-    expect(
-      html(
-        card('Shall I push?', {
-          approval: { requestId: 'r', preview: 'git push' }
-        })
-      )
-    ).toBe('')
+  it('a permission keeps its own Allow / Deny row: nothing extra here', () => {
+    expect(html(card(ASK, { approval: { requestId: 'r', preview: 'git push' } }))).toBe('')
   })
 })

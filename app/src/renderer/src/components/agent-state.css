@@ -83,31 +83,71 @@
   }
 }
 
-/* Needs you only with its action on the card (2026-11-29). A plain-text question the agent ended
-   on shows with its Yes / No and a Reply that opens the agent with its composer focused. */
-.cr-question.from-text {
+/* Needs you = a request with choices, answered on the card (2026-11-30). The ask block's question
+   and options sit on the card, with "Other…" for an answer of your own, one line on what happens
+   next, and "Sent: …" once answered. */
+.cr-question.compact {
+  margin: 4px 8px 8px 12px;
+  padding: 6px 8px;
+}
+.cr-question .cr-next {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-dim, #8a8a8f);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.cr-failed {
+  display: block;
+  margin-top: 6px;
+  color: var(--danger, #c0392b);
+  font-size: 11.5px;
+}
+.cr-sent {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 6px;
+  margin: 0 16px 12px 18px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  animation: cr-sent-in 0.18s ease-out;
 }
-.cr-question.from-text .easy-choices-opts:empty {
-  display: none;
+.cr-sent i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent-working, #4f7bf0);
 }
-.cr-reply {
-  align-self: flex-start;
-  padding: 6px 11px;
-  border: 1px solid var(--border-strong);
-  border-radius: 9px;
-  background: var(--bg-content);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+@keyframes cr-sent-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
 }
-.cr-reply:hover {
-  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+@media (prefers-reduced-motion: reduce) {
+  .cr-sent {
+    animation: none;
+  }
 }
-.cr-reply:focus-visible,
+/* Opening an agent from a Needs you card lands on its request and flashes it. */
+.request-flash {
+  animation: request-flash 2.4s ease-out;
+}
+@keyframes request-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 3px rgba(224, 145, 47, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 3px rgba(224, 145, 47, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .request-flash {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(224, 145, 47, 0.55);
+  }
+}
 .cr-check:focus-visible {
   outline: 2px solid var(--text-secondary);
   outline-offset: 2px;

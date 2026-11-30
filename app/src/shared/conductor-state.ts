@@ -3,12 +3,13 @@
  * cards, the compact column, the fleet strip, the sidebar counts, the phone) reads the same answer.
  *
  * - working:   its turn is running.
- * - needs-you: ONLY when the card carries the action: an open approval (Approve / Deny), an ask
- *              block (its options), or a plain-text question / "NEEDS YOU:" line the app turns into
- *              buttons (`textAsk`: Yes / No and Reply). Words that only sound like the person is
- *              needed ("needs your go", a proposal, Conductor's keep-going note) are never amber on
- *              their own: the agent is Done or Waiting, and `check` puts a quiet "Check this agent"
- *              link on its card.
+ * - needs-you: ONLY a request with choices the card answers in one click: an open approval
+ *              (Allow / Deny) or an ask block (its options, plus Other…). A question in plain text,
+ *              a "NEEDS YOU:" line without an ask block, words that only sound like the person is
+ *              needed ("needs your go", a proposal) and Conductor's keep-going note are never amber
+ *              (2026-11-30: "just a text question would not count"): the agent is Done or Waiting
+ *              ("Waiting · your answer"), its question reads as its summary, and `check` puts a
+ *              quiet "Check this agent" link on cards that only sound like they need the person.
  * - waiting:   its turn ended but its work is not finished: a live background task or Monitor, a
  *              build slot or the load, CI, a deploy, a review, a reply, Conductor about to send it
  *              on, or it simply stopped short. Always with a short reason ("build slot", "e2e run").
@@ -27,7 +28,7 @@ export type AgentState = 'working' | 'needs-you' | 'waiting' | 'idle' | 'done' |
 /** What the last reply says, judged when the turn ends and saved with the agent. */
 export type ReplyState = 'needs-you' | 'waiting' | 'idle' | 'done'
 
-import { textAsk } from './ask-block'
+import { endsOnQuestion } from './ask-block'
 
 export interface ReplyJudgement {
   state: ReplyState
@@ -41,7 +42,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 3
+export const STATE_RULES_VERSION = 4
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -49,11 +50,11 @@ export const STATE_RULES_VERSION = 3
  * anything").
  */
 export const ASK_RULE =
-  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first, plus "Other" where a free answer fits. Never ask in plain text. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing.'
+  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing.'
 
 /** The line every worker is asked to end its report with. */
 export const STATUS_LINE_RULE =
-  'End every report with one status line of its own, exactly one of: "DONE" (your task is finished and checked, and nothing is left open), "NEEDS YOU: <what you need>" (a decision, a go, an answer, access), or "WAITING ON <what>" (CI, a build, a review, someone\'s reply). Never write DONE while something still runs, is unchecked or waits for a go.'
+  'End every report with one status line of its own, exactly one of: "DONE" (your task is finished and checked, and nothing is left open), "NEEDS YOU: <what you need>" (a decision, a go, an answer, access; always with an ```ask block of its choices above it), or "WAITING ON <what>" (CI, a build, a review, someone\'s reply). Never write DONE while something still runs, is unchecked or waits for a go.'
 
 function plain(text: string): string {
   return (
@@ -107,7 +108,7 @@ export function statusLine(reply: string): ReplyJudgement | null {
 
 /**
  * Words that say the person may be needed, with no action the card can offer. Since rules v3 they
- * no longer make an agent Needs you (a real question left open does, through `textAsk`): the agent
+ * no longer make an agent Needs you (only an ask block or an approval does): the agent
  * is Done when its report says finished, else Waiting with this reason, and its card gets a quiet
  * "Check this agent" link.
  */
@@ -220,13 +221,18 @@ function endsMidWork(text: string): boolean {
  * completion with nothing contradicting it; else idle.
  */
 export function judgeReply(reply: string): ReplyJudgement {
+  const asks = /```ask\b/.test(reply)
   const line = statusLine(reply)
+  // "NEEDS YOU: …" with no choices to click is a wait for the person's answer, not Needs you.
+  if (line?.state === 'needs-you' && !asks)
+    return { state: 'waiting', why: 'your answer', marked: true }
   if (line) return line
-  if (/```ask\b/.test(reply)) return { state: 'needs-you', why: 'asks you to choose' }
+  if (asks) return { state: 'needs-you', why: 'asks you to choose' }
   const text = plain(reply)
   if (!text) return { state: 'idle', why: 'no report' }
-  // A question it ENDS on is one the card can show with buttons (textAsk): that needs the person.
-  if (textAsk(reply)) return { state: 'needs-you', why: 'asks you a question' }
+  // A question in plain words it ended on: not Needs you (nothing to click). Done if the report
+  // above it is finished, else Waiting for the person's answer.
+  const question = endsOnQuestion(reply)
   const tail = text.slice(-600)
   const wide = text.slice(-1500)
   // Sounds like it needs the person, but there is nothing to click: never Needs you. A finished
@@ -240,6 +246,7 @@ export function judgeReply(reply: string): ReplyJudgement {
   // and notes below: work on main with nothing contradicting it at the end is Done.
   if (ON_MAIN.test(text.slice(0, 500)) && !NOT_DONE.test(tail) && !endsMidWork(text) && !waits)
     return { state: 'done', why: 'on main' }
+  if (question) return { state: 'waiting', why: 'your answer' }
   if (sounds) return { state: 'waiting', why: sounds[1] }
   if (waits) return { state: 'waiting', why: waitReason(text, 'later') }
   return { state: 'idle', why: 'not finished' }
@@ -290,7 +297,7 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
   if (i.generating) return { state: 'working' }
-  // `ask` is an open ask block OR a plain-text question the card shows with buttons (textAsk).
+  // `ask` is an open ask block: its choices are on the card. Nothing else asks the person.
   if (i.ask)
     return {
       state: 'needs-you',

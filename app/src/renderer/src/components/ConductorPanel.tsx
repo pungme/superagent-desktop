@@ -57,6 +57,15 @@ import { CardDetails } from './ConductorCardDetails'
 import { useCardDetails } from '../lib/card-details'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
+import {
+  answerDone,
+  HOLD_MS,
+  requestKey,
+  SENT_MS,
+  withAnswer,
+  type AnsweredView,
+  type CardAnswer
+} from '../lib/card-answer'
 
 interface Pulse {
   id: number
@@ -195,27 +204,110 @@ export function ConductorPanel({
   // The agents in the list's order (for the arrows and the slide's direction), and the open one.
   const orderRef = useRef<string[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
-  // Another agent, from the strip, ⌘[ / ⌘] or the needs-you chip: the same slide as the list.
+  // Another agent, from the strip, ⌘[ / ⌘]: the same slide as the list.
   const switchTo = useCallback((chatId: string) => {
     setPicked(chatId)
     setInspecting(chatId)
   }, [])
-  // Reply on a card: open the agent and put the keys in ITS composer (not Main's), once docked.
-  const replyTo = useCallback((chatId: string) => {
-    setPicked(chatId)
-    setInspecting(chatId)
+  // Opening an agent that needs the person lands on its request: once its chat is docked, the chat
+  // scrolls the live ask (or permission prompt) into view and highlights it (EasyChat).
+  useEffect(() => {
+    if (!inspecting) return
+    const s = state?.sessions.find((x) => x.chatId === inspecting)
+    if (!s || (!s.ask && !s.approval)) return
     let tries = 0
+    let t: ReturnType<typeof setTimeout> | undefined
     const tick = (): void => {
-      const st = useStore.getState()
-      if (st.dock?.chatId === chatId) {
-        st.setDockFocused(true)
-        setTimeout(() => window.dispatchEvent(new CustomEvent('cove:command-focus-composer')), 60)
+      if (useStore.getState().dock?.chatId === inspecting) {
+        window.dispatchEvent(
+          new CustomEvent('cove:show-request', { detail: { chatId: inspecting } })
+        )
         return
       }
-      if (++tries < 40) setTimeout(tick, 50)
+      if (++tries < 40) t = setTimeout(tick, 50)
     }
-    tick()
+    t = setTimeout(tick, 80)
+    return () => clearTimeout(t)
+    // Only when another agent opens, not on every list refresh.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inspecting])
+
+  // Answers given on the cards (an option, Other…, Allow / Deny): the card leaves Needs you at once
+  // and says "Sent: …" until main's own state catches up (lib/card-answer.ts).
+  const [answers, setAnswers] = useState<Record<string, CardAnswer>>({})
+  // The clock the cards read answers against: moved by the answer and by its expiry timer.
+  const [answerNow, setAnswerNow] = useState(0)
+  const answerAsk = useCallback((s: ConductorSession, text: string) => {
+    const key = requestKey(s)
+    if (!key) return
+    const at = Date.now()
+    setAnswerNow(at)
+    setAnswers((a) => ({ ...a, [s.chatId]: { key, text, at } }))
+    void window.cove
+      .conductorSend(s.chatId, text)
+      .catch(() => ({ ok: false, error: 'the agent could not be reached' }))
+      .then((r) => {
+        if (r.ok) return
+        setAnswers((a) =>
+          a[s.chatId]?.key === key
+            ? { ...a, [s.chatId]: { ...a[s.chatId], failed: r.error || 'try again' } }
+            : a
+        )
+      })
   }, [])
+  const answerApproval = useCallback(
+    (s: ConductorSession, allow: boolean) => {
+      const key = requestKey(s)
+      if (!key || !s.approval) return
+      const at = Date.now()
+      setAnswerNow(at)
+      setAnswers((a) => ({
+        ...a,
+        [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at }
+      }))
+      void window.cove
+        .conductorAnswer(workspaceId, s.approval.requestId, allow)
+        .catch(() => false)
+        .then((ok) => {
+          if (ok) return
+          setAnswers((a) =>
+            a[s.chatId]?.key === key
+              ? { ...a, [s.chatId]: { ...a[s.chatId], failed: 'it was already answered' } }
+              : a
+          )
+        })
+    },
+    [workspaceId]
+  )
+  // Drop what is over when it runs out (and move `answerNow` on so the card re-reads): no timer at
+  // all while nothing is held, and nothing set synchronously in the effect.
+  useEffect(() => {
+    const ids = Object.keys(answers)
+    if (!ids.length) return
+    const byId = new Map((state?.sessions ?? []).map((x) => [x.chatId, x]))
+    const at = Date.now()
+    const next = Math.min(
+      ...ids.map((id) => {
+        const a = answers[id]
+        const live = byId.get(id)
+        const same = live && requestKey(live) === a.key
+        return a.at + (same && !a.failed ? HOLD_MS : SENT_MS) - at
+      })
+    )
+    const t = setTimeout(
+      () => {
+        const now = Date.now()
+        setAnswerNow(now)
+        setAnswers((cur) => {
+          const live = new Map((state?.sessions ?? []).map((x) => [x.chatId, x]))
+          const keep = Object.entries(cur).filter(([id, a]) => !answerDone(live.get(id), a, now))
+          return keep.length === Object.keys(cur).length ? cur : Object.fromEntries(keep)
+        })
+      },
+      Math.max(250, Math.min(next, HOLD_MS))
+    )
+    return () => clearTimeout(t)
+  }, [answers, state])
   useLayoutEffect(() => {
     const was = shownRef.current
     shownRef.current = inspecting
@@ -506,9 +598,16 @@ export function ConductorPanel({
       </div>
     )
 
-  const flat = orderAgents(state.sessions, filter, mini ? '' : query)
-  const counts = filterCounts(state.sessions)
-  const liveCount = state.sessions.filter((x) => x.status !== 'closed').length
+  // The sessions as shown: an answer just given on a card takes it out of Needs you at once.
+  const answered = new Map<string, AnsweredView>()
+  const sessions = state.sessions.map((x) => {
+    const v = withAnswer(x, answers[x.chatId], answerNow || answers[x.chatId]?.at || 0)
+    if (v.sent || v.failed) answered.set(x.chatId, v)
+    return v.s
+  })
+  const flat = orderAgents(sessions, filter, mini ? '' : query)
+  const counts = filterCounts(sessions)
+  const liveCount = sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
   const open = (chatId: string): void => selectChat(workspaceId, chatId)
 
@@ -630,22 +729,27 @@ export function ConductorPanel({
               className="cr-approve"
               data-testid="conductor-approve"
               title={ask.command || ask.line}
-              onClick={() =>
-                void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, true)
-              }
+              onClick={() => answerApproval(s, true)}
             >
-              Approve
+              Allow
             </button>
             <button
               className="cr-deny"
-              onClick={() =>
-                void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, false)
-              }
+              data-testid="conductor-deny"
+              onClick={() => answerApproval(s, false)}
             >
               Deny
             </button>
           </span>
         )}
+        <ConductorCardAsk
+          s={s}
+          compact
+          sent={answered.get(s.chatId)?.sent}
+          failed={answered.get(s.chatId)?.failed}
+          onAnswer={(a) => answerAsk(s, a)}
+          onCheck={() => switchTo(s.chatId)}
+        />
       </div>
     )
   }
@@ -693,7 +797,11 @@ export function ConductorPanel({
     // Working agents are the hero cards; every other agent is a slim one-line row until the
     // pointer rests on it or it is expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
-    const actionable = !!s.approval || (!!s.ask && s.status !== 'closed') || !!s.stalledOnLimit
+    const actionable =
+      !!s.approval ||
+      (!!s.ask && s.status !== 'closed') ||
+      !!s.stalledOnLimit ||
+      answered.has(s.chatId)
     const slim = !hero && !actionable && !full && resting !== s.chatId
     const hasChips =
       !!nudge ||
@@ -921,17 +1029,14 @@ export function ConductorPanel({
               <button
                 className="cr-approve"
                 data-testid="conductor-approve"
-                onClick={() =>
-                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, true)
-                }
+                onClick={() => answerApproval(s, true)}
               >
-                Approve
+                Allow
               </button>
               <button
                 className="cr-deny"
-                onClick={() =>
-                  void window.cove.conductorAnswer(workspaceId, s.approval!.requestId, false)
-                }
+                data-testid="conductor-deny"
+                onClick={() => answerApproval(s, false)}
               >
                 Deny
               </button>
@@ -940,8 +1045,9 @@ export function ConductorPanel({
         )}
         <ConductorCardAsk
           s={s}
-          onAnswer={(a) => void window.cove.conductorSend(s.chatId, a)}
-          onReply={() => replyTo(s.chatId)}
+          sent={answered.get(s.chatId)?.sent}
+          failed={answered.get(s.chatId)?.failed}
+          onAnswer={(a) => answerAsk(s, a)}
           onCheck={() => switchTo(s.chatId)}
         />
         {s.stalledOnLimit && s.status !== 'closed' && (
@@ -1171,11 +1277,11 @@ export function ConductorPanel({
   // One view of the column: the cards (id null) or one session. `ghost` is the copy that slides out.
   const view = (id: string | null, ghost = false): React.JSX.Element => (
     <>
-      {id && state.sessions.some((x) => x.chatId === id) ? (
+      {id && sessions.some((x) => x.chatId === id) ? (
         <SessionInspector
           workspaceId={workspaceId}
-          session={state.sessions.find((x) => x.chatId === id)!}
-          sessions={state.sessions}
+          session={sessions.find((x) => x.chatId === id)!}
+          sessions={sessions}
           load={state.load}
           ghost={ghost}
           mini={mini}
@@ -1196,7 +1302,7 @@ export function ConductorPanel({
             >
               Agents <span className="cd-count">{liveCount}</span>
             </span>
-            <MacStatus load={state.load} sessions={state.sessions} />
+            <MacStatus load={state.load} sessions={sessions} />
             {state.unlinked.length > 0 && (
               <button
                 className="cd-connect-btn"
@@ -1213,7 +1319,7 @@ export function ConductorPanel({
                 setCap(FIRST_CARDS)
               }}
               counts={counts}
-              waitingWhy={waitingReasons(state.sessions)}
+              waitingWhy={waitingReasons(sessions)}
               compact={mini}
             />
           </div>
@@ -1242,7 +1348,7 @@ export function ConductorPanel({
               )}
             </div>
           )}
-          {state.sessions.length > 8 && !mini && (
+          {sessions.length > 8 && !mini && (
             <input
               className="cd-search"
               type="search"
@@ -1287,7 +1393,7 @@ export function ConductorPanel({
           )}
           {!mini &&
             (() => {
-              const stuck = state.sessions.filter((x) => x.status !== 'closed' && x.stalledOnLimit)
+              const stuck = sessions.filter((x) => x.status !== 'closed' && x.stalledOnLimit)
               if (!stuck.length) return null
               return (
                 <div className="cd-limited-bar" data-testid="conductor-limited-bar">
@@ -1324,7 +1430,7 @@ export function ConductorPanel({
             >
               <span className="cd-root" title="Conductor" />
               <span className="cd-spine" aria-hidden="true">
-                {state.sessions.some((x) => groupSessions([x])[0]?.key === 'working') && (
+                {sessions.some((x) => groupSessions([x])[0]?.key === 'working') && (
                   <i className="cd-spine-flow" />
                 )}
               </span>

@@ -81,7 +81,7 @@ test('real data: no unfinished agent sits under Done', async () => {
     // bare "idle", and every Waiting one says why.
     expect(info.sessions.every((s) => !!s.state && s.state !== 'idle')).toBe(true)
     for (const s of info.sessions) if (s.state === 'waiting') expect(s.why, s.title).not.toBe('')
-    // Needs you only with its action on the card (an ask, a plain question, an approval); never
+    // Needs you only with its request on the card (an ask block's options, an approval); never
     // because of a note or a word alone (2026-11-29).
     for (const s of info.sessions)
       if (s.state === 'needs-you')
@@ -204,33 +204,6 @@ test('real data: no unfinished agent sits under Done', async () => {
     await theme(true)
     await page.waitForTimeout(300)
     await page.screenshot({ path: join(OUT!, 'states-open-dark.png') })
-
-    // A plain-text question's Reply opens that agent with the cursor in ITS composer.
-    await page.getByTestId('conductor-panel').first().isVisible()
-    const back = page
-      .locator('[data-testid=conductor-inspector]:visible [aria-label="Back to the agents"]')
-      .first()
-    if (await back.count()) await back.click()
-    const reply = page.locator('[data-testid=conductor-card-reply]:visible').first()
-    if (await reply.count()) {
-      const id = await reply
-        .locator('xpath=ancestor::*[@data-testid="conductor-session"][1]')
-        .getAttribute('data-chat')
-      await reply.click()
-      await expect(
-        page.locator(`[data-testid=conductor-inspector][data-chat="${id}"]`)
-      ).toBeVisible()
-      await expect
-        .poll(
-          () =>
-            page.evaluate((cid) => !!document.activeElement?.closest(`[data-desk="${cid}"]`), id),
-          { timeout: 5000 }
-        )
-        .toBe(true)
-      await theme(false)
-      await page.waitForTimeout(400)
-      await page.screenshot({ path: join(OUT!, 'reply-opened-light.png') })
-    }
   } finally {
     await app.close()
   }

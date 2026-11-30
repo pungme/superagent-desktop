@@ -159,7 +159,8 @@ for (const [label, count] of [
       )
       await expect(page.getByTestId('fleet-summary')).toContainText('1 needs you')
       await expect(page.getByTestId('agent-wire')).toBeVisible()
-      await expect(page.getByTestId('fleet-ask')).toBeVisible()
+      // No second Needs you banner inside an opened agent: the list's cards are the only place.
+      await expect(page.getByTestId('fleet-ask')).toHaveCount(0)
       await page.waitForTimeout(400)
       await shot(page, `${label}-light`)
       await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
@@ -207,8 +208,8 @@ for (const [label, count] of [
       await shot(page, `${label}-pulse`)
       await expect(page.locator('.oa-card.cued')).toHaveCount(0, { timeout: 8000 })
 
-      // The needs-you chip jumps to that agent without leaving.
-      await page.getByTestId('fleet-ask').click()
+      // The strip's tile for that agent jumps there without leaving.
+      await page.locator(`[data-testid=fleet-chip][data-chat="${asker}"]`).click()
       await expect(
         page.locator(`[data-testid=conductor-inspector][data-chat="${asker}"]`).last()
       ).toBeVisible()
