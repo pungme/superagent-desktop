@@ -3417,6 +3417,14 @@ export const EasyChat = memo(function EasyChat({
       if (inputRef.current) fitInput(inputRef.current)
     })
   }
+  // Whatever changed the text (typing, paste, dictation, a picked command or
+  // mention, cut, a restored draft or queued message) the box is fitted to it.
+  // Only some of those paths used to ask for it, so the box stayed one line
+  // with the text scrolling inside it.
+  useLayoutEffect(() => {
+    autoResize()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input])
   // A chat that is not on screen (another chat's tab, a hidden pane) measures
   // nothing, so its box is fitted again the moment it is shown.
   useEffect(() => {
