@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest'
+import { createReclaimer } from './agent-reclaim-core'
+import type { Proc } from '../shared/agent-leftovers'
+
+const S = 'Mon Nov 30 09:00:00 2026'
+const p = (pid: number, ppid: number, args: string): Proc => ({ pid, ppid, pgid: pid, start: S, cpu: 0, args })
+
+/** A world with two agents (A: backend 100, B: backend 200) and the user's own dev server. */
+function world() {
+  let table: Proc[] = [
+    p(1, 0, '/sbin/launchd'),
+    p(10, 1, '/Applications/SuperAgent.app/Contents/MacOS/SuperAgent'),
+    p(100, 10, 'claude --print'),
+    p(104, 100, 'node mcp-server.js --stdio'),
+    p(200, 10, 'claude --print'),
+    p(900, 1, 'node /Users/me/app/node_modules/.bin/vite --port 3000')
+  ]
+  const killed: number[] = []
+  const state = {
+    running: new Set(['A', 'B']),
+    generating: new Set<string>(),
+    done: new Set<string>(),
+    closed: new Set<string>(),
+    waiting: new Map<string, number>(),
+    sims: new Map<string, number>([['A', 1]]),
+    t: 1_000_000,
+    stubborn: new Set<number>()
+  }
+  const roots: Record<string, number[]> = { A: [100], B: [200] }
+  const r = createReclaimer({
+    ps: async () => table,
+    kill: (pid, sig) => {
+      killed.push(pid)
+      if (sig === 'SIGKILL' || !state.stubborn.has(pid)) table = table.filter((x) => x.pid !== pid)
+    },
+    sleep: async () => undefined,
+    selfPid: 10,
+    rootsOf: (c) => (state.running.has(c) ? roots[c] ?? [] : []),
+    runningChats: () => [...state.running],
+    ownsSims: (c) => (state.sims.get(c) ?? 0) > 0,
+    shutSims: async (c) => {
+      const n = state.sims.get(c) ?? 0
+      state.sims.set(c, 0)
+      return n
+    },
+    closed: (c) => state.closed.has(c),
+    done: (c) => state.done.has(c),
+    generating: (c) => state.generating.has(c),
+    waitingOn: (c) => state.waiting.get(c) ?? 0,
+    now: () => state.t
+  })
+  return {
+    r,
+    state,
+    killed,
+    add: (...x: Proc[]) => void (table = [...table, ...x]),
+    pids: () => table.map((x) => x.pid)
+  }
+}
+
+async function startWork(w: ReturnType<typeof world>) {
+  await w.r.sample() // first look: baseline (their tool servers)
+  w.state.generating.add('A')
+  w.add(p(101, 100, 'zsh -c npm run dev'), p(102, 101, 'node /w/a/node_modules/.bin/vite --port 5173'))
+  w.add(p(201, 200, 'node server.js')) // B's
+  await w.r.sample()
+}
+
+describe('reclaim: ownership', () => {
+  it('frees A’s processes and simulator, and never B’s, the user’s, Superagent’s or A’s own tool server', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.state.done.add('A')
+    const f = await w.r.reclaim('A', 'done')
+    expect(f).toEqual({ sims: 1, procs: 2 })
+    expect(w.killed.sort()).toEqual([101, 102])
+    expect(w.pids()).toEqual(expect.arrayContaining([1, 10, 100, 104, 200, 201, 900]))
+    expect(w.r.freedOf('A')).toEqual({ sims: 1, procs: 2 })
+    expect(w.r.freedOf('B')).toBeNull()
+  })
+
+  it('a process that ignores SIGTERM is killed outright', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.stubborn.add(102)
+    const f = await w.r.reclaim('A', 'done')
+    expect(f.procs).toBe(2)
+    expect(w.pids()).not.toContain(102)
+  })
+
+  it('an agent that recorded nothing frees nothing', async () => {
+    const w = world()
+    await w.r.sample()
+    expect(await w.r.reclaim('B', 'done')).toEqual({ sims: 0, procs: 0 })
+    expect(w.killed).toEqual([])
+  })
+
+  it('what is already running when the agent is first seen is not its leftover', async () => {
+    const w = world()
+    w.add(p(105, 100, 'node some-helper.js'))
+    await w.r.sample()
+    expect(await w.r.reclaim('A', 'done')).toEqual({ sims: 1, procs: 0 })
+    expect(w.pids()).toContain(105)
+  })
+
+  it('the user’s dev server is never touched, even when the agent was never recorded', async () => {
+    const w = world()
+    await startWork(w)
+    await w.r.reclaim('A', 'closed')
+    await w.r.reclaim('B', 'closed')
+    expect(w.pids()).toContain(900)
+  })
+})
+
+describe('reclaim: triggers', () => {
+  it('nothing while the agent works', async () => {
+    const w = world()
+    await startWork(w)
+    expect(await w.r.tick()).toEqual([])
+    expect(w.killed).toEqual([])
+  })
+
+  it('Done frees at the next look', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.state.done.add('A')
+    const out = await w.r.tick()
+    expect(out.map((o) => [o.chatId, o.reason])).toEqual([['A', 'done']])
+  })
+
+  it('idle for 5 minutes frees; 4 minutes does not', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.r.noteTurnEnd('A')
+    w.state.t += 4 * 60_000
+    expect(await w.r.tick()).toEqual([])
+    w.state.t += 61_000
+    const out = await w.r.tick()
+    expect(out[0]).toMatchObject({ chatId: 'A', reason: 'idle' })
+  })
+
+  it('a Monitor / background task it waits on keeps everything', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.state.done.add('A')
+    w.state.waiting.set('A', 1)
+    expect(await w.r.tick()).toEqual([])
+    expect(w.killed).toEqual([])
+    w.state.waiting.set('A', 0)
+    expect((await w.r.tick()).length).toBe(1)
+  })
+
+  it('closing frees at once, even mid-turn', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.closed.add('A')
+    const out = await w.r.tick()
+    expect(out[0]).toMatchObject({ chatId: 'A', reason: 'closed' })
+  })
+
+  it('a killed turn (the agent process gone) frees what it left', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.state.running.delete('A')
+    const out = await w.r.tick()
+    expect(out[0]).toMatchObject({ chatId: 'A', reason: 'exited', freed: { sims: 1, procs: 2 } })
+  })
+
+  it('frees once; a new turn that starts more is freed again later', async () => {
+    const w = world()
+    await startWork(w)
+    w.state.generating.delete('A')
+    w.state.done.add('A')
+    await w.r.tick()
+    expect(await w.r.tick()).toEqual([])
+    w.r.noteStarted('A')
+    w.state.generating.add('A')
+    w.add(p(110, 100, 'node dev-server.js --port 4000'))
+    await w.r.sample()
+    w.state.generating.delete('A')
+    const out = await w.r.tick()
+    expect(out[0].freed.procs).toBe(1)
+    expect(w.r.freedOf('A')).toEqual({ sims: 1, procs: 3 })
+    expect(w.r.totals()).toEqual({ sims: 1, procs: 3 })
+  })
+
+  it('held() lists what a finished agent still holds', async () => {
+    const w = world()
+    await startWork(w)
+    expect(w.r.held().map((h) => [h.chatId, h.procs])).toEqual([['A', 2], ['B', 1]])
+    await w.r.reclaim('A', 'done')
+    expect(w.r.held().map((h) => h.chatId)).toEqual(['B'])
+  })
+})

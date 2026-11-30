@@ -29,3 +29,6 @@ native/baguette.LICENSE
 native/simfold
 native/cuse
 native/ring
+
+# Incremental TypeScript caches (seeded into new agent copies by Superagent: main/build-cache.ts)
+.cache

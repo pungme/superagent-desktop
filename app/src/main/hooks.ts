@@ -284,6 +284,12 @@ async function decidePreTool(
   // eight agents do not build at once (governor.ts). Ordinary commands never wait.
   if (verdict === '' && body.tool_name === 'Bash') {
     const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
+    // `simctl boot <UDID>` from the agent's shell: the device is this agent's from now on, so Superagent
+    // shuts it down when the agent is done (agent-reclaim.ts). A free device only; never one held by another.
+    const cmd = (body.tool_input as { command?: unknown } | undefined)?.command
+    const bootChat = sessionId ? getChatIdBySession(sessionId) : null
+    if (bootChat && typeof cmd === 'string' && cmd.includes('simctl'))
+      void import('./agent-reclaim').then((m) => m.claimBootedBy(bootChat, cmd)).catch(() => undefined)
     await heavyBeforeTool(
       'Bash',
       body.tool_input,

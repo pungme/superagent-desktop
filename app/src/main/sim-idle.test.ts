@@ -22,12 +22,13 @@ const ctx = (over: Partial<BootContext> = {}): BootContext => ({
   mirroring: () => false,
   generating: () => false,
   lastUsed: (u) => ({ [A]: 300, [B]: 100, [C]: 200, [MINE]: 0 })[u] ?? 0,
+  // the mechanics are tested with room for two; the default cap itself is one (below)
+  max: 2,
   ...over
 })
 
 describe('roomForBoot', () => {
   it('boots freely under the cap', () => {
-    expect(MAX_BOOTED).toBe(2)
     expect(roomForBoot(ctx({ booted: [A] }), C)).toEqual({ shutDown: [], over: false })
   })
   it('does nothing for a device that is already booted', () => {
@@ -62,6 +63,12 @@ describe('roomForBoot', () => {
     // its own simulator the booting conversation may swap at once
     const own = ctx({ now, lastUsed: () => now, selfChat: 'chat-a' })
     expect(roomForBoot(own, C).shutDown).toEqual([A])
+  })
+  it('the default is one simulator booted at a time, across all agents', () => {
+    expect(MAX_BOOTED).toBe(1)
+    const { max: _m, ...noMax } = ctx({ booted: [A] })
+    void _m
+    expect(roomForBoot(noMax, C)).toEqual({ shutDown: [A], over: false })
   })
   it('makes room for more than one when the cap is lower', () => {
     expect(roomForBoot(ctx({ max: 1 }), C)).toEqual({ shutDown: [B, A], over: false })

@@ -117,7 +117,8 @@ const KIND_WORD: Record<string, string> = {
   test: 'Tests',
   e2e: 'e2e run',
   install: 'Install',
-  xcode: 'Xcode build'
+  xcode: 'Xcode build',
+  simboot: 'Simulator boot'
 }
 
 /** "4 min", "1 h 5 min", "just now". */
@@ -174,6 +175,8 @@ export interface AgentDetails {
   background: number
   /** Commits on its branch not yet on main, newest first (at most 8). */
   commits: { sha: string; subject: string; at: number }[]
+  /** What Superagent stopped after this agent was done ("Freed: 1 simulator, 3 processes"). */
+  freed?: { sims: number; procs: number }
 }
 
 const STEP_KINDS = new Set(['tool', 'assistant', 'notice'])

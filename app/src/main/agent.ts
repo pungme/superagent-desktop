@@ -147,6 +147,16 @@ export function shellGapForChat(chatId: string): string | null {
   return null
 }
 
+/** The backend process ids of a conversation's live agents (agent-reclaim.ts records what runs under them). */
+export function agentPidsOf(chatId: string): number[] {
+  const out: number[] = []
+  for (const s of sessions.values()) {
+    const pid = s.chatId === chatId ? s.backend.pid : undefined
+    if (typeof pid === 'number' && pid > 1) out.push(pid)
+  }
+  return out
+}
+
 export function listSessions(): AgentSessionInfo[] {
   return [...sessions.values()].map((s) => ({
     id: s.id,

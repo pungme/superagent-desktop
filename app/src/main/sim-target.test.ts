@@ -17,6 +17,13 @@ vi.mock('electron', () => ({
   shell: {}
 }))
 vi.mock('./browser', () => ({ agentIsDriving: () => false }))
+// The pool's devices are the ones Superagent created (sim-pool.ts); a test says which.
+const made = vi.hoisted(() => new Set<string>())
+vi.mock('./sim-created', () => ({
+  createdSims: () => made,
+  noteCreated: (u: string) => made.add(u.toUpperCase()),
+  forgetCreated: () => undefined
+}))
 
 const {
   simTarget,
@@ -143,6 +150,8 @@ describe('giving each conversation a simulator of its own', () => {
   beforeEach(() => {
     for (const u of [IPHONE, IPAD, TWIN]) noteSimulatorClosed(u)
     noOwners()
+    made.clear()
+    made.add(TWIN.toUpperCase())
   })
 
   it('takes the booted device when nobody has it', () => {
@@ -163,33 +172,34 @@ describe('giving each conversation a simulator of its own', () => {
     noteSimulatorOpen(A, IPHONE)
     const got = chooseSimulator(B, [
       dev(IPHONE, 'iPhone 17e', 'Booted'),
-      dev(TWIN, 'iPhone 17e', 'Shutdown'),
+      dev(TWIN, 'Superagent iPhone', 'Shutdown'),
       dev(IPAD, 'iPad Pro', 'Shutdown', 'ipad')
     ])
-    // Another device of the same model, not the iPad and not the taken one.
+    // The pool's iPhone, not the iPad and not the taken one.
     expect(got).toEqual({
       use: expect.objectContaining({ udid: TWIN }),
       insteadOf: expect.objectContaining({ udid: IPHONE })
     })
   })
 
-  it('asks for a new device of the same model when there is no spare one', () => {
+  it('creates the pool’s iPhone (once) when there is none', () => {
+    made.clear()
     noteSimulatorOpen(A, IPHONE)
     const got = chooseSimulator(B, [dev(IPHONE, 'iPhone 17e', 'Booted')])
     expect(got).toEqual({
-      create: { name: 'iPhone 17e (2)', deviceType: E17, runtime: RT },
+      create: { name: 'Superagent iPhone', deviceType: E17, runtime: RT },
       insteadOf: expect.objectContaining({ udid: IPHONE })
     })
   })
 
-  it('gives a third conversation a third device', () => {
+  it('never makes a second pool iPhone: a third conversation waits', () => {
     noteSimulatorOpen(A, IPHONE)
     noteSimulatorOpen(B, TWIN)
     const got = chooseSimulator(C, [
       dev(IPHONE, 'iPhone 17e', 'Booted'),
-      dev(TWIN, 'iPhone 17e (2)', 'Booted')
+      dev(TWIN, 'Superagent iPhone', 'Booted')
     ])
-    expect(got).toMatchObject({ create: { name: 'iPhone 17e (3)' } })
+    expect(got).toMatchObject({ busy: { udid: TWIN } })
   })
 
   /** A pane shows whatever is booted, which can put B on A's device. */
@@ -198,7 +208,7 @@ describe('giving each conversation a simulator of its own', () => {
     noteSimulatorOpen(B, IPHONE)
     expect(chatAheadOnSimulator(IPHONE, A)).toBeNull()
     expect(chatAheadOnSimulator(IPHONE, B)).toBe(A)
-    const all = [dev(IPHONE, 'iPhone 17e', 'Booted'), dev(TWIN, 'iPhone 17e', 'Shutdown')]
+    const all = [dev(IPHONE, 'iPhone 17e', 'Booted'), dev(TWIN, 'Superagent iPhone', 'Shutdown')]
     expect(chooseSimulator(A, all)).toEqual({ use: expect.objectContaining({ udid: IPHONE }) })
     expect(chooseSimulator(B, all)).toMatchObject({ use: { udid: TWIN } })
   })
@@ -207,7 +217,7 @@ describe('giving each conversation a simulator of its own', () => {
     noteSimulatorOpen(A, IPHONE)
     const all = [
       dev(IPHONE, 'iPhone 17e', 'Booted'),
-      dev(TWIN, 'iPhone 17e', 'Shutdown'),
+      dev(TWIN, 'Superagent iPhone', 'Shutdown'),
       dev(IPAD, 'iPad Pro', 'Shutdown', 'ipad')
     ]
     expect(chooseSimulator(B, all, { like: IPHONE })).toMatchObject({ use: { udid: TWIN } })

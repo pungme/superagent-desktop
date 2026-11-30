@@ -6,6 +6,8 @@ import {
   siminputPath,
   stopAllHid
 } from './sim-hid'
+import { assignFromPool, slotOf } from '../shared/sim-pool'
+import { createdSims } from './sim-created'
 import { detachAllSimViews, isViewing, registerSimViewIpc } from './sim-view'
 import { registerSimDeviceMenu, stopAllRecordings } from './sim-device-menu'
 import { agentIsDriving } from './browser'
@@ -704,6 +706,8 @@ export type SimChoice =
   /** `guessedOver`: several were free and this one was picked; the others. */
   | { use: SimDevice; insteadOf?: SimDevice; guessedOver?: SimDevice[] }
   | { create: { name: string; deviceType: string; runtime: string }; insteadOf: SimDevice }
+  /** The pool's device of that kind is another agent's: wait for it (never a second one). */
+  | { busy: SimDevice }
   /** Several are booted and free, and nothing says which this one wants. */
   | { ambiguous: SimDevice[] }
   | null
@@ -756,24 +760,20 @@ export function chooseSimulator(
       return { use: pick, guessedOver: free.filter((d) => d !== pick) }
     }
   }
-  // The one running is someone else's: a second one of the same model.
+  // The one running is someone else's: the pool's device of the same kind (sim-pool.ts), never a new
+  // numbered copy while one exists; the pool's own is created once when that kind is missing.
   const ref = asked ?? own ?? devices.find((d) => d.state === 'Booted' && taken.has(d.udid))
   if (!ref) return null
-  const twin = devices.find(
-    (d) =>
-      d.udid !== ref.udid &&
-      !taken.has(d.udid) &&
-      d.runtime === ref.runtime &&
-      !!d.deviceTypeIdentifier &&
-      d.deviceTypeIdentifier === ref.deviceTypeIdentifier
-  )
-  if (twin) return { use: twin, insteadOf: ref }
+  const slot = slotOf(ref) ?? 'iphone'
+  const pick = assignFromPool(devices, createdSims(), taken, slot, mine)
+  if ('use' in pick) {
+    const dev = devices.find((d) => d.udid === pick.use.udid) ?? (pick.use as SimDevice)
+    return dev.udid === ref.udid ? { use: dev } : { use: dev, insteadOf: ref }
+  }
+  if ('busy' in pick) return { busy: devices.find((d) => d.udid === pick.busy.udid) ?? ref }
   if (!ref.deviceTypeIdentifier) return null
-  const base = ref.name.replace(/ \(\d+\)$/, '')
-  let n = 2
-  while (devices.some((d) => d.name === `${base} (${n})`)) n++
   return {
-    create: { name: `${base} (${n})`, deviceType: ref.deviceTypeIdentifier, runtime: ref.runtime },
+    create: { name: pick.create.name, deviceType: ref.deviceTypeIdentifier, runtime: ref.runtime },
     insteadOf: ref
   }
 }

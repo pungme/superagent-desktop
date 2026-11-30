@@ -172,6 +172,8 @@ export function createSpawnQueue(deps: {
   changed?: (workspaceId: string) => void
   now?: () => number
   checkMs?: number
+  /** Fewer agents work than the Conductor allows in this project (conductor-capacity.ts). */
+  room?: (workspaceId: string) => boolean
 }): {
   hold: (s: Omit<HeldSpawn, 'since'> & { since?: number }) => number
   drop: (chatId: string) => boolean
@@ -228,7 +230,8 @@ export function createSpawnQueue(deps: {
         sample: deps.sample(),
         holdBack: deps.holdBack(),
         lastStartAt,
-        now: now()
+        now: now(),
+        room: deps.room ? deps.room(queue.reduce((a, b) => (b.since < a.since ? b : a)).workspaceId) : true
       })
       if (next) await api.release(next.chatId)
     },

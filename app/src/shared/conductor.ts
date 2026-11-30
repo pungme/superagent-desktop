@@ -4,6 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
+import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { STATE_WORD, type AgentState } from './conductor-state'
@@ -509,6 +510,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
       'full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
       'from Xcode), tell the person once what it is, since only they can stop it.',
+    // 1e. Reuse warm agents, about four at most, light checks.
+    WORKING_RULES_PROMPT,
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +

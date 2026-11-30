@@ -242,4 +242,8 @@ export interface MacLoad {
   settings: GovernorSettings
   heavy: { chatId: string; kind: HeavyKind; since: number }[]
   waiting: { chatId: string; kind: HeavyKind; since: number }[]
+  /** What Superagent freed after agents finished, this run (their simulators and leftover processes). */
+  freed?: { sims: number; procs: number }
+  /** Simulators booted now, and the most that may be at once. */
+  sims?: { booted: number; max: number }
 }

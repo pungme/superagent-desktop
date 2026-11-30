@@ -32,6 +32,8 @@ export function jobWord(kind: string): string {
       return 'install'
     case 'simulator':
       return 'simulator'
+    case 'simboot':
+      return 'simulator boot'
     default:
       return kind
   }
@@ -176,11 +178,14 @@ export function nextFromQueue<T extends { since: number }>(input: {
   holdBack: boolean
   lastStartAt: number
   now: number
+  /** Fewer agents are working than the Conductor allows (conductor-capacity.ts); default yes. */
+  room?: boolean
 }): T | null {
   const { queue, now } = input
   if (!queue.length) return null
   const oldest = queue.reduce((a, b) => (b.since < a.since ? b : a))
   if (now - oldest.since >= QUEUE_MAX_WAIT_MS) return oldest
+  if (input.room === false) return null
   if (input.holdBack && isBusy(input.sample)) return null
   if (now - input.lastStartAt < QUEUE_GAP_MS) return null
   return oldest

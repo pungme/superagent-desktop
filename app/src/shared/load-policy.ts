@@ -46,6 +46,14 @@ export const LOAD_POLICY = {
    * opens a window (`e2e-window`; headless e2e, the default here, is an ordinary job).
    */
   kindCaps: { 'e2e-window': 1, xcode: 1 } as Readonly<Record<string, number>>,
+  /**
+   * Simulators booted at once across all agents (each is a whole iOS, some 230 processes; on 2026-11-30
+   * iPhone + iPad Pro + Duo with their widget extensions took the Mac to load 430–610). A boot past
+   * the cap waits like an iOS build does: an idle agent's simulator is shut down to make room, else it
+   * waits up to maxWaitMs and then boots anyway (fail-open). One while the Mac is busy.
+   */
+  simBootCap: 1,
+  simBootCapBusy: 1,
   /** Kinds that never wait for a slot (and do not take one). */
   ungated: ['typecheck'] as readonly string[]
 } as const
@@ -105,6 +113,11 @@ export function slotsUnderLoad(base: number, s: Load, busy: boolean): number {
   if (!busy) return base
   if (isOverloaded(s)) return 1
   return Math.max(1, base)
+}
+
+/** Booted simulators allowed at once, across all agents. */
+export function simBootCap(busy: boolean): number {
+  return busy ? LOAD_POLICY.simBootCapBusy : LOAD_POLICY.simBootCap
 }
 
 /** A job of this kind never waits for a slot. */

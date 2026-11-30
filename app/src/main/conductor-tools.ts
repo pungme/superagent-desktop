@@ -1,4 +1,5 @@
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
+import { LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -189,6 +190,7 @@ import {
 } from './conductor-watches'
 import { describeCond, parseTime, type WatchCond } from '../shared/conductor-watch'
 import { existsSync, readFileSync } from 'node:fs'
+import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 
@@ -236,6 +238,24 @@ export function setBulkDeleteProbe(fn: typeof bulkDelete): void {
 let backgroundOf: (chatId: string) => number = () => 0
 export function setBackgroundProbe(fn: (chatId: string) => number): void {
   backgroundOf = fn
+}
+
+/**
+ * What Superagent freed for an agent and what finished agents still hold (agent-reclaim.ts), handed in
+ * by index.ts like the probes above (importing it here would pull the agents into this module).
+ */
+let reclaimInfo: {
+  freedOf: (chatId: string) => { sims: number; procs: number } | null
+  held: () => { chatId: string; procs: number; kinds: LeftoverKind[] }[]
+  /** Booted simulators per chat (from the last simctl look). */
+  simsHeldAll: () => Map<string, number>
+} = { freedOf: () => null, held: () => [], simsHeldAll: () => new Map() }
+export function setReclaimInfo(i: typeof reclaimInfo): void {
+  reclaimInfo = i
+}
+/** An agent's approval is open (for the reclaimer: it waits on the person, so nothing is freed). */
+export function hasOpenApprovalFor(chatId: string): boolean {
+  return approvals.has(chatId) || openApproval(chatId) !== undefined
 }
 
 /** The person is typing to this chat (a fresh draft); handed in by index.ts like the probes above. */
@@ -1290,7 +1310,8 @@ export async function detailsOf(chatId: string): Promise<AgentDetails | null> {
   const git = cachedGit(cwd, 60_000)
   const commits =
     cwd && git.unmerged ? await unmergedCommits(cwd, git.base ?? 'main', Math.min(git.unmerged, 8)) : []
-  return { ...base, background: backgroundOf(chatId), commits }
+  const freed = reclaimInfo.freedOf(chatId)
+  return { ...base, background: backgroundOf(chatId), commits, ...(freed ? { freed } : {}) }
 }
 
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
@@ -1369,7 +1390,10 @@ function stateFields(
 
 /** A closed session's simulators go too (loaded lazily: simulator.ts is a big graph). */
 function shutDownSimulatorsOf(chatId: string): Promise<unknown> {
-  return import('./sim-cleanup').then((m) => m.shutDownSimulatorsOf(chatId))
+  // Its leftover processes go with its simulators (agent-reclaim.ts), once the simulators are down.
+  return import('./sim-cleanup')
+    .then((m) => m.shutDownSimulatorsOf(chatId))
+    .finally(() => import('./agent-reclaim').then((m) => m.reclaimClosed(chatId)))
 }
 
 /** This agent's heavy job, from the gate: running, or waiting with N ahead of it. */
@@ -1421,7 +1445,17 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   }
 }
 
+/** Agents of this project working now (not closed, mid-turn): the Conductor allows ACTIVE_MAX. */
+function activeAgents(workspaceId: string): number {
+  try {
+    return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && isGenerating(r.chatId)).length
+  } catch {
+    return 0
+  }
+}
+
 export const spawnQueue = createSpawnQueue({
+  room: (ws) => hasRoom(activeAgents(ws)),
   sample: loadSample,
   holdBack: holdBackOn,
   start: (q) => startHeld(q.chatId, q.workspaceId),
@@ -1480,14 +1514,33 @@ export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
     .held(workspaceId)
     .map((q) => namer(q.chatId))
     .filter((x): x is string => !!x)
-  return loadStateLines({
-    sample,
-    agents: agents.map((a) => (a.kind === 'simulator' ? { ...a, since: now } : a)),
-    outside: procs.outside,
-    queued,
-    holdBack: holdBackOn(),
-    now
-  })
+  return [
+    ...loadStateLines({
+      sample,
+      agents: agents.map((a) => (a.kind === 'simulator' ? { ...a, since: now } : a)),
+      outside: procs.outside,
+      queued,
+      holdBack: holdBackOn(),
+      now
+    }),
+    ...leakLinesFor(namer)
+  ]
+}
+
+/** What agents that are not working still hold: processes Superagent saw them start, booted simulators. */
+export function leakLinesFor(namer: (chatId: string) => string | null): string[] {
+  const held = new Map<string, Held>()
+  for (const h of reclaimInfo.held()) {
+    const who = namer(h.chatId)
+    if (who && !isGenerating(h.chatId)) held.set(h.chatId, { who, sims: 0, procs: h.procs, kinds: h.kinds })
+  }
+  for (const [chatId, sims] of reclaimInfo.simsHeldAll()) {
+    const who = namer(chatId)
+    if (!who || isGenerating(chatId) || !sims) continue
+    const h = held.get(chatId) ?? { who, sims: 0, procs: 0, kinds: [] }
+    held.set(chatId, { ...h, sims })
+  }
+  return leakLines([...held.values()])
 }
 
 /** The person's line: "Mac busy · 3 agents waiting for a build slot" (null when there is nothing to say). */
@@ -1885,9 +1938,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
       // Every worker is asked for something its progress can be read from.
-      const task = /\bProgress: keep a task list\b/.test(guarded.text)
+      const withProgress = /\bProgress: keep a task list\b/.test(guarded.text)
         ? guarded.text
         : `${guarded.text}\n\n${PROGRESS_BRIEF}`
+      // Light checks by default (conductor-capacity.ts): small fixes run only their own tests.
+      const task = /\bChecks: keep them light\b/.test(withProgress)
+        ? withProgress
+        : `${withProgress}\n\n${LIGHT_CHECKS_BRIEF}`
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
@@ -1912,19 +1969,28 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
       const sample = loadSample()
       const ahead = spawnQueue.held(c.workspaceId).length
+      // About four agents active at most: past that the brief is held until one finishes.
+      const active = activeAgents(c.workspaceId)
+      const overCap = capacityDecision({ active, now: startNow }) === 'queue'
       if (
+        overCap ||
         spawnDecision({ sample, holdBack: holdBackOn(), now: startNow, queuedAhead: ahead }) ===
-        'queue'
+          'queue'
       ) {
         try {
           kvSet(HELD_KEY + chatId, JSON.stringify({ task, since: Date.now() }))
           spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
+          const label = `${ticket != null ? ticketLabel(ticket) : 'The session'} (id ${chatId})`
           return said(
-            queuedReceipt(
-              `${ticket != null ? ticketLabel(ticket) : 'The session'} (id ${chatId})`,
-              sample,
-              ahead
-            ),
+            overCap
+              ? capacityReceipt(
+                  label,
+                  active,
+                  listSessions(getDb(), c.workspaceId)
+                    .filter((r) => r.closedAt == null && r.chatId !== chatId && !isGenerating(r.chatId))
+                    .map((r) => `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim())
+                )
+              : queuedReceipt(label, sample, ahead),
             false,
             chatId
           )

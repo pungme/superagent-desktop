@@ -1,4 +1,5 @@
 import { registerAppTools } from './app-tools'
+import { noteCreated } from './sim-created'
 import { registerConductorTools } from './conductor-tools'
 import {
   addContact,
@@ -359,6 +360,10 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
           ? 'The booted simulator is in use by another conversation and a second one of its model could not be worked out. Boot a different device with sim_boot (sim_list_devices shows them).'
           : 'No simulator is booted. Boot one with sim_boot first.'
       }
+    if ('busy' in choice)
+      return {
+        error: `The pool's ${choice.busy.name} is another agent's right now, and Superagent keeps one iPhone, one iPad Pro and one iPhone Duo, so it will not make a second. Wait for that agent to finish (its simulator is freed when it is done), or use a different kind of device.`
+      }
     if ('ambiguous' in choice)
       return {
         error: `Several simulators are booted and this conversation has not chosen one. Call sim_boot with the UDID of the model you want (sim_list_devices shows them). A free one becomes this conversation's own; one that another conversation is using gets you a second device of that model. Free now: ${
@@ -376,10 +381,15 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
           choice.create.runtime
         ])
       ).trim()
+      noteCreated(udid)
       name = choice.create.name
     } else {
       udid = choice.use.udid
       name = choice.use.name
+    }
+    if (!('use' in choice) || choice.use.state !== 'Booted') {
+      // At most two booted across all agents: this waits for room like an iOS build does.
+      await makeRoomForBoot(udid, CHAT_ID ?? undefined)
     }
     if (!('use' in choice) || choice.use.state !== 'Booted')
       await simctl(['boot', udid]).catch((e) => {

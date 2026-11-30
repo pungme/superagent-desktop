@@ -12,7 +12,7 @@ import {
   type MacLoad
 } from '../shared/heavy-jobs'
 import { createHeavyGate } from './heavy-gate'
-import { isIdle } from '../shared/load-policy'
+import { LOAD_POLICY, isIdle } from '../shared/load-policy'
 
 /**
  * Superagent's resource governor: it keeps a Mac with many agents usable.
@@ -46,6 +46,16 @@ export function setGovernorSettings(next: GovernorSettings): void {
 const now = (): { slots: number; holdBack: boolean } => {
   const l = loadSample()
   return governorNow(settings, l.cores, l.load1, l.busy)
+}
+
+/** Handed in by index.ts (sim-cleanup and agent-reclaim are big graphs): simulators and what was freed. */
+let extras: {
+  freed: () => { sims: number; procs: number }
+  sims: () => { booted: number; max: number }
+  bootWaiting: () => { chatId: string; since: number }[]
+} = { freed: () => ({ sims: 0, procs: 0 }), sims: () => ({ booted: 0, max: 1 }), bootWaiting: () => [] }
+export function setGovernorExtras(e: typeof extras): void {
+  extras = e
 }
 
 let onChange: (chatIds: string[]) => void = () => undefined
@@ -133,7 +143,12 @@ export function startGovernor(
       // Only waits past SHOW_WAIT_MS: a short queue never shows on a card or in the counts.
       ...gate
         .shownWaiting()
-        .map((j) => ({ chatId: j.chatId, kind: j.kind, state: 'waiting' as const, since: j.since }))
+        .map((j) => ({ chatId: j.chatId, kind: j.kind, state: 'waiting' as const, since: j.since })),
+      // A simulator boot waiting for room (sim-cleanup.ts) is a queued job like a build.
+      ...extras
+        .bootWaiting()
+        .filter((b) => Date.now() - b.since >= LOAD_POLICY.showWaitMs)
+        .map((b) => ({ chatId: b.chatId, kind: 'simboot', state: 'waiting' as const, since: b.since }))
     ],
     holdBack: () => settings.holdBack
   })
@@ -221,7 +236,9 @@ export function macLoad(): MacLoad {
     holdingBack: n.holdBack,
     settings,
     heavy: gate.running().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
-    waiting: gate.shownWaiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since }))
+    waiting: gate.shownWaiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
+    freed: extras.freed(),
+    sims: extras.sims()
   }
   cached = { at: now, load }
   return load

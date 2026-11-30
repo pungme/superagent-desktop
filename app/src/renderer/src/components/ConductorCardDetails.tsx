@@ -1,4 +1,5 @@
 import type { ConductorSession } from '../../../shared/conductor'
+import { freedLine } from '../../../shared/agent-leftovers'
 import { sameText, since, slotWords, type AgentDetails } from '../../../shared/agent-card'
 import { stepLabel } from '../dot/dot-state'
 import { when } from '../lib/relative-time'
@@ -115,6 +116,11 @@ export function CardDetails({
             </p>
           )}
         </section>
+      )}
+      {freedLine(d?.freed) && (
+        <p className="cx-quiet" data-testid="conductor-details-freed">
+          {freedLine(d?.freed)}
+        </p>
       )}
       {d?.instruction && (
         <details className="cx-sec cx-instr" data-testid="conductor-details-instruction">

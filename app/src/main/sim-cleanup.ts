@@ -18,6 +18,10 @@ import {
   usedByAnyone
 } from './sim-idle'
 import { healthLog } from './health'
+import { createdSims, forgetCreated } from './sim-created'
+import { extrasToDelete } from '../shared/sim-pool'
+import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
+import { loadSample } from './conductor-load'
 import {
   IDLE_MS,
   autoCleanup,
@@ -73,6 +77,7 @@ export async function scanSimulators(): Promise<SimInfo[]> {
         lastUsedAt: Number.isNaN(at) ? null : at
       })
     }
+  bootedNow = new Set(out.filter((d) => d.state === 'Booted').map((d) => d.udid))
   return out
 }
 
@@ -311,34 +316,109 @@ export async function sleepIdleSimulators(now = Date.now()): Promise<string[]> {
  */
 export async function makeRoomForBoot(udid: string, chatId?: string): Promise<string> {
   if (!idleRulesOn()) return ''
+  const started = Date.now()
+  let last = { over: false, booted: 0 }
   try {
-    const devices = await scanSimulators()
-    const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
-    if (await simulatorAppOpen()) return ''
-    const named = await namedByCommands(booted)
-    for (const u of booted) if (busyWithAnyUser(u)) named.add(u.toUpperCase())
-    const owned = new Map(simOwners.entries().map(([u, o]) => [u.toUpperCase(), o.at]))
-    const room = roomForBoot(
-      {
-        booted,
-        ownerOf: (u) => chatHoldingSimulator(u),
-        baseline: baseline(devices),
-        mirroring: isMirroring,
-        generating: agentRunning,
-        inUse: named,
-        lastUsed: (u) =>
-          owned.get(u.toUpperCase()) ?? devices.find((d) => d.udid === u)?.lastUsedAt ?? 0,
-        selfChat: chatId
-      },
-      udid
-    )
-    for (const u of room.shutDown) await shutDown(u, 'room for another (at most 2 booted)', devices)
-    return room.over
-      ? `${booted.length} simulators are already booted and in use, so this makes ${booted.length + 1}: each is a whole iOS and slows the Mac. Shut this one down (or let it go idle) as soon as you are done.`
-      : ''
+    for (;;) {
+      last = await roomOnce(udid, chatId)
+      if (!last.over) break
+      // Past the cap: wait like an iOS build does (the gate's view lists it), re-checking as other
+      // agents' simulators go idle; after maxWaitMs it boots anyway.
+      if (Date.now() - started >= LOAD_POLICY.maxWaitMs || process.env.VITEST) break
+      if (chatId) bootWaiters.set(chatId, bootWaiters.get(chatId) ?? started)
+      await new Promise((r) => setTimeout(r, BOOT_RECHECK_MS))
+    }
   } catch {
     return ''
+  } finally {
+    if (chatId) bootWaiters.delete(chatId)
   }
+  const waited = Date.now() - started
+  const note =
+    waited > 10_000 ? `Waited ${Math.round(waited / 1000)} s for another simulator to go idle. ` : ''
+  return last.over
+    ? `${note}${last.booted} simulators are already booted and in use, so this makes ${last.booted + 1}: each is a whole iOS and slows the Mac. Shut this one down (or let it go idle) as soon as you are done.`
+    : note
+}
+
+/** One look: shut down what may go to keep to the cap; `over` when it could not. */
+async function roomOnce(udid: string, chatId?: string): Promise<{ over: boolean; booted: number }> {
+  const devices = await scanSimulators()
+  const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
+  if (await simulatorAppOpen()) return { over: false, booted: booted.length }
+  const named = await namedByCommands(booted)
+  for (const u of booted) if (busyWithAnyUser(u)) named.add(u.toUpperCase())
+  const owned = new Map(simOwners.entries().map(([u, o]) => [u.toUpperCase(), o.at]))
+  const room = roomForBoot(
+    {
+      booted,
+      ownerOf: (u) => chatHoldingSimulator(u),
+      baseline: baseline(devices),
+      mirroring: isMirroring,
+      generating: agentRunning,
+      inUse: named,
+      lastUsed: (u) =>
+        owned.get(u.toUpperCase()) ?? devices.find((d) => d.udid === u)?.lastUsedAt ?? 0,
+      selfChat: chatId,
+      max: simBootCap(loadSample().busy === true)
+    },
+    udid
+  )
+  for (const u of room.shutDown) await shutDown(u, 'room for another (one simulator booted at a time)', devices)
+  return { over: room.over, booted: booted.length - room.shutDown.length }
+}
+
+const BOOT_RECHECK_MS = 5_000
+/** Agents whose simulator boot waits for room: chatId → since. Shown in the gate's view. */
+const bootWaiters = new Map<string, number>()
+export function bootWaiting(): { chatId: string; since: number }[] {
+  return [...bootWaiters].map(([chatId, since]) => ({ chatId, since }))
+}
+
+/** Booted simulators per owning conversation, from the last look (finished agents' leaks). */
+let bootedNow = new Set<string>()
+export function bootedByChat(): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const u of bootedNow) {
+    const c = chatHoldingSimulator(u)
+    if (c) out.set(c, (out.get(c) ?? 0) + 1)
+  }
+  return out
+}
+export function bootedCount(): number {
+  return bootedNow.size
+}
+
+/**
+ * Simulators Superagent created that are beyond the pool (one iPhone, one iPad Pro, one iPhone Duo;
+ * shared/sim-pool.ts) and that nobody uses are deleted. Only ones Superagent created (sim-created.ts):
+ * the person's own devices are never listed. Returns how many went.
+ */
+export async function sweepExtraSimulators(): Promise<number> {
+  if (!idleRulesOn() || process.env.VITEST) return 0
+  const devices = await scanSimulators().catch(() => [] as SimInfo[])
+  if (!devices.length) return 0
+  const created = createdSims()
+  forgetCreated([...created].filter((u) => !devices.some((d) => d.udid.toUpperCase() === u)))
+  const inUse = new Set(
+    devices
+      .filter((d) => chatHoldingSimulator(d.udid) !== null || isMirroring(d.udid))
+      .map((d) => d.udid.toUpperCase())
+  )
+  const extras = extrasToDelete(devices, created, inUse)
+  let n = 0
+  for (const d of extras) {
+    try {
+      await run('xcrun', ['simctl', 'delete', d.udid], { timeout: 120_000 })
+      forgetCreated([d.udid])
+      simOwners.forgetDevice(d.udid)
+      n++
+      healthLog(`simulator ${d.name} (${d.udid.slice(0, 8)}) deleted: beyond the pool, unused`)
+    } catch {
+      // still booting or busy: next sweep
+    }
+  }
+  return n
 }
 
 /** A conversation closed or deleted: its simulators go now, unless a pane shows one. */
@@ -353,6 +433,7 @@ export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
     (u) => !named.has(u.toUpperCase()) && !chatsOnSimulator(u).some((c) => c !== chatId)
   )
   for (const udid of gone) await shutDown(udid, 'its conversation was closed', devices)
+  void sweepExtraSimulators().catch(() => 0)
   return gone
 }
 
@@ -459,7 +540,11 @@ export function startSimCleanup(): void {
   // Every minute: simulators conversations booted and left go after ten.
   sleepTimer = setInterval(() => void sleepIdleSimulators().catch(() => []), SLEEP_EVERY_MS)
   sleepTimer.unref()
+  // Every ten minutes: simulators beyond the pool that Superagent made and nobody uses are deleted.
+  extrasTimer = setInterval(() => void sweepExtraSimulators().catch(() => 0), 10 * 60_000)
+  extrasTimer.unref()
 }
+let extrasTimer: NodeJS.Timeout | null = null
 
 export function registerSimCleanupIpc(): void {
   ipcMain.handle('sim:cleanup-state', () => simCleanupState().catch(() => null))

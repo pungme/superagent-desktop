@@ -324,7 +324,10 @@ export const RESOURCE_PROMPT =
   'one e2e run that opens windows run at a time, and nothing waits more than two minutes. A short wait for a ' +
   'build slot is normal: do not work around it. Prefer targeted tests while you iterate and the full suite ' +
   'once at the end, run e2e tests in their quiet mode (no windows on screen), and shut down any simulator ' +
-  'you booted when you are finished with it.'
+  'you booted when you are finished with it. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
+  'for all agents: use the one sim_list_devices gives you, never create another, and expect at most one booted at a time ' +
+  '(a second boot waits). Superagent also stops the processes you started and your simulators once you are done, idle ' +
+  'for 5 minutes or closed; a Monitor or background task you are waiting on is kept.'
 
 export const BACKGROUND_PROMPT =
   // The user's messages reach the agent only between steps: a ten-minute build

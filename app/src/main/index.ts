@@ -36,7 +36,10 @@ import {
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
-import { startGovernor } from './governor'
+import { startGovernor, setGovernorExtras } from './governor'
+import { startReclaim } from './agent-reclaim'
+import { loadSample } from './conductor-load'
+import { simBootCap } from '../shared/load-policy'
 import { registerPerfIpc } from './perf-watch'
 import { basename } from 'path'
 import { rmSync, writeFileSync } from 'fs'
@@ -106,6 +109,8 @@ import {
   setBackgroundProbe,
   setCleanupProbes,
   setBulkDeleteProbe,
+  setReclaimInfo,
+  hasOpenApprovalFor,
   setStoppedProbe,
   setTypingProbe,
   watchConductor
@@ -598,6 +603,26 @@ app.whenReady().then(async () => {
   // A conversation's simulator is in use while its agent is in a turn (sim-idle.ts).
   setSimAgentProbe((chatId) => chatIsGenerating(chatId))
   startSimCleanup()
+  {
+    // Superagent frees what an agent leaves (processes it started, its simulators) when the agent is
+    // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
+    const { shutDownSimulatorsOf, bootWaiting, bootedByChat, bootedCount } = await import('./sim-cleanup')
+    const reclaim = startReclaim(agentBus, {
+      generating: chatIsGenerating,
+      approvalOpen: hasOpenApprovalFor,
+      shutSims: async (chatId) => (await shutDownSimulatorsOf(chatId)).length
+    })
+    setReclaimInfo({
+      freedOf: (id) => reclaim?.freedOf(id) ?? null,
+      held: () => reclaim?.held() ?? [],
+      simsHeldAll: () => bootedByChat()
+    })
+    setGovernorExtras({
+      freed: () => reclaim?.totals() ?? { sims: 0, procs: 0 },
+      sims: () => ({ booted: bootedCount(), max: simBootCap(loadSample().busy === true) }),
+      bootWaiting
+    })
+  }
   // A simulator whose SpringBoard crashes in a loop is restarted; the pop-ups can be hidden.
   registerSimWatchIpc()
   startSimWatch()

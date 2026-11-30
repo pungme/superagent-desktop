@@ -16,8 +16,8 @@
 
 /** After a turn ends, how long an agent's simulator stays booted. */
 export const SIM_TURN_IDLE_MS = 3 * 60 * 1000
-/** At most this many simulators booted at once by Superagent's agents. */
-export const MAX_BOOTED = 2
+/** At most this many simulators booted at once, across all agents (enforced in sim-cleanup.ts's boot wait). */
+export const MAX_BOOTED = 1
 
 export interface BootContext {
   /** The simulators booted now. */

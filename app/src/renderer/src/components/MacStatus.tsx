@@ -1,3 +1,4 @@
+import { freedLine } from '../../../shared/agent-leftovers'
 import './mac-status.css'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -207,6 +208,20 @@ export function MacStatus({
                   ? `${running} running, no limit`
                   : `${running} of ${m.slots} in use`}
               </dd>
+              {m.sims && (
+                <>
+                  <dt>Simulators</dt>
+                  <dd>
+                    {m.sims.booted} booted, at most {m.sims.max}
+                  </dd>
+                </>
+              )}
+              {freedLine(m.freed) && (
+                <>
+                  <dt>Freed</dt>
+                  <dd data-testid="mac-freed">{freedLine(m.freed)?.replace('Freed: ', '')}</dd>
+                </>
+              )}
             </dl>
             <Group title="Waiting to start" items={queuedAgents.map((s) => name(s.chatId))} />
             <Group

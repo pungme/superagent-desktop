@@ -264,6 +264,8 @@ async function cutRepoNow(setPath: string, name: string): Promise<CutResult> {
     }
     return { ok: false, reason: 'error', detail: 'git could not make a worktree of it.' }
   }
+  // Warm the copy's incremental caches from the main checkout's (build-cache.ts), in the background.
+  void import('./build-cache').then((m) => m.seedBuildCaches(repo, made.path)).catch(() => undefined)
   // The repo's project now has a branch row, and this chat a repo chip.
   broadcastToWindows('projects:changed', {})
   // The chat's Worktrees pill counts it (see chatCopies): there to be looked at,
