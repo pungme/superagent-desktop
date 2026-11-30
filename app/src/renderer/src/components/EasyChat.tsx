@@ -7043,9 +7043,8 @@ export const EasyChat = memo(function EasyChat({
               )
             })()}
         </div>
-        {/* Its own strip under the transcript, not floating over it: drawn over the scroll area
-          it always sat on some line of text (the reviewer caught it on the Conductor's). The
-          strip shrinks the view from the bottom only, so what you are reading does not move. */}
+        {/* Floats over the transcript's bottom edge on a transparent fade (no opaque strip that
+          cut the last line off hard); the fade keeps it off the text it sits over. */}
         {!atBottom && shownItems.length > 0 && (
           <div className="easy-scrolldown-bar">
             <button className="easy-scrolldown" onClick={scrollToBottom} title="Scroll to bottom">

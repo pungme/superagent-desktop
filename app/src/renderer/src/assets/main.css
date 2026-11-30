@@ -4087,13 +4087,31 @@ button {
   }
 }
 
-/* A strip of its own under the transcript (never over a line of text). */
+/* Over the bottom of the transcript: a soft fade from transparent into the chat's own background
+   (a theme variable, so light and dark), with the ↓ floating on it. No opaque strip: the last
+   lines fade out instead of being cut at a hard edge. Clicks go through the fade to the text. */
 .easy-scrolldown-bar {
-  flex: none;
-  height: 34px;
+  position: absolute;
+  left: 0;
+  right: 10px; /* leaves the scrollbar uncovered */
+  bottom: 0;
+  z-index: 3;
+  height: 40px;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
+  padding-bottom: 6px;
+  box-sizing: border-box;
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--chat-fade-bg, var(--bg-content)) 0%, transparent),
+    color-mix(in srgb, var(--chat-fade-bg, var(--bg-content)) 70%, transparent) 55%,
+    var(--chat-fade-bg, var(--bg-content))
+  );
+}
+.easy-scrolldown-bar .easy-scrolldown {
+  pointer-events: auto;
 }
 .easy-scrolldown {
   width: 28px;
