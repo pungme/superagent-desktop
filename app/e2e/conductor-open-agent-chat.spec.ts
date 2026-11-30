@@ -200,7 +200,11 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     )
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
     await page.locator(`.cr[data-chat="${made.a}"] .cr-open`).click()
 
@@ -278,7 +282,11 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     })
 
     await check('scrolled up: the scroll-to-bottom button', async () => {
-      await chat.locator('.easy-scroll').evaluate((el) => (el.scrollTop = 0))
+      // As a person scrolls: a wheel first (a jump with no input reads as the content moving).
+      await chat.locator('.easy-scroll').evaluate((el) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+        el.scrollTop = 0
+      })
       const down = chat.locator('.easy-scrolldown')
       await expect(down).toBeVisible()
       await down.click()

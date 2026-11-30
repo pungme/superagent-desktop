@@ -237,8 +237,10 @@ test('real data: Conductor receipts fit, do not replay, card toolbar is safe', a
     const fade = async (where: string): Promise<void> => {
       await page.evaluate(() => {
         for (const el of document.querySelectorAll<HTMLElement>('.easy-scroll'))
-          if (el.offsetParent !== null)
+          if (el.offsetParent !== null) {
+            el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
             el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight - 900)
+          }
       })
       await page.waitForTimeout(600)
       for (const dark of [false, true]) {

@@ -152,7 +152,10 @@ test('real data: the review fixes, light and dark, normal and narrow', async () 
       await page.waitForTimeout(800)
       console.log('FIX account row', await page.getByTestId('conductor-inspector-account').count())
       await shots('open-agent')
-      await docked.locator('.easy-scroll').evaluate((el) => (el.scrollTop = 0))
+      await docked.locator('.easy-scroll').evaluate((el) => {
+        el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+        el.scrollTop = 0
+      })
       await page.waitForTimeout(300)
       const thumb = docked.locator('.md-img-thumb, .easy-msg-images img').first()
       if ((await thumb.count()) > 0) {

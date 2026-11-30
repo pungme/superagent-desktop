@@ -79,7 +79,11 @@ test('a message can be pinned, found again from the strip, and unpinned', async 
         .screenshot({ path: '/tmp/sa-pin-hover.png' })
     }
     // Pin an early one too: the strip counts, and walks.
-    await window.evaluate(() => document.querySelector('.easy-scroll')!.scrollTo({ top: 0 }))
+    await window.evaluate(() => {
+      const el = document.querySelector('.easy-scroll')!
+      el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }))
+      el.scrollTo({ top: 0 })
+    })
     const first = window.locator('.easy-msg:visible', { hasText: 'Reply number 0,' })
     await expect(first).toBeVisible({ timeout: 10_000 })
     await first.hover()

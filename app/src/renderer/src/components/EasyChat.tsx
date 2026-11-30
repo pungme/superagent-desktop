@@ -2343,6 +2343,14 @@ export const EasyChat = memo(function EasyChat({
     }
   }, [mentionKind, mentionQuery])
   const [atBottom, setAtBottom] = useState(true)
+  // Read by scroll handlers and observers between renders.
+  const atBottomRef = useRef(true)
+  atBottomRef.current = atBottom
+  /** Until when a scroll counts as asked for (see onScroll). */
+  const intentUntilRef = useRef(0)
+  const markIntent = useCallback((ms = 500): void => {
+    intentUntilRef.current = Math.max(intentUntilRef.current, performance.now() + ms)
+  }, [])
   // Whether this worktree chat has anything unkept (uncommitted edits, or
   // commits past its base) — drives the Keep / Throw away buttons at the top of
   // the transcript. Re-checked when a turn ends; a clean chat shows nothing,
@@ -3625,6 +3633,7 @@ export const EasyChat = memo(function EasyChat({
           return
         }
         const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        markIntent(1500)
         el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' })
         el.classList.remove('request-flash')
         void el.offsetWidth
@@ -5246,15 +5255,54 @@ export const EasyChat = memo(function EasyChat({
     return () => ro.disconnect()
   }, [])
 
+  // Only a scroll somebody asked for leaves the bottom: the person's wheel, touch, keys or
+  // scrollbar, or a jump the app makes on purpose (Show in chat, a request scrolled into view).
+  // Everything else that moves scrollTop while the view is pinned is the content moving under
+  // it: the whole transcript replacing the last few items it drew first, rows measuring, the
+  // virtualizer's own size corrections. Those used to read as "scrolled up", unpinned the view,
+  // and a Conductor (1,500 rows) opened 140,000 px above its newest message (2026-11-30).
+  /** Where the person left a chat they had scrolled up in, for when it shows again. */
+  const keptTopRef = useRef<number | null>(null)
   const onScroll = (): void => {
     const el = scrollRef.current
     if (!el) return
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-    setAtBottom(near)
+    if (near) {
+      keptTopRef.current = null
+      atBottomRef.current = true
+      setAtBottom(true)
+      return
+    }
+    // A hidden chat's scroller reports nothing worth keeping.
+    if (!visible || el.clientHeight === 0) return
+    if (performance.now() < intentUntilRef.current) {
+      keptTopRef.current = el.scrollTop
+      atBottomRef.current = false
+      setAtBottom(false)
+      return
+    }
+    if (atBottomRef.current) el.scrollTop = el.scrollHeight
+    else keptTopRef.current = el.scrollTop
+  }
+  const userScroll = (): void => markIntent()
+  const userScrollKey = (e: React.KeyboardEvent): void => {
+    if (/^(PageUp|PageDown|Home|End|ArrowUp|ArrowDown| )$/.test(e.key)) markIntent()
+  }
+  // Dragging the scrollbar, or selecting text past the edge: as long as the button is down.
+  const userScrollDown = (): void => {
+    markIntent(Number.MAX_SAFE_INTEGER / 2)
+    const up = (): void => {
+      intentUntilRef.current = performance.now() + 300
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+    }
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', up)
   }
 
   const scrollToBottom = (): void => {
     const el = scrollRef.current
+    markIntent(1000)
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setAtBottom(true)
   }
@@ -6060,6 +6108,9 @@ export const EasyChat = memo(function EasyChat({
     // the talking, for message bubbles and for the gap before a tool card.
     gap: 4,
     scrollMargin: listMargin,
+    // Its first window of rows is the end of the list, where the view opens (see the
+    // layout effect after the size observer), not the top.
+    initialOffset: () => (atBottomRef.current ? Number.MAX_SAFE_INTEGER / 2 : 0),
     getItemKey: (i) => rowKeys[i] ?? i
   })
   // "Show in chat" from the Images view: the row a picture came from is
@@ -6067,6 +6118,7 @@ export const EasyChat = memo(function EasyChat({
   const [flashRow, setFlashRow] = useState<number | null>(null)
   const revealRow = (index: number): void => {
     if (index < 0) return
+    markIntent(1500)
     virtualizer.scrollToIndex(index, { align: 'center' })
     setFlashRow(index)
     setTimeout(() => setFlashRow((cur) => (cur === index ? null : cur)), 1800)
@@ -6130,10 +6182,6 @@ export const EasyChat = memo(function EasyChat({
   // list's height and, whenever it grows while the user is at the bottom (chat
   // just opened and rows are measuring, or the streaming reply is expanding),
   // re-pin to the new bottom. It never acts when the user has scrolled up.
-  const atBottomRef = useRef(true)
-  useEffect(() => {
-    atBottomRef.current = atBottom
-  }, [atBottom])
   useEffect(() => {
     const listEl = listRef.current
     const scrollEl = scrollRef.current
@@ -6147,6 +6195,27 @@ export const EasyChat = memo(function EasyChat({
     ro.observe(scrollEl)
     return () => ro.disconnect()
   }, [visible, vrows.length > 0])
+
+  // Opening a chat (mounting it, showing it again, or its whole transcript replacing the last
+  // few items drawn first) lands on the newest message on the very first painted frame: the
+  // effect above waits a frame, so the first paint was the top or an old offset and the view
+  // visibly scrolled. Here, before every paint while it opens, the scroller is put at the end
+  // and the virtualizer told at once (a scroll event of its own would only arrive next frame,
+  // painting the old rows' window over an empty end). A chat the person had scrolled up in gets
+  // its place back instead, as it always kept it.
+  const openUntilRef = useRef(0)
+  useLayoutEffect(() => {
+    if (visible) openUntilRef.current = performance.now() + 1500
+  }, [visible, chatId, tail])
+  useLayoutEffect(() => {
+    const el = scrollRef.current
+    if (!el || !visible || !vrows.length || performance.now() > openUntilRef.current) return
+    if (el.clientHeight === 0) return
+    const target = atBottomRef.current ? el.scrollHeight - el.clientHeight : keptTopRef.current
+    if (target === null || Math.abs(el.scrollTop - target) <= 1) return
+    el.scrollTop = target
+    el.dispatchEvent(new Event('scroll'))
+  })
 
   // Kept beside the rows rather than passed as a value: see MessageRow.
   // Recomputed when a message is added, not on every streamed token: this scan
@@ -6926,6 +6995,7 @@ export const EasyChat = memo(function EasyChat({
       ref={chatRef}
       className={`easy-chat ${dragOver ? 'drag-over' : ''} ${narrowComposer ? 'narrow' : ''}`}
       data-chat-view={chatId}
+      data-conductor-main={conductorMain ? '' : undefined}
       onDragOver={(e) => {
         // Allow the drop (default would block it); the window effect shows the hint.
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(CARD_MIME))
@@ -7033,7 +7103,15 @@ export const EasyChat = memo(function EasyChat({
             </button>
           </div>
         )}
-        <div className="easy-scroll" ref={scrollRef} onScroll={onScroll}>
+        <div
+          className="easy-scroll"
+          ref={scrollRef}
+          onScroll={onScroll}
+          onWheelCapture={userScroll}
+          onTouchMoveCapture={userScroll}
+          onKeyDownCapture={userScrollKey}
+          onPointerDown={userScrollDown}
+        >
           {incognito && (
             <div className="incognito-notice" data-testid="incognito-notice">
               <GhostGlyph size={15} />
@@ -7062,6 +7140,7 @@ export const EasyChat = memo(function EasyChat({
             <div
               ref={listRef}
               className="easy-virt"
+              data-count={vrows.length}
               style={{ height: virtualizer.getTotalSize(), position: 'relative', flex: 'none' }}
             >
               {virtualizer.getVirtualItems().map((vi) => {
