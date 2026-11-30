@@ -206,6 +206,7 @@ import {
 import { describeCond, parseTime, promiseReminderDue, type WatchCond } from '../shared/conductor-watch'
 import { existsSync, readFileSync } from 'node:fs'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
+import { processLine, stopChoices, stoppedNote, type ListedProc } from '../shared/agent-processes'
 import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 
@@ -264,7 +265,23 @@ let reclaimInfo: {
   held: () => { chatId: string; procs: number; kinds: LeftoverKind[] }[]
   /** Booted simulators per chat (from the last simctl look). */
   simsHeldAll: () => Map<string, number>
-} = { freedOf: () => null, held: () => [], simsHeldAll: () => new Map() }
+  /** What runs for these agents, and unclaimed servers under these folders (agent-reclaim.ts). */
+  processes: (
+    chats: Map<string, { name: string; finished: boolean; working: boolean }>,
+    roots: string[]
+  ) => Promise<ListedProc[]>
+  /** Stop listed processes the agents own. */
+  stop: (list: ListedProc[], pids: number[] | 'idle') => Promise<ListedProc[]>
+  /** Stop servers nobody of ours started, only on the person's own word in Main's chat. */
+  stopOthers: (list: ListedProc[], pids: number[] | 'idle', mainChatId: string) => Promise<ListedProc[]>
+} = {
+  stopOthers: async () => [],
+  freedOf: () => null,
+  held: () => [],
+  simsHeldAll: () => new Map(),
+  processes: async () => [],
+  stop: async () => []
+}
 export function setReclaimInfo(i: typeof reclaimInfo): void {
   reclaimInfo = i
 }
@@ -2734,6 +2751,85 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         `Reopened ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`,
         false,
         s.chatId
+      )
+    }
+  )
+
+  /** This project's agents (closed ones too) and folders, for the process tools. */
+  const processScope = (): {
+    chats: Map<string, { name: string; finished: boolean; working: boolean }>
+    roots: string[]
+  } => {
+    const chats = new Map<string, { name: string; finished: boolean; working: boolean }>()
+    for (const r of listSessions(getDb(), ws, { includeClosed: true }))
+      chats.set(r.chatId, {
+        name: `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim(),
+        finished: r.closedAt != null || r.saved?.state === 'done',
+        working: isGenerating(r.chatId)
+      })
+    const path = getWorkspace(ws)?.path
+    return { chats, roots: path ? [path] : [] }
+  }
+
+  server.registerTool(
+    'conductor_list_processes',
+    {
+      description:
+        "What runs on this Mac for this project's agents: dev servers, watchers, Electron / Playwright test apps, builds, grouped by agent, with age, CPU, memory, listening ports and flags (idle: no CPU for 30 min; owner-done: its agent is Done or closed; orphan: its parent died and its agent is not working; unclaimed: a server listening from the project's folders that no agent's record holds). Each line ends with what Superagent would do: stop (it does so by itself within a minute or two, or now with conductor_stop_processes), keep, or list (unclaimed: never stopped automatically; tell the person and stop it only on their word). Only processes Superagent saw its agents start; never the person's own apps or other projects' work.",
+      inputSchema: {}
+    },
+    async () => {
+      const { chats, roots } = processScope()
+      const list = await reclaimInfo.processes(chats, roots)
+      if (!list.length) return said("Nothing runs for this project's agents, and no other dev server is listening.")
+      const mine = list.filter((p) => p.ownerChatId)
+      const others = list.filter((p) => !p.ownerChatId)
+      const parts: string[] = []
+      if (mine.length) parts.push("Started by this project's agents:\n" + mine.map(processLine).join('\n'))
+      if (others.length) {
+        const choices = stopChoices(list)
+        parts.push(
+          'Not started by an agent Superagent saw (other projects, the person, or older runs). Never stopped without the person:\n' +
+            others.map(processLine).join('\n') +
+            '\n\nShow these to the person in a normal message (folder, age, port, CPU per server) and end it with this ask block (multiple: true), so each one has a Stop: ' +
+            JSON.stringify({ question: 'Stop any of these servers?', next: 'I stop the ones you pick.', multiple: true, options: [...choices, { label: 'Keep them all', hint: 'Nothing is stopped' }] }) +
+            "\nWhen they pick, call conductor_stop_processes with those pids (or \"idle\" for Stop all idle): it only acts on the person's own click."
+        )
+      }
+      return said(parts.join('\n\n'))
+    }
+  )
+
+  server.registerTool(
+    'conductor_stop_processes',
+    {
+      description:
+        "Stop processes this project's agents started (SIGTERM, then SIGKILL after 2.5 s; their children too). pids: from conductor_list_processes, or \"idle\" for every one it marks stop. Only processes an agent of this project owns are touched: an unclaimed server, the person's own apps or another project's work are refused, whatever pid you pass. A quiet line in the chat says what was stopped.",
+      inputSchema: {
+        pids: z.union([z.array(z.number().int().positive()).min(1).max(100), z.literal('idle')])
+      }
+    },
+    async ({ pids }) => {
+      const { chats, roots } = processScope()
+      const list = await reclaimInfo.processes(chats, roots)
+      const gone = await reclaimInfo.stop(list, pids)
+      // Servers nobody of ours started: only what the person picked in this chat (their own message).
+      const main = getConductor(getDb(), ws)?.chatId
+      const goneOthers = main ? await reclaimInfo.stopOthers(list, pids, main) : []
+      const stopped = new Set([...gone, ...goneOthers].map((g) => g.pid))
+      const refused = pids === 'idle' ? [] : pids.filter((p) => !stopped.has(p))
+      const line = stoppedNote(gone, false)
+      return said(
+        [
+          line ? `${line}.` : '',
+          goneOthers.length ? `Stopped ${goneOthers.length} server${goneOthers.length === 1 ? '' : 's'} the person picked.` : '',
+          !line && !goneOthers.length ? 'Nothing was stopped.' : '',
+          refused.length
+            ? `Not stopped: ${refused.join(', ')} (gone already, or not started by this project's agents and not picked by the person in their last message: show them the ask block from conductor_list_processes).`
+            : ''
+        ]
+          .filter(Boolean)
+          .join(' ')
       )
     }
   )

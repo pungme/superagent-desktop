@@ -37,7 +37,7 @@ import {
 } from 'electron'
 import { setBatteryProbe } from './session-git'
 import { startGovernor, setGovernorExtras } from './governor'
-import { startReclaim } from './agent-reclaim'
+import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
 import { loadSample } from './conductor-load'
 import { simBootCap } from '../shared/load-policy'
@@ -557,9 +557,11 @@ app.whenReady().then(async () => {
   })
   // What the user last said in each chat: their own "use my Brave" lets the
   // agent's browser_use switch without asking first (browser-ask.ts).
-  agentBus.on('user', ({ chatId, text }: { chatId?: string; text?: string }) =>
+  agentBus.on('user', ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
     noteUserMessage(chatId, text)
-  )
+    // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
+    if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
+  })
   registerSignInsIpc()
   registerResetIpc()
   registerAccountsIpc()
@@ -634,7 +636,10 @@ app.whenReady().then(async () => {
     setReclaimInfo({
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
       held: () => reclaim?.held() ?? [],
-      simsHeldAll: () => bootedByChat()
+      simsHeldAll: () => bootedByChat(),
+      processes: processesFor,
+      stop: (list, pids) => stopListed(list, pids),
+      stopOthers
     })
     setGovernorExtras({
       freed: () => reclaim?.totals() ?? { sims: 0, procs: 0 },

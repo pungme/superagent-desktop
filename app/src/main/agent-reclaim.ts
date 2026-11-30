@@ -1,8 +1,24 @@
 import { execFile } from 'child_process'
 import type { EventEmitter } from 'events'
 import { createReclaimer, type Reclaimer } from './agent-reclaim-core'
-import { parseProcs, simulatorsBootedBy } from '../shared/agent-leftovers'
-import { agentPidsOf, listSessions } from './agent'
+import { classify, parseProcs, simulatorsBootedBy, type Proc } from '../shared/agent-leftovers'
+import {
+  IdleClock,
+  devRuntime,
+  folderLabel,
+  personApproved,
+  listProcesses,
+  parseListeners,
+  parseProcRows,
+  stoppable,
+  stoppedNote,
+  type ListedProc,
+  type ProcRow
+} from '../shared/agent-processes'
+import { realpathSync } from 'fs'
+import { tmpdir } from 'os'
+import { descendants } from '../shared/agent-leftovers'
+import { agentBus, agentPidsOf, listSessions } from './agent'
 import { backgroundOfChat } from './companion/reaper'
 import { gate } from './governor'
 import { getDb } from './store'
@@ -35,6 +51,59 @@ function ps(): Promise<ReturnType<typeof parseProcs>> {
       (err, out) => (err ? reject(err) : resolve(parseProcs(out)))
     )
   })
+}
+
+function run(cmd: string, args: string[]): Promise<string> {
+  return new Promise((resolve) =>
+    execFile(cmd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL: 'C' } }, (_e, out) =>
+      resolve(String(out ?? ''))
+    )
+  )
+}
+
+/** The Mac's processes with memory, CPU time and age, the listening ports, and the idle clock. */
+const idleClock = new IdleClock()
+let lastIdle = new Map<string, number>()
+async function snapshot(): Promise<{ rows: ProcRow[]; listeners: Map<number, number[]> }> {
+  const [ps, lsof] = await Promise.all([
+    run('/bin/ps', ['-axo', 'pid=,ppid=,lstart=,pcpu=,rss=,cputime=,etime=,args=']),
+    run('/usr/sbin/lsof', ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'])
+  ])
+  const rows = parseProcRows(ps)
+  lastIdle = idleClock.update(rows, Date.now())
+  return { rows, listeners: parseListeners(lsof) }
+}
+
+/** A process's working folder (only asked for listening servers nobody owns). */
+async function cwdsOf(pids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>()
+  if (!pids.length) return out
+  const text = await run('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')])
+  let pid = 0
+  for (const l of text.split('\n')) {
+    if (l.startsWith('p')) pid = parseInt(l.slice(1), 10)
+    else if (l.startsWith('n') && pid) out.set(pid, l.slice(1))
+  }
+  return out
+}
+
+/** An agent's name as the Conductor says it ("#181 Fix the header"), its Main chat, and its state. */
+function agentFacts(chatId: string): { name: string; main: string | null; closed: boolean; done: boolean } {
+  try {
+    const r = getDb()
+      .prepare('SELECT title, ticketNumber AS t, conductorParentId AS m, conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
+      .get(chatId) as { title: string | null; t: number | null; m: string | null; c: number | null; s: string | null } | undefined
+    const name = [r?.t != null ? `#${r.t}` : '', (r?.title ?? '').slice(0, 40)].filter(Boolean).join(' ') || 'an agent'
+    return { name, main: r?.m ?? null, closed: r?.c != null, done: r?.s === 'done' }
+  } catch {
+    return { name: 'an agent', main: null, closed: false, done: false }
+  }
+}
+
+/** One quiet line where the person reads about the agent: its Main chat, else its own. */
+function note(chatId: string, text: string): void {
+  const main = agentFacts(chatId).main
+  agentBus.emit('carry-on', { chatId: main ?? chatId, text })
 }
 
 function row(chatId: string): { closed: boolean; done: boolean } {
@@ -77,7 +146,18 @@ export function startReclaim(
     generating: p.generating,
     waitingOn: (c) =>
       backgroundOfChat(c) + (p.approvalOpen(c) ? 1 : 0) + (gate.stateOf(c)?.slot === 'waiting' ? 1 : 0),
-    log: healthLog
+    log: healthLog,
+    onStopped: (chatId, procs, sims, reason) => {
+      const listed = procs.map((p) => asListed(chatId, p))
+      const procLine = stoppedNote(listed, reason === 'idle' || reason === 'idle-sweep')
+      const simLine = sims ? `${sims} simulator${sims === 1 ? '' : 's'}` : ''
+      const text = procLine
+        ? `${procLine}${simLine ? ` and shut down ${simLine}` : ''}`
+        : simLine
+          ? `Shut down ${simLine} from ${agentFacts(chatId).name.split(' ')[0]}`
+          : ''
+      if (text) note(chatId, `${text}.`)
+    }
   })
   reclaimer = r
   agentBus.on('started', ({ chatId }: { chatId?: string }) => {
@@ -101,8 +181,13 @@ export function startReclaim(
   let n = 0
   const timer = setInterval(() => {
     n++
-    // A light sample while any agent runs; the full look (and any freeing) every third time.
-    if (n % 3 === 0) void r.tick().catch(() => undefined)
+    // A light sample while any agent runs; the full look (and any freeing) every third time, with the
+    // idle sweep: an agent's orphaned process that has used no CPU for 30 min while its agent is not working.
+    if (n % 3 === 0)
+      void r
+        .tick()
+        .then(() => idleSweep(p.generating))
+        .catch(() => undefined)
     else if (listSessions().length) void r.sample().catch(() => undefined)
   }, TICK_MS)
   timer.unref?.()
@@ -124,4 +209,160 @@ export function claimBootedBy(chatId: string, command: string): string[] {
   const out: string[] = []
   for (const udid of simulatorsBootedBy(command)) if (simOwners.claim(chatId, udid)) out.push(udid)
   return out
+}
+
+function asListed(chatId: string, p: Proc): ListedProc {
+  return {
+    pid: p.pid,
+    owner: agentFacts(chatId).name,
+    ownerChatId: chatId,
+    kind: classify(p.args),
+    ageSec: 0,
+    cpu: p.cpu,
+    memMb: 0,
+    ports: [],
+    idleMin: 0,
+    flags: [],
+    verdict: 'stop',
+    command: p.args
+  }
+}
+
+/**
+ * What runs for these agents (and unclaimed listening servers under `roots`), as the Conductor sees it.
+ * `chats`: the agents in scope with their names and states.
+ */
+export async function processesFor(
+  chats: Map<string, { name: string; finished: boolean; working: boolean }>,
+  roots: string[]
+): Promise<ListedProc[]> {
+  if (!reclaimer) return []
+  await reclaimer.sample().catch(() => undefined)
+  const { rows, listeners } = await snapshot()
+  const ledger = reclaimer._ledger
+  // Superagent's own tree (its agents and their plumbing) is never listed as someone else's.
+  const ours = new Set<number>([process.pid])
+  for (const d of descendants(rows.map((x) => ({ ...x, pgid: 0 })), process.pid)) ours.add(d.pid)
+  const unowned = rows
+    .filter((x) => !ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args))
+    .map((x) => x.pid)
+  const cwd = await cwdsOf(unowned)
+  const projects = projectFolders()
+  const tmps = ['/tmp', '/private/tmp', tmpdir(), safeReal(tmpdir())]
+  void roots
+  return listProcesses({
+    rows,
+    ownerOf: (x) => ledger.ownerOf(x),
+    chats,
+    listeners,
+    cwdOf: (pid) => cwd.get(pid) ?? null,
+    labelOf: (c) => folderLabel(c, projects, tmps),
+    ours,
+    roots,
+    idleMs: lastIdle,
+    selfPid: process.pid
+  })
+}
+
+/** Stop listed processes the agents own (never "unclaimed" ones). Returns what went. */
+export async function stopListed(list: ListedProc[], pids: number[] | 'idle', why: 'asked' | 'idle-sweep' = 'asked'): Promise<ListedProc[]> {
+  if (!reclaimer) return []
+  const pick = stoppable(list, pids)
+  const byChat = new Map<string, number[]>()
+  for (const p of pick) byChat.set(p.ownerChatId!, [...(byChat.get(p.ownerChatId!) ?? []), p.pid])
+  const out: ListedProc[] = []
+  for (const [chatId, ps] of byChat) {
+    const gone = new Set((await reclaimer.stopPids(chatId, ps, why)).map((g) => g.pid))
+    out.push(...pick.filter((p) => gone.has(p.pid)))
+  }
+  return out
+}
+
+/** The reclaimer's own sweep over every agent it has seen: orphaned and idle for 30 min, agent not working. */
+async function idleSweep(generating: (chatId: string) => boolean): Promise<void> {
+  if (!reclaimer) return
+  const chats = new Map<string, { name: string; finished: boolean; working: boolean }>()
+  for (const chatId of reclaimer._ledger.chats()) {
+    const f = agentFacts(chatId)
+    // Finished and closed agents are freed whole by tick(); here only the ones still around.
+    if (f.closed || f.done) continue
+    chats.set(chatId, { name: f.name, finished: false, working: generating(chatId) })
+  }
+  if (!chats.size) return
+  const list = await processesFor(chats, [])
+  if (list.some((p) => p.verdict === 'stop')) await stopListed(list, 'idle', 'idle-sweep')
+}
+
+function safeReal(p: string): string {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
+/** Every Superagent project's folder, with its name (for labels: "WePush Creator Manager"). */
+function projectFolders(): { name: string; path: string }[] {
+  try {
+    const rows = getDb().prepare('SELECT name, path FROM workspaces WHERE path IS NOT NULL AND path != \'\'').all() as { name: string; path: string }[]
+    const out: { name: string; path: string }[] = []
+    for (const r of rows) {
+      out.push(r)
+      const real = safeReal(r.path)
+      if (real !== r.path) out.push({ name: r.name, path: real })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** What the person last wrote in each chat (never a Conductor send or a [Superagent] notice). */
+const personSaid = new Map<string, { text: string; at: number }>()
+export function notePersonMessage(chatId: string, text: string, source?: string): void {
+  if (source) return
+  personSaid.set(chatId, { text, at: Date.now() })
+}
+
+/**
+ * Stop servers no agent of ours started, on the person's word only (`personApproved`: their last message in
+ * `mainChatId`, in the last 10 minutes, names the pid or says "Stop all idle"). Each is re-checked (same pid,
+ * same start, still not ours), SIGTERM, then SIGKILL after 2.5 s. Returns what went.
+ */
+export async function stopOthers(
+  list: ListedProc[],
+  pids: number[] | 'idle',
+  mainChatId: string
+): Promise<ListedProc[]> {
+  const ok = personApproved(list, pids, personSaid.get(mainChatId), Date.now())
+  if (!ok.length) return []
+  const before = await snapshot()
+  const still = ok.filter((p) => {
+    const r = before.rows.find((x) => x.pid === p.pid)
+    return r && r.args.slice(0, 160) === p.command
+  })
+  const kill = (pid: number, sig: NodeJS.Signals): void => {
+    try {
+      process.kill(pid, sig)
+    } catch {
+      // gone
+    }
+  }
+  for (const p of still) kill(p.pid, 'SIGTERM')
+  if (!still.length) return []
+  await new Promise((r) => setTimeout(r, 2500))
+  let after = await snapshot()
+  for (const p of still) if (after.rows.some((x) => x.pid === p.pid && x.args.slice(0, 160) === p.command)) kill(p.pid, 'SIGKILL')
+  await new Promise((r) => setTimeout(r, 300))
+  after = await snapshot()
+  const gone = still.filter((p) => !after.rows.some((x) => x.pid === p.pid && x.args.slice(0, 160) === p.command))
+  if (gone.length) {
+    healthLog(`stopped on the person's word: ${gone.map((p) => `${p.pid} ${p.folder ?? ''} ${p.command.slice(0, 60)}`).join(' | ')}`)
+    const ports = gone.flatMap((p) => p.ports)
+    agentBus.emit('carry-on', {
+      chatId: mainChatId,
+      text: `Stopped ${gone.length} server${gone.length === 1 ? '' : 's'} you picked${ports.length ? ` (port ${ports.join(', ')})` : ''}.`
+    })
+  }
+  return gone
 }

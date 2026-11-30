@@ -24,5 +24,9 @@ describe('capacity', () => {
   it('the rules are in Main’s prompt and the brief says light checks', () => {
     expect(conductorPrompt('auto')).toContain(WORKING_RULES_PROMPT)
     expect(LIGHT_CHECKS_BRIEF).toMatch(/only the tests for the files you changed/)
+    // when to look at what runs, and that other people's servers wait for the person's click
+    expect(WORKING_RULES_PROMPT).toMatch(/conductor_list_processes after an agent finishes, when the Mac is busy/)
+    expect(WORKING_RULES_PROMPT).toMatch(/whenever the person asks what is running/)
+    expect(WORKING_RULES_PROMPT).toMatch(/stop only when they click/)
   })
 })

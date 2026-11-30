@@ -48,6 +48,8 @@ export interface ReclaimDeps {
   waitingOn: (chatId: string) => number
   now?: () => number
   log?: (line: string) => void
+  /** Something of this agent's was stopped (for the quiet chat note). */
+  onStopped?: (chatId: string, procs: Proc[], sims: number, reason: ReclaimReason | 'idle-sweep' | 'asked') => void
 }
 
 export interface Held {
@@ -110,6 +112,7 @@ export function createReclaimer(deps: ReclaimDeps) {
     if (deps.ownsSims(chatId)) sims = await deps.shutSims(chatId).catch(() => 0)
     const f: Freed = { sims, procs: gone.length }
     if (f.sims || f.procs) {
+      deps.onStopped?.(chatId, gone, sims, reason)
       const acc = freed.get(chatId) ?? noFreed()
       freed.set(chatId, { sims: acc.sims + f.sims, procs: acc.procs + f.procs })
       total = { sims: total.sims + f.sims, procs: total.procs + f.procs }
@@ -147,7 +150,50 @@ export function createReclaimer(deps: ReclaimDeps) {
     return out
   }
 
+  /**
+   * Stop these processes of this agent (the Conductor asked, or the idle sweep): each must be in its
+   * ledger, alive with the same start time, and none of the never-kill ones (Superagent, its ancestors,
+   * plumbing, another agent's). Their children go too. Returns the processes that are gone.
+   */
+  async function stopPids(
+    chatId: string,
+    pids: number[],
+    why: 'idle-sweep' | 'asked'
+  ): Promise<Proc[]> {
+    let live = await deps.ps().catch(() => last)
+    const allowed = reclaimTargets({ chatId, ledger, live, selfPid: deps.selfPid })
+    const want = new Set(pids)
+    const roots = allowed.filter((p) => want.has(p.pid))
+    const rootSet = new Set(roots.map((p) => p.pid))
+    // a chosen process and whatever it started (only what the ledger allows)
+    const pick = allowed.filter((p) => {
+      if (rootSet.has(p.pid)) return true
+      const byPid = new Map(live.map((x) => [x.pid, x]))
+      for (let q = byPid.get(p.ppid), i = 0; q && i < 64; q = byPid.get(q.ppid), i++) if (rootSet.has(q.pid)) return true
+      return false
+    })
+    for (const p of pick) deps.kill(p.pid, 'SIGTERM')
+    if (!pick.length) return []
+    await sleep(TERM_GRACE_MS)
+    live = await deps.ps().catch(() => live)
+    for (const p of pick) if (alive(procKey(p), live)) deps.kill(p.pid, 'SIGKILL')
+    await sleep(300)
+    live = await deps.ps().catch(() => live)
+    last = live
+    ledger.prune(chatId, live)
+    const gone = pick.filter((p) => !alive(procKey(p), live))
+    if (gone.length) {
+      const acc = freed.get(chatId) ?? noFreed()
+      freed.set(chatId, { sims: acc.sims, procs: acc.procs + gone.length })
+      total = { sims: total.sims, procs: total.procs + gone.length }
+      deps.onStopped?.(chatId, gone, 0, why)
+      deps.log?.(`stop ${chatId.slice(0, 8)} (${why}): ${gone.map((p) => `${p.pid} ${p.args.slice(0, 60)}`).join(' | ')}`)
+    }
+    return gone
+  }
+
   return {
+    stopPids,
     sample,
     reclaim,
     tick,

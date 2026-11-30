@@ -197,3 +197,21 @@ describe('reclaim: triggers', () => {
     expect(w.r.held().map((h) => h.chatId)).toEqual(['B'])
   })
 })
+
+describe('stopPids: the Conductor asks to stop processes', () => {
+  it('stops a listed process of the agent and its children, never another agent’s or its plumbing', async () => {
+    const w = world()
+    await startWork(w)
+    const stopped: number[] = []
+    const gone = await w.r.stopPids('A', [101, 201, 104, 100, 10, 900], 'asked')
+    stopped.push(...gone.map((p) => p.pid))
+    expect(stopped.sort()).toEqual([101, 102])
+    expect(w.pids()).toEqual(expect.arrayContaining([1, 10, 100, 104, 200, 201, 900]))
+  })
+  it('a pid that is not in its ledger stops nothing', async () => {
+    const w = world()
+    await startWork(w)
+    expect(await w.r.stopPids('B', [101], 'asked')).toEqual([])
+    expect(w.killed).toEqual([])
+  })
+})

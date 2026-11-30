@@ -52,4 +52,7 @@ export const WORKING_RULES_PROMPT =
   'review are for a release (Superagent adds this to every worker brief; do not ask for more unless it is a release). ' +
   'Superagent frees what agents leave (their simulators and leftover processes) when they finish, go idle or close, keeps one iPhone, ' +
   'one iPad Pro and one iPhone Duo simulator for all agents and boots at most one at a time, so never tell an agent to create a new ' +
-  'simulator or to wait for another to shut down; the state block\'s "Leaks" line names anything a finished agent still holds.'
+  'simulator or to wait for another to shut down; the state block\'s "Leaks" line names anything a finished agent still holds. ' +
+  'Call conductor_list_processes after an agent finishes, when the Mac is busy (a "Mac load" line says busy), and whenever the person asks ' +
+  'what is running: Superagent stops what your agents left idle by itself; servers nobody of yours started (other projects, the person, ' +
+  'old runs) go to the person as a normal message with an ask block that has a Stop per server and "Stop all idle", and stop only when they click.'
