@@ -81,6 +81,9 @@
   padding: 12px 10px 2px var(--gut);
   flex-wrap: nowrap;
 }
+.cd-list.compact .cd-h2 {
+  white-space: nowrap;
+}
 .cd-list.compact .cd-connect-btn {
   margin-left: auto;
   font-size: 11px;
@@ -241,6 +244,27 @@
 .cd-compact-col.slim .cr-sub,
 .cd-compact-col.slim .cr-pill {
   display: none;
+}
+.cr-state-t {
+  display: none;
+}
+.cd-compact-col.slim .cr-state-t {
+  display: block;
+  min-width: 0;
+  margin-left: 30px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  line-height: 14px;
+  color: var(--text-tertiary);
+}
+.cd-compact-col.slim .cr[data-state='needs-you'] .cr-state-t {
+  color: #d9822b;
+}
+/* Never a sideways scrollbar: the cards fit the column, and anything wider is clipped. */
+.cd-compact-col .cd-list.compact {
+  overflow-x: hidden;
 }
 .cd-compact-col.slim .cr-ask-btns.compact {
   margin: -2px 6px 7px 9px;

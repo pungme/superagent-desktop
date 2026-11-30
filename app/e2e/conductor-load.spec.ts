@@ -171,7 +171,7 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     await status.click()
     await expect(pop).toHaveCount(0)
     const card = page.locator('[data-testid="conductor-session"]', { hasText: 'Pricing page' })
-    await expect(card.getByTestId('conductor-pill')).toHaveText('Queued: Mac busy')
+    await expect(card.getByTestId('conductor-pill')).toHaveAttribute('title', /Queued: Mac busy/)
     // A queued agent is a slim row; its "Start now" shows once the pointer rests on it.
     await card.hover()
     await expect(card.getByTestId('conductor-held')).toBeVisible()
@@ -199,7 +199,9 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     await expect
       .poll(async () => (await page.evaluate((ws) => window.cove.conductorGet(ws), wsId))!.load)
       .toBeUndefined()
-    await expect(card.getByTestId('conductor-pill')).not.toHaveText('Queued: Mac busy')
+    await expect(
+      card.locator('[data-testid=conductor-pill][title^="Queued: Mac busy"]')
+    ).toHaveCount(0)
     // Calm again: only the small dot stays, with no words.
     await expect(page.getByTestId('conductor-mac-busy')).toHaveText('', { useInnerText: true })
   } finally {
@@ -362,12 +364,17 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     await status.click()
     await expect(pop).toHaveCount(0)
     const cardB = page.locator('[data-testid="conductor-session"]', { hasText: 'Suite B' })
-    await expect(cardB.getByTestId('conductor-pill')).toHaveText('Waiting for a build slot')
+    await expect(cardB.getByTestId('conductor-pill')).toHaveAttribute(
+      'title',
+      /Waiting for a build slot/
+    )
     // A slim row: its "Run now" shows once the pointer rests on it.
     await cardB.hover()
     await expect(cardB.getByTestId('conductor-slot')).toBeVisible()
     const cardA = page.locator('[data-testid="conductor-session"]', { hasText: 'Suite A' })
-    await expect(cardA.getByTestId('conductor-pill')).not.toHaveText('Waiting for a build slot')
+    await expect(
+      cardA.locator('[data-testid=conductor-pill][title^="Waiting for a build slot"]')
+    ).toHaveCount(0)
     if (process.env.SHOTS) {
       const dir = join(__dirname, '..', '..', '..', '.superagent', 'conductor-load')
       mkdirSync(dir, { recursive: true })
@@ -413,7 +420,9 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     // A finishes: its slot goes to B, and the waiting line is gone.
     release('a')
     await expect.poll(said, { timeout: 30_000 }).toContain('GRANTED-b')
-    await expect(cardB.getByTestId('conductor-pill')).not.toHaveText('Waiting for a build slot')
+    await expect(
+      cardB.locator('[data-testid=conductor-pill][title^="Waiting for a build slot"]')
+    ).toHaveCount(0)
     await expect(page.locator('.cd-list [data-testid="conductor-mac-busy"]')).toHaveAttribute(
       'aria-label',
       'Mac busy · 1/1 build slots',

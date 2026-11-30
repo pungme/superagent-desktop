@@ -13,9 +13,9 @@ import { join } from 'node:path'
 
 /**
  * The Conductor is woken when what it waits for comes true, without the person asking "status?".
- * A watch on "load < 30" with a fake load source (COVE_E2E_LOAD, conductor-load's test-only stand-in) shows in
- * the Conductor view as "⏱ waiting for: load < 30", and when the load drops Main gets ONE
- * "[Superagent] Watch … fired" message, drawn as a quiet notice row; the watch line goes away.
+ * A watch on "load < 30" with a fake load source (COVE_E2E_LOAD, conductor-load's test-only stand-in) is kept
+ * in Main's state block (never shown in the agents list), and when the load drops Main gets ONE
+ * "[Superagent] Watch … fired" message, drawn as a quiet notice row.
  */
 const FAKE = `#!${process.execPath}
 const fs = require('fs')
@@ -157,9 +157,9 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
 
     await page.getByTestId('sidebar-conductor-row').first().click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
-    const line = page.getByTestId('conductor-watch')
-    await expect(line).toHaveCount(1)
-    await expect(line).toContainText('waiting for: load < 30')
+    // Watches are the Conductor's own bookkeeping (in Main's state block): never a row in the
+    // agents header (removed 2026-11-30, "this status here is useless").
+    await expect(page.getByTestId('conductor-watches')).toHaveCount(0)
 
     const theme = (dark: boolean): Promise<void> =>
       page.evaluate(
@@ -192,8 +192,7 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
     await page.waitForTimeout(3000)
     expect(fired()).toBe(1)
 
-    // The watch is gone from the view and the wake-up is a quiet notice, not the person's bubble.
-    await expect(line).toHaveCount(0, { timeout: 10_000 })
+    // The wake-up is a quiet notice, not the person's bubble.
     const note = page.locator('[data-testid="system-notice"][data-kind="watch"]')
     await expect(note).toHaveCount(1, { timeout: 15_000 })
     await expect(note).toContainText('load < 30')

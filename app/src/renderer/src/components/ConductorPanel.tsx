@@ -51,7 +51,6 @@ import './agent-limit.css'
 import './agent-cards.css'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
-import './conductor-watches.css'
 import { AgentFilters } from './AgentFilters'
 import { CardDetails } from './ConductorCardDetails'
 import { useCardDetails } from '../lib/card-details'
@@ -100,6 +99,15 @@ const lastStates = new Map<string, { state: ConductorState | null; json: string 
  * was not started by Main, close or let one go, and choose how Main routes (Confirm or Auto).
  * Plan: .superagent/cto-mode/plan.md.
  */
+/** A slim row's chip under its group label: the reason only, or null for a plain state. */
+function slimReason(s: ConductorSession): string | null {
+  if (s.queued) return 'Queued'
+  if (s.slot?.state === 'waiting') return 'Build slot'
+  const g = groupOf(s)
+  const why = g === 'waiting' || g === 'done' ? s.stateWhy?.trim() : ''
+  return why ? why[0].toUpperCase() + why.slice(1) : null
+}
+
 export function ConductorPanel({
   workspaceId,
   mini = false
@@ -199,7 +207,11 @@ export function ConductorPanel({
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
   // The view that is sliding out while the next slides in (cards ↔ a session), ~220 ms.
-  const [leaving, setLeaving] = useState<{ id: string | null; dir: 'fwd' | 'back' } | null>(null)
+  const [leaving, setLeaving] = useState<{
+    id: string | null
+    dir: 'fwd' | 'back'
+    quick?: boolean
+  } | null>(null)
   const shownRef = useRef<string | null>(null)
   // The agents in the list's order (for the arrows and the slide's direction), and the open one.
   const orderRef = useRef<string[]>([])
@@ -317,8 +329,10 @@ export function ConductorPanel({
     const at = (id: string | null): number => (id ? orderRef.current.indexOf(id) : -1)
     const dir =
       was && inspecting ? (at(inspecting) < at(was) ? 'back' : 'fwd') : inspecting ? 'fwd' : 'back'
-    setLeaving({ id: was, dir })
-    const t = window.setTimeout(() => setLeaving(null), 240)
+    setLeaving({ id: was, dir, quick: !inspecting })
+    // Back to the list is quick: the list paints at once and the agent fades out in 120 ms
+    // (main.css `.cd-out.quick`), so nothing of it lingers for a quarter second.
+    const t = window.setTimeout(() => setLeaving(null), inspecting ? 240 : 130)
     return () => window.clearTimeout(t)
   }, [inspecting])
   const [fresh, setFresh] = useState<string[]>([])
@@ -606,6 +620,11 @@ export function ConductorPanel({
     return v.s
   })
   const flat = orderAgents(sessions, filter, mini ? '' : query)
+  // The list shows thin group labels (Needs you, Working, Waiting, Done) or is filtered to one state:
+  // then a slim row's chip carries only what the label does not say (the reason), never the state
+  // word again.
+  const stateShown =
+    !mini && !query.trim() && (filter !== 'active' || new Set(flat.map(groupOf)).size >= 2)
   const counts = filterCounts(sessions)
   const liveCount = sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
@@ -688,6 +707,16 @@ export function ConductorPanel({
                 <i />
                 <span className="cr-pill-t">{GROUP_LABEL[grp]}</span>
               </span>
+            </span>
+            {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
+                (the reason is its tooltip), one quiet line under the title, so Waiting and Done
+                differ by more than a dot's colour. */}
+            <span
+              className="cr-state-t"
+              data-testid="conductor-compact-state"
+              title={slotPill(s) ?? stateLabel(s)}
+            >
+              {GROUP_LABEL[grp]}
             </span>
             {(line || num || prog) && (
               <span className="cr-sub">
@@ -791,9 +820,7 @@ export function ConductorPanel({
       s.keptReason ??
         (s.status === 'closed' && s.removesInDays != null ? removesIn(s.removesInDays) : ''),
       s.folderGone ? 'folder cleaned up' : ''
-    ]
-      .filter(Boolean)
-      .join(' · ')
+    ].filter(Boolean)
     // Working agents are the hero cards; every other agent is a slim one-line row until the
     // pointer rests on it or it is expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
@@ -803,6 +830,9 @@ export function ConductorPanel({
       !!s.stalledOnLimit ||
       answered.has(s.chatId)
     const slim = !hero && !actionable && !full && resting !== s.chatId
+    // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
+    // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
+    const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
     const hasChips =
       !!nudge ||
       keepOff ||
@@ -853,15 +883,17 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={20} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
-              <span
-                className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
-                data-testid="conductor-pill"
-                // In a narrow column the pill is only its dot: the words live on as its tooltip.
-                title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
-              >
-                <i />
-                {slotPill(s) ?? stateLabel(s)}
-              </span>
+              {pillWords && (
+                <span
+                  className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${slim && stateShown ? ' reason' : ''}`}
+                  data-testid="conductor-pill"
+                  // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
+                  title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                >
+                  <i />
+                  {pillWords}
+                </span>
+              )}
             </span>
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}
             <span className="cr-rest">
@@ -885,7 +917,15 @@ export function ConductorPanel({
                       New instruction
                     </span>
                   )}
-                  <span className="cr-when">{meta}</span>
+                  {/* Whole parts only: one that does not fit drops out (agent-cards.css), it is
+                      never cut inside "#157". */}
+                  <span className="cr-when" title={meta.join(' · ')}>
+                    {meta.map((m, i) => (
+                      <span key={i} className="cr-m">
+                        {i ? ` · ${m}` : m}
+                      </span>
+                    ))}
+                  </span>
                   {pics.length > 0 && <span className="cr-pics-room" aria-hidden="true" />}
                 </span>
                 {s.queued && (
@@ -1323,6 +1363,31 @@ export function ConductorPanel({
               compact={mini}
             />
           </div>
+          {/* Under the header, on the cards' left edge. */}
+          {state.mainBehind && (
+            <p className="cd-behind" data-testid="conductor-main-behind">
+              <span>
+                {state.mainBehind.branch} is {state.mainBehind.behind} commit
+                {state.mainBehind.behind === 1 ? '' : 's'} behind{' '}
+                {state.mainBehind.remote.split('/')[0]}. Counts are against{' '}
+                {state.mainBehind.remote}.
+              </span>
+              <button
+                disabled={pulling}
+                onClick={() => {
+                  setPulling(true)
+                  setPullError('')
+                  void window.cove
+                    .conductorPullMain(workspaceId)
+                    .then((r) => setPullError(r.ok ? '' : (r.error ?? 'Could not pull')))
+                    .finally(() => setPulling(false))
+                }}
+              >
+                {pulling ? 'Pulling…' : 'Pull'}
+              </button>
+              {pullError && <span className="cd-behind-err">{pullError}</span>}
+            </p>
+          )}
           {connecting && state.unlinked.length > 0 && (
             <div className="cd-connect-pop">
               <div className="cd-h">Chats not connected to the Conductor</div>
@@ -1500,70 +1565,11 @@ export function ConductorPanel({
   return (
     <div className="cd" data-testid="conductor-panel" ref={rootRef}>
       {shown && <Lightbox image={shown} gallery={gallery} onClose={() => setShown(null)} />}
-      {state.mainBehind && (
-        <p className="cd-behind" data-testid="conductor-main-behind">
-          <span>
-            {state.mainBehind.branch} is {state.mainBehind.behind} commit
-            {state.mainBehind.behind === 1 ? '' : 's'} behind{' '}
-            {state.mainBehind.remote.split('/')[0]}. Counts are against {state.mainBehind.remote}.
-          </span>
-          <button
-            disabled={pulling}
-            onClick={() => {
-              setPulling(true)
-              setPullError('')
-              void window.cove
-                .conductorPullMain(workspaceId)
-                .then((r) => setPullError(r.ok ? '' : (r.error ?? 'Could not pull')))
-                .finally(() => setPulling(false))
-            }}
-          >
-            {pulling ? 'Pulling…' : 'Pull'}
-          </button>
-          {pullError && <span className="cd-behind-err">{pullError}</span>}
-        </p>
-      )}
-      {!!state.watches?.length && (
-        <div className="cd-watches" data-testid="conductor-watches">
-          {state.watches.map((w) => (
-            <p
-              className="cd-watch"
-              key={w.id}
-              title={`Then: ${w.then}`}
-              data-testid="conductor-watch"
-            >
-              <span className="cd-watch-ico" aria-hidden="true">
-                ⏱
-              </span>
-              <span className="cd-watch-text">
-                waiting for: <b>{w.label}</b>
-              </span>
-              {w.id !== 'slot' && (
-                <button
-                  className="cd-watch-x"
-                  aria-label={`Stop waiting for ${w.label}`}
-                  title="Stop waiting for this"
-                  onClick={() => void window.cove.conductorCancelWatch(workspaceId, w.id)}
-                >
-                  <svg viewBox="0 0 16 16" width="9" height="9" aria-hidden="true">
-                    <path
-                      d="M4 4l8 8M12 4l-8 8"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      strokeLinecap="round"
-                    />
-                  </svg>
-                </button>
-              )}
-            </p>
-          ))}
-        </div>
-      )}
       <div className="cd-views">
         {leaving && (
           <div
             key={`out-${leaving.id ?? 'list'}`}
-            className={`cd-view cd-out ${leaving.dir}`}
+            className={`cd-view cd-out ${leaving.dir}${leaving.quick ? ' quick' : ''}`}
             aria-hidden="true"
             inert
           >
@@ -1572,7 +1578,7 @@ export function ConductorPanel({
         )}
         <div
           key={`in-${inspecting ?? 'list'}`}
-          className={`cd-view ${leaving ? `cd-in ${leaving.dir}` : ''}`}
+          className={`cd-view ${leaving ? `cd-in ${leaving.dir}${leaving.quick ? ' quick' : ''}` : ''}`}
         >
           {view(inspecting)}
         </div>

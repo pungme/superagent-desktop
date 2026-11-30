@@ -51,8 +51,8 @@
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  /* Two lines folded: the rest behind Show all. */
-  max-height: calc(2 * 1.5em + 12px);
+  /* Two whole lines folded (padding 12 + border 2 in a border-box): the rest behind Show all. */
+  max-height: calc(2 * 1.5em + 14px);
   overflow: hidden;
 }
 .apx-cmd-wrap.long:not(.open) .apx-cmd {

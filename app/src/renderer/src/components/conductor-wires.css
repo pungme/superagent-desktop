@@ -23,7 +23,7 @@
   --dot: 9px;
   --r: 8px; /* the branch's bend */
   --gap: 14px; /* between cards */
-  --node-x: 8.5px; /* the source's centre: its ring touches the Conductor chat's edge */
+  --node-x: 12.5px; /* the source's centre: its ring starts 7px off the chat's edge, clear of the divider's line */
   --node-y: 10px;
   --anchor-h: 26px;
   --sticky-y: 4px; /* where a sticky box stops: the list's top padding */
@@ -167,7 +167,7 @@
 
 /* Working: a small light runs down the spine and round the bend into the dot. */
 .cd-tree.cards .cr-flow {
-  left: calc(-1px - var(--lane) + var(--ww) / 2 - 1.5px);
+  left: calc(-1px - var(--lane) + var(--ww) / 2 - 2px); /* half its 4px (main.css) */
   top: calc(anchor(--cr-row center) - 1.5px - 22px + var(--snap-y, 0px));
   animation-name: cr-wire-flow;
 }

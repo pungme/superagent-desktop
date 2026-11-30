@@ -18331,6 +18331,10 @@ button.easy-run-agent {
   line-height: 1.45;
   color: var(--text-tertiary);
 }
+/* In the agents list, under the header on the cards' left edge. */
+.cd-list .cd-behind {
+  margin: 2px 0 4px var(--gut, 0px);
+}
 .cd-behind button {
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -19489,6 +19493,13 @@ button.easy-run-agent {
 .cd-view.cd-in.back {
   animation-name: cd-in-back;
 }
+/* Back to the list: the agent leaves in 120 ms, the list arrives in 160 ms. */
+.cd-view.cd-out.quick {
+  animation-duration: 0.12s;
+}
+.cd-view.cd-in.quick {
+  animation-duration: 0.16s;
+}
 @keyframes cd-in-fwd {
   from { opacity: 0; transform: translateX(28px); }
   to { opacity: 1; transform: none; }
@@ -20493,13 +20504,17 @@ html[data-win-hidden] .cd-tree *::after {
   max-width: calc(100% - 360px);
   transition: none; /* follows the pointer exactly while it is dragged */
 }
+/* The divider is the chat's right edge: its line is drawn ON that edge and its 10px hit area
+   straddles it (3px over the chat, 7px into the gutter), so neither the line nor the grip ever
+   reaches the source node (12.5px in, conductor-wires.css) or the spine (30+ px in). Set
+   2026-11-30 after "the split line still go over the agent line": it ran through the node. */
 .cd-split-handle {
   position: absolute;
   z-index: 4;
-  left: 0;
+  left: -3px;
   top: 0;
   bottom: 0;
-  width: 28px;
+  width: 10px;
   cursor: col-resize;
   touch-action: none;
   outline: none;
@@ -20507,7 +20522,7 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-split-handle::before {
   content: '';
   position: absolute;
-  left: 13px;
+  left: 2px;
   top: 12px;
   bottom: 12px;
   width: 2px;
@@ -20519,7 +20534,7 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-split-handle::after {
   content: '';
   position: absolute;
-  left: 11px;
+  left: 0;
   top: 50%;
   width: 6px;
   height: 34px;
@@ -20576,7 +20591,7 @@ body.cd-resizing * {
     font-size: 11.5px;
   }
   .split-main.conductor .cd-list.cards {
-    --gut: 34px;
+    /* --gut stays conductor-wires.css's 46px: the spine keeps its lane clear of the divider. */
     padding-right: 10px;
   }
   .cd-tree.cards .cr-open {

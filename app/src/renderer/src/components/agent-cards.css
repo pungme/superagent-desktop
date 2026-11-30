@@ -107,16 +107,25 @@
   vertical-align: 1px;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-when {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   min-width: 0;
   max-width: 48%;
+  height: 18px;
   min-height: 0;
   margin: 0 0 0 auto;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+/* Each part whole: one that does not fit wraps onto the hidden second line, so the meta reads
+   "#157 · 76 msgs" and never "#157 · 76 …" or "#15…". */
+.cd-list .cd-tree.cards:not(.compact) .cr-when .cr-m {
+  flex: none;
+  white-space: pre;
 }
 /* Room at row 2's end for the two tiny pictures, which sit over the card (they are buttons of
    their own, so they cannot be inside the card's button). */
@@ -217,7 +226,8 @@
   .cd-list .cd-tree.cards:not(.compact) .cr-when {
     max-width: 30%;
   }
-  .cd-list .cd-tree.cards:not(.compact) .cr-pill {
+  .cd-list .cd-tree.cards:not(.compact) .cr-pill:not(.reason),
+  .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill:not(.reason) {
     flex: none;
     width: 17px;
     height: 17px;
@@ -226,7 +236,7 @@
     line-height: 17px;
     text-align: center;
   }
-  .cd-list .cd-tree.cards:not(.compact) .cr-pill i {
+  .cd-list .cd-tree.cards:not(.compact) .cr-pill:not(.reason) i {
     width: 7px;
     height: 7px;
     margin: 0;
@@ -299,6 +309,20 @@
   font-size: 10.5px;
   font-weight: 500;
 }
+/* Under its group label a slim row's chip is only the reason ("Build slot", "Not on main yet"):
+   quiet words, no dot (the dot on the wire is the state), never squeezed into a "●…". */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill.reason {
+  flex: none;
+  max-width: 50%;
+  padding: 1px 0 1px 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill.reason i {
+  display: none;
+}
 /* Done is the quietest. */
 .cd-list .cd-tree.cards:not(.compact) .cr.slim.done {
   background: transparent;
@@ -334,17 +358,19 @@
 .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-pill i {
   animation: cr-hero-pill 1.6s ease-in-out infinite;
 }
+/* The same 2px ring as every other dot (conductor-wires.css); the pulse is one soft wave leaving it,
+   so at rest the working dot is the same size as the rest, not a dot in a bigger double ring. */
 @keyframes cr-hero-dot {
-  0%,
+  0% {
+    box-shadow:
+      0 0 0 2px var(--bg-content, var(--bg-panel)),
+      0 0 0 2px rgba(91, 141, 239, 0.4);
+  }
+  70%,
   100% {
     box-shadow:
-      0 0 0 3px var(--bg-content, var(--bg-panel)),
-      0 0 0 3px rgba(91, 141, 239, 0.45);
-  }
-  50% {
-    box-shadow:
-      0 0 0 3px var(--bg-content, var(--bg-panel)),
-      0 0 0 7px rgba(91, 141, 239, 0);
+      0 0 0 2px var(--bg-content, var(--bg-panel)),
+      0 0 0 6px rgba(91, 141, 239, 0);
   }
 }
 @keyframes cr-hero-pill {
@@ -393,4 +419,46 @@
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-grp-label.working {
   color: #5b8def;
+}
+
+/* A tight agents column (a 980px window: cards about 170px wide). Row 2 wraps: what it says gets
+   the line, the meta goes under it from the same edge, and the two tiny pictures step aside (the
+   chevron's strip still has them). Asks and approvals use the card's whole width, an option's hint
+   sits under its label, and the buttons wrap instead of clipping "Deny". */
+@container cdcol (max-width: 420px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr-question .easy-choice {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+}
+@container cdcol (max-width: 320px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr-row2 {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-row2 .cr-line {
+    flex-basis: 100%;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-when {
+    justify-content: flex-start;
+    max-width: 100%;
+    margin-left: 0;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-pics.inline,
+  .cd-list .cd-tree.cards:not(.compact) .cr-pics-room {
+    display: none;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-ask,
+  .cd-list .cd-tree.cards:not(.compact) .cr-question {
+    margin: 0 10px 10px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-ask-btns {
+    flex-wrap: wrap;
+    margin-left: 0;
+    width: 100%;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-ask-btns button {
+    flex: 1 1 auto;
+  }
 }

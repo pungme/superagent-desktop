@@ -91,7 +91,9 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
     }
   })
   const granted = (): string[] =>
-    existsSync(log) ? [...readFileSync(log, 'utf8').matchAll(/GRANTED-(\w+)/g)].map((m) => m[1]) : []
+    existsSync(log)
+      ? [...readFileSync(log, 'utf8').matchAll(/GRANTED-(\w+)/g)].map((m) => m[1])
+      : []
   const release = (tag: string): void => writeFileSync(join(fake, `release-${tag}`), '')
   try {
     const page = await app.firstWindow()
@@ -117,7 +119,11 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
       const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!
       const st = (await window.cove.conductorGet(w.id))!
       const live = st.sessions.filter((s) => s.status !== 'closed')
-      return { ws: w.id, live: live.length, ids: live.filter((s) => s.status === 'idle').map((s) => ({ id: s.chatId, title: s.title })) }
+      return {
+        ws: w.id,
+        live: live.length,
+        ids: live.filter((s) => s.status === 'idle').map((s) => ({ id: s.chatId, title: s.title }))
+      }
     }, PROJECT)
     console.log('SLOT agents', info.live, 'idle', info.ids.length)
     expect(info.live).toBeGreaterThanOrEqual(17)
@@ -135,7 +141,10 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
     // 1. Load 4 on 18 cores: six full suites, all at once (the old gate ran 2, queued 4).
     const six = info.ids.slice(0, 6)
     for (const [i, a] of six.entries())
-      await page.evaluate(([c, t]) => void window.cove.conductorSend(c, `HEAVY-i${t} run the suite`), [a.id, i])
+      await page.evaluate(
+        ([c, t]) => void window.cove.conductorSend(c, `HEAVY-i${t} run the suite`),
+        [a.id, i]
+      )
     await expect.poll(() => granted().length, { timeout: 60_000 }).toBe(6)
     await page.waitForTimeout(11_000) // past the 10 s line: nobody waits, nothing shows
     const calm = await page.evaluate((ws) => window.cove.conductorGet(ws), info.ws)
@@ -149,23 +158,35 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
     // 2. Load 89 (the meltdown): one at a time; the second shows as waiting only after 10 s.
     writeFileSync(loadFile, '89 18')
     const [a, b] = info.ids.slice(6, 8)
-    await page.evaluate(([c]) => void window.cove.conductorSend(c, 'HEAVY-ma run the suite'), [a.id])
+    await page.evaluate(
+      ([c]) => void window.cove.conductorSend(c, 'HEAVY-ma run the suite'),
+      [a.id]
+    )
     await expect.poll(() => granted().includes('ma'), { timeout: 30_000 }).toBe(true)
-    await page.evaluate(([c]) => void window.cove.conductorSend(c, 'HEAVY-mb run the suite'), [b.id])
+    await page.evaluate(
+      ([c]) => void window.cove.conductorSend(c, 'HEAVY-mb run the suite'),
+      [b.id]
+    )
     await page.waitForTimeout(4000)
     expect(granted()).not.toContain('mb')
     const early = await page.evaluate((ws) => window.cove.conductorGet(ws), info.ws)
     expect(early!.sessions.find((s) => s.chatId === b.id)!.slot).toBeUndefined() // no flash
     await page.waitForTimeout(8000)
     const cardB = page.locator('[data-testid="conductor-session"]', { hasText: b.title }).first()
-    await expect(cardB.getByTestId('conductor-pill')).toHaveText('Waiting for a build slot', {
-      timeout: 15_000
-    })
+    await expect(cardB.getByTestId('conductor-pill')).toHaveAttribute(
+      'title',
+      /Waiting for a build slot/,
+      {
+        timeout: 15_000
+      }
+    )
     await page.mouse.move(5, 5)
     await shots('2-meltdown-one-waiting')
 
     // 3. Two minutes: it runs anyway, and the card says so.
-    await expect.poll(() => granted().includes('mb'), { timeout: 130_000, intervals: [2000] }).toBe(true)
+    await expect
+      .poll(() => granted().includes('mb'), { timeout: 130_000, intervals: [2000] })
+      .toBe(true)
     await cardB.hover()
     await expect(cardB.getByTestId('conductor-slot-late')).toBeVisible({ timeout: 15_000 })
     await shots('3-waited-2-min-running-anyway')
@@ -175,7 +196,9 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
     // Settings → Advanced: the two switches' words.
     writeFileSync(loadFile, '4 18')
     await page.evaluate(() =>
-      window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'advanced' } }))
+      window.dispatchEvent(
+        new CustomEvent('cove:open-settings', { detail: { section: 'advanced' } })
+      )
     )
     const heavyRow = page.getByTestId('settings-heavy-slots')
     await expect(heavyRow).toBeVisible({ timeout: 15_000 })

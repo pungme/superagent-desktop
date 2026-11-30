@@ -24,6 +24,9 @@ export const APPEAR_MS = 200
 export const MOVE_MS = 260
 export const LEAVE_MS = 200
 export const MAX_GHOSTS = 6
+/** When cards leave AND others arrive (a filter swapping the list), the leavers fade in this long
+ *  and the newcomers wait for it: two lists never show on top of each other. */
+export const SWAP_MS = 90
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 const OWN = 'card-motion'
 
@@ -191,6 +194,11 @@ function play(root: HTMLElement, before: Snap, now: Snap, isSpawn?: (id: string)
   const fade = reduced()
   const cards = cardsOf(root)
   const view = root.getBoundingClientRect()
+  const arriving = cards.some(
+    (el) => !before.boxes.has(keyOf(el)) && !el.classList.contains('fresh')
+  )
+  const leaving = [...before.boxes.keys()].some((id) => !now.boxes.has(id))
+  const swap = arriving && leaving
 
   for (const el of cards) {
     const id = keyOf(el)
@@ -209,7 +217,9 @@ function play(root: HTMLElement, before: Snap, now: Snap, isSpawn?: (id: string)
               { opacity: 0, transform: 'translateY(8px) scale(0.985)' },
               { opacity: 1, transform: 'none' }
             ],
-        { duration: APPEAR_MS, easing: 'ease-out' }
+        swap
+          ? { duration: APPEAR_MS, delay: SWAP_MS, easing: 'ease-out', fill: 'backwards' }
+          : { duration: APPEAR_MS, easing: 'ease-out' }
       )
       a.id = OWN
       continue
@@ -274,7 +284,7 @@ function play(root: HTMLElement, before: Snap, now: Snap, isSpawn?: (id: string)
             { opacity: 1, transform: 'none' },
             { opacity: 0, transform: 'scale(0.96)' }
           ],
-      { duration: LEAVE_MS, easing: 'ease-in', fill: 'forwards' }
+      { duration: swap ? SWAP_MS : LEAVE_MS, easing: 'ease-in', fill: 'forwards' }
     )
     a.id = OWN
     const drop = (): void => g.remove()

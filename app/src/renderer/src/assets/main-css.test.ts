@@ -14,7 +14,6 @@ const FILES = [
   'polish.css',
   '../components/agent-state.css',
   '../components/approval-ask.css',
-  '../components/conductor-watches.css',
   '../components/mac-status.css',
   '../components/agent-filters.css',
   '../components/agent-cards.css',

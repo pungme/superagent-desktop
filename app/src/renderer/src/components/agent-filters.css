@@ -114,3 +114,9 @@
   padding: 3px 8px;
   font-size: 11px;
 }
+
+/* The dropdown keeps its own width: in a narrow header it used to overflow its shrunk box to the
+   left, over the Mac status dot beside "Agents" ("●All 34" at 980px). Now the status gives way. */
+.cd-listhead .af[data-mode='menu'] {
+  flex: 0 0 auto;
+}

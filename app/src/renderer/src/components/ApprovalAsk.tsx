@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
 import { humanApproval } from '../../../shared/conductor'
 import './approval-ask.css'
@@ -30,7 +30,22 @@ export function ApprovalWhat({
   )
   const [all, setAll] = useState(false)
   const command = words.command?.trim()
-  const long = !!command && (command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS)
+  // Long by its text, or because it wraps past two lines in a narrow card: then it folds at a whole
+  // line with Show all, never cut through a line at the box's bottom.
+  const pre = useRef<HTMLPreElement>(null)
+  const [wraps, setWraps] = useState(false)
+  useLayoutEffect(() => {
+    const el = pre.current
+    if (!el || all) return
+    const check = (): void => setWraps(el.scrollHeight > el.clientHeight + 1)
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [command, all])
+  const long =
+    !!command && (wraps || command.split('\n').length > FOLD_LINES || command.length > FOLD_CHARS)
   const line = lead ? words.line.replace(/^Wants/, 'wants') : words.line
   return (
     <div className={`apx${compact ? ' compact' : ''}`} data-testid="approval-what">
@@ -52,7 +67,7 @@ export function ApprovalWhat({
       </div>
       {command && (
         <div className={`apx-cmd-wrap${all ? ' open' : ''}${long ? ' long' : ''}`}>
-          <pre className="apx-cmd" data-testid="approval-command">
+          <pre ref={pre} className="apx-cmd" data-testid="approval-command">
             {command}
           </pre>
           {long && (
