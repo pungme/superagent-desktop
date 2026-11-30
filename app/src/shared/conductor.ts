@@ -723,9 +723,22 @@ export function groupSessions(
       label: GROUP_LABEL[key],
       items: sessions
         .filter((s) => groupOf(s) === key && match(s))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
+        .sort(byNewest)
     }))
     .filter((g) => g.items.length > 0)
+}
+
+/**
+ * Newest agent first, by what never changes while it lives: its number (#104), then its id.
+ * Sorting by `updatedAt` re-shuffled the list, the strip and the cards on every message a
+ * working agent streamed (the agents view "flashed"): an agent's place changes only when its
+ * state does. Agents without a number (older Macs) follow, by `updatedAt` as before.
+ */
+export function byNewest(a: ConductorSession, b: ConductorSession): number {
+  if (a.ticket != null && b.ticket != null && a.ticket !== b.ticket) return b.ticket - a.ticket
+  if ((a.ticket == null) !== (b.ticket == null)) return a.ticket == null ? 1 : -1
+  if (a.ticket == null && a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+  return a.chatId < b.chatId ? -1 : a.chatId > b.chatId ? 1 : 0
 }
 
 /**
@@ -798,7 +811,7 @@ export function waitingReasons(
 }
 
 /**
- * The cards list: one flat order. Needs you first, then Working, then the rest by recency.
+ * The cards list: one flat order. Needs you first, then Working, then the rest newest first (by number, so a streaming agent never moves).
  * A search narrows the chosen segment; under All it also looks through Closed, so a finished
  * agent can be found without switching.
  */
@@ -823,7 +836,7 @@ export function orderAgents(
       if (q && filter === 'active') return true
       return inFilter(s, filter)
     })
-    .sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt)
+    .sort((a, b) => rank(a) - rank(b) || byNewest(a, b))
 }
 
 export type AgentTopic =

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentFilter, ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
-import { fleetOrder, useCue } from '../lib/agent-fleet'
+import { fleetOrder, sameRect, useCue } from '../lib/agent-fleet'
 import { MacBusyLine } from './MacBusy'
 import type { ConductorLoad } from '../../../shared/conductor-load'
 
@@ -28,6 +28,10 @@ function useDock(
   useLayoutEffect(() => {
     if (!on) return
     let raf = 0
+    let misses = 0
+    const empty = (): void => {
+      if (++misses >= 2) setDock(null)
+    }
     // While following a move (the view's slide), the docked desk is moved by its style directly
     // and the store hears only the end: a store update per frame rendered the desk ~30 times
     // while the agent's chat was mounting.
@@ -35,10 +39,13 @@ function useDock(
       const el = slot.current
       const desk = el?.closest<HTMLElement>('.workspace-view') ?? null
       const cb = containingBlock(desk?.parentElement ?? null)
-      if (!el || !cb || el.getClientRects().length === 0) return setDock(null)
+      // One empty read (a slot between two layouts) never un-docks the chat: the desk would blank
+      // for a frame. It takes two in a row, and the resize observer re-measures at once.
+      if (!el || !cb || el.getClientRects().length === 0) return empty()
       const r = el.getBoundingClientRect()
       const c = cb.getBoundingClientRect()
-      if (r.width < 2 || r.height < 2) return setDock(null)
+      if (r.width < 2 || r.height < 2) return empty()
+      misses = 0
       const rect = {
         x: r.left - c.left - cb.clientLeft + cb.scrollLeft,
         y: r.top - c.top - cb.clientTop + cb.scrollTop,
@@ -46,6 +53,9 @@ function useDock(
         h: r.height
       }
       const cur = useStore.getState().dock
+      // A move under half a pixel is not a move: no store update, no render of the desk.
+      if (!live && cur && cur.chatId === chatId && cur.ws === workspaceId && sameRect(cur.rect, rect))
+        return
       const docked =
         live && cur?.chatId === chatId && cur.ws === workspaceId
           ? cb.querySelector<HTMLElement>(

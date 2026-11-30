@@ -122,3 +122,16 @@ export function useCue(workspaceId: string, chatId: string): { n: number; lit: b
   }, [workspaceId, chatId])
   return { n, lit }
 }
+
+/** The same place within half a pixel (the interval's reads differ by rounding, never by a move). */
+export function sameRect(
+  a: { x: number; y: number; w: number; h: number },
+  b: { x: number; y: number; w: number; h: number }
+): boolean {
+  return (
+    Math.abs(a.x - b.x) < 0.5 &&
+    Math.abs(a.y - b.y) < 0.5 &&
+    Math.abs(a.w - b.w) < 0.5 &&
+    Math.abs(a.h - b.h) < 0.5
+  )
+}
