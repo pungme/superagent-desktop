@@ -22,6 +22,7 @@ const made = vi.hoisted(() => new Set<string>())
 vi.mock('./sim-created', () => ({
   createdSims: () => made,
   noteCreated: (u: string) => made.add(u.toUpperCase()),
+  stockNames: () => new Set<string>(),
   forgetCreated: () => undefined
 }))
 
@@ -187,7 +188,7 @@ describe('giving each conversation a simulator of its own', () => {
     noteSimulatorOpen(A, IPHONE)
     const got = chooseSimulator(B, [dev(IPHONE, 'iPhone 17e', 'Booted')])
     expect(got).toEqual({
-      create: { name: 'Superagent iPhone', deviceType: E17, runtime: RT },
+      create: { name: 'iPhone 17', deviceType: E17, runtime: RT },
       insteadOf: expect.objectContaining({ udid: IPHONE })
     })
   })

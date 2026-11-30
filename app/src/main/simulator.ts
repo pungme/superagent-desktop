@@ -6,8 +6,8 @@ import {
   siminputPath,
   stopAllHid
 } from './sim-hid'
-import { assignFromPool, slotOf } from '../shared/sim-pool'
-import { createdSims } from './sim-created'
+import { assignFromPool, madeByAgents, slotOf } from '../shared/sim-pool'
+import { createdSims, stockNames } from './sim-created'
 import { detachAllSimViews, isViewing, registerSimViewIpc } from './sim-view'
 import { registerSimDeviceMenu, stopAllRecordings } from './sim-device-menu'
 import { agentIsDriving } from './browser'
@@ -765,7 +765,13 @@ export function chooseSimulator(
   const ref = asked ?? own ?? devices.find((d) => d.state === 'Booted' && taken.has(d.udid))
   if (!ref) return null
   const slot = slotOf(ref) ?? 'iphone'
-  const pick = assignFromPool(devices, createdSims(), taken, slot, mine)
+  const pick = assignFromPool(
+    devices,
+    (x) => madeByAgents(x, createdSims(), stockNames()),
+    taken,
+    slot,
+    mine
+  )
   if ('use' in pick) {
     const dev = devices.find((d) => d.udid === pick.use.udid) ?? (pick.use as SimDevice)
     return dev.udid === ref.udid ? { use: dev } : { use: dev, insteadOf: ref }
@@ -802,6 +808,22 @@ export function noteSimulatorClosed(udid: string): void {
  * The window closed a chat's simulator pane. By chat, not by udid — the same
  * device may be on screen in another conversation, whose mirror must survive.
  */
+/**
+ * Let go of a device's claims (its owner record, any pane record), so no clean-up counts it as in use
+ * any more. Called for finished, closed and long-idle conversations (sim-cleanup.ts).
+ */
+export function releaseSimulatorClaims(udid: string): void {
+  const key = udid.toUpperCase()
+  simOwners.forgetDevice(key)
+  for (const [chatId, id] of [...simByChat]) {
+    if (id.toUpperCase() !== key) continue
+    simByChat.delete(chatId)
+    simClaim.delete(chatId)
+    simShared.delete(chatId)
+    simBus.emit('changed', { chatId, udid: id, open: false })
+  }
+}
+
 export function noteSimulatorClosedForChat(chatId: string): void {
   const udid = simByChat.get(chatId)
   if (!udid) return

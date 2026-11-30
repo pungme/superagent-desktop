@@ -1,12 +1,13 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { getChat, kvGet, kvSet } from './store'
+import { getChat, getDb, kvGet, kvSet } from './store'
 import {
   chatHoldingSimulator,
   chatsOnSimulator,
   isMirroring,
   openSimulators,
+  releaseSimulatorClaims,
   releaseSimulatorHelpers,
   simOwners
 } from './simulator'
@@ -18,8 +19,9 @@ import {
   usedByAnyone
 } from './sim-idle'
 import { healthLog } from './health'
-import { createdSims, forgetCreated } from './sim-created'
-import { extrasToDelete } from '../shared/sim-pool'
+import { createdSims, forgetCreated, noteCreated, setStockNames } from './sim-created'
+import { madeByAgents, prunePlan } from '../shared/sim-pool'
+import { claimsToRelease } from '../shared/sim-claims'
 import { LOAD_POLICY, simBootCap } from '../shared/load-policy'
 import { loadSample } from './conductor-load'
 import {
@@ -145,7 +147,10 @@ async function stockSet(): Promise<{ names: Set<string>; known: boolean }> {
     })
     const types = (JSON.parse(stdout) as { devicetypes?: { name: string }[] }).devicetypes ?? []
     const names = new Set(types.map((t) => t.name.trim().toLowerCase()).filter(Boolean))
-    if (names.size) stockNames = names
+    if (names.size) {
+      stockNames = names
+      setStockNames(names)
+    }
     return { names, known: names.size > 0 }
   } catch {
     return { names: new Set(), known: false }
@@ -286,6 +291,8 @@ const idleSince = new Map<string, number>()
 export async function sleepIdleSimulators(now = Date.now()): Promise<string[]> {
   if (!idleRulesOn()) return []
   const devices = await scanSimulators()
+  // Claims nobody needs any more go every minute, so no device stays "in use" for good.
+  void releaseStaleClaims(devices, now).catch(() => [])
   const booted = devices.filter((d) => d.state === 'Booted').map((d) => d.udid)
   if (!booted.length) {
     idleSince.clear()
@@ -389,36 +396,112 @@ export function bootedCount(): number {
   return bootedNow.size
 }
 
+function chatFacts(chatId: string): { closed: boolean; done: boolean } {
+  try {
+    const r = getDb()
+      .prepare('SELECT conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
+      .get(chatId) as { c: number | null; s: string | null } | undefined
+    return { closed: r?.c != null, done: r?.s === 'done' }
+  } catch {
+    return { closed: false, done: false }
+  }
+}
+
 /**
- * Simulators Superagent created that are beyond the pool (one iPhone, one iPad Pro, one iPhone Duo;
- * shared/sim-pool.ts) and that nobody uses are deleted. Only ones Superagent created (sim-created.ts):
- * the person's own devices are never listed. Returns how many went.
+ * Let go of claims nobody needs (shared/sim-claims.ts): a finished, closed or vanished conversation's, and
+ * a long-idle one's (30 min, agent not working, device shut down and not shown). Without this every
+ * device stayed "in use by" a conversation for good and no clean-up could touch it (21 shut-down
+ * simulators, 2026-11-30). Returns the devices released.
  */
-export async function sweepExtraSimulators(): Promise<number> {
-  if (!idleRulesOn() || process.env.VITEST) return 0
+export async function releaseStaleClaims(devices?: SimInfo[], now = Date.now()): Promise<string[]> {
+  const list = devices ?? (await scanSimulators().catch(() => [] as SimInfo[]))
+  if (!list.length) return []
+  const exists = new Set(list.map((d) => d.udid.toUpperCase()))
+  const claims = new Map<string, { udid: string; chatId: string; at: number }>()
+  for (const [udid, o] of simOwners.entries())
+    if (exists.has(udid.toUpperCase())) claims.set(`${udid}:${o.chatId}`, { udid, chatId: o.chatId, at: o.at })
+  for (const o of openSimulators())
+    if (exists.has(o.udid.toUpperCase()) && !claims.has(`${o.udid}:${o.chatId}`))
+      claims.set(`${o.udid}:${o.chatId}`, {
+        udid: o.udid,
+        chatId: o.chatId,
+        at: getChat(o.chatId)?.updatedAt ?? 0
+      })
+  const out = claimsToRelease({
+    claims: [...claims.values()],
+    booted: new Set(list.filter((d) => d.state !== 'Shutdown').map((d) => d.udid.toUpperCase())),
+    exists: (id) => !!getChat(id),
+    closed: (id) => chatFacts(id).closed,
+    done: (id) => chatFacts(id).done,
+    generating: agentRunning,
+    shown: isMirroring,
+    now
+  })
+  const released = new Set<string>()
+  for (const c of out) {
+    releaseSimulatorClaims(c.udid)
+    released.add(c.udid)
+    healthLog(`simulator claim released: ${c.udid.slice(0, 8)} (chat ${c.chatId.slice(0, 8)})`)
+  }
+  return [...released]
+}
+
+/**
+ * Keep the pool and nothing else (shared/sim-pool.ts): one iPhone 17, one iPad Pro 11, one iPhone Duo,
+ * reused by every agent. Stale claims are released first; then devices the agents made (a numbered copy,
+ * a name of their own, or one Superagent created) beyond the pool that are shut down, unused and not
+ * marked Keep are deleted, and the pool's devices are renamed to the pool's names. The person's own
+ * devices are never touched. Returns what went.
+ */
+export async function sweepExtraSimulators(): Promise<{ deleted: string[]; renamed: string[] }> {
+  const none = { deleted: [] as string[], renamed: [] as string[] }
+  if (!idleRulesOn() || process.env.VITEST) return none
   const devices = await scanSimulators().catch(() => [] as SimInfo[])
-  if (!devices.length) return 0
+  if (!devices.length) return none
+  const stock = await stockSet()
+  // Without Apple's names nothing is known to be the person's: do nothing rather than guess.
+  if (!stock.known) return none
+  await releaseStaleClaims(devices)
   const created = createdSims()
   forgetCreated([...created].filter((u) => !devices.some((d) => d.udid.toUpperCase() === u)))
+  const kept = keptSet()
   const inUse = new Set(
     devices
-      .filter((d) => chatHoldingSimulator(d.udid) !== null || isMirroring(d.udid))
+      .filter(
+        (d) => chatHoldingSimulator(d.udid) !== null || isMirroring(d.udid) || kept.has(d.udid)
+      )
       .map((d) => d.udid.toUpperCase())
   )
-  const extras = extrasToDelete(devices, created, inUse)
-  let n = 0
-  for (const d of extras) {
+  const owned = new Map(simOwners.entries().map(([u, o]) => [u.toUpperCase(), o.at]))
+  const plan = prunePlan(
+    devices,
+    (d) => madeByAgents(d, created, stock.names),
+    inUse,
+    (u) => owned.get(u.toUpperCase()) ?? devices.find((d) => d.udid === u)?.lastUsedAt ?? 0
+  )
+  const out = { deleted: [] as string[], renamed: [] as string[] }
+  for (const d of plan.remove) {
     try {
       await run('xcrun', ['simctl', 'delete', d.udid], { timeout: 120_000 })
       forgetCreated([d.udid])
       simOwners.forgetDevice(d.udid)
-      n++
+      out.deleted.push(d.name)
       healthLog(`simulator ${d.name} (${d.udid.slice(0, 8)}) deleted: beyond the pool, unused`)
     } catch {
       // still booting or busy: next sweep
     }
   }
-  return n
+  for (const r of plan.rename) {
+    // After the deletes, so the pool's name is free.
+    try {
+      await run('xcrun', ['simctl', 'rename', r.udid, r.name], { timeout: 30_000 })
+      noteCreated(r.udid)
+      out.renamed.push(r.name)
+    } catch {
+      // next sweep
+    }
+  }
+  return out
 }
 
 /** A conversation closed or deleted: its simulators go now, unless a pane shows one. */
@@ -433,7 +516,8 @@ export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
     (u) => !named.has(u.toUpperCase()) && !chatsOnSimulator(u).some((c) => c !== chatId)
   )
   for (const udid of gone) await shutDown(udid, 'its conversation was closed', devices)
-  void sweepExtraSimulators().catch(() => 0)
+  void releaseStaleClaims().catch(() => [])
+  void sweepExtraSimulators().catch(() => undefined)
   return gone
 }
 
@@ -541,7 +625,7 @@ export function startSimCleanup(): void {
   sleepTimer = setInterval(() => void sleepIdleSimulators().catch(() => []), SLEEP_EVERY_MS)
   sleepTimer.unref()
   // Every ten minutes: simulators beyond the pool that Superagent made and nobody uses are deleted.
-  extrasTimer = setInterval(() => void sweepExtraSimulators().catch(() => 0), 10 * 60_000)
+  extrasTimer = setInterval(() => void sweepExtraSimulators().catch(() => undefined), 10 * 60_000)
   extrasTimer.unref()
 }
 let extrasTimer: NodeJS.Timeout | null = null

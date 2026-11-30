@@ -40,3 +40,12 @@ export function forgetCreated(udids: string[]): void {
       // kept for this run
     }
 }
+
+/** Apple's own device-type names, lower case (set by sim-cleanup once it has asked simctl). */
+let stock = new Set<string>()
+export function setStockNames(names: Iterable<string>): void {
+  stock = new Set([...names].map((n) => n.trim().toLowerCase()))
+}
+export function stockNames(): ReadonlySet<string> {
+  return stock
+}
