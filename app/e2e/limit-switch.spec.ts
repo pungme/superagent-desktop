@@ -95,6 +95,22 @@ process.stdin.on('data', (c) => {
 })
 `
 
+/** The other twelve agents beside the one cut off (the user's 2026-11-30 list). */
+const OTHERS = [
+  'iOS image viewer cannot close',
+  'iOS Conductor scroll-down stuck',
+  'Simulator shutdown without asking',
+  'TestFlight 232 release',
+  'iOS: dismiss agent question card',
+  'Message box stops growing',
+  'Sidebar pinned chats keep their icon',
+  'Relay reconnect after sleep',
+  'Board card images on iPad',
+  'Release notes for 1.9.3-beta.27',
+  'Usage popover bars',
+  'Footer colours'
+]
+
 /** The carry-on Superagent sends a turn a limit cut off (shared/account-limits LIMIT_CARRY_ON). */
 const CARRY_ON = /your last turn was cut off by a usage limit/
 
@@ -359,11 +375,22 @@ test('Conductor: with every account out it waits once, asks nothing, and carries
   test.setTimeout(120_000)
   const r = await rig({ login: 'weekly', aaaaaa: '5h' })
   try {
-    const { a } = await r.page.evaluate(async (ws) => {
-      const a = await window.cove.chatCreate(ws)
-      await window.cove.conductorEnable(ws, [a])
-      return { a }
-    }, r.ws)
+    // 13 agents: only the one cut off says anything about usage.
+    const { a } = await r.page.evaluate(
+      async ([ws, titles]) => {
+        const a = await window.cove.chatCreate(ws)
+        await window.cove.chatUpdate(a, { title: 'Fix the sidebar icons' })
+        const others: string[] = []
+        for (const t of titles) {
+          const id = await window.cove.chatCreate(ws)
+          await window.cove.chatUpdate(id, { title: t })
+          others.push(id)
+        }
+        await window.cove.conductorEnable(ws, [a, ...others])
+        return { a }
+      },
+      [r.ws, OTHERS] as const
+    )
     await r.page.evaluate((id) => window.cove.conductorSend(id, 'Fix the sidebar icons'), a)
     // Both accounts run out: it waits for the reset, says so once, and does not loop.
     await expect
@@ -373,6 +400,24 @@ test('Conductor: with every account out it waits once, asks nothing, and carries
     await r.page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(r.page.getByTestId('conductor-limit-continue')).toHaveCount(0)
     await expect(r.page.getByTestId('conductor-limited-bar')).toHaveCount(0)
+    // The account is the Conductor's to pick: no card names one. Only the agent with nowhere
+    // to go says so, in plain words, once.
+    await expect(r.page.getByTestId('conductor-account-row')).toHaveCount(1, { timeout: 15_000 })
+    if (process.env.SHOTS) {
+      mkdirSync(process.env.SHOTS, { recursive: true })
+      await r.page.getByTestId('conductor-account-row').scrollIntoViewIfNeeded()
+      for (const theme of ['light', 'dark']) {
+        await r.page.evaluate((d) => document.documentElement.setAttribute('data-theme', d), theme)
+        await r.page.waitForTimeout(1200)
+        const tag = process.env.SHOTS_TAG ?? 'after'
+        await r.page.screenshot({ path: join(process.env.SHOTS, `desktop-${tag}-${theme}.png`) })
+      }
+    }
+    await expect(r.page.getByTestId('conductor-account-row')).toHaveText(/^Out of usage until \S/)
+    await expect(r.page.getByTestId('conductor-account-row')).toBeVisible()
+    for (const name of ['Second account', 'Your Claude login', '@']) {
+      await expect(r.page.locator('.cr').filter({ hasText: name })).toHaveCount(0)
+    }
     // A third account arrives with room: the Conductor's own move takes it there and it
     // carries on, without anyone pressing anything.
     await r.page.evaluate((t) => window.cove.accountsAddClaude('campaigns@', t), TOKEN_B)

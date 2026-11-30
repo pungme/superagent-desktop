@@ -395,8 +395,9 @@ switch in the desk toolbar or ⌘⇧B; ⌘J opens the box, ⌘⇧J the whole cha
   call it with "best" for an agent still sitting on a limit message). Stopped or held: it moves now
   and sends the carry-on. Mid-run: never cut, the turn finishes and the agent restarts on the new
   account right after (`moveAfterTurn`, `moveAtTurnEnd` in agent.ts). Its pick beats following
-  Main until Main itself moves (`announceMainMoved` drops the workers' picks). The card says one quiet line ("Carrying on on the best
-  account…", or when every account is out, the time it resumes), and a 10 s keeper check after a
+  Main until Main itself moves (`announceMainMoved` drops the workers' picks). A card never names the account (the Conductor picks and
+  switches it; 2026-11-30, the phone's "admin@" chip went too): it says only "Out of usage until
+  <reset>" when every account is out, and that keeps its slim row open, and a 10 s keeper check after a
   worker ends on the line (`checkMovedOffLimit`) moves it if the switch missed it and counts as a
   keep-going nudge.
   e2e: `limit-switch.spec.ts` (stand-in claude per account: weekly / 5h / full / ok).

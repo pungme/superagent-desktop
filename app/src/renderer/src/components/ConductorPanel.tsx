@@ -894,8 +894,11 @@ export function ConductorPanel({
       !!s.approval ||
       (!!s.ask && s.status !== 'closed') ||
       answered.has(s.chatId)
-    // A hand-set note keeps its row open: the note is the point of it.
-    const slim = !hero && !actionable && !full && resting !== s.chatId && !s.hand?.note
+    // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
+    // until …", the one account line a card ever shows.
+    const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
+    const slim =
+      !hero && !actionable && !full && resting !== s.chatId && !s.hand?.note && !outOfUsage
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
     const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
@@ -1165,15 +1168,11 @@ export function ConductorPanel({
           onAnswer={(a) => answerAsk(s, a)}
           onCheck={() => switchTo(s.chatId)}
         />
-        {s.stalledOnLimit && s.status !== 'closed' && (
-          // Nothing to click: Superagent moves it to the best account and it carries on by
-          // itself, or, with every account at its limit, at the first reset.
+        {outOfUsage && s.limitResumeAt && (
+          // The account is the Conductor's to pick and switch, so the card never names it. It
+          // speaks only when every account is out, in plain words; it carries on by itself then.
           <div className="cr-limit" data-testid="conductor-account-row">
-            <span>
-              {s.limitResumeAt
-                ? `Every account is at its limit. It carries on by itself at ${formatReset(s.limitResumeAt)}.`
-                : 'Hit a usage limit. Carrying on on the best account…'}
-            </span>
+            <span>Out of usage until {formatReset(s.limitResumeAt)}</span>
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
