@@ -266,6 +266,10 @@ export function _resetLogForTests(): void {
  * turns too.
  */
 const generating = new Map<string, string | undefined>() // chatId → workspaceId
+/** Another live session runs this chat now: `id` is an old process on its way out. */
+function replacedBy(chatId: string, id: string): boolean {
+  return listSessions().some((s) => s.chatId === chatId && s.id !== id)
+}
 export function isGenerating(chatId: string): boolean {
   return generating.has(chatId)
 }
@@ -314,7 +318,7 @@ export function startCompanionLog(): void {
       owned?: boolean
     }) => {
       if (!chatId) return
-      if (event.type === 'result') setGenerating(chatId, workspaceId, false)
+      if (event.type === 'result' && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, false)
       let p = projectors.get(id)
       if (!p) {
         p = new TranscriptProjector()
@@ -453,7 +457,11 @@ export function startCompanionLog(): void {
       deliberate?: boolean
     }) => {
       projectors.delete(id)
-      if (chatId) setGenerating(chatId, workspaceId, false)
+      // A process that was replaced (an account switch starts the new one before the old
+      // one has exited) says nothing about the chat's turn: the new run is still working.
+      // Clearing it here made #181-#183 read "Not finished" with the limit question on
+      // their cards while they worked on the other account (2026-11-30).
+      if (chatId && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, false)
       // And SAY so. The Mac window puts a banner up when an agent dies; the
       // phone was told only that the spinner had stopped. So a message sent
       // from the phone to a conversation whose agent cannot start — the wrong

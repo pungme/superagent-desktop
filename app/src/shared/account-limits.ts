@@ -61,18 +61,30 @@ export function canTake(a: Pickable): boolean {
 }
 
 /**
+ * A preferred account this close to its limit (percent left) is the worse choice when
+ * another has at least CLEARLY_MORE points more room: a turn started there would most
+ * likely be cut off a moment later.
+ */
+export const NEARLY_FULL = 5
+export const CLEARLY_MORE = 20
+
+/**
  * Where a chat goes: the preferred account (the user's default) while it has room,
- * else the one with the most headroom, the list's own order breaking ties. Null when
- * every account is out.
+ * else the one with the most headroom, the list's own order breaking ties. A preferred
+ * account that is nearly full gives way to one with clearly more room. Null when every
+ * account is out.
  */
 export function bestAccount<T extends Pickable>(list: T[], exclude?: string): T | null {
   const open = list.filter((a) => a.id !== exclude && canTake(a))
   if (!open.length) return null
-  const preferred = open.find((a) => a.isDefault)
-  if (preferred) return preferred
-  return open
+  const roomiest = open
     .map((a, i) => ({ a, i, room: headroom(a.usage) }))
-    .sort((x, y) => y.room - x.room || x.i - y.i)[0].a
+    .sort((x, y) => y.room - x.room || x.i - y.i)[0]
+  const preferred = open.find((a) => a.isDefault)
+  if (!preferred) return roomiest.a
+  const left = headroom(preferred.usage)
+  if (left < NEARLY_FULL && roomiest.room - left >= CLEARLY_MORE) return roomiest.a
+  return preferred
 }
 
 /** The earliest time any account in the list is free again, or null when none says. */
@@ -204,9 +216,65 @@ export function switchedText(
   now = Date.now(),
   tz?: string
 ): string {
-  const what = window ? `hit its ${window}` : 'ran out of allowance'
+  const what = window ? `hit its ${window}` : 'hit its limit'
   const when = until ? ` until ${formatReset(until, now, tz)}` : ''
   return `Switched to ${to} (${from} ${what}${when})`
+}
+
+/**
+ * The one quiet line after an automatic switch. A chat the person pinned to an account
+ * by hand is moved too, and the line says so.
+ */
+export function switchNote(
+  n: { to: string; from: string; window?: string | null; until?: number | null; pinned?: boolean },
+  now = Date.now(),
+  tz?: string
+): string {
+  const base = switchedText(n.to, n.from, n.window, n.until, now, tz)
+  return n.pinned ? `${base}. This chat was set to ${n.from}; it moves back when you pick it again.` : base
+}
+
+/**
+ * Sent to an agent whose turn a usage limit cut off, once it runs again (on another
+ * account, or the same one after its reset). The conversation is resumed as it was, so
+ * the agent continues its work in progress instead of starting the task over.
+ */
+export const LIMIT_CARRY_ON =
+  '(Superagent: your last turn was cut off by a usage limit and this conversation now runs ' +
+  'again, with everything said so far. Nothing the user said is missing. Do not start the ' +
+  'task over and do not redo finished steps: check what you had already done, then carry on ' +
+  'from exactly where you stopped. If a tool call was cut off, look at its result, or run it ' +
+  'again if there is none, and go on.)'
+
+/** What to send a turn cut off by a limit when it runs again, and whether it is ours (quiet). */
+export interface CarryOn {
+  text: string
+  images: { mediaType: string; data: string }[]
+  /** Superagent's own words (a quiet notice), not the person's message sent again. */
+  quiet: boolean
+}
+
+/**
+ * The rule for resuming after a limit:
+ * - the same conversation goes on (resumable: a session id, the same agent): a short
+ *   carry-on, never the whole brief again. A message that arrived while the agent was
+ *   working (`midTurn`) may not have been read before the cut, so it rides along.
+ * - a fresh conversation (another agent, or nothing to resume): the message itself.
+ * Null when nothing was cut off.
+ */
+export function limitCarryOn(
+  again: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean } | null | undefined,
+  resumable: boolean
+): CarryOn | null {
+  if (!again) return resumable ? { text: LIMIT_CARRY_ON, images: [], quiet: true } : null
+  if (!resumable) return { text: again.text, images: again.images, quiet: false }
+  if (again.midTurn && (again.text.trim() || again.images.length))
+    return {
+      text: `${LIMIT_CARRY_ON}\n\nThis message reached you while you were working, just before the cut; in case you had not read it yet:\n\n${again.text}`,
+      images: again.images,
+      quiet: true
+    }
+  return { text: LIMIT_CARRY_ON, images: [], quiet: true }
 }
 
 /** One line when there is nowhere to go. */

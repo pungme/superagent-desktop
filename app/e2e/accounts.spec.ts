@@ -185,27 +185,16 @@ test('one account is the default for new chats, and another can be made it', asy
   expect(JSON.parse(readFileSync(join(userDataDir, 'accounts.json'), 'utf8')).defaults).toEqual({})
 })
 
-test('the limit mode is a setting that sticks', async () => {
-  const modes = window.locator('.settings-accounts .mode-switch')
-  // Automatic until the user says otherwise.
-  await expect(modes.locator('.mode-switch-btn.active')).toHaveText('Automatic')
-  await modes.getByRole('button', { name: 'Ask' }).click()
-  await expect(modes.locator('.mode-switch-btn.active')).toHaveText('Ask')
-  await expect
-    .poll(() => JSON.parse(readFileSync(join(userDataDir, 'accounts.json'), 'utf8')).mode)
-    .toBe('ask')
-  await modes.getByRole('button', { name: 'Automatic' }).click()
-  await expect(modes.locator('.mode-switch-btn.active')).toHaveText('Automatic')
-  await expect
-    .poll(() => JSON.parse(readFileSync(join(userDataDir, 'accounts.json'), 'utf8')).mode)
-    .toBe('auto')
+test('there is no Ask mode: the panel says it switches by itself', async () => {
+  await expect(window.locator('.settings-accounts .mode-switch')).toHaveCount(0)
+  await expect(window.getByTestId('limit-auto-hint')).toContainText('carries on where it stopped')
 })
 
 test('the panel reads well', async () => {
   await window.locator('.settings-accounts').screenshot({ path: 'test-results/accounts-panel.png' })
 })
 
-test('an account running dry puts a card in its chat, and Switch pins the chat to the other one', async () => {
+test('an account running dry moves its chat with one quiet line, no card, and pins it to the other one', async () => {
   // A second account to offer.
   const claude = window.locator('.settings-accounts-provider', { hasText: 'Claude' })
   await claude.getByRole('button', { name: 'Add account…' }).click()
@@ -230,31 +219,29 @@ test('an account running dry puts a card in its chat, and Switch pins the chat t
   await window.click('.sidebar-item:has-text("e2e-project")')
   await window.waitForSelector('textarea.easy-input', { timeout: 20_000 })
 
-  // What main broadcasts when the CLI reports the limit (see accounts.ts reportLimit).
+  // What main broadcasts when the CLI reports the limit (see accounts.ts reportLimit): it
+  // already moved the chat; the window says so in one line and carries on. No card, no ask.
   const notice = {
     chatId,
     provider: 'claude',
     account: { id: 'claude:login', name: 'Your Claude login' },
-    until: Date.now() + 3_600_000,
+    until: null,
+    window: '5-hour limit',
     alternatives: [{ id: workId, name: 'Work' }],
-    switchedTo: null,
-    mode: 'ask'
+    switchedTo: { id: workId, name: 'Work' },
+    mode: 'auto',
+    agents: [],
+    switchedToAgent: null,
+    carryOn: { text: '(Superagent: your last turn was cut off by a usage limit…)', quiet: true }
   }
   await app.evaluate(({ BrowserWindow }, n) => {
     for (const w of BrowserWindow.getAllWindows()) w.webContents.send('accounts:limit', n)
   }, notice)
-  const card = window.locator('.easy-limit')
-  await expect(card).toContainText('Your Claude login is out of allowance until')
-  await expect(card.getByRole('button', { name: 'Switch to Work' })).toBeVisible()
-  await card.getByRole('button', { name: 'Wait' }).click()
-  await expect(card).toHaveCount(0)
-
-  await app.evaluate(({ BrowserWindow }, n) => {
-    for (const w of BrowserWindow.getAllWindows()) w.webContents.send('accounts:limit', n)
-  }, notice)
-  await card.screenshot({ path: 'test-results/limit-card.png' })
-  await card.getByRole('button', { name: 'Switch to Work' }).click()
-  await expect(card).toHaveCount(0)
+  await expect(
+    window.locator('.easy-msg, [class*="msg"]', { hasText: 'Switched to Work (Your Claude login hit its 5-hour limit)' }).first()
+  ).toBeVisible()
+  await expect(window.locator('.easy-limit')).toHaveCount(0)
+  await expect(window.locator('[role="alertdialog"]')).toHaveCount(0)
   await expect
     .poll(
       () =>

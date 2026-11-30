@@ -11,7 +11,7 @@ import { tmpdir } from 'os'
 
 /**
  * Setting up asks, once, about the few ways the app behaves that are worth a
- * decision: what happens when an account runs out, the lid, the dot and
+ * decision: the lid, the dot and
  * computer use. Every handler behind it is replaced here, so no password is
  * asked for, no dot appears and nothing about this Mac changes.
  */
@@ -102,10 +102,9 @@ test('after the tour it asks how to behave, with the careful answers already cho
   await tour.getByRole('button', { name: 'Skip', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'How should it behave?' })).toBeVisible()
   await expect(page.getByText('Step 2 of 3')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  )
+  // No question about accounts running out: Superagent switches by itself (2026-11-30).
+  await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0)
+  await expect(page.getByText('When an account runs out')).toHaveCount(0)
   await expect(page.getByLabel('Keep working with the lid closed')).not.toBeChecked()
   await expect(page.getByLabel('Show the dot on my screen')).not.toBeChecked()
   await expect(page.getByLabel('Let agents use this Mac')).not.toBeChecked()
@@ -132,17 +131,11 @@ test('a Mac with no lid to close is not asked about one', async () => {
 })
 
 test('each answer is saved as it is given', async () => {
-  await page.getByRole('button', { name: 'Automatic', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Automatic', exact: true })).toHaveAttribute(
-    'aria-pressed',
-    'true'
-  )
   await page.locator('.choice', { hasText: 'The dot' }).locator('.switch').click()
   await expect(page.getByLabel('Show the dot on my screen')).toBeChecked()
   await page.locator('.choice', { hasText: 'Computer use' }).locator('.switch').click()
   await expect(page.getByLabel('Let agents use this Mac')).toBeChecked()
   expect((await seen()).calls).toEqual([
-    ['mode', 'auto'],
     ['dot', true],
     ['computer', true]
   ])

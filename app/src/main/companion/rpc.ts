@@ -1673,8 +1673,15 @@ setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).o
  */
 export function registerResendWithoutWindow(): void {
   setResendWithoutWindow(
-    async (chatId, text, images) =>
-      (await sendToChat({ chatId, text, ...(images.length ? { images } : {}) })).ok
+    async (chatId, text, images, source) =>
+      (
+        await sendToChat({
+          chatId,
+          text,
+          ...(images.length ? { images } : {}),
+          ...(source ? { source } : {})
+        })
+      ).ok
   )
 }
 

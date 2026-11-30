@@ -402,14 +402,25 @@ describe('accounts', () => {
     expect(at).toBeGreaterThanOrEqual(before + DEFAULT_LIMIT_MS)
   })
 
-  it('in ask mode a limit tells the window and leaves the chat where it is', () => {
+  it('never asks: even a user who once chose Ask is moved, and a chat pinned by hand too (2026-11-30)', () => {
     const work = addClaudeToken('Work', TOKEN)
     setLimitMode('ask')
-    const notice = reportLimit('c1', 'claude', LOGIN_ID.claude, null)
-    expect(notice.switchedTo).toBeNull()
-    expect(notice.alternatives).toEqual([{ id: work.id, name: 'Work' }])
-    expect(h.broadcasts).toEqual([{ ch: 'accounts:limit', p: notice }])
-    expect(accountForChat('claude', 'c1').id).toBe(work.id) // the fallback, not a pin
+    expect(limitMode()).toBe('auto')
+    pickChatAccount('c1', LOGIN_ID.claude)
+    const notice = reportLimit('c1', 'claude', LOGIN_ID.claude, null, '5-hour limit', 'brief', {
+      again: { text: 'brief', images: [] },
+      resumable: true
+    })
+    expect(notice.switchedTo).toEqual({ id: work.id, name: 'Work' })
+    expect(notice.pinned).toBe(true)
+    // The same conversation resumes: a short carry-on, not the brief again.
+    expect(notice.carryOn?.quiet).toBe(true)
+    expect(notice.carryOn?.text).not.toContain('brief')
+    expect(accountForChat('claude', 'c1').id).toBe(work.id)
+    // The other one runs out too: no way back to the first (it is out), so no loop.
+    const second = reportLimit('c1', 'claude', work.id, null)
+    expect(second.switchedTo).toBeNull()
+    expect(second.resumeAt).toBeTruthy()
   })
 
   it('Conductor workers follow the same rule: default, then not-limited, pinned across a restart', () => {
@@ -429,17 +440,12 @@ describe('accounts', () => {
     expect(accountEnv(accountForChat('claude', 'w1').id)).toEqual({})
   })
 
-  it('is automatic until the user picks otherwise, whatever an older file says', () => {
+  it('is always automatic, whatever a file or an old window says', () => {
     expect(limitMode()).toBe('auto')
-    // A file from when Ask was the default: it says so without the user having chosen.
-    writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ accounts: [], mode: 'ask' }))
+    writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ accounts: [], mode: 'ask', modeChosen: true }))
     _resetAccountsForTests()
     expect(limitMode()).toBe('auto')
-    // Chosen at Settings → Agents, it stays.
     setLimitMode('ask')
-    _resetAccountsForTests()
-    expect(limitMode()).toBe('ask')
-    setLimitMode('auto')
     _resetAccountsForTests()
     expect(limitMode()).toBe('auto')
   })

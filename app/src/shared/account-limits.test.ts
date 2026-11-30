@@ -9,6 +9,9 @@ import {
   limitWindowFrom,
   resetFromText,
   switchedText,
+  switchNote,
+  limitCarryOn,
+  LIMIT_CARRY_ON,
   type Pickable,
   type UsageLike
 } from './account-limits'
@@ -126,6 +129,30 @@ describe('where a chat goes', () => {
     expect(bestAccount(list)?.id).toBe('c')
   })
 
+  it('a nearly full preferred account gives way to one with clearly more room', () => {
+    // 2026-11-30: pung@ at 97% of its 5-hour window, campaigns@ at 29% of its week.
+    const list = [
+      acct('pung@', { isDefault: true, usage: used(97) }),
+      acct('campaigns@', { usage: used(29) })
+    ]
+    expect(bestAccount(list)?.id).toBe('campaigns@')
+    // Not clearly better: the person's preferred account stays.
+    expect(
+      bestAccount([acct('pref', { isDefault: true, usage: used(97) }), acct('b', { usage: used(85) })])?.id
+    ).toBe('pref')
+    // Room enough: the preferred account stays even when another is emptier.
+    expect(
+      bestAccount([acct('pref', { isDefault: true, usage: used(90) }), acct('b', { usage: used(0) })])?.id
+    ).toBe('pref')
+  })
+
+  it('never goes back to the account that just ran out (no loop between two)', () => {
+    const list = [acct('a', { limitedUntil: NOW + 5 }), acct('b', { limitedUntil: NOW + 9 })]
+    // a ran out and b too: nowhere to go, wait for the earliest reset.
+    expect(bestAccount(list, 'b')).toBeNull()
+    expect(earliestReset(list)).toBe(NOW + 5)
+  })
+
   it('earliest reset of the limited ones', () => {
     expect(earliestReset([acct('a', { limitedUntil: 30 }), acct('b', { limitedUntil: 20 }), acct('c')])).toBe(20)
     expect(earliestReset([acct('c')])).toBeNull()
@@ -182,11 +209,46 @@ describe('what the chat says', () => {
     expect(
       switchedText('campaigns@', 'wepush-team', '5-hour limit', Date.UTC(2026, 10, 29, 20, 20), NOW, 'Europe/Berlin')
     ).toBe('Switched to campaigns@ (wepush-team hit its 5-hour limit until 9:20pm)')
-    expect(switchedText('b', 'a', null, null, NOW)).toBe('Switched to b (a ran out of allowance)')
+    expect(switchedText('b', 'a', null, null, NOW)).toBe('Switched to b (a hit its limit)')
+  })
+
+  it('a chat pinned by hand still moves, and the note says so', () => {
+    expect(switchNote({ to: 'campaigns@', from: 'pung@', window: '5-hour limit', until: null }, NOW)).toBe(
+      'Switched to campaigns@ (pung@ hit its 5-hour limit)'
+    )
+    expect(switchNote({ to: 'campaigns@', from: 'pung@', pinned: true }, NOW)).toBe(
+      'Switched to campaigns@ (pung@ hit its limit). This chat was set to pung@; it moves back when you pick it again.'
+    )
   })
 
   it('every account out', () => {
     expect(allOutText(Date.UTC(2026, 10, 29, 20, 20), NOW, 'Europe/Berlin')).toContain('at 9:20pm')
     expect(formatReset(Date.UTC(2026, 10, 30, 20, 0), NOW, 'Europe/Berlin')).toBe('Nov 30, 9pm')
+  })
+})
+
+describe('carrying on after a limit', () => {
+  const brief = { text: 'Design task: rewrite the sidebar rows…', images: [] }
+
+  it('the same conversation gets a short carry-on, never the whole brief again (#181-#183)', () => {
+    const c = limitCarryOn(brief, true)
+    expect(c).toEqual({ text: LIMIT_CARRY_ON, images: [], quiet: true })
+    expect(c?.text).not.toContain('Design task')
+    expect(c?.text).toMatch(/where you stopped/)
+    expect(c?.text).toMatch(/do not start the task over/i)
+  })
+
+  it('a message that came in mid-turn rides along, in case it was not read before the cut', () => {
+    const c = limitCarryOn({ text: 'More evidence: the pill is cut', images: [], midTurn: true }, true)
+    expect(c?.quiet).toBe(true)
+    expect(c?.text.startsWith(LIMIT_CARRY_ON)).toBe(true)
+    expect(c?.text).toContain('More evidence: the pill is cut')
+  })
+
+  it('a fresh conversation (another agent, nothing to resume) gets the message itself', () => {
+    expect(limitCarryOn(brief, false)).toEqual({ ...brief, quiet: false })
+    expect(limitCarryOn(undefined, false)).toBeNull()
+    // Nothing remembered but the conversation resumes: still told to carry on.
+    expect(limitCarryOn(undefined, true)?.text).toBe(LIMIT_CARRY_ON)
   })
 })

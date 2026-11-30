@@ -120,6 +120,11 @@ export interface ConductorSession {
   /** Its last turn ended on the usage-limit message and nothing was sent since. */
   stalledOnLimit?: boolean
   /**
+   * Every account it could run on is at its limit: when the first one resets. Superagent
+   * carries on by itself then; nothing to click.
+   */
+  limitResumeAt?: number
+  /**
    * Its independent review (chip: reviewing / verified / needs fixes). Absent when it was never
    * reviewed, and ignored by older phones.
    */

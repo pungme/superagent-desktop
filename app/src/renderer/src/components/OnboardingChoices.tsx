@@ -5,13 +5,12 @@ export const CHOICES_ASKED_KEY = 'cove.choicesAsked'
 
 /**
  * Setting up, after the tour: the few ways Superagent behaves that are worth
- * a decision rather than a default found later in Settings. What happens when
- * an account runs out, whether it keeps working with the lid closed, the dot,
+ * a decision rather than a default found later in Settings. Whether it keeps
+ * working with the lid closed, the dot,
  * and computer use. Each is the same switch Settings has; nothing here is
  * required, and Continue with nothing touched leaves the defaults.
  */
 export function ChoicesStep({ onDone }: { onDone: () => void }): React.JSX.Element {
-  const [mode, setMode] = useState<'ask' | 'auto'>('ask')
   const [lid, setLid] = useState(false)
   const [lidError, setLidError] = useState('')
   const [hasLid, setHasLid] = useState(true)
@@ -21,7 +20,6 @@ export function ChoicesStep({ onDone }: { onDone: () => void }): React.JSX.Eleme
   const [computerOk, setComputerOk] = useState(true)
 
   useEffect(() => {
-    void window.cove.accountsList?.().then((l) => setMode(l?.mode === 'auto' ? 'auto' : 'ask'))
     void window.cove.lidAwake?.().then((on) => setLid(!!on))
     void window.cove.hasLid?.().then((yes) => setHasLid(yes !== false))
     void window.cove.batteryFloor?.().then(setFloor)
@@ -58,31 +56,6 @@ export function ChoicesStep({ onDone }: { onDone: () => void }): React.JSX.Eleme
         </p>
 
         <div className="choices">
-          <div className="choice">
-            <div className="choice-text">
-              <b>When an account runs out</b>
-              <span>
-                With more than one account, a chat can carry on with the next. Ask shows you the
-                accounts that still have allowance; Automatic switches on its own and says so.
-              </span>
-            </div>
-            <div className="mode-switch" role="group" aria-label="When an account runs out">
-              {(['ask', 'auto'] as const).map((m) => (
-                <button
-                  key={m}
-                  className={`mode-switch-btn ${mode === m ? 'active' : ''}`}
-                  aria-pressed={mode === m}
-                  onClick={() => {
-                    setMode(m)
-                    void window.cove.accountsSetMode(m)
-                  }}
-                >
-                  {m === 'ask' ? 'Ask' : 'Automatic'}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {hasLid && (
             <div className="choice">
               <div className="choice-text">

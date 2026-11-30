@@ -455,10 +455,6 @@ function AgentsPanel({
     onRecheck()
     void refresh(true)
   }
-  const setMode = async (mode: 'ask' | 'auto'): Promise<void> => {
-    await window.cove.accountsSetMode(mode)
-    await refresh()
-  }
   return (
     <div className="settings-accounts">
       {/* One card per agent: whether it is installed and signed in, and under
@@ -719,22 +715,10 @@ function AgentsPanel({
         </span>
       </div>
       <GroupLabel>When an account hits its limit</GroupLabel>
-      <Row
-        title="Switch accounts"
-        desc="Automatic moves the chat to an account that still has allowance and says so. Ask shows a card in the chat first."
-      >
-        <div className="mode-switch">
-          {(['ask', 'auto'] as const).map((m) => (
-            <button
-              key={m}
-              className={`mode-switch-btn ${(list?.mode ?? 'auto') === m ? 'active' : ''}`}
-              onClick={() => void setMode(m)}
-            >
-              {m === 'ask' ? 'Ask' : 'Automatic'}
-            </button>
-          ))}
-        </div>
-      </Row>
+      <span className="settings-agent-hint" data-testid="limit-auto-hint">
+        The chat moves to the account with the most room and carries on where it stopped, with a
+        one-line note. When every account is out, it carries on by itself at the first reset.
+      </span>
       <AccountPriority />
     </div>
   )

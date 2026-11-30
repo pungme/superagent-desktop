@@ -43,7 +43,13 @@ if (args.includes('text')) { console.log('Limit test'); process.exit(0) }
 const tok = process.env.CLAUDE_CODE_OAUTH_TOKEN
 const who = tok ? tok.slice(-6) : 'login'
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
-out({ type: 'system', subtype: 'init', session_id: 's-shared', model: 'claude-fable-5-2', tools: [] })
+// A conversation the stand-in keeps, as the CLI does in ~/.claude/projects: --resume picks
+// it up whichever account runs it, so a reply can show it had the earlier context.
+const ri = args.indexOf('--resume')
+const resumed = ri >= 0 ? args[ri + 1] : null
+const sid = resumed || 's-' + Math.random().toString(36).slice(2, 8)
+const hist = require('path').join(require('path').dirname(process.env.FAKE_LOG), 'conv-' + sid + '.json')
+out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-fable-5-2', tools: [] })
 const LINES = {
   weekly: "You've hit your weekly limit · resets Nov 30 at 9pm (Europe/Berlin)",
   '5h': "You've hit your 5-hour limit · resets 9:20pm (Europe/Berlin)"
@@ -60,28 +66,44 @@ process.stdin.on('data', (c) => {
     const content = msg.message && msg.message.content
     const text = typeof content === 'string' ? content : (content || []).map((b) => b.text || '').join(' ')
     const plan = JSON.parse(fs.readFileSync(process.env.FAKE_PLAN, 'utf8'))[who] || 'ok'
-    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ who, text }) + '\\n')
+    fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ who, text, resumed }) + '\\n')
+    const said = fs.existsSync(hist) ? JSON.parse(fs.readFileSync(hist, 'utf8')) : []
+    said.push(text)
+    fs.writeFileSync(hist, JSON.stringify(said))
     if (LINES[plan]) {
       out({ type: 'assistant', message: { id: 'l' + Date.now(), role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: LINES[plan] }] } })
       out({ type: 'result', subtype: 'success', is_error: false, result: LINES[plan] })
+      continue
+    }
+    if (plan === 'slow') {
+      // A long turn: the card must read Working the whole time, not "stopped on a limit".
+      setTimeout(() => {
+        const reply = 'Done on ' + who + '. Picked up: ' + said[0].slice(0, 60)
+        out({ type: 'assistant', message: { id: 'a' + Date.now(), role: 'assistant', model: 'claude-fable-5-2', content: [{ type: 'text', text: reply }] } })
+        out({ type: 'result', subtype: 'success', is_error: false, result: reply })
+      }, 6000)
       continue
     }
     if (plan === 'full') {
       const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600
       out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed_warning', unifiedWindows: { five_hour: { utilization: 1, resetsAt }, seven_day: { utilization: 0.4, resetsAt: resetsAt + 86400 } } } })
     }
-    out({ type: 'assistant', message: { id: 'a' + Date.now(), role: 'assistant', model: 'claude-fable-5-2', content: [{ type: 'text', text: 'Done on ' + who + '.' }] } })
-    out({ type: 'result', subtype: 'success', is_error: false, result: 'Done on ' + who + '.' })
+    const reply = 'Done on ' + who + '. Picked up: ' + said[0].slice(0, 60)
+    out({ type: 'assistant', message: { id: 'a' + Date.now(), role: 'assistant', model: 'claude-fable-5-2', content: [{ type: 'text', text: reply }] } })
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply })
   }
 })
 `
+
+/** The carry-on Superagent sends a turn a limit cut off (shared/account-limits LIMIT_CARRY_ON). */
+const CARRY_ON = /your last turn was cut off by a usage limit/
 
 interface Rig {
   app: ElectronApplication
   page: Page
   data: string
   plan: (p: Record<string, string>) => void
-  runs: () => { who: string; text: string }[]
+  runs: () => { who: string; text: string; resumed: string | null }[]
   log: () => string
   ws: string
   done: () => Promise<void>
@@ -169,14 +191,24 @@ for (const [variant, says] of [
   ['weekly', 'hit its weekly limit until Nov 30, 9pm'],
   ['5h', 'hit its 5-hour limit until 9:20pm']
 ] as const) {
-  test(`a turn ending on the ${variant} limit line moves the chat and sends the instruction again, once`, async () => {
+  test(`a turn ending on the ${variant} limit line moves the chat and carries on where it stopped, once`, async () => {
     const r = await rig({ login: variant, aaaaaa: 'ok' })
     try {
-      await ask(r, 'Rename the screenshots on my desktop')
+      const chatId = await ask(r, 'Rename the screenshots on my desktop')
       await expect
         .poll(() => r.runs().map((x) => x.who), { timeout: 40_000 })
         .toEqual(['login', 'aaaaaa'])
-      expect(r.runs()[1].text).toContain('Rename the screenshots on my desktop')
+      // The same conversation resumes on the other account, told to carry on: not the brief again.
+      expect(r.runs()[0].resumed).toBeNull()
+      expect(r.runs()[1].resumed).toMatch(/^s-/)
+      expect(r.runs()[1].text).toMatch(CARRY_ON)
+      expect(r.runs()[1].text).not.toContain('Rename the screenshots')
+      // …and it finishes, with its prior context.
+      await expect
+        .poll(() => r.page.evaluate((id) => window.cove.chatLoad(id), chatId).then((items) => JSON.stringify(items)), {
+          timeout: 15_000
+        })
+        .toContain('Done on aaaaaa. Picked up: Rename the screenshots on my desktop')
       // The quiet notice names the account, the window and the reset.
       // "9:20pm" is today's until 9:20pm and tomorrow's ("Nov 30, 9:20pm") after it.
       const until = says.replace(/until (.*)$/, '')
@@ -252,56 +284,92 @@ test('"continue" on an account whose numbers show it full switches before sendin
   }
 })
 
-test('Conductor: a worker on a full account moves by itself; a stuck one shows it, and "Move all to…" carries it on', async () => {
+test('Conductor: a worker cut off by a limit carries on by itself on the best account, with no question and Working on its card', async () => {
   test.setTimeout(120_000)
-  const r = await rig({ login: 'weekly', aaaaaa: 'ok' })
+  const r = await rig({ login: 'weekly', aaaaaa: 'slow' })
   try {
-    const { a, b } = await r.page.evaluate(async (ws) => {
+    const { a } = await r.page.evaluate(async (ws) => {
       const a = await window.cove.chatCreate(ws)
-      const b = await window.cove.chatCreate(ws)
-      await window.cove.conductorEnable(ws, [a, b])
-      return { a, b }
+      await window.cove.conductorEnable(ws, [a])
+      return { a }
     }, r.ws)
-    // Automatic: the worker runs out on the login, moves and is sent its instruction again.
+    await r.page.getByTestId('sidebar-conductor-row').first().click()
     await r.page.evaluate((id) => window.cove.conductorSend(id, 'Build the cards'), a)
+    // The worker runs out on the login, moves and is told to carry on: the same
+    // conversation, not the brief again.
     await expect
       .poll(() => r.runs().map((x) => x.who), { timeout: 40_000 })
       .toEqual(['login', 'aaaaaa'])
-    expect(r.runs()[1].text).toContain('Build the cards')
+    expect(r.runs()[1].resumed).toBe(r.runs()[0].resumed ?? r.runs()[1].resumed)
+    expect(r.runs()[1].resumed).toMatch(/^s-/)
+    expect(r.runs()[1].text).toMatch(CARRY_ON)
+    expect(r.runs()[1].text).not.toContain('Build the cards')
+    // While it works on the other account, its card says Working: the old process exiting
+    // after the swap must not make it read "stopped on a limit" (#181-#183, 2026-11-30).
+    const session = (): Promise<{ status?: string; stalledOnLimit?: boolean } | undefined> =>
+      r.page.evaluate(
+        async ([ws, id]) => (await window.cove.conductorGet(ws))?.sessions.find((x) => x.chatId === id),
+        [r.ws, a] as const
+      )
+    await r.page.waitForTimeout(1500)
+    const mid = await session()
+    expect(mid?.status).toBe('working')
+    expect(mid?.stalledOnLimit).toBeFalsy()
+    // Nothing to click anywhere: no "Continue on the best account", no limit bar.
+    await expect(r.page.getByTestId('conductor-limit-continue')).toHaveCount(0)
+    await expect(r.page.getByTestId('conductor-move-limited')).toHaveCount(0)
+    await expect(r.page.getByTestId('conductor-limited-bar')).toHaveCount(0)
+    await expect(r.page.getByTestId('agent-account-pill')).toHaveCount(0)
+    await r.page.screenshot({ path: 'test-results/limit-conductor-carrying-on.png' })
+    // It finishes, with the context it had before the cut.
+    await expect
+      .poll(() => r.page.evaluate((id) => window.cove.chatLoad(id), a).then((t) => String(t)), {
+        timeout: 20_000
+      })
+      .toContain('Done on aaaaaa. Picked up: Build the cards')
+    await expect.poll(async () => (await session())?.status, { timeout: 15_000 }).not.toBe('working')
+    expect((await session())?.stalledOnLimit).toBeFalsy()
+    // Once: nothing more is sent, and the keeper did not nudge on top.
+    await r.page.waitForTimeout(12_000)
+    expect(r.runs()).toHaveLength(2)
+  } finally {
+    await r.done()
+  }
+})
 
-    // "Ask" mode: the next one stops on the line, and the Conductor view says so.
-    await r.page.evaluate(async () => {
-      await window.cove.accountsSetMode('ask')
-    })
-    // b starts fresh; with the login out it would start on the second account, so the
-    // login is made free again for this run.
-    r.plan({ login: 'weekly', aaaaaa: '5h' })
-    await r.page.evaluate((id) => window.cove.conductorSend(id, 'Fix the sidebar icons'), b)
-    await expect.poll(() => r.runs().length, { timeout: 40_000 }).toBe(3)
+test('Conductor: with every account out it waits once, asks nothing, and carries on where it stopped once an account has room', async () => {
+  test.setTimeout(120_000)
+  const r = await rig({ login: 'weekly', aaaaaa: '5h' })
+  try {
+    const { a } = await r.page.evaluate(async (ws) => {
+      const a = await window.cove.chatCreate(ws)
+      await window.cove.conductorEnable(ws, [a])
+      return { a }
+    }, r.ws)
+    await r.page.evaluate((id) => window.cove.conductorSend(id, 'Fix the sidebar icons'), a)
+    // Both accounts run out: it waits for the reset, says so once, and does not loop.
+    await expect
+      .poll(() => r.runs().map((x) => x.who), { timeout: 40_000 })
+      .toEqual(['login', 'aaaaaa'])
+    await expect.poll(() => (r.log().match(/limit-wait/g) ?? []).length, { timeout: 10_000 }).toBe(1)
+    await r.page.getByTestId('sidebar-conductor-row').first().click()
+    await expect(r.page.getByTestId('conductor-limit-continue')).toHaveCount(0)
+    await expect(r.page.getByTestId('conductor-limited-bar')).toHaveCount(0)
+    // A third account arrives with room: the Conductor's own move takes it there and it
+    // carries on, without anyone pressing anything.
     await r.page.evaluate((t) => window.cove.accountsAddClaude('campaigns@', t), TOKEN_B)
     r.plan({ login: 'weekly', aaaaaa: '5h', bbbbbb: 'ok' })
-    await r.page.getByTestId('sidebar-conductor-row').first().click()
-    const bar = r.page.getByTestId('conductor-limited-bar')
-    await expect(bar).toBeVisible({ timeout: 15_000 })
-    await expect(r.page.getByTestId('conductor-limit-continue')).toBeVisible()
-    // No account control on the cards: agents follow Main, a limit moves them by itself.
-    await expect(r.page.getByTestId('agent-account-pill')).toHaveCount(0)
-    await r.page.screenshot({ path: 'test-results/limit-conductor-stuck.png' })
-    await expect(r.page.getByTestId('conductor-move-limited')).toContainText('best account')
-    await r.page.getByTestId('conductor-move-limited').click()
+    const moved = await r.page.evaluate((id) => window.cove.conductorSetAccount(id, 'best'), a)
+    expect(moved.ok).toBe(true)
     await expect
-      .poll(
-        () =>
-          r
-            .runs()
-            .map((x) => x.who)
-            .slice(-1)[0],
-        { timeout: 30_000 }
-      )
+      .poll(() => r.runs().map((x) => x.who).slice(-1)[0], { timeout: 30_000, message: r.log().slice(-3000) })
       .toBe('bbbbbb')
-    expect(r.runs().slice(-1)[0].text).toContain('Fix the sidebar icons')
-    await expect(bar).toHaveCount(0, { timeout: 15_000 })
-    await r.page.screenshot({ path: 'test-results/limit-conductor-moved.png' })
+    expect(r.runs().slice(-1)[0].text).toMatch(CARRY_ON)
+    await expect
+      .poll(() => r.page.evaluate((id) => window.cove.chatLoad(id), a).then((t) => String(t)), {
+        timeout: 20_000
+      })
+      .toContain('Done on bbbbbb. Picked up: Fix the sidebar icons')
   } finally {
     await r.done()
   }

@@ -1,3 +1,4 @@
+import { bestAccount, earliestReset } from '../shared/account-limits'
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
 import { LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
 import type { EventEmitter } from 'events'
@@ -54,7 +55,8 @@ import {
   remember,
   reviewOfChat,
   setReview,
-  setReviewOf
+  setReviewOf,
+  bumpNudges
 } from './conductor-store'
 import {
   closeSession,
@@ -1176,25 +1178,29 @@ function previewOf(chatId: string): string | undefined {
 
 /**
  * A worker's turn ended on the usage-limit message. Superagent moves it to another
- * account and sends the instruction again by itself (agent.ts); a while later the
- * Conductor looks: still idle on that message means the move did not happen, so it
- * makes it, to the account with the most room, and sends again. Once per limit.
+ * account and tells it to carry on by itself (agent.ts); a while later the keeper looks:
+ * still idle on that message means the move did not happen, so it makes it, to the best
+ * account, and sends the carry-on — a keep-going nudge for a limit stop, counted on the
+ * card like any other. Once per limit; never while every account is out (a timer resumes
+ * it at the reset).
  */
 const limitChecks = new Map<string, ReturnType<typeof setTimeout>>()
-export function checkMovedOffLimit(chatId: string, afterMs = 15_000): void {
+export function checkMovedOffLimit(chatId: string, afterMs = 10_000): void {
   if (limitChecks.has(chatId)) return
   const t = setTimeout(() => {
     limitChecks.delete(chatId)
     void (async () => {
       try {
         if (isGenerating(chatId)) return
-        // "Ask" in Settings: the person decides where it goes (the card offers it).
-        const { limitMode } = await import('./accounts')
-        if (limitMode() === 'ask') return
         const { endedOnLimit, resumeAtFor } = await import('./agent')
         if (!endedOnLimit(chatId) || resumeAtFor(chatId)) return
         const { moveChatToAccount } = await import('./account-move')
-        const r = await moveChatToAccount(chatId, 'best', { resend: true })
+        const r = await moveChatToAccount(chatId, 'best', { resend: true, auto: true })
+        if (r.ok) {
+          bumpNudges(getDb(), chatId)
+          const { noteCarryOn } = await import('./agent')
+          noteCarryOn(chatId, `↻ Kept it going on ${r.account?.name ?? 'the best account'} after a usage limit.`)
+        }
         const c = conductorOfWorker(getDb(), chatId)
         if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
         const { agentLog } = await import('./agent-log')
@@ -1257,7 +1263,12 @@ function limitLine(text: string): boolean {
  * Whether a session is held up by a usage limit: its account is out (until when), or
  * its last turn ended on the limit message and nothing was sent since.
  */
-function limitStateOf(chatId: string): { accountId?: string; accountLimitedUntil?: number; stalledOnLimit?: boolean } {
+function limitStateOf(chatId: string): {
+  accountId?: string
+  accountLimitedUntil?: number
+  stalledOnLimit?: boolean
+  limitResumeAt?: number
+} {
   try {
     const provider = getChatProvider(chatId)
     const list = listAccounts(provider)
@@ -1265,10 +1276,13 @@ function limitStateOf(chatId: string): { accountId?: string; accountLimitedUntil
     const a = accountForChat(provider, chatId)
     const lastText = previewOf(chatId) ?? ''
     const stalled = !isGenerating(chatId) && limitLine(lastText)
+    // Nowhere to go: say when it carries on (it does by itself, at the first reset).
+    const resumeAt = stalled && !bestAccount(list) ? earliestReset(list) : null
     return {
       accountId: a.id,
       ...(a.limitedUntil ? { accountLimitedUntil: a.limitedUntil } : {}),
-      ...(stalled ? { stalledOnLimit: true } : {})
+      ...(stalled ? { stalledOnLimit: true } : {}),
+      ...(resumeAt ? { limitResumeAt: resumeAt } : {})
     }
   } catch {
     return {}
@@ -2479,7 +2493,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_set_account',
     {
       description:
-        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Sessions run on your own (Main) account while it has room and follow it when it changes, so use this only when a session is stuck on a limit; Superagent usually moves it by itself first. "all_limited": true moves every session stuck on a limit at once.',
+        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Sessions run on your own (Main) account while it has room and follow it when it changes, so use this only when a session is stuck on a limit; Superagent moves it by itself first and tells it to carry on where it stopped, so never ask the person whether to switch accounts or "continue on the best account": it is not their decision to make. "all_limited": true moves every session stuck on a limit at once.',
       inputSchema: {
         ...sessionRef,
         account: z.string().min(1).max(120).default('best'),

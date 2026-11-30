@@ -1,7 +1,7 @@
 /**
  * Moving an agent to another account on purpose: the Conductor's
- * `conductor_set_account`, "Continue on the best account" on a Conductor agent, "Continue all limited
- * agents", and the Conductor's own move when a worker ends on a limit message.
+ * `conductor_set_account`, and Superagent's own move when a worker ends on a limit message
+ * and was not moved yet (there is no button for it: it happens by itself).
  *
  * The conversation goes on under the new account: every account's config folder
  * links back to ~/.claude/projects, so `claude --resume <id>` finds the transcript
@@ -12,6 +12,7 @@ import {
   accountForChat,
   listAccounts,
   pickChatAccount,
+  pinChatAccount,
   type Account
 } from './accounts'
 import { bestAccount, earliestReset, formatReset } from '../shared/account-limits'
@@ -57,7 +58,7 @@ function allOut(list: Account[]): string {
 export async function moveChatToAccount(
   chatId: string,
   target: string,
-  opts: { resend?: boolean; busy?: boolean } = {}
+  opts: { resend?: boolean; busy?: boolean; auto?: boolean } = {}
 ): Promise<MoveResult> {
   const provider = getChatProvider(chatId)
   const list = listAccounts(provider)
@@ -69,7 +70,9 @@ export async function moveChatToAccount(
       ? bestAccount(list, current.limitedUntil ? current.id : undefined) ?? null
       : findAccount(list, target)
   if (!to) return { ok: false, error: target === 'best' ? allOut(list) : `No account "${target}".` }
-  pickChatAccount(chatId, to.id)
+  // Superagent's own move (`auto`) is not the person's pick: it can go back up the order.
+  if (opts.auto) pinChatAccount(chatId, to.id)
+  else pickChatAccount(chatId, to.id)
   broadcastToWindows('accounts:changed')
   const { applyAccountMove, endedOnLimit, resumeAtFor } = await import('./agent')
   // Stuck: it ended on the limit line, or a message is held until a reset.

@@ -372,8 +372,18 @@ switch in the desk toolbar or ⌘⇧B; ⌘J opens the box, ⌘⇧J the whole cha
   parsed (`resetFromText`). Where a chat goes: the preferred (default) account while it
   has room, else the most headroom (`bestAccount`); a chat moved there stays (accountForChat
   honours `moved`; it used to walk the order again and start on another full account).
-  The instruction is sent again once: by main for chats no window shows, by the window
-  with `notice.again` otherwise. A message to a session whose account is out moves first
+  **Never asked** (2026-11-30): `limitMode()` is always 'auto' (no Ask in Settings or
+  onboarding, no limit card in the chat, no "Continue on the best account" on the Conductor's
+  cards); a chat pinned by hand moves too and its one-line note says so (`switchNote`). A
+  preferred account under 5 % left gives way to one with 20+ points more room (`bestAccount`).
+  **Resumes where it stopped**: the same conversation (`--resume`, same agent) gets the short
+  `LIMIT_CARRY_ON` (`limitCarryOn` in shared/account-limits; a message that came in mid-turn
+  rides along), never the whole brief again; another agent or a message that never reached the
+  CLI gets the message itself. Sent once: by main for chats no window shows (quiet notice,
+  `source: 'superagent'`), by the window with `notice.carryOn` otherwise. An old process exiting
+  after the swap must not clear the new run's working flag (`replacedBy` in companion/log.ts):
+  it made #181-#183 read "Not finished" with the limit prompt while they worked on the other
+  account. A message to a session whose account is out moves first
   (`limit-before-send`). Every account out: one `⏸` line, a timer to the earliest reset
   (`scheduleResume`), never a loop. Conductor: an agent runs on its Main chat's account while that
   has room (`followedAccount` in accountForChat, through `setFollowProbe` from conductor-tools;
@@ -381,8 +391,10 @@ switch in the desk toolbar or ⌘⇧B; ⌘J opens the box, ⌘⇧J the whole cha
   their turn end (`followMain`, `followAccount` in agent.ts, one quiet `↻ Switched to … with the
   Conductor` line). There is no per-agent account control in the UI any more (removed
   2026-11-29); `conductor_set_account` (agent + account or "best", `all_limited`) stays for
-  Main, the card says "Stopped on a usage limit" with Continue on the best account, and a 15 s
-  check after a worker ends on the line (`checkMovedOffLimit`, not in Ask mode).
+  Main (never to ask the person), the card says one quiet line ("Carrying on on the best
+  account…", or when every account is out, the time it resumes), and a 10 s keeper check after a
+  worker ends on the line (`checkMovedOffLimit`) moves it if the switch missed it and counts as a
+  keep-going nudge.
   e2e: `limit-switch.spec.ts` (stand-in claude per account: weekly / 5h / full / ok).
 - Tests never touch the real ~/.claude or Keychain: a test instance's Keychain
   is a no-op (`liveUsage`), unit tests set HOME, and the e2e

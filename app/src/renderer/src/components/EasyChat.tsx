@@ -11,7 +11,7 @@ import {
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
-import { allOutText, switchedText } from '../../../shared/account-limits'
+import { allOutText, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
@@ -48,7 +48,7 @@ import { chatImageRefs, type ChatImageRef } from '../../../shared/chat-images'
 import { KNOWN_TOOLS } from '../../../shared/known-tools'
 import { CARD_MIME } from './BoardPanel'
 import { useChatBrowser } from '../hooks/useChatBrowser'
-import type { Account, BrowserChoice, LimitNotice } from '../../../preload'
+import type { Account, BrowserChoice } from '../../../preload'
 import {
   fallbackNotice,
   modelFallbackFrom,
@@ -2208,7 +2208,6 @@ export const EasyChat = memo(function EasyChat({
   }, [ready])
   const [agentFailed, setAgentFailed] = useState<boolean | 'missing-cwd'>(false)
   /** The account this chat was on ran dry: the card offering the switch. */
-  const [limitNotice, setLimitNotice] = useState<LimitNotice | null>(null)
   /** Set when the notice lands ahead of the failed result, so that result's ⚠ note stays quiet. */
   const limitPendingRef = useRef(false)
   /**
@@ -5562,7 +5561,7 @@ export const EasyChat = memo(function EasyChat({
   // Browser first: what the floating chat shows (the last messages, whether it
   // works and on what), sent up a few times a second at most; and what is typed
   // there comes back here, to be sent like anything typed in this composer.
-  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk || !!limitNotice
+  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk
   useEffect(() => {
     if (!floating) return
     const t = setTimeout(() => {
@@ -6344,16 +6343,23 @@ export const EasyChat = memo(function EasyChat({
       off?.()
     }
   }, [chatId])
-  const switchAccount = (accountId: string, fallbackText?: string): void => {
-    setLimitNotice(null)
+  const switchAccount = (
+    accountId: string,
+    fallbackText?: string,
+    carryOn?: { text: string; quiet: boolean } | null
+  ): void => {
     pendingSwitchBackRef.current = null
     limitPendingRef.current = false
     void window.cove.accountsSwitch(chatId, accountId)
-    // What was typed here, else what main says the turn was given (a message from the
-    // phone or the Conductor never went through this window's in-flight slot).
+    // The same conversation resumes on the new account: a short carry-on (main's
+    // `limitCarryOn`), never the whole brief again. Without a session to resume, what was
+    // typed here, else what main says the turn was given (a message from the phone or the
+    // Conductor never went through this window's in-flight slot).
     const again =
-      inFlightSendRef.current ??
-      (fallbackText ? { text: fallbackText, images: [], replyTo: undefined } : null)
+      carryOn?.quiet && resumeIdRef.current
+        ? { text: carryOn.text, images: [], replyTo: undefined }
+        : (inFlightSendRef.current ??
+          (fallbackText ? { text: fallbackText, images: [], replyTo: undefined } : null))
     if (again) {
       pendingSendsRef.current.push({
         text: again.text,
@@ -6466,17 +6472,18 @@ export const EasyChat = memo(function EasyChat({
               id: `sys-limit-${Date.now()}`,
               at: Date.now(),
               role: 'assistant',
-              text: `↻ ${switchedText(to.name, n.account.name, n.window, n.until)}`,
+              text: `↻ ${switchNote({ to: to.name, from: n.account.name, window: n.window, until: n.until, pinned: n.pinned })}`,
               system: true
             }
           }
         ])
         // The failed result may still be on its way; let it pass quietly.
-        setTimeout(() => switchAccountRef.current(to.id, n.again), 300)
+        setTimeout(() => switchAccountRef.current(to.id, n.again, n.carryOn), 300)
         return
       }
-      if (n.resumeAt && !n.switchedToAgent) {
-        // Every account is out: one line, and main sends it again at the reset.
+      if (!n.switchedToAgent) {
+        // Every account is out (or, rarely, nowhere was found to go): one line, never a
+        // question; main carries the turn on by itself at the first reset.
         limitPendingRef.current = false
         setItems((prev) =>
           prev.some((it) => it.kind === 'msg' && it.msg.id.startsWith(`sys-allout-${n.resumeAt}`))
@@ -6489,7 +6496,7 @@ export const EasyChat = memo(function EasyChat({
                     id: `sys-allout-${n.resumeAt}-${Date.now()}`,
                     at: Date.now(),
                     role: 'assistant',
-                    text: `⏸ ${allOutText(n.resumeAt ?? null)}`,
+                    text: `⏸ ${allOutText(n.resumeAt ?? n.until ?? null)}`,
                     system: true
                   }
                 }
@@ -6521,11 +6528,7 @@ export const EasyChat = memo(function EasyChat({
           }
         ])
         setTimeout(() => moveToAgentRef.current(agent), 300)
-        return
       }
-      setLimitNotice(n)
-      setGenerating(false)
-      setThinking(false)
     })
   }, [chatId])
   useEffect(() => {
@@ -6533,7 +6536,11 @@ export const EasyChat = memo(function EasyChat({
     // instruction that was cut off.
     return window.cove.onAccountsResume?.((n) => {
       if (n.chatId !== chatId) return
-      const again = inFlightSendRef.current ?? { text: n.text, images: [], replyTo: undefined }
+      // Main's carry-on (quiet) continues the same conversation; otherwise the message.
+      const again =
+        n.quiet || !inFlightSendRef.current
+          ? { text: n.text, images: [], replyTo: undefined }
+          : inFlightSendRef.current
       pendingSendsRef.current.push({
         text: again.text,
         images: again.images,
@@ -6585,7 +6592,6 @@ export const EasyChat = memo(function EasyChat({
    * hit the limit is sent again, as a switch of account does.
    */
   const moveToAgent = (agent: AgentProvider): void => {
-    setLimitNotice(null)
     limitPendingRef.current = false
     const again = inFlightSendRef.current
     pickProvider(agent)
@@ -7102,44 +7108,6 @@ export const EasyChat = memo(function EasyChat({
                 onClick={() => void connectConnector(n)}
               >
                 {connectAsk.busy === n ? 'Connecting…' : `Connect ${n}`}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {limitNotice && (
-        <div className="easy-guard easy-limit" role="alertdialog" aria-modal="false">
-          <div className="easy-guard-head">
-            <span className="easy-guard-shield" aria-hidden>
-              ⏳
-            </span>
-            <strong>
-              {limitNotice.account.name} is out of allowance
-              {limitNotice.until
-                ? ` until ${new Date(limitNotice.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-                : ''}
-            </strong>
-          </div>
-          <p className="easy-handoff-what">
-            {limitNotice.alternatives.length
-              ? 'Carry on with another account? The conversation continues where it is.'
-              : (limitNotice.agents ?? []).length
-                ? `Every ${PROVIDER_LABEL[limitNotice.provider]} account you've added is out. Carry on with ${(limitNotice.agents ?? []).map((a) => PROVIDER_LABEL[a]).join(' or ')}? It gets the conversation so far.`
-                : `Every ${PROVIDER_LABEL[limitNotice.provider]} account you've added is out. Add one under Settings → Agents, or wait for the reset.`}
-          </p>
-          <div className="easy-guard-actions">
-            <button className="easy-guard-deny" onClick={() => setLimitNotice(null)}>
-              Wait
-            </button>
-            <div className="easy-guard-spacer" />
-            {limitNotice.alternatives.slice(0, 3).map((a) => (
-              <button key={a.id} className="easy-guard-trust" onClick={() => switchAccount(a.id)}>
-                Switch to {a.name}
-              </button>
-            ))}
-            {(limitNotice.agents ?? []).map((a) => (
-              <button key={a} className="easy-guard-trust" onClick={() => moveToAgent(a)}>
-                Continue on {PROVIDER_LABEL[a]}
               </button>
             ))}
           </div>

@@ -33,7 +33,8 @@ import {
   exhaustedUntil,
   headroom,
   limitWindowFrom,
-  resetFromText
+  resetFromText,
+  limitCarryOn
 } from '../shared/account-limits'
 import {
   usageFromAntigravity,
@@ -192,6 +193,13 @@ export interface LimitNotice {
    */
   agents: AgentProvider[]
   switchedToAgent: AgentProvider | null
+  /** The chat was pinned to the account that ran out by hand; the note says it moved anyway. */
+  pinned?: boolean
+  /**
+   * What to send once the chat runs again (agent.ts, `limitCarryOn`): a short carry-on for
+   * the same conversation, the message itself for a fresh one.
+   */
+  carryOn?: { text: string; quiet: boolean } | null
 }
 
 export const LOGIN_ID: Record<AgentProvider, string> = {
@@ -363,8 +371,13 @@ export function listAccounts(provider: AgentProvider): Account[] {
   return all
 }
 
+/**
+ * Always Automatic. "Ask" (a dialog offering other accounts on every limit) was removed
+ * on 2026-11-30: "that should not even be asked". A file that still says 'ask' is read
+ * as Automatic; the setting is kept only so an older window's call does nothing harmful.
+ */
 export function limitMode(): LimitMode {
-  return load().mode
+  return 'auto'
 }
 
 export function setLimitMode(mode: LimitMode): void {
@@ -769,8 +782,14 @@ export function reportLimit(
   accountId: string,
   until: number | null,
   window?: string | null,
-  again?: string
+  again?: string,
+  cut?: {
+    again?: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean }
+    resumable: boolean
+  }
 ): LimitNotice {
+  // Pinned by hand (the Account pill, the phone): it still moves, and the note says so.
+  const pinned = !!load().picked[chatId] && load().chats[chatId] === accountId
   const at = markLimited(accountId, until)
   const all = listAccounts(provider)
   const account = all.find((a) => a.id === accountId) ?? all[0]
@@ -829,7 +848,14 @@ export function reportLimit(
       : null,
     mode,
     agents,
-    switchedToAgent
+    switchedToAgent,
+    ...(pinned ? { pinned: true } : {}),
+    ...(cut
+      ? (() => {
+          const c = limitCarryOn(cut.again, cut.resumable && !switchedToAgent)
+          return { carryOn: c ? { text: c.text, quiet: c.quiet } : null }
+        })()
+      : {})
   }
   broadcastToWindows('accounts:limit', notice)
   return notice

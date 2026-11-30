@@ -86,6 +86,13 @@ export interface LimitNotice {
   again?: string
   /** Every account is out: when the first resets; main carries the chat on then. */
   resumeAt?: number | null
+  /** The chat was pinned to the account that ran out by hand; the note says it moved anyway. */
+  pinned?: boolean
+  /**
+   * What to send once the chat runs again: a short carry-on in the same conversation
+   * (`quiet`, Superagent's own words), or the message itself for a fresh one.
+   */
+  carryOn?: { text: string; quiet: boolean } | null
 }
 
 export interface BrowserState {
@@ -1099,7 +1106,7 @@ export interface CoveApi {
   accountsForChat: (provider: Account['provider'], chatId: string) => Promise<Account>
   onAccountsLimit: (cb: (n: LimitNotice) => void) => () => void
   /** An account reset after every one was out: send this again now. */
-  onAccountsResume: (cb: (n: { chatId: string; text: string }) => void) => () => void
+  onAccountsResume: (cb: (n: { chatId: string; text: string; quiet?: boolean }) => void) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
   /** An account this chat was moved off has allowance again: go back to it. */

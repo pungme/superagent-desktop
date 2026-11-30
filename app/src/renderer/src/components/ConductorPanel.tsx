@@ -835,7 +835,6 @@ export function ConductorPanel({
     const actionable =
       !!s.approval ||
       (!!s.ask && s.status !== 'closed') ||
-      !!s.stalledOnLimit ||
       answered.has(s.chatId)
     // A hand-set note keeps its row open: the note is the point of it.
     const slim = !hero && !actionable && !full && resting !== s.chatId && !s.hand?.note
@@ -1110,21 +1109,14 @@ export function ConductorPanel({
           onCheck={() => switchTo(s.chatId)}
         />
         {s.stalledOnLimit && s.status !== 'closed' && (
-          // Superagent moves a stopped agent by itself; this is the rare case it could not yet.
+          // Nothing to click: Superagent moves it to the best account and it carries on by
+          // itself, or, with every account at its limit, at the first reset.
           <div className="cr-limit" data-testid="conductor-account-row">
             <span>
-              Stopped on a usage limit
-              {s.account && s.accountLimitedUntil
-                ? ` (${s.account} is out until ${formatReset(s.accountLimitedUntil)})`
-                : ''}
-              .
+              {s.limitResumeAt
+                ? `Every account is at its limit. It carries on by itself at ${formatReset(s.limitResumeAt)}.`
+                : 'Hit a usage limit. Carrying on on the best account…'}
             </span>
-            <button
-              data-testid="conductor-limit-continue"
-              onClick={() => void window.cove.conductorSetAccount(s.chatId, 'best')}
-            >
-              Continue on the best account
-            </button>
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
@@ -1437,26 +1429,6 @@ export function ConductorPanel({
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}
-          {!mini &&
-            (() => {
-              const stuck = sessions.filter((x) => x.status !== 'closed' && x.stalledOnLimit)
-              if (!stuck.length) return null
-              return (
-                <div className="cd-limited-bar" data-testid="conductor-limited-bar">
-                  <span>
-                    {stuck.length} {stuck.length === 1 ? 'agent' : 'agents'} stopped on a usage
-                    limit.
-                  </span>
-                  <button
-                    data-testid="conductor-move-limited"
-                    title="Each goes to the account with the most room and is sent the instruction it stopped on again"
-                    onClick={() => void window.cove.conductorMoveLimited(workspaceId, 'best')}
-                  >
-                    Continue {stuck.length === 1 ? 'it' : 'all'} on the best account
-                  </button>
-                </div>
-              )
-            })()}
           {flat.length === 0 && (
             <p className="cd-hint" data-testid="conductor-empty">
               {searching && !mini
