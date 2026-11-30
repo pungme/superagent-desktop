@@ -270,6 +270,17 @@ const generating = new Map<string, string | undefined>() // chatId → workspace
 function replacedBy(chatId: string, id: string): boolean {
   return listSessions().some((s) => s.chatId === chatId && s.id !== id)
 }
+/**
+ * The agent's own words or tool calls (not a sub-agent's) arriving while no turn is flagged: a
+ * turn that began without a prompt of ours. A finished background task or sub-agent wakes the
+ * CLI, and a message queued behind the running turn starts its own once the first `result` has
+ * cleared the flag. Either way it is working (2026-11-30: #133 read Waiting while it streamed
+ * 800 tool calls). `result` clears it again.
+ */
+export function startsTurnByItself(event: Record<string, unknown>): boolean {
+  if (event.type !== 'assistant' && event.type !== 'stream_event') return false
+  return !event.parent_tool_use_id
+}
 export function isGenerating(chatId: string): boolean {
   return generating.has(chatId)
 }
@@ -319,6 +330,7 @@ export function startCompanionLog(): void {
     }) => {
       if (!chatId) return
       if (event.type === 'result' && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, false)
+      else if (startsTurnByItself(event) && !replacedBy(chatId, id)) setGenerating(chatId, workspaceId, true)
       let p = projectors.get(id)
       if (!p) {
         p = new TranscriptProjector()

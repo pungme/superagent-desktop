@@ -63,6 +63,8 @@ import {
   logDiverged,
   tailStart,
   record,
+  isGenerating,
+  startsTurnByItself,
   _resetLogForTests
 } from './log'
 
@@ -222,6 +224,36 @@ describe('companion log', () => {
     expect(eventsAfter('c1', 0).events).toEqual([])
     fakeBus.emit('exit', { id: 's2', chatId: 'c1', deliberate: false })
     expect(eventsAfter('c1', 0).events.map((e) => e.data.kind)).toEqual(['notice'])
+  })
+})
+
+describe('a turn that starts by itself (#133, 2026-11-30)', () => {
+  beforeEach(() => {
+    mem.events.clear()
+    mem.owned.clear()
+    _resetLogForTests()
+    logBus.removeAllListeners()
+    startCompanionLog()
+  })
+  const ev = (event: Record<string, unknown>): void => {
+    fakeBus.emit('event', { id: 's1', chatId: 'c1', event })
+  }
+
+  it('is working again when its own words arrive after a result with no new prompt', () => {
+    fakeBus.emit('user', { id: 's1', chatId: 'c1', text: 'audit', images: [], from: 'desktop' })
+    expect(isGenerating('c1')).toBe(true)
+    ev({ type: 'result', subtype: 'success' })
+    expect(isGenerating('c1')).toBe(false)
+    // a finished sub-agent wakes the CLI: a turn with no prompt of ours
+    ev({ type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: 'Task done' }] } })
+    expect(isGenerating('c1')).toBe(true)
+    ev({ type: 'result', subtype: 'success' })
+    expect(isGenerating('c1')).toBe(false)
+  })
+  it('a sub-agent\'s own messages do not start the parent\'s turn', () => {
+    ev({ type: 'assistant', parent_tool_use_id: 'toolu_1', message: { id: 'm2', content: [] } })
+    expect(isGenerating('c1')).toBe(false)
+    expect(startsTurnByItself({ type: 'system', subtype: 'background_tasks_changed' })).toBe(false)
   })
 })
 

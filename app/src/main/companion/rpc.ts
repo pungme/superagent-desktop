@@ -115,6 +115,7 @@ import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
 import { gateIsMacOnly, resolveGate } from '../hooks'
 import { workspaceStatuses } from './status'
 import { isGenerating, logBus, record } from './log'
+import { isChatActive } from './reaper'
 import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
 import { broadcastToWindows } from '../util'
@@ -1487,7 +1488,7 @@ export function listChats(): WireChat[] {
       updatedAt: c.updatedAt,
       pinned: Boolean(c.pinned),
       pinnedAt: c.pinnedAt,
-      live: isGenerating(c.id),
+      live: isChatActive(c.id),
       preview: lastChatPreview(c.id),
       provider: getChatProvider(c.id),
       cwd: c.cwd ?? '',

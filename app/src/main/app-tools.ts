@@ -28,7 +28,7 @@ import {
   setChatTitle,
   updateCalendarEvent
 } from './store'
-import { isGenerating } from './companion/log'
+import { isChatActive } from './companion/reaper'
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 const said = (text: string, isError = false): Result => ({
@@ -82,7 +82,7 @@ function findable(words: string[]): (FindableChat & { running: boolean })[] {
       updatedAt: c.updatedAt,
       saidWords: [...(said.get(c.id)?.words ?? [])],
       snippet: said.get(c.id)?.snippet,
-      running: isGenerating(c.id)
+      running: isChatActive(c.id)
     }))
     .filter((c) => c.projectName)
 }

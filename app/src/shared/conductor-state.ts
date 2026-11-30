@@ -267,6 +267,12 @@ export interface StateInput {
   generating: boolean
   /** Background tasks, Monitors or sub-agents of its still live. */
   background: number
+  /**
+   * Of those, the sub-agents running in the background. Its own turn has ended, but they are
+   * doing its work right now (2026-11-30, #133: nine audit agents running, the card said
+   * Waiting): that is Working, not a wait.
+   */
+  subAgents?: number
   /** Conductor is about to look at its idle turn and may send it on (or just did). */
   keeperPending?: boolean
   /** Conductor's keep-going note ("Needs you: …" / "Stopped: …"), cleared when it works again. */
@@ -304,6 +310,16 @@ export interface AgentStatus {
  * The one place that says which state an agent is in, and why. Waiting is anything whose turn
  * ended while its work is not finished; Done is a finished report with no task still alive.
  */
+/**
+ * Is anything of the agent's actually running? Its turn, or sub-agents doing its work after the
+ * turn ended. THE one definition: the card state, the stall detector, the watches, the Active
+ * count, the honest-Done check and the phone's list all ask this (2026-11-30: each asked
+ * `isGenerating` alone and called an agent with nine running sub-agents Waiting / not working).
+ */
+export function isActive(i: { generating: boolean; subAgents?: number }): boolean {
+  return i.generating || (i.subAgents ?? 0) > 0
+}
+
 export function agentStatus(i: StateInput): AgentStatus {
   const saved = i.saved?.state
   const savedWhy = i.saved?.why || undefined
@@ -318,6 +334,12 @@ export function agentStatus(i: StateInput): AgentStatus {
     return {
       state: 'needs-you',
       why: saved === 'needs-you' && savedWhy ? savedWhy : 'asks you to choose'
+    }
+  // Its turn is over but its sub-agents are mid-task: the work goes on, the card says so.
+  if (isActive(i))
+    return {
+      state: 'working',
+      why: i.subAgents === 1 ? 'its sub-agent is running' : `${i.subAgents} sub-agents running`
     }
   const s = agentStatusQuiet(i, saved, savedWhy)
   // Nothing on the card to act on: never Needs you. Say "check it" quietly instead.
@@ -390,6 +412,46 @@ function agentStatusQuiet(
   return { state: 'waiting', why: saved === 'idle' ? savedWhy || 'not finished' : 'not finished' }
 }
 
+/**
+ * What a wait is on, in plain words after "Waiting": "for a build slot", "for your reply". The
+ * short reasons the judges save ("build slot", "a reply", "your go") are nouns; the agent's own
+ * "WAITING ON <x>" words are used as they are.
+ */
+const WAIT_PHRASES: Record<string, string> = {
+  'build slot': 'for a build slot',
+  cpu: 'for the Mac to calm down',
+  'e2e run': 'for the e2e run',
+  notarization: 'for notarization',
+  tests: 'for the tests',
+  ci: 'for CI',
+  deploy: 'for the deploy',
+  build: 'for the build',
+  review: 'for the review',
+  'a reply': 'for a reply',
+  'background task': 'for a background task',
+  'your answer': 'for your reply',
+  'your go': 'for your go',
+  'your decision': 'for your decision',
+  'your check': 'for you to check it',
+  access: 'for access from you',
+  'conductor nudge': 'for Conductor to send it on',
+  'a new message': 'for it to pick up a new message',
+  'usage limit': 'for the usage limit to reset',
+  'no done line': "it hasn't said it is done"
+}
+export function waitPhrase(why?: string): string {
+  const w = (why ?? '').trim().replace(/[.\s]+$/, '')
+  const key = w.toLowerCase()
+  if (!w || key === 'not finished' || key === 'later' || key === 'stopped' || key === 'no report')
+    return 'stopped before finishing'
+  if (WAIT_PHRASES[key]) return WAIT_PHRASES[key]
+  // Already a sentence ("stopped on an error"): not a thing to wait for.
+  if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its)\b/i.test(w)) return w
+  if (/^\d+ new messages$/.test(key)) return 'for it to pick up the new messages'
+  if (/^(?:for|on|until)\s/i.test(w)) return 'for ' + w.replace(/^(?:for|on|until)\s+/i, '')
+  return `for ${w}`
+}
+
 export function agentState(i: StateInput): AgentState {
   return agentStatus(i).state
 }
@@ -430,7 +492,7 @@ export function honestDone(i: {
   if (i.generating) return { done: false, why: 'it is working' }
   if (i.lastTurn === 'limit') return { done: false, why: 'its last turn stopped on a usage limit' }
   if (i.lastTurn === 'error') return { done: false, why: 'its last turn stopped on an error' }
-  if (i.lastTurn === 'stopped') return { done: false, why: 'it was stopped before it finished' }
+  if (i.lastTurn === 'stopped') return { done: false, why: 'it was stopped before finishing' }
   if (i.background > 0)
     return { done: false, why: `${i.background} background task${i.background === 1 ? ' is' : 's are'} still running` }
   if (i.unread > 0)

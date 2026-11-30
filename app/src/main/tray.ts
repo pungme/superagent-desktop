@@ -13,7 +13,7 @@ import {
   kvGet
 } from './store'
 import { detectProjectIcon, iconKvKey } from './project-icon'
-import { isGenerating } from './companion/log'
+import { isChatActive } from './companion/reaper'
 import { dotProjects } from './dot-projects'
 import { askToOpen } from './open-request'
 import { bringAppForward } from './app-hotkey'
@@ -49,7 +49,7 @@ function currentState(): TrayState {
   const statuses = [...workspaceStatuses().values()]
   if (statuses.includes('needs-you')) return 'needs-you'
   if (statuses.includes('working')) return 'working'
-  return listAllChats().some((c) => isGenerating(c.id)) ? 'working' : 'idle'
+  return listAllChats().some((c) => isChatActive(c.id)) ? 'working' : 'idle'
 }
 
 let shown = ''
@@ -177,7 +177,7 @@ function chatItems(): Electron.MenuItemConstructorOptions[] {
         ...c,
         computer,
         project: computer ? 'Computer' : (names.get(c.workspaceId) ?? ''),
-        running: isGenerating(c.id)
+        running: isChatActive(c.id)
       }
     })
     .filter((c) => c.project)

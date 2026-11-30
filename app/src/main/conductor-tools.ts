@@ -166,6 +166,7 @@ import {
   judgeReply,
   honestDone,
   legacyStatus,
+  isActive,
   STATE_RULES_VERSION,
   STATUS_LINE_RULE,
   ASK_RULE,
@@ -257,8 +258,18 @@ export function setBulkDeleteProbe(fn: typeof bulkDelete): void {
  * `background_tasks_changed`); handed in by index.ts like the probes above.
  */
 let backgroundOf: (chatId: string) => number = () => 0
-export function setBackgroundProbe(fn: (chatId: string) => number): void {
+export function setBackgroundProbe(fn: (chatId: string) => number, subAgents?: (chatId: string) => number): void {
   backgroundOf = fn
+  if (subAgents) subAgentsOf = subAgents
+}
+/** Of those, the sub-agents: while they run the agent is Working, though its own turn ended. */
+let subAgentsOf: (chatId: string) => number = () => 0
+/**
+ * Whether anything of this chat's agent is running now (shared/conductor-state.ts `isActive`):
+ * the one question every surface asks instead of `isGenerating` alone.
+ */
+export function activeNow(chatId: string): boolean {
+  return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOf(chatId) })
 }
 
 /**
@@ -322,6 +333,7 @@ function statusOfRow(
     ask: !closed && !generating && pendingAskOf(r.chatId) !== undefined,
     generating,
     background,
+    subAgents: closed || generating ? 0 : Math.min(background, subAgentsOf(r.chatId)),
     keeperPending: !closed && !generating && keeperPending(r.chatId),
     keepNote: r.keepNote,
     saved: r.saved,
@@ -598,7 +610,7 @@ export async function considerLanding(
       unmerged: git.unmerged ?? 0,
       approx: git.approx,
       files: git.files ?? [],
-      idle: !isGenerating(chatId) && !approvals.has(chatId),
+      idle: !activeNow(chatId) && !approvals.has(chatId),
       verdict: judgeIdle(reply, { hasOpenApproval: approvals.has(chatId) }).kind,
       reply,
       others: others.map((x) => ({ title: x.title, files: x.files ?? [] })),
@@ -929,7 +941,7 @@ function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
       chatId: r.chatId,
       title: r.title,
       ticket: r.ticket,
-      working: isGenerating(r.chatId),
+      working: r.closedAt == null && activeNow(r.chatId),
       idleSince: r.updatedAt,
       state,
       stateWhy: why,
@@ -997,7 +1009,7 @@ export function closePromiseQuietly(workspaceId: string, key: string): boolean {
  */
 export async function verifyAgent(r: SessionRow): Promise<string> {
   const name = `${r.ticket != null ? ticketLabel(r.ticket) + ' ' : ''}${r.title || 'Untitled'}`
-  const generating = isGenerating(r.chatId)
+  const generating = activeNow(r.chatId)
   const verdict = honestDone({
     reply: lastReplyOf(r.chatId) ?? '',
     unread: generating ? 0 : unreadOf(r.chatId),
@@ -1064,7 +1076,7 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
   const closed = r.closedAt != null
   const { state, why } = statusOfRow(r)
   return {
-    working: !closed && isGenerating(chatId),
+    working: !closed && activeNow(chatId),
     closed,
     state,
     why,
@@ -1935,7 +1947,7 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
 /** Agents of this project working now (not closed, mid-turn): the Conductor allows ACTIVE_MAX. */
 function activeAgents(workspaceId: string): number {
   try {
-    return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && isGenerating(r.chatId)).length
+    return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && activeNow(r.chatId)).length
   } catch {
     return 0
   }
@@ -2607,7 +2619,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         unmerged: git.unmerged,
         branch: git.branch,
         how,
-        generating: isGenerating(s.chatId)
+        generating: activeNow(s.chatId)
       })
       if (!gate.ok)
         return said(
@@ -2948,7 +2960,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       chats.set(r.chatId, {
         name: `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim(),
         finished: r.closedAt != null || r.saved?.state === 'done',
-        working: isGenerating(r.chatId)
+        working: activeNow(r.chatId)
       })
     const path = getWorkspace(ws)?.path
     return { chats, roots: path ? [path] : [] }

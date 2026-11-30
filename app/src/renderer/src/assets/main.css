@@ -20591,6 +20591,12 @@ html[data-win-hidden] .cd-tree *::after {
 .cr-pill {
   margin-left: auto;
   white-space: nowrap;
+  min-width: 0;
+}
+.cr-pill-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
 }
 .cr-pill.idle,
 .cr-pill.closed {
@@ -21612,3 +21618,19 @@ body.cd-resizing * {
   color: #0a64d8;
 }
 /* ===== end Lightbox gallery ===== */
+
+/* A wait names what it waits on: its chip gets its own line under the title, the same on every
+   card, so a long reason never squeezes the title to one letter ("S…") on some and not others. */
+.cd-tree.cards .cr-top .cr-pill.waiting {
+  order: 9;
+  flex-basis: auto;
+  margin-left: 0;
+  margin-right: auto;
+  max-width: 100%;
+}
+.cd-tree.cards .cr-top .cr-pill.waiting .cr-pill-t {
+  max-width: 100%;
+}
+.cd-tree.cards .cr-top:has(.cr-pill.waiting) .cr-title {
+  flex-basis: calc(100% - 36px);
+}

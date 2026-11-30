@@ -7,7 +7,7 @@
 import { ACTIVE_MAX, WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
-import { STATE_WORD, type AgentState } from './conductor-state'
+import { STATE_WORD, waitPhrase, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
 import { describeApproval, type ApprovalWords } from './approval-words'
 
@@ -763,10 +763,14 @@ export function groupOf(s: Pick<ConductorSession, 'status' | 'state'>): SessionG
   return st === 'idle' ? 'waiting' : st
 }
 
-/** "Waiting · build slot", "Done · not on main yet", "Needs you": the pill's words. */
+/** "Waiting for a build slot", "Done · not on main yet", "Needs you": the pill's words. */
 export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
   const g = groupOf(s)
-  const why = g === 'waiting' || g === 'done' ? s.stateWhy : undefined
+  if (g === 'waiting') {
+    const p = waitPhrase(s.stateWhy)
+    return p.startsWith('for ') ? `Waiting ${p}` : `Waiting · ${p}`
+  }
+  const why = g === 'done' ? s.stateWhy : undefined
   return why ? `${GROUP_LABEL[g]} · ${why}` : GROUP_LABEL[g]
 }
 

@@ -3,7 +3,7 @@ import { EventEmitter } from 'events'
 
 const h = vi.hoisted(() => ({
   bus: null as unknown as EventEmitter,
-  sessions: [] as { id: string; owned: boolean }[],
+  sessions: [] as { id: string; owned: boolean; chatId?: string }[],
   stopped: [] as string[]
 }))
 vi.mock('../agent', async () => {
@@ -16,7 +16,7 @@ vi.mock('../agent', async () => {
   }
 })
 
-const { startReaper, _resetReaperForTests } = await import('./reaper')
+const { startReaper, subAgentsOfChat, _resetReaperForTests } = await import('./reaper')
 
 describe('the reaper for chats the phone started', () => {
   beforeEach(() => {
@@ -76,5 +76,28 @@ describe('the reaper for chats the phone started', () => {
     })
     vi.advanceTimersByTime(12 * 60_000)
     expect(h.stopped).toEqual(['agy'])
+  })
+
+  it('counts a chat\'s running sub-agents apart from its shell tasks', () => {
+    startReaper()
+    h.sessions.push({ id: 's1', owned: false, chatId: 'c1' })
+    h.bus.emit('event', {
+      id: 's1',
+      event: {
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [
+          { task_id: 'a', task_type: 'local_agent' },
+          { task_id: 'b', task_type: 'local_agent' },
+          { task_id: 'c', task_type: 'local_bash' }
+        ]
+      }
+    })
+    expect(subAgentsOfChat('c1')).toBe(2)
+    h.bus.emit('event', {
+      id: 's1',
+      event: { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'c', task_type: 'local_bash' }] }
+    })
+    expect(subAgentsOfChat('c1')).toBe(0)
   })
 })

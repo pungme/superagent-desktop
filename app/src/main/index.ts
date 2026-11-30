@@ -193,7 +193,7 @@ import {
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently, handleRpc } from './companion/rpc'
-import { backgroundOfChat, trackBackground } from './companion/reaper'
+import { backgroundOfChat, subAgentsOfChat, trackBackground } from './companion/reaper'
 
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
@@ -506,7 +506,7 @@ app.whenReady().then(async () => {
     setTypingProbe((id) => Date.now() - (typedAt.get(id) ?? 0) < 120_000 && !!draftOf(id).trim())
   }
   trackBackground()
-  setBackgroundProbe(backgroundOfChat)
+  setBackgroundProbe(backgroundOfChat, subAgentsOfChat)
   watchConductor(logBus, hookBus)
   // Old finished agents: looked at once a day while the Mac is idle and calm (never at launch, never
   // in a test run).

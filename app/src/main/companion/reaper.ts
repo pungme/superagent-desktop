@@ -1,5 +1,6 @@
 import { agentBus, listSessions, stopAgent } from '../agent'
 import { isGenerating } from './log'
+import { isActive } from '../../shared/conductor-state'
 import { liveTaskIds, type LiveTask } from '../../shared/bg-tasks'
 
 /**
@@ -16,6 +17,8 @@ const lastActivity = new Map<string, number>()
  * without a word to the main stream; idle by events is not idle then.
  */
 const liveBackground = new Map<string, number>()
+/** Of those, the sub-agents (task_type local_agent) per session, from the same event. */
+const liveSubAgents = new Map<string, number>()
 /** Sub-agents announced as working in the background and not yet finished, per session. */
 const backgroundAgents = new Map<string, Set<string>>()
 let timer: ReturnType<typeof setInterval> | null = null
@@ -30,7 +33,11 @@ export function trackBackground(): void {
   tracking = true
   agentBus.on('event', ({ id, event }: { id: string; event?: Record<string, unknown> }) => {
     if (event?.type === 'system' && event.subtype === 'background_tasks_changed')
+    {
+      const tasks = (event as { tasks?: LiveTask[] }).tasks
       liveBackground.set(id, liveTaskIds(event as { tasks?: LiveTask[] }).size)
+      liveSubAgents.set(id, (tasks ?? []).filter((t) => t.task_type === 'local_agent').length)
+    }
     // A sub-agent said to be running in the background, and its end. Antigravity
     // reports nothing else: its parent sits silent while its sub-agents work, and
     // a funding search was stopped half-way as "idle" (2026-11-25).
@@ -49,6 +56,7 @@ export function trackBackground(): void {
   })
   agentBus.on('exit', ({ id }: { id: string }) => {
     liveBackground.delete(id)
+    liveSubAgents.delete(id)
     backgroundAgents.delete(id)
   })
 }
@@ -99,6 +107,23 @@ export function backgroundOfChat(chatId: string): number {
   return n
 }
 
+/**
+ * Sub-agents of this chat running in the background: its turn may have ended while they do its
+ * work, which the Conductor shows as Working, not Waiting.
+ */
+export function subAgentsOfChat(chatId: string): number {
+  let n = 0
+  for (const s of listSessions())
+    if (s.chatId === chatId)
+      n += Math.max(liveSubAgents.get(s.id) ?? 0, backgroundAgents.get(s.id)?.size ?? 0)
+  return n
+}
+
+/** Anything of this chat's agent running (turn or sub-agents): shared/conductor-state.ts `isActive`. */
+export function isChatActive(chatId: string): boolean {
+  return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOfChat(chatId) })
+}
+
 /** Tests only: a fresh reaper, on whatever clock the test runs. */
 export function _resetReaperForTests(): void {
   if (timer) clearInterval(timer)
@@ -107,5 +132,6 @@ export function _resetReaperForTests(): void {
   agentBus.removeAllListeners()
   lastActivity.clear()
   liveBackground.clear()
+  liveSubAgents.clear()
   backgroundAgents.clear()
 }
