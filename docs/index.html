@@ -4634,9 +4634,9 @@
         if (line) c.q(k + "-l").textContent = line;
       });
       const leadScene = (m) => ({
-        w: m ? 400 : 1200, h: m ? 850 : 680, end: 13900, hold: 2600, p0: m ? [330, 800] : [1100, 760],
+        w: m ? 400 : 1200, h: m ? 850 : 680, end: 10000, hold: 2600, p0: m ? [330, 800] : [1100, 760],
         html: () => `<div class="ld-win${m ? " ld-m" : ""}"><div class="ld-top"><div class="g-tl"><i></i><i></i><i></i></div>${PI("shop")}<span class="pj">shop-web</span><span class="ld-cd"><i></i>Conductor</span><span class="ld-need off"${K("need")}><i></i>1 needs you</span></div><div class="ld-body"><div class="ld-chat"><div class="ld-chh">Main</div><div class="g-stream">` +
-          U("Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", "u1") +
+          U("Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", "u1", false) +
           A("Three separate pieces, so three agents, each on its own branch. I'll only come to you if one needs a decision.", "a1") +
           [["s1", "Plans table", "#201"], ["s2", "Stripe checkout", "#202"], ["s3", "Mobile nav", "#203"]].map(([k, n, h]) => `<div class="ld-start g-hide"${K(k)}><b>✦ Started</b><span>${n}</span><em>${h}</em></div>`).join("") +
           `<div class="ld-esc g-hide"${K("esc")}><span><b>Stripe checkout</b> asks which currency to charge.</span><em>Answer on its card →</em></div>` +
@@ -4647,9 +4647,7 @@
           LDC("c3", "phone", "Mobile nav", "Measuring the nav at 320 pt", 203, "mobile-nav") +
           `</div></div></div></div>`,
         steps: () => [
-          type(300, "in", "Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", 32),
-          send(3100, "in", "u1"),
-          stream(3450, 750, "a1"),
+          stream(3800, 700, "a1"),
           cls(4300, "col", "on"),
           show(4700, "s1"), show(4700, "c1"), html(4700, "cnt", "1"),
           show(5050, "s2"), show(5050, "c2"), html(5050, "cnt", "2"),
@@ -4673,7 +4671,7 @@
           ldPct(11250, 12400, "c1", 72, 100), ldState(12400, "c1", "dn", "Done · on main", "Merged plans-table"),
           html(12400, "sum", "<i style=\"background:#34a853\"></i>3 done"),
           stream(12700, 900, "a2"),
-        ],
+        ].map((s) => ({ ...s, at: s.at - 3900 })),
       });
       scenes.lead = leadScene(false);
       scenes["lead-m"] = leadScene(true);
