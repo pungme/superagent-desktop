@@ -674,3 +674,9 @@ html[data-win-hidden] .cd-insp *::before {
 .workspace-view.docked .split-side-chat {
   flex-basis: 100% !important;
 }
+/* The Conductor's number after the title, quiet. */
+.of-tip-num {
+  color: var(--text-secondary);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}

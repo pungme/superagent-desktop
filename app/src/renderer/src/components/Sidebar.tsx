@@ -2595,6 +2595,11 @@ function ConductorRow({
             <>
               <span className="sc-label">{line.label}</span>
               <span className="sc-what">{line.title}</span>
+              {row.lead?.ticket != null && (
+                <span className="sc-num" data-testid="sidebar-conductor-num">
+                  #{row.lead.ticket}
+                </span>
+              )}
               {line.more > 0 && <span className="sc-more">+{line.more}</span>}
             </>
           )}

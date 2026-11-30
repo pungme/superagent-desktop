@@ -19782,6 +19782,27 @@ button.easy-run-agent {
   color: var(--text-primary);
 }
 .cr.closed .cr-title { color: var(--text-secondary); }
+/* A title with the Conductor's number after it ("Backend latency fix #142"): the words are cut,
+   the number never is. */
+.cr-title:has(> .cr-tnum) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.cr-title-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-tnum {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 0.85em;
+  font-weight: 400;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
 .cr-when {
   flex: none;
   font-size: 11px;
@@ -21105,8 +21126,13 @@ body.cd-resizing * {
   font-variant-numeric: tabular-nums;
 }
 .sc-label,
-.sc-more {
+.sc-more,
+.sc-num {
   flex: none;
+}
+/* The lead agent's Conductor number, after its title: the title gives way, never the number. */
+.sc-num {
+  color: var(--text-tertiary);
 }
 .sc-what {
   flex: 0 1 auto;

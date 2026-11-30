@@ -716,7 +716,9 @@ export function ConductorPanel({
           }),
           pics.length
         ) || (s.ask ? s.ask.question || 'Asks you something' : '')
-    const num = key ?? (s.ticket != null ? ticketLabel(s.ticket) : '')
+    // The #number sits after the title (AgentNumber); the line under it keeps only a tracker key.
+    const num = key ?? ''
+    const label = [key, s.ticket != null ? ticketLabel(s.ticket) : ''].filter(Boolean).join(' · ')
     const title = titleWithoutKey(s.title) || 'Untitled'
     const inspect = (): void => {
       setPicked(s.chatId)
@@ -741,7 +743,7 @@ export function ConductorPanel({
         <button
           className="cr-open"
           onClick={inspect}
-          title={`${num ? num + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
+          title={`${label ? label + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
         >
           <i
             className={`cr-dot ${grp}${reported[s.chatId] ? ' shift' : ''}`}
@@ -757,7 +759,10 @@ export function ConductorPanel({
           <span className="cr-main">
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} size={22} />
-              <span className="cr-title">{title}</span>
+              <span className="cr-title">
+                <span className="cr-title-t">{title}</span>
+                <AgentNumber s={s} />
+              </span>
               <span
                 className={`cd-pill cr-pill ${grp}`}
                 data-testid="conductor-pill"
@@ -950,7 +955,11 @@ export function ConductorPanel({
             {/* Row 1: tile · title · progress and the status pill. */}
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} size={20} />
-              <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              <span className="cr-title">
+                <span className="cr-title-t">{titleWithoutKey(s.title) || 'Untitled'}</span>
+                {/* Slim rows only (agent-cards.css): an open card has it in its meta line. */}
+                <AgentNumber s={s} />
+              </span>
               {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
               {pillWords && (
                 <span
@@ -1621,5 +1630,21 @@ export function ConductorPanel({
         </div>
       </div>
     </div>
+  )
+}
+
+/** The Conductor's own number for an agent ("#205"), quiet, right after its title on the one-line
+ *  rows, so the agent the Conductor names can be found on the list. Never truncated: the title
+ *  gives way first. */
+function AgentNumber({ s }: { s: ConductorSession }): React.JSX.Element | null {
+  if (s.ticket == null) return null
+  return (
+    <span
+      className="cr-tnum"
+      data-testid="conductor-agent-number"
+      title="The number the Conductor uses for this agent"
+    >
+      {ticketLabel(s.ticket)}
+    </span>
   )
 }

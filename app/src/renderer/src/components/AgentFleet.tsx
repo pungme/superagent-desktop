@@ -171,7 +171,8 @@ function Tip({
   step,
   status,
   here,
-  nudge
+  nudge,
+  num
 }: {
   at: { x: number; y: number }
   title: string
@@ -180,6 +181,8 @@ function Tip({
   /** The agent open below. */
   here?: boolean
   nudge?: { label: string; title: string; last?: string } | null
+  /** The Conductor's number for it ("#205"), after the title. */
+  num?: string
 }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [x, setX] = useState(at.x)
@@ -195,7 +198,10 @@ function Tip({
       role="tooltip"
       data-testid="fleet-tip"
     >
-      <b>{title}</b>
+      <b>
+        {title}
+        {num && <span className="of-tip-num"> {num}</span>}
+      </b>
       {here && <em className="of-tip-here">Open now</em>}
       <span className={`of-tip-step ${status}`}>
         <i />
@@ -427,6 +433,7 @@ export function AgentFleetStrip({
         <Tip
           at={tip}
           title={titleWithoutKey(tipOf.title) || 'Untitled'}
+          num={tipOf.ticket != null ? ticketLabel(tipOf.ticket) : undefined}
           step={tipStep(tipOf, busy[tipOf.chatId]?.doing)}
           here={tipOf.chatId === openId}
           status={groupOf(tipOf)}
