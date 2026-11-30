@@ -176,19 +176,19 @@ test('real data: Conductor receipts fit, do not replay, card toolbar is safe', a
       if (OUT) await card.screenshot({ path: join(OUT, `${project}-card-hover.png`) })
 
       // Closed filter: the clean-up row lines up with the search box.
-      const menu = page.getByTestId('conductor-filter-menu').first()
+      const menu = page.locator('[data-testid=conductor-filter-menu]:visible').first()
       const seg = page.locator('[data-testid=conductor-filters] > :not(.af-ghost) button', {
         hasText: 'Closed'
       })
       const pick = async (f: string, label: string): Promise<void> => {
-        if (await menu.isVisible().catch(() => false)) await menu.selectOption(f)
+        if ((await menu.count()) > 0) await menu.selectOption(f)
         else
           await page
             .locator('[data-testid=conductor-filters] > :not(.af-ghost) button', { hasText: label })
             .first()
             .click()
       }
-      if ((await seg.count()) || (await menu.isVisible().catch(() => false))) {
+      if ((await seg.count()) || (await menu.count()) > 0) {
         await pick('closed', 'Closed')
         await page.waitForTimeout(600)
         const x = await page.evaluate(() => {
@@ -204,6 +204,28 @@ test('real data: Conductor receipts fit, do not replay, card toolbar is safe', a
         if (x.tools != null && x.search != null)
           expect(Math.abs(x.tools - x.search)).toBeLessThanOrEqual(2)
         await shoot(`${project}-closed`)
+        // The trash on a closed card asks first; Cancel leaves everything as it was.
+        await pick('active', 'All')
+        await page.waitForTimeout(600)
+        const trashes = page.locator('[data-testid=conductor-delete]:not([disabled])')
+        report[`${project} trash enabled / disabled`] = [
+          await trashes.count(),
+          await page.locator('[data-testid=conductor-delete][disabled]').count()
+        ]
+        const lastCard = page.locator('.cr[data-chat]:visible').last()
+        await lastCard.getByRole('button', { name: 'Show details' }).first().click({ force: true })
+        await page.waitForTimeout(800)
+        const trash = lastCard.locator('[data-testid=conductor-delete]:not([disabled])').first()
+        if (await trash.isVisible().catch(() => false)) {
+          report[`${project} trash title`] = await trash.getAttribute('title')
+          await trash.dispatchEvent('click')
+          const dlg = page.getByTestId('bulk-confirm')
+          await expect(dlg).toBeVisible({ timeout: 10_000 })
+          report[`${project} delete dialog`] = await dlg.innerText()
+          await shoot(`${project}-delete-confirm`)
+          await page.getByTestId('bulk-cancel').click()
+          await expect(dlg).toHaveCount(0)
+        }
         await pick('active', 'All')
       }
     }
