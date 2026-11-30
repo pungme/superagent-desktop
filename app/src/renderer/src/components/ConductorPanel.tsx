@@ -78,6 +78,12 @@ const STATUS_COLOR: Record<string, string> = {
   idle: '#8b8f99'
 }
 
+/** Cards drawn in the frame a filter is picked; the rest follow in the next. */
+const FIRST_CARDS = 40
+
+/** Each project's last Conductor answer, shared by the full list and the compact column. */
+const lastStates = new Map<string, { state: ConductorState | null; json: string }>()
+
 /**
  * A project's Conductor: the Main chat you keep writing to, and the worker sessions it has
  * started and routes to. Here you see them, open one to read or answer it, connect a chat that
@@ -92,7 +98,11 @@ export function ConductorPanel({
   /** Compact cards in the column right of the chat (a page, To-dos or Files are open). */
   mini?: boolean
 }): React.JSX.Element {
-  const [state, setState] = useState<ConductorState | null | undefined>(undefined)
+  // The last answer for this project, drawn at once when the view comes back (the read takes
+  // 50+ ms on main with hundreds of agents); the fresh read replaces it a moment later.
+  const [state, setState] = useState<ConductorState | null | undefined>(
+    () => lastStates.get(workspaceId)?.state
+  )
   const [allUnlinked, setAllUnlinked] = useState(false)
   const [pulling, setPulling] = useState(false)
   const [pullError, setPullError] = useState('')
@@ -106,6 +116,18 @@ export function ConductorPanel({
   }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useAgentFilter(workspaceId)
+  // A filter picked: its first cards in the click's frame, the rest the frame after (306 closed
+  // cards were one 70 ms task before anything changed on screen).
+  const [cap, setCap] = useState(Infinity)
+  useEffect(() => {
+    if (cap === Infinity) return
+    let t = 0
+    const raf = requestAnimationFrame(() => (t = window.setTimeout(() => setCap(Infinity))))
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearTimeout(t)
+    }
+  }, [cap])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // What an expanded card adds (its last report whole, steps, instruction, commits), read on open.
   const details = useCardDetails(state?.sessions ?? [], expanded)
@@ -278,12 +300,19 @@ export function ConductorPanel({
   }, [inspecting, shown, switchTo])
 
   // Only a changed answer re-renders the column (it was a new object every five seconds).
-  const lastJson = useRef('')
+  const lastJson = useRef(lastStates.get(workspaceId)?.json ?? '')
+  // The cached answer on screen is not news: the first fresh one is what the entrance and the
+  // status pulses compare against, as when the view had nothing to draw (so it is set even when
+  // it reads the same).
+  const cachedState = useRef(state)
   const load = useCallback(() => {
     void window.cove.conductorGet(workspaceId).then((next) => {
       const json = JSON.stringify(next)
-      if (json === lastJson.current) return
+      const first = cachedState.current !== undefined
+      cachedState.current = undefined
+      if (json === lastJson.current && !first) return
       lastJson.current = json
+      lastStates.set(workspaceId, { state: next, json })
       setState(next)
     })
   }, [workspaceId])
@@ -300,7 +329,7 @@ export function ConductorPanel({
   }, [workspaceId, load])
 
   useEffect(() => {
-    if (!state) return
+    if (!state || state === cachedState.current) return
     const ids = state.sessions.filter((x) => x.status !== 'closed').map((x) => x.chatId)
     if (seen.current === null) {
       seen.current = new Set(ids)
@@ -394,7 +423,7 @@ export function ConductorPanel({
   // A cue that came before its row did (a fresh agent) runs once the row is on screen; a status
   // that changed (finished, needs you) sends a pulse back to the Conductor.
   useLayoutEffect(() => {
-    if (!state) return
+    if (!state || state === cachedState.current) return
     if (pending.current.length) flush()
     const was = prevKey.current
     const next = new Map<string, string>()
@@ -1169,7 +1198,10 @@ export function ConductorPanel({
             )}
             <AgentFilters
               value={filter}
-              onChange={setFilter}
+              onChange={(f) => {
+                setFilter(f)
+                setCap(FIRST_CARDS)
+              }}
               counts={counts}
               waitingWhy={waitingReasons(state.sessions)}
               compact={mini}
@@ -1309,7 +1341,7 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {flat.map((s, i) => {
+              {flat.slice(0, cap).map((s, i) => {
                 // A thin quiet label where a group starts (Needs you, Working, Waiting, Done) when
                 // the list holds more than one group; not in the compact column or a search.
                 const g = groupOf(s)

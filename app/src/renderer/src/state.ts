@@ -159,15 +159,27 @@ export function branchSlug(text: string): string {
  */
 const SEEN_KEY = 'cove.chatSeen'
 
+// Parsed once and kept: `movedSinceSeen` runs in store selectors and on every sidebar row's
+// render, and parsing the whole map each time was 99 ms of a 108 ms click (opening an agent).
+// Another window of the app writing it arrives as a `storage` event.
+let seenCache: Record<string, number> | null = null
+if (typeof window !== 'undefined')
+  window.addEventListener('storage', (e) => {
+    if (e.key === SEEN_KEY || e.key === null) seenCache = null
+  })
+
 function readSeen(): Record<string, number> {
+  if (seenCache) return seenCache
   try {
-    return JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') as Record<string, number>
+    seenCache = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}') as Record<string, number>
   } catch {
-    return {}
+    seenCache = {}
   }
+  return seenCache
 }
 
 function writeSeen(seen: Record<string, number>): void {
+  seenCache = seen
   try {
     localStorage.setItem(SEEN_KEY, JSON.stringify(seen))
   } catch {

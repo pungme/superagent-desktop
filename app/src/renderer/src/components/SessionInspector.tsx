@@ -28,7 +28,10 @@ function useDock(
   useLayoutEffect(() => {
     if (!on) return
     let raf = 0
-    const measure = (): void => {
+    // While following a move (the view's slide), the docked desk is moved by its style directly
+    // and the store hears only the end: a store update per frame rendered the desk ~30 times
+    // while the agent's chat was mounting.
+    const measure = (live = false): void => {
       const el = slot.current
       const desk = el?.closest<HTMLElement>('.workspace-view') ?? null
       const cb = containingBlock(desk?.parentElement ?? null)
@@ -36,23 +39,35 @@ function useDock(
       const r = el.getBoundingClientRect()
       const c = cb.getBoundingClientRect()
       if (r.width < 2 || r.height < 2) return setDock(null)
-      setDock({
-        ws: workspaceId,
-        chatId,
-        rect: {
-          x: r.left - c.left - cb.clientLeft + cb.scrollLeft,
-          y: r.top - c.top - cb.clientTop + cb.scrollTop,
-          w: r.width,
-          h: r.height
-        }
-      })
+      const rect = {
+        x: r.left - c.left - cb.clientLeft + cb.scrollLeft,
+        y: r.top - c.top - cb.clientTop + cb.scrollTop,
+        w: r.width,
+        h: r.height
+      }
+      const cur = useStore.getState().dock
+      const docked =
+        live && cur?.chatId === chatId && cur.ws === workspaceId
+          ? cb.querySelector<HTMLElement>(
+              `.workspace-view.docked[data-desk="${CSS.escape(chatId)}"]`
+            )
+          : null
+      if (docked) {
+        docked.style.left = `${rect.x}px`
+        docked.style.top = `${rect.y}px`
+        docked.style.width = `${rect.w}px`
+        docked.style.height = `${rect.h}px`
+        return
+      }
+      setDock({ ws: workspaceId, chatId, rect })
     }
     // Follow the slot through the view's slide, resizes and the panels moving around it.
     const follow = (ms: number): void => {
       const until = performance.now() + ms
       const tick = (): void => {
-        measure()
-        if (performance.now() < until) raf = requestAnimationFrame(tick)
+        const more = performance.now() < until
+        measure(more)
+        if (more) raf = requestAnimationFrame(tick)
       }
       cancelAnimationFrame(raf)
       tick()

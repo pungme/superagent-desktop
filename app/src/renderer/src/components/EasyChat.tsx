@@ -2171,7 +2171,11 @@ function usageLine(a: Account | null | undefined): string | null {
     .join(' · ')
 }
 
-export function EasyChat({
+/**
+ * Memoized (its props are plain values): the desk around it renders again when its own layout
+ * moves (an opened agent sliding into place), and the whole chat with it did nothing new.
+ */
+export const EasyChat = memo(function EasyChat({
   cwd,
   workspaceId,
   chatId,
@@ -3061,11 +3065,24 @@ export function EasyChat({
       (patch) => window.cove.chatSavePatch(chatId, patch)
     )
   }
+  // The last few items, drawn while the whole transcript loads (a long agent's is 6-60 MB and
+  // several hundred ms away). Only drawn: `items`, what saves and what reports, stays empty
+  // until the whole one lands, as before.
+  const [tail, setTail] = useState<Item[] | null>(null)
   useEffect(() => {
     let alive = true
     // Saving stays blocked until this chat's own transcript has landed, so an
     // empty first render can never be written over real data.
     hydratedRef.current = false
+    setTail(null)
+    void window.cove
+      .chatLoadTail?.(chatId)
+      .then((json) => {
+        if (!alive || hydratedRef.current || !json) return
+        const last = JSON.parse(json) as Item[]
+        if (Array.isArray(last) && last.length) setTail(last)
+      })
+      .catch(() => undefined)
     window.cove
       .chatLoadSnapshot(chatId)
       .then(({ json, revision }) => {
@@ -3074,6 +3091,7 @@ export function EasyChat({
         if (!Array.isArray(saved))
           throw new Error('Saved transcript is unreadable; original retained.')
         transcriptWriter.current = makeWriter(saved, revision)
+        setTail(null)
         setItems(saved)
         // This chat wanted its own checkout but git refused (no commits yet, or
         // an index it won't branch from). Say so once, inline — a small system
@@ -3098,7 +3116,9 @@ export function EasyChat({
         setPersistenceError('')
       })
       .catch((error) => {
-        if (alive) setPersistenceError(`Could not load conversation: ${error.message}`)
+        if (!alive) return
+        setTail(null)
+        setPersistenceError(`Could not load conversation: ${error.message}`)
       })
     return () => {
       alive = false
@@ -5842,7 +5862,8 @@ export function EasyChat({
   )
   // The transcript rows, recomputed only when the items actually change — not on
   // every keystroke/timer render of the surrounding component.
-  const rows = useMemo(() => toRows(items), [items])
+  const shownItems = tail && items.length === 0 ? tail : items
+  const rows = useMemo(() => toRows(shownItems), [shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes
@@ -6894,12 +6915,12 @@ export function EasyChat({
             </div>
           )}
           {showMore && !(toolbarSlot && visible) && renderMore(false)}
-          {items.length === 0 && (ready || suspended) && (
+          {shownItems.length === 0 && (ready || suspended) && (
             <div className="easy-empty">
               <p>Tell {agentName} what you&rsquo;d like to build or change.</p>
             </div>
           )}
-          {items.length === 0 && !ready && !suspended && !agentFailed && (
+          {shownItems.length === 0 && !ready && !suspended && !agentFailed && (
             <div className="easy-empty">Starting Claude…</div>
           )}
           {vrows.length > 0 && (
@@ -6992,7 +7013,7 @@ export function EasyChat({
         {/* Its own strip under the transcript, not floating over it: drawn over the scroll area
           it always sat on some line of text (the reviewer caught it on the Conductor's). The
           strip shrinks the view from the bottom only, so what you are reading does not move. */}
-        {!atBottom && items.length > 0 && (
+        {!atBottom && shownItems.length > 0 && (
           <div className="easy-scrolldown-bar">
             <button className="easy-scrolldown" onClick={scrollToBottom} title="Scroll to bottom">
               ↓
@@ -8487,4 +8508,4 @@ export function EasyChat({
       )}
     </div>
   )
-}
+})

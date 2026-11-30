@@ -62,3 +62,30 @@ describe('an image named in a reply', () => {
     ).toBeNull()
   })
 })
+
+describe('the async file list', () => {
+  it('lists exactly what the synchronous walk lists, budget and links included', async () => {
+    const { listProjectFiles, listProjectFilesAsync } = await import('./files')
+    const { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } = await import('fs')
+    const { tmpdir } = await import('os')
+    const { join } = await import('path')
+    const root = mkdtempSync(join(tmpdir(), 'cove-list-'))
+    try {
+      for (let d = 0; d < 6; d++) {
+        mkdirSync(join(root, `d${d}`, 'deep', 'er'), { recursive: true })
+        for (let f = 0; f < 5; f++) writeFileSync(join(root, `d${d}`, `f${f}.ts`), 'x')
+        writeFileSync(join(root, `d${d}`, 'deep', 'er', 'z.md'), 'x')
+      }
+      mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true })
+      writeFileSync(join(root, 'node_modules', 'pkg', 'i.js'), 'x')
+      symlinkSync(join(root, 'd0'), join(root, 'link'))
+      symlinkSync(join(root, 'gone'), join(root, 'dangling'))
+      for (const max of [8000, 20, 7]) {
+        expect(await listProjectFilesAsync(root, max)).toEqual(listProjectFiles(root, max))
+      }
+      expect(listProjectFiles(root)).toContain('d3/deep/er/z.md')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})

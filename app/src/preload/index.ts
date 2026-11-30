@@ -911,6 +911,8 @@ export interface CoveApi {
   ) => Promise<boolean>
   registerTranscriptFlusher: (flush: () => Promise<void>) => () => void
   chatLoadSnapshot: (chatId: string) => Promise<TranscriptSnapshot>
+  /** The last few items, for a chat that is opening to draw at once (JSON, or null). */
+  chatLoadTail: (chatId: string) => Promise<string | null>
   chatSavePatch: (chatId: string, patch: TranscriptPatch) => Promise<TranscriptAck>
   chatLoad: (chatId: string) => Promise<string | null>
   /** The model THIS conversation runs on; null/'' means the app's default. */
@@ -1944,6 +1946,7 @@ const cove: CoveApi = {
     }
   },
   chatLoadSnapshot: (chatId) => ipcRenderer.invoke('chat:load-snapshot', chatId),
+  chatLoadTail: (chatId) => ipcRenderer.invoke('chat:load-tail', chatId),
   chatSavePatch: (chatId, patch) => ipcRenderer.invoke('chat:save-patch', chatId, patch),
   chatLoad: (chatId) => ipcRenderer.invoke('chat:load', chatId),
   chatSetModel: (chatId, model) => ipcRenderer.invoke('chat:set-model', chatId, model),

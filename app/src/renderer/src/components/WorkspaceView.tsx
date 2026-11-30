@@ -63,6 +63,10 @@ export function WorkspaceView({
       ? dockAll
       : null
   const setDockFocused = useStore((s) => s.setDockFocused)
+  // The same object while the slot holds still, so the docked desk (memoized) renders only when
+  // it moves.
+  const dockRect = dock?.rect
+  const dockProp = useMemo(() => (dockRect ? { rect: dockRect } : undefined), [dockRect])
   // The agents last opened in the Conductor stay mounted too, as the last few chats you were in
   // do: switching to another agent must not stop this one's session.
   const [dockedRecent, setDockedRecent] = useState<string[]>([])
@@ -131,7 +135,7 @@ export function WorkspaceView({
               }
               hidden={c.id !== activeChatId && !docked}
               plain={plain}
-              dock={docked ? { rect: dock!.rect } : undefined}
+              dock={docked ? dockProp : undefined}
             />
           </ErrorBoundary>
         )

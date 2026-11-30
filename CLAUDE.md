@@ -541,6 +541,20 @@ e2e: `context-menu.spec.ts`.
   the kept ≤1600 px copy instead of the original when it is current; `worktree:list` runs once per
   project at a time (`coalesce.ts`: callers during a run share one follow-up run). The browser process's
   % in `memory.log` counts every thread (V8 GC workers too); the JS profile shows the main thread only.
+- **The click budget** (`e2e/perf/click-perf.spec.ts`, report in `.superagent/keep/click-perf/`): every
+  everyday click (sidebar → Conductor, Conductor → an agent, agent → agent, back, Conductor ↔ a chat, the
+  Browser / Files / To-do panes, the Closed filter) paints its new view in < 100 ms median and < 250 ms
+  worst (`PERF=1 COVE_PERF_DATA=…`; 20 rounds; React commits and the components that started each
+  re-render come from a devtools hook; `PERF_CLICK_PROFILE=<dir>` saves renderer and main CPU profiles,
+  `PERF_CLICK_PROFILE_RUN=all` one per run). What it took (2026-11-30, opening an agent 458 → ~95 ms):
+  `movedSinceSeen` parsed the whole seen-map from localStorage on every call (it runs in store selectors
+  and every sidebar row); an opening chat drew nothing until its whole transcript (6-60 MB) came over
+  IPC, so it draws the last 40 items first (`chat:load-tail`, read-only on main; `items` and saving
+  wait for the whole one); the Conductor list and a desk's Main id are remembered per project and drawn
+  at once; `ChatDesk` and `EasyChat` are memoized; the docked agent follows its slot's slide by style,
+  not a store update per frame; `messageCount` counts on from the last seq instead of a COUNT over every
+  agent's history; `files:list` is async and shared per folder; hot SQL in store.ts is prepared
+  once (`stmt`). Keep new per-click work off main and out of render.
 - **Resource governor** (`governor.ts`, `heavy-gate.ts`, `shared/heavy-jobs.ts`): an agent's heavy shell
   command (type check, build, test suite, e2e, install, xcodebuild; parsed by `shared/shell-parts.ts`,
   quoted text never counts, named test files and type checks do not wait) takes one of a few slots in the

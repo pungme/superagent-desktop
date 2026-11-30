@@ -964,19 +964,39 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
   }
 }
 
-const countCache = new Map<string, { at: number; n: number }>()
-/** Messages in a conversation (the person's and the agent's), counted at most every 10 s. */
+const countCache = new Map<string, { at: number; full: number; seq: number; n: number }>()
+const recountAfter = (): number => 30 * 60_000 + Math.random() * 30 * 60_000
+/**
+ * Messages in a conversation (the person's and the agent's), looked at most every 10 s. Counted
+ * on from the last event seen (events only append, seq = max + 1; a clear starts again at 1):
+ * a COUNT over every agent's whole history each time the cache ran out stalled the main process
+ * ~100 ms with 336 agents, in the middle of a click. Counted again in full now and then (30-60
+ * min, spread so they never all come at once).
+ */
 function messageCount(chatId: string): number {
   const hit = countCache.get(chatId)
-  if (hit && Date.now() - hit.at < 10_000) return hit.n
+  const now = Date.now()
+  if (hit && now - hit.at < 10_000) return hit.n
   try {
-    const r = getDb()
+    const db = getDb()
+    const top = (
+      db
+        .prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM chat_events WHERE chatId = ?')
+        .get(chatId) as { s: number }
+    ).s
+    if (hit && top === hit.seq && now < hit.full) {
+      hit.at = now
+      return hit.n
+    }
+    const grow = hit && top > hit.seq && now < hit.full
+    const r = db
       .prepare(
-        "SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND kind IN ('user', 'assistant')"
+        "SELECT COUNT(*) AS n FROM chat_events WHERE chatId = ? AND seq > ? AND seq <= ? AND kind IN ('user', 'assistant')"
       )
-      .get(chatId) as { n: number }
-    countCache.set(chatId, { at: Date.now(), n: r.n })
-    return r.n
+      .get(chatId, grow ? hit.seq : 0, top) as { n: number }
+    const n = grow ? hit.n + r.n : r.n
+    countCache.set(chatId, { at: now, full: grow ? hit.full : now + recountAfter(), seq: top, n })
+    return n
   } catch {
     return 0
   }

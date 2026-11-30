@@ -1,6 +1,7 @@
 import {
   initTranscripts,
   loadTranscript,
+  readTranscriptTail,
   readTranscript,
   saveTranscriptPatch,
   transcriptRequest
@@ -61,6 +62,21 @@ let db: Database.Database
 /** Shared connection to cove.db. Call after initStore() has run (during app startup). */
 export function getDb(): Database.Database {
   return db
+}
+
+/**
+ * A prepared statement, kept: the Conductor's list asks getChat / getChatProvider / kvGet for every
+ * agent on every read, and compiling the same SQL each time was half of that read (336 agents:
+ * 29 ms of ~60 in prepare). Only for plain .get/.all (no pluck/raw/iterate, which change or hold
+ * the statement). Kept per connection, so a re-opened store compiles again.
+ */
+const prepared = new WeakMap<Database.Database, Map<string, Database.Statement>>()
+function stmt(sql: string): Database.Statement {
+  let m = prepared.get(db)
+  if (!m) prepared.set(db, (m = new Map()))
+  let st = m.get(sql)
+  if (!st) m.set(sql, (st = db.prepare(sql)))
+  return st
 }
 
 const COLORS = ['#8b8ff8', '#6ee7b7', '#fbbf24', '#f472b6', '#60a5fa', '#fb923c']
@@ -759,11 +775,9 @@ export interface ChatRow {
 }
 
 export function getChat(chatId: string): ChatRow | undefined {
-  const row = db
-    .prepare(
+  const row = stmt(
       'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito FROM chats WHERE id = ?'
-    )
-    .get(chatId) as ChatRow | undefined
+    ).get(chatId) as ChatRow | undefined
   return row ? { ...row, provider: toProvider(row.provider) } : undefined
 }
 
@@ -778,7 +792,7 @@ export function getChat(chatId: string): ChatRow | undefined {
  * what makes a new chat started from the phone honour the picker on the Mac.
  */
 export function getChatProvider(chatId: string): AgentProvider {
-  const row = db.prepare('SELECT provider, claudeSessionId FROM chats WHERE id = ?').get(chatId) as
+  const row = stmt('SELECT provider, claudeSessionId FROM chats WHERE id = ?').get(chatId) as
     { provider: string | null; claudeSessionId: string | null } | undefined
   if (row?.provider) return toProvider(row.provider)
   if (row?.claudeSessionId) return 'claude'
@@ -1080,11 +1094,9 @@ export function firstUserText(chatId: string): string | null {
 }
 
 export function lastChatPreview(chatId: string): string | null {
-  const row = db
-    .prepare(
+  const row = stmt(
       "SELECT data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT 1"
-    )
-    .get(chatId) as { data: string } | undefined
+    ).get(chatId) as { data: string } | undefined
   if (!row) return null
   try {
     const text = String((JSON.parse(row.data) as { text?: string }).text ?? '')
@@ -1408,7 +1420,7 @@ export function watchKv(fn: (key: string) => void): void {
 
 /** A mirrored renderer setting (localStorage → kv), or undefined. */
 export function kvGet(key: string): string | undefined {
-  const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(key) as
+  const row = stmt('SELECT value FROM kv WHERE key = ?').get(key) as
     { value: string } | undefined
   return row?.value
 }
@@ -2629,6 +2641,7 @@ function registerStoreIpcTail(): void {
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
+  ipcMain.handle('chat:load-tail', (_e, chatId: string) => readTranscriptTail(chatId))
   ipcMain.handle('chat:save-patch', async (_e, chatId: string, patch: TranscriptPatch) => {
     const ack = await saveTranscriptPatch(chatId, patch)
     db.prepare('UPDATE chats SET updatedAt=? WHERE id=?').run(Date.now(), chatId)

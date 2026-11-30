@@ -1,4 +1,4 @@
-import { useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
 import { BrowserTabs } from './BrowserTabs'
@@ -59,7 +59,15 @@ export interface DeskTile {
  * focused window of a split; the only one otherwise). `hidden`: mounted but not
  * shown — a busy or recent conversation keeping its agent alive.
  */
-export function ChatDesk({
+/** Each project's Main chat, as last answered: a desk that mounts draws the Conductor view at once. */
+const mainIds = new Map<string, string | null>()
+
+/**
+ * Memoized: WorkspaceView renders again on every frame an opened agent's slot moves (the dock's
+ * rect), and every mounted desk with it, each with its whole chat; only the one whose props
+ * changed needs to.
+ */
+export const ChatDesk = memo(function ChatDesk({
   ws,
   chatId,
   visible = true,
@@ -91,13 +99,18 @@ export function ChatDesk({
   const activeChatId = chatId
   // The Conductor's Main chat shows as the Conductor view (the mockup): Main on the left, its
   // sessions on the right, instead of a chat with a side panel.
-  const [conductorMainId, setConductorMainId] = useState<string | null>(null)
+  const [conductorMainId, setConductorMainId] = useState<string | null>(
+    () => mainIds.get(ws.id) ?? null
+  )
   useEffect(() => {
     let alive = true
     const load = (): void => {
       void window.cove
         .conductorMainId(ws.id)
-        .then((id) => alive && setConductorMainId(id))
+        .then((id) => {
+          mainIds.set(ws.id, id)
+          if (alive) setConductorMainId(id)
+        })
         .catch(() => undefined)
     }
     load()
@@ -1397,7 +1410,7 @@ export function ChatDesk({
       )}
     </div>
   )
-}
+})
 
 /** Narrower than this, a window of a split shows its page or simulator as a mini. */
 export const MINI_BELOW = 900

@@ -173,6 +173,33 @@ export function readTranscript(id: string): string | undefined {
   })()
 }
 
+/**
+ * The last few items of a conversation, read at once on the main process's read-only connection
+ * (one indexed range, a few dozen rows): what a chat that is opening draws while the worker reads
+ * the whole transcript, which for a long agent is 6-60 MB and several hundred ms over IPC. Only
+ * ever drawn: the chat saves nothing until the whole one has landed. Null when the conversation
+ * is not in the new store yet (the worker moves it on its first load).
+ */
+export function readTranscriptTail(id: string, max = TAIL_ITEMS): string | null {
+  if (!reader) return null
+  try {
+    return reader.transaction(() => {
+      const st = reader!.prepare('SELECT length FROM transcripts WHERE id=?').get(id) as
+        { length: number } | undefined
+      if (!st || st.length === 0) return null
+      const rows = reader!
+        .prepare(
+          'SELECT data FROM transcript_items WHERE chatId=? AND position>=? ORDER BY position'
+        )
+        .all(id, Math.max(0, st.length - max)) as { data: string }[]
+      return '[' + rows.map((r) => r.data).join(',') + ']'
+    })()
+  } catch {
+    return null
+  }
+}
+const TAIL_ITEMS = 40
+
 export function resetTranscripts(): Promise<void> {
   return worker ? transcriptRequest('reset') : Promise.resolve()
 }

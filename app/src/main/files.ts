@@ -17,6 +17,7 @@ import {
 } from 'fs'
 import { join, relative, basename, dirname, extname, resolve, sep, isAbsolute } from 'path'
 import { homedir } from 'os'
+import { promises as fsp } from 'fs'
 import { isRepoSet, setMembers } from './repo-set'
 import { setBackgroundCountProbe } from './hooks'
 import {
@@ -142,6 +143,67 @@ export function listProjectFiles(root: string, max = 8000): string[] {
     level = next
   }
   return out.sort()
+}
+
+/**
+ * listProjectFiles without holding the main process: the same walk (level by level, the same
+ * budget, links, depth and result), but each directory is read asynchronously, a level's
+ * directories at once, and entries come with their type (no lstat per file). Every chat that
+ * mounts asks for its folder's files (@-mentions), so opening an agent walked the project on the
+ * main thread (~60 ms of a click); one walk per folder is shared for a few seconds.
+ */
+export async function listProjectFilesAsync(root: string, max = 8000): Promise<string[]> {
+  const out: string[] = []
+  const followLinks = isRepoSet(root)
+  let level: { dir: string; depth: number }[] = [{ dir: root, depth: 0 }]
+  while (level.length && out.length < max) {
+    const next: { dir: string; depth: number }[] = []
+    const read = await Promise.all(
+      level.map(({ dir }) => fsp.readdir(dir, { withFileTypes: true }).catch(() => null))
+    )
+    for (let i = 0; i < level.length && out.length < max; i++) {
+      const { dir, depth } = level[i]
+      const entries = read[i]
+      if (!entries) continue
+      for (const ent of entries) {
+        if (out.length >= max) break
+        if (SKIP_DIRS.has(ent.name)) continue
+        const full = join(dir, ent.name)
+        let isDir = ent.isDirectory()
+        let isFile = ent.isFile()
+        if (ent.isSymbolicLink()) {
+          if (!followLinks || depth > 0) continue
+          try {
+            const st = await fsp.stat(full)
+            isDir = st.isDirectory()
+            isFile = st.isFile()
+          } catch {
+            continue // dangling
+          }
+        }
+        if (isDir) {
+          out.push(relative(root, full) + '/')
+          if (depth + 1 <= MAX_DEPTH) next.push({ dir: full, depth: depth + 1 })
+        } else if (isFile) {
+          out.push(relative(root, full))
+        }
+      }
+    }
+    level = next
+  }
+  return out.sort()
+}
+
+const listed = new Map<string, { at: number; files: Promise<string[]> }>()
+/** One walk per folder for LIST_FRESH_MS: every chat that mounts asks for its folder's files. */
+const LIST_FRESH_MS = 15_000
+export function listProjectFilesShared(root: string): Promise<string[]> {
+  const hit = listed.get(root)
+  if (hit && Date.now() - hit.at < LIST_FRESH_MS) return hit.files
+  const files = listProjectFilesAsync(root)
+  listed.set(root, { at: Date.now(), files })
+  for (const [k, v] of listed) if (Date.now() - v.at >= LIST_FRESH_MS) listed.delete(k)
+  return files
 }
 
 /**
@@ -1250,7 +1312,7 @@ export function registerFilesIpc(): void {
     }
   })
 
-  ipcMain.handle('files:list', (_e, root: string) => listProjectFiles(root))
+  ipcMain.handle('files:list', (_e, root: string) => listProjectFilesShared(root))
   ipcMain.handle('files:complete', (_e, prefix: string) => completePath(prefix))
   // Finder drops onto the file tree: copy into the project (folders included),
   // renaming on collision rather than overwriting someone's work.
