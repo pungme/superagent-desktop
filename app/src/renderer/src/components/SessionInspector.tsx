@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AgentFilter, ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
-import { fleetOrder, sameRect, useCue } from '../lib/agent-fleet'
+import { fleetOrder, ownsDock, sameRect, useCue } from '../lib/agent-fleet'
 import { MacBusyLine } from './MacBusy'
 import type { ConductorLoad } from '../../../shared/conductor-load'
 
@@ -29,8 +29,12 @@ function useDock(
     if (!on) return
     let raf = 0
     let misses = 0
+    // Only this inspector's own dock is ever cleared. A Conductor desk kept mounted in the
+    // background (another project, a recent chat) keeps its inspector and this check: when it
+    // cleared whatever dock there was, the agent open on screen blanked every 500 ms, and more so
+    // the longer the app ran and the more projects' agents had been opened (beta.83, 2026-11-30).
     const empty = (): void => {
-      if (++misses >= 2) setDock(null)
+      if (++misses >= 2 && ownsDock(useStore.getState().dock, workspaceId, chatId)) setDock(null)
     }
     // While following a move (the view's slide), the docked desk is moved by its style directly
     // and the store hears only the end: a store update per frame rendered the desk ~30 times
@@ -101,7 +105,7 @@ function useDock(
       window.removeEventListener('resize', onMove)
       window.removeEventListener('cove:layout-moved', onMove)
       const d = useStore.getState().dock
-      if (d?.chatId === chatId) setDock(null)
+      if (ownsDock(d, workspaceId, chatId)) setDock(null)
     }
   }, [workspaceId, chatId, on, slot, setDock])
 }

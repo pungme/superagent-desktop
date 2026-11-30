@@ -138,3 +138,12 @@ export function sameRect(
     Math.abs(a.h - b.h) < 0.5
   )
 }
+
+/** Whether the dock in the store is this inspector's (its project and its agent): only then may it clear it. */
+export function ownsDock(
+  dock: { ws: string; chatId: string } | null | undefined,
+  workspaceId: string,
+  chatId: string
+): boolean {
+  return !!dock && dock.ws === workspaceId && dock.chatId === chatId
+}
