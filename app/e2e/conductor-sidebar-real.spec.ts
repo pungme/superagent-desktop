@@ -76,7 +76,9 @@ test('real data: the sidebar Conductor rows', async () => {
       await section.evaluate((e) => e.scrollIntoView({ block: 'nearest' }))
       const raw = (await section.boundingBox())!
       const top = Math.max(0, raw.y)
-      const box = { ...raw, y: top, height: raw.height - (top - raw.y) }
+      // Only what the window shows: a long list runs past its bottom edge.
+      const bottom = Math.min(raw.y + raw.height, page.viewportSize()?.height ?? 900)
+      const box = { ...raw, y: top, height: bottom - top }
       const scale = await page.evaluate(() => devicePixelRatio)
       await page.screenshot({ path })
       const r = (n: number): string => String(Math.round(n * scale))
@@ -268,7 +270,10 @@ test('real data: the sidebar Conductor rows', async () => {
             chatId: `fake-${name}-${k++}`,
             title: lead && lead[0] === state && i === 0 ? lead[1] : `${name} task ${k}`,
             ticket: 100 + k,
-            state
+            state,
+            icon: ['feature', 'bug', 'design', 'test', 'backend', 'phone', 'release', 'research'][
+              k % 8
+            ]
           })
       return {
         workspaceId: pick(p),

@@ -3,6 +3,8 @@ import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
+import { AgentIcon } from './AgentIcon'
+import { isAgentTopic, type AgentTopic } from '../../../shared/conductor'
 import {
   leadLine,
   overviewText,
@@ -2583,7 +2585,6 @@ function ConductorRow({
             {row.total}
           </span>
         </span>
-        <AgentStrip agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
         <span
           className={`sidebar-conductor-count ${line.kind}`}
           data-testid="sidebar-conductor-count"
@@ -2598,24 +2599,33 @@ function ConductorRow({
             </>
           )}
         </span>
+        <AgentStack agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
       </span>
     </div>
   )
 }
 
-const STRIP = { cell: 11, gap: 3, plus: 24, max: 8 }
+/** An icon key from the overview; one this build does not know reads as the neutral tile. */
+const agentTopicOf = (k: string | undefined): AgentTopic => (isAgentTopic(k) ? k : 'default')
+
+/** Agent cards: 20px, each starting 16px after the one before (they overlap by 4, so every icon
+ *  stays whole); "+N" sits 4px after the last one and is up to 24px wide (32 = 24 + 4 + the 4 of
+ *  overlap it does not have). */
+const STACK = { cell: 20, step: 16, plus: 32, max: 8 }
 
 /**
- * A project's agents as small rectangles, like mini agent cards: amber for needs you, a soft pulse
- * for working, muted for waiting, faded for done. As many as fit (at most 8), then "+N". Hover one
- * for its title and state; click it to open that agent.
+ * A project's agents as a stack of small cards, fanned left to right like a hand of cards: each
+ * shows its topic icon (the same one its card in the Conductor shows) and its state: an amber ring
+ * when it needs you (the only colour), a small pulsing dot when it works, a dashed edge for Later,
+ * faded when done. As many as fit (at most 8), then "+N". Hover lifts one and shows its title and
+ * state; a click opens that agent.
  */
-function AgentStrip({
+function AgentStack({
   agents,
   total,
   openAgent
 }: {
-  agents: { chatId: string; title: string; ticket: number | null; state: string }[]
+  agents: OverviewAgent[]
   total: number
   openAgent: (chatId: string) => void
 }): React.JSX.Element {
@@ -2631,17 +2641,18 @@ function AgentStrip({
     return () => ro.disconnect()
   }, [])
   const count = Math.max(total, agents.length)
-  const shown = width ? stripFit(count, width, STRIP) : Math.min(count, STRIP.max)
+  const shown = width ? stripFit(count, width, STACK) : Math.min(count, STACK.max)
   const visible = agents.slice(0, shown)
   const more = count - visible.length
   return (
-    <span ref={ref} className="sc-strip" data-testid="sidebar-conductor-strip">
-      {visible.map((a) => (
+    <span ref={ref} className="sc-stack" data-testid="sidebar-conductor-strip">
+      {visible.map((a, i) => (
         <button
           key={a.chatId}
           type="button"
           tabIndex={-1}
-          className={`sc-agent ${stripKind(a.state)}`}
+          className={`sc-card ${stripKind(a.state)}`}
+          style={{ zIndex: visible.length - i }}
           data-testid="sidebar-conductor-agent"
           data-state={a.state}
           title={`${a.title.trim() || 'Untitled'}${a.ticket ? ` · #${a.ticket}` : ''} — ${stripStateWord(a.state)}`}
@@ -2650,7 +2661,9 @@ function AgentStrip({
             e.stopPropagation()
             openAgent(a.chatId)
           }}
-        />
+        >
+          <AgentIcon topic={agentTopicOf(a.icon)} size={20} glyph={12} named={false} />
+        </button>
       ))}
       {more > 0 && <span className="sc-plus">+{more}</span>}
       {count === 0 && <span className="sc-empty" />}

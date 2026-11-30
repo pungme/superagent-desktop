@@ -102,14 +102,18 @@ describe('the Conductor row: agent rectangles', () => {
     expect(stripKind('working')).toBe('busy')
   })
   it('fits the width: all when they fit, else room for +N, never more than max', () => {
-    const o = { cell: 11, gap: 3, plus: 22, max: 8 }
+    // 20px cards overlapping by 6 (a step of 14), "+N" 24px.
+    const o = { cell: 20, step: 14, plus: 24, max: 8 }
     expect(stripFit(0, 200, o)).toBe(0)
-    expect(stripFit(4, 200, o)).toBe(4)
-    expect(stripFit(17, 200, o)).toBe(8)
-    // 118 px: 11*6 + 3*5 = 81, + 3 + 22 = 106 fits; 7 would be 120.
+    // 4 cards: 20 + 3 * 14 = 62.
+    expect(stripFit(4, 62, o)).toBe(4)
+    // 61 px: 3 cards + "+1" need 3 * 14 + 24 = 66, so 2 + "+2".
+    expect(stripFit(4, 61, o)).toBe(2)
+    expect(stripFit(17, 300, o)).toBe(8)
+    // 118 px: 7 cards + "+N" = 7 * 14 + 24 = 122, 6 = 108.
     expect(stripFit(17, 118, o)).toBe(6)
-    expect(stripFit(9, 40, o)).toBe(1)
-    // 9 agents at most 8 visible: 8 + "+1".
+    expect(stripFit(9, 30, o)).toBe(1)
+    // 9 agents, at most 8 visible: 8 + "+1".
     expect(stripFit(9, 400, o)).toBe(8)
   })
 })

@@ -20752,7 +20752,7 @@ body.cd-resizing * {
 
 /* ===== Sidebar → Conductor rows: an orchestration summary per project (components/Sidebar.tsx ConductorRow) ===== */
 .sidebar-conductor-row {
-  height: 60px;
+  height: 76px;
   padding: 0 8px;
   gap: 10px;
   /* A fixed height: the counts changing never moves the list. */
@@ -20845,96 +20845,138 @@ body.cd-resizing * {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
-/* The agents as small rectangles, like mini cards (AgentStrip): amber is needs you and the only
-   colour; working is the strongest shade with a soft pulse; Later a hollow ring; waiting muted;
-   done faded. Each is a button: hover shows its title, a click opens that agent. */
-.sc-strip {
+/* The agents as a stack of small cards (AgentStack): fanned left to right, the first on top, each
+   with its topic icon (.cr-icon's tint) on an opaque face so the overlaps read cleanly on the
+   see-through sidebar. Amber ring = needs you, the only colour; a small pulsing dot = working; a
+   dashed edge = Later; faded = done. Hover lifts a card above the rest. */
+.sc-stack {
   display: flex;
   align-items: center;
-  gap: 3px;
-  height: 8px;
-  margin: 5px 0 4px;
+  height: 22px;
+  margin: 6px 0 0;
+  padding-left: 1px;
   min-width: 0;
   overflow: hidden;
 }
-.sc-agent {
+.sc-card {
+  position: relative;
   flex: none;
-  width: 11px;
-  height: 8px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 2.5px;
-  background: rgba(0, 0, 0, 0.2);
+  border-radius: 6px;
+  background: var(--bg-content);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    1.5px 0 2px rgba(0, 0, 0, 0.1);
   cursor: pointer;
-  transition: transform 0.12s ease;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
 }
-.sc-agent:hover {
-  transform: scale(1.18);
+.sc-card + .sc-card {
+  margin-left: -4px;
 }
-.sc-agent.ask {
-  background: #e8a317;
+.sc-card .cr-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
 }
-.sc-agent.busy {
-  background: rgba(0, 0, 0, 0.78);
+.sc-card:hover {
+  z-index: 50 !important;
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.18),
+    0 3px 8px rgba(0, 0, 0, 0.16);
+}
+.sc-card.ask {
+  box-shadow:
+    inset 0 0 0 1.5px #e8a317,
+    1.5px 0 2px rgba(0, 0, 0, 0.1);
+}
+/* Working: a small dot in the corner that breathes. */
+.sc-card.busy::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  box-shadow: 0 0 0 1.5px var(--bg-content);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sc-agent.busy {
-    animation: sc-agent-pulse 1.8s ease-in-out infinite alternate;
+  .sc-card.busy::after {
+    animation: sc-card-busy 1.6s ease-in-out infinite alternate;
   }
 }
-@keyframes sc-agent-pulse {
+@keyframes sc-card-busy {
   from {
     opacity: 1;
   }
   to {
-    opacity: 0.62;
+    opacity: 0.35;
   }
 }
-.sc-agent.later {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.2px rgba(0, 0, 0, 0.3);
+.sc-card.later {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    1.5px 0 2px rgba(0, 0, 0, 0.08);
 }
-.sc-agent.wait {
-  background: rgba(0, 0, 0, 0.22);
+.sc-card.later .cr-icon {
+  opacity: 0.7;
 }
-.sc-agent.idle {
-  background: rgba(0, 0, 0, 0.2);
+.sc-card.done .cr-icon {
+  opacity: 0.45;
+  filter: saturate(0.2);
 }
-.sc-agent.done {
-  background: rgba(0, 0, 0, 0.09);
+[data-theme='dark'] .sc-card {
+  background: #2c2d34;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
 }
-[data-theme='dark'] .sc-agent {
-  background: rgba(255, 255, 255, 0.22);
+[data-theme='dark'] .sc-card:hover {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 3px 8px rgba(0, 0, 0, 0.5);
 }
-[data-theme='dark'] .sc-agent.ask {
-  background: #f5b83d;
+[data-theme='dark'] .sc-card.ask {
+  box-shadow:
+    inset 0 0 0 1.5px #f5b83d,
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
 }
-[data-theme='dark'] .sc-agent.busy {
-  background: rgba(255, 255, 255, 0.9);
+[data-theme='dark'] .sc-card.later {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
 }
-[data-theme='dark'] .sc-agent.later {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.2px rgba(255, 255, 255, 0.34);
-}
-[data-theme='dark'] .sc-agent.wait {
-  background: rgba(255, 255, 255, 0.26);
-}
-[data-theme='dark'] .sc-agent.done {
-  background: rgba(255, 255, 255, 0.12);
+[data-theme='dark'] .sc-card.busy::after {
+  box-shadow: 0 0 0 1.5px #2c2d34;
 }
 .sc-plus {
   flex: none;
-  margin-left: 1px;
-  font-size: 10px;
-  line-height: 8px;
-  color: var(--text-tertiary);
+  min-width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
-/* No agents: a faint empty slot, so every row keeps the same rhythm. */
+/* No agents: one empty card outline, so every row keeps the same rhythm. */
 .sc-empty {
-  width: 11px;
-  height: 8px;
-  border-radius: 2.5px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 [data-theme='dark'] .sc-empty {

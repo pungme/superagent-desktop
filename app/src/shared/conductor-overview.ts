@@ -116,6 +116,8 @@ export interface OverviewAgent {
   ticket: number | null
   /** The agent's state (shared/conductor-state.ts): needs-you, working, later, waiting, idle, done. */
   state: string
+  /** Its topic icon key (AgentTopic: bug, design, release…), the same one its card shows. */
+  icon?: string
 }
 
 const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'idle', 'done']
@@ -134,7 +136,13 @@ export function stripAgents(agents: (OverviewAgent & { updatedAt: number })[]): 
   return [...agents]
     .sort((a, b) => rank(a.state) - rank(b.state) || b.updatedAt - a.updatedAt)
     .slice(0, STRIP_MAX)
-    .map(({ chatId, title, ticket, state }) => ({ chatId, title, ticket, state }))
+    .map(({ chatId, title, ticket, state, icon }) => ({
+      chatId,
+      title,
+      ticket,
+      state,
+      ...(icon ? { icon } : {})
+    }))
 }
 
 /** The rectangle's look for a state (classes in main.css). */
@@ -154,18 +162,21 @@ export function stripStateWord(state: string): string {
 }
 
 /**
- * How many rectangles fit `width` px (each `cell` wide, `gap` apart), at most `max`, leaving room
- * for "+N" (`plus` px) when not every agent shows. At least one when there is any agent.
+ * How many agent cards fit `width` px: each `cell` wide, the next starting `step` px after it
+ * (less than `cell` when they overlap), at most `max`, leaving `plus` px for "+N" (which starts
+ * `step` after the last card) when not every agent shows. At least one when there is any agent.
  */
 export function stripFit(
   count: number,
   width: number,
-  o: { cell: number; gap: number; plus: number; max: number }
+  o: { cell: number; step: number; plus: number; max: number }
 ): number {
   if (count <= 0) return 0
-  const fits = (n: number): number => n * o.cell + Math.max(0, n - 1) * o.gap
-  if (count <= o.max && fits(count) <= width) return count
-  // n cells, a gap after each, then "+N".
-  const room = Math.floor((width - o.plus) / (o.cell + o.gap))
-  return Math.max(1, Math.min(o.max, count - 1, room))
+  const span = (n: number): number => o.cell + (n - 1) * o.step
+  if (count <= o.max && span(count) <= width) return count
+  // n cards and then "+N", which starts one step after the last card.
+  const withPlus = (n: number): number => Math.max(span(n), n * o.step + o.plus)
+  let n = Math.min(o.max, count - 1)
+  while (n > 1 && withPlus(n) > width) n--
+  return Math.max(1, n)
 }

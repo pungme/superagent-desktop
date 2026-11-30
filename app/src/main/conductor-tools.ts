@@ -3216,6 +3216,7 @@ export function conductorOverview(): ConductorOverview[] {
                 title: r.title,
                 ticket: r.ticket,
                 state: states[i],
+                icon: topicOf(r.chatId, r.title, r.icon),
                 updatedAt: r.updatedAt
               }))
             )
