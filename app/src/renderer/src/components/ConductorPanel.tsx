@@ -1127,7 +1127,6 @@ export function ConductorPanel({
             </span>
           </span>
         </button>
-        <AgentStateMenu workspaceId={workspaceId} s={s} />
         {pics.length > 0 && (
           // Resting: two small ones at the end of row 2. Expanded: the full strip below.
           <div className={full ? 'cr-pics' : 'cr-pics inline'}>
@@ -1246,6 +1245,7 @@ export function ConductorPanel({
             >
               <path d="M4 6l4 4 4-4" />
             </svg>
+            <span className="cr-act-w">{full ? 'Hide' : 'Details'}</span>
           </button>
           {s.status === 'closed' ? (
             <button
@@ -1266,7 +1266,7 @@ export function ConductorPanel({
               >
                 <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" />
               </svg>
-              Reopen
+              <span className="cr-act-w">Reopen</span>
             </button>
           ) : (
             <>
@@ -1274,8 +1274,8 @@ export function ConductorPanel({
                 className="cr-act"
                 title={
                   s.keepOff
-                    ? 'Let the Conductor send it on when it stops early'
-                    : 'Stop the Conductor sending it on when it stops early'
+                    ? 'Keep going is off: click to have the Conductor tell it to continue when it stops early'
+                    : 'Keep going is on: the Conductor tells it to continue when it stops early. Click to turn off'
                 }
                 aria-label={s.keepOff ? 'Keep going: off' : 'Keep going: on'}
                 aria-pressed={!s.keepOff}
@@ -1295,14 +1295,13 @@ export function ConductorPanel({
                   strokeLinejoin="round"
                   style={{ opacity: s.keepOff ? 0.45 : 1 }}
                 >
-                  <path d="M3 8h8M8 4.5L11.5 8 8 11.5M13 4v8" />
+                  <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
                 </svg>
-                Keep going
+                <span className="cr-act-w">Keep going</span>
               </button>
-              {full && <AgentStateMenu workspaceId={workspaceId} s={s} variant="details" />}
               <button
                 className="cr-act"
-                title="Show its latest messages"
+                title="Peek at its latest messages"
                 aria-label="Peek"
                 aria-expanded={peeking === s.chatId}
                 onClick={() => {
@@ -1323,8 +1322,9 @@ export function ConductorPanel({
                   <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
                   <circle cx="8" cy="8" r="1.8" />
                 </svg>
-                Peek
+                <span className="cr-act-w">Peek</span>
               </button>
+              <AgentStateMenu workspaceId={workspaceId} s={s} variant="bar" />
               {(() => {
                 const running = working || !!busy[s.chatId]?.turnActive
                 const can = s.ticket != null
@@ -1358,7 +1358,7 @@ export function ConductorPanel({
                     >
                       <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8M6.8 7v4M9.2 7v4" />
                     </svg>
-                    Delete
+                    <span className="cr-act-w">Delete</span>
                   </button>
                 )
               })()}

@@ -19916,8 +19916,23 @@ button.easy-run-agent {
   background: transparent;
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 0; /* icon only; the tooltip and aria-label carry the word */
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: default;
+}
+/* Icon only at rest; the one under the pointer (or keyboard focus) says its word. */
+.cr-act-w {
+  display: inline-block;
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-width 0.14s ease, opacity 0.1s;
+}
+.cr-act:hover .cr-act-w,
+.cr-act:focus-visible .cr-act-w {
+  max-width: 90px;
+  opacity: 1;
 }
 .cr-act:hover,
 .cr-act:focus-visible {

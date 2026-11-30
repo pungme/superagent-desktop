@@ -35,7 +35,7 @@ export function AgentStateMenu({
 }: {
   workspaceId: string
   s: ConductorSession
-  variant?: 'card' | 'details'
+  variant?: 'card' | 'details' | 'bar'
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [asking, setAsking] = useState<MarkPick | null>(null)
@@ -136,11 +136,15 @@ export function AgentStateMenu({
       <button
         ref={btn}
         type="button"
-        className={`asm-btn ${variant}${open ? ' open' : ''}${s.hand ? ' set' : ''}`}
+        className={`${variant === 'bar' ? 'cr-act ' : ''}asm-btn ${variant}${open ? ' open' : ''}${s.hand ? ' set' : ''}`}
         aria-label="Set this agent's state"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Set its state by hand"
+        title={
+          variant === 'bar'
+            ? 'Mark this agent Finished, Later or Not finished'
+            : 'Set its state by hand'
+        }
         data-testid={variant === 'details' ? 'agent-state-menu-details' : 'agent-state-menu'}
         onClick={(e) => {
           e.stopPropagation()
@@ -155,7 +159,25 @@ export function AgentStateMenu({
           }
         }}
       >
-        {variant === 'details' ? (
+        {variant === 'bar' ? (
+          <>
+            <svg
+              viewBox="0 0 16 16"
+              width="13"
+              height="13"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="8" cy="8" r="5.8" />
+              <path d="M5.4 8.2l1.8 1.8 3.4-3.6" />
+            </svg>
+            <span className="cr-act-w">Mark as…</span>
+          </>
+        ) : variant === 'details' ? (
           <>
             <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
               <circle cx="3.5" cy="8" r="1.2" />

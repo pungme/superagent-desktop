@@ -204,7 +204,29 @@
   opacity: 0.7;
 }
 
-/* The quiet actions that replace the pill on hover end before the ⋯, not under it. */
-.cd-list .cd-tree.cards:not(.compact) .cr-actions {
-  right: 34px;
+
+/* In the card's action row the menu is a plain button like its neighbours (Mark). */
+.asm-btn.bar {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+.asm-btn.bar:hover,
+.asm-btn.bar.open,
+.asm-btn.bar:focus-visible {
+  background: var(--active, var(--hover));
+  color: var(--text-primary);
+  outline: none;
+}
+.asm-btn.bar.open .cr-act-w {
+  max-width: 90px;
+  opacity: 1;
+}
+.asm-btn.bar.set {
+  color: var(--text-primary);
 }
