@@ -20500,7 +20500,9 @@ html[data-win-hidden] .cd-tree *::after {
   position: relative;
 }
 .split-main.conductor > .split-side.split-side-chat.cd-wide {
-  min-width: 320px;
+  /* 320, but in a window too small for both the chat gives way before the agents go under their
+     240px floor (shared/conductor-split.ts). */
+  min-width: min(320px, calc(100% - 240px));
   max-width: calc(100% - 360px);
   transition: none; /* follows the pointer exactly while it is dragged */
 }

@@ -1,6 +1,17 @@
 /** The Conductor view's two columns: the chat on the left, the agents on the right. */
 export const CHAT_MIN = 320
 export const AGENTS_MIN = 360
+/**
+ * A window too small for both minimums: the agents pane switches to the compact cards (its slim
+ * mode, `agentsSlim`) and holds this floor; full cards were squeezed to 200px before, one word per
+ * line (2026-11-30, "should have minimum width that it can go").
+ */
+export const AGENTS_FLOOR = 240
+
+/** The full view's agents pane is narrower than its full cards need: show the compact cards. */
+export function agentsSlim(px: number): boolean {
+  return px > 0 && px < AGENTS_MIN - 0.5
+}
 export const KEY_STEP = 16
 export const CHAT_WIDTH_KEY = 'cove.conductor.chatWidth'
 
@@ -28,9 +39,10 @@ export function readChatWidth(raw: string | null): number | null {
  * (`compactSlim`); never narrower than COMPACT_FLOOR, never wider than COMPACT_MAX or than what
  * leaves the chat and the view COMPACT_ROOM between them, so a narrow window slims it first.
  */
-export const COMPACT_DEFAULT = 280
-export const COMPACT_MIN = 220
-export const COMPACT_FLOOR = 170
+export const COMPACT_DEFAULT = 300
+export const COMPACT_MIN = 260
+/** The narrowest the column goes: below this a card's ask wrapped one word per line (2026-11-30). */
+export const COMPACT_FLOOR = 240
 export const COMPACT_MAX = 520
 export const COMPACT_WIDTH_KEY = 'cove.conductor.compactWidth'
 export const COMPACT_ROOM = 600

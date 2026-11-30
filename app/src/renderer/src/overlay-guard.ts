@@ -53,7 +53,10 @@ function offenders(root: Element, hosts: HTMLElement[]): HTMLElement[] {
     const style = getComputedStyle(el)
     if (style.position !== 'fixed' && style.position !== 'absolute') continue
     if (style.visibility === 'hidden' || style.display === 'none') continue
-    if (Number(style.opacity) === 0) continue
+    // Invisible and staying so is no overlay; one fading in (a toast's entrance) is on its way and
+    // must be noted now: nothing would look at it again once it is opaque (the Undo toast sat
+    // half under the page, 2026-11-30).
+    if (Number(style.opacity) === 0 && el.getAnimations().length === 0) continue
     const z = Number.parseInt(style.zIndex, 10)
     if (!Number.isFinite(z) || z < Z_FLOOR) continue
     const rect = el.getBoundingClientRect()

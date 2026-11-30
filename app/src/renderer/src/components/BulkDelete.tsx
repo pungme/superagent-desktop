@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useStore } from '../state'
 import { hideAgents, showAgents } from '../lib/bulk-delete'
 import {
@@ -231,6 +231,11 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
     return () => clearTimeout(t)
   }, [toast])
 
+  // Where the toast goes: over the Conductor chat, just above its message box. That column is
+  // always the app's own HTML; centred on the window it fell over the browser page, a native view
+  // drawn above every element, which hid half of it ("…do", 2026-11-30).
+  const place = useToastPlace(!!toast)
+
   const ask = asks[0]
   return (
     <>
@@ -242,8 +247,13 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
         />
       )}
       {toast && (
-        <div className="bd-toast" role="status" data-testid="bulk-toast">
-          <span>{toast.text}</span>
+        <div
+          className={`bd-toast${place ? ' placed' : ''}`}
+          role="status"
+          data-testid="bulk-toast"
+          style={place ?? undefined}
+        >
+          <span className="bd-text">{toast.text}</span>
           {toast.undo && (
             <>
               <span
@@ -264,4 +274,47 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
       )}
     </>
   )
+}
+
+/** The visible Conductor chat column (full view or beside a page), or the active chat's. */
+function chatColumn(): HTMLElement | null {
+  const cols = [
+    ...document.querySelectorAll<HTMLElement>(
+      '.split-side-chat.cd-wide, .split-side-chat.cd-beside, .split-side-chat'
+    )
+  ]
+  return (
+    cols.find((c) => {
+      const r = c.getBoundingClientRect()
+      return r.width > 200 && r.height > 120 && c.offsetParent !== null
+    }) ?? null
+  )
+}
+
+/** The toast's spot over the chat column, above its message box; null = the window's centre. */
+function useToastPlace(on: boolean): React.CSSProperties | null {
+  const [place, setPlace] = useState<React.CSSProperties | null>(null)
+  useLayoutEffect(() => {
+    if (!on) return
+    const measure = (): void => {
+      const col = chatColumn()
+      if (!col) return setPlace(null)
+      const r = col.getBoundingClientRect()
+      const box = col.querySelector('.easy-input-row')?.getBoundingClientRect()
+      const above = box && box.top > r.top && box.top < r.bottom ? box.top : r.bottom
+      setPlace({
+        left: `${Math.round(r.left + r.width / 2)}px`,
+        bottom: `${Math.round(window.innerHeight - above + 10)}px`,
+        maxWidth: `${Math.round(r.width - 24)}px`
+      })
+    }
+    measure()
+    window.addEventListener('resize', measure)
+    window.addEventListener('cove:layout-moved', measure)
+    return () => {
+      window.removeEventListener('resize', measure)
+      window.removeEventListener('cove:layout-moved', measure)
+    }
+  }, [on])
+  return place
 }

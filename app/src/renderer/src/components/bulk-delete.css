@@ -214,7 +214,8 @@
   left: 50%;
   bottom: 22px;
   z-index: 9100;
-  transform: translateX(-50%);
+  /* `translate`, not `transform`: toast-in animates transform and would undo the centring. */
+  translate: -50% 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -226,7 +227,18 @@
   font-size: 13px;
   color: #f2f3f5;
   overflow: hidden;
+  max-width: calc(100vw - 24px);
   animation: toast-in 0.2s ease;
+}
+/* Over the Conductor chat (BulkDelete.tsx useToastPlace): left/bottom/max-width come inline. */
+.bd-toast .bd-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-toast .bd-undo {
+  flex: none;
 }
 .bd-bar {
   position: absolute;

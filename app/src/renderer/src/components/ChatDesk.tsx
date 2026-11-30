@@ -11,9 +11,12 @@ import { FileTree } from './FileTree'
 import { ConductorPanel } from './ConductorPanel'
 import { ConductorSplitHandle } from './ConductorSplitHandle'
 import {
+  AGENTS_FLOOR,
   AGENTS_MIN,
   CHAT_MIN,
   CHAT_WIDTH_KEY,
+  agentsSlim,
+  compactSlim,
   readChatWidth
 } from '../../../shared/conductor-split'
 import { FileViewer } from './FileViewer'
@@ -201,6 +204,18 @@ export const ChatDesk = memo(function ChatDesk({
   // view | Conductor | agents (`cdCompact`). Closing them brings the full layout back.
   const conductorView = isMain && !browserOpen && !boardOpen && !openFilePath && !filesOpen
   const cdCompact = isMain && !conductorView
+  const deskSideRef = useRef<HTMLDivElement>(null)
+  // The full view's agents pane, measured: narrower than its full cards need (a small window) it
+  // shows the compact cards, its slim mode, instead of squeezing full cards one word per line.
+  const [agentsW, setAgentsW] = useState(0)
+  useEffect(() => {
+    const el = deskSideRef.current
+    if (!conductorView || !el) return
+    const ro = new ResizeObserver(() => setAgentsW(Math.round(el.getBoundingClientRect().width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [conductorView])
+  const slimAgents = conductorView && agentsSlim(agentsW)
   // WorkspaceView stays mounted while you switch chats, so the local surface
   // state (sim/board) has to be re-seeded from the chat you moved to — otherwise
   // it would keep showing the previous conversation's setup. React's "adjust
@@ -253,7 +268,16 @@ export const ChatDesk = memo(function ChatDesk({
     <FileViewer path={openFilePath} cwd={filesRoot} onClose={() => closeFile(ws.id, chatId)} />
   ) : null
   const surface = conductorView ? (
-    <ConductorPanel workspaceId={ws.id} />
+    slimAgents ? (
+      <div
+        className={`cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}`}
+        data-testid="conductor-slim-pane"
+      >
+        <ConductorPanel workspaceId={ws.id} mini />
+      </div>
+    ) : (
+      <ConductorPanel workspaceId={ws.id} />
+    )
   ) : boardOpen ? (
     boardEl
   ) : openFilePath ? (
@@ -665,7 +689,6 @@ export const ChatDesk = memo(function ChatDesk({
   // Where the page is, for the floating chat to sit in its corner; taken away
   // while something of the app is drawn over the desk (a menu, a dialog), which
   // the floating chat would otherwise cover.
-  const deskSideRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const id = activeChat?.id
     if (!floating || !id || overlayCount > 0) {
@@ -1231,8 +1254,8 @@ export const ChatDesk = memo(function ChatDesk({
                           ? {
                               flexGrow: 1,
                               // 360, but in a window too small for both columns the agents give way
-                              // (down to 200) rather than run off the edge.
-                              minWidth: `min(${AGENTS_MIN}px, max(200px, calc(100% - ${CHAT_MIN}px)))`
+                              // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
+                              minWidth: `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
                             }
                           : {})
                       }
