@@ -3,7 +3,8 @@
    Same language as the list: a thin spine on the left with the root dot, an elbow into the thing,
    a blue light running down for a working agent, an amber breath for one that needs you. */
 .cd-insp {
-  --oa-wire: color-mix(in srgb, var(--text-tertiary, #8b8f99) 55%, transparent);
+  /* Opaque, like the list's wires: where two pieces would meet nothing darkens. */
+  --oa-wire: color-mix(in srgb, #7f7f7f 62%, var(--bg-content));
   --oa-working: #5b8def;
   --oa-ask: #e0912f;
   --oa-done: #3ecf8e;
@@ -12,6 +13,7 @@
   --oa-cue-rgb: 143, 134, 242;
 }
 .oa-top {
+  position: relative;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   row-gap: 8px;
@@ -20,14 +22,6 @@
 .oa-gut {
   position: relative;
   min-height: 0;
-}
-.oa-gut-a .oa-line {
-  position: absolute;
-  left: 5.25px;
-  top: calc(50% + 4px);
-  bottom: -8px;
-  width: 1.5px;
-  background: var(--oa-wire);
 }
 .oa-root {
   position: absolute;
@@ -39,31 +33,32 @@
   background: var(--text-secondary, #888);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-secondary, #888) 18%, transparent);
 }
-/* The elbow: down the gap, then right into the card at the tile's height (card padding 10 + 17). */
-.oa-elbow {
+/* The wire: ONE path from under the root dot, round one bend, into the header card at its tile's
+   height (lib/oa-wire.ts measures and snaps it to device pixels). */
+.oa-wire {
   position: absolute;
-  left: 5.25px;
-  top: -8px;
-  width: 9px;
-  height: 35px;
-  box-sizing: border-box;
-  border-left: 1.5px solid var(--oa-wire);
-  border-bottom: 1.5px solid var(--oa-wire);
-  border-bottom-left-radius: 8px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
 }
-.oa-line.working,
-.oa-elbow.working {
-  --oa-wire: color-mix(in srgb, var(--oa-working) 55%, transparent);
-  border-color: var(--oa-wire);
+.oa-wire path {
+  stroke: var(--oa-wire);
+  transition: stroke 0.2s ease;
 }
-.oa-line.needs-you,
-.oa-elbow.needs-you {
-  --oa-wire: color-mix(in srgb, var(--oa-ask) 60%, transparent);
-  border-color: var(--oa-wire);
+.oa-wire.working path {
+  stroke: color-mix(in srgb, var(--oa-working) 60%, var(--bg-content));
 }
-.oa-line.working,
-.oa-line.needs-you {
-  background: var(--oa-wire);
+.oa-wire.needs-you path {
+  stroke: color-mix(in srgb, var(--oa-ask) 65%, var(--bg-content));
+}
+.oa-root {
+  z-index: 1;
+}
+.oa-card {
+  z-index: 1;
 }
 .oa-flow {
   position: absolute;
@@ -653,9 +648,6 @@ html[data-win-hidden] .cd-insp *::before {
 /* The root dot and the spine start at the first line's middle. */
 .oa-narrow .oa-root {
   top: 10px;
-}
-.oa-narrow .oa-gut-a .oa-line {
-  top: 18px;
 }
 
 /* The agent's own chat sits over this slot (WorkspaceView places its desk here, see the store's

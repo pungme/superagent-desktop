@@ -19,6 +19,7 @@ import { useStore } from '../state'
 import { PILL, fitFleet, fleetGroups, type FleetGroup } from '../lib/agent-fleet'
 import { slotPill } from '../../../shared/conductor-load'
 import { ProgressEdge, ProgressText } from './AgentProgress'
+import { useOaWire } from '../lib/oa-wire'
 import { progressWords } from '../../../shared/agent-progress'
 import './agent-open.css'
 import './agent-state.css'
@@ -65,16 +66,19 @@ export function AgentHeaderCard({
   const g = groupOf(session)
   const key = trackerKey(session.title)
   const name = titleWithoutKey(session.title) || 'Untitled'
+  const wireRef = useRef<SVGSVGElement>(null)
+  useOaWire(wireRef, session.chatId)
   return (
     <>
+      <svg ref={wireRef} className={`oa-wire ${g}`} aria-hidden="true" data-testid="agent-wire-path">
+        <path fill="none" strokeLinecap="butt" strokeLinejoin="round" />
+      </svg>
       <div className="oa-gut oa-gut-a" aria-hidden="true">
         <i className="oa-root" title="Conductor" />
-        <i className={`oa-line ${g}`} />
         {g === 'working' && <i className="oa-flow a" />}
       </div>
       {head}
       <div className="oa-gut oa-gut-b" aria-hidden="true" data-testid="agent-wire">
-        <i className={`oa-elbow ${g}`} />
         {g === 'working' && <i className="oa-flow b" />}
         {cueN > 0 && (
           <span key={cueN} data-testid="agent-wire-pulse">
