@@ -8,6 +8,8 @@ import type {
   ConductorFoldersView,
   FolderChoice
 } from '../shared/conductor-cleanup'
+import type { BulkAsk, BulkFilter } from '../shared/conductor-bulk-delete'
+import type { BulkEvent } from '../main/conductor-bulk-flow'
 import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
@@ -1472,6 +1474,13 @@ export interface CoveApi {
   conductorFoldersRun: (
     only?: string[]
   ) => Promise<{ cleaned: number; freed: number; kept: number }>
+  /** Delete several agents at once: starts the one confirmation (answered through onConductorBulkAsk). */
+  conductorBulkStart: (workspaceId: string, filter: BulkFilter) => Promise<boolean>
+  /** The person's answer to that confirmation: the ids ticked, or null when cancelled. */
+  conductorBulkAnswer: (requestId: string, ticked: string[] | null) => Promise<boolean>
+  conductorBulkUndo: (batchId: string) => Promise<boolean>
+  onConductorBulkAsk: (cb: (p: BulkAsk) => void) => () => void
+  onConductorBulkEvent: (cb: (e: BulkEvent) => void) => () => void
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   /** The Conductor sent to an agent or started one: the panel runs a pulse down the wire. */
   onConductorCue: (
@@ -2260,6 +2269,11 @@ const cove: CoveApi = {
   conductorFoldersSet: (c) => ipcRenderer.invoke('conductor:folders-set', c),
   conductorFoldersPreview: () => ipcRenderer.invoke('conductor:folders-preview'),
   conductorFoldersRun: (only) => ipcRenderer.invoke('conductor:folders-run', only),
+  conductorBulkStart: (ws, filter) => ipcRenderer.invoke('conductor:bulk-start', ws, filter),
+  conductorBulkAnswer: (id, ticked) => ipcRenderer.invoke('conductor:bulk-answer', id, ticked),
+  conductorBulkUndo: (id) => ipcRenderer.invoke('conductor:bulk-undo', id),
+  onConductorBulkAsk: (cb) => subscribe('conductor:bulk-ask', (p) => cb(p as BulkAsk)),
+  onConductorBulkEvent: (cb) => subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent)),
   onConductorChanged: (cb) =>
     subscribe('conductor:changed', (p) => cb(p as { workspaceId: string })),
   onConductorCue: (cb) =>

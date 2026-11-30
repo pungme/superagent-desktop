@@ -7,12 +7,16 @@ import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './c
 import { gateJobs, loadSample } from './conductor-load'
 import { appendChatEvent, deleteChat, getDb, kvGet, kvSet, markPendingBranch } from './store'
 import { forgetGit } from './session-git'
+import { createBulkFlow, ASK_TIMEOUT_MS, type BulkFlow } from './conductor-bulk-flow'
+import type { BulkFilter } from '../shared/conductor-bulk-delete'
 import { broadcastToWindows } from './util'
 import {
   agentFolders,
   applyCleanup,
   applyFolderCleanup,
+  applyBulk,
   discardAgent,
+  planBulk,
   planFolders,
   type FolderRunResult,
   lineFor,
@@ -774,6 +778,79 @@ export function stopConductorCleanup(): void {
   killCleanupChildren()
 }
 
+// --- Deleting several agents at once ---------------------------------------------------------
+// The Conductor's conductor_delete_sessions tool and the Closed filter's "Delete all closed": one
+// confirmation in a window, an Undo window, then the delete (conductor-bulk-flow.ts has the life
+// of a request, the core has the judging). A test instance (`off`) never touches a folder: the
+// plan treats every folder as "not ours" (needs a tick, and a tick removes the chat only).
+
+/** A filter from a window or a tool, checked. null when it is none. */
+export function parseBulkFilter(raw: unknown): BulkFilter | null {
+  const f = raw as { kind?: unknown; before?: unknown; tickets?: unknown } | null
+  if (!f || typeof f !== 'object') return null
+  if (f.kind === 'closed') return { kind: 'closed' }
+  if (f.kind === 'closed-before')
+    return typeof f.before === 'number' && Number.isFinite(f.before)
+      ? { kind: 'closed-before', before: f.before }
+      : null
+  if (f.kind === 'numbers' && Array.isArray(f.tickets)) {
+    const t = f.tickets.filter((n): n is number => Number.isInteger(n))
+    return t.length ? { kind: 'numbers', tickets: t.slice(0, 500) } : null
+  }
+  return null
+}
+
+const bulkAsks = new Map<string, (ticked: string[] | null) => void>()
+
+function bulkDeps(): Deps {
+  const d = deps()
+  return off() && !override ? { ...d, allowPath: () => false } : d
+}
+
+let flow: BulkFlow | null = null
+function bulkFlow(): BulkFlow {
+  return (flow ??= createBulkFlow({
+    plan: (ws, filter) =>
+      planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
+    ask: (req) =>
+      new Promise((resolve) => {
+        const t = setTimeout(() => {
+          bulkAsks.delete(req.requestId)
+          resolve(null)
+        }, ASK_TIMEOUT_MS)
+        bulkAsks.set(req.requestId, (ticked) => {
+          clearTimeout(t)
+          bulkAsks.delete(req.requestId)
+          resolve(ticked)
+        })
+        broadcastToWindows('conductor:bulk-ask', req)
+      }),
+    apply: async (ws, ids, force) => {
+      const r = await applyBulk(getDb(), ws, ids, force, bulkDeps())
+      for (const x of r.removed) logLine(`bulk delete: ${x.title} (${x.chatId})`)
+      for (const k of r.kept) logLine(`bulk delete kept: ${k.title} (${k.chatId}) ${k.reason}`)
+      const s = read()
+      for (const x of r.removed) {
+        delete s.kept[x.chatId]
+        delete s.folderKept[x.chatId]
+        delete s.folderGone[x.chatId]
+        s.exempt = s.exempt.filter((e) => e !== x.chatId)
+      }
+      write(s)
+      return r
+    },
+    announce: (e) => {
+      broadcastToWindows('conductor:bulk-event', e)
+      if (e.type === 'done') changedAll([e.workspaceId])
+    }
+  }))
+}
+
+/** Starts one delete request and says, when it is over, what happened (for the Conductor's tool). */
+export function startBulkDelete(workspaceId: string, filter: BulkFilter): Promise<string> {
+  return bulkFlow().start(workspaceId, filter)
+}
+
 export function registerConductorCleanupIpc(): void {
   ipcMain.handle('conductor:cleanup-view', (_e, ws: string) => cleanupView(String(ws)))
   ipcMain.handle('conductor:cleanup-set-days', (_e, d: unknown) => setCleanupDays(d))
@@ -804,6 +881,18 @@ export function registerConductorCleanupIpc(): void {
   ipcMain.handle('conductor:cleanup-keep', (_e, id: string) => keepForever(String(id)))
   ipcMain.handle('conductor:cleanup-discard', (_e, id: string) => discardKept(String(id)))
   ipcMain.handle('conductor:cleanup-dismiss', (_e, ws: string) => dismissLine(String(ws)))
+  ipcMain.handle('conductor:bulk-start', (_e, ws: unknown, raw: unknown) => {
+    const filter = parseBulkFilter(raw)
+    if (!filter || typeof ws !== 'string') return false
+    void startBulkDelete(ws, filter).catch((err) => logLine(`bulk delete failed: ${String(err)}`))
+    return true
+  })
+  ipcMain.handle('conductor:bulk-answer', (_e, requestId: unknown, ticked: unknown) => {
+    const done = bulkAsks.get(String(requestId))
+    done?.(Array.isArray(ticked) ? ticked.map(String) : null)
+    return !!done
+  })
+  ipcMain.handle('conductor:bulk-undo', (_e, batchId: unknown) => bulkFlow().undo(String(batchId)))
   ipcMain.handle('conductor:folders', () => foldersView())
   ipcMain.handle('conductor:folders-set', (_e, c: unknown) => setFolderChoice(c))
   ipcMain.handle('conductor:folders-preview', () => foldersPreview())

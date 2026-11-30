@@ -132,6 +132,7 @@ function workerWorkspace(chatId: string): string | null {
   return ws
 }
 import { conductorPrompt } from '../shared/conductor'
+import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, openQuestion, type ChoiceSpec } from '../shared/ask-block'
 import { imagesInTexts } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
@@ -213,6 +214,18 @@ export function setCleanupProbes(p: {
 }): void {
   cardInfo = p.cardInfo
   pokeFolderCleanup = p.poke
+}
+
+/**
+ * Deleting several agents at once: the confirmation, the Undo window and the delete itself live in
+ * conductor-cleanup.ts (handed in by index.ts, so no import: unit tests mock the store).
+ */
+let bulkDelete: (
+  workspaceId: string,
+  filter: import('../shared/conductor-bulk-delete').BulkFilter
+) => Promise<string> = async () => 'Deleting agents is not available here.'
+export function setBulkDeleteProbe(fn: typeof bulkDelete): void {
+  bulkDelete = fn
 }
 
 /**
@@ -2072,6 +2085,33 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       )
       refresh()
       return said(`Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`, false, s.chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_delete_sessions',
+    {
+      description:
+        "Delete SEVERAL agents at once (their chats, transcripts and leftover folders and branches). Use it whenever the person wants closed agents cleared, instead of one at a time. `filter`: 'closed' (every closed agent), 'closed_before' (closed before `before`: a date like 2026-11-01, or '30 days'), or 'numbers' (the agents in `numbers`, like [101, 102]). Superagent shows the person ONE confirmation that lists what will go (the count, the titles, and any agent whose commits are not on main or whose folder has unsaved work, which stays unless the person ticks it there); a running agent is never deleted. After their yes there are a few seconds to undo it, and the answer comes when it is over. Do not call it for one agent you can close, and never ask the person to confirm in chat first: the confirmation card is the ask.",
+      inputSchema: {
+        filter: z.enum(['closed', 'closed_before', 'numbers']),
+        before: z.string().max(40).optional(),
+        numbers: z.array(z.number().int()).max(500).optional()
+      }
+    },
+    async ({ filter, before, numbers }) => {
+      let f: import('../shared/conductor-bulk-delete').BulkFilter
+      if (filter === 'closed') f = { kind: 'closed' }
+      else if (filter === 'closed_before') {
+        const t = before ? parseBefore(before, Date.now()) : null
+        if (t == null)
+          return said("`before` must be a date like 2026-11-01 or a span like '30 days'.", true)
+        f = { kind: 'closed-before', before: t }
+      } else {
+        if (!numbers?.length) return said('Give `numbers`: the agents to delete.', true)
+        f = { kind: 'numbers', tickets: numbers }
+      }
+      return said(await bulkDelete(ws, f))
     }
   )
 

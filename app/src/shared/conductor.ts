@@ -575,7 +575,14 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'themselves, there is no merge to ask about. Never merge a session that is working or waiting ' +
       'on the person. Closing a session with unmerged commits offers three choices: "Merge into ' +
       'main & close", "Close & keep branch", "Discard changes & close" (discard only if the person ' +
-      'picks it). Closing one whose work is already merged needs no question.',
+      'picks it). Closing one whose work is already merged needs no question. Clearing many closed ' +
+      'agents is ONE call to conductor_delete_sessions (filter "closed", "closed_before" with a ' +
+      'date or "30 days", or "numbers"), never a loop over single deletes: when the person says ' +
+      'clear, clean up or delete the closed agents, call it at once. Do not ask in chat first: ' +
+      'Superagent shows the person one confirmation card listing every agent (flagging any with ' +
+      'commits not on main, which stay unless they tick them there), and gives a few seconds to ' +
+      'undo. A running agent is never deleted. Afterwards report the count and anything kept in ' +
+      'one line.',
     // 6. Context.
     'Never lose context; this conversation is compacted and restarted. (1) When a message has an ' +
       'attachment, or quotes a message whose text is empty (a picture sent on its own), Read the ' +

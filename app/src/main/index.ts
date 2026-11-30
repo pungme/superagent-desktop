@@ -9,6 +9,7 @@ import {
   cardInfo as cleanupCardInfo,
   freshFolderCut,
   pokeFolderCleanup,
+  startBulkDelete,
   registerConductorCleanupIpc,
   startConductorCleanup,
   stopConductorCleanup
@@ -104,6 +105,7 @@ import {
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
+  setBulkDeleteProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor
@@ -470,6 +472,7 @@ app.whenReady().then(async () => {
   // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
   setChatCutProbe(freshFolderCut)
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup })
+  setBulkDeleteProbe(startBulkDelete)
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // Agents started while the Mac was busy are still held after a restart; booted simulators are

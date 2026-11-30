@@ -7,7 +7,7 @@ import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
 import './conductor-wires.css'
 import { useWireSnap } from '../lib/wire-snap'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
 import { ReviewChip } from './ReviewChip'
@@ -45,6 +45,7 @@ import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
 import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
+import { deleteAllClosed, useHiddenAgents } from '../lib/bulk-delete'
 import { removesIn } from '../../../shared/conductor-cleanup'
 import './agent-limit.css'
 import './agent-cards.css'
@@ -100,8 +101,17 @@ export function ConductorPanel({
 }): React.JSX.Element {
   // The last answer for this project, drawn at once when the view comes back (the read takes
   // 50+ ms on main with hundreds of agents); the fresh read replaces it a moment later.
-  const [state, setState] = useState<ConductorState | null | undefined>(
+  const [loaded, setState] = useState<ConductorState | null | undefined>(
     () => lastStates.get(workspaceId)?.state
+  )
+  // Agents waiting out the Undo window of "Delete" are hidden at once (lib/bulk-delete.ts).
+  const hiddenIds = useHiddenAgents()
+  const state = useMemo(
+    () =>
+      loaded && hiddenIds.size
+        ? { ...loaded, sessions: loaded.sessions.filter((x) => !hiddenIds.has(x.chatId)) }
+        : loaded,
+    [loaded, hiddenIds]
   )
   const [allUnlinked, setAllUnlinked] = useState(false)
   const [pulling, setPulling] = useState(false)
@@ -1253,13 +1263,25 @@ export function ConductorPanel({
           )}
           {filter === 'closed' && !mini && (
             <div className="cc-closed-tools">
-              <button
-                className="cc-link"
-                data-testid="cleanup-open"
-                onClick={() => setCleanOpen((v) => !v)}
-              >
-                {cleanOpen ? 'Hide clean-up' : 'Clean up old agents now…'}
-              </button>
+              <div className="cc-closed-row">
+                <button
+                  className="cc-link"
+                  data-testid="cleanup-open"
+                  onClick={() => setCleanOpen((v) => !v)}
+                >
+                  {cleanOpen ? 'Hide clean-up' : 'Clean up old agents now…'}
+                </button>
+                {counts.closed > 0 && (
+                  <button
+                    className="cc-link danger"
+                    data-testid="delete-all-closed"
+                    title="One confirmation lists every closed agent; you can undo for a few seconds."
+                    onClick={() => deleteAllClosed(workspaceId)}
+                  >
+                    Delete all closed…
+                  </button>
+                )}
+              </div>
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}

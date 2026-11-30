@@ -1,0 +1,274 @@
+/* Deleting several agents at once (BulkDelete.tsx): the one confirmation and the Undo toast.
+   Colours come from the theme tokens so it reads in light and dark. */
+.bd-modal {
+  width: min(540px, calc(100vw - 48px));
+  padding: 22px 0 0;
+  display: flex;
+  flex-direction: column;
+  max-height: min(640px, calc(100vh - 64px));
+}
+.bd-modal h2,
+.bd-modal .sc-sub {
+  margin-left: 24px;
+  margin-right: 24px;
+}
+.bd-modal h2 {
+  margin-top: 0;
+}
+.bd-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  padding: 4px 12px 8px;
+}
+.bd-group {
+  margin: 12px 12px 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.bd-group.warn {
+  color: #e3b341;
+}
+:root[data-theme='light'] .bd-group.warn {
+  color: #a8630a;
+}
+.bd-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.bd-row:hover {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.bd-row.refuse {
+  opacity: 0.55;
+}
+.bd-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.bd-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bd-title b {
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.bd-title i {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.bd-flag {
+  font-size: 12px;
+  color: #e3b341;
+}
+:root[data-theme='light'] .bd-flag.tick {
+  color: #a8630a;
+}
+.bd-flag.refuse {
+  color: var(--text-tertiary);
+}
+.bd-when {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.bd-mark {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: color-mix(in srgb, #2fb47a 18%, transparent);
+  position: relative;
+}
+.bd-mark.go::after {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 3px;
+  width: 4px;
+  height: 7px;
+  border: solid #2fb47a;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+.bd-mark.refuse {
+  background: color-mix(in srgb, var(--text-tertiary) 25%, transparent);
+}
+.bd-check {
+  flex: none;
+  position: relative;
+  display: grid;
+  width: 16px;
+  height: 16px;
+}
+.bd-check input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.bd-box {
+  pointer-events: none;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border-strong, var(--border));
+  border-radius: 5px;
+  background: var(--bg-content);
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+.bd-check input:checked + .bd-box {
+  background: #d64545;
+  border-color: #d64545;
+}
+.bd-check input:checked + .bd-box::after {
+  content: '';
+  display: block;
+  margin: 1px 0 0 4px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+.bd-check input:focus-visible + .bd-box {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 2px;
+}
+.bd-note {
+  margin: 0;
+  padding: 0 24px 8px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.bd-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px 14px 24px;
+  border-top: 1px solid var(--border);
+}
+.bd-count {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.bd-btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.bd-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.bd-btn.danger {
+  background: #d64545;
+  border-color: #d64545;
+  color: #fff;
+  font-weight: 600;
+}
+.bd-btn.danger:hover:not(:disabled) {
+  background: #c53a3a;
+}
+.bd-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.bd-btn:focus-visible {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 2px;
+}
+
+/* The Undo toast: dark in both themes, like the other toasts, with the window counting down. */
+.bd-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 9100;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 12px;
+  background: rgba(30, 31, 36, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  font-size: 13px;
+  color: #f2f3f5;
+  overflow: hidden;
+  animation: toast-in 0.2s ease;
+}
+.bd-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 100%;
+  background: #6ea8ff;
+  transform-origin: left;
+  animation: bd-shrink linear forwards;
+}
+@keyframes bd-shrink {
+  to {
+    transform: scaleX(0);
+  }
+}
+.bd-undo {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #f2f3f5;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bd-undo:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bd-bar {
+    animation: none;
+  }
+}
+
+/* "Delete all closed…" sits beside "Clean up old agents now…" under the Closed filter. */
+.cc-closed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+}
+.cc-closed-tools button.cc-link.danger {
+  color: #d64545;
+}

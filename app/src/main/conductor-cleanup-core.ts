@@ -28,6 +28,14 @@ import {
   type WorktreeFacts
 } from '../shared/conductor-cleanup'
 import { trackerKey } from '../shared/conductor'
+import {
+  flagWords,
+  outcomeOf,
+  selectRows,
+  type BulkFilter,
+  type BulkItem,
+  type BulkPlan
+} from '../shared/conductor-bulk-delete'
 
 /**
  * The work of cleaning up old finished Conductor agents, free of Electron: it takes a database
@@ -598,6 +606,194 @@ export async function discardAgent(
   } else writeHistory(db, c, null, now)
   deps.deleteChat(c.chatId)
   return { ok: true }
+}
+
+// --- Deleting several at once ------------------------------------------------------------------
+
+interface BulkCandidate extends Candidate {
+  pinned: boolean
+}
+
+/** Every numbered agent of a project, whatever its state (Main never). */
+function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.workspaceId, c.title, c.ticketNumber, c.conductorSummary, c.conductorClosedAt,
+              c.updatedAt, c.cwd, c.pinned, w.name, w.path, w.conductorChatId
+       FROM chats c JOIN workspaces w ON w.id = c.workspaceId
+       WHERE c.workspaceId = ? AND c.conductorParentId IS NOT NULL
+         AND c.conductorParentId = w.conductorChatId AND c.id <> w.conductorChatId`
+    )
+    .all(workspaceId) as Row[]
+  return rows.map((r) => ({
+    chatId: r.id,
+    workspaceId: r.workspaceId,
+    project: r.name,
+    projectPath: r.path,
+    mainChatId: r.conductorChatId,
+    title: r.title ?? '',
+    ticket: r.ticketNumber,
+    summary: r.conductorSummary ?? '',
+    closedAt: r.conductorClosedAt,
+    updatedAt: r.updatedAt,
+    cwd: r.cwd,
+    state: r.conductorClosedAt != null ? ('closed' as const) : ('done' as const),
+    pinned: !!r.pinned
+  }))
+}
+
+const hasFolder = (c: Candidate): boolean => !!c.cwd?.trim() && existsSync(c.cwd.trim())
+
+interface BulkLook {
+  verdict: Verdict
+  /** The facts the verdict came from; null when no folder was read. */
+  facts: WorktreeFacts | null
+}
+
+/** One look at the machine for a batch: every process's folder, once, and only if some folder is there. */
+async function bulkContext(
+  db: Db,
+  list: Candidate[],
+  deps: Deps
+): Promise<{ projects: string[]; cwds: string[] | null; stays: Set<string> }> {
+  return {
+    projects: projectPaths(db),
+    cwds: list.some(hasFolder) ? await deps.cwdsInUse() : [],
+    stays: stayingCwds(db, new Set(list.map((c) => c.chatId)))
+  }
+}
+
+async function lookBulk(
+  c: Candidate,
+  ctx: { projects: string[]; cwds: string[] | null; stays: Set<string> },
+  deps: Deps
+): Promise<BulkLook> {
+  // Running beats everything, a folder or not.
+  if (deps.isRunning(c.chatId)) return { verdict: { safe: false, reason: 'running' }, facts: null }
+  // Nothing on disk to lose.
+  if (!hasFolder(c)) return { verdict: { safe: true, remove: false }, facts: null }
+  if (!allowed(c, deps))
+    return { verdict: { safe: false, reason: 'outside-worktrees' }, facts: null }
+  const facts = await readFacts(c, { ...ctx, isRunning: deps.isRunning })
+  return { verdict: judgeWorktree(facts), facts }
+}
+
+/**
+ * What deleting these agents would do now (nothing is changed): the agents a filter names, each as
+ * go / needs a tick / refused, and the numbers asked for that do not exist.
+ */
+export async function planBulk(
+  db: Db,
+  workspaceId: string,
+  filter: BulkFilter,
+  deps: Deps,
+  exempt: ReadonlySet<string> = new Set()
+): Promise<BulkPlan> {
+  const all = bulkCandidates(db, workspaceId)
+  const rows = all.map((c) => ({ ...c, running: deps.isRunning(c.chatId) }))
+  // The bulk filters never take a pinned chat; naming one by its number does.
+  const pool = filter.kind === 'numbers' ? rows : rows.filter((r) => !r.pinned)
+  const { picked, missing } = selectRows(pool, filter, exempt)
+  const ctx = await bulkContext(db, picked, deps)
+  const items: BulkItem[] = []
+  for (const c of picked) {
+    const { verdict } = await lookBulk(c, ctx, deps)
+    items.push({
+      chatId: c.chatId,
+      workspaceId: c.workspaceId,
+      ticket: c.ticket,
+      title: c.title,
+      closedAt: c.closedAt,
+      outcome: outcomeOf(verdict),
+      reason: verdict.safe ? undefined : verdict.reason,
+      flag: verdict.safe ? undefined : flagWords(verdict.reason),
+      hasFolder: hasFolder(c)
+    })
+  }
+  // The ones to delete safely first, then the ones that ask for a tick, then the refused.
+  const order = { go: 0, tick: 1, refuse: 2 } as const
+  items.sort((a, b) => order[a.outcome] - order[b.outcome] || (b.closedAt ?? 0) - (a.closedAt ?? 0))
+  return { items, missing }
+}
+
+export interface BulkResult {
+  removed: { chatId: string; workspaceId: string; title: string }[]
+  kept: { chatId: string; workspaceId: string; title: string; reason: RefuseReason }[]
+}
+
+/** Folder, branch and a rescued .superagent go; then the history line. false: nothing was removed. */
+async function removeFolderOf(
+  db: Db,
+  c: Candidate,
+  merged: boolean | null,
+  deps: Deps,
+  now: number
+): Promise<boolean> {
+  if (!c.cwd) return false
+  if (!rescueSuperagent(c.cwd, c.projectPath).ok) return false
+  writeHistory(db, c, merged, now)
+  const ok = await deps.removeCopy(c.projectPath, c.cwd)
+  if (!ok || existsSync(c.cwd)) return false
+  deps.forgetGit?.(c.cwd)
+  return true
+}
+
+/**
+ * Do it, for the chats the person confirmed. Judged again right before each one, so a plan shown
+ * earlier never authorises more than is safe now: a running agent is never deleted, and an agent
+ * whose work is not safe goes only when its id is in `force` (the person ticked it).
+ * A forced agent still keeps the folder rules: its folder goes only when it is a copy of its own
+ * project's, not a link, not in use; otherwise only the chat goes and the folder stays.
+ */
+export async function applyBulk(
+  db: Db,
+  workspaceId: string,
+  ids: string[],
+  force: ReadonlySet<string>,
+  deps: Deps
+): Promise<BulkResult> {
+  const now = deps.now()
+  const want = new Set(ids)
+  const list = bulkCandidates(db, workspaceId).filter((c) => want.has(c.chatId))
+  const out: BulkResult = { removed: [], kept: [] }
+  const ctx = await bulkContext(db, list, deps)
+  const keep = (c: Candidate, reason: RefuseReason): void => {
+    out.kept.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title, reason })
+  }
+  for (const c of list) {
+    const { verdict, facts } = await lookBulk(c, ctx, deps)
+    if (!verdict.safe && verdict.reason === 'running') {
+      keep(c, 'running')
+      continue
+    }
+    let folder = false
+    if (verdict.safe) folder = verdict.remove
+    else {
+      if (!force.has(c.chatId)) {
+        keep(c, verdict.reason)
+        continue
+      }
+      // The person's own tick: judged as if the work were safe, so only the folder rules can still refuse.
+      const v = facts
+        ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
+        : verdict
+      if (v.safe) folder = v.remove
+      else if (['project-folder', 'outside-worktrees', 'link'].includes(v.reason)) folder = false
+      else {
+        keep(c, v.reason)
+        continue
+      }
+    }
+    if (folder) {
+      if (!(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))) {
+        keep(c, 'failed')
+        continue
+      }
+    } else writeHistory(db, c, null, now)
+    deps.deleteChat(c.chatId)
+    out.removed.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title })
+  }
+  return out
 }
 
 // --- Never lose a .superagent ------------------------------------------------------------------

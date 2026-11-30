@@ -1,0 +1,267 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useStore } from '../state'
+import { hideAgents, showAgents } from '../lib/bulk-delete'
+import {
+  bulkTitle,
+  willGo,
+  type BulkAsk,
+  type BulkItem
+} from '../../../shared/conductor-bulk-delete'
+import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
+import type { BulkEvent } from '../../../main/conductor-bulk-flow'
+import './bulk-delete.css'
+
+/**
+ * Deleting several agents at once, in the window: the ONE confirmation (main asks for it when the
+ * Conductor calls conductor_delete_sessions or "Delete all closed" is pressed) and the Undo toast
+ * that follows. Main decides what may go; this only shows the plan and collects ticks.
+ */
+
+const day = (t: number | null): string =>
+  t == null ? '' : new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+
+const label = (i: BulkItem): string => titleWithoutKey(i.title) || i.title || 'Untitled agent'
+
+function Row({
+  item,
+  on,
+  toggle
+}: {
+  item: BulkItem
+  on: boolean
+  toggle: () => void
+}): React.JSX.Element {
+  const key = trackerKey(item.title)
+  const tick = item.outcome === 'tick'
+  return (
+    <li className={`bd-row ${item.outcome}`} data-testid="bulk-row" data-outcome={item.outcome}>
+      {tick ? (
+        <label className="bd-check">
+          <input
+            type="checkbox"
+            checked={on}
+            onChange={toggle}
+            aria-label={`Delete ${label(item)} anyway`}
+          />
+          <span className="bd-box" aria-hidden="true" />
+        </label>
+      ) : (
+        <span className={`bd-mark ${item.outcome}`} aria-hidden="true" />
+      )}
+      <span className="bd-text">
+        <span className="bd-title">
+          {key && <b>{key}</b>} {label(item)}
+          {item.ticket != null && <i>#{item.ticket}</i>}
+        </span>
+        {item.flag && <span className={`bd-flag ${item.outcome}`}>{item.flag}</span>}
+      </span>
+      <span className="bd-when">{item.outcome === 'refuse' ? 'skipped' : day(item.closedAt)}</span>
+    </li>
+  )
+}
+
+function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.JSX.Element {
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const enter = useStore((s) => s.enterOverlay)
+  const exit = useStore((s) => s.exitOverlay)
+  useEffect(() => {
+    enter()
+    return () => exit()
+  }, [enter, exit])
+  const answer = (ids: string[] | null): void => {
+    void window.cove.conductorBulkAnswer(ask.requestId, ids)
+    onDone()
+  }
+  useEffect(() => {
+    const k = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        void window.cove.conductorBulkAnswer(ask.requestId, null)
+        onDone()
+      }
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [ask.requestId, onDone])
+  const go = useMemo(() => willGo(ask.plan, ticked), [ask.plan, ticked])
+  const groups = useMemo(
+    () => ({
+      go: ask.plan.items.filter((i) => i.outcome === 'go'),
+      tick: ask.plan.items.filter((i) => i.outcome === 'tick'),
+      refuse: ask.plan.items.filter((i) => i.outcome === 'refuse')
+    }),
+    [ask.plan]
+  )
+  const toggle = (id: string): void =>
+    setTicked((t) => {
+      const n = new Set(t)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+  const kept = ask.plan.items.length - go.length
+  return (
+    <div
+      className="sc-scrim"
+      onMouseDown={(e) => e.target === e.currentTarget && answer(null)}
+      data-testid="bulk-scrim"
+    >
+      <div
+        className="sc-modal bd-modal"
+        role="dialog"
+        aria-labelledby="bd-title"
+        data-testid="bulk-confirm"
+      >
+        <h2 id="bd-title">{bulkTitle(go.length, ask.filter)}</h2>
+        <p className="sc-sub">
+          Their chats, transcripts and leftover folders and branches go.
+          {groups.tick.length > 0 &&
+            ' Tick the ones with work that is not on main to delete those too.'}
+        </p>
+        <div className="bd-scroll">
+          {groups.go.length > 0 && (
+            <>
+              <div className="bd-group">Safe to delete · {groups.go.length}</div>
+              <ul className="bd-list">
+                {groups.go.map((i) => (
+                  <Row key={i.chatId} item={i} on={false} toggle={() => undefined} />
+                ))}
+              </ul>
+            </>
+          )}
+          {groups.tick.length > 0 && (
+            <>
+              <div className="bd-group warn">Work that may be lost · {groups.tick.length}</div>
+              <ul className="bd-list">
+                {groups.tick.map((i) => (
+                  <Row
+                    key={i.chatId}
+                    item={i}
+                    on={ticked.has(i.chatId)}
+                    toggle={() => toggle(i.chatId)}
+                  />
+                ))}
+              </ul>
+            </>
+          )}
+          {groups.refuse.length > 0 && (
+            <>
+              <div className="bd-group">Not deleted · {groups.refuse.length}</div>
+              <ul className="bd-list">
+                {groups.refuse.map((i) => (
+                  <Row key={i.chatId} item={i} on={false} toggle={() => undefined} />
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+        {ask.plan.missing.length > 0 && (
+          <p className="bd-note">No agent #{ask.plan.missing.join(', #')}.</p>
+        )}
+        <div className="bd-foot">
+          <span className="bd-count">
+            {go.length} to delete{kept > 0 ? ` · ${kept} kept` : ''}
+          </span>
+          <button className="bd-btn" onClick={() => answer(null)} data-testid="bulk-cancel">
+            Cancel
+          </button>
+          <button
+            className="bd-btn danger"
+            disabled={go.length === 0}
+            onClick={() => answer([...ticked])}
+            data-testid="bulk-delete"
+            autoFocus
+          >
+            Delete {go.length}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface Toast {
+  batchId: string
+  text: string
+  undo: boolean
+  ms: number
+}
+
+/** Mounted once in the app. */
+export function BulkDeleteLayer(): React.JSX.Element | null {
+  const [asks, setAsks] = useState<BulkAsk[]>([])
+  const [toast, setToast] = useState<Toast | null>(null)
+
+  useEffect(() => {
+    const offAsk = window.cove.onConductorBulkAsk((a) =>
+      setAsks((q) => (q.some((x) => x.requestId === a.requestId) ? q : [...q, a]))
+    )
+    const batches = new Map<string, string[]>()
+    const offEv = window.cove.onConductorBulkEvent((e: BulkEvent) => {
+      if (e.type === 'pending') {
+        batches.set(e.batchId, e.ids)
+        hideAgents(e.ids)
+        setToast({
+          batchId: e.batchId,
+          text: `Deleting ${e.ids.length} agent${e.ids.length === 1 ? '' : 's'}…`,
+          undo: true,
+          ms: e.ms
+        })
+      } else {
+        showAgents(batches.get(e.batchId) ?? [])
+        batches.delete(e.batchId)
+        setToast({
+          batchId: e.batchId,
+          text: e.undone
+            ? 'Nothing was deleted'
+            : `Deleted ${e.removed} agent${e.removed === 1 ? '' : 's'}${e.kept ? ` · kept ${e.kept}` : ''}`,
+          undo: false,
+          ms: 4000
+        })
+      }
+    })
+    return () => {
+      offAsk()
+      offEv()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!toast || toast.undo) return
+    const t = setTimeout(() => setToast((x) => (x?.batchId === toast.batchId ? null : x)), toast.ms)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const ask = asks[0]
+  return (
+    <>
+      {ask && (
+        <Confirm
+          key={ask.requestId}
+          ask={ask}
+          onDone={() => setAsks((q) => q.filter((x) => x.requestId !== ask.requestId))}
+        />
+      )}
+      {toast && (
+        <div className="bd-toast" role="status" data-testid="bulk-toast">
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <>
+              <span
+                className="bd-bar"
+                style={{ animationDuration: `${toast.ms}ms` }}
+                aria-hidden="true"
+              />
+              <button
+                className="bd-undo"
+                data-testid="bulk-undo"
+                onClick={() => void window.cove.conductorBulkUndo(toast.batchId)}
+              >
+                Undo
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}

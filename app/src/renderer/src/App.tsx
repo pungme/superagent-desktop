@@ -29,6 +29,7 @@ import { WorkspaceView, type WorkspaceTile } from './components/WorkspaceView'
 import { SplitLayer } from './components/SplitLayer'
 import { splitRects } from './lib/split'
 import { HookConsent } from './components/HookConsent'
+import { BulkDeleteLayer } from './components/BulkDelete'
 import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
@@ -902,6 +903,7 @@ function App(): React.JSX.Element {
         )}
       </main>
       <PreviewToast />
+      <BulkDeleteLayer />
       <UpdateBanner />
       <ContextMenu />
       {startConductorFor && (
