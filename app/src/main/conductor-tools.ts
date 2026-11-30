@@ -154,6 +154,7 @@ import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
@@ -334,6 +335,7 @@ function statusOfRow(
     background,
     subAgents: closed || generating ? 0 : Math.min(background, subAgentsOf(r.chatId)),
     keeperPending: !closed && !generating && keeperPending(r.chatId),
+    resuming: !closed && !generating && restartPending(r.chatId),
     keepNote: r.keepNote,
     saved: r.saved,
     review: r.review?.state ?? null,
@@ -1092,6 +1094,59 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
   }
 }
 let keeperOnly: (chatId: string) => boolean = () => false
+
+/** What the restart resume needs from a Conductor agent's row (null: not a Conductor agent). */
+export function restartRowFacts(
+  chatId: string
+): { closed: boolean; keepOff: boolean; handMarked: boolean } | null {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    const handMarked = !!getHandMark(db, chatId)
+    if (!info) return { closed: false, keepOff: false, handMarked }
+    const r = listSessions(db, info.workspaceId, { includeClosed: true }).find(
+      (x) => x.chatId === chatId
+    )
+    return { closed: r?.closedAt != null, keepOff: !!r?.keepOff, handMarked }
+  } catch {
+    return null
+  }
+}
+
+/** A Conductor agent (not its Main): gets the Conductor's resume words. */
+export function isConductorWorker(chatId: string): boolean {
+  try {
+    return !!conductorOfWorker(getDb(), chatId)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Sends an agent on after Superagent restarted under it (main/restart-resume.ts): the stall
+ * resume's send (a Superagent notice, the account picked like any send, the task-list ask for an
+ * agent whose progress is unreadable), counted in the stall watcher's run.
+ */
+export async function resumeAfterRestart(
+  chatId: string,
+  text: string,
+  total: number
+): Promise<{ ok: boolean }> {
+  const { askFromDot } = await import('./companion/rpc')
+  const worker = isConductorWorker(chatId)
+  stall?.noteResume(chatId, total)
+  const r = await askFromDot(
+    chatId,
+    worker && progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text,
+    [],
+    'superagent'
+  )
+  if (worker) {
+    const c = conductorOfWorker(getDb(), chatId)
+    if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+  }
+  return { ok: r.ok }
+}
 
 const PROGRESS_KINDS = new Set([
   'user',

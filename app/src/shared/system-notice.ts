@@ -36,6 +36,7 @@ export interface NoticeView {
 }
 
 import { parseFinishHead } from './conductor-finish'
+import { RESTART_MARK } from './restart-resume'
 
 const PREFIX = /^\s*\[(Superagent|Conductor)\]\s*/
 
@@ -54,6 +55,8 @@ export function describeNotice(text: string): NoticeView {
   const view = (v: Omit<NoticeView, 'detail'>): NoticeView => ({ ...v, detail })
   let m: RegExpExecArray | null
 
+  if (RESTART_MARK.test(text))
+    return view({ kind: 'resume', label: 'Superagent restarted: resumed it where it stopped' })
   if (/^\s*\[Conductor\] Continue from where you stopped/.test(text))
     return view({ kind: 'keep-going', label: 'resumed it after it stalled' })
   if (/^\s*\[Conductor\]/.test(text))

@@ -59,6 +59,12 @@ export interface StallWatcher {
   check: (chatId: string) => Promise<StallDecision | null>
   /** A resume is about to go or just went: the card says Waiting, not Done. */
   pending: (chatId: string) => boolean
+  /**
+   * Superagent sent it on itself after a restart (main/restart-resume.ts): the same run, so the
+   * per-request cap counts it (`total`: its resumes so far, across restarts) and the next turn is
+   * judged for getting anywhere.
+   */
+  noteResume: (chatId: string, total: number) => void
   stop: () => void
 }
 
@@ -194,6 +200,12 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
     pending(chatId) {
       const at = sending.get(chatId)
       return at !== undefined && deps.now() - at < 30_000
+    },
+    noteResume(chatId, total) {
+      const run = runOf(chatId)
+      noteResumed(run)
+      run.resumes = Math.max(run.resumes, total)
+      sending.set(chatId, deps.now())
     },
     stop() {
       for (const t of timers.values()) clearTimeout(t)

@@ -36,7 +36,7 @@ import {
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
-import { startGovernor, setGovernorExtras } from './governor'
+import { startGovernor, setGovernorExtras, macIsLoaded } from './governor'
 import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
 import { loadSample } from './conductor-load'
@@ -114,7 +114,11 @@ import {
   hasOpenApprovalFor,
   setStoppedProbe,
   setTypingProbe,
-  watchConductor
+  watchConductor,
+  pendingAskOf,
+  restartRowFacts,
+  isConductorWorker,
+  resumeAfterRestart
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -161,7 +165,19 @@ import { chatHoldingSimulator, knownDeviceNames } from './simulator'
 import { setSimOwnerProbe } from './conductor-load'
 import { buildMenu } from './menu'
 import { registerSidebarKeyIpc } from './sidebar-key'
-import { setBusyChatsProbe, resumeInterrupted, recordInterrupted } from './update-resume'
+import {
+  setRunningProbe,
+  takeInterrupted,
+  startRunningSnapshot,
+  noteActivity,
+  personWrote,
+  resumesOf,
+  resumeFromSnapshot,
+  restartTurnStarted,
+  recordInterrupted
+} from './restart-resume'
+import { restartMessage } from '../shared/restart-resume'
+import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
 import { startHealthWatch, healthLog } from './health'
@@ -192,7 +208,7 @@ import {
   setShotCurtain
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { stopFromDot, stoppedRecently, handleRpc } from './companion/rpc'
+import { stopFromDot, stoppedRecently } from './companion/rpc'
 import { backgroundOfChat, subAgentsOfChat, trackBackground } from './companion/reaper'
 
 // superagent:// links, before ready: macOS hands the link that launched the app
@@ -1106,22 +1122,61 @@ app.whenReady().then(async () => {
   // Check GitHub Releases for a newer version and update quietly (packaged only).
   startAutoUpdate()
 
-  // After an update that restarted the app mid-turn, tell those chats to carry on.
-  setBusyChatsProbe(() =>
+  // Agents that were working when the app quit, restarted for an update or crashed carry on
+  // (main/restart-resume.ts): the last run's note is read first, then this run starts its own.
+  const lastRun = takeInterrupted()
+  setRunningProbe(() =>
     listAllChats()
       .filter((c) => chatIsGenerating(c.id))
-      .map((c) => c.id)
+      .map((c) => ({
+        chatId: c.id,
+        ...(hasOpenApprovalFor(c.id) ? { needsPerson: true } : {}),
+        ...(stoppedRecently(c.id) ? { stopped: true } : {})
+      }))
   )
-  setTimeout(() => {
-    resumeInterrupted(
-      (chatId, text) =>
-        handleRpc('chat.send', {
-          chatId,
-          text,
-          localId: `resume-${chatId}-${Date.now()}`
-        } as never),
-      (chatId) => !!getChat(chatId)
+  startRunningSnapshot()
+  logBus.on('event', (({
+    event
+  }: {
+    event: { chatId: string; data: { kind: string; source?: string; text?: string } }
+  }) => {
+    const { chatId, data } = event
+    if (data.kind === 'user' || data.kind === 'turn_end') noteActivity()
+    if (data.kind === 'user') restartTurnStarted(chatId)
+    // The person (or Main) wrote: a new request, and a new count of automatic resumes.
+    if (
+      data.kind === 'user' &&
+      data.source !== 'superagent' &&
+      !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? '')
     )
+      personWrote(chatId)
+  }) as (...args: unknown[]) => void)
+  setTimeout(() => {
+    resumeFromSnapshot(lastRun, {
+      now: () => Date.now(),
+      facts: (chatId) => {
+        const row = restartRowFacts(chatId)
+        return {
+          exists: !!getChat(chatId),
+          closed: row?.closed ?? false,
+          generating: chatIsGenerating(chatId),
+          handMarked: row?.handMarked ?? false,
+          keepOff: row?.keepOff ?? false,
+          asks: pendingAskOf(chatId) !== undefined,
+          resumes: resumesOf(chatId)
+        }
+      },
+      isWorker: isConductorWorker,
+      send: (chatId, worker) =>
+        resumeAfterRestart(chatId, restartMessage(worker), resumesOf(chatId) + 1),
+      loaded: () => macIsLoaded(),
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      changed: (chatId) => {
+        const ws = getChat(chatId)?.workspaceId
+        if (ws) broadcastToWindows('conductor:changed', { workspaceId: ws })
+      },
+      log: (line) => agentLog('restart-resume', '', line)
+    })
       // The loops that were running come back too; a chat just told to carry on does not get a
       // round on top of that.
       .then((resumed) => restoreLoopsAfterUpdate(resumed))
@@ -1473,6 +1528,12 @@ ipcMain.handle('app:diagnostics', () => buildDiagnostics())
 // said "Mac asleep" until the next restart (2026-10-20 and 21). will-quit fires
 // only once every before-quit handler has let the quit go ahead.
 app.on('will-quit', () => {
+  // Write down the chats still working, before they are killed: the next start sends them on.
+  try {
+    recordInterrupted()
+  } catch {
+    // they just won't resume
+  }
   // The Conductor's cleanup: no git, lsof or size left running behind the app.
   stopConductorCleanup()
   // Sleep is the Mac's again once Superagent is gone (lid-awake.ts).

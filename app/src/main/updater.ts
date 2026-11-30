@@ -5,7 +5,7 @@ import { is } from '@electron-toolkit/utils'
 import { appendFileSync } from 'fs'
 import { join } from 'path'
 import { kvGet, kvSet } from './store'
-import { recordInterrupted } from './update-resume'
+import { recordInterrupted } from './restart-resume'
 import { saveLoopsForUpdate } from './loops'
 
 /**

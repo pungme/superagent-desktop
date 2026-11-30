@@ -275,6 +275,11 @@ export interface StateInput {
   subAgents?: number
   /** Conductor is about to look at its idle turn and may send it on (or just did). */
   keeperPending?: boolean
+  /**
+   * Superagent restarted under its turn and is sending it on (queued behind the stagger or
+   * just sent, main/restart-resume.ts): it works again, the card says so.
+   */
+  resuming?: boolean
   /** Conductor's keep-going note ("Needs you: …" / "Stopped: …"), cleared when it works again. */
   keepNote?: string
   /** The saved state: judged from its last reply, or marked by the person / Conductor. */
@@ -330,6 +335,7 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
   if (i.generating) return { state: 'working' }
+  if (i.resuming) return { state: 'working', why: 'resuming' }
   // A hand mark controls idle work; it cannot contradict actual activity.
   const hand = !isActive(i) ? handStatus(i) : null
   if (hand) return hand
