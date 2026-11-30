@@ -19527,10 +19527,7 @@ button.easy-run-agent {
   background: var(--hover);
   color: var(--text-primary);
 }
-.cd-insp-back {
-  border-color: transparent !important;
-  background: transparent !important;
-}
+/* The way back is a real button: its look is in components/agent-open.css (.cd-insp-back). */
 
 /* Cards ↔ a session: the old view slides out left while the new one slides in from the right,
    reversed on the way back. Short, ease-out, and none of it under reduced motion. */

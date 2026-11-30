@@ -246,7 +246,7 @@ test('real data: Needs you is only a request with choices, answered on the card'
     if (!BEFORE) await expect(page.getByTestId('fleet-ask')).toHaveCount(0)
     console.log('FLEET-ASK', await page.getByTestId('fleet-ask').count())
     await both('opened', () => insp.screenshot())
-    await page.locator('[aria-label="Back to the agents"]').first().click()
+    await page.locator('[aria-label="Back to all agents"]').first().click()
     await expect(card(ids.ask)).toBeVisible({ timeout: 10_000 })
 
     if (!BEFORE) {

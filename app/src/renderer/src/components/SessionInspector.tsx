@@ -178,12 +178,27 @@ export function SessionInspector({
               <button
                 className="cd-insp-back"
                 onClick={onBack}
-                title="Back to the agents"
-                aria-label="Back to the agents"
+                title="Back to all agents (Esc or ⌘[)"
+                aria-label="Back to all agents"
+                aria-keyshortcuts="Escape Meta+["
                 data-testid="conductor-inspector-back"
               >
-                ‹<span className="oa-long"> Agents</span>
+                <svg
+                  viewBox="0 0 16 16"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M10 3 5 8l5 5" />
+                </svg>
+                All agents
               </button>
+              <i className="oa-back-sep" aria-hidden="true" />
               <AgentFleetStrip
                 sessions={sessions}
                 openId={session.chatId}

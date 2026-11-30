@@ -411,8 +411,8 @@ export function ConductorPanel({
   useLayoutEffect(() => {
     orderRef.current = state ? fleetOrder(state.sessions).map((x) => x.chatId) : []
   }, [state])
-  // ⌘[ and ⌘] (or Option + the arrows, when no text is being edited) move to the previous / next
-  // agent while one is open.
+  // ⌘] (or Option + the arrows, when no text is being edited) moves to the next agent while one is
+  // open, Option + ← / ↑ to the previous; ⌘[ and Esc go back to the list.
   useEffect(() => {
     if (!inspecting) return
     const editable = (t: EventTarget | null): boolean => {
@@ -423,9 +423,18 @@ export function ConductorPanel({
       if (e.defaultPrevented || e.isComposing || shown) return
       const root = rootRef.current
       if (!root || root.getClientRects().length === 0) return
+      // Back to all agents: Esc (not while text is being edited: there it belongs to the chat's
+      // own box and menus) and ⌘[, the same as the button.
+      if (
+        (e.key === 'Escape' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && !editable(e.target)) ||
+        (e.key === '[' && e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey)
+      ) {
+        e.preventDefault()
+        setInspecting(null)
+        return
+      }
       let d = 0
-      if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && (e.key === '[' || e.key === ']'))
-        d = e.key === ']' ? 1 : -1
+      if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key === ']') d = 1
       else if (
         e.altKey &&
         !e.metaKey &&

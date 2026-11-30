@@ -182,8 +182,8 @@ for (const [label, count] of [
       ).toBeVisible()
       await expect(pos).toHaveText(/^Agent 3 of /)
 
-      // ⌘[ previous, ⌘] next; Option + arrows while no text is being edited.
-      await page.keyboard.press('Meta+[')
+      // ⌘] next; Option + arrows previous / next while no text is being edited.
+      await page.keyboard.press('Alt+ArrowLeft')
       await expect(pos).toHaveText(/^Agent 2 of /)
       await page.keyboard.press('Meta+]')
       await expect(pos).toHaveText(/^Agent 3 of /)
@@ -195,8 +195,9 @@ for (const [label, count] of [
       await page.getByTestId('agent-docked-chat').locator('textarea.easy-input').click()
       await page.keyboard.press('Alt+ArrowLeft')
       await expect(pos).toHaveText(/^Agent 3 of /)
-      await page.keyboard.press('Meta+[')
-      await expect(pos).toHaveText(/^Agent 2 of /)
+      // Esc in the chat's own box is the chat's: it does not leave the agent.
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       await page.mouse.click(5, 5)
 
       // The Conductor sends this agent something: the pulse arrives in its header.
@@ -223,11 +224,30 @@ for (const [label, count] of [
       await page.setViewportSize({ width: 760, height: 900 })
       await page.waitForTimeout(400)
       const strip = page.locator('.cd-view:not(.cd-out) .of-groups')
-      expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      // A window this small shows the compact agents column, whose strip is dots (no .of-groups).
+      if (await strip.count())
+        expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
       await shot(page, `${label}-narrow`)
       await page.setViewportSize({ width: 1440, height: 900 })
 
-      // Back to the list.
+      // Back to the list: a real, labelled button with its keys in the tooltip; Esc and ⌘[ do the same.
+      // (A window that small went back to the list on its own: open an agent again if so.)
+      if (!(await page.getByTestId('conductor-inspector').count())) {
+        await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+        await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
+      }
+      const backBtn = page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back')
+      await expect(backBtn).toHaveText('All agents')
+      await expect(backBtn).toHaveAttribute('title', 'Back to all agents (Esc or ⌘[)')
+      expect(await backBtn.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('1px')
+      await page.keyboard.press('Escape')
+      await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 5000 })
+      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
+      await page.keyboard.press('Meta+[')
+      await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 5000 })
+      await page.getByTestId('conductor-session').first().locator('.cr-open').click()
+      await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
       await page.locator('.cd-view:not(.cd-out)').getByTestId('conductor-inspector-back').click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
       await page.getByTestId('conductor-approve').click()

@@ -529,6 +529,50 @@
   flex: none;
   white-space: nowrap;
 }
+/* The way back: a real button (border, fill, chevron and words), set apart from the strip. */
+.cd-insp-head button.cd-insp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px 0 8px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.08s ease;
+}
+.cd-insp-head button.cd-insp-back:hover {
+  background: var(--hover);
+  border-color: var(--text-tertiary);
+}
+.cd-insp-head button.cd-insp-back:active {
+  transform: translateY(0.5px);
+  background: var(--active, var(--hover));
+}
+.cd-insp-head button.cd-insp-back svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+/* A hairline and room between the button and the strip, so they never read as one cluster. */
+.oa-back-sep {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 18px;
+  margin: 0 8px 0 6px;
+  background: var(--border);
+}
+.oa-narrow .oa-back-sep {
+  display: none;
+}
 .cd-insp-head .oa-full {
   flex: none;
   margin-left: auto;
@@ -592,12 +636,6 @@ html[data-win-hidden] .cd-insp *::before {
 .oa-top .cd-insp-head .of {
   align-items: center;
 }
-.oa-top .cd-insp-back {
-  height: 28px;
-  padding-top: 0;
-  padding-bottom: 0;
-  line-height: 28px;
-}
 .oa-narrow .oa-top .cd-insp-head {
   flex-wrap: wrap;
   row-gap: 4px;
@@ -607,6 +645,7 @@ html[data-win-hidden] .cd-insp *::before {
   flex: 1 0 100%;
   /* The first label's number under Back's chevron. */
   padding-left: 4px;
+  margin-top: 2px;
 }
 .oa-narrow .oa-top .cd-insp-head .oa-full {
   order: 2;
