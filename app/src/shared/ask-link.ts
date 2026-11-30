@@ -1,0 +1,284 @@
+/**
+ * One question, wherever it shows (2026-11-30: "if i answer something on the right side, it should
+ * also update on conductor that i have selected an option"). An agent's ask block shows in its own
+ * chat and on its card; the Conductor (Main) relays it word for word into its own chat. Those are
+ * the SAME question: answering any copy answers all of them, and a stale copy can never send a
+ * second answer. Pure rules: the key of a question, which agent's ask a relayed copy is, what a copy
+ * shows, and whether a click may still answer. main/ask-ledger.ts keeps the records.
+ */
+import type { ChoiceSpec } from './ask-block'
+
+/** Lowercase, plain spaces, no quotes or markdown: how two copies of one sentence compare. */
+export function norm(s: string | undefined): string {
+  return (s ?? '')
+    .toLowerCase()
+    .replace(/[`*_"“”'‘’]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** A question's identity inside one chat: its words and its options' labels, in order. */
+export function askSig(spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+  return `${norm(spec.question)}|${spec.options.map((o) => norm(o.label)).join('|')}`
+}
+
+/** Where a question lives: a chat and its signature. */
+export function askKey(chatId: string, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+  return `${chatId}#${askSig(spec)}`
+}
+
+/**
+ * The Conductor prefixes a relayed question with the agent's number and title
+ * ("#123 WD-231 Recommendation score badge: Merge advertiser PR #132 …?"). The question without
+ * that lead, for comparing with the agent's own words.
+ */
+export function stripRelayLead(question: string, title?: string): string {
+  let q = question.trim()
+  const m = /^#(\d{1,5})\b\s*/.exec(q)
+  if (!m) return q
+  q = q.slice(m[0].length)
+  if (title) {
+    // The title itself (often with a tracker key before it), then ":" / "—" / "-".
+    const t = title.trim()
+    const at = q.toLowerCase().indexOf(t.toLowerCase())
+    if (at >= 0 && at < 24) {
+      const rest = q.slice(at + t.length).replace(/^\s*[:\-—–]\s*/, '')
+      if (rest.length >= 8) return rest
+    }
+  }
+  const colon = /^[^:?]{1,90}:\s+/.exec(q)
+  return colon && q.length - colon[0].length >= 8 ? q.slice(colon[0].length) : q
+}
+
+/** The agent numbers a relayed copy names at its start ("#123 …"), or in an explicit `agent`. */
+export function leadTicket(spec: ChoiceSpec & { agent?: unknown }): number | null {
+  const own = spec.agent
+  if (typeof own === 'number' && Number.isFinite(own)) return own
+  if (typeof own === 'string') {
+    const n = /^#?(\d{1,5})$/.exec(own.trim())
+    if (n) return Number(n[1])
+  }
+  const m = /^\s*#(\d{1,5})\b/.exec(spec.question ?? '')
+  return m ? Number(m[1]) : null
+}
+
+function words(s: string): Set<string> {
+  return new Set(
+    norm(s)
+      .split(/[^a-z0-9#]+/)
+      .filter((w) => w.length > 2)
+  )
+}
+
+/** How alike two questions are, 0..1 (shared words over the smaller set). */
+export function likeness(a: string, b: string): number {
+  const A = words(a)
+  const B = words(b)
+  if (!A.size || !B.size) return 0
+  let n = 0
+  for (const w of A) if (B.has(w)) n++
+  return n / Math.min(A.size, B.size)
+}
+
+/** The option labels of two copies are the same set (order kept by the relay, but not required). */
+export function sameOptions(a: ChoiceSpec, b: ChoiceSpec): boolean {
+  if (a.options.length !== b.options.length) return false
+  const A = a.options.map((o) => norm(o.label)).sort()
+  const B = b.options.map((o) => norm(o.label)).sort()
+  return A.every((l, i) => l === B[i])
+}
+
+/** An agent's question that a relayed copy may be (`at`: when the agent asked it). */
+export interface SourceAsk {
+  chatId: string
+  ticket: number | null
+  title: string
+  spec: ChoiceSpec
+  at: number
+}
+
+/**
+ * Which agent's question a copy in Main's chat relays, or null when it is Main's own question.
+ * The same options AND the same question (the lead "#N Title:" removed; equal, contained, or most
+ * words shared). When the copy names an agent ("#123 …" or `agent: 123`), only that agent's asks
+ * count; otherwise a single clear match does, and two equally good ones are no link at all.
+ * Newest ask first among one agent's (an agent may ask the same thing twice).
+ */
+export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk | null {
+  const named = leadTicket(copy)
+  const pool = named != null ? sources.filter((s) => s.ticket === named) : sources
+  const scored: { s: SourceAsk; score: number }[] = []
+  for (const s of pool) {
+    if (!sameOptions(copy, s.spec)) continue
+    const q = norm(stripRelayLead(copy.question ?? '', s.title))
+    const own = norm(s.spec.question)
+    let score = 0
+    if (!q && !own) score = 1
+    else if (q && own && (q === own || q.includes(own) || own.includes(q))) score = 1
+    else score = likeness(q, own)
+    if (score >= 0.6) scored.push({ s, score })
+  }
+  if (!scored.length) return null
+  scored.sort((a, b) => b.score - a.score || b.s.at - a.s.at)
+  const best = scored[0]
+  if (named == null) {
+    const rival = scored.find((x) => x.s.chatId !== best.s.chatId && x.score >= best.score)
+    if (rival) return null
+  }
+  return best.s
+}
+
+/**
+ * The options an answer picked: one label, several joined by ", " (how a multi-select is sent), or
+ * a label inside a relayed sentence ("The person chose: Yes, merge and deploy"). Longest labels
+ * first so "Yes, merge and deploy" wins over "Yes". Empty when the answer is words of its own.
+ */
+export function choiceIn(text: string, spec: ChoiceSpec): string[] {
+  const t = norm(text)
+  if (!t) return []
+  const labels = spec.options.map((o) => o.label)
+  const exact = labels.find((l) => norm(l) === t)
+  if (exact) return [exact]
+  if (spec.multiple) {
+    // "A, B" — but a label may itself hold a comma, so match labels, not pieces.
+    let rest = t
+    const got: string[] = []
+    for (const l of [...labels].sort((a, b) => b.length - a.length)) {
+      const n = norm(l)
+      const i = rest.indexOf(n)
+      if (i >= 0) {
+        got.push(l)
+        rest = rest.slice(0, i) + ' ' + rest.slice(i + n.length)
+      }
+    }
+    if (got.length && !rest.replace(/[\s,]+/g, '')) return labels.filter((l) => got.includes(l))
+  }
+  // A relayed sentence that names exactly one label.
+  const inside = labels.filter((l) => norm(l).length >= 3 && t.includes(norm(l)))
+  const longest = inside.sort((a, b) => b.length - a.length)[0]
+  if (longest && inside.every((l) => norm(longest).includes(norm(l)))) return [longest]
+  return []
+}
+
+/** What happened to a question. `set aside` is "Not now": nothing was sent, it may still be answered. */
+export interface AskRecord {
+  /** The labels picked, or the person's own words. */
+  choice?: string[]
+  /** Put aside with "Not now". */
+  aside?: true
+  at: number
+  /** Where it was answered: shown as "on its card" etc. */
+  via?: AskVia
+  /** The question, short: what Main's state block names. */
+  q?: string
+}
+
+export type AskVia = 'card' | 'chat' | 'conductor' | 'phone'
+
+/** What one copy of a question shows. */
+export type AskView =
+  | { state: 'open'; agent?: AgentRef }
+  | { state: 'answered'; choice: string[]; via?: AskVia | 'agent'; agent?: AgentRef }
+  | { state: 'aside'; agent?: AgentRef }
+  /** The agent moved on without an answer from the person (a new message, closed). */
+  | { state: 'gone'; agent?: AgentRef }
+
+export interface AgentRef {
+  chatId: string
+  ticket: number | null
+  title: string
+}
+
+/** The agent's question as main sees it now, for a relayed copy. */
+export interface SourceNow {
+  agent: AgentRef
+  /** When the agent asked it. */
+  at: number
+  /** Still the agent's open question (its latest words, nobody answered). */
+  open: boolean
+  /** The first message the agent got after asking it, when there is one. */
+  answerText?: string
+  /** The agent is closed. */
+  closed?: boolean
+}
+
+/**
+ * What a copy shows, from (1) its own record, (2) the record of the agent's question it relays,
+ * (3) the agent's chat itself, and (4) for an ask in its own chat, the message that came after it.
+ * A record older than the ask itself belongs to an earlier, identical question and is ignored.
+ */
+export function askView(args: {
+  spec: ChoiceSpec
+  /** When this copy was written; null when unknown. */
+  at: number | null
+  own?: AskRecord
+  source?: SourceNow
+  sourceRecord?: AskRecord
+  /** For an unlinked ask: the first message after it in its own chat. */
+  nextText?: string
+}): AskView {
+  const { spec, at, own, source, sourceRecord, nextText } = args
+  const agent = source?.agent
+  const fresh = (r: AskRecord | undefined, from: number | null): r is AskRecord =>
+    !!r && (from == null || r.at >= from - 2_000)
+  const told = (r: AskRecord): AskView =>
+    r.aside
+      ? { state: 'aside', ...(agent ? { agent } : {}) }
+      : { state: 'answered', choice: r.choice ?? [], via: r.via, ...(agent ? { agent } : {}) }
+  // An answer beats "set aside" wherever each was made.
+  const recs = [
+    fresh(own, at) ? own : undefined,
+    source && fresh(sourceRecord, source.at) ? sourceRecord : undefined
+  ].filter((r): r is AskRecord => !!r)
+  const answered = recs.find((r) => !r.aside)
+  if (answered) return told(answered)
+  if (source) {
+    if (!source.open) {
+      if (source.answerText != null)
+        return { state: 'answered', choice: choiceIn(source.answerText, spec), via: 'agent', agent }
+      return { state: 'gone', agent }
+    }
+    if (recs.length) return told(recs[0])
+    return { state: 'open', agent }
+  }
+  if (recs.length) return told(recs[0])
+  if (nextText != null) {
+    // The iOS rule: a message after it that IS one of its options (or several, "A, B") answers it;
+    // words of the person's own do not.
+    const picked = choiceIn(nextText, spec)
+    if (picked.length && norm(nextText) === norm(picked.join(', ')))
+      return { state: 'answered', choice: picked, via: 'chat' }
+  }
+  return { state: 'open' }
+}
+
+/** The no-double-answer rule: only an open (or set-aside) question takes an answer. */
+export function mayAnswer(view: AskView): boolean {
+  return view.state === 'open' || view.state === 'aside'
+}
+
+/** The line under a settled question. */
+export function settledLine(view: AskView): string {
+  const who = view.agent
+    ? view.agent.ticket != null
+      ? `#${view.agent.ticket}`
+      : view.agent.title || 'the agent'
+    : ''
+  if (view.state === 'answered') {
+    const where =
+      view.via === 'card'
+        ? ' on its card'
+        : view.via === 'phone'
+          ? ' on your phone'
+          : view.via === 'conductor'
+            ? ' in the Conductor'
+            : view.via === 'agent' && who
+              ? `, sent to ${who}`
+              : ''
+    if (view.choice.length) return `You chose: ${view.choice.join(', ')}${where}`
+    return who ? `Answered in ${who}'s chat` : 'Answered'
+  }
+  if (view.state === 'aside') return 'Set aside with Not now: nothing was sent'
+  if (view.state === 'gone') return who ? `No longer open: ${who} moved on` : 'No longer open'
+  return ''
+}

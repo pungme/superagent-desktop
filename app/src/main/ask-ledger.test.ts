@@ -1,0 +1,211 @@
+import { describe, expect, it } from 'vitest'
+import { createAskLedger, type AskInChat, type LedgerData } from './ask-ledger'
+import type { ChoiceSpec } from '../shared/ask-block'
+
+const OWN: ChoiceSpec = {
+  question: "Merge advertiser PR #132 (Top pick box without the 'Why Top pick?' heading)?",
+  options: [{ label: 'Yes, merge and deploy' }, { label: 'Not yet' }]
+}
+const RELAYED: ChoiceSpec = {
+  ...OWN,
+  question: `#123 WD-231 Recommendation score badge: ${OWN.question}`
+}
+
+/** A Conductor with Main `main` and agent #123 (`w`), a store, and a delivery log. */
+function world(opts: { failDeliver?: boolean } = {}) {
+  let saved: LedgerData = { records: {}, links: {} }
+  const chats: Record<string, AskInChat[]> = {
+    w: [{ spec: OWN, at: 1000 }],
+    main: [{ spec: RELAYED, at: 2000 }]
+  }
+  let open: ChoiceSpec | undefined = OWN
+  const sent: { chatId: string; text: string }[] = []
+  const changed: string[][] = []
+  let now = 5000
+  const make = () =>
+    createAskLedger({
+      load: () => JSON.parse(JSON.stringify(saved)),
+      save: (d) => (saved = JSON.parse(JSON.stringify(d))),
+      workersOf: (id) =>
+        id === 'main'
+          ? [{ chatId: 'w', ticket: 123, title: 'Recommendation score badge', closed: false }]
+          : null,
+      asksIn: (id) => chats[id] ?? [],
+      openAsk: (id) => (id === 'w' ? open : undefined),
+      deliver: async (chatId, text) => {
+        if (opts.failDeliver) return { ok: false, error: 'the agent could not be reached' }
+        sent.push({ chatId, text })
+        // The agent got it: its question is no longer open, the message follows the ask.
+        open = undefined
+        chats.w[chats.w.length - 1].nextText = text
+        return { ok: true }
+      },
+      changed: (ids) => changed.push(ids),
+      now: () => now++
+    })
+  return {
+    make,
+    sent,
+    changed,
+    chats,
+    setOpen: (v: ChoiceSpec | undefined) => (open = v),
+    saved: () => saved
+  }
+}
+
+const copy = { chatId: 'main', at: 2000, spec: RELAYED }
+const card = { chatId: 'w', at: null, spec: OWN }
+
+describe('one question across its copies (ask ledger)', () => {
+  it('answered on the card → the Conductor copy is answered with that pick, and refuses a click', async () => {
+    const w = world()
+    const l = w.make()
+    expect(l.viewOf(copy).state).toBe('open')
+    const r = await l.answer(card, 'Yes, merge and deploy', { via: 'card', deliver: true })
+    expect(r.ok && r.route).toBe('agent')
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'Yes, merge and deploy' }])
+    expect(l.viewOf(copy)).toMatchObject({
+      state: 'answered',
+      choice: ['Yes, merge and deploy'],
+      via: 'card'
+    })
+    // The stale copy: no second answer reaches the agent.
+    const again = await l.answer(copy, 'Not yet', { via: 'chat' })
+    expect(again.ok).toBe(false)
+    expect(w.sent).toHaveLength(1)
+  })
+
+  it('answered on the Conductor copy → sent straight to the agent, its card and chat show it', async () => {
+    const w = world()
+    const l = w.make()
+    const r = await l.answer(copy, 'Not yet', { via: 'chat' })
+    expect(r.ok && r.route).toBe('agent')
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'Not yet' }])
+    expect(l.viewOf(card)).toMatchObject({
+      state: 'answered',
+      choice: ['Not yet'],
+      via: 'conductor'
+    })
+    expect(l.viewOf({ chatId: 'w', at: 1000, spec: OWN })).toMatchObject({ state: 'answered' })
+    expect((await l.answer(card, 'Yes, merge and deploy', { via: 'card', deliver: true })).ok).toBe(
+      false
+    )
+    expect(w.sent).toHaveLength(1)
+  })
+
+  it('two clicks at once (card and copy): exactly one answer is sent', async () => {
+    const w = world()
+    const l = w.make()
+    const [a, b] = await Promise.all([
+      l.answer(card, 'Yes, merge and deploy', { via: 'card', deliver: true }),
+      l.answer(copy, 'Not yet', { via: 'chat' })
+    ])
+    expect([a.ok, b.ok].filter(Boolean)).toHaveLength(1)
+    expect(w.sent).toHaveLength(1)
+  })
+
+  it("answered by typing in the agent's chat (no click anywhere) → the copy is answered, no click", async () => {
+    const w = world()
+    const l = w.make()
+    w.chats.w[0].nextText = 'Not yet'
+    w.setOpen(undefined)
+    expect(l.viewOf(copy)).toMatchObject({ state: 'answered', choice: ['Not yet'] })
+    expect((await l.answer(copy, 'Yes, merge and deploy', { via: 'chat' })).ok).toBe(false)
+    expect(w.sent).toHaveLength(0)
+  })
+
+  it('Not now on the card shows on the copy, Show brings it back, and it can still be answered', async () => {
+    const w = world()
+    const l = w.make()
+    await l.answer(card, { aside: true }, { via: 'card' })
+    expect(l.viewOf(copy).state).toBe('aside')
+    await l.answer(copy, { aside: false }, { via: 'chat' })
+    expect(l.viewOf(card).state).toBe('open')
+    await l.answer(card, { aside: true }, { via: 'card' })
+    const r = await l.answer(copy, 'Not yet', { via: 'chat' })
+    expect(r.ok).toBe(true)
+    expect(l.viewOf(card).state).toBe('answered')
+  })
+
+  it('survives a restart: a new ledger on the same store knows the answer and the link', async () => {
+    const w = world()
+    const l = w.make()
+    l.viewOf(copy) // the Conductor chat on screen links its copy once
+    await l.answer(card, 'Yes, merge and deploy', { via: 'card', deliver: true })
+    expect(Object.keys(w.saved().links)).toHaveLength(1)
+    // The agent's chat history has moved on past the question: the saved link still knows it.
+    w.chats.w = []
+    const after = w.make()
+    expect(after.viewOf(copy)).toMatchObject({
+      state: 'answered',
+      choice: ['Yes, merge and deploy']
+    })
+  })
+
+  it('a failed send leaves the question open everywhere', async () => {
+    const w = world({ failDeliver: true })
+    const l = w.make()
+    const r = await l.answer(copy, 'Not yet', { via: 'chat' })
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.error).toContain('could not be reached')
+    expect(l.viewOf(copy).state).toBe('open')
+    expect(l.viewOf(card).state).toBe('open')
+  })
+
+  it('the agent asks the same question again later: the new one is open, the old answer stays on the old', async () => {
+    const w = world()
+    const l = w.make()
+    await l.answer(card, 'Not yet', { via: 'card', deliver: true })
+    w.chats.w.push({ spec: OWN, at: 9_000 })
+    w.setOpen(OWN)
+    expect(l.viewOf(card).state).toBe('open')
+    expect(l.viewOf({ chatId: 'w', at: 1000, spec: OWN }).state).toBe('answered')
+    // Main's OLD copy (written before the new ask) still shows the old answer, not open.
+    expect(l.viewOf(copy)).toMatchObject({ state: 'answered', choice: ['Not yet'] })
+    // A NEW copy relaying the new ask is open, and may be answered.
+    w.chats.main.push({ spec: RELAYED, at: 10_000 })
+    expect(l.viewOf({ chatId: 'main', at: 10_000, spec: RELAYED }).state).toBe('open')
+  })
+
+  it("Main's own question is not linked: the caller sends it, once", async () => {
+    const w = world()
+    const mine: ChoiceSpec = {
+      question: 'Start an agent for invoices?',
+      options: [{ label: 'Start it' }, { label: 'Later' }]
+    }
+    w.chats.main.push({ spec: mine, at: 3000 })
+    const l = w.make()
+    const req = { chatId: 'main', at: 3000, spec: mine }
+    const r = await l.answer(req, 'Later', { via: 'chat' })
+    expect(r.ok && r.route).toBe('self')
+    expect(w.sent).toHaveLength(0)
+    expect((await l.answer(req, 'Start it', { via: 'chat' })).ok).toBe(false)
+  })
+
+  it('a multi-select answer records every pick', async () => {
+    const w = world()
+    const multi: ChoiceSpec = {
+      question: 'Which builds?',
+      multiple: true,
+      options: [{ label: 'iOS' }, { label: 'Android' }]
+    }
+    w.chats.w = [{ spec: multi, at: 1000 }]
+    w.setOpen(multi)
+    w.chats.main = [{ spec: { ...multi, question: '#123 Builds: Which builds?' }, at: 2000 }]
+    const l = w.make()
+    await l.answer({ chatId: 'w', at: null, spec: multi }, 'iOS, Android', {
+      via: 'card',
+      deliver: true
+    })
+    expect(
+      l.viewOf({
+        chatId: 'main',
+        at: 2000,
+        spec: { ...multi, question: '#123 Builds: Which builds?' }
+      })
+    ).toMatchObject({
+      state: 'answered',
+      choice: ['iOS', 'Android']
+    })
+  })
+})

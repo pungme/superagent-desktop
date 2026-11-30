@@ -1,10 +1,7 @@
-import { useState } from 'react'
 import type { ConductorSession } from '../../../shared/conductor'
-import { Choices } from './Choices'
-
-/** Questions put aside with "Not now" (this session): nothing was sent, the agent still waits. */
-const setAside = new Set<string>()
-const askKey = (chatId: string, q: string | undefined, n: number): string => `${chatId}:${q ?? ''}:${n}`
+import { settledLine } from '../../../shared/ask-link'
+import { putAskView, useAskView } from '../lib/ask-views'
+import { LinkedChoices } from './Choices'
 
 /**
  * What an agent's card in the Conductor list asks of the person, answered right there
@@ -21,6 +18,7 @@ export function ConductorCardAsk({
   failed,
   compact,
   onAnswer,
+  onFailed,
   onCheck
 }: {
   s: Pick<ConductorSession, 'chatId' | 'ask' | 'approval' | 'check' | 'status'>
@@ -30,10 +28,16 @@ export function ConductorCardAsk({
   failed?: string
   /** The compact column's smaller card. */
   compact?: boolean
+  /** The answer reached the agent (main claimed and sent it): the card's "Sent: …". */
   onAnswer: (text: string) => void
+  /** It did not: the request shows again with why. */
+  onFailed?: (why: string) => void
   onCheck: () => void
 }): React.JSX.Element | null {
-  const [, bump] = useState(0)
+  // The agent's open question, as one question across its copies (lib/ask-views.ts): answered or
+  // set aside anywhere (its chat, the Conductor's relayed copy, a phone) shows here too.
+  const req = s.ask && s.status !== 'closed' ? { chatId: s.chatId, at: null, spec: s.ask } : null
+  const view = useAskView(req)
   if (s.status === 'closed') return null
   if (sent)
     return (
@@ -43,41 +47,51 @@ export function ConductorCardAsk({
       </span>
     )
   if (s.approval) return null
-  if (s.ask && setAside.has(askKey(s.chatId, s.ask.question, s.ask.options.length))) {
-    const key = askKey(s.chatId, s.ask.question, s.ask.options.length)
+  if (req && view && (view.state === 'answered' || view.state === 'gone'))
+    return (
+      <span className="cr-sent" data-testid="conductor-ask-settled" title={settledLine(view)}>
+        <i aria-hidden="true" />
+        {settledLine(view)}
+      </span>
+    )
+  if (req && view?.state === 'aside')
     return (
       <span className="cr-aside" data-testid="conductor-ask-aside">
         Question set aside
         <button
           className="cr-check"
           data-testid="conductor-ask-show"
-          onClick={() => {
-            setAside.delete(key)
-            bump((n) => n + 1)
-          }}
+          onClick={() =>
+            void window.cove
+              .asksAnswer(req, { aside: false }, { via: 'card' })
+              .then((r) => putAskView(req, r.view))
+          }
         >
           Show
         </button>
       </span>
     )
-  }
-  if (s.ask)
+  if (req && s.ask)
     return (
       <div className={`cr-question${compact ? ' compact' : ''}`} data-testid="conductor-card-ask">
-        <Choices
+        <LinkedChoices
           key={`${s.chatId}:${s.ask.question ?? ''}:${s.ask.options.length}`}
-          spec={s.ask}
+          req={req}
+          via="card"
+          deliver
           other
-          onAnswer={onAnswer}
+          onSent={onAnswer}
+          onFailed={onFailed}
         />
         <button
           className="cr-check"
           data-testid="conductor-ask-dismiss"
           title="Hide this question without answering. The agent keeps waiting; Show brings it back."
-          onClick={() => {
-            setAside.add(askKey(s.chatId, s.ask?.question, s.ask?.options.length ?? 0))
-            bump((n) => n + 1)
-          }}
+          onClick={() =>
+            void window.cove
+              .asksAnswer(req, { aside: true }, { via: 'card' })
+              .then((r) => putAskView(req, r.view))
+          }
         >
           Not now
         </button>

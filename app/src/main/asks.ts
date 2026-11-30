@@ -1,0 +1,182 @@
+/**
+ * The ask ledger wired to the app (main/ask-ledger.ts has the rules): records in kv `askLedger`,
+ * agents from the Conductor's rows, asks from the chat log, delivery like a click on a card, and
+ * `asks:changed` to every window. IPC: `asks:views` (what each copy shows) and `asks:answer` (the
+ * only way a click answers: claimed first, so a stale copy never sends a second answer).
+ */
+import { ipcMain } from 'electron'
+import { extractAsk, type ChoiceSpec } from '../shared/ask-block'
+import type { AskVia } from '../shared/ask-link'
+import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
+import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
+import { getDb, kvGet, kvSet, tailChatTexts } from './store'
+import { broadcastToWindows } from './util'
+
+const KV = 'askLedger'
+/** How far back a chat's asks are read (messages, not tool rows). */
+const TAIL = 300
+
+let openAskProbe: (chatId: string) => ChoiceSpec | undefined = () => undefined
+/** conductor-tools hands in `pendingAskOf` (no import: the cycle broke start-up once). */
+export function setOpenAskProbe(fn: (chatId: string) => ChoiceSpec | undefined): void {
+  openAskProbe = fn
+}
+let changedProbe: (workspaceId: string) => void = () => undefined
+/** conductor-tools hands in its `changed` so cards look again too. */
+export function setAskChangedProbe(fn: (workspaceId: string) => void): void {
+  changedProbe = fn
+}
+
+const asksCache = new Map<string, { at: number; asks: AskInChat[] }>()
+
+/** The ask blocks in a chat's last messages, each with the first real message after it. */
+export function asksInChat(chatId: string): AskInChat[] {
+  const hit = asksCache.get(chatId)
+  const now = Date.now()
+  if (hit && now - hit.at < 3_000) return hit.asks
+  const out: AskInChat[] = []
+  try {
+    let open: AskInChat | null = null
+    for (const row of tailChatTexts(chatId, TAIL)) {
+      let d: { kind?: string; text?: string; source?: string }
+      try {
+        d = JSON.parse(row.data)
+      } catch {
+        continue
+      }
+      const text = d.text ?? ''
+      if (d.kind === 'assistant') {
+        const spec = text.includes('```ask') ? extractAsk(text) : null
+        if (spec) {
+          open = { spec, at: row.ts }
+          out.push(open)
+        } else if (text.trim()) open = null
+      } else if (d.kind === 'user' && open && open.nextText == null) {
+        // Superagent's own notices are not an answer.
+        if (d.source === 'superagent' || /^\s*\[Superagent\]/.test(text)) continue
+        open.nextText = text.trim()
+        open = null
+      }
+    }
+  } catch {
+    // the store is gone (quitting)
+  }
+  asksCache.set(chatId, { at: now, asks: out })
+  return out
+}
+
+function workspaceOf(chatId: string): string | null {
+  const db = getDb()
+  return (
+    conductorOfWorker(db, chatId)?.workspaceId ?? conductorOfMain(db, chatId)?.workspaceId ?? null
+  )
+}
+
+export const ledger = createAskLedger({
+  load: () => {
+    const raw = kvGet(KV)
+    return raw ? (JSON.parse(raw) as LedgerData) : { records: {}, links: {} }
+  },
+  save: (d) => kvSet(KV, JSON.stringify(d)),
+  workersOf: (chatId) => {
+    const db = getDb()
+    const info = conductorOfMain(db, chatId)
+    if (!info) return null
+    return listSessions(db, info.workspaceId, { includeClosed: true }).map((r) => ({
+      chatId: r.chatId,
+      ticket: r.ticket,
+      title: r.title,
+      closed: r.closedAt != null
+    }))
+  },
+  asksIn: asksInChat,
+  openAsk: (chatId) => openAskProbe(chatId),
+  deliver: async (chatId, text) => {
+    const { askFromDot } = await import('./companion/rpc')
+    return askFromDot(chatId, text.slice(0, 20_000))
+  },
+  changed: (chatIds) => {
+    for (const id of chatIds) asksCache.delete(id)
+    broadcastToWindows('asks:changed', { chatIds })
+    const seen = new Set<string>()
+    for (const id of chatIds) {
+      const ws = workspaceOf(id)
+      if (ws && !seen.has(ws)) {
+        seen.add(ws)
+        changedProbe(ws)
+      }
+    }
+  },
+  now: () => Date.now()
+})
+
+/** A new message in a chat: its asks are read again on the next look. */
+export function forgetAsksOf(chatId: string): void {
+  asksCache.delete(chatId)
+}
+
+function spec(v: unknown): ChoiceSpec | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as { question?: unknown; multiple?: unknown; options?: unknown; agent?: unknown }
+  if (!Array.isArray(o.options) || !o.options.length) return null
+  const options = o.options
+    .filter(
+      (x): x is { label: string; hint?: string } =>
+        !!x && typeof (x as { label?: unknown }).label === 'string'
+    )
+    .slice(0, 12)
+    .map((x) => ({
+      label: String(x.label).slice(0, 300),
+      ...(x.hint ? { hint: String(x.hint).slice(0, 400) } : {})
+    }))
+  if (!options.length) return null
+  return {
+    ...(typeof o.question === 'string' ? { question: o.question.slice(0, 2000) } : {}),
+    multiple: o.multiple === true,
+    options,
+    ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {})
+  } as ChoiceSpec
+}
+
+/** A request from a window or a phone, checked: an unknown shape is no request. */
+export function askRequest(v: unknown): AskRequest | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as { chatId?: unknown; at?: unknown; spec?: unknown }
+  const s = spec(o.spec)
+  if (typeof o.chatId !== 'string' || !o.chatId || !s) return null
+  const at = typeof o.at === 'number' && Number.isFinite(o.at) ? o.at : null
+  return { chatId: o.chatId, at, spec: s }
+}
+
+const VIA: AskVia[] = ['card', 'chat', 'conductor', 'phone']
+
+export function registerAskIpc(): void {
+  ipcMain.handle('asks:views', (_e, reqs: unknown) => {
+    if (!Array.isArray(reqs)) return []
+    return reqs.slice(0, 200).map((r) => {
+      const req = askRequest(r)
+      try {
+        return req ? ledger.viewOf(req) : { state: 'open' }
+      } catch {
+        return { state: 'open' }
+      }
+    })
+  })
+  ipcMain.handle('asks:answer', async (_e, r: unknown, answer: unknown, opts: unknown) => {
+    const req = askRequest(r)
+    if (!req) return { ok: false, view: { state: 'open' }, error: 'bad request' }
+    const o = (opts ?? {}) as { via?: unknown; deliver?: unknown }
+    const via = VIA.includes(o.via as AskVia) ? (o.via as AskVia) : 'chat'
+    // Delivering to a chat itself is for an agent of a Conductor only (the card); a chat's own
+    // window sends its answer through its composer.
+    const deliver = o.deliver === true && !!conductorOfWorker(getDb(), req.chatId)
+    const a =
+      typeof answer === 'string'
+        ? answer.slice(0, 20_000)
+        : answer && typeof answer === 'object' && 'aside' in answer
+          ? { aside: (answer as { aside: unknown }).aside === true }
+          : null
+    if (a == null) return { ok: false, view: ledger.viewOf(req), error: 'bad answer' }
+    return ledger.answer(req, a, { via, deliver })
+  })
+}

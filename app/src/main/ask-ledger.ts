@@ -1,0 +1,315 @@
+/**
+ * The answers to ask blocks, wherever the question shows (shared/ask-link.ts has the rules). One
+ * record per question (`askKey`: chat + words + options), kept across restarts, and the link from a
+ * copy the Conductor relayed into Main's chat to the agent's question it is. Every click on any copy
+ * goes through `answer`, which claims the question before anything is sent: a second click, on the
+ * same copy or another, finds it answered and sends nothing. No Electron here: the store, the agent
+ * chats and delivery are handed in (`createAskLedger(deps)`), so the rules are unit-tested.
+ */
+import type { ChoiceSpec } from '../shared/ask-block'
+import {
+  askKey,
+  askSig,
+  askView,
+  choiceIn,
+  leadTicket,
+  matchRelayed,
+  mayAnswer,
+  type AgentRef,
+  type AskRecord,
+  type AskVia,
+  type AskView,
+  type SourceAsk,
+  type SourceNow
+} from '../shared/ask-link'
+
+/** One ask block in a chat's recent history, with the first message the chat got after it. */
+export interface AskInChat {
+  spec: ChoiceSpec
+  at: number
+  /** The first user message after it (the person's, or a Conductor relay), when there is one. */
+  nextText?: string
+}
+
+export interface LedgerDeps {
+  load(): LedgerData
+  save(data: LedgerData): void
+  /** The agents of the Conductor whose Main this chat is; null when it is not a Main. */
+  workersOf(chatId: string): (AgentRef & { closed: boolean })[] | null
+  /** The ask blocks in a chat's recent history, oldest first. */
+  asksIn(chatId: string): AskInChat[]
+  /** The question the chat's agent waits on right now (its latest words, unanswered). */
+  openAsk(chatId: string): ChoiceSpec | undefined
+  /** Send the answer to an agent as the person's message. */
+  deliver(chatId: string, text: string): Promise<{ ok: true } | { ok: false; error: string }>
+  /** These chats' questions changed: windows and phones look again. */
+  changed(chatIds: string[]): void
+  now(): number
+}
+
+export interface LedgerData {
+  records: Record<string, AskRecord>
+  /** A relayed copy (Main's `askKey`) → the agent's question it is (the agent's `askKey`). */
+  links: Record<string, string>
+}
+
+/** A copy's time (the window's message) and the agent's (the chat log) come from the same clock but
+ *  are stamped at different moments: an ask up to this much after a copy may still be its source. */
+export const RELAY_SLACK_MS = 5_000
+
+/** Kept at most: the oldest records go first (an answered question months old needs no record). */
+export const MAX_RECORDS = 2000
+
+export interface AskRequest {
+  chatId: string
+  /** When the message with the ask was written; null when unknown (a card: the agent's open ask). */
+  at: number | null
+  spec: ChoiceSpec
+}
+
+export type AnswerResult =
+  | { ok: true; route: 'agent' | 'self'; view: AskView }
+  | { ok: false; view: AskView; error?: string }
+
+export function createAskLedger(deps: LedgerDeps): {
+  viewOf(req: AskRequest): AskView
+  viewsOf(reqs: AskRequest[]): AskView[]
+  answer(
+    req: AskRequest,
+    answer: string | { aside: boolean },
+    opts: { via: AskVia; deliver?: boolean }
+  ): Promise<AnswerResult>
+  /** Records whose question lives in one of these chats, answered since `since`. */
+  answeredIn(chatIds: string[], since: number): (AskRecord & { chatId: string })[]
+  /** The agent's question a relayed copy is, or null (for tests and the phone). */
+  sourceOf(req: AskRequest): { chatId: string; key: string } | null
+} {
+  let data: LedgerData | null = null
+  const get = (): LedgerData => {
+    if (!data) {
+      try {
+        const d = deps.load()
+        data = { records: d.records ?? {}, links: d.links ?? {} }
+      } catch {
+        data = { records: {}, links: {} }
+      }
+    }
+    return data
+  }
+  const save = (): void => {
+    const d = get()
+    const keys = Object.keys(d.records)
+    if (keys.length > MAX_RECORDS) {
+      keys
+        .sort((a, b) => d.records[a].at - d.records[b].at)
+        .slice(0, keys.length - MAX_RECORDS)
+        .forEach((k) => delete d.records[k])
+    }
+    const links = Object.keys(d.links)
+    if (links.length > MAX_RECORDS)
+      links.slice(0, links.length - MAX_RECORDS).forEach((k) => delete d.links[k])
+    try {
+      deps.save(d)
+    } catch {
+      // a record that could not be written still holds for this run
+    }
+  }
+  const chatOf = (key: string): string => key.slice(0, key.indexOf('#'))
+
+  /** The agent's question a copy in Main's chat relays: the saved link, else a fresh match. */
+  const linkOf = (
+    req: AskRequest,
+    ownKey: string
+  ): { key: string; agent: AgentRef & { closed: boolean } } | null => {
+    const workers = deps.workersOf(req.chatId)
+    if (!workers || !workers.length) return null
+    const d = get()
+    const saved = d.links[ownKey]
+    if (saved) {
+      const w = workers.find((x) => x.chatId === chatOf(saved))
+      if (w) return { key: saved, agent: w }
+    }
+    const named = leadTicket(req.spec)
+    const pool = named != null ? workers.filter((w) => w.ticket === named) : workers
+    const sources: SourceAsk[] = []
+    for (const w of pool)
+      for (const a of deps.asksIn(w.chatId))
+        // A copy is written after the agent asked: an ask newer than the copy is another question.
+        if (req.at == null || a.at <= req.at + RELAY_SLACK_MS)
+          sources.push({
+            chatId: w.chatId,
+            ticket: w.ticket,
+            title: w.title,
+            spec: a.spec,
+            at: a.at
+          })
+    const hit = matchRelayed(req.spec, sources)
+    if (!hit) return null
+    const key = askKey(hit.chatId, hit.spec)
+    d.links[ownKey] = key
+    save()
+    return { key, agent: workers.find((w) => w.chatId === hit.chatId)! }
+  }
+
+  const sourceNow = (
+    key: string,
+    agent: AgentRef & { closed: boolean },
+    copyAt: number | null
+  ): SourceNow | null => {
+    const sig = key.slice(key.indexOf('#') + 1)
+    const asks = deps.asksIn(agent.chatId).filter((a) => askSig(a.spec) === sig)
+    // The ask this copy relays: the newest one asked before the copy was written. An agent that
+    // asks the same thing again later has a NEW question; the old copy keeps the old one.
+    const before = copyAt == null ? asks : asks.filter((a) => a.at <= copyAt + RELAY_SLACK_MS)
+    const last = before[before.length - 1]
+    const ref: AgentRef = { chatId: agent.chatId, ticket: agent.ticket, title: agent.title }
+    if (!last) return { agent: ref, at: 0, open: false, closed: agent.closed }
+    const newest = last === asks[asks.length - 1]
+    const open =
+      newest &&
+      !agent.closed &&
+      (() => {
+        const o = deps.openAsk(agent.chatId)
+        return !!o && askSig(o) === sig
+      })()
+    return {
+      agent: ref,
+      at: last.at,
+      open,
+      ...(last.nextText != null ? { answerText: last.nextText } : {}),
+      ...(agent.closed ? { closed: true } : {})
+    }
+  }
+
+  const resolve = (
+    asked: AskRequest
+  ): { view: AskView; ownKey: string; sourceKey?: string; agentChat?: string } => {
+    // No time given (a card, a phone answering the agent's open question): it is the latest ask of
+    // that question in the chat, so an answer to an earlier, identical question does not count.
+    let req = asked
+    if (req.at == null) {
+      const sig0 = askSig(req.spec)
+      const latest = deps
+        .asksIn(req.chatId)
+        .filter((a) => askSig(a.spec) === sig0)
+        .pop()
+      if (latest) req = { ...req, at: latest.at }
+    }
+    const cardLike = asked.at == null
+    const ownKey = askKey(req.chatId, req.spec)
+    const d = get()
+    const own = d.records[ownKey]
+    const link = linkOf(req, ownKey)
+    if (link) {
+      const source = sourceNow(link.key, link.agent, req.at)
+      const view = askView({
+        spec: req.spec,
+        at: req.at,
+        own,
+        ...(source ? { source } : {}),
+        sourceRecord: d.records[link.key]
+      })
+      return { view, ownKey, sourceKey: link.key, agentChat: link.agent.chatId }
+    }
+    // An ask in its own chat: the message after it, when the chat says.
+    let nextText: string | undefined
+    const sig = askSig(req.spec)
+    const mine = deps.asksIn(req.chatId).filter((a) => askSig(a.spec) === sig)
+    const near =
+      req.at == null
+        ? mine[mine.length - 1]
+        : mine.reduce<AskInChat | undefined>(
+            (best, a) =>
+              !best || Math.abs(a.at - req.at!) < Math.abs(best.at - req.at!) ? a : best,
+            undefined
+          )
+    if (near && (req.at == null || Math.abs(near.at - req.at) < 5 * 60_000))
+      nextText = near.nextText
+    // A card asks about the agent's OPEN question: nothing after it yet by definition.
+    if (cardLike) nextText = undefined
+    return {
+      view: askView({ spec: req.spec, at: req.at, own, ...(nextText != null ? { nextText } : {}) }),
+      ownKey
+    }
+  }
+
+  return {
+    viewOf: (req) => resolve(req).view,
+    viewsOf: (reqs) => reqs.map((r) => resolve(r).view),
+    sourceOf(req) {
+      const r = resolve(req)
+      return r.sourceKey && r.agentChat ? { chatId: r.agentChat, key: r.sourceKey } : null
+    },
+    async answer(req, answer, opts) {
+      const r = resolve(req)
+      const d = get()
+      const now = deps.now()
+      const target = r.sourceKey ?? r.ownKey
+      const touched = [req.chatId, ...(r.agentChat ? [r.agentChat] : [])]
+      if (typeof answer !== 'string') {
+        if (answer.aside) {
+          if (r.view.state !== 'open') return { ok: false, view: r.view }
+          d.records[target] = { aside: true, at: now, via: opts.via, q: short(req.spec) }
+        } else {
+          for (const k of [target, r.ownKey]) if (d.records[k]?.aside) delete d.records[k]
+        }
+        save()
+        deps.changed(touched)
+        return { ok: true, route: 'self', view: resolve(req).view }
+      }
+      const text = answer.trim()
+      // The no-double-answer rule: claimed here, before any await, so two clicks cannot both send.
+      if (!text || !mayAnswer(r.view)) return { ok: false, view: r.view }
+      const picked = choiceIn(text, req.spec)
+      const rec: AskRecord = {
+        choice: picked.length ? picked : [text],
+        at: now,
+        // A click on Main's relayed copy reads "in the Conductor" on the agent's own copies.
+        via: r.sourceKey && opts.via === 'chat' ? 'conductor' : opts.via,
+        q: short(req.spec)
+      }
+      const before = {
+        own: d.records[r.ownKey],
+        src: r.sourceKey ? d.records[r.sourceKey] : undefined
+      }
+      d.records[r.ownKey] = rec
+      if (r.sourceKey) d.records[r.sourceKey] = rec
+      save()
+      deps.changed(touched)
+      const to = r.agentChat ?? (opts.deliver ? req.chatId : null)
+      if (!to) return { ok: true, route: 'self', view: resolve(req).view }
+      let sent: { ok: true } | { ok: false; error: string }
+      try {
+        sent = await deps.deliver(to, text)
+      } catch (e) {
+        sent = { ok: false, error: e instanceof Error ? e.message : 'could not send' }
+      }
+      if (!sent.ok) {
+        // Not delivered: the question is open again, as it was.
+        const put = (k: string, v: AskRecord | undefined): void => {
+          if (v) d.records[k] = v
+          else delete d.records[k]
+        }
+        put(r.ownKey, before.own)
+        if (r.sourceKey) put(r.sourceKey, before.src)
+        save()
+        deps.changed(touched)
+        return { ok: false, view: resolve(req).view, error: sent.error }
+      }
+      return { ok: true, route: 'agent', view: resolve(req).view }
+    },
+    answeredIn(chatIds, since) {
+      const want = new Set(chatIds)
+      const d = get()
+      return Object.entries(d.records)
+        .filter(([k, v]) => want.has(chatOf(k)) && v.at >= since && !v.aside)
+        .map(([k, v]) => ({ ...v, chatId: chatOf(k) }))
+        .sort((a, b) => b.at - a.at)
+    }
+  }
+}
+
+function short(spec: ChoiceSpec): string {
+  const q = (spec.question ?? '').replace(/\s+/g, ' ').trim()
+  return q.length > 140 ? q.slice(0, 137) + '…' : q
+}

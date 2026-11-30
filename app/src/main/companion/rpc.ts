@@ -557,8 +557,49 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const { conductorMessagesFor } = await import('../conductor-tools')
         if (!conductorMessagesFor(p.data.chatId))
           return fail('not-found', 'not a Conductor session')
+        // An answer to the agent's open question is claimed first (main/asks.ts), so a phone and a
+        // Mac copy can never both answer it.
+        const { pendingAskOf } = await import('../conductor-tools')
+        const open = pendingAskOf(p.data.chatId)
+        if (open) {
+          const { ledger } = await import('../asks')
+          const a = await ledger.answer({ chatId: p.data.chatId, at: null, spec: open }, p.data.text, {
+            via: 'phone',
+            deliver: true
+          })
+          if (a.ok) return { ok: true, result: {} }
+          return a.error
+            ? fail('unavailable', a.error)
+            : fail('gone', 'that question was answered already')
+        }
         const r = await askFromDot(p.data.chatId, p.data.text)
         return r.ok ? { ok: true, result: {} } : fail('unavailable', r.error ?? 'could not send')
+      }
+      case 'asks.views': {
+        const list = (params as { asks?: unknown })?.asks
+        if (!Array.isArray(list)) return fail('bad-params', 'asks: a list')
+        const { ledger, askRequest } = await import('../asks')
+        const views = list.slice(0, 200).map((x) => {
+          const req = askRequest(x)
+          try {
+            return req ? ledger.viewOf(req) : { state: 'open' }
+          } catch {
+            return { state: 'open' }
+          }
+        })
+        return { ok: true, result: { views } }
+      }
+      case 'asks.answer': {
+        const { ledger, askRequest } = await import('../asks')
+        const req = askRequest(params)
+        const text = (params as { text?: unknown })?.text
+        if (!req || typeof text !== 'string' || !text.trim())
+          return fail('bad-params', 'chatId, spec and text')
+        const a = await ledger.answer(req, text.slice(0, 20_000), { via: 'phone' })
+        if (a.ok) return { ok: true, result: { route: a.route, view: a.view } }
+        return a.error
+          ? fail('unavailable', a.error)
+          : fail('gone', 'that question was answered already')
       }
       case 'conductor.session': {
         const p = conductorSession.safeParse(params)

@@ -484,7 +484,9 @@ export const JUDGEMENT_PROMPT = [
     'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
     '(d) Relay an agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
     'same order, word for word, prefixed with its number and title; never shorten, merge or reword ' +
-    'options, and never add your own.',
+    'options, and never add your own. Add "agent": <its number> to the relayed block (e.g. "agent": 123): ' +
+    'that ties your copy to the agent\'s own question, so answering either one answers both and the ' +
+    'person\'s pick on your copy goes straight to the agent.',
   'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
     'Conductor state block of THIS message, not from memory: one line per open agent, "#N Title: what ' +
     'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +

@@ -326,6 +326,13 @@ export interface WireMachine {
    * {chatId, text: the option's label or the person's own words}, a permission with
    * `approval.answer` {id: requestId, approve}. Both go as soon as the agent moves on or its turn ends.
    * All optional: a phone that does not know them ignores them.
+   * 6 = one question wherever it shows (2026-11-30): `asks.views` {asks: [{chatId, at?, spec:
+   * {question?, multiple?, options: [{label, hint?}]}}]} answers `{views: AskView[]}` (shared/ask-link.ts:
+   * {state: 'open'|'answered'|'aside'|'gone', choice?: string[], via?, agent?: {chatId, ticket, title}}),
+   * and `asks.answer` {chatId, at?, spec, text} answers it: the Mac claims it first and refuses with
+   * `gone` when any copy was answered already (the agent's chat, its card, Main's relayed copy, a
+   * phone). A relayed copy in Main's chat is the agent's own question: the Mac sends the answer to that
+   * agent (`route: 'agent'`); otherwise the phone sends it into the chat itself (`route: 'self'`).
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
    */
   conductor?: number
@@ -480,6 +487,8 @@ export type RpcMethod =
   | 'conductor.merge'
   | 'conductor.overview'
   | 'conductor.image'
+  | 'asks.views'
+  | 'asks.answer'
   | 'today.get'
   | 'today.hand'
   | 'today.ask'

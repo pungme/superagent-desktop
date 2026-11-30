@@ -435,6 +435,6 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 5
+    conductor: 6
   }
 }

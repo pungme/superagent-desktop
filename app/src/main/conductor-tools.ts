@@ -104,6 +104,13 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
+import {
+  forgetAsksOf,
+  ledger as askLedger,
+  registerAskIpc,
+  setAskChangedProbe,
+  setOpenAskProbe
+} from './asks'
 import { countQueuedSends, kvByPrefix, kvDel, kvGet, kvSet } from './store'
 import {
   agentJobs,
@@ -1294,6 +1301,7 @@ export function watchConductor(
     if (data.kind === 'user') turnSaid.delete(chatId)
     if (data.kind === 'assistant' || data.kind === 'user') {
       askCache.delete(chatId)
+      forgetAsksOf(chatId)
       // The card's line and its "New instruction" note read these: look again next time.
       tails.delete(chatId)
     }
@@ -2383,7 +2391,11 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     message,
     memory: recall(getDb(), info.workspaceId, { limit: 500 }),
     liveRecordKeys: new Set(sessions.map((x) => sessionKey(x.chatId))),
-    promises: describePromises(openPromises(info.workspaceId)) || undefined,
+    // Open promises, and the questions the person already answered elsewhere (main/asks.ts).
+    promises:
+      [describePromises(openPromises(info.workspaceId)), answeredLineSafe(info.workspaceId)]
+        .filter(Boolean)
+        .join('\n') || undefined,
     watches: describeWatches(listWatches(getDb(), info.workspaceId)) || undefined,
     pictures: attachmentLines(info.workspaceId),
     prev,
@@ -2401,6 +2413,33 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
 const sentState = new Map<string, SentState>()
 /** Per Main chat: the Done agents (and the summary) whose full line it has already seen. */
 const seenDone = new Map<string, Map<string, string>>()
+
+/**
+ * Questions of its agents the person answered outside Main's own chat (on a card, in the agent's
+ * chat, on a relayed copy, on the phone) in the last 2 hours: Main must not call them open or ask
+ * them again (the 2026-11-30 screenshot: "the merge questions … are still open above").
+ */
+function answeredLineSafe(workspaceId: string): string {
+  try {
+    return answeredLine(workspaceId)
+  } catch {
+    return '' // a help, never a blocker
+  }
+}
+function answeredLine(workspaceId: string): string {
+  const rows = listSessions(getDb(), workspaceId, { includeClosed: true })
+  const byChat = new Map(rows.map((r) => [r.chatId, r]))
+  const got = askLedger.answeredIn([...byChat.keys()], Date.now() - 2 * 3600_000).slice(0, 6)
+  if (!got.length) return ''
+  const where = { card: 'on its card', chat: "in the agent's chat", conductor: 'on your relayed copy', phone: 'on the phone' }
+  return `Answered by the person already (sent to the agent; never call these open or ask them again):\n${got
+    .map((a) => {
+      const r = byChat.get(a.chatId)
+      const who = r ? `${r.ticket != null ? `#${r.ticket} ` : ''}${r.title}` : 'an agent'
+      return `- ${who}: "${a.q ?? ''}" → ${(a.choice ?? []).join(', ')}${a.via ? ` (${where[a.via]})` : ''}`
+    })
+    .join('\n')}`
+}
 
 /** manifestFor, after git has answered for every session (what an agent's tool call gets). */
 export async function manifestForFresh(info: ConductorInfo): Promise<string> {
@@ -3612,6 +3651,10 @@ export function sessionMessages(chatId: string, max = 40): InspectMessage[] {
 }
 
 export function registerConductorIpc(): void {
+  // One question wherever it shows (main/asks.ts): the card, the agent's chat, Main's relayed copy.
+  setOpenAskProbe(pendingAskOf)
+  setAskChangedProbe(changed)
+  registerAskIpc()
   // A heavy job started, finished or is waiting: that session's Conductor looks again.
   setGovernorChangeHandler((ids) => {
     const seen = new Set<string>()

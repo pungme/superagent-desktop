@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import type { ChoiceSpec } from './assistantSegments'
+import { norm, settledLine, type AskVia, type AskView } from '../../../shared/ask-link'
+import { putAskView, useAskView, type AskReq } from '../lib/ask-views'
+import './ask-settled.css'
 
 /** The line a settled question leaves behind: the choice that was made. */
 export function ChoicesAnswered({ text }: { text: string }): React.JSX.Element {
@@ -133,5 +136,153 @@ export function Choices({
         </button>
       )}
     </div>
+  )
+}
+
+/**
+ * A question that is no longer open, wherever it was settled (shared/ask-link.ts): the options
+ * stay, the chosen one marked and the rest dimmed, nothing clickable, and one line saying what
+ * happened ("You chose: Yes, merge and deploy on its card"). Set aside with Not now: the options
+ * dimmed and a Show that brings the question back.
+ */
+export function ChoicesSettled({
+  spec,
+  view,
+  onShow
+}: {
+  spec: ChoiceSpec
+  view: Exclude<AskView, { state: 'open' }>
+  onShow?: () => void
+}): React.JSX.Element {
+  const chosen = new Set(view.state === 'answered' ? view.choice.map(norm) : [])
+  return (
+    <div
+      className={`easy-choices settled ${view.state === 'answered' ? 'answered' : 'stale'} ${view.state}`}
+      data-testid={view.state === 'answered' ? 'choices-answered' : `choices-${view.state}`}
+      aria-label={spec.question || 'Choices'}
+      role="group"
+    >
+      {spec.question && <div className="easy-choices-q">{spec.question}</div>}
+      <div className="easy-choices-opts">
+        {spec.options.map((o) => {
+          const on = chosen.has(norm(o.label))
+          return (
+            <span
+              key={o.label}
+              className={`easy-choice ${on ? 'chosen' : 'dim'}`}
+              aria-disabled="true"
+              aria-current={on ? 'true' : undefined}
+              data-testid={on ? 'choice-chosen' : undefined}
+            >
+              {spec.multiple ? (
+                <span className="easy-choice-box">{on ? '☑' : '☐'}</span>
+              ) : (
+                <span className="easy-choice-mark" aria-hidden="true">
+                  {on ? '✓' : ''}
+                </span>
+              )}
+              <span className="easy-choice-label">{o.label}</span>
+              {o.hint && <span className="easy-choice-hint">{o.hint}</span>}
+            </span>
+          )
+        })}
+      </div>
+      <div className="easy-choices-done" data-testid="choices-settled-line">
+        {view.state === 'answered' && <span className="easy-choices-check">✓</span>}
+        <span>{settledLine(view)}</span>
+        {onShow && (
+          <button className="easy-choices-show" data-testid="choices-show" onClick={onShow}>
+            Show
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * An ask block that knows it is one question wherever it shows: its own chat, an agent's card, the
+ * Conductor's relayed copy. It draws as settled once ANY copy was answered (or set aside), and a
+ * click is claimed in main before anything is sent (`asksAnswer`), so a stale copy can never send a
+ * second answer. `route: 'agent'` = main already sent it to the agent (a relayed copy, or a card
+ * with `deliver`); 'self' = `onAnswer` sends it the way it always did.
+ */
+export function LinkedChoices({
+  req,
+  via,
+  other,
+  deliver,
+  aside,
+  onAnswer,
+  onSent,
+  onFailed
+}: {
+  req: AskReq
+  via: AskVia
+  other?: boolean
+  /** Main sends the answer to the agent itself (an agent's card). */
+  deliver?: boolean
+  /** Show the settled look for a question set aside (with Show); off where Not now lives elsewhere. */
+  aside?: boolean
+  onAnswer?: (text: string, question?: string) => void
+  /** Main delivered it (or the caller did): the card's "Sent: …". */
+  onSent?: (text: string) => void
+  onFailed?: (why: string) => void
+}): React.JSX.Element {
+  const view = useAskView(req)
+  const [round, setRound] = useState(0)
+  const [error, setError] = useState<string | null>(null)
+  if (view && view.state !== 'open' && (view.state !== 'aside' || aside))
+    return (
+      <ChoicesSettled
+        spec={req.spec}
+        view={view}
+        onShow={
+          view.state === 'aside'
+            ? () =>
+                void window.cove
+                  .asksAnswer(req, { aside: false }, { via })
+                  .then((r) => putAskView(req, r.view))
+            : undefined
+        }
+      />
+    )
+  return (
+    <>
+      <Choices
+        key={round}
+        spec={req.spec}
+        other={other}
+        onAnswer={(text, question) => {
+          setError(null)
+          void window.cove
+            .asksAnswer(req, text, { via, deliver })
+            .catch(() => ({
+              ok: false as const,
+              view: { state: 'open' as const },
+              error: 'try again'
+            }))
+            .then((r) => {
+              putAskView(req, r.view)
+              if (r.ok) {
+                if (r.route === 'self') onAnswer?.(text, question)
+                onSent?.(text)
+                return
+              }
+              // Answered somewhere else first (the view now says where), or the send failed.
+              if (r.error) {
+                setError(r.error)
+                onFailed?.(r.error)
+                setRound((n) => n + 1)
+              }
+            })
+        }}
+      />
+      {error && !onFailed && (
+        <span className="cr-failed" role="alert" data-testid="choices-send-failed">
+          Not sent: {error}
+        </span>
+      )}
+    </>
   )
 }

@@ -254,23 +254,21 @@ export function ConductorPanel({
   const [answers, setAnswers] = useState<Record<string, CardAnswer>>({})
   // The clock the cards read answers against: moved by the answer and by its expiry timer.
   const [answerNow, setAnswerNow] = useState(0)
+  // The answer itself is claimed and sent by main (LinkedChoices → asks:answer, so a stale copy
+  // can never answer twice); the card only keeps its "Sent: …" receipt, or why it failed.
   const answerAsk = useCallback((s: ConductorSession, text: string) => {
     const key = requestKey(s)
     if (!key) return
     const at = Date.now()
     setAnswerNow(at)
     setAnswers((a) => ({ ...a, [s.chatId]: { key, text, at } }))
-    void window.cove
-      .conductorSend(s.chatId, text)
-      .catch(() => ({ ok: false, error: 'the agent could not be reached' }))
-      .then((r) => {
-        if (r.ok) return
-        setAnswers((a) =>
-          a[s.chatId]?.key === key
-            ? { ...a, [s.chatId]: { ...a[s.chatId], failed: r.error || 'try again' } }
-            : a
-        )
-      })
+  }, [])
+  const askFailed = useCallback((s: ConductorSession, why: string) => {
+    const key = requestKey(s)
+    if (!key) return
+    const at = Date.now()
+    setAnswerNow(at)
+    setAnswers((a) => ({ ...a, [s.chatId]: { key, text: '', at, failed: why || 'try again' } }))
   }, [])
   const answerApproval = useCallback(
     (s: ConductorSession, allow: boolean) => {
@@ -848,6 +846,7 @@ export function ConductorPanel({
           sent={answered.get(s.chatId)?.sent}
           failed={answered.get(s.chatId)?.failed}
           onAnswer={(a) => answerAsk(s, a)}
+          onFailed={(why) => askFailed(s, why)}
           onCheck={() => switchTo(s.chatId)}
         />
       </div>
@@ -1175,6 +1174,7 @@ export function ConductorPanel({
           sent={answered.get(s.chatId)?.sent}
           failed={answered.get(s.chatId)?.failed}
           onAnswer={(a) => answerAsk(s, a)}
+          onFailed={(why) => askFailed(s, why)}
           onCheck={() => switchTo(s.chatId)}
         />
         {outOfUsage && s.limitResumeAt && (

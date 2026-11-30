@@ -59,8 +59,8 @@ import { ProviderLogo } from './ProviderLogo'
 import { withoutAgentNudge } from '../../../shared/agent-nudge'
 import { TasksPanel } from './TasksPanel'
 import { Markdown } from './Markdown'
-import { Choices } from './Choices'
-import { splitAssistant } from './assistantSegments'
+import { Choices, LinkedChoices } from './Choices'
+import { splitAssistant, type ChoiceSpec } from './assistantSegments'
 import { replyingTo } from '../../../shared/reply-quote'
 import { loopLabel, splitLoopNote } from '../lib/loop-note'
 import {
@@ -1916,6 +1916,27 @@ const PIN_GLYPH = (
   </svg>
 )
 
+/**
+ * An ask block in a chat row. A settled message with a time is one question across its copies (its
+ * chat, the agent's card, the Conductor's relayed copy): it draws settled once any copy was
+ * answered and a click is claimed before it is sent. A reply still being written keeps the plain
+ * options (nothing to claim until it is saved).
+ */
+function RowChoices({
+  chatId,
+  at,
+  spec,
+  onAnswer
+}: {
+  chatId?: string
+  at: number | null
+  spec: ChoiceSpec
+  onAnswer: (text: string, question?: string) => void
+}): React.JSX.Element {
+  if (!chatId || at == null) return <Choices spec={spec} onAnswer={onAnswer} />
+  return <LinkedChoices req={{ chatId, at, spec }} via="chat" aside onAnswer={onAnswer} />
+}
+
 const MessageRow = memo(function MessageRow({
   msg,
   showEdit,
@@ -1928,9 +1949,12 @@ const MessageRow = memo(function MessageRow({
   onLightbox,
   cwd,
   answersTo,
-  workspaceId
+  workspaceId,
+  chatId
 }: {
   workspaceId?: string
+  /** The chat this row is in: an ask block is one question across its copies (lib/ask-views.ts). */
+  chatId?: string
   msg: ChatMessage
   /** Whether a reply opens by quoting one of the user's messages, and which.
    *  One function for the life of the chat: a new message from the user must
@@ -2038,8 +2062,10 @@ const MessageRow = memo(function MessageRow({
               baseDir={cwd}
             />
           ) : (
-            <Choices
+            <RowChoices
               key={si}
+              chatId={chatId}
+              at={msg.streaming ? null : at}
               spec={seg.ask}
               onAnswer={(a, question) =>
                 onAnswer(a, {
@@ -6152,6 +6178,7 @@ export const EasyChat = memo(function EasyChat({
           cwd={cwd}
           answersTo={answersTo}
           workspaceId={workspaceId}
+          chatId={chatId}
         />
       )
     }

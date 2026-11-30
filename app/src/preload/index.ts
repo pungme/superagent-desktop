@@ -1,5 +1,7 @@
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { ConductorSession } from '../shared/conductor'
+import type { AskVia, AskView } from '../shared/ask-link'
+import type { ChoiceSpec } from '../shared/ask-block'
 import type { AgentDetails } from '../shared/agent-card'
 import type {
   ConductorCleanupView,
@@ -1450,6 +1452,20 @@ export interface CoveApi {
     text: string,
     images?: { mediaType: string; data: string }[]
   ) => Promise<{ ok: boolean; error?: string }>
+  /** What each copy of a question shows (main/asks.ts): open, answered (with what), set aside, gone. */
+  asksViews: (reqs: { chatId: string; at: number | null; spec: ChoiceSpec }[]) => Promise<AskView[]>
+  /**
+   * Answer a question (or `{aside}` for Not now / Show). Claimed in main first: refused when any copy
+   * was answered already. `route: 'agent'` = main sent it to the agent; 'self' = the caller sends.
+   */
+  asksAnswer: (
+    req: { chatId: string; at: number | null; spec: ChoiceSpec },
+    answer: string | { aside: boolean },
+    opts: { via: AskVia; deliver?: boolean }
+  ) => Promise<
+    { ok: true; route: 'agent' | 'self'; view: AskView } | { ok: false; view: AskView; error?: string }
+  >
+  onAsksChanged: (cb: (p: { chatIds: string[] }) => void) => () => void
   /** The accounts an agent can run on, which one it is on, and the best one now. */
   conductorAccounts: (chatId: string) => Promise<ConductorAccountChoices | null>
   /** Put an agent on an account ('best' = preferred while it has room, else most room). */
@@ -2267,6 +2283,9 @@ const cove: CoveApi = {
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),
   conductorSend: (chatId, text, images) =>
     ipcRenderer.invoke('conductor:send', chatId, text, images ?? []),
+  asksViews: (reqs) => ipcRenderer.invoke('asks:views', reqs),
+  asksAnswer: (req, answer, opts) => ipcRenderer.invoke('asks:answer', req, answer, opts),
+  onAsksChanged: (cb) => subscribe('asks:changed', (p) => cb(p as { chatIds: string[] })),
   conductorAccounts: (chatId) => ipcRenderer.invoke('conductor:accounts', chatId),
   conductorSetAccount: (chatId, target) =>
     ipcRenderer.invoke('conductor:set-account', chatId, target),

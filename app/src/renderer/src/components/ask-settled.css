@@ -1,0 +1,59 @@
+/* An ask block that is no longer open (Choices.tsx `ChoicesSettled`): the options stay where they
+   were, the chosen one marked, the rest dimmed, nothing clickable, and one line on what happened.
+   Answered anywhere (the agent's chat, its card, the Conductor's relayed copy, a phone) reads the
+   same everywhere. */
+.easy-choices.settled {
+  /* the old one-line .answered look was a row; the settled block keeps the question's shape */
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  color: inherit;
+  font-size: inherit;
+  opacity: 1;
+}
+.easy-choices.settled .easy-choice {
+  cursor: default;
+  pointer-events: none;
+  align-items: baseline;
+}
+.easy-choices.settled .easy-choice.dim {
+  opacity: 0.45;
+  border-color: var(--border);
+  background: transparent;
+}
+.easy-choices.settled .easy-choice.chosen {
+  border-color: var(--text-secondary);
+  background: var(--hover);
+}
+.easy-choices.settled .easy-choice-mark {
+  flex-shrink: 0;
+  width: 12px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--text-primary);
+}
+.easy-choices.settled.gone .easy-choices-q,
+.easy-choices.settled.aside .easy-choices-q {
+  opacity: 0.7;
+}
+.easy-choices-done {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+.easy-choices-show {
+  margin-left: 2px;
+  padding: 1px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.easy-choices-show:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
