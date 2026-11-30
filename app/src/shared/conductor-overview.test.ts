@@ -5,7 +5,7 @@ import {
   overviewText,
   pickLead,
   stripAgents,
-  stripFit,
+  rowLines,
   stripKind,
   STRIP_MAX
 } from './conductor-overview'
@@ -101,19 +101,38 @@ describe('the Conductor row: agent rectangles', () => {
     expect(stripKind('needs-you')).toBe('ask')
     expect(stripKind('working')).toBe('busy')
   })
-  it('fits the width: all when they fit, else room for +N, never more than max', () => {
-    // 20px cards overlapping by 6 (a step of 14), "+N" 24px.
-    const o = { cell: 20, step: 14, plus: 24, max: 8 }
-    expect(stripFit(0, 200, o)).toBe(0)
-    // 4 cards: 20 + 3 * 14 = 62.
-    expect(stripFit(4, 62, o)).toBe(4)
-    // 61 px: 3 cards + "+1" need 3 * 14 + 24 = 66, so 2 + "+2".
-    expect(stripFit(4, 61, o)).toBe(2)
-    expect(stripFit(17, 300, o)).toBe(8)
-    // 118 px: 7 cards + "+N" = 7 * 14 + 24 = 122, 6 = 108.
-    expect(stripFit(17, 118, o)).toBe(6)
-    expect(stripFit(9, 30, o)).toBe(1)
-    // 9 agents, at most 8 visible: 8 + "+1".
-    expect(stripFit(9, 400, o)).toBe(8)
+  it('names up to three agents as text: needs you, working, waiting; done only counted', () => {
+    const ag = (chatId: string, state: string) => ({ chatId, title: chatId, ticket: null, state })
+    const r = rowLines(
+      [
+        ag('w1', 'waiting'),
+        ag('d', 'done'),
+        ag('n', 'needs-you'),
+        ag('b', 'working'),
+        ag('l', 'later'),
+        ag('w2', 'waiting')
+      ],
+      { total: 6, done: 1 }
+    )
+    expect(r.shown.map((x) => x.chatId)).toEqual(['n', 'b', 'w1'])
+    expect(r.all.map((x) => x.chatId)).toEqual(['n', 'b', 'w1', 'w2', 'l'])
+    expect(r.more).toBe(2)
+    expect(r.done).toBe(1)
+  })
+  it('counts agents the overview did not carry, and shows no more line for three or fewer', () => {
+    const ag = (chatId: string, state: string) => ({ chatId, title: chatId, ticket: null, state })
+    const few = rowLines([ag('a', 'working'), ag('d', 'done')], { total: 2, done: 1 })
+    expect(few.more).toBe(0)
+    expect(few.done).toBe(1)
+    // 40 agents, 12 done, the overview carried 24: 28 are alive, 3 shown, 25 more.
+    const many = rowLines(
+      Array.from({ length: 24 }, (_, i) => ag(`a${i}`, 'waiting')),
+      { total: 40, done: 12 }
+    )
+    expect(many.shown).toHaveLength(3)
+    expect(many.more).toBe(25)
+    expect(many.rest).toBe(4)
+    expect(many.done).toBe(12)
+    expect(rowLines([], { total: 0 })).toEqual({ shown: [], all: [], more: 0, rest: 0, done: 0 })
   })
 })

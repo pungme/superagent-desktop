@@ -129,16 +129,25 @@ test('real data: the sidebar Conductor rows', async () => {
           await crop(join(OUT!, `${TAG}-${name}-${width}-${dark ? 'dark' : 'light'}.png`))
           await style.evaluate((el) => el.remove())
         }
-      // No row's line spills, whatever the width (checked at the narrow one, the last above).
-      const spill = await page
-        .getByTestId('sidebar-conductor-count')
-        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)
-      console.log(name, 'rows whose line spills at the narrow width:', spill)
-      if (TAG !== 'before') expect(spill).toBe(0)
-      const heights = await rows.evaluateAll((els) =>
-        els.map((e) => Math.round(e.getBoundingClientRect().height))
+      // Nothing spills out of its card, whatever the width (checked at the narrow one, the last
+      // above): every line and the tail end inside the card, and a card names at most 3 agents.
+      const spill = await rows.evaluateAll(
+        (els) =>
+          els.filter((row) => {
+            const edge = row.getBoundingClientRect().right
+            return [...row.querySelectorAll('.sc-line, .sc-tail, .sidebar-conductor-top')].some(
+              (e) => e.getBoundingClientRect().right > edge + 0.5
+            )
+          }).length
       )
-      expect(new Set(heights).size).toBe(1)
+      console.log(name, 'rows with something past their edge at the narrow width:', spill)
+      if (TAG !== 'before') expect(spill).toBe(0)
+      if (TAG !== 'before') {
+        const lines = await rows.evaluateAll((els) =>
+          els.map((e) => e.querySelectorAll('.sc-line').length)
+        )
+        expect(Math.max(...lines)).toBeLessThanOrEqual(3)
+      }
       const tiles = await page
         .locator('[data-testid=sidebar-conductor-row] .sidebar-conductor-icon')
         .evaluateAll((els) =>
@@ -154,7 +163,9 @@ test('real data: the sidebar Conductor rows', async () => {
           ' ',
           (await r.locator('.sidebar-conductor-name').textContent())?.padEnd(30),
           '|',
-          await r.getByTestId('sidebar-conductor-count').textContent(),
+          (await r.getByTestId('sidebar-conductor-lines').allTextContents()).join('') +
+            ' / ' +
+            ((await r.getByTestId('sidebar-conductor-count').allTextContents())[0] ?? ''),
           '|',
           await r.getByTestId('sidebar-conductor-total').textContent()
         )
@@ -189,10 +200,9 @@ test('real data: the sidebar Conductor rows', async () => {
     })
     console.log('RUNNING', running)
     if (running)
-      // Its row leads with "Needs you" when another of its agents does: wait for the card instead.
-      await expect(
-        rows.filter({ hasText: 'wepush' }).first().locator('.sc-card.busy').first()
-      ).toBeVisible({ timeout: 30_000 })
+      // Its card names at most three agents: a working one is among them when nobody needs you
+      // more than three times over. Wait for the line (or, with many asking, the data itself).
+      await expect(rows.filter({ hasText: 'wepush' }).first()).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1500)
     await shoot('real')
 
@@ -203,7 +213,7 @@ test('real data: the sidebar Conductor rows', async () => {
     console.log(
       'RECTS',
       await rects.count(),
-      await wepush.getByTestId('sidebar-conductor-strip').textContent(),
+      await wepush.getByTestId('sidebar-conductor-lines').textContent(),
       '|',
       await rects.first().getAttribute('title')
     )
@@ -341,6 +351,22 @@ test('real data: the sidebar Conductor rows', async () => {
     await shoot('edge')
     await fakeOverview(many)
     await shoot('many')
+
+    // "+N more · M done" opens the rest of that card in place (it does not open the Conductor);
+    // a click on it again folds them.
+    const big = rows.filter({ hasText: 'shotcaller' }).first()
+    await big.scrollIntoViewIfNeeded()
+    const toggle = big.getByTestId('sidebar-conductor-count')
+    await expect(toggle).toContainText('+')
+    await expect(big.locator('.sc-line')).toHaveCount(3)
+    const wasOpen = await page.getByTestId('conductor-panel').count()
+    await toggle.click()
+    await expect(big.locator('.sc-line')).toHaveCount(24)
+    await expect(toggle).toContainText('Show fewer')
+    expect(await page.getByTestId('conductor-panel').count()).toBe(wasOpen)
+    await page.screenshot({ path: join(OUT!, `${TAG}-expanded-window.png`) })
+    await toggle.click()
+    await expect(big.locator('.sc-line')).toHaveCount(3)
   } finally {
     await app.close()
     rmSync(data, { recursive: true, force: true })
