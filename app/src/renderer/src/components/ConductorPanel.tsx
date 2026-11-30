@@ -765,7 +765,7 @@ export function ConductorPanel({
               >
                 <i />
                 {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
-                <span className="cr-pill-t">{grp === 'waiting' ? stateLabel(s) : GROUP_LABEL[grp]}</span>
+                <span className="cr-pill-t">{grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}</span>
               </span>
             </span>
             {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
@@ -776,7 +776,7 @@ export function ConductorPanel({
               data-testid="conductor-compact-state"
               title={slotPill(s) ?? stateLabel(s)}
             >
-              {grp === 'waiting' ? stateLabel(s) : GROUP_LABEL[grp]}
+              {grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
             {(line || num || prog) && (
               <span className="cr-sub">

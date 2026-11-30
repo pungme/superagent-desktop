@@ -134,8 +134,9 @@ test('real data: live line, opened header, card and fleet agree with actual acti
     const capture = async (phase: string): Promise<void> => {
       for (const theme of ['light', 'dark']) {
         await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-        await inspector
-          .locator('.easy-scroll')
+        await page
+          .locator('.easy-scroll:visible')
+          .last()
           .evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
         await page.waitForTimeout(350)
         await page.screenshot({ path: join(OUT!, `${phase}-${theme}.png`) })
