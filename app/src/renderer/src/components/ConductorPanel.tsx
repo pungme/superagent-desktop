@@ -56,6 +56,8 @@ import './agent-state.css'
 import { AgentFilters } from './AgentFilters'
 import { CardDetails } from './ConductorCardDetails'
 import { useCardDetails } from '../lib/card-details'
+import { CardComposer, type CardSent } from './CardComposer'
+import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
 import {
@@ -355,12 +357,40 @@ export function ConductorPanel({
   // The session whose recent conversation is shown under its row, and what it says.
   const [peeking, setPeeking] = useState<string | null>(null)
   const [peekText, setPeekText] = useState('')
+  const peekingRef = useRef<string | null>(null)
+  // The card whose composer has the keys, and the state it had then (it keeps its place).
+  const [held, setHeld] = useState<HeldPlace | null>(null)
+  const heldFrom = useRef<Map<string, ConductorSession>>(new Map())
+  const onComposerFocus = useCallback((chatId: string, on: boolean): void => {
+    if (!on) return setHeld((h) => (h?.chatId === chatId ? null : h))
+    const x = heldFrom.current.get(chatId)
+    if (x) setHeld({ chatId, state: x.state, status: x.status })
+  }, [])
+  peekingRef.current = peeking
   const peek = (chatId: string): void => {
     if (peeking === chatId) return setPeeking(null)
     setPeeking(chatId)
     setPeekText('…')
     void window.cove.conductorPeek(chatId).then(setPeekText)
   }
+  // What was typed on a card's own composer, shown at the end of its tail at once; the tail is
+  // read again a moment later and an echo goes once the agent's own tail has it (or after 2 min).
+  const [sentFrom, setSentFrom] = useState<Record<string, CardSent[]>>({})
+  const onCardSent = useCallback((chatId: string, m: CardSent): void => {
+    setSentFrom((all) => ({ ...all, [chatId]: [...(all[chatId] ?? []), m].slice(-3) }))
+    const reread = (): void => {
+      void window.cove.conductorPeek(chatId).then((t) => {
+        if (peekingRef.current === chatId) setPeekText(t)
+      })
+    }
+    window.setTimeout(reread, 700)
+    window.setTimeout(() => {
+      setSentFrom((all) => {
+        const left = (all[chatId] ?? []).filter((x) => x.id !== m.id)
+        return { ...all, [chatId]: left }
+      })
+    }, 120_000)
+  }, [])
 
   // Inspect, from a card in Main: open that session here.
   useEffect(() => {
@@ -584,7 +614,7 @@ export function ConductorPanel({
   useMotionBudget(treeRef)
   // Cards fade in, glide to a new place and fade out instead of jumping (lib/card-motion.ts).
   useCardMotion(treeRef, {
-    deps: [state, filter, query, expanded],
+    deps: [state, filter, query, expanded, held],
     reset: workspaceId,
     isSpawn: (id) => seen.current !== null && !seen.current.has(id)
   })
@@ -621,12 +651,19 @@ export function ConductorPanel({
     if (v.sent || v.failed) answered.set(x.chatId, v)
     return v.s
   })
-  const flat = orderAgents(sessions, filter, mini ? '' : query)
+  // While a card's composer has the keys that card keeps its place (lib/card-composer.ts).
+  heldFrom.current = new Map(sessions.map((x) => [x.chatId, x]))
+  const placed = holdPlace(sessions, held)
+  const real = new Map(sessions.map((x) => [x.chatId, x]))
+  const flat = orderAgents(placed, filter, mini ? '' : query).map((x) => real.get(x.chatId) ?? x)
+  const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
+  const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
+    placeOf.get(x.chatId) ?? groupOf(x)
   // The list shows thin group labels (Needs you, Working, Waiting, Done) or is filtered to one state:
   // then a slim row's chip carries only what the label does not say (the reason), never the state
   // word again.
   const stateShown =
-    !mini && !query.trim() && (filter !== 'active' || new Set(flat.map(groupOf)).size >= 2)
+    !mini && !query.trim() && (filter !== 'active' || new Set(flat.map(groupAt)).size >= 2)
   const counts = filterCounts(sessions)
   const liveCount = sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
@@ -1140,7 +1177,31 @@ export function ConductorPanel({
                 {files.length > 8 && <li>+{files.length - 8} more</li>}
               </ul>
             )}
-            {peeking === s.chatId && <pre className="cd-peek">{peekText}</pre>}
+            {peeking === s.chatId && (
+              <pre className="cd-peek">{tailWithSent(peekText, sentFrom[s.chatId] ?? [])}</pre>
+            )}
+            {peeking !== s.chatId && (sentFrom[s.chatId]?.length ?? 0) > 0 && (
+              <ul className="cc-sent" data-testid="card-composer-sent">
+                {sentFrom[s.chatId]!.map((m) => (
+                  <li key={m.id}>
+                    {m.text || `${m.pics} picture${m.pics > 1 ? 's' : ''}`}
+                    <small>
+                      {m.text && m.pics ? `${m.pics} picture${m.pics > 1 ? 's' : ''} · ` : ''}
+                      {m.queued ? 'queued · sent when its turn ends' : 'sent'}
+                    </small>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {s.status !== 'closed' && (
+              <CardComposer
+                chatId={s.chatId}
+                label={s.ticket != null ? ticketLabel(s.ticket) : s.title}
+                busy={!!b?.generating || s.status === 'working'}
+                onSent={onCardSent}
+                onFocusChange={onComposerFocus}
+              />
+            )}
           </div>
         )}
         <span className="cr-actions">
@@ -1487,14 +1548,17 @@ export function ConductorPanel({
                   />
                 </span>
               ))}
-              {flat.slice(0, cap).map((s, i) => {
+              {flat.slice(0, cap).flatMap((s, i) => {
                 // A thin quiet label where a group starts (Needs you, Working, Waiting, Done) when
                 // the list holds more than one group; not in the compact column or a search.
-                const g = groupOf(s)
-                const first = i === 0 || groupOf(flat[i - 1]) !== g
-                if (mini || !first || query.trim() || new Set(flat.map(groupOf)).size < 2)
-                  return row(s)
-                const n = flat.filter((x) => groupOf(x) === g).length
+                // One flat keyed list (flatMap): a card returned inside a nested array when first
+                // of its group and bare otherwise was remounted whenever that changed (an agent
+                // going from Waiting to Working), which replayed its entrance and dropped its input.
+                const g = groupAt(s)
+                const first = i === 0 || groupAt(flat[i - 1]) !== g
+                if (mini || !first || query.trim() || new Set(flat.map(groupAt)).size < 2)
+                  return [row(s)]
+                const n = flat.filter((x) => groupAt(x) === g).length
                 return [
                   <div
                     key={`grp-${g}`}

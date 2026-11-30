@@ -1,5 +1,6 @@
 import { bestAccount, earliestReset } from '../shared/account-limits'
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
+import { cardImages } from '../shared/card-images'
 import { LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -2991,12 +2992,16 @@ export function registerConductorIpc(): void {
     broadcastToWindows('conductor:changed', { workspaceId })
     return r
   })
-  ipcMain.handle('conductor:send', async (_e, chatId: string, text: string) => {
+  ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not a session' }
     const t = String(text ?? '').trim()
-    if (!t) return { ok: false, error: 'empty' }
-    const { askFromDot } = await import('./companion/rpc')
-    const r = await askFromDot(String(chatId), t.slice(0, 20_000))
+    const images = cardImages(pics)
+    if (!t && !images.length) return { ok: false, error: 'empty' }
+    const { askFromDot, sendFromCard } = await import('./companion/rpc')
+    // Pictures come only from the card's composer (pasted or dropped by the person).
+    const r = images.length
+      ? await sendFromCard(String(chatId), t.slice(0, 20_000), images)
+      : await askFromDot(String(chatId), t.slice(0, 20_000))
     const wsId = conductorOfWorker(getDb(), String(chatId))?.workspaceId
     if (r.ok && wsId) cue(wsId, String(chatId), 'send')
     return r
@@ -3099,3 +3104,4 @@ export async function startConductorDialog(
   }
   return info
 }
+

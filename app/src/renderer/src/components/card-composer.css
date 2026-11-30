@@ -1,0 +1,130 @@
+/* The one-line composer at the bottom of an expanded agent card (CardComposer.tsx). */
+.cc {
+  position: relative;
+  z-index: 2;
+  margin-top: 8px;
+  cursor: auto;
+}
+.cc-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-content);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.cc-row:focus-within {
+  border-color: color-mix(in srgb, var(--accent, #3b82f6) 55%, var(--border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #3b82f6) 12%, transparent);
+}
+.cc.over .cc-row {
+  border-style: dashed;
+  border-color: var(--accent, #3b82f6);
+}
+.cc textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary, inherit);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 18px;
+  padding: 3px 0;
+  max-height: 82px;
+  overflow-y: auto;
+}
+.cc textarea::placeholder {
+  color: var(--text-tertiary, var(--text-secondary));
+}
+.cc-send {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--text-primary, #111);
+  color: var(--bg-content, #fff);
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+.cc-send:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.cc-pics {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.cc-pic {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.cc-pic img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cc-pic button {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 15px;
+  height: 15px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  font-size: 11px;
+  line-height: 15px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  cursor: pointer;
+}
+.cc-hint {
+  margin: 4px 0 0 10px;
+  font-size: 11px;
+  color: var(--text-tertiary, var(--text-secondary));
+}
+.cc-hint.err {
+  color: var(--danger, #c0392b);
+}
+/* What was just sent, under the details, until the agent's tail carries it. */
+.cc-sent {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.cc-sent li {
+  max-width: 85%;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--text-primary, #111);
+  color: var(--bg-content, #fff);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cc-sent li small {
+  display: block;
+  margin-top: 2px;
+  font-size: 10.5px;
+  opacity: 0.65;
+}

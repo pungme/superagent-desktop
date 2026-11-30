@@ -1434,7 +1434,11 @@ export interface CoveApi {
       step?: 'tool' | 'diff' | 'file' | 'thinking'
     }[]
   >
-  conductorSend: (chatId: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  conductorSend: (
+    chatId: string,
+    text: string,
+    images?: { mediaType: string; data: string }[]
+  ) => Promise<{ ok: boolean; error?: string }>
   /** The accounts an agent can run on, which one it is on, and the best one now. */
   conductorAccounts: (chatId: string) => Promise<ConductorAccountChoices | null>
   /** Put an agent on an account ('best' = preferred while it has room, else most room). */
@@ -2250,7 +2254,8 @@ const cove: CoveApi = {
   conductorOverview: () => ipcRenderer.invoke('conductor:overview'),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),
-  conductorSend: (chatId, text) => ipcRenderer.invoke('conductor:send', chatId, text),
+  conductorSend: (chatId, text, images) =>
+    ipcRenderer.invoke('conductor:send', chatId, text, images ?? []),
   conductorAccounts: (chatId) => ipcRenderer.invoke('conductor:accounts', chatId),
   conductorSetAccount: (chatId, target) =>
     ipcRenderer.invoke('conductor:set-account', chatId, target),

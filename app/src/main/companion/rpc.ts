@@ -1715,6 +1715,20 @@ export async function askFromDot(
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
+/**
+ * A message the person typed on an agent's card in the Conductor (text and pictures they picked):
+ * the same send as the phone's, so it goes to the running agent and waits for its turn. Never a
+ * `glance` (that marks the dot's screen look) and never a notice: it is the person's own words.
+ */
+export async function sendFromCard(
+  chatId: string,
+  text: string,
+  images: { mediaType: string; data: string }[] = []
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const r = await sendToChat({ chatId, text, ...(images.length ? { images } : {}) })
+  return r.ok ? { ok: true } : { ok: false, error: r.error.message }
+}
+
 /** The dot's Stop: the same interrupt the phone's is. */
 export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
