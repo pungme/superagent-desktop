@@ -1334,7 +1334,7 @@ export function ConductorPanel({
                     title={
                       running
                         ? 'Running now: stop it first, then it can be deleted'
-                        : 'Delete agent'
+                        : 'Delete agent (it asks first, and you can undo)'
                     }
                     aria-label="Delete agent"
                     data-testid="conductor-delete"

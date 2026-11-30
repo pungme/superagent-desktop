@@ -19931,7 +19931,7 @@ button.easy-run-agent {
 }
 .cr-act:hover .cr-act-w,
 .cr-act:focus-visible .cr-act-w {
-  max-width: 90px;
+  max-width: 130px;
   opacity: 1;
 }
 .cr-act:hover,

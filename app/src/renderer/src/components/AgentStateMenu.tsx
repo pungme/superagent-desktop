@@ -141,9 +141,7 @@ export function AgentStateMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         title={
-          variant === 'bar'
-            ? 'Mark this agent Finished, Later or Not finished'
-            : 'Set its state by hand'
+'Mark this agent Finished, Later or Not finished'
         }
         data-testid={variant === 'details' ? 'agent-state-menu-details' : 'agent-state-menu'}
         onClick={(e) => {
@@ -175,7 +173,7 @@ export function AgentStateMenu({
               <circle cx="8" cy="8" r="5.8" />
               <path d="M5.4 8.2l1.8 1.8 3.4-3.6" />
             </svg>
-            <span className="cr-act-w">Mark as…</span>
+            <span className="cr-act-w">Set state</span>
           </>
         ) : variant === 'details' ? (
           <>
@@ -187,10 +185,19 @@ export function AgentStateMenu({
             State
           </>
         ) : (
-          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
-            <circle cx="3.5" cy="8" r="1.2" />
-            <circle cx="8" cy="8" r="1.2" />
-            <circle cx="12.5" cy="8" r="1.2" />
+          <svg
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="8" r="5.8" />
+            <path d="M5.4 8.2l1.8 1.8 3.4-3.6" />
           </svg>
         )}
       </button>

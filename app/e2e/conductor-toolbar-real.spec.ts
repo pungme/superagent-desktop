@@ -43,7 +43,7 @@ test('real data: the card toolbar corner, light and dark', async () => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(Number(process.env.TB_W ?? 1440), 900))
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     mkdirSync(OUT!, { recursive: true })
@@ -67,16 +67,16 @@ test('real data: the card toolbar corner, light and dark', async () => {
       await card.hover()
       await page.waitForTimeout(900)
       const b = (await card.boundingBox())!
-      const clip = { x: b.x + b.width - 260, y: b.y - 4, width: 264, height: Math.min(b.height + 8, 70) }
-      await page.screenshot({ path: join(OUT!, `corner-${tag}-${t}.png`), clip })
+      const clip = { x: b.x + b.width - 296, y: b.y - 4, width: 300, height: Math.min(b.height + 8, 70) }
+      await page.screenshot({ path: join(OUT!, `corner${process.env.TB_W ? '-w' + process.env.TB_W : ''}-${tag}-${t}.png`), clip })
       await page.screenshot({ path: join(OUT!, `card-${tag}-${t}.png`), clip: { x: b.x - 4, y: b.y - 4, width: b.width + 8, height: b.height + 8 } })
       if (!BEFORE) {
-        for (const name of ['Keep going', 'Peek', 'Delete', 'Mark as']) {
+        for (const name of ['Keep going', 'Peek', 'Delete', 'Set state']) {
           const btn = card.locator('.cr-act', { hasText: name }).first()
           if (await btn.count()) {
             await btn.hover()
             await page.waitForTimeout(400)
-            await page.screenshot({ path: join(OUT!, `corner-${tag}-${t}-${name.replace(' ', '')}.png`), clip })
+            await page.screenshot({ path: join(OUT!, `corner${process.env.TB_W ? '-w' + process.env.TB_W : ''}-${tag}-${t}-${name.replace(' ', '')}.png`), clip })
           }
         }
         // overlap check: no two toolbar buttons share pixels
