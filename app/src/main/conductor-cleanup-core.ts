@@ -145,7 +145,7 @@ async function recordedBase(wt: string): Promise<string | null> {
 }
 
 /** Dirty: anything uncommitted or untracked. null when git cannot say (or it is no worktree of its own). */
-async function isDirty(wt: string): Promise<boolean | null> {
+export async function isDirty(wt: string): Promise<boolean | null> {
   // git looks upward: a plain folder inside the project would otherwise be judged by the PROJECT's state.
   const top = await git(wt, ['rev-parse', '--show-toplevel'])
   if (top.code !== 0 || real(top.out.trim()) !== real(wt)) return null

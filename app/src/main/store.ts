@@ -2592,7 +2592,14 @@ function registerStoreIpcTail(): void {
     // binned — "you could see the work but had no way to land it or bin it" is
     // the bug that row was added to fix. Removing it here would discard
     // uncommitted changes with --force, from a menu item that does not warn.
+    // A copy that holds only links (it never changed a repo) has no work and no branch row, so
+    // nothing could ever bin it: it goes with the chat.
+    const cwd = getChat(id)?.cwd ?? null
     deleteChat(id)
+    if (cwd && !chatIdByCwd(cwd)) {
+      const { removeShellFolder } = await import('./leftover-folder')
+      if (removeShellFolder(cwd)) broadcastToWindows('projects:changed', {})
+    }
     broadcastToWindows('projects:changed', {})
     const { pushChats } = await import('./companion')
     pushChats()

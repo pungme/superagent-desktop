@@ -26,6 +26,7 @@ import {
   type PlanItem,
   type RunResult
 } from './conductor-cleanup-core'
+import { keptSig, sweepAll, sweepLine, type SweepResult } from './folder-sweep-core'
 import {
   CLEANUP_FIRST_MS,
   CLEANUP_RETRY_MS,
@@ -131,6 +132,7 @@ function write(s: State): void {
 /** Tests only. */
 export function _resetCleanupMemo(): void {
   memo = null
+  sweptThisLaunch = false
 }
 
 export function cleanupDays(): number {
@@ -769,6 +771,81 @@ export function setFolderChoice(raw: unknown): FolderChoice {
   return c
 }
 
+// --- The sweep: what agents left in every project's .worktrees ---------------------------------
+
+const SWEEP_LAST_KEY = 'conductor.folderSweepLastRun'
+const SWEEP_KEPT_KEY = 'conductor.folderSweepKept'
+const SWEEP_EVERY_MS = 24 * 3_600_000
+/** Its first look after launch, with the fast layer's (never at start-up itself). */
+export const SWEEP_FIRST_MS = FOLDER_FIRST_MS
+let sweepBusy = false
+let sweptThisLaunch = false
+
+/**
+ * Folders no chat uses any more, in every project: folders of links go, clean worktrees already on
+ * the remote main go (only while folder cleanup is not Off), work not on main is kept and named
+ * once in the Conductor chat. Once after launch, then once a day; a scheduled run waits while the
+ * Mac is busy. See folder-sweep-core.ts for the rules.
+ */
+export async function runFolderSweep(
+  opts: { force?: boolean } = {}
+): Promise<SweepResult[] | null> {
+  if (off() || sweepBusy) return null
+  if (!opts.force) {
+    const last = Number(kvGet(SWEEP_LAST_KEY) ?? '')
+    const due = !sweptThisLaunch || !(last > 0) || Date.now() - last >= SWEEP_EVERY_MS
+    if (!due) return null
+    if (mode() !== 'sandbox' && macBusy()) return null
+  }
+  sweepBusy = true
+  try {
+    sweptThisLaunch = true
+    kvSet(SWEEP_LAST_KEY, String(Date.now()))
+    const d = deps()
+    const db = getDb()
+    const results = await sweepAll({
+      now: () => Date.now(),
+      projects: () =>
+        db.prepare('SELECT id AS workspaceId, path FROM workspaces').all() as {
+          workspaceId: string
+          path: string
+        }[],
+      chatCwds: () =>
+        (
+          db.prepare("SELECT cwd FROM chats WHERE cwd IS NOT NULL AND cwd <> ''").all() as {
+            cwd: string
+          }[]
+        ).map((r) => r.cwd),
+      cwdsInUse: d.cwdsInUse,
+      removeCopy: d.removeCopy,
+      worktrees: folderChoice() !== 'off',
+      allowPath: d.allowPath,
+      log: logLine
+    })
+    let kept: Record<string, string> = {}
+    try {
+      kept = JSON.parse(kvGet(SWEEP_KEPT_KEY) ?? '{}') as Record<string, string>
+    } catch {
+      kept = {}
+    }
+    const touched: string[] = []
+    for (const r of results) {
+      const sig = keptSig(r)
+      const line = sweepLine(r, sig !== (kept[r.workspaceId] ?? ''))
+      kept[r.workspaceId] = sig
+      if (r.shells.length || r.worktrees.length || r.metas) touched.push(r.workspaceId)
+      if (!line) continue
+      logLine(`sweep: ${r.projectPath}: ${line}`)
+      sayInMain(r.workspaceId, line)
+    }
+    kvSet(SWEEP_KEPT_KEY, JSON.stringify(kept))
+    if (touched.length) changedAll(touched)
+    return results
+  } finally {
+    sweepBusy = false
+  }
+}
+
 // --- Start ------------------------------------------------------------------------------------
 
 let stop: (() => void) | null = null
@@ -811,9 +888,14 @@ export function startConductorCleanup(opts: { busy: (chatId: string) => boolean 
     first: quick ? 400 : FOLDER_FIRST_MS,
     every: quick ? 1500 : FOLDER_EVERY_MS
   })
+  const sweep = startSchedule(() => runFolderSweep(), {
+    first: quick ? 600 : SWEEP_FIRST_MS,
+    every: quick ? 1500 : CLEANUP_RETRY_MS
+  })
   stop = () => {
     slow()
     fast()
+    sweep()
   }
 }
 

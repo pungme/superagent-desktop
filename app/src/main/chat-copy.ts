@@ -37,6 +37,7 @@ import {
   writeSetMeta,
   type SetMember
 } from './repo-set'
+import { removeMetaOf, removeShellFolder } from './leftover-folder'
 import { chatIdByCwd, getChat, setChatCwd, takePendingBranch } from './store'
 import { broadcastToWindows } from './util'
 
@@ -411,7 +412,14 @@ export async function cutChatBranch(
  * repo, when it has several. Exported because the phone deletes chats too.
  */
 export async function removeCopy(projectPath: string, wtPath: string): Promise<boolean> {
-  if (!isRepoSet(wtPath)) return removeWorktree(projectPath, wtPath)
+  if (!isRepoSet(wtPath)) {
+    const ok = await removeWorktree(projectPath, wtPath)
+    // git takes the worktree; a folder of links it leaves (or one that never had a .git) and the
+    // copy's .json go too, so nothing of the copy is left in .worktrees.
+    const shell = removeShellFolder(wtPath)
+    removeMetaOf(wtPath)
+    return ok || shell
+  }
   const results = await Promise.all(setMembers(wtPath).map((m) => removeWorktree(m.repo, m.path)))
   removeSetDir(wtPath)
   return results.every(Boolean)

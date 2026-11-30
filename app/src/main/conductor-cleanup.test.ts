@@ -55,6 +55,7 @@ import {
   previewCleanup,
   runCleanup,
   runFolderCleanup,
+  runFolderSweep,
   scheduledSlowRun,
   startConductorCleanup,
   stopConductorCleanup
@@ -110,6 +111,8 @@ async function everyEntry(): Promise<void> {
   expect((await discardKept('c1')).ok).toBe(false)
   expect(foldersView().count).toBe(0)
   expect(await scheduledSlowRun()).toBe('off')
+  expect(await runFolderSweep()).toBeNull()
+  expect(await runFolderSweep({ force: true })).toBeNull()
 }
 
 describe('off under test and real-data flags', () => {
@@ -165,6 +168,17 @@ describe('skipped when the load is high', () => {
   it('the scheduled folder run waits; nothing is measured or judged', async () => {
     h.load = { load1: 135, cores: 18 }
     expect(await runFolderCleanup()).toBeNull()
+    expect(h.getDb).not.toHaveBeenCalled()
+    expect(h.execFile).not.toHaveBeenCalled()
+  })
+
+  it('the scheduled sweep of leftover folders waits, and marks nothing as run', async () => {
+    h.load = { load1: 135, cores: 18 }
+    expect(await runFolderSweep()).toBeNull()
+    h.load = { load1: 2, cores: 18 }
+    h.jobs = [{ chatId: 'x', kind: 'e2e', state: 'running', since: 0 }]
+    expect(await runFolderSweep()).toBeNull()
+    expect(h.kv.has('conductor.folderSweepLastRun')).toBe(false)
     expect(h.getDb).not.toHaveBeenCalled()
     expect(h.execFile).not.toHaveBeenCalled()
   })
