@@ -92,14 +92,14 @@ test('drag, keys, reset, remembered across a restart, clamped, hidden when narro
 
     // Far right: the agents keep 360. Far left: the chat keeps 320.
     const b1 = (await handle.boundingBox())!
-    await page.mouse.move(b1.x + 12, cy)
+    await page.mouse.move(b1.x + b1.width / 2, cy)
     await page.mouse.down()
     await page.mouse.move(b1.x + 2000, cy, { steps: 6 })
     await page.mouse.up()
     const wMax = await widths(page)
     expect(wMax.agents).toBeGreaterThanOrEqual(359)
     const b2 = (await handle.boundingBox())!
-    await page.mouse.move(b2.x + 12, cy)
+    await page.mouse.move(b2.x + b2.width / 2, cy)
     await page.mouse.down()
     await page.mouse.move(b2.x - 2000, cy, { steps: 6 })
     await page.mouse.up()
