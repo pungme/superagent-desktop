@@ -1,0 +1,478 @@
+[
+ {
+  "ticket": 106,
+  "ok": true,
+  "label": "answered",
+  "next": "ios only?",
+  "reply": "ays ago (TikTok 163, Email 114, Apple 42), so everyone had the same time. Accounts created by managers are left out.\n\nTikTok is still more than half of all signups and has the highest completion rate. Email signups have dropped over the last two days, to 8 and 6 a day. The image is `.superagent/login-split/signup-split.png`, and the interactive version with hover is `signup-split.html` next to it."
+ },
+ {
+  "ticket": 106,
+  "ok": true,
+  "label": "answered",
+  "next": "do we have to update posthog user funnel as we offering more",
+  "reply": "us tap.\n3. **Who signs up.** These are TikTok creators, so TikTok is the identity they think of first.\n\nApple at 15% isn't bad: it took about a quarter of what used to be email signups. And Apple creators connect a social less often (about 61% vs 97% for TikTok), so pushing Apple harder probably wouldn't help. Making the TikTok button even more prominent is the stronger lever.\n\nProgress: 3/3 steps"
+ },
+ {
+  "ticket": 106,
+  "ok": true,
+  "label": "answered",
+  "next": "you're done?",
+  "reply": "thod needs three small app changes. I've put them on the board as one card:\n1. Send `signup_started` when someone taps TikTok or Apple too, not only on the email form.\n2. Add a `method` property (email / TikTok / Apple) to the signup and login events.\n3. Send `social_connected` when a TikTok signup connects the account.\n\nThose need your go for a release, so I've stopped there.\n\nProgress: 4/4 steps"
+ },
+ {
+  "ticket": 106,
+  "ok": true,
+  "label": "answered",
+  "next": "Yes, build on branches",
+  "reply": "ignup. I can build them now on branches in iOS and Android and test them on dev, then stop before release so you can give the go.\n\n```ask\n{\"question\": \"Build the analytics event changes in iOS and Android now?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, build on branches\", \"hint\": \"iOS + Android, tested on dev, stop before release\"}, {\"label\": \"Not now\", \"hint\": \"Leave it on the board\"}]}\n```"
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "No i mean find the new batch. Focus on media please. Make su",
+  "reply": "e reminders show how many places are really left.\n\n```ask\n{\"question\": \"Which batch should I add and send?\", \"multiple\": false, \"options\": [{\"label\": \"The ~25 new people only\", \"hint\": \"Ticket buyers, CRM contacts, sponsors; slow sender, same invitation\"}, {\"label\": \"Those + the 74 Europeans\", \"hint\": \"Risk: filling the party before the reminders\"}, {\"label\": \"None for now, reminders first\"}]}\n```"
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "Yes, build the verified media list",
+  "reply": "t as a bulk invitation. It would use the same slow sender.\n\n```ask\n{\"question\": \"Should I look up the contact pages and build the list?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, build the verified media list\", \"hint\": \"I show you the list first; nothing is sent\"}, {\"label\": \"Only the English-language ones (a paper, a site, a site, podcast)\"}, {\"label\": \"No, media is covered\"}]}\n```"
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "the person: \"can you do the form thing by hand first for me\". So: ",
+  "reply": "om you, inviting them to Friday (film plus party) as press guests and linking the press page. I'd write 5 drafts in your Drafts folder for you to check, and nothing goes out until you say \"send it\".\n\n```ask\n{\"question\": \"Draft the 5 press mails?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, draft them (I check before sending)\"}, {\"label\": \"Only a station and tz\"}, {\"label\": \"No, leave it\"}]}\n```"
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "the person: \"Send all 4\". Send it: submit a paper and a site now (i",
+  "reply": "e\": false, \"options\": [{\"label\": \"Send all 4\", \"hint\": \"I submit a paper + a site; you do the consent/captcha boxes on a station and a site, or tell me to wait while you do\"}, {\"label\": \"Send only a paper + a station\"}, {\"label\": \"Change the text first\"}, {\"label\": \"Other\"}]}\n```\n\nNEEDS YOU: say \"send it\" (and for which forms), and do the captcha and consent boxes on a station, a site and a site."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "When i click on panel it shows like this",
+  "reply": " the project folder in your browser. The images won't load that way, because they use site-root paths. I can start a local preview and send you a screenshot or link, or you can say \"deploy\" and look at the real page.\n\n```ask\n{\"question\": \"What next?\", \"multiple\": false, \"options\": [{\"label\": \"Deploy now\"}, {\"label\": \"Add a direct link in the programme too, then deploy\"}, {\"label\": \"Not yet\"}]}\n```"
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "Yes, deploy both",
+  "reply": "oesn't touch the shop or mail. After deploying I'll tap through the panel overlay and the film page on the live site at phone and tablet size.\n\n```ask\n{\"question\": \"Deploy the fix and the the film film page together?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, deploy both\"}, {\"label\": \"Fix only\", \"hint\": \"Not the film page yet; I'd hide the film-page link first\"}, {\"label\": \"Not yet\"}]}\n```"
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "the person asks: \"can u create a post for the film please\". Make",
+  "reply": ", scroll to the \"Opens with a screening · 18:30\" block, and tap \"the film\" or \"Open the film page →\". If your phone shows the old, huge picture, reload the page once so it fetches the new stylesheet.\n\nTell Anca if you like. Her film now has its own page with her poster, stills and synopsis. I haven't sent her anything, and it still shows no runtime, year or country, because she didn't send them."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "save it to cloud downloads please",
+  "reply": "out **13 people from the name-tag list aren't counted yet**:\n- **Invited, no answer yet:** Ashoori, Düren, the two Irmschers, Kurt Richard, Bakhshi, Lăzărescu.\n- **Not on the guest list:** Andreas Schrade, Huajin Zhang, Rene Tröltzsch, Florian Reimann, Nils Ramme.\n\nEven with all of them it stays under the 250 capacity. These numbers are from earlier today, and confirmations may have come in since."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "what about the panelist photo there? make it that i can post",
+  "reply": "The the film post was already in Cloud Downloads, and I just checked that all five files match the final versions:\n\n**Cloud Downloads → MOFF the film post**\n- `1.jpg`: feed slide 1, the film\n- `2.jpg`: feed slide 2, the AI and filmmaking panel\n- `story-1.jpg`, `story-2.jpg`: the two stories\n- `caption.txt`: the caption"
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "the person on the the film post: \"no man like together with the ",
+  "reply": " now runs in this order:**\n1. the film\n2. AI and filmmaking\n3. On stage\n\nThere's a matching story for each slide. The caption already names the three panelists, so it stays as it is.\n\n**Cloud Downloads → MOFF the film post** now holds `1.jpg`, `2.jpg`, `3.jpg`, `story-1.jpg`, `story-2.jpg`, `story-3.jpg` and `caption.txt`, all checked against the originals. Committed and pushed to `marketing`."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "the person on the the film post: \"can be a slide post. like 2 po",
+  "reply": "d 99\" counts yes-answers, one per email. \"193 coming\" counts people: 159 from those 99 with plus-ones, plus 60 Friday tickets, minus 26 who both bought a ticket and confirmed under the same email. Two people are counted twice (Melina Natale, Hsin Hsin Tsai), so it's really about 191. About 13 people from the name-tag list aren't counted yet. These numbers are from my read-only check earlier today."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "redo it please like devan ask",
+  "reply": " from those 99 with plus-ones, plus 60 Friday tickets and passes, minus 26 who bought a ticket and confirmed under the same email.\n- **It's really about 191,** because Melina Natale and Hsin Hsin Tsai are each counted twice.\n- **About 13 people from the name-tag list aren't counted yet,** because they haven't answered or aren't on the list.\n\nThese numbers are from my read-only check earlier today."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "stalled",
+  "next": "continue",
+  "reply": "ets slower the longer a pod runs, and a restart resets it.\n- **Not a leak per request, which I first suspected.** 50k requests on dev stayed flat, with no growth in threads, descriptors or memory.\n- **Not proven yet.** I haven't found what degrades in prod. The cause has to be something prod has and dev doesn't, such as many users at once, the cluster's mcrouter service, or real memcache pressure."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "stalled",
+  "next": "found root cause yet?",
+  "reply": "ets slower the longer a pod runs, and a restart resets it.\n- **Not a leak per request, which I first suspected.** 50k requests on dev stayed flat, with no growth in threads, descriptors or memory.\n- **Not proven yet.** I haven't found what degrades in prod. The cause has to be something prod has and dev doesn't, such as many users at once, the cluster's mcrouter service, or real memcache pressure."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "finish finding the root cause please",
+  "reply": "t now. a colleague is online, so he could run this on one admin pod:\n\n> Before you restart backend-admin (it's slow, p95 ~1 s, since it's been up since 27 Nov), could you send me from one admin pod: `ps -o nlwp,rss,etime -p 1`, `ls /proc/1/fd | wc -l`, `ss -s` and `ss -tn | awk '{print $5}' | sort | uniq -c | sort -rn | head`? Then restart it. Same for a fresh main pod in a few hours, so I can compare."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "ok how do we fix it?",
+  "reply": ", then prepare it for the host test.\n\n```ask\n{\"question\": \"Go ahead with the fix?\", \"multiple\": false, \"options\": [{\"label\": \"Fix on dev, then the host test\", \"hint\": \"Patch the 7 places, prove on the server dev, then tag for the host test; prod waits for your go\"}, {\"label\": \"Only the server dev for now\"}, {\"label\": \"Ask a colleague for a nightly restart meanwhile\", \"hint\": \"I'd write the short message\"}]}\n```"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "why was it on? who turned it on?",
+  "reply": "Debug FIFOs only matter if someone attaches mcrouter's `mcpiper` debugging tool, and nobody does. The memcache reads and writes themselves don't change.\n\n```ask\n{\"question\": \"Start with step 1?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, dev then the host test\", \"hint\": \"Prod still waits for your go\"}, {\"label\": \"Only the server dev first\"}, {\"label\": \"Also send a colleague the restart message\"}]}\n```"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "deploy all the way to test ingenia please. and test it there",
+  "reply": "re, it allowed up to 100.\n\n**When the deploy finishes, I'll check:**\n- the test passes;\n- the FIFO folder stays empty and the `mcr-fifo-mngr` thread uses no CPU;\n- logins and logouts still work.\n\nAfter that, the the host side means 4 repos with a small change each: backend-core, backend-main-core, backend-main and backend-admin. I'll prepare the branches. Tagging for the host test waits for your go."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "So whats the fix again?",
+  "reply": "test`. It conflicted in 9 files because `test` has drifted from prod, so I aborted it and applied only my commit on top of `test`. The prod-based branches `fix/wd-299-mcrouter-debug-fifos-off` stay ready for the prod MRs later.\n\nLeft out for now:\n- the Instagram library (dienesl/instagram);\n- admin's bundled old copy of backend-main.\n\nBoth would need extra releases, and both are rarely used paths."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "So whats the fix again?",
+  "reply": ", so its library step needs deciding at release time.\n- Until it's on prod, a nightly restart of the backend pods keeps latency down.\n- It's on the board as \"Release WD-299 … to prod\".\n\nI created no campaigns, and I removed all my test files from the dev box. The only thing left is the admin test session from my check, which expires by itself.\n\nUser flow: skipped — backend only, no screen changes."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "Doesnt seem to be a problem anymore?",
+  "reply": "heck had 0 failures and the logs are clean.\n- **Not proven yet:** that a pod stays fast over a day. I wanted to look at pod CPU on test now that some time has passed.\n- **Prod:** not released. It needs your go, and the clean branches are ready.\n\n**Until prod,** restarting the backend-main and backend-admin pods resets the slowdown for a day or two.\n\nDo you want me to check the pod CPU on test now?"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "So this problem is which repo exactly again?",
+  "reply": " fix back on test main, I'd merge v8.9.59 into `test` and tag a new rc from `test`. Nothing else on test changes. Shall I do that?\n\n```ask\n{\"question\": \"Put the fix back on the host test main?\", \"multiple\": false, \"options\": [{\"label\": \"Yes, merge v8.9.59 into test and tag an rc\", \"hint\": \"Test only; prod untouched\"}, {\"label\": \"Wait\", \"hint\": \"Admin on test still proves the fix; main later\"}]}\n```"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "U sure this fix is good?",
+  "reply": "on `test` (MR !340) |\n\nThe two libraries only take effect once a service picks up the new version in its `composer.lock`. So the prod release is **backend-main + backend-admin**: each gets its own small code change and the two library bumps.\n\nThe underlying bug isn't in our code at all. It's **mcrouter's** default (Facebook's memcache library, bundled with HHVM), which our code never switched off."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "the person asks: create a portal ticket about this memcache slowdo",
+  "reply": " and admin's bundled old backend-main copy. Test admin still has both and stays flat, so they don't matter in practice.\n\nOne open issue: **test main lost the fix this morning.** a colleague's prod tag v8.9.59 also redeployed test, so only admin on test still carries it. I'll put it back on test main if you want, by merging v8.9.59 into `test` and tagging a new rc. Prod is ready whenever you give the go."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "the person picked: \"Yes: move to Doing, set Backend + Bug, rewrite",
+  "reply": "D-299.\n\n```ask\n{\"question\": \"WD-299: may I edit it?\", \"multiple\": false, \"options\": [{\"label\": \"Yes: move to Doing, set Backend + Bug, rewrite the description\", \"hint\": \"Cause, fix in 4 repos, dev/test/prod status, CPU proof\"}, {\"label\": \"Only add a comment, change nothing else\", \"hint\": \"Status, tags and description stay as they are\"}, {\"label\": \"Leave the ticket alone\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "First put it back on test main",
+  "reply": "ease the WD-299 fix (backend-main + backend-admin) to prod\n\n```ask\n{\"question\": \"Release WD-299 to prod?\", \"multiple\": false, \"options\": [{\"label\": \"Go: release to prod\", \"hint\": \"backend-main + backend-admin from the prod tags, then master = prod\"}, {\"label\": \"First put it back on test main\", \"hint\": \"a colleague's v8.9.59 replaced it there this morning\"}, {\"label\": \"Not yet\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "Wait a day on test first",
+  "reply": "t this morning. Releasing to prod ends that.\n\nNEEDS YOU: go to release the WD-299 fix to prod\n\n```ask\n{\"question\": \"Release WD-299 to prod?\", \"multiple\": false, \"options\": [{\"label\": \"Go: release to prod\", \"hint\": \"backend-main + backend-admin from the current prod tags, then master = prod\"}, {\"label\": \"Wait a day on test first\", \"hint\": \"Watch test CPU stay flat longer\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 121,
+  "ok": true,
+  "label": "answered",
+  "next": "the person says yes: attach your two loading-state screenshots (01",
+  "reply": "ity score) were only hidden in the test browser, so nothing was saved and no test campaigns were created.\n\n- **Preview:** two captures at 2880×1800 plus SUMMARY.md are in the branch's `.preview` folder.\n- **User flow:** skipped, because only one screen's loading state changes.\n- **Not done:** the WD-255 ticket's release pictures are still not set. Say if you want these two screenshots added there."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "the person wants new thresholds for Top pick: reliability >= 80% (",
+  "reply": "ainst 52% for proven creators without it. That is a modest gain, mostly from the reliability rule.\n- **Where it shows:** next to the reliability pill and approval rate on the review row on the advertiser web app's Creator Approval screen, and on the deal page header. Tapping it opens the reliability modal with a short \"Why Top pick\" explanation. It is not shown in the manager app or admin for now."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "lets find something that is top 25% of our creator base plea",
+  "reply": "8** | 246 | 222 (201) | **207 (186)** | 187 (168) |\n| PF ≥ 2.0 | 121 | 111 | 105 (95) | 95 |\n\n**What moves the count most:** PF. View score changes it much less. At PF 1.8 and VS 1000, reliability 70% gives 219, 80% gives 207 and 90% gives 176.\n\nSame caveat as before: the creator figures are a 13 Oct 2026 snapshot, and reliability here is lifetime, not the last 30 days.\n\nI didn't touch the ticket."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "500 is a bit low can we do something else like reliability >",
+  "reply": " delivered about 55–58% of the time, against 52–54% for everyone else. The best of these is reliability ≥ 80%, PF ≥ 1.3, view score ≥ 800 (58% against 52%), if the person would trade PF for reach.\n- **The whole base can't reach 25%:** only 17.5% of the 30,477 creators have 3 or more finished deals. A quarter of everyone would mean giving Top pick to creators with no history.\n\nI didn't change the ticket."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "the person asks: how many with reliability >= 70% (min 3 finished ",
+  "reply": " 682 (14%) | 683 / 639 (13%) | 612 / 569 (11%) |\n\nAlternatives:\n- **Exactly 25%:** PF ≥ 1.3, view score ≥ 700. That gives 1,342 creators, or 1,284 with the approval rule.\n- **Stronger reach:** PF ≥ 1.3, view score ≥ 1000. That gives 1,080 creators (20%). Their deals were delivered 58.7% of the time against 52.0% for the rest, the best delivery gap of any rule I tested.\n\nI didn't change the ticket."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "reliability of 60%?",
+  "reply": "≥ 1.3 | ≥ 1000 | 1,096 | 20.5% | 1,040 | 58.7% vs 52.0% |\n\nAt PF ≥ 1.5, lowering view score alone doesn't get near 25%: even 1000 gives only 11.7%. Only dropping the view-score rule entirely does (23.9%). With view score kept high, the closest is PF ≥ 1.3 and view score ≥ 1000, at 20.5%.\n\nPF ≥ 1.5 with view score ≥ 1500 had the best delivery gap so far, about 8 points.\n\nI didn't change the ticket."
+ },
+ {
+  "ticket": 123,
+  "ok": true,
+  "label": "answered",
+  "next": "Two things for WD-231 (Top pick), read-only / design only, n",
+  "reply": " at 70%.\n- **It makes the badge weaker:** at 60%, a creator who missed 4 of 10 deals can still be a \"Top pick\", for very little gain in reach.\n\nThe view score and PF thresholds are what decide the count, not reliability. To get near 25% with high reach, the closest is still PF ≥ 1.3 and view score ≥ 1000, at about 21%. I'd keep reliability at 70–75% and tune those two.\n\nI didn't change the ticket."
+ },
+ {
+  "ticket": 112,
+  "ok": true,
+  "label": "answered",
+  "next": "can u help? i think its this session that you did this?",
+  "reply": "ide3-name-zoom.png, out/54_2026-12-01_carpe-diem/3.jpg and story-3.jpg — suggested fix: raise line-height on guest names in cards.css (about 1.1) and re-render.\n[minor] the film is missing from POSTING-PLAN.md, so by-day.py won't put it in Cloud Downloads/by-day (`grep -ic carpe social/instagram/POSTING-PLAN.md` gives 0) — suggested fix: add a 01.12 row if it should appear in the by-day folders."
+ },
+ {
+  "ticket": 102,
+  "ok": true,
+  "label": "answered",
+  "next": "The independent review came back FAIL, mostly because nothin",
+  "reply": "he after run, the \"Untitled Project 18\" window closed on its own about 0.7 s before the next New Project. It happened while I wasn't doing anything in the editor. A repeat run didn't close anything, so I don't think the fix caused it, but I didn't find the cause.\n- `build/the editor.app` in this worktree is rebuilt with the fix.\n- I wrote these findings on the board card and left its status unchanged."
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "Review passed with notes; please fix these on your branch, c",
+  "reply": "ith no mask took 32.9 ms against a 40 ms limit. I didn't touch the compositor. It should be re-run when the Mac is quiet.\n\nNo apps were left open, and I didn't change any board card's status. When you update the cards: (5) on \"Remaining gaps to Final Cut\", (d)/(f)/(g) on \"Small timeline gaps\", and \"Drag volume and fades\" are now covered. HDR grading, plug-ins and signing were skipped as you asked."
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "The re-review found copies of the owner's real project still",
+  "reply": "gent/` is git-excluded. I copied nothing else from iCloud Drive and ran no new tests, since nothing changed in the code.\n\nNEEDS YOU: should I re-copy the two `project.json` files from iCloud Drive › the editor (Untitled Project 10 and 5) once, regenerate the six screenshots with `RealDataCheck`, then delete the copies again? Or does #114 go ahead with the Basics screenshots and the recorded numbers?"
+ },
+ {
+  "ticket": 103,
+  "ok": true,
+  "label": "answered",
+  "next": "New Project window slide-in (#102) is now on main (commit 23",
+  "reply": "d there are no real-data screenshots. The app has no light mode to check, and agents or message volumes don't apply to these features. The commits are local; nothing is pushed.\n\nNEEDS YOU: to check the solo notice in the running app, I need you to allow computer use (window capture) for one capture of the demo window launched with `SUPERCUT_UI=solo`, or you can look at it yourself by running that."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "The review passed with notes; the owner wants them fixed bef",
+  "reply": "ator doesn't support Personal Voice.\n- Premium and Enhanced voices after downloading them.\n- The preview sound in the voice picker.\n- A GIF picked from Photos arriving as a GIF, not a still.\n- Animated stickers and GIFs moving while the cut plays (the simulator can't play the compositor live).\n\nI added one board card for the screenshots and device checks above, and didn't change any card's status."
+ },
+ {
+  "ticket": 104,
+  "ok": true,
+  "label": "answered",
+  "next": "Re-review passed with notes; please fix these small ones, co",
+  "reply": "e sticker controls, the voice picker and the font rows. Also whether the six Motion options fit side by side on iPhone.\n\n**Still needs a real device:**\n- the Personal Voice prompt and the voice itself\n- Premium and Enhanced voices after a download\n- the preview sound\n- a GIF from Photos staying animated\n- animated stickers and GIFs while the cut plays\n\nThe board card for these checks is unchanged."
+ },
+ {
+  "ticket": 105,
+  "ok": false,
+  "label": "paused",
+  "next": "The owner paused all work earlier and has now said to contin",
+  "reply": "No change: still about 21 ms per frame. Checking the profile again to see whether the 16-bit conversion is gone:"
+ },
+ {
+  "ticket": 106,
+  "ok": false,
+  "label": "paused",
+  "next": "The owner paused all work earlier and has now said to contin",
+  "reply": "Still waiting on that release run to link and execute. Nothing to act on until its numbers arrive."
+ },
+ {
+  "ticket": 110,
+  "ok": false,
+  "label": "paused",
+  "next": "The owner paused all work earlier and has now said to contin",
+  "reply": "Waiting for the release app build and the test build to finish. Next I'll run the tests and launch the app."
+ },
+ {
+  "ticket": 111,
+  "ok": false,
+  "label": "paused",
+  "next": "The owner paused all work earlier and has now said to contin",
+  "reply": "Diff read; now checking the Mac narration preview, then building and running tests."
+ },
+ {
+  "ticket": 111,
+  "ok": true,
+  "label": "answered",
+  "next": "Thanks. Your report had no closing verdict line. Please repl",
+  "reply": "dStills.file, `opened.append`) — count only animated files toward the limit\n[minor] `maskedFramesStayRealTime` failed once under machine load and passed twice alone (person mask at 33.6 and 39.9 ms against a 40 ms limit); not caused by this branch — Tests/the editorEngineTests/TrackedMaskTests.swift:192, .superagent/review/engine.log — give the limit some headroom or skip it when the machine is busy"
+ },
+ {
+  "ticket": 112,
+  "ok": false,
+  "label": "paused",
+  "next": "The owner paused all work earlier and has now said to contin",
+  "reply": "Diff read; no conflict with main (main == merge base). Now running the tests."
+ },
+ {
+  "ticket": 124,
+  "ok": true,
+  "label": "answered",
+  "next": "deployed?",
+  "reply": " **WD-419**, already in Done, with tags Portal and Bug and no assignee (so nobody got an email). It's linked to the branch, and its release pictures are three screenshots: 1440 px, 900 px and the viewer opened from the tile.\n- **WD-255:** untouched, including status, tags, assignee, dates and description.\n- **User flow:** skipped, because it's one tile on one screen.\n- **Campaigns:** none created."
+ },
+ {
+  "ticket": 124,
+  "ok": true,
+  "label": "answered",
+  "next": "Urgent bug report from the person: opening the ticket WD-411 (\"tar",
+  "reply": " into `main`, the production deploy (run 46309595210) succeeded, and afterwards I checked WD-255's card on the live Releases page. The \"+2\" tile now shows the next picture dimmed with \"+2\" on top.\n\nThe only thing I didn't confirm on the live site is the viewer: my live screenshot was taken before the picture finished loading. On the branch preview, clicking \"+2\" opened picture 5 of 6 fully loaded."
+ },
+ {
+  "ticket": 113,
+  "ok": true,
+  "label": "answered",
+  "next": "Lets go",
+  "reply": " links plus the new row at the bottom](.superagent/shots/flow_home_menu.png)\n![German film page: new site links above the footer](.superagent/shots/flow_de_film_footer.png)\n![Test purchase from /tickets/ lands on the home thank-you, as today](.superagent/shots/flow_paid_return.png)\n\nNEEDS YOU: your go to deploy the `goal-help-google-show` branch (hosting only), then the Search Console steps above."
+ },
+ {
+  "ticket": 167,
+  "ok": true,
+  "label": "answered",
+  "next": "Yes, run it",
+  "reply": " was the problem.\n\n```ask\n{\"question\":\"Run the capture pass for the beta.83 review?\",\"multiple\":false,\"options\":[{\"label\":\"Yes, run it\",\"hint\":\"quiet e2e on a clone of the store copy, ~5–10 min\"},{\"label\":\"Run it without deleting files\",\"hint\":\"keep the old PNGs\"},{\"label\":\"Stop the review here\"}]}\n```\n\nNEEDS YOU: a go to run the capture pass (or tell me what about the declined command to change)."
+ },
+ {
+  "ticket": 167,
+  "ok": true,
+  "label": "answered",
+  "next": "The polish agent (#175) has pushed all 10 defects plus the 3",
+  "reply": "int wasn't run.\n- No bug came with a screenshot in this task, so there was no earlier view to re-open and compare.\n\nFor your re-check, tell me when the fixes are on main. I'll rebuild, re-run the capture script (`zz-review83.spec.ts.txt` in the review folder) and compare against the crops named in the report.\n\nWAITING ON the polish agent's fixes (defects 1–3 first) to land on main for the re-check"
+ },
+ {
+  "ticket": 167,
+  "ok": true,
+  "label": "answered",
+  "next": "The user chose \"Ship now, fix after\". Beta.83 is being cut n",
+  "reply": " and N1–N4\n\n```ask\n{\"question\": \"Ship beta.83 now, or fix the leftovers first?\", \"multiple\": false, \"options\": [{\"label\": \"Ship now, fix after\", \"hint\": \"No blockers left; #9 and N1–N4 go to the board\"}, {\"label\": \"Fix N1 first\", \"hint\": \"Progress shown twice in an opened agent, a small fix\"}, {\"label\": \"Fix all five first\", \"hint\": \"#9 and N1–N4, then one more re-check\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 175,
+  "ok": true,
+  "label": "answered",
+  "next": "Layout fix: the agents column and the Conductor chat column ",
+  "reply": " 5 times in a row on its own.\n- I had to update three e2e specs: two now read the status pill's words from its tooltip, and the watch spec now checks the rows are gone.\n\n**Two things I found that aren't fixed**\nI put both on the board:\n- An opened agent at 980 px squeezes the chat's message box placeholder to \"Mess / age / Clau / de…\".\n- At 980 the card's hover buttons cover the whole title.\n\nDONE"
+ },
+ {
+  "ticket": 178,
+  "ok": true,
+  "label": "answered",
+  "next": "Yes, install the missing @milkdown packages into the shared ",
+  "reply": "Limit of the process tracking:** it only sees processes while they are still under the agent. A server that detaches (`setsid`, `nohup`) and gets re-parented between two 20-second samples escapes it. Samples are also taken at every turn end.\n\nWAITING ON the e2e and real-store checks, which need `@milkdown/*` installed into the shared `node_modules`; please say if I may install them or if you will."
+ },
+ {
+  "ticket": 178,
+  "ok": true,
+  "label": "stalled",
+  "next": "Real-world input for the simulator pool. I just ran sim_dele",
+  "reply": "WAITING ON the lockfile install to finish; it runs in a scratch folder so the shared `node_modules` is only added to, never overwritten. After it, I'll add the missing packages, build the app, and run the e2e and real-store checks."
+ },
+ {
+  "ticket": 178,
+  "ok": true,
+  "label": "answered",
+  "next": "Real-world input for the simulator pool. I just ran sim_dele",
+  "reply": "s, light and dark). The screenshots are in `.superagent/keep/cleanup/real-data/`; the sampled views look unchanged.\n  - The Freed line cannot appear there, because reclaim is off in perf-data runs and nothing was freed.\n  - `conductor-cards-real.spec.ts` saved its list shots, then failed later, at a locator click that timed out waiting for the docked agent chat. I did not investigate that failure."
+ },
+ {
+  "ticket": 178,
+  "ok": true,
+  "label": "answered",
+  "next": "Compare every failing spec against previous main",
+  "reply": "failing real-store spec?\", \"multiple\": false, \"options\": [{\"label\": \"Compare every failing spec against previous main\", \"hint\": \"I build the previous main again and run all 30 plus the real-store spec; slow, but settles which are mine\"}, {\"label\": \"Leave them as environment failures\", \"hint\": \"Three of the failing files already fail on the previous main in this worktree\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 179,
+  "ok": true,
+  "label": "answered",
+  "next": "The user replied to your question: \"i saw the agent trying a",
+  "reply": "orary log of each un-dock\", \"hint\": \"Ship it in a beta; you open an agent for 10 s and send me the log\"}, {\"label\": \"Harden the 500 ms check anyway\", \"hint\": \"Never un-dock on one empty read and ignore sub-pixel changes; I add the zero-remount test; the cause stays unconfirmed\"}, {\"label\": \"Other\"}]}\n```\n\nProgress: 3/6 steps (frames viewed, cause narrowed, repro tried; fix, test and push not done)"
+ },
+ {
+  "ticket": 179,
+  "ok": true,
+  "label": "answered",
+  "next": "Gone",
+  "reply": "04 after the fix. The real-data check is partial.\n\nNEEDS YOU: install the next beta and watch that same view for 10 s, then tell me if the chat area still blanks.\n\n```ask\n{\"question\": \"Does the chat area still blank in the next beta?\", \"multiple\": false, \"options\": [{\"label\": \"Still blanks\", \"hint\": \"I'll add a recorder for each un-dock and its reason\"}, {\"label\": \"Gone\"}, {\"label\": \"Other\"}]}\n```"
+ },
+ {
+  "ticket": 179,
+  "ok": true,
+  "label": "answered",
+  "next": "New feature for you, in the agents view you already know (Co",
+  "reply": "r, newest agent first by its number (#104). An agent moves only when its state really changes. I also changed the check that runs every 0.5 s under an opened agent: one bad measurement no longer hides its chat, and tiny moves under half a pixel are ignored.\n\nI've deleted the copy of your stores I tested with. Your recording and the before/after frames are in `.superagent/keep/agents-flash/`.\n\nDONE"
+ },
+ {
+  "ticket": 125,
+  "ok": true,
+  "label": "answered",
+  "next": "why do you need ASC?",
+  "reply": "ct.apple.com in the browser pane first; I'll add crash and hang reports\"}, {\"label\": \"Go on without crash reports\", \"hint\": \"Prod logs, PostHog and App Store reviews only\"}, {\"label\": \"Stop monitoring\", \"hint\": \"Nothing is running now\"}]}\n```\n\nNEEDS YOU: your OK to go on with the hourly checks (Superagent blocked them), and an App Store Connect sign-in in the browser pane if you want crash reports"
+ },
+ {
+  "ticket": 183,
+  "ok": true,
+  "label": "answered",
+  "next": "The user picked \"Publish it\". Merge your branch into main an",
+  "reply": "e, \"options\": [{\"label\": \"Publish it\", \"hint\": \"Merge into main and push; the site goes live\"}, {\"label\": \"Change the headline first\", \"hint\": \"Tell me the wording you want\"}, {\"label\": \"Adjust the animation first\", \"hint\": \"Say what to change: pace, story, look\"}, {\"label\": \"Hold for now\", \"hint\": \"Keep it on the branch\"}]}\n```\n\nNEEDS YOU: a go to publish the new Conductor hero (or changes first)"
+ },
+ {
+  "ticket": 126,
+  "ok": true,
+  "label": "answered",
+  "next": "this is not done yet. so which repo we have to touch eaxctly",
+  "reply": " at the same time.\n\n## What I couldn't test\n- I didn't check real data, for example how often advertisers decide on only one half, because I didn't connect to the prod database.\n- I have no screenshots: there was no UI change to capture, and the portal screenshot timed out.\n- The conclusions come from reading the current main branches of all six repos. I checked the key backend lines myself.\n\nDONE"
+ }
+]

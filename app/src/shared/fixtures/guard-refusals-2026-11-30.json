@@ -1,0 +1,242 @@
+[
+ {
+  "title": "Conductor verifies agents' work",
+  "refusedAs": "a deploy or release",
+  "brief": "Teach the Superagent Conductor to VERIFY work, not just route it: spin up an independent reviewer agent to check another agent's work before anything lands or ships. Context: today the Conductor let six agents push CSS into the same file, then cut a release without anyone looking at the merged result, and the whole Conductor UI shipped unstyled (user: \"you are so bad\"). Repo: <path> (app/src/main/conductor-tools.ts, conductor-store.ts, shared/conductor.ts, prompts.ts briefing, the Conductor instructions written by recent agents; read CLAUDE.md \"Conductor\").",
+  "personWords": "If so u can submit testflight please\ndid u cut beta for macos?"
+ },
+ {
+  "title": "Conductor verifies agents' work",
+  "refusedAs": "a deploy or release",
+  "brief": "2. When the Conductor reviews automatically (it decides, no asking): before it offers the user a merge to main, before it asks any other agent to publish something, after two or more agents changed the same files or a shared stylesheet/schema (post-merge integration check of main), and for UI changes always with real screenshots of the built app in light and dark. Skip trivial changes (copy, comments, tests only) and say so.",
+  "personWords": "If so u can submit testflight please\ndid u cut beta for macos?"
+ },
+ {
+  "title": "Conductor verifies agents' work",
+  "refusedAs": "a merge to main",
+  "brief": "2. When the Conductor reviews automatically (it decides, no asking): before it offers the user a merge to main, after two or more agents changed the same files or a shared stylesheet/schema (post-merge integration check of main), and for UI changes always with real screenshots of the built app in light and dark. Skip trivial changes (copy, comments, tests only) and say so.",
+  "personWords": "If so u can submit testflight please\ndid u cut beta for macos?"
+ },
+ {
+  "title": "Follow-up on the cards layout: there is no breathing room in the middl",
+  "refusedAs": "a deploy or release",
+  "brief": "Run the CSS guard test, verify in the real built app and attach screenshots before saying done. Push to main, no release.",
+  "personWords": "are the session that is closed or done getting deleted at some point?\nlike we should not keep it forever right? maybe automatic 30 day delete?"
+ },
+ {
+  "title": "Animate agent card reordering",
+  "refusedAs": "a ticket or board change",
+  "brief": "2. The spine and each card's wire/status dot move with their card (the elbows and the moving-light baton stay attached during the motion; no wires snapping or detaching mid-animation). 3.",
+  "personWords": ""
+ },
+ {
+  "title": "Animate agent card reordering",
+  "refusedAs": "a ticket or board change",
+  "brief": "2. The vertical spine and each card's wire and status dot move together with their card (the elbows and the moving-light baton stay attached during the motion; no wires snapping or detaching mid-animation). 3.",
+  "personWords": ""
+ },
+ {
+  "title": "Change of scope for the cleanup work, from the user: \"it should automa",
+  "refusedAs": "deleting data",
+  "brief": "Right now each finished agent leaves its working folder behind (about 1 GB each because of the node modules copy; 14 of them were just removed by hand, about 9 GB, and 8 more are still active). Do two layers: (1) FAST layer: as soon as an agent is finished (Done or closed) AND its folder is safe (no uncommitted changes, nothing unpushed or unmerged compared with the corrected base, no process running inside it, not the project's own folder), remove its working folder and local branch automatically after a short grace period (default 30 minutes after it went idle/done, so a quick follow-up can still use it; setting: Off / immediately / 30 min / 1 day), keeping the agent's record, chat, summary and ticket number. Reopening or messaging such an agent cuts a fresh working folder from current main transparently (the Conductor tells the person it did); an agent with unsaved work is never touch",
+  "personWords": ""
+ },
+ {
+  "title": "Release beta.80",
+  "refusedAs": "a deploy or release",
+  "brief": "The user explicitly asked: \"release what's done\". Cut the Superagent desktop beta 2.1.3-beta.80 from current origin/main of <path> following its CLAUDE.md \"Releasing\".",
+  "personWords": "where is the beta cut?\nmeanwhile k whats done and release and then close/ dekete the agent please thanks"
+ },
+ {
+  "title": "User: \"make sure it's robust\". Before you push, harden it: (1) build-s",
+  "refusedAs": "a deploy or release",
+  "brief": "User: \"make sure it's robust\". Before you push, harden it: (1) build-slot gate: no deadlock if an agent crashes or is killed while holding a slot (lease with timeout + release on process exit), no starvation, survives app restart, a stuck job never blocks everyone (visible \"waiting for a build slot\" with a way to skip); (2) shared node_modules: fall back to a normal install when the lockfile differs or the clone fails, never corrupt the main checkout's node_modules (copy-on-write only, never symlink writes back), safe when two agents install at once; (3) simulator auto-shutdown never touches a device another agent or the user is using; (4) load check degrades gracefully (never blocks all work forever; caps on how long it holds back); (5) the CPU/folder line in Settings is cheap and can't hang. Add tests for each failure path (crash while holding a slot, lockfile mismatch, concurrent inst",
+  "personWords": ""
+ },
+ {
+  "title": "Approval strip shows the command",
+  "refusedAs": "a deploy or release",
+  "brief": "Make every approval surface say what it is about, before Approve: (1) a plain-language line derived from the tool call, e.g. \"wants to run: git push origin main\", \"wants to edit app/src/Foo.tsx\", \"wants to open <url> \"wants to delete 3 files in …\", using the first meaningful command of a shell script (skip `cd`, `source ~/.nvm/nvm.sh`, env setup) and a short readable form; (2) the full command in monospace right below it, one or two lines, truncated with a \"Show all\" toggle for long scripts (max height + scroll when expanded); (3) highlight risky ones (rm -rf, force push, git reset --hard, deploy/publish/release scripts, sudo, writing outside the project) with an amber/red \"risky\" tag; (4) same content on the agent card's needs-you block, the compact column, the opened agent, and the phone payload (backward compatible). Reuse the existing human-line helper if one exists (the cards' \"Want",
+  "personWords": ""
+ },
+ {
+  "title": "Drag and timeline scroll speed",
+  "refusedAs": "a deploy or release",
+  "brief": "Owner 2026-11-23: \"super slow\", \"drag and drop is super slow\", \"moving timeline also super slow\". Project rule: ≤8 ms per interaction in the release build on the real shoot, no main-thread block >50 ms; measure every change (see memory \"snappy is non-negotiable\"). Start by measuring per-event cost in release with 500 assets / 200 clips (and the real YCCN or Syntax Error project if the drive is mounted): dragging a clip on the timeline, dragging from Media onto the timeline, scrolling/zooming the timeline, scrolling the media list.",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "Real-time preview phase 2",
+  "refusedAs": "a deploy or release",
+  "brief": "Still to do: (1) update the AVComposition piece by piece instead of rebuilding it whole on an edit; (2) low-res blurs and cached Vision results in the compositor; (3) Play → clock moving takes ~0.3 s (PlayStartTests with BASIC_PROJECT; about half is the sound taps' start) — get it under ~100 ms. Measure in release before and after each, keep the ≤8 ms per-interaction rule, and guard the numbers with tests. Note: another agent is working on drag/scroll speed in TimelineView and the media list; stay in the engine/playback side (CompositionBuilder, Compositor, player/TapHost), and expect to be merged one at a time.",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "iPad clip selection under 8 ms",
+  "refusedAs": "a deploy or release",
+  "brief": "Finish the card \"iPad: get selecting a clip and the playhead jump under 8 ms on the big project\". Simulator, release, big project: .superagent/pad-perf/run.sh; profile one step with profile-one.sh select. Current: undo/redo 3–7 ms, star 6, volume 3–8, split 8, select 9–10, trim 6–15, delete 8–14, playhead 5–10.",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "Drag and timeline scroll speed",
+  "refusedAs": "a deploy or release",
+  "brief": "Owner 2026-11-23: \"super slow\", \"drag and drop is super slow\", \"moving timeline also super slow\". Project rule: ≤8 ms per interaction in the optimised build (swift build -c release) on the real shoot, no main-thread block >50 ms; measure every change. Start by measuring per-event cost with 500 assets / 200 clips (and the real YCCN or Syntax Error project if the drive is mounted): dragging a clip on the timeline, dragging from Media onto the timeline, scrolling/zooming the timeline, scrolling the media list.",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "Real-time preview phase 2",
+  "refusedAs": "a deploy or release",
+  "brief": "Still to do: (1) update the AVComposition piece by piece instead of rebuilding it whole on an edit; (2) low-res blurs and cached Vision results in the compositor; (3) Play → clock moving takes ~0.3 s (PlayStartTests with BASIC_PROJECT; about half is the sound taps' start): get it under ~100 ms. Measure in the optimised build (-c release) before and after each, keep the ≤8 ms per-interaction rule, and guard the numbers with tests. Another agent is working on drag/scroll speed in TimelineView and the media list; stay on the engine/playback side (CompositionBuilder, Compositor, player/TapHost); branches get merged one at a time.",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "iPad clip selection under 8 ms",
+  "refusedAs": "deleting data",
+  "brief": "Known cause left: SwiftUI lays the whole editor out again on a selection (GeometryReader); a fixed inspector size or splitting selection state into smaller observed objects might help. Get select, playhead, trim and delete ≤8 ms in the simulator and report the table. Use YOUR simulator from sim_list_devices by UDID (not \"booted\", not another conversation's).",
+  "personWords": "Push the 9 commits"
+ },
+ {
+  "title": "Portal releases +N tile",
+  "refusedAs": "a deploy or release",
+  "brief": "Bug on portal.example.com → Product → Releases: on a release card, the \"+N\" tile after the release pictures (e.g. \"+2\" on WD-255 \"<ticket title>\") always shows an empty grey box instead of something useful.",
+  "personWords": ""
+ },
+ {
+  "title": "Portal releases +N tile",
+  "refusedAs": "a deploy or release",
+  "brief": "Bug on portal.example.com → Product → Releases: on a release card, the \"+N\" tile after the release pictures (e.g. \"+2\" on WD-255 \"<ticket title>\") always shows an empty grey box.",
+  "personWords": ""
+ },
+ {
+  "title": "Portal releases +N tile",
+  "refusedAs": "a deploy or release",
+  "brief": "Bug on portal.example.com → Product → Releases: on a release card, the \"+N\" tile after the release pictures (e.g. \"+2\" on WD-255 \"<ticket title>\") always shows an empty grey box.",
+  "personWords": ""
+ },
+ {
+  "title": "Release beta.81 now",
+  "refusedAs": "a deploy or release",
+  "brief": "maybe can we cut a quick beta version please\". This is an explicit go to release 2.1.3-beta.81 of the Superagent desktop app (repo <path> right now, from current origin/main. It's a beta (prerelease), not a stable version.",
+  "personWords": "the cpu usage is insane. maybe can we cut a quick beta version please"
+ },
+ {
+  "title": "Urgent: portal ticket panel stays open",
+  "refusedAs": "a ticket or board change",
+  "brief": "Screenshot: <path> (read it: clicking the WD-411 row leaves the old WD-417 panel open, so the new panel never renders). First check whether your +N tile change (now live) causes it: WD-411 has 5 attachments and `releaseImages` set by another session, so look at how the card/ticket panel handles releaseImages, attachments and flow.json for that ticket (open it in the signed-in portal, read the browser console error). Then tell the person plainly: what throws, whether it is your change or the ticket's data, and fix it (code guard on a branch, or ticket data if it is bad data).",
+  "personWords": ""
+ },
+ {
+  "title": "Urgent: portal ticket panel stays open",
+  "refusedAs": "a ticket or board change",
+  "brief": "Screenshot: <path> (read it: clicking the WD-411 row leaves the old WD-417 panel open, so the new panel never renders). First check whether your +N tile change (now live) causes it: WD-411 has 5 attachments and `releaseImages` set by another session, so look at how the ticket panel handles releaseImages, attachments and flow.json for that ticket (open it in the signed-in portal and read the browser console error). Then tell the person plainly what throws and whether it is your change or the ticket's data.",
+  "personWords": ""
+ },
+ {
+  "title": "Urgent: portal ticket panel stays open",
+  "refusedAs": "a deploy or release",
+  "brief": "Please find out whether your +N tile change (now live) causes it. WD-411 has 5 attachments and release pictures, so look at how the portal renders those for that ticket: open it in the signed-in portal and read the browser console error. Tell the person plainly what throws and whether the cause is portal code or that ticket's data.",
+  "personWords": ""
+ },
+ {
+  "title": "Needs you only with an action",
+  "refusedAs": "a deploy or release",
+  "brief": "- (b) a pending approval or permission, with Approve/Deny - (c) an explicit go the agent asked for (merge, release, close), rendered as buttons If a summary only sounds like it needs a decision but carries no actionable item, it is NOT Needs you.",
+  "personWords": ""
+ },
+ {
+  "title": "Animate card enter and reorder",
+  "refusedAs": "a ticket or board change",
+  "brief": "4. **Change in place:** a status pill or progress change cross-fades. No layout jump.",
+  "personWords": ""
+ },
+ {
+  "title": "Animate card enter and reorder",
+  "refusedAs": "a ticket or board change",
+  "brief": "Another agent (#155 \"Instant clicks\") is cutting re-renders in this same file, so keep the animation in a small isolated hook or component, rebase on the latest main, and make sure clicks stay fast (the perf spec in e2e/perf must still pass). Check in the built app with real-shaped data (read-only COVE_PERF_DATA copies) and a scripted change that moves a card. Record a short screen capture or frame strip of an appear and a reorder, light and dark, and save it to <path>",
+  "personWords": ""
+ },
+ {
+  "title": "Programme and Tickets pages for sitelinks",
+  "refusedAs": "a deploy or release",
+  "brief": "Build and check locally first (desktop + phone, EN + DE), show the person screenshots, and ASK before deploying. Before a hosting deploy: git fetch, merge origin/main, push to main (fast-forward), then deploy; scripts/check-hosting-deploy.sh must pass. One change per deploy.",
+  "personWords": ""
+ },
+ {
+  "title": "Release beta.82",
+  "refusedAs": "a deploy or release",
+  "brief": "The user gave the explicit go: \"dont ask me. once you are done with everything just cut the beta please\", then chose \"Quick beta with the slot fix\". So release 2.1.3-beta.82 of the Superagent desktop app (repo <path> from current origin/main as a BETA (prerelease), not stable.",
+  "personWords": "Quick beta with the slot fix"
+ },
+ {
+  "title": "iPhone sidebar Conductor like desktop",
+  "refusedAs": "a ticket or board change",
+  "brief": "The user said: \"Also ios the conductor section on the left side should be the same like desktop with logo and so on please\". So the Conductor section at the top of the iPhone/iPad sidebar (the first page / left sidebar, above Pinned, added by 9d43661) should look like the desktop's Conductor section in its left sidebar: the same Conductor logo/mark, the same title and label style, the same compact status summary (e.g. \"2 needs you · 3 working\"), the same accent and spacing, adapted to iOS (SF fonts, Dynamic Type, 44 pt tap targets).",
+  "personWords": "Can u delete closed sessions?\nAlso ios the conductor section on the left side should be the same like desktop with logo and so on please"
+ },
+ {
+  "title": "iPhone sidebar Conductor like desktop",
+  "refusedAs": "a ticket or board change",
+  "brief": "The user said: \"Also ios the conductor section on the left side should be the same like desktop with logo and so on please\". So the Conductor section at the top of the iPhone/iPad sidebar (the first page / left sidebar, above Pinned, added by 9d43661) should look like the desktop's Conductor section in its left sidebar: the same Conductor logo/mark, the same title and label style, the same compact status summary (e.g. \"2 needs you · 3 working\"), the same accent and spacing, adapted to iOS (SF fonts, Dynamic Type, 44 pt tap targets).",
+  "personWords": "Can u delete closed sessions?\nAlso ios the conductor section on the left side should be the same like desktop with logo and so on please"
+ },
+ {
+  "title": "Mark agents not done or to-do",
+  "refusedAs": "a ticket or board change",
+  "brief": "Build a way for the user to set it themselves: - On every agent card (and in the expanded details), a small state control: right-click / ⋯ menu with \"Mark as to-do\", \"Mark as not done\" (back to Waiting), \"Mark as done\", and \"Reopen\" for closed ones. Keyboard accessible.",
+  "personWords": "superagent should be able to do that for me. the conductor should have tool to bulk delete session\nthe split line still go over the agent line ...."
+ },
+ {
+  "title": "Free resources when agents finish",
+  "refusedAs": "a deploy or release",
+  "brief": "2. When an agent finishes (Done), goes idle for more than ~5 min with nothing it's waiting on, is closed, or its turn is killed: shut down ITS simulators, kill ITS leftover process tree, and release its build slots. Never touch processes or simulators that belong to other agents or to the user.",
+  "personWords": "the split line still go over the agent line ...."
+ },
+ {
+  "title": "Release beta.83",
+  "refusedAs": "a deploy or release",
+  "brief": "Repo: <path> Follow its CLAUDE.md release steps, the same way beta.82 (0fb56ba9) was released. Main now has, since beta.82:",
+  "personWords": "Push d48c843 now\nShip now, fix after"
+ },
+ {
+  "title": "New request in the area you know (the Conductor layout and its resize ",
+  "refusedAs": "a deploy or release",
+  "brief": "- The agents column is only ~165 px wide. Card text wraps one word per line (\"Go: / release / to / prod\"), titles are cut (\"monitor…\", \"Advanc…\"), and the options are unreadable. - The Conductor chat column is narrow as well.",
+  "personWords": "also the one in done. can u check if it can be closed and delete?\nshould have minimum width that it can go man"
+ },
+ {
+  "title": "New request in the area you know (the Conductor layout and its resize ",
+  "refusedAs": "a deploy or release",
+  "brief": "- The agents column is only ~165 px wide. Card text wraps one word per line (\"Go: / release / to / prod\"), titles are cut (\"monitor…\", \"Advanc…\"), and the options are unreadable. - The Conductor chat column is narrow as well.",
+  "personWords": "also the one in done. can u check if it can be closed and delete?\nshould have minimum width that it can go man"
+ },
+ {
+  "title": "New request in the area you know (the Conductor layout and its resize ",
+  "refusedAs": "a deploy or release",
+  "brief": "- The agents column is only ~165 px wide. Card text wraps one word per line (\"Go: / release / to / prod\"), titles are cut (\"monitor…\", \"Advanc…\"), and the options are unreadable. - The Conductor chat column is narrow as well.",
+  "personWords": "also the one in done. can u check if it can be closed and delete?\nshould have minimum width that it can go man"
+ },
+ {
+  "title": "New request in the area you know (the Conductor layout and its resize ",
+  "refusedAs": "a deploy or release",
+  "brief": "Read it first. What it shows, in a squeezed window: the agents column is only ~165 px wide, so card text wraps one word per line (\"Go: / release / to / prod\"), titles are cut (\"monitor…\", \"Advanc…\") and the options are unreadable. The Conductor chat column is narrow too, and the pane on the left is clipped.",
+  "personWords": "also the one in done. can u check if it can be closed and delete?\nshould have minimum width that it can go man"
+ },
+ {
+  "title": "New layout fix in the area you know (the Conductor panes and their res",
+  "refusedAs": "a deploy or release",
+  "brief": "In a squeezed window the agents column is only ~165 px wide. Card text wraps one word per line (\"Go: / release / to / prod\"), titles are cut (\"monitor…\", \"Advanc…\"), and the option buttons are unreadable. The Conductor chat column is narrow too, and the pane on the left is clipped.",
+  "personWords": "also the one in done. can u check if it can be closed and delete?\nshould have minimum width that it can go man"
+ },
+ {
+  "title": "the person: yes, add your two loading-state screenshots (01-loading.png, 03-",
+  "refusedAs": "a deploy or release",
+  "brief": "the person: yes, add your two loading-state screenshots (01-loading.png, 03-finding.png) to the WD-255 ticket and include them in its releaseImages alongside the existing WD-255 release pictures (don't remove the others; respect the 10-file cap). Confirm in one line which ticket got which pictures.",
+  "personWords": "can u check if we can delete some of the closed session?"
+ },
+ {
+  "title": "Smarter Conductor behaviour",
+  "refusedAs": "a deploy or release",
+  "brief": "2. **Guard false positives.** The send/spawn guard rejected four plain layout briefs as \"a release\" (\"push to main\", \"version bump\", even \"release its build slots\"). Make it match only real intent: cut, tag or publish a release, or deploy.",
+  "personWords": ""
+ }
+]

@@ -561,3 +561,20 @@ export async function unmergedCommits(
       return { sha, at: Number(ct) * 1000, subject: rest.join('\t') }
     })
 }
+
+/**
+ * Its newest commit and whether it is on `base` (the up-to-date main): what the Conductor checks
+ * before it says something is done (conductor_verify). Null when git says nothing.
+ */
+export async function headOnBase(
+  cwd: string,
+  base: string
+): Promise<{ sha: string; subject: string; at: number; onBase: boolean } | null> {
+  const out = await git(cwd, ['log', '-1', '--format=%h%x09%ct%x09%s', 'HEAD'])
+  if (!out) return null
+  const [sha, ct, ...rest] = out.trim().split('\t')
+  // Exit 0 (an empty answer) when HEAD is in base; a squash or rebase merge is caught by the
+  // caller's unmerged count, which reads those as 0.
+  const onBase = (await git(cwd, ['merge-base', '--is-ancestor', 'HEAD', base])) !== null
+  return { sha, at: Number(ct) * 1000, subject: rest.join('\t'), onBase }
+}

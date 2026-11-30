@@ -45,7 +45,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 4
+export const STATE_RULES_VERSION = 5
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -204,7 +204,7 @@ const NOT_DONE =
  * A reply that stops mid-work: it ends on what it is doing now ("Checking which file…", "Adding a
  * test for…", "Running vitest:"), or on the next step it means to take ("Then I'd go straight to…").
  */
-function endsMidWork(text: string): boolean {
+export function endsMidWork(text: string): boolean {
   if (/[:…]\s*$/.test(text)) return true
   const last =
     text
@@ -243,14 +243,16 @@ export function judgeReply(reply: string): ReplyJudgement {
   const sounds = SOUNDS_NEEDED.find(([re]) => re.test(wide))
   const waits = WAITING.some((re) => re.test(tail))
   if (waits && !sounds) return { state: 'waiting', why: waitReason(text, 'later') }
-  if (DONE_WORDS.test(tail) && !NOT_DONE.test(tail) && !endsMidWork(text) && !waits)
-    return { state: 'done', why: 'reported finished' }
-  // A long report often says it up front ("fixed and pushed to main as 4fa59ca") and lists gaps
-  // and notes below: work on main with nothing contradicting it at the end is Done.
-  if (ON_MAIN.test(text.slice(0, 500)) && !NOT_DONE.test(tail) && !endsMidWork(text) && !waits)
-    return { state: 'done', why: 'on main' }
+  // Done is honest (rules v5, 2026-11-30): only the agent's own DONE status line says it. Words
+  // that sound finished are not enough: #182 read Done on a short reply to a side remark, #179 on
+  // "Good, the flash is gone" with the flashing still there and two items queued.
+  const soundsDone =
+    (DONE_WORDS.test(tail) || ON_MAIN.test(text.slice(0, 500))) &&
+    !NOT_DONE.test(tail) &&
+    !endsMidWork(text)
   if (question) return { state: 'waiting', why: 'your answer' }
   if (sounds) return { state: 'waiting', why: sounds[1] }
+  if (soundsDone) return { state: 'idle', why: 'no DONE line' }
   if (waits) return { state: 'waiting', why: waitReason(text, 'later') }
   return { state: 'idle', why: 'not finished' }
 }
@@ -283,6 +285,8 @@ export interface StateInput {
   unmerged?: number
   /** Its last reply, for the reason of a wait that only a live task shows. */
   reply?: string
+  /** Messages sent to it after its last words that it has not taken up (queued or unanswered). */
+  unread?: number
 }
 
 export interface AgentStatus {
@@ -367,6 +371,9 @@ function agentStatusQuiet(
     return { state: 'waiting', why: r }
   }
   if (i.keeperPending) return { state: 'waiting', why: 'Conductor nudge' }
+  // A follow-up it has not taken up yet: its last report is not the end of its work.
+  if ((i.unread ?? 0) > 0)
+    return { state: 'waiting', why: i.unread === 1 ? 'a new message' : `${i.unread} new messages` }
   if (i.review === 'reviewing') return { state: 'waiting', why: 'review' }
   if (saved === 'done') {
     if (i.review === 'needs-fixes') return { state: 'waiting', why: 'review fixes' }
@@ -400,4 +407,38 @@ export const STATE_WORD: Record<AgentState, string> = {
   idle: 'Waiting',
   done: 'Done',
   closed: 'Closed'
+}
+
+/**
+ * Is this agent honestly done? (2026-11-30, the person: "sometimes something is not done but
+ * then still the agent is marked as done".) All of these must hold, else the first reason that
+ * fails is given: its latest report ends with a DONE status line; nothing was sent to it after
+ * that report that it has not taken up; nothing of it is still running (its turn, a background
+ * task, a test run or a build); its last turn did not stop on an error or a usage limit. Used by
+ * the card state (judgeReply + agentStatus) and by the Conductor's conductor_verify, so the
+ * Conductor never says "done" about an agent its card would not call Done.
+ */
+export function honestDone(i: {
+  reply: string
+  /** Messages sent after its report and not taken up (queued, or no words of its since). */
+  unread: number
+  generating: boolean
+  background: number
+  /** How its last turn ended. */
+  lastTurn: 'ok' | 'error' | 'limit' | 'stopped'
+}): { done: true } | { done: false; why: string } {
+  if (i.generating) return { done: false, why: 'it is working' }
+  if (i.lastTurn === 'limit') return { done: false, why: 'its last turn stopped on a usage limit' }
+  if (i.lastTurn === 'error') return { done: false, why: 'its last turn stopped on an error' }
+  if (i.lastTurn === 'stopped') return { done: false, why: 'it was stopped before it finished' }
+  if (i.background > 0)
+    return { done: false, why: `${i.background} background task${i.background === 1 ? ' is' : 's are'} still running` }
+  if (i.unread > 0)
+    return {
+      done: false,
+      why: `${i.unread} message${i.unread === 1 ? '' : 's'} sent to it after its report ${i.unread === 1 ? 'is' : 'are'} not taken up yet`
+    }
+  const line = statusLine(i.reply)
+  if (line?.state !== 'done') return { done: false, why: 'its latest report has no DONE line' }
+  return { done: true }
 }

@@ -92,8 +92,9 @@ test('real data: no unfinished agent sits under Done', async () => {
       'iPhone transcript jumps on scroll-up',
       'Agent status: stop marking unfinished as Done'
     ]) {
+      // Finished, never amber; Done only with its own DONE line (rules v5, honest Done).
       const a = info.sessions.find((s) => s.title === t)
-      if (a) expect(a.state, t).toBe('done')
+      if (a) expect(a.state, t).not.toBe('needs-you')
     }
     // The two cards from the report.
     const monitoring = info.sessions.find((s) => s.title === 'monitoring')

@@ -51,6 +51,8 @@ export function describeNotice(text: string): NoticeView {
   const view = (v: Omit<NoticeView, 'detail'>): NoticeView => ({ ...v, detail })
   let m: RegExpExecArray | null
 
+  if (/^\s*\[Conductor\] Continue from where you stopped/.test(text))
+    return view({ kind: 'keep-going', label: 'resumed it after it stalled' })
   if (/^\s*\[Conductor\]/.test(text))
     return view({ kind: 'keep-going', label: 'kept this agent going' })
 

@@ -13,7 +13,6 @@ import {
   isUiWork,
   VERIFY_BRIEF,
   ticketKeyIn,
-  stateChangeIn,
   TICKET_HANDS_OFF,
   sessionForTicket,
   ticketOfNewWork,
@@ -26,6 +25,7 @@ import {
   groupOf,
   type ConductorSession
 } from '../shared/conductor'
+import { guardBrief, personAsked } from '../shared/conductor-guard'
 import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
 import {
   buildDetails,
@@ -40,6 +40,7 @@ import { createProgress } from './agent-progress'
 import {
   cachedGit,
   unmergedCommits,
+  headOnBase,
   forgetGit,
   touchGit,
   freshGit,
@@ -73,6 +74,7 @@ import {
   setState,
   getHandMark,
   setKeepNote,
+  bumpNudges,
   clearMarks,
   type SessionRow,
   type ConductorInfo
@@ -95,7 +97,7 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
-import { kvByPrefix, kvDel, kvGet, kvSet } from './store'
+import { countQueuedSends, kvByPrefix, kvDel, kvGet, kvSet } from './store'
 import {
   agentJobs,
   createSpawnQueue,
@@ -144,6 +146,7 @@ import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
+import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
@@ -151,6 +154,7 @@ import { judgeIdle } from '../shared/conductor-keepgoing'
 import {
   agentStatus,
   judgeReply,
+  honestDone,
   legacyStatus,
   STATE_RULES_VERSION,
   STATUS_LINE_RULE,
@@ -186,13 +190,15 @@ import {
 import {
   addWatch,
   cancelWatch,
+  recordClosedPromise,
+  retireWatchesFor,
   createWatcher,
   describeWatches,
   listWatches,
   type WatchAgent,
   type Watcher
 } from './conductor-watches'
-import { describeCond, parseTime, type WatchCond } from '../shared/conductor-watch'
+import { describeCond, parseTime, promiseReminderDue, type WatchCond } from '../shared/conductor-watch'
 import { existsSync, readFileSync } from 'node:fs'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
 import { execFile } from 'node:child_process'
@@ -294,8 +300,34 @@ function statusOfRow(
     saved: r.saved,
     review: r.review?.state ?? null,
     unmerged,
-    reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined
+    reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined,
+    unread: closed || generating ? 0 : unreadOf(r.chatId)
   })
+}
+
+/**
+ * Messages an agent has not taken up: one that arrived after its last words in this run of the
+ * app (a follow-up that landed as its turn ended), plus the ones queued to send after its turn.
+ */
+/**
+ * Requests (the person's or Main's, not Superagent's notices) sent to an agent since its last
+ * finished report, in this run of the app: #182 got seven topics in one run on 2026-11-30.
+ */
+const piled = new Map<string, number>()
+/** How each agent's last turn ended in this run of the app (for honestDone). */
+const lastTurnEnd = new Map<string, 'ok' | 'error' | 'limit' | 'stopped'>()
+const lastWordsAt = new Map<string, number>()
+const lastMessageAt = new Map<string, number>()
+export function unreadOf(chatId: string): number {
+  let queued = 0
+  try {
+    queued = countQueuedSends(chatId)
+  } catch {
+    // no queue table in this run
+  }
+  const msg = lastMessageAt.get(chatId) ?? 0
+  const late = msg > (lastWordsAt.get(chatId) ?? 0) ? 1 : 0
+  return queued + late
 }
 /** The one way a state is set by hand: the card's ⋯ menu (person) and conductor_mark_session. */
 export function setHandState(
@@ -337,9 +369,13 @@ const said = (text: string, isError = false, agent?: string): Result => ({
  * A session finished a turn: tell Main about the promises that wait on it, so it checks them and
  * closes the loop now rather than when the person asks. Silent when nothing waits on it.
  */
+/** The last reminder per agent and promise (promiseReminderDue's signature). */
+const reminded = new Map<string, string>()
+
 export async function remindOfPromises(
   chatId: string,
-  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>,
+  reply?: string
 ): Promise<void> {
   try {
     const info = conductorOfWorker(getDb(), chatId)
@@ -347,10 +383,20 @@ export async function remindOfPromises(
     const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
       (r) => r.chatId === chatId
     )
-    const mine = promisesWaitingOn(openPromises(info.workspaceId), {
+    const all = promisesWaitingOn(openPromises(info.workspaceId), {
       ticket: row?.ticket ?? null,
       chatId
     })
+    // Only a turn that says where it stands, once per promise and state: never mid-work noise.
+    const turn = reply != null ? judgeReply(reply) : null
+    const mine = turn
+      ? all.filter((p) => {
+          const k = `${chatId} ${p.key}`
+          const r = promiseReminderDue(turn, p.key, reminded.get(k))
+          if (r.due) reminded.set(k, r.sig)
+          return r.due
+        })
+      : all
     if (!mine.length) return
     await send(
       info.chatId,
@@ -786,12 +832,69 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
     isGenerating: (id) => isGenerating(id),
     typing: (id) => typingProbe(id),
     promises: (ws) => openPromises(ws).map((p) => p.what),
+    openPromises: (ws) => openPromises(ws),
+    closePromise: (ws, key) => closePromiseQuietly(ws, key),
+    log: (ws, what) => {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('conductor-stale', ws.slice(0, 8), what))
+        .catch(() => undefined)
+    },
     send,
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
   })
   const ms = Number(process.env.COVE_E2E_WATCH_MS) || 30_000
   // Unit tests drive watchConductor without a clock to spare: the timer starts only in the app.
   if (!process.env.VITEST) watcher.start(ms)
+}
+
+/**
+ * Close a promise without a word to Main: remembered as closed (so the watches set for it retire)
+ * and gone from the state block. Returns whether it was open.
+ */
+export function closePromiseQuietly(workspaceId: string, key: string): boolean {
+  const db = getDb()
+  const p = openPromises(workspaceId).find((x) => x.key === key)
+  if (!p) return false
+  forget(db, workspaceId, key)
+  recordClosedPromise(db, workspaceId, { key, what: p.what, doneWhen: p.doneWhen })
+  retireWatchesFor(db, workspaceId, openPromises(workspaceId).map((x) => ({ ...x, open: true })))
+  broadcastToWindows('conductor:changed', { workspaceId })
+  return true
+}
+
+/**
+ * What conductor_verify answers for one agent: the same honest-Done check its card uses, and
+ * whether its latest commit is on the up-to-date main (fresh git, not the cache).
+ */
+export async function verifyAgent(r: SessionRow): Promise<string> {
+  const name = `${r.ticket != null ? ticketLabel(r.ticket) + ' ' : ''}${r.title || 'Untitled'}`
+  const generating = isGenerating(r.chatId)
+  const verdict = honestDone({
+    reply: lastReplyOf(r.chatId) ?? '',
+    unread: generating ? 0 : unreadOf(r.chatId),
+    generating,
+    background: backgroundOf(r.chatId),
+    lastTurn:
+      lastTurnEnd.get(r.chatId) ??
+      (r.saved?.why === 'usage limit' ? 'limit' : r.saved?.why === 'stopped on an error' ? 'error' : 'ok')
+  })
+  const cwd = getChat(r.chatId)?.cwd ?? null
+  let gitLine = 'Git: no folder of its own (works in the project folder).'
+  if (cwd) {
+    const g = await freshGit(cwd)
+    const base = g.base ?? 'main'
+    const head = await headOnBase(cwd, base)
+    const onMain = head ? head.onBase || g.unmerged === 0 : g.unmerged === 0
+    const latest = head ? `latest ${head.sha} "${head.subject.slice(0, 80)}"` : 'no commit read'
+    gitLine =
+      g.unmerged == null
+        ? `Git: could not read (${latest}).`
+        : onMain
+          ? `Git: on ${base} (${latest}${g.files?.length ? `; ${g.files.length} file(s) still differ or are uncommitted` : ''}).`
+          : `Git: ${g.unmerged} commit${g.unmerged === 1 ? '' : 's'} NOT on ${base}${g.approx ? ' (~, base may be stale)' : ''} (${latest}, branch ${g.branch ?? '?'}).`
+  }
+  const head = verdict.done ? 'DONE' : `NOT DONE: ${verdict.why}`
+  return `${name}: ${head}. ${gitLine}`
 }
 
 /** The watches for the Conductor view: "⏱ waiting for: load < 30" (the load lines are conductor-load's). */
@@ -807,6 +910,49 @@ export function watchesFor(workspaceId: string): { id: string; label: string; th
     return []
   }
 }
+let stall: StallWatcher | null = null
+/** The account-limit state, read through the modules that own it (loaded once, no import cycle). */
+let limitProbe: { scheduled: (id: string) => boolean; ask: () => boolean } = {
+  scheduled: () => false,
+  ask: () => false
+}
+void Promise.all([import('./agent'), import('./accounts')])
+  .then(([agent, accounts]) => {
+    limitProbe = {
+      scheduled: (id) => !!agent.resumeAtFor(id),
+      ask: () => accounts.limitMode() === 'ask'
+    }
+  })
+  .catch(() => undefined)
+
+/** What the stall sweep needs to know about a worker now (null: not a worker of a Conductor). */
+function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | null {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  if (!info) return null
+  const r = listSessions(db, info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+  if (!r) return null
+  const closed = r.closedAt != null
+  const { state, why } = statusOfRow(r)
+  return {
+    working: !closed && isGenerating(chatId),
+    closed,
+    state,
+    why,
+    needsPerson: approvals.has(chatId) || pendingAskOf(chatId) !== undefined,
+    background: closed ? 0 : backgroundOf(chatId),
+    // Its own keep-going look, not the stall's (statusOfRow folds both into "Conductor nudge").
+    keeperPending: keeperOnly(chatId),
+    keepOff: r.keepOff,
+    handMarked: !!getHandMark(db, chatId),
+    held: spawnQueue.isHeld(chatId) || (watcher?.slot(info.workspaceId).waiting.includes(chatId) ?? false),
+    openTasks: progress.openTasks(chatId),
+    limitScheduled: limitProbe.scheduled(chatId),
+    limitAsk: limitProbe.ask()
+  }
+}
+let keeperOnly: (chatId: string) => boolean = () => false
+
 const PROGRESS_KINDS = new Set([
   'user',
   'assistant',
@@ -851,7 +997,43 @@ export function watchConductor(
     loaded: () => macIsLoaded(),
     delayMs: keepDelayMs
   })
-  keeperPending = (id) => keeper.pending(id)
+  // Behind the keeper: an agent still idle a minute later with its work cut short is resumed.
+  stall?.stop()
+  stall = createStallWatcher({
+    now: () => Date.now(),
+    facts: stallFacts,
+    send: (chatId, text) =>
+      send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
+    stopped: (id) => stoppedProbe(id),
+    isLimitText: (text) =>
+      limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
+    resumed: (chatId) => {
+      try {
+        bumpNudges(getDb(), chatId)
+        const c = conductorOfWorker(getDb(), chatId)
+        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+      } catch {
+        // the store is gone (quitting)
+      }
+    },
+    gaveUp: (chatId, note) => {
+      try {
+        setKeepNote(getDb(), chatId, note)
+        const c = conductorOfWorker(getDb(), chatId)
+        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+      } catch {
+        // the store is gone (quitting)
+      }
+    },
+    log: (chatId, what) => {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('conductor-stall', chatId.slice(0, 8), what))
+        .catch(() => undefined)
+    }
+  })
+  const stallNow = stall
+  keeperOnly = (id) => keeper.pending(id)
+  keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
   startWatcher(send)
   const touch = (chatId: string): void => {
@@ -870,6 +1052,11 @@ export function watchConductor(
     } catch {
       // the store is gone (quitting)
     }
+    try {
+      stallNow.onEvent(chatId, data)
+    } catch {
+      // the store is gone (quitting)
+    }
     if (data.kind === 'assistant' || data.kind === 'user') {
       askCache.delete(chatId)
       // The card's line and its "New instruction" note read these: look again next time.
@@ -880,14 +1067,34 @@ export function watchConductor(
       if (ws) progress.onEvent(ws, chatId, data)
     }
     if (data.kind === 'user') {
-      // It works again: a mark and Conductor's "Needs you" note no longer hold.
+      // It works again: a mark and Conductor's "Needs you" note no longer hold, and a Done is
+      // over at once (a new message to a finished agent is new work, not part of the report).
       try {
-        if (conductorOfWorker(getDb(), chatId)) clearMarks(getDb(), chatId)
+        if (conductorOfWorker(getDb(), chatId)) {
+          clearMarks(getDb(), chatId)
+          lastMessageAt.set(chatId, Date.now())
+          const src = (data as { source?: string }).source
+          if (src !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? ''))
+            piled.set(chatId, (piled.get(chatId) ?? 0) + 1)
+          const saved = listSessions(getDb(), conductorOfWorker(getDb(), chatId)!.workspaceId).find(
+            (r) => r.chatId === chatId
+          )?.saved
+          if (saved?.state === 'done')
+            setState(getDb(), chatId, {
+              state: 'waiting',
+              why: 'a new message',
+              by: 'agent',
+              version: STATE_RULES_VERSION
+            })
+        }
       } catch {
         // the store is gone (quitting)
       }
     }
-    if (data.kind === 'assistant' && data.text) lastReply.set(chatId, data.text)
+    if (data.kind === 'assistant' && data.text) {
+      lastReply.set(chatId, data.text)
+      lastWordsAt.set(chatId, Date.now())
+    }
     // A tool ran or a turn ended: the copy may have changed. Read again on the next look (not now).
     if (data.kind === 'tool_result' || data.kind === 'turn_end') {
       try {
@@ -911,7 +1118,32 @@ export function watchConductor(
       try {
         // The limit line is not where the work stands: the agent moves on and carries on.
         const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
-        if (text && !isLimit && conductorOfWorker(getDb(), chatId)) {
+        // Never Done after a turn that failed, hit a limit or said nothing: an older Done must not
+        // outlive the turn that followed it.
+        if (conductorOfWorker(getDb(), chatId) && !getHandMark(getDb(), chatId)) {
+          const failed = data.ok === false || isLimit
+          lastTurnEnd.set(
+            chatId,
+            isLimit ? 'limit' : data.ok === false ? (stoppedProbe(chatId) ? 'stopped' : 'error') : 'ok'
+          )
+          const why = isLimit
+            ? 'usage limit'
+            : data.ok === false
+              ? stoppedProbe(chatId)
+                ? 'stopped'
+                : 'stopped on an error'
+              : !text
+                ? 'no report'
+                : null
+          if (why)
+            setState(getDb(), chatId, {
+              state: failed ? 'waiting' : 'idle',
+              why,
+              by: 'agent',
+              version: STATE_RULES_VERSION
+            })
+        }
+        if (text && !isLimit && data.ok !== false && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
           // Conductor's note was about the turn before; the keeper looks at this one afresh.
           setKeepNote(getDb(), chatId, '')
@@ -919,6 +1151,7 @@ export function watchConductor(
           // A hand mark set during this turn holds: only a new turn (a user event) clears it.
           if (!getHandMark(getDb(), chatId)) {
             const j = judgeReply(text)
+            if (j.state === 'done') piled.delete(chatId)
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
           }
           recordSession(chatId)
@@ -927,7 +1160,7 @@ export function watchConductor(
           void (async () => {
             // A reviewer's verdict is routed before the promise reminder, which it makes redundant.
             const wasReviewer = await handleReviewTurn(chatId, text, send)
-            await remindOfPromises(chatId, send)
+            await remindOfPromises(chatId, send, text)
             if (!wasReviewer) {
               setTimeout(() => void considerLanding(chatId, text, send), 3000)
               setTimeout(() => void considerCombined(chatId, send), 6000)
@@ -1396,6 +1629,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       unmergedApprox: git.approx || undefined,
       files: git.files,
       messages: messageCount(r.chatId),
+      piled: piled.get(r.chatId) || undefined,
       keptGoing: r.nudges,
       slot: slotOf(r.chatId),
       queued: r.closedAt == null && spawnQueue.isHeld(r.chatId) ? true : undefined,
@@ -1711,19 +1945,28 @@ setAttachmentSink((chatId, text, paths) => {
   remember(getDb(), info.workspaceId, ATTACH_KEY, 'fact', lines.join('\n'))
 })
 
-/** What the person has written to Main lately (their words only), newest last. */
+/**
+ * What the person has written to Main lately (their words only, the last six messages), newest
+ * last. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of the old 60 events.
+ */
 function personsWords(mainChatId: string): string {
   const out: string[] = []
-  for (const e of tailChatEvents(mainChatId, 60)) {
+  for (const e of tailChatEvents(mainChatId, 400)) {
     try {
-      const d = JSON.parse(e.data) as { kind?: string; text?: string }
+      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
       // Our own [Superagent] notices arrive as user messages too; they are not the person.
-      if (d.kind === 'user' && d.text && !d.text.startsWith('[Superagent]')) out.push(d.text)
+      if (
+        d.kind === 'user' &&
+        d.text &&
+        d.source !== 'superagent' &&
+        !d.text.startsWith('[Superagent]')
+      )
+        out.push(d.text)
     } catch {
       // skip
     }
   }
-  return out.join('\n')
+  return out.slice(-6).join('\n')
 }
 
 /**
@@ -1742,14 +1985,10 @@ export function guardDelegation(
       return ''
     }
   })()
-  const wants = stateChangeIn(text)
-  if (wants && !stateChangeIn(asked))
-    return {
-      ok: false,
-      why: `Not sent: the brief asks the session to make ${wants}, and the person has not asked for that. Take it out and send again; if you noticed a mismatch, report it and offer the change as an ask option instead.`
-    }
+  const verdict = guardBrief(text, asked)
+  if (!verdict.ok) return verdict
   let out = text
-  if (ticketKeyIn(text) && !stateChangeIn(asked) && !/do not change the ticket/i.test(text))
+  if (ticketKeyIn(text) && !personAsked(asked).has('a ticket or board change') && !/do not change the ticket/i.test(text))
     out = `${out}\n\n${TICKET_HANDS_OFF}`
   // UI work and reviews carry the real-data verification brief, once.
   if (isUiWork(text) && !/real-shaped data/i.test(text)) out = `${out}\n\n${VERIFY_BRIEF}`
@@ -2093,6 +2332,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_verify',
+    {
+      description:
+        'Check before you say something is done, landed or on main. For each agent (all open ones when none are given): whether it is honestly DONE (its latest report ends with a DONE line, nothing sent to it since that it has not taken up, nothing of it still running, its last turn did not stop on an error or a limit; the same check as its card) and whether its latest commit is on the up-to-date main, read fresh from git. Cheap; call it every time before you tell the person "done", "fixed", "shipped" or "on main", and say only what it confirms.',
+      inputSchema: {
+        agents: z.array(z.number().int()).max(40).optional().describe("The agents' numbers, 101 for #101")
+      }
+    },
+    async ({ agents }) => {
+      const rows = listSessions(getDb(), ws).filter(
+        (r) => !agents?.length || (r.ticket != null && agents.includes(r.ticket))
+      )
+      if (!rows.length) return said('No such open agent.', true)
+      const lines: string[] = []
+      for (const r of rows.slice(0, 40)) lines.push(`- ${await verifyAgent(r)}`)
+      return said(lines.join('\n'))
+    }
+  )
+
+  server.registerTool(
     'conductor_inspect_session',
     {
       description:
@@ -2325,10 +2584,16 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         'Remove a promise once you have done the follow-up and told the person (or it no longer applies). Pass the same words as `what`.',
       inputSchema: { what: z.string().min(1).max(200) }
     },
-    async ({ what }) =>
-      forget(getDb(), ws, promiseKey(what))
-        ? said(`Closed: ${what}.`)
-        : said('No such promise. The open ones are listed in the Conductor state.', true)
+    async ({ what }) => {
+      const key = promiseKey(what)
+      const before = listWatches(getDb(), ws).length
+      if (!closePromiseQuietly(ws, key))
+        return said('No such promise. The open ones are listed in the Conductor state.', true)
+      const retired = before - listWatches(getDb(), ws).length
+      return said(
+        `Closed: ${what}.${retired > 0 ? ` ${retired} watch${retired === 1 ? '' : 'es'} set for it went with it.` : ''}`
+      )
+    }
   )
 
   server.registerTool(

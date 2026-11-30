@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   agentState,
   agentStatus,
+  honestDone,
   judgeReply,
   legacyStatus,
   statusLine,
@@ -156,18 +157,24 @@ describe('each Waiting signal on its own', () => {
   })
 })
 
-describe('truly done', () => {
-  it.each([
+describe('truly done: only its own DONE line (rules v5)', () => {
+  const sounds = [
     'The fix is live on manager.wepush.com.',
     'Pushed to main (9ef017f3). Typecheck, vitest and the Conductor e2e pass.',
     '**Removed:** the bars under every card. PR #118 is merged and deployed.',
-    'Committed and pushed to `marketing`.',
-    'All done: the export runs nightly now.\n\nDONE',
-    'Status: done'
-  ])('%s → Done', (reply) => {
-    expect(judgeReply(reply).state).toBe('done')
-    expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Done')
+    'Committed and pushed to `marketing`.'
+  ]
+  it.each(sounds)('%s → Waiting · no DONE line', (reply) => {
+    expect(judgeReply(reply)).toEqual({ state: 'idle', why: 'no DONE line' })
+    expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Waiting · no DONE line')
   })
+  it.each([...sounds.map((r) => `${r}\n\nDONE`), 'All done: the export runs nightly now.\n\nDONE', 'Status: done'])(
+    '%s → Done',
+    (reply) => {
+      expect(judgeReply(reply).state).toBe('done')
+      expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Done')
+    }
+  )
 
   it('a mark by the person or Conductor is Done until it works again', () => {
     expect(card('x', { saved: { state: 'done', by: 'person' } }).state).toBe('done')
@@ -187,7 +194,7 @@ describe('not done, though it sounds close', () => {
     ['All 18 Conductor e2e tests pass. Checking which file the one lint error is in.', 'idle'],
     ['Pushed. Running vitest:', 'idle'],
     ['Pushed to the branch, but CI failed on the lint step.', 'idle'],
-    ['Merged. Want me to cut a beta too?', 'done'],
+    ['Merged. Want me to cut a beta too?', 'waiting'],
     [
       '**Prod: waiting for your go.** The clean branches are ready.\n\nUser flow: skipped — backend only.',
       'waiting'
@@ -307,15 +314,17 @@ describe('Needs you = a request with choices, only', () => {
       'Agent status: stop marking unfinished as Done (quotes "waiting for your go")',
       REAL.agentStatusDone
     ]
-  ])('%s: finished → Done', (_name, reply) => {
+  ])('%s: finished, never amber; Done only with its DONE line', (_name, reply) => {
     expect(pendingAsk(reply)).toBeNull()
-    expect(judgeReply(reply).state).toBe('done')
-    expect(after2(reply)).toEqual({ state: 'done' })
+    expect(after2(reply).state).not.toBe('needs-you')
+    const done = /\n\s*DONE\s*$/.test(reply) ? reply : `${reply}\n\nDONE`
+    expect(judgeReply(done).state).toBe('done')
+    expect(after2(done)).toEqual({ state: 'done' })
   })
 
   it('a stale "Needs you" note from an earlier turn does not hang on a finished agent', () => {
     expect(
-      after2(REAL.foldableSplitView, { keepNote: 'Needs you: it needs a decision from you' })
+      after2(`${REAL.foldableSplitView}\n\nDONE`, { keepNote: 'Needs you: it needs a decision from you' })
     ).toEqual({ state: 'done' })
   })
 
@@ -346,9 +355,10 @@ describe('Needs you = a request with choices, only', () => {
     expect(s.why).toBe('your answer')
   })
 
-  it('a plain question after a finished report is just Done', () => {
+  it('a plain question after a finished report waits for the answer (no DONE line)', () => {
     expect(after2('Merged and pushed to main as 1a2b3c.\n\nShall I cut a beta with it?')).toEqual({
-      state: 'done'
+      state: 'waiting',
+      why: 'your answer'
     })
   })
 
@@ -436,5 +446,76 @@ describe('hand-set states', () => {
     expect(stateLabel(l)).toBe('Later')
     expect(l.status).toBe('idle')
     expect(groupSessions([w, l]).map((g) => g.key)).toEqual(['later', 'waiting'])
+  })
+})
+
+/**
+ * Done is honest (rules v5). The person, 2026-11-30: "Sometimes something is not done but then
+ * still the agent is marked as done." The cases of that day.
+ */
+describe('honest Done', () => {
+  // #179's report, word for word: it said DONE, then the flashing came back and two items were
+  // queued for it (the inline reply, the line smoothing).
+  const R179 = [
+    'Good, the flash is gone. The fix is commit `004d6021` on main.',
+    '',
+    'The cause was the sort order. The agents list, the strip at the top and the cards were sorted by last activity, so every message a working agent wrote moved it to the front and re-shuffled everything.',
+    '',
+    "I've deleted the copy of your stores I tested with. Your recording and the before/after frames are in `.superagent/keep/agents-flash/`.",
+    '',
+    'DONE'
+  ].join('\n')
+
+  it('#182: a short reply to a side remark is not a finished report', () => {
+    const reply = 'Yes, the chain-link button is gone on main too.'
+    expect(after(reply).state).toBe('waiting')
+    expect(stateLabel(after('Removed it, pushed to main.'))).toBe('Waiting · no DONE line')
+    expect(honestDone({ reply, unread: 0, generating: false, background: 0, lastTurn: 'ok' })).toEqual({
+      done: false,
+      why: 'its latest report has no DONE line'
+    })
+  })
+
+  it('#179: a DONE report with follow-ups sent after it is not Done', () => {
+    expect(stateLabel(after(R179))).toBe('Done')
+    expect(stateLabel(after(R179, { unread: 1 }))).toBe('Waiting · a new message')
+    expect(stateLabel(after(R179, { unread: 2 }))).toBe('Waiting · 2 new messages')
+    expect(honestDone({ reply: R179, unread: 2, generating: false, background: 0, lastTurn: 'ok' })).toMatchObject({
+      done: false,
+      why: '2 messages sent to it after its report are not taken up yet'
+    })
+  })
+
+  it('a background test still running is never Done, whatever the report says', () => {
+    expect(after(R179, { background: 1 }).state).toBe('waiting')
+    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 1, lastTurn: 'ok' })).toMatchObject({
+      done: false
+    })
+  })
+
+  it('a turn that stopped on an error or a limit is not Done (the saved state says why)', () => {
+    for (const why of ['stopped on an error', 'usage limit'])
+      expect(stateLabel(card('x', { saved: { state: 'waiting', why, by: 'agent' } }))).toBe(`Waiting · ${why}`)
+    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'limit' })).toMatchObject({
+      done: false,
+      why: 'its last turn stopped on a usage limit'
+    })
+    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'error' })).toMatchObject({
+      done: false
+    })
+  })
+
+  it('Done when every condition holds', () => {
+    expect(honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'ok' })).toEqual({ done: true })
+  })
+
+  it('a new message to a Done agent: Waiting at once, then Working once it starts', () => {
+    // main saves "a new message" on the user event; agentStatus shows it until the turn starts.
+    expect(stateLabel(card('x', { saved: { state: 'waiting', why: 'a new message', by: 'agent' } }))).toBe(
+      'Waiting · a new message'
+    )
+    expect(card('x', { saved: { state: 'waiting', why: 'a new message', by: 'agent' }, generating: true }).state).toBe(
+      'working'
+    )
   })
 })

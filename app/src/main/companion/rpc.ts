@@ -95,6 +95,7 @@ import {
   stopAgent,
   sendToAgent,
   hardInterruptAgent,
+  agentBus,
   findSessionByChat,
   getSessionOpts,
   setResendWithoutWindow,
@@ -1743,6 +1744,14 @@ export async function stopFromDot(chatId: string): Promise<boolean> {
 const interruptedChats = new Set<string>()
 /** When each chat was last stopped on purpose: Conductor never sends a stopped session on. */
 const stoppedAt = new Map<string, number>()
+// The window's Stop (and any other deliberate interrupt) counts too, not only the phone's and the
+// dot's. Registered after start-up: agent.ts and this module import each other, so agentBus does
+// not exist yet while this file first runs.
+setImmediate(() =>
+  agentBus.on('interrupted', ({ chatId }: { chatId?: string }) => {
+    if (chatId) stoppedAt.set(chatId, Date.now())
+  })
+)
 export function stoppedRecently(chatId: string, withinMs = 60_000): boolean {
   return Date.now() - (stoppedAt.get(chatId) ?? 0) < withinMs
 }

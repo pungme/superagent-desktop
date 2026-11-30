@@ -366,3 +366,119 @@ export function stepSlotQueue(
 export function resumeMessage(load1: number): string {
   return `[Superagent] The Mac is free now (load ${load1.toFixed(1)}): go ahead with your run. Superagent's gate schedules heavy jobs from here, so do not wait for the load again; finish the run, then report.`
 }
+
+// ── Stale reminders ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Watches and promise reminders that fired after their work was over (2026-11-30: the promise
+ * "TestFlight build 229 …" was closed at 11:21, then "#146 idle 10 min → report 229 and close the
+ * 229 promise" fired at 11:31 and "#168, #171, #172, #173 idle or done → tell #146 to build and
+ * upload TestFlight 229" at 11:40, and Main answered "That reminder is out of date"). A watch is
+ * dropped silently, without waking Main, once it is superseded: every agent it names is closed or
+ * gone, the promise it serves was closed, or a newer watch on the same agents replaced it.
+ */
+
+const STOP = new Set(
+  'the and then that this with for from into when once all any are was were have has had will would should could you your its it they them their our not but out now one two only also just more some what which who how why where there here been being each every both else after before about over under than other into onto upon via per are can may tell send say ask check read report do done does did make made get got let set put see show give take keep need must still yet off way new old run use'.split(
+    ' '
+  )
+)
+
+/** The words that carry a reminder's subject: numbers, #tickets, tracker keys, versions, nouns. */
+export function subjectWords(text: string): Set<string> {
+  const out = new Set<string>()
+  const t = text.toLowerCase()
+  for (const m of t.matchAll(/#\d+|[a-z][a-z0-9]{1,9}-\d+|\d+(?:\.\d+)+(?:-[\w.]+)?|beta\.?\d+|\d+|[a-z][a-z'-]{2,}/g)) {
+    const w = m[0].replace(/'s$/, '')
+    if (!STOP.has(w)) out.add(w)
+  }
+  return out
+}
+
+export interface PromiseRef {
+  key: string
+  what: string
+  doneWhen?: string
+  open: boolean
+}
+
+/**
+ * The promise a reminder's words are about: the one sharing most of its subject words (at least a
+ * third of them, and two words or a number). Null when none fits.
+ */
+export function promiseOf(text: string, promises: PromiseRef[]): (PromiseRef & { score: number }) | null {
+  const mine = subjectWords(text)
+  if (!mine.size) return null
+  let best: (PromiseRef & { score: number }) | null = null
+  for (const p of promises) {
+    const theirs = subjectWords(`${p.what} ${p.doneWhen ?? ''}`)
+    const shared = [...mine].filter((w) => theirs.has(w))
+    const strong = shared.some((w) => /\d/.test(w)) || shared.length >= 2
+    const score = shared.length / mine.size
+    if (strong && score >= 0.3 && (!best || score > best.score)) best = { ...p, score }
+  }
+  return best
+}
+
+/** The agents a condition names. */
+export function condTickets(cond: WatchCond): number[] {
+  if (cond.kind === 'idle' || cond.kind === 'on-main') return [cond.ticket]
+  if (cond.kind === 'all-idle') return cond.tickets
+  return []
+}
+
+/**
+ * Why a watch no longer matters, or null. `agent(t)` is undefined for an agent that is closed or
+ * gone (the list holds open agents).
+ */
+export function staleWatch(
+  w: Watch,
+  f: { agent: (ticket: number) => AgentFacts | undefined; promises: PromiseRef[] }
+): string | null {
+  const tickets = condTickets(w.cond)
+  if (tickets.length && tickets.every((t) => !f.agent(t) || f.agent(t)?.closed))
+    return `${tickets.map((t) => `#${t}`).join(', ')} ${tickets.length === 1 ? 'is' : 'are'} closed`
+  const p = promiseOf(w.then, f.promises)
+  if (p && !p.open) return `its promise "${p.what}" was closed`
+  return null
+}
+
+/** Watches the new one replaces: the same kind of condition on the same agents (idle 5 → idle 10 min). */
+export function supersededBy(list: Watch[], next: Watch): Watch[] {
+  const key = (w: Watch): string =>
+    `${w.cond.kind}:${[...condTickets(w.cond)].sort((a, b) => a - b).join(',')}`
+  if (!condTickets(next.cond).length) return []
+  return list.filter((w) => w.id !== next.id && key(w) === key(next))
+}
+
+/**
+ * A promise superseded: every agent it waits on (by number, nothing else named) is closed or gone.
+ * Its work was handled when they were closed, so it is closed silently instead of reminding.
+ */
+export function promiseSuperseded(
+  waitingOn: string,
+  agent: (ticket: number) => AgentFacts | undefined
+): boolean {
+  const nums = [...waitingOn.matchAll(/#(\d+)/g)].map((m) => Number(m[1]))
+  if (!nums.length) return false
+  // Free words beside the numbers ("#104, #107 merges", "both agents") may be more than the agents.
+  const rest = waitingOn.replace(/#\d+/g, '').replace(/[\s,;&+/-]|\band\b|\bor\b/gi, '')
+  if (rest.length > 0) return false
+  return nums.every((t) => !agent(t) || agent(t)?.closed)
+}
+
+/**
+ * Whether to remind Main of the promises waiting on an agent after this turn: only when the turn
+ * says where it stands (done, needs the person, a status line), never mid-work, and only once per
+ * promise and state. 2026-11-30: one agent re-running its tests sent Main the same promise 20 times.
+ */
+export function promiseReminderDue(
+  turn: { state: string; why?: string; marked?: boolean },
+  promiseKey: string,
+  lastSig: string | undefined
+): { due: boolean; sig: string } {
+  const sig = `${promiseKey}|${turn.state}|${turn.why ?? ''}`
+  const standing =
+    turn.state === 'done' || turn.state === 'needs-you' || (turn.state === 'waiting' && !!turn.marked)
+  return { due: standing && sig !== lastSig, sig }
+}

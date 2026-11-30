@@ -1493,6 +1493,13 @@ export function cancelQueuedSend(chatId: string, id: string): boolean {
   )
 }
 
+/** How many messages wait to be sent to this chat after its turn (read only). */
+export function countQueuedSends(chatId: string): number {
+  return (
+    db.prepare('SELECT COUNT(*) AS n FROM queued_sends WHERE chatId = ?').get(chatId) as { n: number }
+  ).n
+}
+
 /** Claim every message waiting on this chat, oldest first, to send now. */
 export function takeQueuedSends(chatId: string): { id: string; text: string }[] {
   const rows = db

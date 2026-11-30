@@ -2,6 +2,10 @@ import type Database from 'better-sqlite3'
 import {
   checkWatches,
   describeCond,
+  promiseSuperseded,
+  staleWatch,
+  supersededBy,
+  type PromiseRef,
   expiredMessage,
   heartbeatDecision,
   resumeMessage,
@@ -59,6 +63,12 @@ export interface WatchDeps {
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** The Conductor view should re-read (a watch was added, fired or cancelled). */
   changed: (workspaceId: string) => void
+  /** The open promises in full (to close superseded ones and link watches to them). */
+  openPromises?: (workspaceId: string) => { key: string; what: string; waitingOn: string; doneWhen: string }[]
+  /** Close a promise silently (superseded); the store records it as closed. */
+  closePromise?: (workspaceId: string, key: string, why: string) => void
+  /** Log what was closed and why (agent-log). */
+  log?: (workspaceId: string, what: string) => void
 }
 
 function ensure(db: Db): void {
@@ -102,6 +112,65 @@ function dropWatch(db: Db, workspaceId: string, id: string): boolean {
   )
 }
 
+function ensureClosed(db: Db): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS conductor_closed_promises (
+    workspaceId TEXT NOT NULL,
+    key TEXT NOT NULL,
+    what TEXT NOT NULL,
+    doneWhen TEXT NOT NULL DEFAULT '',
+    closedAt INTEGER NOT NULL,
+    PRIMARY KEY (workspaceId, key)
+  )`)
+}
+
+/** How long a closed promise still retires the watches that were for it. */
+export const CLOSED_PROMISE_KEEP_MS = 48 * 3_600_000
+
+/** A promise was closed: kept a while, so a watch set for it is retired instead of firing. */
+export function recordClosedPromise(
+  db: Db,
+  workspaceId: string,
+  p: { key: string; what: string; doneWhen?: string },
+  at = Date.now()
+): void {
+  ensureClosed(db)
+  db.prepare(
+    'INSERT INTO conductor_closed_promises (workspaceId, key, what, doneWhen, closedAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspaceId, key) DO UPDATE SET what = excluded.what, doneWhen = excluded.doneWhen, closedAt = excluded.closedAt'
+  ).run(workspaceId, p.key, p.what, p.doneWhen ?? '', at)
+  db.prepare('DELETE FROM conductor_closed_promises WHERE closedAt < ?').run(at - CLOSED_PROMISE_KEEP_MS)
+}
+
+export function closedPromises(db: Db, workspaceId: string, now = Date.now()): PromiseRef[] {
+  ensureClosed(db)
+  return (
+    db
+      .prepare('SELECT key, what, doneWhen FROM conductor_closed_promises WHERE workspaceId = ? AND closedAt >= ?')
+      .all(workspaceId, now - CLOSED_PROMISE_KEEP_MS) as { key: string; what: string; doneWhen: string }[]
+  ).map((r) => ({ ...r, open: false }))
+}
+
+/**
+ * Drop the watches that were for a promise just closed (it shares their subject), silently.
+ * Returns what was dropped.
+ */
+export function retireWatchesFor(
+  db: Db,
+  workspaceId: string,
+  open: PromiseRef[],
+  now = Date.now()
+): Watch[] {
+  const refs = [...open, ...closedPromises(db, workspaceId, now)]
+  const gone: Watch[] = []
+  for (const w of listWatches(db, workspaceId)) {
+    const why = staleWatch(w, { agent: () => ({ working: false, idleSince: null }), promises: refs })
+    if (why) {
+      dropWatch(db, workspaceId, w.id)
+      gone.push(w)
+    }
+  }
+  return gone
+}
+
 /** Add a watch (same condition again replaces it: new words, repeat flag). */
 export function addWatch(
   db: Db,
@@ -117,6 +186,8 @@ export function addWatch(
     createdAt: opts.now ?? Date.now(),
     ...(opts.repeat ? { repeat: true } : {})
   }
+  // "#146 idle 10 min" replaces "#146 idle 5 min": one reminder per agent and kind.
+  for (const old of supersededBy(listWatches(db, workspaceId), w)) dropWatch(db, workspaceId, old.id)
   saveWatch(db, workspaceId, w)
   return w
 }
@@ -175,8 +246,8 @@ export function createWatcher(deps: WatchDeps): Watcher {
     const db = deps.db()
     const now = deps.now()
     mainOf.set(c.chatId, c.chatId)
-    const watches = listWatches(db, c.workspaceId)
-    const withGit = watches.some((w) => w.cond.kind === 'on-main')
+    const watches0 = listWatches(db, c.workspaceId)
+    const withGit = watches0.some((w) => w.cond.kind === 'on-main')
     const agents = deps.agents(c.workspaceId, withGit)
     for (const a of agents) mainOf.set(a.chatId, c.chatId)
     const byTicket = new Map<number, WatchAgent>()
@@ -189,6 +260,31 @@ export function createWatcher(deps: WatchDeps): Watcher {
         if (!a) return undefined
         return { ...a, idleSince: a.working ? null : (lastTurnEnd.get(a.chatId) ?? a.idleSince) }
       }
+    }
+
+    // 0. Stale reminders go silently, before anything can fire: a watch whose agents are all
+    // closed or whose promise was closed, and a promise whose agents are all closed.
+    const open = deps.openPromises?.(c.workspaceId) ?? []
+    for (const p of open)
+      if (deps.closePromise && promiseSuperseded(p.waitingOn, facts.agent)) {
+        deps.closePromise(c.workspaceId, p.key, 'every agent it waited on is closed')
+        deps.log?.(c.workspaceId, `promise closed (superseded): ${p.what}`)
+      }
+    const refs: PromiseRef[] = [
+      ...(deps.openPromises?.(c.workspaceId) ?? []).map((p) => ({ ...p, open: true })),
+      ...closedPromises(db, c.workspaceId, now)
+    ]
+    let watches = listWatches(db, c.workspaceId)
+    const stale = watches
+      .map((w) => ({ w, why: staleWatch(w, { agent: facts.agent, promises: refs }) }))
+      .filter((x): x is { w: Watch; why: string } => !!x.why)
+    if (stale.length) {
+      for (const { w, why } of stale) {
+        dropWatch(db, c.workspaceId, w.id)
+        deps.log?.(c.workspaceId, `watch retired (${why}): ${describeCond(w.cond)}`)
+      }
+      watches = listWatches(db, c.workspaceId)
+      deps.changed(c.workspaceId)
     }
 
     const mainBusy = deps.isGenerating(c.chatId)

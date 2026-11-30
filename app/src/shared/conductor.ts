@@ -4,7 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
-import { WORKING_RULES_PROMPT } from './conductor-capacity'
+import { ACTIVE_MAX, WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { STATE_WORD, type AgentState } from './conductor-state'
@@ -96,6 +96,8 @@ export interface ConductorSession {
   files?: string[]
   /** Messages in its conversation (the person's and the agent's). */
   messages?: number
+  /** Requests sent to it since its last finished report (for Main: split a piled queue). */
+  piled?: number
   /** How many times Conductor sent it on by itself (the "nudged N×" chip, `nudgeChip`). */
   keptGoing?: number
   /** When it last did (ms). Absent for nudges counted before this was kept. */
@@ -320,36 +322,8 @@ export function ticketOfNewWork(title: string, task: string): string | null {
   return ticketKeyIn(title) ?? /^\W*([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(task)?.[1] ?? null
 }
 
-/**
- * Wording in a message to a session that asks it to change state outside Superagent (a ticket, the
- * board, a deploy, a release, mail, a merge to main, deleting data). The Conductor may only send
- * it when the person asked for that.
- */
-const STATE_CHANGE: [RegExp, string][] = [
-  [
-    /\b(move|moving|set|change|update|mark|transition|put|reassign|assign|retag|re-tag|reschedule)\b[^.\n]{0,50}\b(ticket|card|issue|status|column|board|label|tag|assignee|due date|deadline|description)\b/i,
-    'a ticket or board change'
-  ],
-  [
-    /\b(move|put|set|change|mark)\b[^.\n]{0,40}\b(to|into|back to|as)\s+(todo|to do|in progress|doing|done|backlog|next|waiting for release)\b/i,
-    'a ticket or board change'
-  ],
-  [/\b(deploy|release|publish|ship it|cut (?:a|the) (?:beta|release))\b/i, 'a deploy or release'],
-  [/\b(send|write|reply with)\b[^.\n]{0,30}\b(e-?mail|mail|message to)\b/i, 'sending mail'],
-  [/\bmerge\b[^.\n]{0,40}\b(into|to)\s+(main|master|prod)/i, 'a merge to main'],
-  [
-    /\b(delete|drop|wipe|truncate|remove)\b[^.\n]{0,50}\b(production|prod\b|database|table|records|data|branch)\b/i,
-    'deleting data'
-  ]
-]
-
-/** What state change a message to a session asks for, or null. */
-export function stateChangeIn(text: string): string | null {
-  // "Do not change the ticket's status" forbids the change; it does not ask for it.
-  const asked = text.replace(/\b(?:do not|don't|never|without|must not)\b[^.\n]*/gi, '')
-  for (const [re, what] of STATE_CHANGE) if (re.test(asked)) return what
-  return null
-}
+/** The send/spawn guard's matcher lives in conductor-guard.ts (strict, names the phrase). */
+export { stateChangeIn, stateChangeMatch } from './conductor-guard'
 
 /** The line added to a brief that touches a ticket the person did not ask to change. */
 export const TICKET_HANDS_OFF =
@@ -419,7 +393,10 @@ export function buildManifest(input: {
       s.hand
         ? `state set by ${s.hand.by === 'person' ? 'the person' : 'you'} by hand, holds until its next turn${s.hand.note ? `; their note: ${JSON.stringify(s.hand.note)}` : ''}`
         : '',
-      s.branch ? `branch ${s.branch}${s.unmerged ? ` (${unmergedWords(s)})` : ''}` : '',
+      s.branch
+        ? `branch ${s.branch} (${s.unmerged ? unmergedWords(s) : s.unmerged === 0 ? 'on main' : 'main unknown'})`
+        : '',
+      (s.piled ?? 0) >= PILE_SPLIT ? `${s.piled} requests piled on it since its last finished report` : '',
       s.files?.length
         ? `touches ${s.files.slice(0, 4).join(', ')}${s.files.length > 4 ? ` +${s.files.length - 4} more` : ''}`
         : '',
@@ -437,6 +414,15 @@ export function buildManifest(input: {
   for (const o of overlaps(input.sessions))
     lines.push(
       `Overlap: ${ticketLabel(o.a.ticket ?? 0)} and ${ticketLabel(o.b.ticket ?? 0)} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`
+    )
+  const working = live.filter((x) => groupOf(x) === 'working')
+  if (working.length > ACTIVE_SOFT)
+    lines.push(
+      `Active: ${working.length} working, above the ~${ACTIVE_SOFT} that keep the Mac fast: send new work to an agent already warm in that area, or let one finish first.`
+    )
+  for (const s of live.filter((x) => (x.piled ?? 0) >= PILE_SPLIT))
+    lines.push(
+      `Piled: ${s.ticket != null ? ticketLabel(s.ticket) : s.title} got ${s.piled} requests since its last finished report: a new topic goes to a new agent, not to it.`
     )
   for (const s of live.filter((x) => (x.messages ?? 0) >= LONG_QUEUE))
     lines.push(
@@ -458,6 +444,42 @@ export function buildManifest(input: {
     )
   return lines.join('\n')
 }
+
+/** The judgement rules Main is told (conductorPrompt), from what went wrong on 2026-11-30. */
+export const JUDGEMENT_PROMPT = [
+  'Judgement. (a) Follow-ups go to the agent already warm in that area (same topic, same files, it ' +
+    'knows the code): send it there. But never pile unrelated items onto one agent: when the state ' +
+    'block says "Piled" (5 or more requests since its last finished report), or the item is a new ' +
+    'topic, start a new agent for it. (b) About 4 agents working at once; the "Active" line says when ' +
+    'you are above it: route to warm agents or let one finish first. (c) Never ask the person what you ' +
+    'can decide yourself: which agent gets a message, whether to split, the order of work, a rename, a ' +
+    'retry, a nudge, a watch. Ask only for what is theirs (a go to release, deploy, merge or send ' +
+    'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
+    '(d) Relay an agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
+    'same order, word for word, prefixed with its number and title; never shorten, merge or reword ' +
+    'options, and never add your own.',
+  'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
+    'Conductor state block of THIS message, not from memory: one line per open agent, "#N Title: what ' +
+    'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +
+    'first, Done agents in one closing line. No preamble, no history, no agents that are closed.',
+  'Verify before claiming. Before you tell the person that something is done, fixed, landed, shipped ' +
+    'or on main, call conductor_verify for those agents and say only what it confirms. It applies the ' +
+    'same honest-Done check as the cards (a DONE line, no message it has not taken up, nothing still ' +
+    'running, no error or limit stop) and reads fresh from git whether its latest commit is on main. ' +
+    'If it says NOT DONE or not on main, say that plainly ("#182 is pushed to its branch, not on main ' +
+    'yet"), never "done".',
+  'Less noise. The person reads your messages on a phone. Never pass on Superagent\'s own bookkeeping: ' +
+    '[Superagent] heartbeats, watch firings, resumes, nudges, refused sends, retired reminders, slot ' +
+    'queues, account moves. Act on them silently and speak only when something changed for the person ' +
+    '(work finished and verified, a decision they must make, a failure they must know about). Keep ' +
+    'routing receipts to one short line ("Sent to #182 Agents layout."), and never repeat what the ' +
+    'cards already show.'
+].join(' ')
+
+/** Requests on one agent since its last finished report before Main is told to split. */
+export const PILE_SPLIT = 5
+/** Working agents above which the state block says so (shared/conductor-capacity ACTIVE_MAX). */
+const ACTIVE_SOFT = ACTIVE_MAX
 
 /** What the Conductor is told about its job. The manifest follows it. */
 export function conductorPrompt(routing: ConductorRouting): string {
@@ -530,6 +552,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'from Xcode), tell the person once what it is, since only they can stop it.',
     // 1e. Reuse warm agents, about four at most, light checks.
     WORKING_RULES_PROMPT,
+    // 1f. Judgement (2026-11-30: what went wrong in one day of real use).
+    JUDGEMENT_PROMPT,
     // 2. Role.
     'You are the Conductor of this project: its Main chat. The person keeps writing to you and you ' +
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
@@ -619,7 +643,14 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'what is no longer true. (3) Before you answer about anything decided or built earlier, ' +
       'conductor_recall it; the "Recent decisions" lines are only the newest few.',
     // 7. Superagent's own nudging.
-    'Superagent keeps your sessions going by itself: when a worker stops early on a question it ' +
+    'Superagent also resumes stalled agents by itself: one whose turn ended mid-work (a failed or cut turn, ' +
+      'open items on its task list, a last line saying what it was about to do, a wait on its own build that ' +
+      'is no longer running) and that sits idle with nothing it waits on gets "continue from where you ' +
+      'stopped" after about a minute, right after a usage-limit stop once the account switch has had its ' +
+      'chance, at most three times per request. Do not send "continue" to such an agent yourself, and do ' +
+      'not set a watch to check on it. Watches and promise reminders whose work is over (their agents ' +
+      'closed, their promise closed) are retired without waking you; a reminder that still reaches you is current. ' +
+      'Superagent keeps your sessions going by itself: when a worker stops early on a question it ' +
       'could answer, a "want me to continue?" or "next I will…", it sends "continue" (its card says ' +
       'the "nudged N×" chip), so you do not nudge for that. When a worker truly needs the ' +
       'person (a decision, a permission, a payment, missing credentials) it leaves the worker alone ' +

@@ -47,6 +47,8 @@ export interface ProgressKeeper {
   progressOf(workspaceId: string, chatId: string, group: SessionGroupKey): AgentProgress | undefined
   /** Nothing honest to read progress from yet (no task list, no report of its own). */
   unreadable(chatId: string): boolean
+  /** Items on its own task list not completed yet; null when it keeps no list. */
+  openTasks(chatId: string): number | null
   forget(chatId: string): void
 }
 
@@ -150,6 +152,12 @@ export function createProgress(deps: ProgressDeps): ProgressKeeper {
     unreadable(chatId: string): boolean {
       const t = trackOf(chatId)
       return !t.todos?.length && Object.keys(t.tasks).length === 0 && !t.plan
+    },
+    openTasks(chatId: string): number | null {
+      const t = trackOf(chatId)
+      const list = t.todos?.length ? t.todos.map((x) => x.status) : Object.values(t.tasks)
+      if (!list.length) return null
+      return list.filter((x) => x !== 'completed').length
     },
     forget(chatId: string): void {
       tracks.delete(chatId)

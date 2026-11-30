@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest'
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+import { guardBrief, personAsked, stateChangeIn, stateChangeMatch } from './conductor-guard'
+
+/**
+ * Every brief the guard refused on 2026-11-30 (40 of them), trimmed to the sentence that tripped
+ * it and scrubbed of paths and names, with the person's own words at the time.
+ */
+const REAL = JSON.parse(
+  readFileSync(join(__dirname, 'fixtures/guard-refusals-2026-11-30.json'), 'utf8')
+) as { title: string; refusedAs: string; brief: string; personWords: string }[]
+
+const isRelease = (t: string): boolean => /^Release beta\.\d+/.test(t)
+
+describe('the send guard on the briefs it refused on 2026-11-30', () => {
+  it('has all forty', () => expect(REAL).toHaveLength(40))
+
+  it('sends every one of them with the words the person had written', () => {
+    const refused = REAL.filter((c) => !guardBrief(c.brief, c.personWords).ok)
+    expect(refused.map((c) => c.title)).toEqual([])
+  })
+
+  it('lets plain work through even when the person said nothing about releasing', () => {
+    const refused = REAL.filter((c) => !isRelease(c.title) && stateChangeMatch(c.brief))
+    // The one left reads like an instruction on its own ("…, then cut a release without anyone
+    // looking"); it is a story about the past, and the person's words granted it that day anyway.
+    expect(refused.map((c) => `${c.title}: ${stateChangeMatch(c.brief)?.phrase}`)).toEqual([
+      "Conductor verifies agents' work: cut a release"
+    ])
+  })
+
+  it("accepts the four layout briefs to #175 (the board item's case)", () => {
+    const layout = REAL.filter((c) =>
+      /^New (?:request|layout fix) in the area you know/.test(c.title)
+    )
+    expect(layout).toHaveLength(5)
+    for (const c of layout) expect(guardBrief(c.brief, '').ok).toBe(true)
+  })
+
+  it('still stops a real release brief when the person did not ask for one, naming the phrase', () => {
+    const releases = REAL.filter((c) => isRelease(c.title))
+    const caught = releases.filter((c) => !guardBrief(c.brief, '').ok)
+    // beta.83's excerpt says only "follow its release steps"; the other three name the act.
+    expect(caught.map((c) => c.title)).toEqual([
+      'Release beta.80',
+      'Release beta.81 now',
+      'Release beta.82'
+    ])
+    const r = guardBrief(releases[0].brief, '')
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.match.phrase).toBe('Cut the Superagent desktop beta')
+      expect(r.why).toContain(`"${r.match.phrase}"`)
+    }
+  })
+})
+
+describe('what counts as asking for a release', () => {
+  const blocked = [
+    ['Release beta.84.', 'Release beta.84'],
+    ['Please release beta.84 now.', 'release beta.84'],
+    ['Then cut a quick beta.', 'cut a quick beta'],
+    ['Bump the version to 2.1.3-beta.84 and push.', 'Bump the version to 2.1.3-beta.84'],
+    ['When the tests pass, deploy to prod.', 'deploy to prod'],
+    ['Build and upload it to TestFlight.', 'upload it to TestFlight'],
+    ['Then merge it into main.', 'merge it into main'],
+    ['Move WD-231 to todo.', 'Move WD-231'],
+    ['- publish the new release', 'publish the new release']
+  ]
+  it.each(blocked)('%s → "%s"', (text, phrase) => {
+    const m = stateChangeMatch(text)
+    expect(m?.phrase).toBe(phrase)
+  })
+
+  const fine = [
+    'Fix the min widths. Push to main.',
+    'Push to main, no release.',
+    'Measure in the release build (swift build -c release).',
+    'Free its simulators and release its build slots.',
+    'On a release card, the +N tile after the release pictures is empty.',
+    'Card text wraps one word per line ("Go: / release / to / prod").',
+    'Before it offers the user a merge to main, run a review.',
+    'Make it match only real intent: cut, tag or publish a release, or deploy.',
+    'Show screenshots and ASK before deploying.',
+    'Commit, no version bump.',
+    "Do not change the ticket's status, tags or dates.",
+    'Fix the header. Never deploy anything.',
+    'Each status dot moves with its card.',
+    'Get select, trim and delete under 8 ms.',
+    'Remove its working folder and local branch after a grace period.'
+  ]
+  it.each(fine)('not a request: %s', (text) => expect(stateChangeMatch(text)).toBeNull())
+
+  it('keeps the one-word answer for older callers', () => {
+    expect(stateChangeIn('Move WD-231 to todo')).toBe('a ticket or board change')
+    expect(stateChangeIn('Check what is built and report.')).toBeNull()
+  })
+})
+
+describe("the person's words grant only what they asked for", () => {
+  it('reads a go generously, and a no as no', () => {
+    expect(
+      personAsked('maybe can we cut a quick beta version please').has('a deploy or release')
+    ).toBe(true)
+    expect(personAsked('release what is done and close the agent').has('a deploy or release')).toBe(
+      true
+    )
+    expect(personAsked('Ship now, fix after').has('a deploy or release')).toBe(true)
+    expect(personAsked('no release please, just fix it').has('a deploy or release')).toBe(false)
+    expect(personAsked("don't deploy yet").has('a deploy or release')).toBe(false)
+  })
+  it('a release the person asked for covers landing it on main, not a ticket change', () => {
+    expect(guardBrief('Then merge it into main.', 'cut the beta please').ok).toBe(true)
+    expect(guardBrief('Move WD-231 to todo.', 'cut the beta please').ok).toBe(false)
+    expect(guardBrief('Release beta.84.', 'cut the beta please').ok).toBe(true)
+    expect(guardBrief('Release beta.84.', 'the layout is broken').ok).toBe(false)
+  })
+})
+
+/** The whole briefs (not committed: the person's real chats), when this Mac has them. */
+const FULL = join(__dirname, '../../../.superagent/keep/conductor-smarter/guard-refusals-full.json')
+describe.skipIf(!existsSync(FULL))('the whole real briefs (local only)', () => {
+  it('sends all forty with the words the person had written', () => {
+    const all = JSON.parse(readFileSync(FULL, 'utf8')) as {
+      title: string
+      brief: string
+      personWords: string
+    }[]
+    const refused = all.filter((c) => !guardBrief(c.brief, c.personWords).ok)
+    expect(refused.map((c) => `${c.title}: ${stateChangeMatch(c.brief)?.phrase}`)).toEqual([])
+    const noWords = all.filter((c) => !isRelease(c.title) && stateChangeMatch(c.brief))
+    expect(noWords.map((c) => `${c.title}: ${stateChangeMatch(c.brief)?.phrase}`)).toEqual([
+      "Conductor verifies agents' work: cut a release"
+    ])
+  })
+})
