@@ -1,0 +1,210 @@
+/* The ⋯ menu that sets an agent's state by hand (AgentStateMenu.tsx), and Later's quiet look. */
+:root {
+  --agent-later: #8a8fa3;
+}
+
+.asm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim, #888);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.asm-btn:hover,
+.asm-btn.open,
+.asm-btn:focus-visible {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--text, inherit);
+}
+.asm-btn:focus-visible {
+  outline: 2px solid var(--accent, #4a8cff);
+  outline-offset: 1px;
+}
+.asm-btn.details {
+  padding: 0 8px;
+}
+/* On a card: at the top right, faint at rest so the row stays quiet, clear on hover or focus. */
+.asm-btn.card {
+  position: absolute;
+  top: 9px;
+  right: 8px;
+  z-index: 2;
+  opacity: 0.42;
+  transition: opacity 0.12s;
+}
+.cr:hover .asm-btn.card,
+.cr:focus-within .asm-btn.card,
+.asm-btn.card.open,
+.asm-btn.card.set {
+  opacity: 1;
+}
+/* Room for it on row 1: the pill ends before the ⋯. */
+.cd-tree.cards .cr .cr-top {
+  padding-right: 22px;
+}
+.cd-tree.cards.compact .cr .asm-btn.card {
+  top: 7px;
+  right: 5px;
+}
+
+.asm-pop {
+  position: fixed;
+  z-index: 10000;
+  min-width: 232px;
+  max-width: 300px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-elevated, #fff);
+  color: var(--text, #111);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.28));
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  transform: translateX(-100%);
+  font-size: 12.5px;
+}
+.asm-pop.up {
+  transform: translate(-100%, calc(-100% - 4px));
+}
+[data-theme='dark'] .asm-pop {
+  background: #25272c;
+  color: #e8e9ec;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.asm-item {
+  display: grid;
+  grid-template-columns: 14px auto 1fr;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.asm-item:hover,
+.asm-item:focus-visible {
+  background: rgba(127, 127, 127, 0.16);
+  outline: none;
+}
+.asm-word {
+  font-weight: 600;
+}
+.asm-hint {
+  color: var(--text-dim, #888);
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+}
+.asm-check {
+  font-size: 11px;
+}
+.asm-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+}
+.asm-note label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-dim, #888);
+}
+.asm-note input {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.35));
+  background: transparent;
+  color: var(--text, inherit);
+  font: inherit;
+  font-size: 12.5px;
+}
+.asm-note input:focus {
+  outline: 2px solid var(--accent, #4a8cff);
+  outline-offset: -1px;
+}
+.asm-note-row {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.asm-ghost,
+.asm-go {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.asm-ghost {
+  background: transparent;
+  color: var(--text-dim, #888);
+}
+.asm-go {
+  background: var(--accent, #4a8cff);
+  color: #fff;
+}
+
+/* Later: quiet. A hollow ring and a muted pill, no motion, nothing that asks for attention. */
+.cr-dot.later {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--agent-later);
+}
+.cd-pill.later {
+  background: rgba(138, 143, 163, 0.14);
+  color: #6b7087;
+}
+[data-theme='dark'] .cd-pill.later {
+  color: #a6abbf;
+}
+.cd-pill.later i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  animation: none;
+}
+.oa-pill.later {
+  --sc: var(--agent-later);
+}
+.of-dot.later {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--agent-later);
+}
+.cd-grp.later .cd-grp-dot,
+.cd-dot.later {
+  border-color: var(--agent-later);
+}
+
+/* The hand-set note, one quiet line on the card and in its details. */
+.cr-hand-note {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--text-dim, #888);
+}
+.cr-hand-note::before {
+  content: '✎ ';
+  font-style: normal;
+  opacity: 0.7;
+}
+
+/* The quiet actions that replace the pill on hover end before the ⋯, not under it. */
+.cd-list .cd-tree.cards:not(.compact) .cr-actions {
+  right: 34px;
+}

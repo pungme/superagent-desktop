@@ -3,6 +3,7 @@ import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
 import { ProgressInline } from './AgentProgress'
+import { AgentStateMenu } from './AgentStateMenu'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
 import './conductor-wires.css'
@@ -49,6 +50,7 @@ import { deleteAllClosed, useHiddenAgents } from '../lib/bulk-delete'
 import { removesIn } from '../../../shared/conductor-cleanup'
 import './agent-limit.css'
 import './agent-cards.css'
+import './agent-state-menu.css'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import { AgentFilters } from './AgentFilters'
@@ -750,8 +752,14 @@ export function ConductorPanel({
                 {num && <span className="cr-num">{num}</span>}
               </span>
             )}
+            {s.hand?.note && (
+              <span className="cr-hand-note" data-testid="conductor-hand-note" title={s.hand.note}>
+                {s.hand.note}
+              </span>
+            )}
           </span>
         </button>
+        <AgentStateMenu workspaceId={workspaceId} s={s} />
         {ask && s.approval && (
           <span className="cr-ask-btns compact" data-testid="conductor-approval">
             <button
@@ -829,7 +837,8 @@ export function ConductorPanel({
       (!!s.ask && s.status !== 'closed') ||
       !!s.stalledOnLimit ||
       answered.has(s.chatId)
-    const slim = !hero && !actionable && !full && resting !== s.chatId
+    // A hand-set note keeps its row open: the note is the point of it.
+    const slim = !hero && !actionable && !full && resting !== s.chatId && !s.hand?.note
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
     const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
@@ -928,6 +937,15 @@ export function ConductorPanel({
                   </span>
                   {pics.length > 0 && <span className="cr-pics-room" aria-hidden="true" />}
                 </span>
+                {s.hand?.note && (
+                  <span
+                    className="cr-hand-note"
+                    data-testid="conductor-hand-note"
+                    title={`${s.hand.note}${s.hand.at ? ` · set ${when(s.hand.at)}` : ''}`}
+                  >
+                    {s.hand.note}
+                  </span>
+                )}
                 {s.queued && (
                   <span className="cr-line" data-testid="conductor-held">
                     Starts when the Mac is less busy
@@ -1052,6 +1070,7 @@ export function ConductorPanel({
             </span>
           </span>
         </button>
+        <AgentStateMenu workspaceId={workspaceId} s={s} />
         {pics.length > 0 && (
           // Resting: two small ones at the end of row 2. Expanded: the full strip below.
           <div className={full ? 'cr-pics' : 'cr-pics inline'}>
@@ -1206,43 +1225,7 @@ export function ConductorPanel({
                 </svg>
                 Keep going
               </button>
-              {groupOf(s) !== 'working' && (
-                <button
-                  className="cr-act"
-                  title={
-                    groupOf(s) === 'done'
-                      ? 'It is not finished: move it back to Idle'
-                      : 'It is finished: move it to Done'
-                  }
-                  aria-label={groupOf(s) === 'done' ? 'Not done' : 'Mark done'}
-                  data-testid="conductor-mark-done"
-                  onClick={() =>
-                    void window.cove.conductorMark(
-                      workspaceId,
-                      s.chatId,
-                      groupOf(s) === 'done' ? 'idle' : 'done'
-                    )
-                  }
-                >
-                  <svg
-                    viewBox="0 0 16 16"
-                    width="13"
-                    height="13"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    {groupOf(s) === 'done' ? (
-                      <path d="M4 4l8 8M12 4l-8 8" />
-                    ) : (
-                      <path d="M3.5 8.5l3 3 6-7" />
-                    )}
-                  </svg>
-                  {groupOf(s) === 'done' ? 'Not done' : 'Mark done'}
-                </button>
-              )}
+              {full && <AgentStateMenu workspaceId={workspaceId} s={s} variant="details" />}
               <button
                 className="cr-act"
                 title="Show its latest messages"

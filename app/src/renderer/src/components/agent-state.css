@@ -43,6 +43,16 @@
 [data-theme='dark'] .sc-part.wait {
   color: #5fd0dc;
 }
+.sc-part.later {
+  color: #6b7087;
+}
+[data-theme='dark'] .sc-part.later {
+  color: #a6abbf;
+}
+.sc-part.later .sc-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--agent-later, #8a8fa3);
+}
 .sc-part.done .sc-dot {
   background: #3ecf8e;
   opacity: 0.85;

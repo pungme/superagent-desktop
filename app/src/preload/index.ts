@@ -1399,6 +1399,7 @@ export interface CoveApi {
       needsYou: number
       working: number
       waiting?: number
+      later?: number
       idle?: number
       done?: number
       /** Live agents' estimated progress, when they have an honest number. */
@@ -1448,7 +1449,12 @@ export interface CoveApi {
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
-  conductorMark: (workspaceId: string, chatId: string, state: 'done' | 'idle') => Promise<boolean>
+  conductorMark: (
+    workspaceId: string,
+    chatId: string,
+    state: 'done' | 'idle' | 'later',
+    note?: string
+  ) => Promise<boolean>
   /** What an expanded agent card adds: last report whole, recent steps, latest instruction, commits. */
   conductorDetails: (chatId: string) => Promise<AgentDetails | null>
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
@@ -2254,7 +2260,8 @@ const cove: CoveApi = {
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
-  conductorMark: (ws, chatId, state) => ipcRenderer.invoke('conductor:mark', ws, chatId, state),
+  conductorMark: (ws, chatId, state, note) =>
+    ipcRenderer.invoke('conductor:mark', ws, chatId, state, note),
   conductorDetails: (chatId) => ipcRenderer.invoke('conductor:details', chatId),
   conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),
   conductorCleanupSetDays: (d) => ipcRenderer.invoke('conductor:cleanup-set-days', d),

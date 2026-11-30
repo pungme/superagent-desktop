@@ -363,6 +363,9 @@ export function initStore(): void {
     ['conductorStateWhy', 'TEXT'],
     ['conductorStateBy', 'TEXT'],
     ['conductorStateVersion', 'INTEGER'],
+    // A hand mark's one-line note and when it was set (ms); empty for a judged state.
+    ['conductorStateNote', 'TEXT'],
+    ['conductorStateAt', 'INTEGER'],
     // The topic icon the Conductor chose (an AgentTopic key); empty means "guess it".
     ['conductorIcon', 'TEXT']
   ] as const)

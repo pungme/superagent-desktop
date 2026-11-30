@@ -270,13 +270,15 @@ describe('agent filters', () => {
     s({ title: 'ci', status: 'idle', state: 'waiting', stateWhy: 'CI' }),
     s({ title: 'old idle', status: 'idle' }),
     s({ title: 'ask', status: 'needs-you', state: 'needs-you' }),
+    s({ title: 'soon', status: 'idle', state: 'later' }),
     s({ title: 'fin', status: 'idle', state: 'done' }),
     s({ title: 'gone', status: 'closed', state: 'closed' })
   ]
   it('counts each segment by the card state, All without Closed', () => {
     expect(filterCounts(list)).toEqual({
-      active: 7,
+      active: 8,
       working: 1,
+      later: 1,
       waiting: 4,
       needs: 1,
       done: 1,
@@ -287,6 +289,7 @@ describe('agent filters', () => {
     const t = (f: AgentFilter): string[] => orderAgents(list, f).map((x) => x.title)
     expect(t('working')).toEqual(['w1'])
     expect(t('needs')).toEqual(['ask'])
+    expect(t('later')).toEqual(['soon'])
     expect(t('done')).toEqual(['fin'])
     expect(t('closed')).toEqual(['gone'])
     expect(t('waiting').sort()).toEqual(['ci', 'old idle', 'slot', 'slot2'])
@@ -305,6 +308,7 @@ describe('agent filters', () => {
     expect(AGENT_FILTERS.map((f) => FILTER_LABEL[f])).toEqual([
       'All',
       'Working',
+      'Later',
       'Waiting',
       'Needs you',
       'Done',

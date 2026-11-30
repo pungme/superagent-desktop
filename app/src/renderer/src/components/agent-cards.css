@@ -298,7 +298,7 @@
 .cd-list
   .cd-tree.cards:not(.compact)
   .cr.slim
-  > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow) {
+  > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow):not(.asm-btn) {
   display: none;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline,

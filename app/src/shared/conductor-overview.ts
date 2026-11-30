@@ -11,11 +11,13 @@ export interface OverviewCounts {
   needsFixes?: number
   /** The honest states (shared/conductor-state.ts); absent from an older Mac, then the rest is idle. */
   waiting?: number
+  /** Set aside by hand (Later). Absent on an older Mac. */
+  later?: number
   idle?: number
   done?: number
 }
 
-export type OverviewKind = 'ask' | 'busy' | 'wait' | 'idle' | 'done'
+export type OverviewKind = 'ask' | 'busy' | 'later' | 'wait' | 'idle' | 'done'
 
 export interface OverviewPart {
   kind: OverviewKind
@@ -36,11 +38,13 @@ export function overviewParts(c: OverviewCounts): OverviewPart[] {
   const honest = c.waiting !== undefined || c.done !== undefined
   const waiting = Math.max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
   const done = Math.max(0, c.done ?? 0)
+  const later = Math.max(0, c.later ?? 0)
   const idle = honest ? 0 : Math.max(0, c.total - needs - working)
   const parts: OverviewPart[] = []
   if (needs)
     parts.push({ kind: 'ask', n: needs, label: `${needs} ${needs === 1 ? 'needs' : 'need'} you` })
   if (working) parts.push({ kind: 'busy', n: working, label: `${working} working` })
+  if (later) parts.push({ kind: 'later', n: later, label: `${later} later` })
   if (waiting) parts.push({ kind: 'wait', n: waiting, label: `${waiting} waiting` })
   if (idle) parts.push({ kind: 'idle', n: idle, label: `${idle} idle` })
   if (done) parts.push({ kind: 'done', n: done, label: `${done} done` })

@@ -15,6 +15,9 @@
  *              on, or it simply stopped short. Always with a short reason ("build slot", "e2e run").
  * - done:      a finished report with no task still alive (or marked done); "not on main yet" when
  *              its commits are only on its branch.
+ * - later:     set BY HAND (the person's card menu, or Conductor's conductor_mark_session): work is
+ *              left and nothing runs. It sticks until the agent starts a new turn or it is changed
+ *              again (`handMark`); the automatic rules never move it.
  * - closed:    closed in the Conductor.
  * (`idle` is kept only as a saved judgement and for older Macs; it shows as Waiting.)
  *
@@ -23,10 +26,10 @@
  * and only then the text heuristics below. When the words are not clear, it is Waiting, never Done.
  */
 
-export type AgentState = 'working' | 'needs-you' | 'waiting' | 'idle' | 'done' | 'closed'
+export type AgentState = 'working' | 'needs-you' | 'later' | 'waiting' | 'idle' | 'done' | 'closed'
 
 /** What the last reply says, judged when the turn ends and saved with the agent. */
-export type ReplyState = 'needs-you' | 'waiting' | 'idle' | 'done'
+export type ReplyState = 'needs-you' | 'waiting' | 'idle' | 'done' | 'later'
 
 import { endsOnQuestion } from './ask-block'
 
@@ -267,7 +270,13 @@ export interface StateInput {
   /** Conductor's keep-going note ("Needs you: …" / "Stopped: …"), cleared when it works again. */
   keepNote?: string
   /** The saved state: judged from its last reply, or marked by the person / Conductor. */
-  saved?: { state: ReplyState; why?: string; by?: 'agent' | 'person' | 'conductor' } | null
+  saved?: {
+    state: ReplyState
+    why?: string
+    by?: 'agent' | 'person' | 'conductor'
+    /** A hand mark's one-line note ("still need the iPad check"). */
+    note?: string
+  } | null
   /** Its review: one running is a wait, a failed one is not done. */
   review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
   /** Commits on its branch not yet on main. */
@@ -297,6 +306,9 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
   if (i.generating) return { state: 'working' }
+  // A hand mark sticks (until its next turn clears it): the automatic rules below never move it.
+  const hand = handStatus(i)
+  if (hand) return hand
   // `ask` is an open ask block: its choices are on the card. Nothing else asks the person.
   if (i.ask)
     return {
@@ -319,13 +331,33 @@ export function agentStatus(i: StateInput): AgentStatus {
   return check ? { ...s, check } : s
 }
 
+/** Whether the saved state was set by a person or the Conductor (not judged from a reply). */
+export function handMark(saved: StateInput['saved']): boolean {
+  return saved?.by === 'person' || saved?.by === 'conductor'
+}
+
+/**
+ * What a hand mark says, or null when it leaves the automatic logic in charge (a "needs-you" mark
+ * is only a note: it needs the card's action to be amber). Done, Later and Not finished (waiting /
+ * idle) hold against live tasks, the keeper, a review and the words of its last report.
+ */
+function handStatus(i: StateInput): AgentStatus | null {
+  const sv = i.saved
+  if (!sv || !handMark(sv)) return null
+  // The note is its own line on the card (`ConductorSession.hand.note`), never part of the pill.
+  if (sv.state === 'later') return { state: 'later' }
+  if (sv.state === 'done') return { state: 'done' }
+  if (sv.state === 'idle') return { state: 'waiting', why: 'not finished' }
+  // Conductor's "waiting on CI": its words are the reason.
+  if (sv.state === 'waiting') return { state: 'waiting', why: sv.why?.trim() || 'not finished' }
+  return null
+}
+
 function agentStatusQuiet(
   i: StateInput,
   saved: ReplyState | undefined,
   savedWhy: string | undefined
 ): AgentStatus {
-  const marked = i.saved?.by === 'person' || i.saved?.by === 'conductor'
-  if (marked && saved === 'done') return { state: 'done' }
   // Something of its is still alive or about to happen: not done, whatever the words say.
   if (i.background > 0) {
     const r =
@@ -357,12 +389,13 @@ export function agentState(i: StateInput): AgentState {
 
 /** The legacy four-value status older phones decode: waiting and done read as idle there. */
 export function legacyStatus(s: AgentState): 'working' | 'needs-you' | 'idle' | 'closed' {
-  return s === 'waiting' || s === 'done' ? 'idle' : s
+  return s === 'waiting' || s === 'done' || s === 'later' ? 'idle' : s
 }
 
 export const STATE_WORD: Record<AgentState, string> = {
   'needs-you': 'Needs you',
   working: 'Working',
+  later: 'Later',
   waiting: 'Waiting',
   idle: 'Waiting',
   done: 'Done',

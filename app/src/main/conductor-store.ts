@@ -9,6 +9,9 @@ export interface SavedState {
   why: string
   by: StateBy
   version: number
+  /** A hand mark's one-line note, and when it was set (ms). Absent on a judged state. */
+  note?: string
+  at?: number
 }
 
 /**
@@ -137,7 +140,7 @@ export function listSessions(
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
               conductorKeepOff, conductorNudges, conductorNudgedAt, conductorKeepNote, conductorReview, conductorReviewOf,
-              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorIcon
+              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorStateNote, conductorStateAt, conductorIcon
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -159,6 +162,8 @@ export function listSessions(
     conductorStateWhy: string | null
     conductorStateBy: string | null
     conductorStateVersion: number | null
+    conductorStateNote?: string | null
+    conductorStateAt?: number | null
     conductorIcon: string | null
   }[]
   return rows
@@ -278,12 +283,14 @@ export function setKeepNote(db: Db, chatId: string, note: string): void {
   db.prepare('UPDATE chats SET conductorKeepNote = ? WHERE id = ?').run(note.slice(0, 300), chatId)
 }
 
-const REPLY_STATES = ['needs-you', 'waiting', 'idle', 'done']
+const REPLY_STATES = ['needs-you', 'waiting', 'idle', 'done', 'later']
 function parseSaved(r: {
   conductorState: string | null
   conductorStateWhy: string | null
   conductorStateBy: string | null
   conductorStateVersion: number | null
+  conductorStateNote?: string | null
+  conductorStateAt?: number | null
 }): SavedState | null {
   if (!r.conductorState || !REPLY_STATES.includes(r.conductorState)) return null
   const by = r.conductorStateBy
@@ -291,7 +298,13 @@ function parseSaved(r: {
     state: r.conductorState as ReplyState,
     why: r.conductorStateWhy ?? '',
     by: by === 'person' || by === 'conductor' ? by : 'agent',
-    version: r.conductorStateVersion ?? 0
+    version: r.conductorStateVersion ?? 0,
+    ...(by === 'person' || by === 'conductor'
+      ? {
+          ...(r.conductorStateNote ? { note: r.conductorStateNote } : {}),
+          ...(r.conductorStateAt ? { at: r.conductorStateAt } : {})
+        }
+      : {})
   }
 }
 
@@ -299,17 +312,37 @@ function parseSaved(r: {
 export function setState(
   db: Db,
   chatId: string,
-  s: { state: ReplyState; why: string; by: StateBy; version: number }
+  s: { state: ReplyState; why: string; by: StateBy; version: number; note?: string; at?: number }
 ): void {
+  const hand = s.by !== 'agent'
   db.prepare(
-    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ? WHERE id = ?'
-  ).run(s.state, s.why.slice(0, 200), s.by, s.version, chatId)
+    'UPDATE chats SET conductorState = ?, conductorStateWhy = ?, conductorStateBy = ?, conductorStateVersion = ?, conductorStateNote = ?, conductorStateAt = ? WHERE id = ?'
+  ).run(
+    s.state,
+    s.why.slice(0, 200),
+    s.by,
+    s.version,
+    hand ? (s.note?.trim().slice(0, 140) ?? '') : '',
+    hand ? (s.at ?? Date.now()) : null,
+    chatId
+  )
+}
+
+/** The hand mark a chat carries now (person or Conductor), or null: judged states are not marks. */
+export function getHandMark(db: Db, chatId: string): SavedState | null {
+  const r = db
+    .prepare(
+      'SELECT conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorStateNote, conductorStateAt FROM chats WHERE id = ?'
+    )
+    .get(chatId) as Parameters<typeof parseSaved>[0] | undefined
+  const sv = r ? parseSaved(r) : null
+  return sv && sv.by !== 'agent' ? sv : null
 }
 
 /** Its next turn starts: a mark and Conductor's note no longer hold (the turn end judges again). */
 export function clearMarks(db: Db, chatId: string): void {
   db.prepare(
-    "UPDATE chats SET conductorKeepNote = '', conductorStateBy = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'agent' ELSE conductorStateBy END, conductorState = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'idle' ELSE conductorState END WHERE id = ? AND conductorParentId IS NOT NULL"
+    "UPDATE chats SET conductorKeepNote = '', conductorStateNote = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN '' ELSE conductorStateNote END, conductorStateAt = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN NULL ELSE conductorStateAt END, conductorStateBy = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'agent' ELSE conductorStateBy END, conductorState = CASE WHEN conductorStateBy IN ('person', 'conductor') THEN 'idle' ELSE conductorState END WHERE id = ? AND conductorParentId IS NOT NULL"
   ).run(chatId)
 }
 

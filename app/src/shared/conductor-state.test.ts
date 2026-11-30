@@ -371,3 +371,70 @@ describe('Needs you = a request with choices, only', () => {
     expect(endsOnQuestion('```ask\n{"question":"x?","options":[{"label":"a"}]}\n```')).toBeNull()
   })
 })
+
+describe('hand-set states', () => {
+  const hand = (state: 'later' | 'done' | 'idle', note?: string): Partial<StateInput> => ({
+    saved: { state, why: `marked ${state} by you`, by: 'person', note }
+  })
+
+  it('Later holds against everything the automatic logic says', () => {
+    const c = (extra: Partial<StateInput>): string =>
+      agentStatus({ ...base, ...hand('later', 'still need the iPad check'), ...extra }).state
+    expect(c({})).toBe('later')
+    expect(c({ background: 2 })).toBe('later')
+    expect(c({ keeperPending: true })).toBe('later')
+    expect(c({ review: 'reviewing' })).toBe('later')
+    expect(c({ keepNote: 'Needs you: x' })).toBe('later')
+    expect(c({ unmerged: 3 })).toBe('later')
+    expect(c({ ask: true })).toBe('later')
+    expect(c({ reply: 'Pushed to main. DONE' })).toBe('later')
+  })
+
+  it('stays until a new turn: running, a closed card or an approval still win, a cleared mark is judged again', () => {
+    expect(agentState({ ...base, ...hand('later'), generating: true })).toBe('working')
+    expect(agentState({ ...base, ...hand('later'), approval: true })).toBe('needs-you')
+    expect(agentState({ ...base, ...hand('later'), closed: true })).toBe('closed')
+    // The new turn cleared the mark (by agent, idle): the words decide again.
+    expect(agentState({ ...base, saved: { state: 'idle', why: '', by: 'agent' } })).toBe('waiting')
+    expect(agentState({ ...base, saved: { state: 'done', why: '', by: 'agent' } })).toBe('done')
+  })
+
+  it('Not finished is Waiting with a plain reason, Finished is Done even with live tasks', () => {
+    expect(
+      agentStatus({
+        ...base,
+        ...hand('idle', 'n'),
+        saved: { state: 'idle', by: 'conductor', note: 'n' }
+      })
+    ).toEqual({ state: 'waiting', why: 'not finished' })
+    expect(agentStatus({ ...base, ...hand('done'), background: 1, unmerged: 2 })).toEqual({
+      state: 'done'
+    })
+  })
+
+  it('a judged state is never a mark: a status line DONE still yields to live tasks', () => {
+    expect(
+      agentState({ ...base, saved: { state: 'done', why: 'x', by: 'agent' }, background: 1 })
+    ).toBe('waiting')
+  })
+
+  it('Later sits between Working and Waiting in the list, has its own segment, and reads Waiting/idle on old phones', () => {
+    const l = card('l', hand('later'))
+    const w = card('w', {})
+    const wk = card('wk', { generating: true })
+    const n = card('n', { approval: true })
+    const d = card('d', { saved: { state: 'done', by: 'agent' } })
+    expect(orderAgents([d, w, l, wk, n], 'active').map((x) => x.title)).toEqual([
+      'n',
+      'wk',
+      'l',
+      'w',
+      'd'
+    ])
+    expect(orderAgents([d, w, l, wk, n], 'later').map((x) => x.title)).toEqual(['l'])
+    expect(groupOf(l)).toBe('later')
+    expect(stateLabel(l)).toBe('Later')
+    expect(l.status).toBe('idle')
+    expect(groupSessions([w, l]).map((g) => g.key)).toEqual(['later', 'waiting'])
+  })
+})

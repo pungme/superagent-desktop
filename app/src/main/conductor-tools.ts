@@ -68,6 +68,7 @@ import {
   setSessionIcon,
   setSummary,
   setState,
+  getHandMark,
   setKeepNote,
   clearMarks,
   type SessionRow,
@@ -293,6 +294,24 @@ function statusOfRow(
     reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined
   })
 }
+/** The one way a state is set by hand: the card's ⋯ menu (person) and conductor_mark_session. */
+export function setHandState(
+  chatId: string,
+  state: 'done' | 'later' | 'waiting' | 'needs-you' | 'idle',
+  by: 'person' | 'conductor',
+  note?: string,
+  why?: string
+): void {
+  setState(getDb(), chatId, {
+    state,
+    why: why ?? `marked ${state} by ${by === 'person' ? 'you' : 'Conductor'}`,
+    by,
+    version: STATE_RULES_VERSION,
+    note: note?.replace(/\s+/g, ' ').trim(),
+    at: Date.now()
+  })
+}
+
 function stateOfRow(r: SessionRow): AgentState {
   return statusOfRow(r).state
 }
@@ -894,8 +913,11 @@ export function watchConductor(
           // Conductor's note was about the turn before; the keeper looks at this one afresh.
           setKeepNote(getDb(), chatId, '')
           // Where it stands now, from what it said: done only when it reported the task finished.
-          const j = judgeReply(text)
-          setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
+          // A hand mark set during this turn holds: only a new turn (a user event) clears it.
+          if (!getHandMark(getDb(), chatId)) {
+            const j = judgeReply(text)
+            setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
+          }
           recordSession(chatId)
           // Done now: its folder goes after the grace, if it is safe.
           pokeFolderCleanup()
@@ -1378,11 +1400,22 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
 function stateFields(
   r: SessionRow,
   unmerged?: number
-): Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'check'> {
+): Pick<ConductorSession, 'status' | 'state' | 'stateWhy' | 'check' | 'hand'> {
   const { state, why, check } = statusOfRow(r, unmerged)
+  const sv = r.saved
   return {
     status: legacyStatus(state),
     state,
+    ...(sv && (sv.by === 'person' || sv.by === 'conductor') && sv.state !== 'needs-you'
+      ? {
+          hand: {
+            state: sv.state as 'done' | 'later' | 'idle' | 'waiting',
+            by: sv.by,
+            note: sv.note,
+            at: sv.at
+          }
+        }
+      : {}),
     ...(why ? { stateWhy: why } : {}),
     ...(check ? { check } : {})
   }
@@ -2518,22 +2551,18 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_mark_session',
     {
       description:
-        "Set where a session stands when its own report does not say it: 'done' (the person confirmed it is finished, or you checked it is pushed/merged/released/answered and nothing is open), 'waiting' (on CI, a deploy, someone's reply), 'needs-you' (a decision or go from the person), or 'idle'. Never mark done while something is running, unverified or waiting for a go. Its next turn judges again.",
+        "Set where a session stands when its own report does not say it: 'done' (the person confirmed it is finished, or you checked it is pushed/merged/released/answered and nothing is open), 'later' (work is left but nothing runs: set aside; give a short note), 'waiting' (on CI, a deploy, someone's reply), 'needs-you' (a decision or go from the person), or 'idle' (not finished). This is the same mechanism as the person's ⋯ menu on a card. Never mark done while something is running, unverified or waiting for a go. The mark holds until the agent starts a new turn or someone changes it; a state the person set by hand is theirs, so do not override it unless they ask. Optional note: one line shown on the card.",
       inputSchema: {
         ...sessionRef,
-        state: z.enum(['done', 'waiting', 'needs-you', 'idle']),
-        why: z.string().max(200).optional()
+        state: z.enum(['done', 'later', 'waiting', 'needs-you', 'idle']),
+        why: z.string().max(200).optional(),
+        note: z.string().max(140).optional()
       }
     },
-    async ({ ticket, chatId, state, why }) => {
+    async ({ ticket, chatId, state, why, note }) => {
       const s = find({ ticket, chatId })
       if (!s) return notFound()
-      setState(getDb(), s.chatId, {
-        state,
-        why: why ?? `marked ${state} by Conductor`,
-        by: 'conductor',
-        version: STATE_RULES_VERSION
-      })
+      setHandState(s.chatId, state, 'conductor', note, why)
       refresh()
       return said(`Marked ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" ${state}.`, false, s.chatId)
     }
@@ -2708,6 +2737,7 @@ export interface ConductorOverview {
   /** Agents waiting on something outside (CI, a deploy, a reply), idle, and done: the same states as
    *  the list (shared/conductor-state.ts). Absent on older Macs; older phones ignore them. */
   waiting?: number
+  later?: number
   idle?: number
   done?: number
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
@@ -2762,6 +2792,7 @@ export function conductorOverview(): ConductorOverview[] {
       needsYou: count('needs-you'),
       working: count('working'),
       waiting: count('waiting'),
+      later: count('later'),
       idle: count('idle'),
       done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
@@ -2984,18 +3015,16 @@ export function registerConductorIpc(): void {
     return ok
   })
   // The person marks an agent done (or not done) from its card.
-  ipcMain.handle('conductor:mark', (_e, ws: string, chatId: string, state: unknown) => {
-    const st = state === 'done' ? 'done' : 'idle'
-    if (!conductorOfWorker(getDb(), String(chatId))) return false
-    setState(getDb(), String(chatId), {
-      state: st,
-      why: st === 'done' ? 'marked done by you' : 'marked not done by you',
-      by: 'person',
-      version: STATE_RULES_VERSION
-    })
-    changed(String(ws))
-    return true
-  })
+  ipcMain.handle(
+    'conductor:mark',
+    (_e, ws: string, chatId: string, state: unknown, note?: unknown) => {
+      const st = state === 'done' ? 'done' : state === 'later' ? 'later' : 'idle'
+      if (!conductorOfWorker(getDb(), String(chatId))) return false
+      setHandState(String(chatId), st, 'person', typeof note === 'string' ? note : undefined)
+      changed(String(ws))
+      return true
+    }
+  )
   ipcMain.handle('conductor:disconnect', (_e, ws: string, chatId: string) => {
     disconnectChat(getDb(), String(chatId))
     changed(String(ws))

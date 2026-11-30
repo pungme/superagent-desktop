@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
 import {
+  clearMarks,
   closeSession,
+  getHandMark,
+  setState,
   conductorMarks,
   forget,
   memoryIndex,
@@ -42,7 +45,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT,
-      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorIcon TEXT);
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT);
     INSERT INTO workspaces (id) VALUES ('w1'), ('w2');
   `)
 })
@@ -186,5 +189,52 @@ describe('memory keys are one per topic', () => {
     expect(rows[0].text).toBe('own section, no tabs')
     expect(forget(db, 'w1', 'SIDEBAR')).toBe(true)
     expect(recall(db, 'w1', { query: 'sidebar' })).toHaveLength(0)
+  })
+})
+
+describe('hand-set states (sticky until a new turn)', () => {
+  const setup = (): string => {
+    const x = addChat('w1', 'X')
+    enableConductor(db, 'w1', { adoptChatIds: [x], makeMain: () => addChat('w1') })
+    return x
+  }
+
+  it('keeps the note and when it was set, for a person or the Conductor only', () => {
+    const x = setup()
+    setState(db, x, {
+      state: 'later',
+      why: 'marked later by you',
+      by: 'person',
+      version: 3,
+      note: '  still need the iPad check ',
+      at: 1234
+    })
+    const r = listSessions(db, 'w1')[0]
+    expect(r.saved).toMatchObject({
+      state: 'later',
+      by: 'person',
+      note: 'still need the iPad check',
+      at: 1234
+    })
+    expect(getHandMark(db, x)?.state).toBe('later')
+    // A judged state carries no note or time and is not a mark.
+    setState(db, x, { state: 'done', why: 'status line: DONE', by: 'agent', version: 3, note: 'x' })
+    expect(listSessions(db, 'w1')[0].saved?.note).toBeUndefined()
+    expect(getHandMark(db, x)).toBeNull()
+  })
+
+  it('a new turn (clearMarks) drops the mark, its note and its time; a judged state stays', () => {
+    const x = setup()
+    setState(db, x, { state: 'later', why: 'w', by: 'conductor', version: 3, note: 'n' })
+    clearMarks(db, x)
+    expect(getHandMark(db, x)).toBeNull()
+    expect(
+      db
+        .prepare('SELECT conductorStateNote AS n, conductorStateAt AS a FROM chats WHERE id = ?')
+        .get(x)
+    ).toEqual({ n: '', a: null })
+    setState(db, x, { state: 'done', why: 'status line: DONE', by: 'agent', version: 3 })
+    clearMarks(db, x)
+    expect(listSessions(db, 'w1')[0].saved?.state).toBe('done')
   })
 })
