@@ -2664,7 +2664,9 @@ button {
 }
 /* Play the arrival animation only the first time a message mounts, not every
    time it scrolls back into the window. */
-.easy-vrow.no-anim .easy-msg {
+.easy-vrow.no-anim .easy-msg,
+.easy-vrow.no-anim .easy-receipt,
+.easy-vrow.no-anim .easy-toollist {
   animation: none;
 }
 
@@ -18815,6 +18817,11 @@ button.easy-run-agent {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 6px;
+  /* Never wider than the message column: a long title or brief ends in an
+     ellipsis inside the card, it does not push the card past the edge. */
+  min-width: 0;
+  max-width: 100%;
+  align-self: stretch;
 }
 .easy-receipt {
   display: inline-flex;
@@ -18854,10 +18861,19 @@ button.easy-run-agent {
   padding-left: 0;
 }
 .easy-receipt {
+  display: flex;
   flex-direction: column;
   align-items: stretch;
   gap: 3px;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  width: 100%;
+}
+.easy-tools:has(> .easy-receipt),
+.easy-toolgroup:has(.easy-receipts) {
+  min-width: 0;
+  width: 85%;
 }
 .easy-receipt-head {
   display: flex;
@@ -18933,6 +18949,8 @@ button.easy-run-agent {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .easy-receipt-preview.open {
   white-space: pre-wrap;
@@ -18950,6 +18968,11 @@ button.easy-run-agent {
 }
 .easy-receipt.new {
   animation: cd-spawn 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .easy-receipt.new {
+    animation: none;
+  }
 }
 .easy-receipt-move {
   position: relative;

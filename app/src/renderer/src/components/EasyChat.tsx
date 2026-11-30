@@ -84,6 +84,7 @@ import { visibleTimeIds } from '../lib/message-time-groups'
 import { fmtTokens } from '../lib/format-tokens'
 import { newTokens, processedTokens } from '../lib/token-usage'
 import { useAnimatedNumber } from '../lib/animated-number'
+import { seenRows, settleSeen } from '../lib/seen-rows'
 import { dictatingInto, useDictation } from '../lib/dictation'
 import { redirectTarget } from '../lib/background'
 import {
@@ -6014,13 +6015,18 @@ export const EasyChat = memo(function EasyChat({
   // which message rows have already been mounted; a row already seen renders
   // with the animation off. Marking happens post-commit so React's double
   // render in dev doesn't pre-mark a row before its first real paint.
-  const animatedRef = useRef<Set<string>>(new Set())
-  useEffect(() => {
-    animatedRef.current = new Set()
-  }, [chatId])
+  // Kept per chat for the life of the window, not per mount: opening the Conductor, coming back
+  // from an agent, another project or a refocus remounts this chat, and rows that were already in
+  // the transcript must not play their entrance again. The first draw of a chat that has rows is
+  // its baseline (all of it counts as seen); only rows that arrive after it animate, once.
+  const animatedRef = useRef<Set<string>>(seenRows(chatId))
+  if (animatedRef.current !== seenRows(chatId)) animatedRef.current = seenRows(chatId)
+  const seenLenRef = useRef(0)
+  settleSeen(chatId, rowKeys, seenLenRef.current)
+  seenLenRef.current = rowKeys.length
   useEffect(() => {
     for (const vi of virtualizer.getVirtualItems()) {
-      if (vrows[vi.index]?.kind === 'msg') animatedRef.current.add(rowKeys[vi.index])
+      if (vrows[vi.index]) animatedRef.current.add(rowKeys[vi.index])
     }
   })
 
@@ -6960,7 +6966,7 @@ export const EasyChat = memo(function EasyChat({
                 const row = vrows[vi.index]
                 const key = rowKeys[vi.index]
                 const found = flashRow === vi.index
-                const seen = row.kind === 'msg' && animatedRef.current.has(key)
+                const seen = animatedRef.current.has(key)
                 return (
                   <div
                     key={key}
