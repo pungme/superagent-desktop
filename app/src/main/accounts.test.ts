@@ -1287,10 +1287,22 @@ describe('a Conductor agent follows its Main chat\'s account (2026-11-29)', () =
     expect(a.moved).toHaveLength(2)
   })
 
-  it('an old pick of its own no longer holds while Main has room', () => {
+  it('an old pick of its own no longer holds once Main moves', () => {
     const a = setup()
     pickChatAccount('worker1', a.admin)
     pickChatAccount('main', a.campaigns)
+    expect(accountForChat('claude', 'worker1').name).toBe('campaigns@')
+  })
+
+  it("the Conductor's own move of an agent holds while Main stays put (conductor_set_account)", () => {
+    const a = setup()
+    pickChatAccount('main', a.campaigns)
+    pickChatAccount('worker1', a.admin)
+    expect(accountForChat('claude', 'worker1').name).toBe('admin@')
+    expect(accountForChat('claude', 'worker2').name).toBe('campaigns@')
+    // That account runs out: it moves on by itself, no pick left in the way.
+    const n = reportLimit('worker1', 'claude', a.admin, Date.now() + 3_600_000)
+    expect(n.switchedTo).not.toBeNull()
     expect(accountForChat('claude', 'worker1').name).toBe('campaigns@')
   })
 

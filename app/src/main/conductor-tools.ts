@@ -2494,7 +2494,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_set_account',
     {
       description:
-        'Move a session (agent) to another account of its agent, from its next turn; the conversation carries on under the new account. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). If the session ended on a usage-limit message ("You\'ve hit your weekly limit…"), the instruction it was given is sent again on the new account. Sessions run on your own (Main) account while it has room and follow it when it changes, so use this only when a session is stuck on a limit; Superagent moves it by itself first and tells it to carry on where it stopped, so never ask the person whether to switch accounts or "continue on the best account": it is not their decision to make. "all_limited": true moves every session stuck on a limit at once.',
+        'Move an agent to another account of its agent and keep it going. account: an account name ("campaigns@"), its id, or "best" (the preferred account while it has room, else the one with the most room). Stopped on a usage limit ("You\'ve hit your 5-hour limit…") or waiting for a reset: it moves now and is told to carry on exactly where it stopped (the same conversation, not the brief again). Idle: its next turn runs there. Mid-run: the turn finishes where it started and the agent restarts on the new account right after; it is never cut off. Agents otherwise run on your (Main) account while it has room and follow it when it changes, and Superagent moves an agent cut off by a limit by itself; use this when one still sits on a limit message, or to put an agent on a particular account. Never ask the person whether to switch accounts or "continue on the best account": it is not their decision, just do it. "all_limited": true moves every agent stuck on a limit at once.',
       inputSchema: {
         ...sessionRef,
         account: z.string().min(1).max(120).default('best'),
@@ -2519,7 +2519,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
       const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
       return said(
-        `${label} is on ${r.account!.name}${r.resent ? '; the instruction it was cut off on was sent again' : r.how === 'next-turn' ? ' from its next turn' : ''}.`,
+        `${label} is on ${r.account!.name}${
+          r.resent
+            ? ' and carries on where it stopped'
+            : r.how === 'next-turn'
+              ? isGenerating(s.chatId)
+                ? '; its running turn finishes first, then it restarts there'
+                : ' from its next turn'
+              : ''
+        }.`,
         false,
         s.chatId
       )

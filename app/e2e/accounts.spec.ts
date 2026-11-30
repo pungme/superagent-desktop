@@ -253,6 +253,10 @@ test('an account running dry moves its chat with one quiet line, no card, and pi
     )
     .toBe(workId)
 
+  // The notice above is synthetic: main never marked the login out, so the chat would start
+  // on it again. The real switch, end to end, is limit-switch.spec.ts; here the chat is put on
+  // Work the way the phone does, for the pill and menus below.
+  await window.evaluate(([c, w]) => window.cove.accountsPick(c, w), [chatId, workId] as const)
   // The chat says which account it is on, under the composer…
   const pill = window.locator('.easy-control-btn:visible', { hasText: 'Account' })
   await expect(pill).toContainText('Work')

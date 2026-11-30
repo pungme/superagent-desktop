@@ -473,13 +473,16 @@ export function accountForChat(
   // A Conductor agent runs on its Main chat's account while that has room, and so stays
   // in step when Main moves. Only when Main's account is out does the agent go its own
   // way (moved by its limit, else the best). There is no per-agent control any more.
-  const followed = chatId ? followedAccount(provider, chatId) : null
-  if (followed) return followed
   const f = load()
   const all = listAccounts(provider)
   const pinned = chatId ? all.find((a) => a.id === f.chats[chatId]) : undefined
-  // Picked by hand: that one, while it has allowance.
+  // Picked on purpose (the Conductor's conductor_set_account, the phone): that one, while
+  // it has allowance, until Main itself moves (announceMainMoved drops the pick). It beats
+  // following Main: otherwise Main's move of an agent was undone at its next start whenever
+  // Main's own account still had room.
   if (pinned && chatId && f.picked[chatId] && !pinned.limitedUntil) return pinned
+  const followed = chatId ? followedAccount(provider, chatId) : null
+  if (followed) return followed
   // Moved there because the account before ran out: it stays while it has room. The
   // order used to be walked again here, so a chat announced as "continuing on
   // campaigns@" started on the first account in the order that was not yet marked,
@@ -540,7 +543,19 @@ function followedAccount(provider: AgentProvider, chatId: string): Account | nul
 /** Tell the followers of a Main chat that its account changed. */
 function announceMainMoved(chatId: string, accountId: string): void {
   try {
-    if (follow && follow.workersOf(chatId).length) follow.mainMoved(chatId, accountId)
+    const workers = follow ? follow.workersOf(chatId) : []
+    if (follow && workers.length) {
+      // Main moved: its agents follow it again, whatever was picked for one of them before.
+      const f = load()
+      let dropped = false
+      for (const w of workers)
+        if (f.picked[w]) {
+          delete f.picked[w]
+          dropped = true
+        }
+      if (dropped) save()
+      follow.mainMoved(chatId, accountId)
+    }
   } catch {
     // Following is a convenience: a failure here must not stop the move itself.
   }

@@ -92,6 +92,15 @@ describe('conductor helpers', () => {
     expect(p).toContain('data structures')
   })
 
+  it('tells Main to switch an agent stopped on a usage limit itself, never to ask (2026-11-30)', () => {
+    for (const mode of ['auto', 'confirm'] as const) {
+      const p = conductorPrompt(mode)
+      expect(p).toContain('Usage limits are yours to handle')
+      expect(p).toMatch(/conductor_set_account for it with account "best"/)
+      expect(p).toMatch(/Do not ask the person whether to switch accounts/)
+    }
+  })
+
   it('says which routing mode applies', () => {
     expect(conductorPrompt('confirm')).toContain('Routing is Confirm')
     expect(conductorPrompt('auto')).toContain('Routing is Auto')

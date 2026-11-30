@@ -391,7 +391,11 @@ switch in the desk toolbar or ⌘⇧B; ⌘J opens the box, ⌘⇧J the whole cha
   their turn end (`followMain`, `followAccount` in agent.ts, one quiet `↻ Switched to … with the
   Conductor` line). There is no per-agent account control in the UI any more (removed
   2026-11-29); `conductor_set_account` (agent + account or "best", `all_limited`) stays for
-  Main (never to ask the person), the card says one quiet line ("Carrying on on the best
+  Main (never to ask the person; the prompt's "Usage limits are yours to handle" rule tells Main to
+  call it with "best" for an agent still sitting on a limit message). Stopped or held: it moves now
+  and sends the carry-on. Mid-run: never cut, the turn finishes and the agent restarts on the new
+  account right after (`moveAfterTurn`, `moveAtTurnEnd` in agent.ts). Its pick beats following
+  Main until Main itself moves (`announceMainMoved` drops the workers' picks). The card says one quiet line ("Carrying on on the best
   account…", or when every account is out, the time it resumes), and a 10 s keeper check after a
   worker ends on the line (`checkMovedOffLimit`) moves it if the switch missed it and counts as a
   keep-going nudge.

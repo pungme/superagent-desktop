@@ -97,8 +97,13 @@ interface AgentSession {
   lastInit?: Record<string, unknown>
   /** What was last sent, so a chat no window has open can send it again after a limit. */
   lastSend?: { text: string; images: AgentImage[]; midTurn?: boolean }
-  /** A turn is running: from a message going in until its `result`. */
+  /** A turn is running: from a message going in (or the agent speaking again) until its `result`. */
   inTurn?: boolean
+  /**
+   * Moved to this account while a turn was running (conductor_set_account mid-run): the
+   * turn finishes where it started and the agent restarts on this account right after.
+   */
+  moveAfterTurn?: string
   /** The account this run is on (its CLAUDE_CONFIG_DIR / token / CODEX_HOME). */
   accountId?: string
   provider?: AgentProvider
@@ -514,6 +519,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // The CLI's own "You've hit your 5-hour limit" arrives as an ordinary reply, and
       // a turn can end on it as a success: remember that it was the last word.
       if (event?.type === 'assistant') {
+        const speaking = sessions.get(id)
+        if (speaking) speaking.inTurn = true
         const msg = event.message as { model?: string } | undefined
         if (msg?.model === '<synthetic>' && limitFromEvent(event)) limits.limitSaid()
         else limits.said()
@@ -529,6 +536,9 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         const ended = sessions.get(id)
         if (ended) ended.inTurn = false
         const out = limits.result(event)
+        // Moved mid-run and the turn ended well: restart on the new account now. (A turn
+        // that ended on a limit is carried on below by carryOnAfterLimit instead.)
+        if (ended?.moveAfterTurn && !out) moveAtTurnEnd(id, ended.moveAfterTurn)
         if (out)
           agentLog(
             'limit-acted',
@@ -942,16 +952,44 @@ export function applyAccountMove(
     // The window restarts its own agent: with the carry-on when it ended on a limit.
     if (resend && carry)
       broadcastToWindows('accounts:resume', { chatId, text: carry.text, quiet: carry.quiet })
-    else broadcastToWindows('accounts:picked', { chatId, accountId })
+    else if (busy) {
+      // Mid-run: the turn finishes where it started; the window restarts it right after.
+      s.moveAfterTurn = accountId
+      return 'next-turn'
+    } else broadcastToWindows('accounts:picked', { chatId, accountId })
     return 'window'
   }
-  if (s && busy) return 'next-turn'
+  if (s && busy && !resend) {
+    // Mid-run: never cut a working turn; it restarts on the new account when it ends.
+    s.moveAfterTurn = accountId
+    return 'next-turn'
+  }
   if (s) stopAgent(s.id, 'account changed')
   if (resend && carry && resendWithoutWindow) {
     resendCarryOn(chatId, carry)
     return 'restarted'
   }
   return s ? 'restarted' : 'next-turn'
+}
+
+/** The restart a mid-run move waited for: never while another turn has started. */
+function moveAtTurnEnd(id: string, accountId: string): void {
+  const s = sessions.get(id)
+  if (!s) return
+  s.moveAfterTurn = undefined
+  setTimeout(() => {
+    const now = sessions.get(id)
+    if (!now || now.killed) return
+    if (now.inTurn) {
+      // A queued message started the next turn: wait for that one to end.
+      now.moveAfterTurn = accountId
+      return
+    }
+    agentLog('account-move', id, `chat=${now.chatId ?? '-'} to=${accountId} at=turn-end`)
+    if (now.owner && !now.owner.isDestroyed())
+      broadcastToWindows('accounts:picked', { chatId: now.chatId, accountId })
+    else stopAgent(id, 'account changed at the end of its turn')
+  }, 600)
 }
 
 /**

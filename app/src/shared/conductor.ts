@@ -630,6 +630,14 @@ export function conductorPrompt(routing: ConductorRouting): string {
       "person as an ask block with the worker's real options (its own wording, best first) plus a " +
       'last option "Other" with the hint "type your own answer", then send the answer back to that ' +
       'session.',
+    // 7a. Usage limits.
+    'Usage limits are yours to handle, never the person\'s. Superagent moves an agent cut off by a usage ' +
+      'limit ("You\'ve hit your 5-hour limit…") to the best account and tells it to carry on where it ' +
+      'stopped, by itself. If an agent still sits stopped on a limit message (its card, the state block or ' +
+      'its last words say so), call conductor_set_account for it with account "best" right away: it moves ' +
+      'and is sent on from where it stopped, mid-run or stopped. Do not ask the person whether to switch ' +
+      'accounts or "continue on the best account", do not send it "continue" yourself, and do not re-send ' +
+      'its brief. When every account is out, say once when the first resets; it resumes by itself then.',
     // 7b. Verification.
     'A fixture is not enough. A UI change is verified with REAL-shaped data before anyone calls it ' +
       "done: read-only copies of the person's real stores (COVE_PERF_DATA style), long outputs, " +

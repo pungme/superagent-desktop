@@ -107,6 +107,8 @@ interface Rig {
   log: () => string
   ws: string
   done: () => Promise<void>
+  /** Calls one of Main's own tools over HTTP, the way Claude Code calls them. */
+  tool: (name: string, args: Record<string, unknown>) => Promise<string>
 }
 
 async function rig(plan: Record<string, string>): Promise<Rig> {
@@ -115,6 +117,7 @@ async function rig(plan: Record<string, string>): Promise<Rig> {
   const fake = mkdtempSync(join(tmpdir(), 'cove-lim-cli-'))
   const home = mkdtempSync(join(tmpdir(), 'cove-lim-home-'))
   const runLog = join(fake, 'runs.log')
+  const urlFile = join(data, 'mcp-url.txt')
   const planFile = join(fake, 'plan.json')
   writeFileSync(planFile, JSON.stringify(plan))
   writeFileSync(join(home, '.zshrc'), `export PATH="${fake}:$PATH"\n`)
@@ -132,6 +135,7 @@ async function rig(plan: Record<string, string>): Promise<Rig> {
       COVE_USER_DATA: data,
       COVE_E2E_PROJECT: proj,
       COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
+      COVE_E2E_MCP_URL_FILE: urlFile,
       FAKE_LOG: runLog,
       FAKE_PLAN: planFile,
       HOME: home,
@@ -169,6 +173,20 @@ async function rig(plan: Record<string, string>): Promise<Rig> {
     log: () => {
       const f = join(data, 'agents.log')
       return existsSync(f) ? readFileSync(f, 'utf8') : ''
+    },
+    tool: async (name, args) => {
+      const mainId = await page.evaluate((w) => window.cove.conductorMainId(w), ws)
+      const url = readFileSync(urlFile, 'utf8').trim()
+      const res = await fetch(`${url}?ws=${encodeURIComponent(ws)}&chat=${encodeURIComponent(mainId ?? '')}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+      })
+      const text = await res.text()
+      const json = text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)
+      const msg = JSON.parse(json) as { result?: { content: { text?: string }[] }; error?: { message: string } }
+      if (msg.error) throw new Error(msg.error.message)
+      return msg.result!.content.map((c) => c.text ?? '').join('\n')
     },
     done: async () => {
       await app.close()
@@ -359,8 +377,10 @@ test('Conductor: with every account out it waits once, asks nothing, and carries
     // carries on, without anyone pressing anything.
     await r.page.evaluate((t) => window.cove.accountsAddClaude('campaigns@', t), TOKEN_B)
     r.plan({ login: 'weekly', aaaaaa: '5h', bbbbbb: 'ok' })
-    const moved = await r.page.evaluate((id) => window.cove.conductorSetAccount(id, 'best'), a)
-    expect(moved.ok).toBe(true)
+    // Main's own tool, as the prompt tells it to: no question, it moves and is sent on.
+    const said = await r.tool('conductor_set_account', { chatId: a, account: 'best' })
+    expect(said).toContain('campaigns@')
+    expect(said).toContain('carries on where it stopped')
     await expect
       .poll(() => r.runs().map((x) => x.who).slice(-1)[0], { timeout: 30_000, message: r.log().slice(-3000) })
       .toBe('bbbbbb')
@@ -370,6 +390,45 @@ test('Conductor: with every account out it waits once, asks nothing, and carries
         timeout: 20_000
       })
       .toContain('Done on bbbbbb. Picked up: Fix the sidebar icons')
+  } finally {
+    await r.done()
+  }
+})
+
+test("Conductor: Main's conductor_set_account moves an agent mid-run without cutting its turn, and the next turn runs there with its context", async () => {
+  test.setTimeout(120_000)
+  const r = await rig({ login: 'slow', aaaaaa: 'ok' })
+  try {
+    const { a } = await r.page.evaluate(async (ws) => {
+      const a = await window.cove.chatCreate(ws)
+      await window.cove.conductorEnable(ws, [a])
+      return { a }
+    }, r.ws)
+    await r.page.evaluate((id) => window.cove.conductorSend(id, 'Write the release notes'), a)
+    await expect.poll(() => r.runs().map((x) => x.who), { timeout: 40_000 }).toEqual(['login'])
+    // Mid-run: the tool moves it, but its turn is not cut.
+    const said = await r.tool('conductor_set_account', { chatId: a, account: 'Second account' })
+    expect(said).toContain('Second account')
+    expect(said).toContain('finishes first')
+    await expect
+      .poll(() => r.page.evaluate((id) => window.cove.chatLoad(id), a).then((t) => String(t)), {
+        timeout: 20_000
+      })
+      .toContain('Done on login. Picked up: Write the release notes')
+    // It restarted on the new account at the end of the turn; the next message runs there,
+    // in the same conversation.
+    await expect.poll(() => r.log(), { timeout: 10_000 }).toMatch(/account changed at the end of its turn/)
+    await r.page.evaluate((id) => window.cove.conductorSend(id, 'Add the date'), a)
+    await expect
+      .poll(() => r.runs().map((x) => x.who), { timeout: 30_000 })
+      .toEqual(['login', 'aaaaaa'])
+    expect(r.runs()[1].resumed).toBe(r.runs()[0].resumed ?? r.runs()[1].resumed)
+    expect(r.runs()[1].resumed).toMatch(/^s-/)
+    await expect
+      .poll(() => r.page.evaluate((id) => window.cove.chatLoad(id), a).then((t) => String(t)), {
+        timeout: 20_000
+      })
+      .toContain('Done on aaaaaa. Picked up: Write the release notes')
   } finally {
     await r.done()
   }
