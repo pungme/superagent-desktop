@@ -1748,7 +1748,8 @@ const stoppedAt = new Map<string, number>()
 // dot's. Registered after start-up: agent.ts and this module import each other, so agentBus does
 // not exist yet while this file first runs.
 setImmediate(() =>
-  agentBus.on('interrupted', ({ chatId }: { chatId?: string }) => {
+  // `?.`: a unit test can load this file without agent.ts having finished (agent-images.test).
+  agentBus?.on('interrupted', ({ chatId }: { chatId?: string }) => {
     if (chatId) stoppedAt.set(chatId, Date.now())
   })
 )
