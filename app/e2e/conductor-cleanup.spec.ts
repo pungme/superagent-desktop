@@ -76,6 +76,7 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
         ...process.env,
         COVE_USER_DATA: data,
         COVE_E2E_PROJECT: proj,
+        COVE_E2E_CLEANUP_MERGE_MS: '1500',
         NODE_ENV: 'production',
         ...extra
       }
@@ -234,10 +235,12 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   expect(fastOne.folderGone).toBe(true)
   await expect(page.locator('.cr-when', { hasText: 'folder cleaned up' }).first()).toBeVisible()
   await expect
-    .poll(() =>
-      page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
+    .poll(
+      () =>
+        page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws),
+      { timeout: 30_000 }
     )
-    .toContain('Cleaned up the folders of 2 finished agents')
+    .toContain('Freed the folders of 2 finished agents')
   if (process.env.SHOT)
     await page.screenshot({ path: join(process.env.SHOT, 'cleanup-folders.png') })
 

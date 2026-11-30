@@ -19,7 +19,6 @@ import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../share
 import { ConductorEscalations } from './ConductorEscalations'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
-import { ConductorCleanupLine } from './ConductorCleanup'
 import { itemKeys, mergeTranscripts, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
@@ -6833,7 +6832,6 @@ export const EasyChat = memo(function EasyChat({
         </div>
       )}
       <ConductorEscalations workspaceId={workspaceId} chatId={chatId} />
-      <ConductorCleanupLine workspaceId={workspaceId} chatId={chatId} />
       {dragOver && <div className="easy-drop-hint">Drop a file to add it</div>}
       {agentFailed && (
         <div className="easy-error">

@@ -871,6 +871,7 @@ export interface FolderRunResult {
     chatId: string
     workspaceId: string
     title: string
+    ticket?: number | null
     bytes: number
     rescued: string | null
   }[]
@@ -1064,6 +1065,7 @@ export async function applyFolderCleanup(
       chatId: c.chatId,
       workspaceId: c.workspaceId,
       title: c.title,
+      ticket: (c as { ticketNumber?: number | null }).ticketNumber ?? null,
       bytes,
       rescued
     })

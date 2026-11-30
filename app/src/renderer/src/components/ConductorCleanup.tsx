@@ -305,38 +305,6 @@ export function ConductorCleanupNotices({
   )
 }
 
-/** In Main's chat: the line the last cleanup run left. */
-export function ConductorCleanupLine({
-  workspaceId,
-  chatId
-}: {
-  workspaceId: string
-  chatId: string
-}): React.JSX.Element | null {
-  const view = useCleanupView(workspaceId)
-  const [mainId, setMainId] = useState<string | null>(null)
-  useEffect(() => {
-    let live = true
-    void window.cove.conductorMainId(workspaceId).then((m) => live && setMainId(m))
-    return () => {
-      live = false
-    }
-  }, [workspaceId])
-  if (chatId !== mainId || !view?.line) return null
-  return (
-    <div className="cc-line" data-testid="cleanup-line">
-      <span>{view.line}</span>
-      <button
-        className="cc-link"
-        aria-label="Dismiss"
-        onClick={() => void window.cove.conductorCleanupDismiss(workspaceId)}
-      >
-        ✕
-      </button>
-    </div>
-  )
-}
-
 /** When a finished agent's folder goes: Off / Right away / After 30 minutes / After 1 day. */
 export function FolderSelect({
   value,

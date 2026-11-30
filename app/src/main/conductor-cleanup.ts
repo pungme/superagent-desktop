@@ -603,19 +603,59 @@ function sayInMain(workspaceId: string, text: string): void {
   write(s)
 }
 
-function folderWords(r: FolderRunResult, workspaceId: string): string | null {
-  const done = r.cleaned.filter((x) => x.workspaceId === workspaceId)
-  if (!done.length) return null
-  const freed = done.reduce((n, x) => n + x.bytes, 0)
-  const kept = r.kept.filter((x) => x.workspaceId === workspaceId && !NOT_A_COPY.includes(x.reason))
-  const unsaved = kept.filter((k) => k.reason === 'dirty').length
-  const rescued = done.filter((x) => x.rescued).length
+/** Cleanups that happen close together are ONE line in the chat, not one each. */
+const MERGE_MS = Number(process.env.COVE_E2E_CLEANUP_MERGE_MS) || 20_000
+interface PendingFolders {
+  tickets: string[]
+  count: number
+  freed: number
+  rescued: number
+  unsaved: Set<string>
+  timer: ReturnType<typeof setTimeout>
+}
+const pendingFolders = new Map<string, PendingFolders>()
+
+function foldersLine(p: PendingFolders): string {
+  const n = p.count
+  const who = p.tickets.length ? ` (${p.tickets.join(', ')})` : ''
   return (
-    `Cleaned up the folder${done.length === 1 ? '' : 's'} of ${done.length} finished agent${done.length === 1 ? '' : 's'}` +
-    `${freed > 0 ? `, freed ${formatBytes(freed)}` : ''}. They keep their chats; a new message gives them a fresh folder from main.` +
-    `${rescued ? ` Their .superagent files were moved to the project's .superagent/from-agents.` : ''}` +
-    `${unsaved ? ` Kept ${unsaved} with unsaved work.` : ''}`
+    `Freed the folder${n === 1 ? '' : 's'} of ${n} finished agent${n === 1 ? '' : 's'}${who}` +
+    `${p.freed > 0 ? `, ${formatBytes(p.freed)}` : ''}. ${n === 1 ? 'Its chat stays' : 'Their chats stay'}; a new message gives ${n === 1 ? 'it' : 'them'} a fresh folder from main.` +
+    `${p.rescued ? ` .superagent files were moved to the project's .superagent/from-agents.` : ''}` +
+    `${p.unsaved.size ? ` Kept ${p.unsaved.size} with unsaved work.` : ''}`
   )
+}
+
+function queueFolderLine(r: FolderRunResult, workspaceId: string): void {
+  const done = r.cleaned.filter((x) => x.workspaceId === workspaceId)
+  if (!done.length) return
+  const kept = r.kept.filter((x) => x.workspaceId === workspaceId && !NOT_A_COPY.includes(x.reason))
+  let p = pendingFolders.get(workspaceId)
+  if (p) clearTimeout(p.timer)
+  else
+    p = {
+      tickets: [],
+      count: 0,
+      freed: 0,
+      rescued: 0,
+      unsaved: new Set(),
+      timer: undefined as never
+    }
+  for (const d of done) {
+    p.count++
+    p.freed += d.bytes
+    if (d.rescued) p.rescued++
+    if (d.ticket != null) p.tickets.push(`#${d.ticket}`)
+  }
+  for (const k of kept) if (k.reason === 'dirty') p.unsaved.add(k.chatId)
+  const mine = p
+  p.timer = setTimeout(() => {
+    pendingFolders.delete(workspaceId)
+    sayInMain(workspaceId, foldersLine(mine))
+    changedAll([workspaceId])
+  }, MERGE_MS)
+  p.timer.unref?.()
+  pendingFolders.set(workspaceId, p)
 }
 
 /** One pass of the fast layer. `only`/`manual`: Clean up now, all finished agents, no grace. */
@@ -648,8 +688,7 @@ export async function runFolderCleanup(
     write(s)
     const touched = new Set([...r.cleaned, ...r.kept].map((x) => x.workspaceId))
     for (const w of touched) {
-      const line = folderWords(r, w)
-      if (line) sayInMain(w, line)
+      queueFolderLine(r, w)
     }
     changedAll(touched)
     return r
@@ -819,8 +858,7 @@ function bulkDeps(): Deps {
 let flow: BulkFlow | null = null
 function bulkFlow(): BulkFlow {
   return (flow ??= createBulkFlow({
-    plan: (ws, filter) =>
-      planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
+    plan: (ws, filter) => planBulk(getDb(), ws, filter, bulkDeps(), new Set(read().exempt)),
     ask: (req) =>
       new Promise((resolve) => {
         const t = setTimeout(() => {
