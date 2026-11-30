@@ -163,7 +163,13 @@ export function eventsAfter(
   const buf = ring.get(chatId)
   if (buf && buf.length && buf[0].seq <= afterSeq + 1) {
     const slice = buf.filter((e) => e.seq > afterSeq)
-    return { events: slice.slice(0, limit).map(clipForPhone), hasMore: slice.length > limit }
+    // Only when the memory holds every number from there on. A line written straight to the
+    // database (appendChatEvent, not record) is not in it, and serving the memory then sent the
+    // phone a gap it asked about again and again, getting the same gap: the Conductor's chat
+    // froze on the iPhone and its replies after that line never showed (2026-11-30).
+    const last = slice.length ? slice[slice.length - 1].seq : afterSeq
+    if (runsOn(slice, afterSeq) && last === lastChatEventSeq(chatId))
+      return { events: slice.slice(0, limit).map(clipForPhone), hasMore: slice.length > limit }
   }
   const rows = listChatEvents(chatId, afterSeq, limit + 1)
   const events = rows.slice(0, limit).map((r) =>
@@ -175,6 +181,16 @@ export function eventsAfter(
     })
   )
   return { events, hasMore: rows.length > limit }
+}
+
+/** Whether these events number on from `afterSeq` with no hole. */
+function runsOn(events: WireEvent[], afterSeq: number): boolean {
+  let next = afterSeq + 1
+  for (const e of events) {
+    if (e.seq !== next) return false
+    next++
+  }
+  return true
 }
 
 const backfilled = new Set<string>()

@@ -198,6 +198,11 @@ vi.mock('../store', () => ({
       .filter((e) => e.seq > afterSeq)
       .slice(0, limit)
       .map((e) => ({ chatId, ...e })),
+  tailChatTexts: (chatId: string, n: number) =>
+    (h.events.get(chatId) ?? [])
+      .filter((e) => e.kind === 'user' || e.kind === 'assistant')
+      .slice(-n)
+      .map((e) => ({ chatId, ...e })),
   chatEventCount: (chatId: string) => (h.events.get(chatId) ?? []).length,
   lastChatEventSeq: (chatId: string) => (h.events.get(chatId) ?? []).length,
   chatEventTs: (chatId: string, seq: number) =>
@@ -841,6 +846,23 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     const second = await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'r2')
     expect(second).toMatchObject({ id: 'r2', ok: true })
     expect(h.sent.length).toBe(delivered)
+  })
+
+  // The phone's link dropped mid-send and it sent again under the same id while the first copy
+  // was still being taken: both reached the Conductor before. Exactly once now.
+  it('two copies of one send at once reach the agent once', async () => {
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/0.1' })
+    await phone.until((f) => f.t === 'welcome')
+    const before = h.sent.length
+    for (const id of ['x1', 'x2'])
+      phone.send({ t: 'req', id, method: 'chat.send', params: { chatId: 'c1', text: 'twice?', localId: 'L-race' } })
+    await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x1')
+    await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x2')
+    expect(h.sent.filter((s) => s.localId === 'L-race')).toHaveLength(1)
+    expect(h.sent.length).toBe(before + 1)
+    phone.ws.close()
   })
 
   it("another agent's model on a message does not restart the running session", async () => {

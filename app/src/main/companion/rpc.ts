@@ -1,6 +1,6 @@
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { conductorMarks } from '../conductor-store'
-import { listCalendarEvents, openCards } from '../store'
+import { listCalendarEvents, openCards, tailChatTexts } from '../store'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
@@ -1525,10 +1525,44 @@ async function sendToChat(
 ): Promise<Awaited<RpcResult>> {
   let chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
-  if (p.localId && seenSendIds.has(p.localId)) {
-    // Already accepted; the phone just never heard the ack. Say yes, do nothing.
+  if (p.localId && (seenSendIds.has(p.localId) || sendingIds.has(p.localId) || inLog(chat.id, p.localId))) {
+    // Already accepted (or being accepted right now); the phone just never heard the ack, or
+    // its link dropped mid-send and it sent again under the same id. Say yes, do nothing.
     return { ok: true, result: { duplicate: true } }
   }
+  if (p.localId) sendingIds.add(p.localId)
+  try {
+    return await sendToChatOnce(chat, p)
+  } finally {
+    if (p.localId) sendingIds.delete(p.localId)
+  }
+}
+
+/**
+ * A phone resends a message its link dropped under (same id), and the first copy may still be
+ * starting its agent or cutting its branch: without this both went to the agent. The log check
+ * covers a resend after this Mac restarted (seenSendIds is memory only).
+ */
+const sendingIds = new Set<string>()
+function inLog(chatId: string, localId: string): boolean {
+  try {
+    return tailChatTexts(chatId, 60).some((r) => {
+      if (r.kind !== 'user') return false
+      try {
+        return (JSON.parse(r.data) as { id?: string }).id === localId
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false
+  }
+}
+
+async function sendToChatOnce(
+  chat: NonNullable<ReturnType<typeof getChat>>,
+  p: ChatSendParams & { source?: 'superagent' }
+): Promise<Awaited<RpcResult>> {
   // First message on a git project, or a folder of them: cut this chat its own
   // copy, named from what was asked for. Without it a chat from the phone runs in the project folder,
   // beside whatever else is working there.

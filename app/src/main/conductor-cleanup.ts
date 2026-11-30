@@ -390,6 +390,15 @@ function noteKept(s: State, r: RunResult): void {
   for (const gone of r.removed) delete s.kept[gone.chatId]
 }
 
+/**
+ * Every assistant event carries an id (WireEventData). These lines had none, and the iPhone
+ * could not read the event: the Conductor's chat froze there on the phone, and nothing said
+ * after it showed (2026-11-30).
+ */
+function cleanupLineId(): string {
+  return `cleanup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 function postLines(s: State, r: RunResult): string[] {
   const touched = new Set<string>()
   for (const w of new Set([...r.removed, ...r.kept].map((x) => x.workspaceId))) {
@@ -401,7 +410,7 @@ function postLines(s: State, r: RunResult): string[] {
       .get(w) as { id: string | null } | undefined
     if (main?.id) {
       try {
-        appendChatEvent(main.id, 'assistant', { kind: 'assistant', text })
+        appendChatEvent(main.id, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
       } catch {
         // the line is also shown in the chat by the view
       }
@@ -585,7 +594,7 @@ function sayInMain(workspaceId: string, text: string): void {
   const main = mainOf(workspaceId)
   if (!main) return
   try {
-    appendChatEvent(main, 'assistant', { kind: 'assistant', text })
+    appendChatEvent(main, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
   } catch {
     // the card still says it
   }

@@ -95,6 +95,22 @@ describe('companion log', () => {
     expect(eventsAfter('c1', 2).events).toEqual([])
   })
 
+  // The Conductor's cleanup line went straight to the database (appendChatEvent), not through
+  // record: the memory skipped its number, and every catch-up served from memory had a gap the
+  // phone asked about again and got again. Its chat froze on the iPhone (2026-11-30).
+  it('never serves a hole from memory: a line written straight to the store is sent too', async () => {
+    const { appendChatEvent } = await import('../store')
+    record('cm', { kind: 'user', id: 'u1', text: 'status?', from: 'ios' })
+    record('cm', { kind: 'assistant', id: 'a1', text: 'working' })
+    appendChatEvent('cm', 'assistant', { kind: 'assistant', id: 'c1', text: 'Cleaned up 6 folders.' })
+    record('cm', { kind: 'assistant', id: 'a2', text: 'All six agents are working.' })
+    expect(eventsAfter('cm', 0).events.map((e) => e.seq)).toEqual([1, 2, 3, 4])
+    expect(eventsAfter('cm', 2).events.map((e) => e.seq)).toEqual([3, 4])
+    // Newest line not in memory: the phone that holds everything else still gets it.
+    appendChatEvent('cm', 'assistant', { kind: 'assistant', id: 'c2', text: 'Kept 1.' })
+    expect(eventsAfter('cm', 4).events.map((e) => e.seq)).toEqual([5])
+  })
+
   it('backfills a legacy transcript the first time a chat is touched', () => {
     mem.items.set('old', [
       { kind: 'msg', msg: { id: 'u', role: 'user', text: 'hi' } },
