@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { describeNotice, type NoticeView } from '../../../shared/system-notice'
+import { noticeLine } from '../../../shared/quiet-turns'
 import type { ConductorSession } from '../../../shared/conductor'
-import { AgentName } from './ConductorReceipt'
 import './system-notice.css'
 
 /**
- * What Superagent itself says to an agent ("[Superagent] … went idle…") shows as a quiet line,
- * not as the person's bubble: a small glyph, what happened, the agent as a chip that opens it,
- * the time, and the raw instruction behind "Details". It is not a message of the person's, so
- * it has no reply, pin or edit.
+ * What Superagent itself says to an agent ("[Superagent] … went idle…") shows as one quiet line
+ * in the Conductor's voice ("Let me check on the agents…", "#212 finished, let me look"), not as
+ * the person's bubble and never as the instruction itself. A click opens the agent it is about.
+ * It is not a message of the person's, so it has no reply, pin or edit.
  */
 
 // One lookup per project for every notice on screen, not one per row.
@@ -63,44 +63,56 @@ function agentFor(v: NoticeView, list: ConductorSession[]): ConductorSession | u
   )
 }
 
+/** A quiet check folded into its line (shared/quiet-turns.ts checkedLine). */
+const FOLDED = /^Checked\b.* at .+, nothing new/
+
+function openAgent(agent: ConductorSession): void {
+  window.dispatchEvent(
+    new CustomEvent('cove:conductor-inspect', { detail: { chatId: agent.chatId } })
+  )
+}
+
 export function SystemNoticeRow({
   text,
+  line,
   workspaceId,
   at,
   timeLabel
 }: {
   text: string
+  /** The line to draw (shared/quiet-turns.ts); worked out from `text` when absent. */
+  line?: string
   workspaceId?: string
   at: number | null
   timeLabel: string
 }): React.JSX.Element {
   const v = describeNotice(text)
   const agent = agentFor(v, useProjectAgents(workspaceId))
-  const quiet = v.kind === 'keep-going'
+  const words = line ?? noticeLine(text)
+  // One quiet line in the Conductor's voice. The instruction behind it is the model's, never
+  // drawn (2026-12-01: a whole heartbeat prompt showed on the phone).
   return (
     <div className={`sn-row sn-${v.kind}`} data-testid="system-notice" data-kind={v.kind}>
       <div className="sn-line">
-        <svg className="sn-glyph" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+        <svg className="sn-glyph" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
           <circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" strokeWidth="1.4" />
           <circle cx="8" cy="8" r="2" fill="currentColor" />
         </svg>
-        <span className="sn-text">
-          <span className="sn-who">{quiet ? 'Conductor' : 'Superagent noticed:'}</span>
-          {v.title && !quiet && <AgentName agent={agent} fallback={v.title} />}
-          <span className="sn-label" data-testid="system-notice-label">
-            {v.label}
-          </span>
+        <span
+          className={`sn-label${agent ? ' sn-open' : ''}`}
+          data-testid="system-notice-label"
+          title={words}
+          onClick={agent ? () => openAgent(agent) : undefined}
+        >
+          {words}
         </span>
-        {at !== null && (
+        {/* A folded check says its own time ("Checked … at 23:56, nothing new"). */}
+        {at !== null && !FOLDED.test(words) && (
           <span className="sn-time" title={new Date(at).toLocaleString()}>
             {timeLabel}
           </span>
         )}
       </div>
-      <details className="sn-details">
-        <summary>Details</summary>
-        <pre className="sn-raw">{v.detail}</pre>
-      </details>
     </div>
   )
 }

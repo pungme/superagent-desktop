@@ -30,6 +30,7 @@ import { broadcastToWindows } from './util'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
+import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 
 /**
  * Superagent persistence: groups → workspaces → tabs.
@@ -782,8 +783,8 @@ export interface ChatRow {
 
 export function getChat(chatId: string): ChatRow | undefined {
   const row = stmt(
-      'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito FROM chats WHERE id = ?'
-    ).get(chatId) as ChatRow | undefined
+    'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito FROM chats WHERE id = ?'
+  ).get(chatId) as ChatRow | undefined
   return row ? { ...row, provider: toProvider(row.provider) } : undefined
 }
 
@@ -1100,16 +1101,29 @@ export function firstUserText(chatId: string): string | null {
 }
 
 export function lastChatPreview(chatId: string): string | null {
-  const row = stmt(
-      "SELECT data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT 1"
-    ).get(chatId) as { data: string } | undefined
-  if (!row) return null
-  try {
-    const text = String((JSON.parse(row.data) as { text?: string }).text ?? '')
-    return text.replace(/\s+/g, ' ').trim().slice(0, 140) || null
-  } catch {
-    return null
-  }
+  // The newest few, so a notice reads as its line and a quiet check-in is not the last words
+  // (shared/quiet-turns.ts).
+  const rows = (
+    stmt(
+      "SELECT kind, ts, data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT 24"
+    ).all(chatId) as { kind: string; ts: number; data: string }[]
+  ).reverse()
+  const view = rows.map((r): QuietRow => {
+    try {
+      const d = JSON.parse(r.data) as { text?: string; source?: string }
+      return {
+        role: r.kind as 'user' | 'assistant',
+        text: String(d.text ?? ''),
+        source: d.source,
+        at: r.ts
+      }
+    } catch {
+      return { role: 'other' }
+    }
+  })
+  return lastVisibleText(view, (ms) =>
+    new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  )
 }
 
 /**
@@ -1426,8 +1440,7 @@ export function watchKv(fn: (key: string) => void): void {
 
 /** A mirrored renderer setting (localStorage → kv), or undefined. */
 export function kvGet(key: string): string | undefined {
-  const row = stmt('SELECT value FROM kv WHERE key = ?').get(key) as
-    { value: string } | undefined
+  const row = stmt('SELECT value FROM kv WHERE key = ?').get(key) as { value: string } | undefined
   return row?.value
 }
 
@@ -1499,7 +1512,9 @@ export function cancelQueuedSend(chatId: string, id: string): boolean {
 /** How many messages wait to be sent to this chat after its turn (read only). */
 export function countQueuedSends(chatId: string): number {
   return (
-    db.prepare('SELECT COUNT(*) AS n FROM queued_sends WHERE chatId = ?').get(chatId) as { n: number }
+    db.prepare('SELECT COUNT(*) AS n FROM queued_sends WHERE chatId = ?').get(chatId) as {
+      n: number
+    }
   ).n
 }
 

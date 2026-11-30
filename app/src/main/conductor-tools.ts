@@ -466,7 +466,7 @@ export async function remindOfPromises(
       info.chatId,
       `[Superagent] "${d.title}" just finished a turn. You promised: ${d.due.join(
         '; '
-      )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, say nothing and keep it.`
+      )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, keep it and reply with exactly [quiet] and nothing else.`
     )
   } catch {
     // a reminder that cannot be sent is tried again on the next message

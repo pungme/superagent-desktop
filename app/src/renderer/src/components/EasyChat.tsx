@@ -19,6 +19,7 @@ import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../share
 import { ConductorEscalations } from './ConductorEscalations'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
+import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
 import { itemKeys, mergeTranscripts, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
@@ -132,6 +133,8 @@ interface ChatMessage {
   system?: boolean // app-generated notice (e.g. a failed/empty turn), not from Claude
   /** Sent by Superagent itself to the agent (a Conductor notice): drawn as a notice row, never as the person's bubble. */
   source?: 'superagent'
+  /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
+  noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
   pinned?: boolean
   at?: number // when it arrived, for the hover timestamp (absent on older saved chats)
@@ -266,6 +269,31 @@ type Item =
   | { kind: 'diff'; diff: FileDiff }
   | { kind: 'file'; file: { id: string; path: string } }
   | { kind: 'thinking'; id: string; text: string }
+
+/** How shared/quiet-turns.ts reads a row. */
+function quietView(it: Item): QuietRow {
+  return it.kind === 'msg'
+    ? {
+        role: it.msg.role,
+        text: it.msg.text,
+        source: it.msg.source,
+        streaming: it.msg.streaming,
+        at: msgAt(it.msg) ?? undefined,
+        endsTurn: it.msg.role === 'assistant' && !!it.msg.tokens
+      }
+    : { role: 'other' }
+}
+const clockOnly = (ms: number): string =>
+  new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/** Superagent's notices as one human line each, quiet check-ins folded (shared/quiet-turns.ts). */
+function quietItems(items: Item[]): Item[] {
+  return applyQuiet(
+    items,
+    quietView,
+    (it, line) => (it.kind === 'msg' ? { ...it, msg: { ...it.msg, noticeLine: line } } : it),
+    clockOnly
+  )
+}
 
 /** The tool_use id a card was drawn from, when it came from one. */
 /**
@@ -2010,6 +2038,7 @@ const MessageRow = memo(function MessageRow({
     return (
       <SystemNoticeRow
         text={msg.text}
+        line={msg.noticeLine}
         workspaceId={workspaceId}
         at={at}
         timeLabel={at !== null ? msgTime(at) : ''}
@@ -6034,7 +6063,8 @@ export const EasyChat = memo(function EasyChat({
   // The transcript rows, recomputed only when the items actually change — not on
   // every keystroke/timer render of the surrounding component.
   const shownItems = tail && items.length === 0 ? tail : items
-  const rows = useMemo(() => toRows(shownItems), [shownItems])
+  // Superagent's notices read as one human line; quiet check-ins fold into it.
+  const rows = useMemo(() => toRows(quietItems(shownItems)), [shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes

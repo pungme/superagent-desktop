@@ -44,6 +44,7 @@ import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
 import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
 import { describeApproval } from '../../shared/approval-words'
+import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -141,8 +142,11 @@ export function startCompanion(): void {
   // Once a megabyte, so this is not a busy event.
   relay.on('usage', broadcastState)
 
+  /** Whether each chat's running turn was started by a Superagent wake-up (heartbeat, watch). */
+  const wakeTurn = new Map<string, boolean>()
   // Fan-out: every phone subscribed to a chat hears its events.
   logBus.on('event', ({ event }: { event: WireEvent }) => {
+    if (event.data.kind === 'user') wakeTurn.set(event.chatId, isWakeNotice(event.data))
     for (const c of conns.values())
       if (c.authenticated && c.subs.has(event.chatId) && !c.replaying(event.chatId))
         c.send({ t: 'event', event })
@@ -208,7 +212,11 @@ export function startCompanion(): void {
         if (c.authenticated) c.send({ t: 'status', workspaceId: e.workspaceId, status: e.status })
       updateKeepAwake()
       const chatId = e.sessionId ? chatForSession(e.sessionId) : undefined
-      if (e.event === 'Stop')
+      // A heartbeat / watch answered with nothing for the person is not a notification either.
+      if (
+        e.event === 'Stop' &&
+        !quietReply(e.detail ?? '', !!chatId && wakeTurn.get(chatId) === true)
+      )
         notifyPhones('done', { workspaceId: e.workspaceId, chatId, detail: e.detail })
       if (e.event === 'Notification')
         notifyPhones('needs-you', { workspaceId: e.workspaceId, chatId, detail: e.detail })
@@ -233,9 +241,7 @@ export function startCompanion(): void {
       const chatId = chatForSession(a.sessionId)
       // A browser handoff's preview is its reason, not a tool call: leave it as it is.
       const words =
-        a.kind === 'browser' || a.kind === 'handoff'
-          ? null
-          : describeApproval(a.preview)
+        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview)
       if (chatId) {
         approvalChats.set(a.requestId, chatId)
         record(chatId, {
@@ -261,9 +267,7 @@ export function startCompanion(): void {
         chatId,
         approvalId: a.requestId,
         // The plain line first, so the notification says what it is about before it is cut.
-        detail: words
-          ? `${words.line}${words.risk ? ` · careful: ${words.risk}` : ''}`
-          : a.preview,
+        detail: words ? `${words.line}${words.risk ? ` · careful: ${words.risk}` : ''}` : a.preview,
         macOnly: a.macOnly
       })
     }

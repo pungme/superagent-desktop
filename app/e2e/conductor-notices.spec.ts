@@ -235,7 +235,11 @@ test('conductor: Superagent notices are quiet rows, not user bubbles', async () 
       )
       .toBeGreaterThan(0)
 
-    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
+    await page
+      .getByTestId('sidebar-conductor-row')
+      .first()
+      .locator('.sidebar-conductor-name')
+      .click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const rows = page.getByTestId('system-notice')
     await expect(rows.first()).toBeVisible({ timeout: 15_000 })
@@ -253,16 +257,16 @@ test('conductor: Superagent notices are quiet rows, not user bubbles', async () 
     ).toHaveCount(1)
     // Only the person's last message offers Edit.
     await expect(page.locator('.easy-msg-edit')).toHaveCount(1)
-    // The raw instruction hides behind Details; copy still works on the text.
-    const first = rows.first()
-    await expect(first.locator('.sn-raw')).toBeHidden()
-    await first.locator('summary').click()
-    await expect(first.locator('.sn-raw')).toContainText('Tell the person')
-    await first.locator('summary').click()
-    // The agent is a chip that opens it.
-    const chip = rows.filter({ hasText: 'went idle' }).first().getByTestId('receipt-agent')
+    // One quiet line in the Conductor's voice, never the instruction behind it.
+    const texts = await rows.evaluateAll((els) => els.map((e) => e.textContent ?? ''))
+    for (const t of texts) expect(t).not.toMatch(/Tell the person|\[Superagent\]|Say nothing/)
+    await expect(page.locator('.sn-raw')).toHaveCount(0)
+    // The line about an agent opens it.
+    const chip = rows
+      .filter({ hasText: 'needs you, let me look' })
+      .first()
+      .getByTestId('system-notice-label')
     await expect(chip).toContainText('Mail provider')
-    await expect(chip).toContainText('#102')
     await chip.click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible({ timeout: 10_000 })
 

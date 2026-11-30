@@ -262,7 +262,7 @@ export function heartbeatDecision(
     text:
       `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${promises} ` +
       'Check whether what they wait on is true now and send them on if it is; if it is not, set a conductor_watch for it. ' +
-      'Say nothing to the person unless something changed for them.'
+      'If nothing changed for the person, reply with exactly [quiet] and nothing else (the app hides it).'
   }
 }
 

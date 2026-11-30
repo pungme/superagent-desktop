@@ -8,6 +8,7 @@ import { addDevice, allDeviceKeys, tokenMatches, touchDevice, setPushToken } fro
 import { pendingPairing, offerPairing, cancelPairing, prettyHostname } from './pairing'
 import { lastChatEventSeq } from '../store'
 import { eventsAfter, logDiverged, tailStart } from './log'
+import { PhoneQuiet } from '../../shared/quiet-turns'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { handleRpc, listTree, listChats } from './rpc'
@@ -80,6 +81,8 @@ export class ClientConn {
   /** Chats being caught up, one job each: a new ask replaces the one running. */
   private replays = new Map<string, Replay>()
   private replayAsks = new Map<string, number[]>()
+  /** How Superagent's own notices read on the phone (shared/quiet-turns.ts). */
+  private quiet = new PhoneQuiet()
 
   constructor(
     readonly id: string,
@@ -96,6 +99,17 @@ export class ClientConn {
     if (this.closed || !this.sealer) return
     // Streaming text is expendable; anything else waits its turn.
     if (frame.t === 'delta' && this.relay.bufferedAmount > 4 * 1024 * 1024) return
+    if (frame.t === 'delta' && this.quiet.holdsDelta(frame.chatId, frame.text)) return
+    // Superagent's notices go as their one human line; quiet replies and a wake-up turn's steps
+    // as `hidden`, never dropped: the phone reads a missing seq as a gap. `hidden` is a kind no
+    // phone draws (an older one decodes it as unknown and skips it). shared/quiet-turns.ts.
+    if (frame.t === 'event') {
+      const v = this.quiet.view(frame.event.chatId, frame.event.data)
+      if (v === 'hidden')
+        frame = { ...frame, event: { ...frame.event, data: { kind: 'hidden' } as never } }
+      else if (v !== 'as-is')
+        frame = { ...frame, event: { ...frame.event, data: { kind: 'notice', text: v.notice } } }
+    }
     this.relay.send(this.id, this.sealer.seal(stringifyForPhone(frame)))
   }
 

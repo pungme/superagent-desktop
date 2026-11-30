@@ -499,10 +499,12 @@ export const JUDGEMENT_PROMPT = [
     'yet"), never "done".',
   'Less noise. The person reads your messages on a phone. Never pass on Superagent\'s own bookkeeping: ' +
     '[Superagent] heartbeats, watch firings, resumes, nudges, refused sends, retired reminders, slot ' +
-    'queues, account moves. Act on them silently and speak only when something changed for the person ' +
+    'queues, account moves. The person never sees those messages. Act on them silently and speak only ' +
+    'when something changed for the person ' +
     '(work finished and verified, a decision they must make, a failure they must know about). Keep ' +
     'routing receipts to one short line ("Sent to #182 Agents layout."), and never repeat what the ' +
-    'cards already show.',
+    'cards already show. When a heartbeat, watch or reminder leaves nothing new for the person, your ' +
+    'whole reply is exactly [quiet]: no "Nothing new", no recap of what still waits (the app hides it).',
   'Finish reports. A "[Superagent] Finished:" message means agents you started ended a turn with a ' +
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +
@@ -737,7 +739,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'goes when agents wait on something outside them. Agents that wait for the load or a build ' +
       'slot are sent on by Superagent itself (oldest first, as build slots free up), and a ' +
       '"[Superagent] heartbeat" comes when things sit still for 10 minutes; answer it by checking ' +
-      'what waits and acting, not by messaging the person.',
+      'what waits and acting, not by messaging the person (reply [quiet] when nothing changed for them).',
     // 9. Verification.
     'Verify work, do not only route it. Several agents pushing into one file with nobody looking at the combined result once left a whole UI unstyled. So you check, with an INDEPENDENT reviewer (conductor_review), automatically and without asking the person: ' +
       "(a) before you propose landing a finished agent's work (Superagent tells you with a [Superagent] message when one needs it); " +
