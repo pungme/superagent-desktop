@@ -21022,6 +21022,21 @@ body.cd-resizing * {
   margin: 0 0 4px;
   padding-left: 14px;
 }
+/* In the Conductor's list it lines up with the search box and the cards (their left inset is the
+   gutter), not with the spine; both actions are quiet, only Delete all closed is red. */
+.split-main.conductor .cd-list.cards .cc-closed-tools {
+  margin: 0 0 8px var(--gut);
+  padding-left: 0;
+}
+.cc-closed-tools .cc-closed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+}
+.cc-closed-tools button.cc-link {
+  padding: 4px 0;
+}
 .cc-line {
   display: flex;
   align-items: center;
