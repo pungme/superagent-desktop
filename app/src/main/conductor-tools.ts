@@ -156,7 +156,6 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, type FinishItem } from '../shared/conductor-finish'
-import { record as recordChatEvent } from './companion/log'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
@@ -1188,7 +1187,9 @@ export function watchConductor(
     pending: unreportedFinishes,
     markReported: (id, sig) => setReported(getDb(), id, sig),
     postPlain: (mainChatId, text) => {
-      recordChatEvent(mainChatId, { kind: 'assistant', id: `finish-${Date.now()}`, text })
+      // dynamic: companion/log imports back into this module's graph (see CLAUDE.md, no static import)
+      const id = `finish-${Date.now()}`
+      void import('./companion/log').then(({ record }) => record(mainChatId, { kind: 'assistant', id, text }))
     },
     workingAgain: (id, since) => (askedAt.get(id) ?? 0) > since,
     send,
