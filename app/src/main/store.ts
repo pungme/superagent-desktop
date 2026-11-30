@@ -367,7 +367,10 @@ export function initStore(): void {
     ['conductorStateNote', 'TEXT'],
     ['conductorStateAt', 'INTEGER'],
     // The topic icon the Conductor chose (an AgentTopic key); empty means "guess it".
-    ['conductorIcon', 'TEXT']
+    ['conductorIcon', 'TEXT'],
+    // The finish (shared/conductor-finish.ts finishSig) whose report is in the Conductor chat: set only
+    // once it really is there, so a finished agent nobody reported is found again by the sweep.
+    ['conductorReported', 'TEXT']
   ] as const)
     if (conductorChatCols.length > 0 && !conductorChatCols.some((c) => c.name === col))
       db.exec(`ALTER TABLE chats ADD COLUMN ${col} ${def}`)

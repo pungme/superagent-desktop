@@ -522,3 +522,59 @@ export function setSessionIcon(db: Db, chatId: string, icon: string | null): voi
     'UPDATE chats SET conductorIcon = ? WHERE id = ? AND conductorParentId IS NOT NULL'
   ).run(icon, chatId)
 }
+
+/** Save that this finish's report is in the Conductor chat. */
+export function setReported(db: Db, chatId: string, sig: string): void {
+  db.prepare('UPDATE chats SET conductorReported = ? WHERE id = ?').run(sig, chatId)
+}
+
+export interface FinishedWorker {
+  chatId: string
+  workspaceId: string
+  mainChatId: string
+  title: string
+  ticket: number | null
+  kind: 'done' | 'needs-you'
+  reported: string | null
+}
+
+/**
+ * Every open agent of every Conductor project that stands at Done or needs the person by its own
+ * judgement (not a hand mark, not a reviewer), with the finish last reported for it.
+ */
+export function finishedWorkers(db: Db): FinishedWorker[] {
+  const out: FinishedWorker[] = []
+  const ws = db
+    .prepare('SELECT id, conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string; conductorChatId: string }[]
+  for (const w of ws) {
+    const reported = new Map(
+      (
+        db
+          .prepare('SELECT id, conductorReported FROM chats WHERE workspaceId = ? AND conductorParentId = ?')
+          .all(w.id, w.conductorChatId) as { id: string; conductorReported: string | null }[]
+      ).map((r) => [r.id, r.conductorReported])
+    )
+    for (const r of listSessions(db, w.id)) {
+      if (r.reviewOf || !r.saved || r.saved.by !== 'agent') continue
+      const st = r.saved.state
+      const kind =
+        st === 'done'
+          ? 'done'
+          : st === 'needs-you' || (st === 'waiting' && /\b(?:you|your|access)\b/i.test(r.saved.why))
+            ? 'needs-you'
+            : null
+      if (!kind) continue
+      out.push({
+        chatId: r.chatId,
+        workspaceId: w.id,
+        mainChatId: w.conductorChatId,
+        title: r.title,
+        ticket: r.ticket,
+        kind,
+        reported: reported.get(r.chatId) ?? null
+      })
+    }
+  }
+  return out
+}

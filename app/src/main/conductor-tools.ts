@@ -81,6 +81,8 @@ import {
   getHandMark,
   setKeepNote,
   clearMarks,
+  finishedWorkers,
+  setReported,
   type SessionRow,
   type ConductorInfo
 } from './conductor-store'
@@ -153,7 +155,8 @@ import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
-import { finishKind } from '../shared/conductor-finish'
+import { finishKind, finishSig, type FinishItem } from '../shared/conductor-finish'
+import { record as recordChatEvent } from './companion/log'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
@@ -345,6 +348,7 @@ const lastWordsAt = new Map<string, number>()
 const askedAt = new Map<string, number>()
 /** Wakes Main when its agents finish with a result (main/conductor-finish.ts), set by watchConductor. */
 let finisher: FinishReporter | null = null
+let finishSweepTimer: ReturnType<typeof setInterval> | null = null
 const lastMessageAt = new Map<string, number>()
 export function unreadOf(chatId: string): number {
   let queued = 0
@@ -475,6 +479,21 @@ async function reportFinish(
   const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
     (r) => r.chatId === chatId
   )
+  finisher.add(
+    finishItemOf(chatId, row?.title || 'A session', row?.ticket ?? null, j.kind, reply, turnTexts, Date.now())
+  )
+}
+
+/** A finished agent as the reporter wants it: its report, its pictures as absolute paths, its promises. */
+function finishItemOf(
+  chatId: string,
+  title: string,
+  ticket: number | null,
+  kind: FinishItem['kind'],
+  reply: string,
+  turnTexts: string[],
+  at: number
+): FinishItem {
   const cwd = getChat(chatId)?.cwd
   const images = imagesInTexts([reply, ...turnTexts.filter((t) => t !== reply).reverse()]).map(
     (s) => (cwd && !/^(https?:|file:|~\/|\/)/i.test(s) ? resolve(cwd, s) : s)
@@ -485,16 +504,40 @@ async function reportFinish(
   } catch {
     // no promise store in this run
   }
-  finisher.add({
-    chatId,
-    title: row?.title || 'A session',
-    ticket: row?.ticket ?? null,
-    kind: j.kind,
-    reply,
-    images,
-    at: Date.now(),
-    promises
-  })
+  return { chatId, title, ticket, kind, reply, images, at, promises }
+}
+
+/**
+ * Every finished agent whose report is not in Main's chat, read from the store (not from memory of
+ * what happened): its last reply, when it said it, its pictures. Finishes from before this version
+ * first ran are not reported (they would flood Main on the first start).
+ */
+function unreportedFinishes(): FinishItem[] {
+  const from = Number(kvGet('conductor.reportFrom') ?? 0) || 0
+  const out: FinishItem[] = []
+  for (const w of finishedWorkers(getDb())) {
+    let reply: string | null = null
+    let at = 0
+    const texts: string[] = []
+    for (const e of tailChatEvents(w.chatId, 80).reverse()) {
+      try {
+        const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
+        if (d.kind === 'user' && d.source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(d.text ?? '')) break
+        if (d.kind === 'assistant' && d.text?.trim()) {
+          if (reply === null) {
+            reply = d.text
+            at = e.ts
+          } else texts.push(d.text)
+        }
+      } catch {
+        // skip
+      }
+    }
+    if (!reply || at < from) continue
+    if (w.reported === finishSig(w.chatId, reply)) continue
+    out.push(finishItemOf(w.chatId, w.title || 'A session', w.ticket, w.kind, reply, texts, at))
+  }
+  return out.sort((a, b) => a.at - b.at)
 }
 
 /** Merges running now, per project: a second one waits (the notice comes again at the next finish). */
@@ -1129,7 +1172,12 @@ export function watchConductor(
     },
     isGenerating: (id) => isGenerating(id),
     typing: (id) => typingProbe(id),
-    mainSaidSince: (mainChatId, at) => mainSaidSince(mainChatId, at),
+    mainSaidSince: (mainChatId, at, opts) => mainSaidSince(mainChatId, at, opts),
+    pending: unreportedFinishes,
+    markReported: (id, sig) => setReported(getDb(), id, sig),
+    postPlain: (mainChatId, text) => {
+      recordChatEvent(mainChatId, { kind: 'assistant', id: `finish-${Date.now()}`, text })
+    },
     workingAgain: (id, since) => (askedAt.get(id) ?? 0) > since,
     send,
     log: (id, what) => {
@@ -1138,6 +1186,18 @@ export function watchConductor(
         .catch(() => undefined)
     }
   })
+  // The safety net: on start, every 30 s and a minute after each finish, any agent that finished and
+  // has no report in Main's chat gets one (shared/conductor-finish.ts, main/conductor-finish.ts).
+  try {
+    if (!kvGet('conductor.reportFrom')) kvSet('conductor.reportFrom', String(Date.now() - 6 * 3_600_000))
+  } catch {
+    // no store in this run
+  }
+  const sweeper = finisher
+  if (finishSweepTimer) clearInterval(finishSweepTimer)
+  finishSweepTimer = setInterval(() => sweeper?.sweep(), 30_000)
+  finishSweepTimer.unref?.()
+  setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
   keeperOnly = (id) => keeper.pending(id)
   keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
@@ -1270,6 +1330,7 @@ export function watchConductor(
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
           }
           recordSession(chatId)
+          setTimeout(() => finisher?.sweep(), 61_000).unref?.()
           // Done now: its folder goes after the grace, if it is safe.
           pokeFolderCleanup()
           void (async () => {
@@ -1322,15 +1383,20 @@ export function watchConductor(
  * Superagent's own notices to it (the keeper's "went idle… Needs you"): a finish named there was
  * reported already.
  */
-function mainSaidSince(mainChatId: string, at: number): string[] {
+function mainSaidSince(
+  mainChatId: string,
+  at: number,
+  opts: { assistantOnly?: boolean } = {}
+): string[] {
   const out: string[] = []
   for (const e of tailChatEvents(mainChatId, 200)) {
     if (e.ts < at) continue
     try {
       const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
       const t = d.text ?? ''
-      if (d.kind === 'assistant' && (t.length >= 120 || /!\[[^\]]*\]\(/.test(t))) out.push(t)
-      else if (d.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(t)))
+      if (d.kind === 'assistant' && (opts.assistantOnly || t.length >= 120 || /!\[[^\]]*\]\(/.test(t)))
+        out.push(t)
+      else if (!opts.assistantOnly && d.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(t)))
         out.push(t)
     } catch {
       // skip

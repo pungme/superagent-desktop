@@ -193,3 +193,21 @@ export function parseFinishHead(detail: string): { names: string; count: number 
   if (many) return { names: many[2], count: Number(many[1]) }
   return null
 }
+
+/**
+ * The app's own report when the model did not write one (its turn failed, or it stayed silent):
+ * one plain line with the agent and what it said last, and its first pictures. Never empty.
+ */
+export function plainFinishLine(i: FinishItem): string {
+  const words = i.reply
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  const first = (/^(.{20,240}?[.!?])(?:\s|$)/.exec(words)?.[1] ?? words.slice(0, 240)).trim()
+  const what =
+    i.kind === 'needs-you' ? 'needs you' : i.kind === 'done' ? 'is done' : 'finished'
+  const lines = [`${label(i)} ${what}${first ? `: ${first}` : '.'}`]
+  for (const p of i.images.slice(0, 4)) lines.push(`![${label(i).replace(/"/g, '')}](${p})`)
+  return lines.join('\n\n')
+}
