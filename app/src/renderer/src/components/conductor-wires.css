@@ -67,12 +67,17 @@
 .split-main.conductor .cd-list.cards,
 .cd-list.compact {
   --ny: calc(var(--sticky-y) + var(--node-y));
-  --lane-l: calc(var(--gut) - var(--lane) - var(--r) - 2px);
+  /* Never left of the ring's right edge + its halo, or the ring's upper right is cut (a "C" in the
+     compact column, where the gutter is narrow). */
+  --lane-l: max(
+    calc(var(--gut) - var(--lane) - var(--r) - 2px),
+    calc(var(--node-x) + 9.5px)
+  );
   mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000), linear-gradient(#000, #000);
   mask-repeat: no-repeat;
   mask-position:
     var(--gut) 0,
-    0 calc(var(--ny) - 8px),
+    0 calc(var(--ny) - 9px),
     var(--lane-l) calc(var(--ny) - var(--ww) / 2);
   mask-size:
     calc(100% - var(--gut)) 100%,
@@ -220,4 +225,51 @@
   top: calc(var(--y0) - 5.5px);
   width: 11px;
   height: 11px;
+}
+
+/* A card's branch and dot fade out as they scroll up toward the pinned source, so they never
+   reach its ring: a half-cut dot and an elbow ran into the ring when a card passed it (the user's
+   screenshot of 2026-11-30; the list's mask cuts the gutter above the ring). The fade is a
+   scroll-driven animation on the element itself (no script): whole below the source's band plus
+   --fade, gone before the dot's top reaches the mask's edge. The cards with a cue or the working
+   pulse keep that animation next to the fade. */
+@supports (animation-timeline: view()) {
+  .cd-list:is(.cards, .compact) {
+    --fade: 22px;
+    --fade-at: calc(var(--sticky-y) + var(--node-y) + 18px); /* where a dot is gone */
+  }
+  .cd-tree.cards .cr::before,
+  .cd-tree.cards .cr-dot:not(.shift) {
+    animation: cr-wire-fade linear both;
+    animation-timeline: view(block var(--fade-at) 0px);
+    animation-range: exit -18px exit 100%;
+  }
+  .cd-tree.cards .cr-dot.shift {
+    animation:
+      cr-dot-pop 0.7s ease-in-out var(--cue-delay, 0ms) both,
+      cr-wire-fade linear both;
+    animation-timeline: auto, view(block var(--fade-at) 0px);
+    animation-range: normal, exit -18px exit 100%;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot.cr-dot:not(.shift) {
+      animation:
+        cr-hero-dot 1.6s ease-in-out infinite,
+        cr-wire-fade linear both;
+      animation-timeline: auto, view(block var(--fade-at) 0px);
+      animation-range: normal, exit -18px exit 100%;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot.cr-dot {
+      animation: cr-wire-fade linear both;
+      animation-timeline: view(block var(--fade-at) 0px);
+      animation-range: exit -18px exit 100%;
+    }
+  }
+}
+@keyframes cr-wire-fade {
+  to {
+    opacity: 0;
+  }
 }
