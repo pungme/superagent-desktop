@@ -32,12 +32,34 @@ vi.mock('child_process', async () => {
 vi.mock('./store', () => ({ kvGet: () => null, kvSet: () => undefined, getChat: () => undefined }))
 vi.mock('./simulator', () => ({
   chatHoldingSimulator: () => null,
+  chatsOnSimulator: () => [],
   openSimulators: () => [],
   releaseSimulatorHelpers: (udid: string) => h.released.push(udid)
 }))
 vi.mock('./health', () => ({ healthLog: () => undefined }))
 
-const { shutDownAllSimulators } = await import('./sim-cleanup')
+const { shutDownAllSimulators, shutDownAllSimulatorsForUser, planShutDownAll } =
+  await import('./sim-cleanup')
+
+describe('sim_shutdown_all policy', () => {
+  const dev = (udid: string, name = udid): { udid: string; name: string } => ({ udid, name })
+  it('leaves a running agent’s simulator alone, takes own, idle agents’ and unowned', () => {
+    const holders: Record<string, string[]> = {
+      A: ['me'],
+      B: ['other-running'],
+      C: ['other-idle'],
+      D: []
+    }
+    const p = planShutDownAll(
+      [dev('A'), dev('B', 'iPhone Duo'), dev('C'), dev('D')],
+      'me',
+      (u) => holders[u],
+      (c) => c === 'other-running' || c === 'me'
+    )
+    expect(p.mine.map((d) => d.udid)).toEqual(['A', 'C', 'D'])
+    expect(p.blocked).toEqual([{ name: 'iPhone Duo', chats: ['other-running'] }])
+  })
+})
 
 describe('shutDownAllSimulators', () => {
   beforeEach(() => {
@@ -51,26 +73,24 @@ describe('shutDownAllSimulators', () => {
   })
   const shutdowns = (): string[] => h.calls.filter((a) => a[1] === 'shutdown').map((a) => a[2])
 
-  it('turns off every running device, and only those, once the person agrees', async () => {
-    const asked: string[][] = []
-    const r = await shutDownAllSimulators(async (names) => (asked.push(names), true))
-    expect(asked).toEqual([['iPhone 17', 'iPad']])
+  it('never asks and turns off the running unowned devices', async () => {
+    const r = await shutDownAllSimulators('me')
     expect(shutdowns()).toEqual(['A', 'C'])
-    expect(h.released).toEqual(['A', 'C'])
-    expect(r).toEqual({ done: ['iPhone 17', 'iPad'], declined: false })
+    expect(r).toEqual({ done: ['iPhone 17', 'iPad'], skipped: [] })
   })
 
-  it('turns off nothing when the person declines', async () => {
-    const r = await shutDownAllSimulators(async () => false)
+  it('the person’s button still asks, and declining turns off nothing', async () => {
+    let asked: string[][] = []
+    const r = await shutDownAllSimulatorsForUser(async (n, a) => ((asked = [n, a]), false))
+    expect(asked).toEqual([['iPhone 17', 'iPad'], []])
     expect(shutdowns()).toEqual([])
-    expect(h.released).toEqual([])
     expect(r.declined).toBe(true)
   })
 
-  it('does not even ask when nothing is running', async () => {
+  it('the button does not ask when nothing is running', async () => {
     h.devices = [{ udid: 'B', name: 'iPhone 17e', state: 'Shutdown' }]
     let asked = false
-    const r = await shutDownAllSimulators(async () => ((asked = true), true))
+    const r = await shutDownAllSimulatorsForUser(async () => ((asked = true), true))
     expect(asked).toBe(false)
     expect(r).toEqual({ done: [], declined: false })
   })

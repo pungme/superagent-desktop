@@ -342,7 +342,9 @@ export async function makeRoomForBoot(udid: string, chatId?: string): Promise<st
   }
   const waited = Date.now() - started
   const note =
-    waited > 10_000 ? `Waited ${Math.round(waited / 1000)} s for another simulator to go idle. ` : ''
+    waited > 10_000
+      ? `Waited ${Math.round(waited / 1000)} s for another simulator to go idle. `
+      : ''
   return last.over
     ? `${note}${last.booted} simulators are already booted and in use, so this makes ${last.booted + 1}: each is a whole iOS and slows the Mac. Shut this one down (or let it go idle) as soon as you are done.`
     : note
@@ -371,7 +373,8 @@ async function roomOnce(udid: string, chatId?: string): Promise<{ over: boolean;
     },
     udid
   )
-  for (const u of room.shutDown) await shutDown(u, 'room for another (one simulator booted at a time)', devices)
+  for (const u of room.shutDown)
+    await shutDown(u, 'room for another (one simulator booted at a time)', devices)
   return { over: room.over, booted: booted.length - room.shutDown.length }
 }
 
@@ -419,7 +422,8 @@ export async function releaseStaleClaims(devices?: SimInfo[], now = Date.now()):
   const exists = new Set(list.map((d) => d.udid.toUpperCase()))
   const claims = new Map<string, { udid: string; chatId: string; at: number }>()
   for (const [udid, o] of simOwners.entries())
-    if (exists.has(udid.toUpperCase())) claims.set(`${udid}:${o.chatId}`, { udid, chatId: o.chatId, at: o.at })
+    if (exists.has(udid.toUpperCase()))
+      claims.set(`${udid}:${o.chatId}`, { udid, chatId: o.chatId, at: o.at })
   for (const o of openSimulators())
     if (exists.has(o.udid.toUpperCase()) && !claims.has(`${o.udid}:${o.chatId}`))
       claims.set(`${o.udid}:${o.chatId}`, {
@@ -522,28 +526,81 @@ export async function shutDownSimulatorsOf(chatId: string): Promise<string[]> {
 }
 
 /**
- * "Turn off every running simulator", for an agent the person asked to. The
- * shell route is refused (sim-guard.ts: it would take other conversations'
- * devices too), so the person says yes here, in a dialog of the app's own that
- * no chat message can answer. Cancel is the default.
+ * Which running simulators `chatId` (an agent) may turn off: its own, those of conversations whose
+ * agent is not running, and unowned (leaked) ones. Never a simulator a RUNNING agent holds, so no
+ * dialog is needed. `blocked` are those, with the running conversations holding them.
  */
-export async function shutDownAllSimulators(
-  ask: (names: string[]) => Promise<boolean> = askShutDownAll
-): Promise<{ done: string[]; declined: boolean }> {
-  const devices = await scanSimulators()
-  const running = devices.filter((d) => d.state === 'Booted' || d.state === 'Booting')
-  if (!running.length) return { done: [], declined: false }
-  if (!(await ask(running.map((d) => d.name)))) return { done: [], declined: true }
-  const done: string[] = []
+export function planShutDownAll(
+  running: { udid: string; name: string }[],
+  chatId: string | null,
+  holders: (udid: string) => string[],
+  isRunning: (chatId: string) => boolean
+): { mine: { udid: string; name: string }[]; blocked: { name: string; chats: string[] }[] } {
+  const mine: { udid: string; name: string }[] = []
+  const blocked: { name: string; chats: string[] }[] = []
   for (const d of running) {
+    const busy = holders(d.udid).filter((c) => c !== chatId && isRunning(c))
+    if (busy.length) blocked.push({ name: d.name, chats: busy })
+    else mine.push(d)
+  }
+  return { mine, blocked }
+}
+
+async function shutDownDevices(list: { udid: string; name: string }[]): Promise<string[]> {
+  const done: string[] = []
+  for (const d of list) {
     releaseSimulatorHelpers(d.udid)
     await run('xcrun', ['simctl', 'shutdown', d.udid], { timeout: 60_000 }).then(
       () => done.push(d.name),
       () => {}
     )
   }
-  healthLog(`all simulators shut down on request (${done.length} of ${running.length})`)
-  return { done, declined: false }
+  return done
+}
+
+/**
+ * sim_shutdown_all from an agent: turns off its own simulators and the ones nobody (or no running
+ * agent) holds, without a dialog. A running agent's simulator is never touched, and is named in
+ * `skipped`.
+ */
+export async function shutDownAllSimulators(
+  chatId: string | null = null
+): Promise<{ done: string[]; skipped: string[] }> {
+  const devices = await scanSimulators()
+  const running = devices.filter((d) => d.state === 'Booted' || d.state === 'Booting')
+  const { mine, blocked } = planShutDownAll(
+    running,
+    chatId,
+    (u) => chatsOnSimulator(u),
+    (c) => agentRunning(c)
+  )
+  const done = await shutDownDevices(mine)
+  healthLog(`sim_shutdown_all: ${done.length} off, ${blocked.length} left to running agents`)
+  return { done, skipped: blocked.map((b) => b.name) }
+}
+
+/**
+ * The person's own "turn off all simulators" button: the one place that may stop running agents'
+ * work, so it asks first and names the conversations affected in plain words.
+ */
+export async function shutDownAllSimulatorsForUser(
+  ask: (names: string[], affected: string[]) => Promise<boolean> = askShutDownAll
+): Promise<{ done: string[]; declined: boolean }> {
+  const devices = await scanSimulators()
+  const running = devices.filter((d) => d.state === 'Booted' || d.state === 'Booting')
+  if (!running.length) return { done: [], declined: false }
+  const affected = new Set<string>()
+  for (const d of running)
+    for (const c of chatsOnSimulator(d.udid))
+      if (agentRunning(c)) affected.add(getChat(c)?.title || 'A conversation')
+  if (
+    !(await ask(
+      running.map((d) => d.name),
+      [...affected]
+    ))
+  )
+    return { done: [], declined: true }
+  return { done: await shutDownDevices(running), declined: false }
 }
 
 /**
@@ -584,7 +641,7 @@ async function askDeleteSimulators(names: string[]): Promise<boolean> {
   return response === 1
 }
 
-async function askShutDownAll(names: string[]): Promise<boolean> {
+async function askShutDownAll(names: string[], affected: string[]): Promise<boolean> {
   const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
   const options = {
     type: 'question' as const,
@@ -593,7 +650,10 @@ async function askShutDownAll(names: string[]): Promise<boolean> {
     cancelId: 0,
     message: `Turn off ${names.length} running simulator${names.length === 1 ? '' : 's'}?`,
     detail:
-      'Includes the ones other conversations are using; anything running in them stops.\n\n' +
+      (affected.length
+        ? `This stops the work of ${affected.length} running conversation${affected.length === 1 ? '' : 's'}:\n${affected.slice(0, 8).join('\n')}${affected.length > 8 ? `\n… and ${affected.length - 8} more` : ''}`
+        : 'No conversation is working in them right now.') +
+      '\n\n' +
       names.slice(0, 12).join('\n') +
       (names.length > 12 ? `\n… and ${names.length - 12} more` : '')
   }
@@ -642,6 +702,7 @@ export function registerSimCleanupIpc(): void {
       ? setSimKept(udid.toUpperCase(), on === true)
       : []
   )
+  ipcMain.handle('sim:shutdown-all', () => shutDownAllSimulatorsForUser())
   ipcMain.handle('sim:cleanup-auto', (_e, on: unknown) => {
     kvSet(AUTO_KEY, on ? '1' : '0')
     return autoCleanOn()
