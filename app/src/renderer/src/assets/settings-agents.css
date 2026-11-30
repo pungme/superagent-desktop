@@ -1,0 +1,377 @@
+/* Settings → Agents (redesign 2026-11-30). One calm card per agent; inside it one soft
+   panel per account: who it is, ONE status chip, its meters side by side, a single "…"
+   menu for order and removal. No heavy rules: panels are separated by space and a tint. */
+.settings-accounts-provider {
+  padding: 14px 14px 12px;
+  margin-bottom: 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 14px;
+  background: var(--bg-panel);
+}
+.settings-accounts-provider .settings-agent-head {
+  min-height: 24px;
+  padding: 0 2px;
+  gap: 8px;
+}
+.settings-accounts-provider .settings-agent-head strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.settings-accounts-provider .settings-agent-version {
+  font-size: 12px;
+}
+.settings-accounts-provider .settings-agent-state {
+  font-size: 12px;
+  font-weight: 500;
+}
+.settings-accounts-provider.signed-out .settings-agent-state {
+  color: var(--warning, #c98a1b);
+}
+.settings-accounts-provider .settings-agent-detail {
+  padding: 0 2px;
+  font-size: 12.5px;
+}
+.settings-accounts-provider .settings-agent-actions {
+  padding: 0 2px;
+}
+
+.settings-accounts-order {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.settings-accounts-list {
+  margin: 10px 0 0;
+  gap: 8px;
+}
+.settings-account {
+  position: relative;
+  gap: 4px;
+  padding: 11px 12px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  font-size: 12px;
+}
+.settings-account:has(.settings-account-popover) {
+  z-index: 5;
+}
+.settings-account-top {
+  gap: 8px;
+  min-height: 26px;
+}
+.settings-account-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+/* One status chip, in plain words. Colour only says something when something is wrong. */
+.settings-account-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.settings-account-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34c77b;
+}
+.settings-account-chip.warn {
+  color: var(--warning, #b7791f);
+  background: color-mix(in srgb, var(--warning, #c98a1b) 14%, transparent);
+}
+.settings-account-chip.warn i {
+  background: var(--warning, #c98a1b);
+}
+.settings-account-chip.bad {
+  color: var(--danger, #d64545);
+  background: color-mix(in srgb, var(--danger, #d64545) 12%, transparent);
+}
+.settings-account-chip.bad i {
+  background: var(--danger, #d64545);
+}
+
+/* Order: a small number, not a badge cluster. The first one reads as the primary. */
+.settings-account-priority,
+.settings-account-priority.first {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 0;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.settings-account-priority.first {
+  color: var(--accent-fg, #fff);
+  background: var(--accent, #4f46e5);
+}
+
+/* Who it is: the full address on its own line, wrapping rather than cut. */
+.settings-account-detail {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.settings-account.needs-auth .settings-account-detail {
+  color: var(--danger, #d64545);
+}
+
+/* The "…" menu. */
+.settings-account-menu {
+  position: relative;
+  flex: none;
+}
+.settings-account-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.settings-account-more:hover,
+.settings-account-menu.open .settings-account-more {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  color: var(--text-primary);
+}
+.settings-account-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 20;
+  min-width: 170px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-panel);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+}
+.settings-account-popover button {
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.settings-account-popover button:hover {
+  background: var(--active);
+}
+.settings-account-popover button.danger {
+  color: var(--danger, #d64545);
+}
+
+/* Meters: side by side, one block per window, so an account is two or three lines tall, not six. */
+.settings-account-usage {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin-top: 8px;
+  container-type: inline-size;
+}
+.settings-account-usage[data-count='1'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings-account-usage[data-count='3'] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@container (max-width: 480px) {
+  .settings-account-usage[data-count='3'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 300px) {
+  .settings-account-usage {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+.settings-usage-window {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.settings-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+.settings-usage-label {
+  color: var(--text-primary);
+  font-weight: 500;
+  min-width: 0;
+}
+.settings-usage-pct {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.settings-usage-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+}
+.settings-usage-bar i {
+  background: color-mix(in srgb, var(--text-primary) 45%, transparent);
+}
+.settings-usage-reset {
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.settings-usage-window.warn .settings-usage-bar i {
+  background: var(--warning, #c98a1b);
+}
+.settings-usage-window.high .settings-usage-bar i {
+  background: var(--danger, #d64545);
+}
+.settings-usage-window.warn .settings-usage-pct {
+  color: var(--warning, #b7791f);
+}
+.settings-usage-window.high .settings-usage-pct {
+  color: var(--danger, #d64545);
+}
+
+/* A token account: what it cannot do, said once, with the way out as a clear button. */
+.settings-account-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding-top: 9px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.settings-account-note > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.settings-account-action.strong {
+  padding: 4px 11px;
+  border-radius: 7px;
+  border: 0;
+  font-size: 12px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+.settings-account-action.strong:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+}
+
+/* Add account: a quiet, clearly clickable line at the foot of the card. */
+.settings-account-add {
+  display: inline-flex;
+  align-items: center;
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.settings-account-add:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.settings-accounts-add {
+  margin-top: 10px;
+  padding: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.settings-accounts-add .settings-agent-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin: 0;
+}
+.settings-accounts-input {
+  padding: 7px 10px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+.settings-accounts-error {
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Connectors under an account. */
+.settings-connectors {
+  margin-top: 8px;
+}
+.settings-connector {
+  border: 0;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+/* Foot of the Agents list. */
+.settings-agents-foot {
+  align-items: flex-start;
+  padding: 2px 2px 0;
+}
+.settings-agents-foot-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+
+/* Order across agents: the same panels, one row per account. */
+.settings-priority-list {
+  margin: 8px 0 12px;
+}
+.settings-priority-list .settings-account {
+  padding: 8px 10px;
+}
+.settings-priority-list .settings-account-move {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  font-size: 12px;
+}
+.settings-priority-list .settings-account-move:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+.settings-priority-list .settings-account-name {
+  font-weight: 500;
+}
+.settings-priority-list .settings-account-badge {
+  color: var(--danger, #d64545);
+}

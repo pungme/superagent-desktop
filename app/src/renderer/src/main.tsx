@@ -1,5 +1,6 @@
 import './assets/main.css'
 import './assets/polish.css'
+import './assets/settings-agents.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'

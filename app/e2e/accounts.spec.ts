@@ -103,7 +103,7 @@ test('each account says how much of its allowance is used', async () => {
   await expect(windows.nth(2)).toContainText('Weekly Fable')
   await expect(windows.nth(0)).toContainText('5-hour')
   await expect(windows.nth(0)).toContainText('48%')
-  await expect(windows.nth(0)).toContainText('resets')
+  await expect(windows.nth(0)).toContainText('Resets')
   // Nearly out reads as nearly out.
   await expect(windows.nth(1)).toContainText('92%')
   await expect(windows.nth(1)).toHaveClass(/high/)
@@ -127,9 +127,11 @@ test('a Claude token is added, kept encrypted, and removed again', async () => {
   await expect(row).toBeVisible()
   // A healthy account carries no badge; one is only there to say what is wrong.
   await expect(row.locator('.settings-account-badge')).toHaveCount(0)
-  await expect(row.getByRole('button', { name: 'Remove' })).toBeVisible()
+  // Removing is behind the account's "…" menu.
+  await expect(row.getByRole('button', { name: /^More for/ })).toBeVisible()
   expect(readFileSync(join(userDataDir, 'accounts.json'), 'utf8')).not.toContain(TOKEN)
-  await row.getByRole('button', { name: 'Remove' }).click()
+  await row.getByRole('button', { name: /^More for/ }).click()
+  await claude.getByRole('menuitem', { name: 'Remove account' }).click()
   await expect(row).toHaveCount(0)
 })
 
@@ -149,7 +151,7 @@ test('one account is the default for new chats, and another can be made it', asy
   await expect(rows.first().locator('.settings-account-default')).toHaveText('Default')
   // A token account says what it cannot do, and offers the way out.
   await expect(spare.locator('.settings-account-note')).toContainText(
-    'No claude.ai connectors or Claude in Chrome on a token.'
+    'Added with a token, so claude.ai connectors and Claude in Chrome are not available.'
   )
   await expect(spare.getByRole('button', { name: 'Sign in fully' })).toBeVisible()
   await spare.getByRole('button', { name: 'Make default' }).click()

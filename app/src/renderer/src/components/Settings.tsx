@@ -172,6 +172,71 @@ function ago(at: number, now: number): string {
   return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`
 }
 
+type MenuItem = { label: string; onClick: () => void; danger?: boolean }
+
+/** The one quiet "…" beside an account: order and removal live here, not as a row of tiny controls. */
+function AccountMenu({
+  label,
+  items
+}: {
+  label: string
+  items: MenuItem[]
+}): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent): void => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [open])
+  if (!items.length) return null
+  return (
+    <span className={`settings-account-menu ${open ? 'open' : ''}`} ref={ref}>
+      <button
+        className="settings-account-more"
+        aria-label={label}
+        title="Order, remove"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden>
+          <circle cx="3.5" cy="8" r="1.3" />
+          <circle cx="8" cy="8" r="1.3" />
+          <circle cx="12.5" cy="8" r="1.3" />
+        </svg>
+      </button>
+      {open && (
+        <div className="settings-account-popover" role="menu">
+          {items.map((it) => (
+            <button
+              key={it.label}
+              role="menuitem"
+              className={it.danger ? 'danger' : ''}
+              onClick={() => {
+                setOpen(false)
+                it.onClick()
+              }}
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  )
+}
+
 /**
  * How much of an account's allowance is used, one meter per window — the same
  * numbers `/usage` shows, read from the CLI (main/usage.ts). A window that has
@@ -181,7 +246,11 @@ function AccountUsage({ usage }: { usage: NonNullable<Account['usage']> }): Reac
   // The moment the numbers were drawn: new numbers draw them again.
   const [now] = useState(() => Date.now())
   return (
-    <div className="settings-account-usage" title={`Updated ${ago(usage.at, now)}`}>
+    <div
+      className="settings-account-usage"
+      data-count={usage.windows.length}
+      title={`Updated ${ago(usage.at, now)}`}
+    >
       {usage.windows.map((w) => {
         const over = w.resetsAt !== null && w.resetsAt <= now
         const pct = over ? 0 : w.percent
@@ -190,13 +259,22 @@ function AccountUsage({ usage }: { usage: NonNullable<Account['usage']> }): Reac
             key={w.label}
             className={`settings-usage-window ${pct >= 90 ? 'high' : pct >= 75 ? 'warn' : ''}`}
           >
-            <span className="settings-usage-label">{w.label}</span>
-            <span className="settings-usage-bar">
+            <span className="settings-usage-head">
+              <span className="settings-usage-label">{w.label}</span>
+              <span className="settings-usage-pct">{pct}% used</span>
+            </span>
+            <span
+              className="settings-usage-bar"
+              role="progressbar"
+              aria-label={`${w.label} used`}
+              aria-valuenow={pct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <i style={{ width: `${pct}%` }} />
             </span>
-            <span className="settings-usage-pct">{pct}%</span>
             <span className="settings-usage-reset">
-              {w.resetsAt && !over ? `resets ${resetLabel(w.resetsAt, now)}` : ''}
+              {w.resetsAt && !over ? `Resets ${resetLabel(w.resetsAt, now)}` : ' '}
             </span>
           </span>
         )
@@ -207,7 +285,8 @@ function AccountUsage({ usage }: { usage: NonNullable<Account['usage']> }): Reac
 
 /** A labeled row: title + description on the left, a control on the right. */
 /** What a token account cannot do, said once under it. */
-const TOKEN_NOTE = 'No claude.ai connectors or Claude in Chrome on a token.'
+const TOKEN_NOTE =
+  'Added with a token, so claude.ai connectors and Claude in Chrome are not available.'
 
 /**
  * A Claude account's claude.ai connectors, under it: each with Connected, or a
@@ -342,32 +421,13 @@ function AgentsPanel({
   const fixHint = (a: Account): string =>
     a.kind === 'login'
       ? a.provider === 'claude'
-        ? 'Sign in again with `claude auth login` in Terminal.'
+        ? 'To sign in again, run `claude auth login` in Terminal.'
         : a.provider === 'antigravity'
-          ? 'Sign in again by running `agy` in Terminal.'
-          : 'Sign in again with `codex login` in Terminal.'
+          ? 'To sign in again, run `agy` in Terminal.'
+          : 'To sign in again, run `codex login` in Terminal.'
       : a.kind === 'token'
-        ? 'Sign it in fully, or make a new token with `claude setup-token` and add it again.'
+        ? 'Choose Sign in fully below, or make a new token with `claude setup-token` and add it again.'
         : 'Remove it and add it again to sign in afresh.'
-  // With the day when it is not today: a weekly limit said "out until 10:00
-  // PM" beside a 5-hour window at 6%, and read as a contradiction. It was
-  // Monday's 10 PM.
-  const timeLeft = (until: number | null): string =>
-    until ? `out until ${resetLabel(until, readAt)}` : ''
-  const ordinalSuffix = (n: number): string => {
-    const v = n % 100
-    if (v >= 11 && v <= 13) return 'th'
-    switch (n % 10) {
-      case 1:
-        return 'st'
-      case 2:
-        return 'nd'
-      case 3:
-        return 'rd'
-      default:
-        return 'th'
-    }
-  }
   const startAdd = (p: AgentProvider): void => {
     setAdding(p)
     setName('')
@@ -525,105 +585,95 @@ function AgentsPanel({
                 being asked whether it is installed — that answer takes seconds,
                 and the list does not depend on it. Gone only when there turns
                 out to be no agent to run them. */}
+            {(pending || status?.installed) && (list?.[p]?.length ?? 0) > 1 && (
+              <div className="settings-accounts-order">
+                Used in this order, top first. New chats start on the first account with room left;
+                when it runs out the next one takes over.
+              </div>
+            )}
             {(pending || status?.installed) && (
               <ul className="settings-accounts-list">
-                {(list?.[p] ?? []).map((a, idx) => (
-                  <li
-                    key={a.id}
-                    className={`settings-account ${a.limitedUntil ? 'limited' : ''} ${a.needsAuth ? 'needs-auth' : ''}`}
-                  >
-                    {/* One line for who it is and what state it is in, the
-                        meters under it in a grid of their own: with the state
-                        in a column beside the meters, a long "out until" took
-                        their width and each account wrapped differently. */}
-                    <div className="settings-account-top">
-                      <span className="settings-account-name">{a.name}</span>
-                      {(a.needsAuth || a.limitedUntil) && (
-                        <span className="settings-account-badge">
-                          {a.needsAuth ? 'Needs sign-in' : timeLeft(a.limitedUntil)}
-                        </span>
-                      )}
-                      {/* Priority ordering: which account new chats start on
-                          and the sequence used for automatic failover. */}
-                      {(list?.[p]?.length ?? 0) > 1 && (
-                        <span
-                          className={`settings-account-priority ${idx === 0 ? 'first' : ''}`}
-                          title={
-                            idx === 0
-                              ? 'Used first for new chats and automatic failover'
-                              : `Fallback #${idx} when earlier accounts run dry`
+                {(list?.[p] ?? []).map((a, idx, all) => {
+                  const many = all.length > 1
+                  const chip = a.needsAuth
+                    ? { kind: 'bad', text: 'Needs sign-in' }
+                    : a.limitedUntil
+                      ? { kind: 'warn', text: `Out until ${resetLabel(a.limitedUntil, readAt)}` }
+                      : { kind: 'ok', text: 'Active' }
+                  const items: MenuItem[] = [
+                    ...(many && idx > 0
+                      ? [{ label: 'Use first', onClick: () => void prioritizeFirst(p, a.id) }]
+                      : []),
+                    ...(many && idx > 0
+                      ? [{ label: 'Move up', onClick: () => void moveAccountOrder(p, idx, -1) }]
+                      : []),
+                    ...(many && idx < all.length - 1
+                      ? [{ label: 'Move down', onClick: () => void moveAccountOrder(p, idx, 1) }]
+                      : []),
+                    ...(a.kind !== 'login'
+                      ? [
+                          {
+                            label: 'Remove account',
+                            danger: true,
+                            onClick: () => void remove(a.id)
                           }
-                        >
-                          {idx === 0 ? '1st · Used first' : `${idx + 1}${ordinalSuffix(idx + 1)}`}
+                        ]
+                      : [])
+                  ]
+                  return (
+                    <li
+                      key={a.id}
+                      className={`settings-account ${a.limitedUntil ? 'limited' : ''} ${a.needsAuth ? 'needs-auth' : ''}`}
+                    >
+                      <div className="settings-account-top">
+                        {many && (
+                          <span
+                            className={`settings-account-priority ${idx === 0 ? 'first' : ''}`}
+                            title={
+                              idx === 0
+                                ? 'Used first for new chats'
+                                : `Takes over when the accounts above it are out`
+                            }
+                          >
+                            {idx + 1}
+                          </span>
+                        )}
+                        <span className="settings-account-name" title={a.name}>
+                          {a.name}
+                        </span>
+                        <span className={`settings-account-chip ${chip.kind}`}>
+                          <i aria-hidden />
+                          {chip.text}
+                        </span>
+                        <AccountMenu label={`More for ${a.name}`} items={items} />
+                      </div>
+                      {(a.detail || a.needsAuth) && (
+                        <span className="settings-account-detail" title={a.detail ?? undefined}>
+                          {a.needsAuth ? `${a.needsAuth}. ${fixHint(a)}` : a.detail}
                         </span>
                       )}
-                      {(list?.[p]?.length ?? 0) > 1 && idx > 0 && (
-                        <button
-                          className="settings-account-action"
-                          title="Use this account first for new chats"
-                          onClick={() => void prioritizeFirst(p, a.id)}
-                        >
-                          Use first
-                        </button>
-                      )}
-                      {(list?.[p]?.length ?? 0) > 1 && (
-                        <div className="settings-account-reorder">
+                      {!a.needsAuth && a.usage && <AccountUsage key={a.usage.at} usage={a.usage} />}
+                      {a.kind === 'token' && (
+                        <div className="settings-account-note">
+                          <span>{TOKEN_NOTE}</span>
                           <button
-                            className="settings-account-move"
-                            title="Move up in priority"
-                            aria-label="Move up in priority"
-                            disabled={idx === 0}
-                            onClick={() => void moveAccountOrder(p, idx, -1)}
+                            className="settings-account-action strong"
+                            disabled={!!upgrading}
+                            onClick={() => void signInFully(a)}
                           >
-                            ↑
+                            {upgrading === a.id ? 'Finish in the window…' : 'Sign in fully'}
                           </button>
-                          <button
-                            className="settings-account-move"
-                            title="Move down in priority"
-                            aria-label="Move down in priority"
-                            disabled={idx === (list?.[p]?.length ?? 0) - 1}
-                            onClick={() => void moveAccountOrder(p, idx, 1)}
-                          >
-                            ↓
-                          </button>
+                          {upgradeError?.id === a.id && (
+                            <p className="settings-accounts-error">{upgradeError.why}</p>
+                          )}
                         </div>
                       )}
-                      {a.kind !== 'login' && (
-                        <button
-                          className="settings-account-remove"
-                          title="Remove this account"
-                          onClick={() => void remove(a.id)}
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                    {(a.detail || a.needsAuth) && (
-                      <span className="settings-account-detail">
-                        {a.needsAuth ? `${a.needsAuth} — ${fixHint(a)}` : a.detail}
-                      </span>
-                    )}
-                    {!a.needsAuth && a.usage && <AccountUsage key={a.usage.at} usage={a.usage} />}
-                    {a.kind === 'token' && (
-                      <div className="settings-account-note">
-                        <span>{TOKEN_NOTE}</span>
-                        <button
-                          className="settings-account-action strong"
-                          disabled={!!upgrading}
-                          onClick={() => void signInFully(a)}
-                        >
-                          {upgrading === a.id ? 'Finish in the window…' : 'Sign in fully'}
-                        </button>
-                        {upgradeError?.id === a.id && (
-                          <p className="settings-accounts-error">{upgradeError.why}</p>
-                        )}
-                      </div>
-                    )}
-                    {p === 'claude' &&
-                      (a.kind === 'login' || a.kind === 'config') &&
-                      !a.needsAuth && <AccountConnectors accountId={a.id} />}
-                  </li>
-                ))}
+                      {p === 'claude' &&
+                        (a.kind === 'login' || a.kind === 'config') &&
+                        !a.needsAuth && <AccountConnectors accountId={a.id} />}
+                    </li>
+                  )
+                })}
               </ul>
             )}
             {/* Antigravity keeps its sign-in in the keychain, one per machine:
@@ -709,13 +759,13 @@ function AgentsPanel({
         >
           {envChecking || checking ? 'Checking…' : 'Re-check'}
         </button>
-        <span className="settings-agent-hint">
+        <span className="settings-agent-hint settings-agents-foot-note">
           Superagent ships no AI of its own — it runs on whichever of these you already pay for. One
           is enough. A second account lets a chat carry on when the first hits its limit.
         </span>
       </div>
       <GroupLabel>When an account hits its limit</GroupLabel>
-      <span className="settings-agent-hint" data-testid="limit-auto-hint">
+      <span className="settings-group-note" data-testid="limit-auto-hint">
         The chat moves to the account with the most room and carries on where it stopped, with a
         one-line note. When every account is out, it carries on by itself at the first reset.
       </span>
@@ -753,7 +803,7 @@ function AccountPriority(): React.JSX.Element | null {
   return (
     <>
       <GroupLabel>Order across agents</GroupLabel>
-      <span className="settings-agent-hint">
+      <span className="settings-group-note">
         When an account runs out, the chat moves to the next one here that has allowance, whichever
         agent it is, and the new agent gets the conversation so far.
         {state.custom ? '' : ' Right now: each agent’s accounts in turn.'}
@@ -1002,7 +1052,11 @@ function ConductorCleanupSetting(): React.JSX.Element {
             : `Closed (or done and idle) Conductor agents older than ${days} days lose their worktree folder and record, but only when nothing in them is unmerged or uncommitted; the Conductor keeps one line of history. Applies to every project on this Mac.`
         }
       >
-        <button className="settings-cli-check" data-testid="cleanup-now" onClick={() => setOpen((v) => !v)}>
+        <button
+          className="settings-cli-check"
+          data-testid="cleanup-now"
+          onClick={() => setOpen((v) => !v)}
+        >
           {open ? 'Hide' : 'Clean up now…'}
         </button>
         <DaysSelect
