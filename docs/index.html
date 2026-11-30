@@ -3353,16 +3353,15 @@
     .lead-media { width: min(1140px, 87.5%); margin: 56px auto 0; text-align: left; }
     .lead-media .gfx { border-radius: calc(16px * var(--k, 1)); background: #fff; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.35); }
     .lead-media.m { display: none; }
+    .hero.lead .agents { margin-top: 24px; }
+    .lead-more { margin-top: 10px; font-size: 14px; }
+    .window-shot { width: var(--wide); max-width: 87.5%; margin-top: 80px; }
+    @media (max-width: 734px) { .window-shot { margin-top: 40px; } }
     @media (max-width: 734px) {
       .lead-media.d { display: none; }
       .lead-media.m { display: block; margin-top: 40px; }
       .hero.lead h1 { font-size: 40px; line-height: 1.1; letter-spacing: 0; }
     }
-    /* The old hero, now second: same content, its headline set at the hero size */
-    main > section.hero.home { padding-top: var(--section); }
-    .hero.home h2 { font-size: 80px; line-height: 1.05; letter-spacing: -0.015em; }
-    @media (max-width: 1068px) { .hero.home h2 { font-size: 64px; line-height: 1.0625; letter-spacing: -0.009em; } }
-    @media (max-width: 734px) { .hero.home h2 { font-size: 48px; line-height: 1.08349; letter-spacing: -0.003em; } }
 
     /* the drawing */
     .ld-win { position: absolute; inset: 0; display: flex; flex-direction: column; background: #fff; }
@@ -3488,24 +3487,9 @@
   <main id="top">
     <section class="hero lead">
       <div class="content">
-        <p class="eyebrow">Conductor<span class="jp" lang="ja">指揮者</span></p>
+        <p class="eyebrow">Superagent<span class="jp" lang="ja">エージェントの帰る場所</span></p>
         <h1>One chat. A whole team of agents.</h1>
         <p class="intro">Talk to Main. It starts agents in parallel, each on its own branch, tells you only when it needs you, and lands their work.</p>
-        <div class="ctas">
-          <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
-          <a class="link" href="#conductor">How the Conductor works</a>
-        </div>
-      </div>
-      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-    </section>
-
-    <section class="hero home" id="home">
-      <div class="content">
-        <p class="eyebrow">Superagent</p>
-        <h2>A home for your agent.</h2>
-        <p class="hero-jp" lang="ja">エージェントの帰る場所。</p>
-        <p class="intro">One chat that runs all your agents, a real browser, an iOS Simulator, and an iPhone app. All in one Mac window.</p>
         <div class="ctas">
           <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
           <a class="pill alt" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.75" y="2" width="10.5" height="20" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10.5" y1="18.6" x2="13.5" y2="18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Get the iPhone app</a>
@@ -3517,10 +3501,10 @@
           <li><svg aria-hidden="true"><use href="#mk-antigravity"/></svg>Antigravity</li>
         </ul>
         <p class="fine">Free and <a class="gh" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>open source on GitHub</a>. Uses the AI plan you already have.</p>
+        <p class="lead-more"><a class="link" href="#conductor">How the Conductor works</a></p>
       </div>
-      <div class="shot">
-        <div class="gfx" id="hero-film" data-g="hero" role="img" aria-label="Animated drawing of the Superagent window: a question is typed, stripe.com opens in the browser pane and then on an iPhone beside it, four chats from four projects glide in side by side, and Command-K finds a chat" style="aspect-ratio:1200/750"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="hero-window.png" alt="" /></noscript></div>
-      </div>
+      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
     </section>
 
     <section class="statement" id="about">
@@ -3531,6 +3515,19 @@
           <a class="link" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener">Get the iPhone app</a>
           <a class="link" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">View on GitHub</a>
         </div>
+      </div>
+    </section>
+
+    <section id="window" class="feature">
+      <div class="content">
+        <div class="head">
+          <p class="eyebrow">One window<span class="jp" lang="ja">ひとつの窓</span></p>
+          <h2>A home for your agent.</h2>
+          <p class="intro">One chat that runs all your agents, a real browser, an iOS Simulator, and an iPhone app. All in one Mac window.</p>
+        </div>
+      </div>
+      <div class="shot window-shot">
+        <div class="gfx" id="hero-film" data-g="hero" role="img" aria-label="Animated drawing of the Superagent window: a question is typed, stripe.com opens in the browser pane and then on an iPhone beside it, four chats from four projects glide in side by side, and Command-K finds a chat" style="aspect-ratio:1200/750"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="hero-window.png" alt="" /></noscript></div>
       </div>
     </section>
 
