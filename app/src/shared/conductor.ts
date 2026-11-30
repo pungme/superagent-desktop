@@ -473,7 +473,12 @@ export const JUDGEMENT_PROMPT = [
     'queues, account moves. Act on them silently and speak only when something changed for the person ' +
     '(work finished and verified, a decision they must make, a failure they must know about). Keep ' +
     'routing receipts to one short line ("Sent to #182 Agents layout."), and never repeat what the ' +
-    'cards already show.'
+    'cards already show.',
+  'Finish reports. A "[Superagent] Finished:" message means agents you started ended a turn with a ' +
+    'result or a question for the person. Always answer it with a short message to the person, on your ' +
+    'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +
+    'inline (copy the image lines), its ask block relayed word for word. Never answer it with silence, ' +
+    'and never wait for the person to ask "status?". You do not need a promise for this.'
 ].join(' ')
 
 /** Requests on one agent since its last finished report before Main is told to split. */

@@ -152,6 +152,8 @@ import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
 import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { createFinishReporter, type FinishReporter } from './conductor-finish'
+import { finishKind } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
@@ -339,6 +341,10 @@ const piled = new Map<string, number>()
 /** How each agent's last turn ended in this run of the app (for honestDone). */
 const lastTurnEnd = new Map<string, 'ok' | 'error' | 'limit' | 'stopped'>()
 const lastWordsAt = new Map<string, number>()
+/** When the person (not Superagent, not a nudge) last wrote to an agent, in this run of the app. */
+const askedAt = new Map<string, number>()
+/** Wakes Main when its agents finish with a result (main/conductor-finish.ts), set by watchConductor. */
+let finisher: FinishReporter | null = null
 const lastMessageAt = new Map<string, number>()
 export function unreadOf(chatId: string): number {
   let queued = 0
@@ -394,6 +400,35 @@ const said = (text: string, isError = false, agent?: string): Result => ({
 /** The last reminder per agent and promise (promiseReminderDue's signature). */
 const reminded = new Map<string, string>()
 
+/**
+ * The promises that wait on this agent and are due a reminder for this turn ("what" (done when: …)),
+ * marked as reminded. Only a turn that says where it stands, once per promise and state.
+ */
+function duePromises(chatId: string, reply?: string): { title: string; due: string[] } | null {
+  const info = conductorOfWorker(getDb(), chatId)
+  if (!info) return null
+  const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
+    (r) => r.chatId === chatId
+  )
+  const all = promisesWaitingOn(openPromises(info.workspaceId), {
+    ticket: row?.ticket ?? null,
+    chatId
+  })
+  const turn = reply != null ? judgeReply(reply) : null
+  const mine = turn
+    ? all.filter((p) => {
+        const k = `${chatId} ${p.key}`
+        const r = promiseReminderDue(turn, p.key, reminded.get(k))
+        if (r.due) reminded.set(k, r.sig)
+        return r.due
+      })
+    : all
+  return {
+    title: row?.title || 'A session',
+    due: mine.map((p) => `"${p.what}" (done when: ${p.doneWhen})`)
+  }
+}
+
 export async function remindOfPromises(
   chatId: string,
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>,
@@ -401,36 +436,65 @@ export async function remindOfPromises(
 ): Promise<void> {
   try {
     const info = conductorOfWorker(getDb(), chatId)
-    if (!info) return
-    const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
-      (r) => r.chatId === chatId
-    )
-    const all = promisesWaitingOn(openPromises(info.workspaceId), {
-      ticket: row?.ticket ?? null,
-      chatId
-    })
-    // Only a turn that says where it stands, once per promise and state: never mid-work noise.
-    const turn = reply != null ? judgeReply(reply) : null
-    const mine = turn
-      ? all.filter((p) => {
-          const k = `${chatId} ${p.key}`
-          const r = promiseReminderDue(turn, p.key, reminded.get(k))
-          if (r.due) reminded.set(k, r.sig)
-          return r.due
-        })
-      : all
-    if (!mine.length) return
+    const d = info ? duePromises(chatId, reply) : null
+    if (!info || !d?.due.length) return
     await send(
       info.chatId,
-      `[Superagent] "${row?.title || 'A session'}" just finished a turn. You promised: ${mine
-        .map((p) => `"${p.what}" (done when: ${p.doneWhen})`)
-        .join(
-          '; '
-        )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, say nothing and keep it.`
+      `[Superagent] "${d.title}" just finished a turn. You promised: ${d.due.join(
+        '; '
+      )}. Check whether that is now true (its last reply, the files it saved, the commits on main). If so, do the follow-up now, tell the person, and close the promise; if not, say nothing and keep it.`
     )
   } catch {
     // a reminder that cannot be sent is tried again on the next message
   }
+}
+
+/**
+ * A worker's turn ended: when it carries a result or needs the person, the reporter wakes Main
+ * (batched, one per finish), with any due promise folded in. Otherwise only the promise reminder.
+ * Following up never depends on Main having saved a promise (WD-231, 2026-11-30).
+ */
+async function reportFinish(
+  chatId: string,
+  reply: string,
+  turnTexts: string[],
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): Promise<void> {
+  const j = finishKind(reply, {
+    ok: true,
+    hasOpenApproval: approvals.has(chatId)
+  })
+  void import('./agent-log')
+    .then(({ agentLog }) =>
+      agentLog('conductor-finish', chatId.slice(0, 8), `${j.report ? j.kind : 'no report'}: ${j.why}`)
+    )
+    .catch(() => undefined)
+  if (!j.report || !j.kind || !finisher) return remindOfPromises(chatId, send, reply)
+  const info = conductorOfWorker(getDb(), chatId)
+  if (!info) return
+  const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
+    (r) => r.chatId === chatId
+  )
+  const cwd = getChat(chatId)?.cwd
+  const images = imagesInTexts([reply, ...turnTexts.filter((t) => t !== reply).reverse()]).map(
+    (s) => (cwd && !/^(https?:|file:|~\/|\/)/i.test(s) ? resolve(cwd, s) : s)
+  )
+  let promises: string[] = []
+  try {
+    promises = duePromises(chatId, reply)?.due ?? []
+  } catch {
+    // no promise store in this run
+  }
+  finisher.add({
+    chatId,
+    title: row?.title || 'A session',
+    ticket: row?.ticket ?? null,
+    kind: j.kind,
+    reply,
+    images,
+    at: Date.now(),
+    promises
+  })
 }
 
 /** Merges running now, per project: a second one waits (the notice comes again at the next finish). */
@@ -991,6 +1055,7 @@ export function watchConductor(
   keepDelayMs?: number
 ): void {
   const lastReply = new Map<string, string>()
+  const turnSaid = new Map<string, string[]>()
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
   const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
@@ -1054,6 +1119,25 @@ export function watchConductor(
     }
   })
   const stallNow = stall
+  // Every finish with a result or a question for the person wakes that project's Main.
+  finisher?.stop()
+  finisher = createFinishReporter({
+    now: () => Date.now(),
+    mainOf: (id) => {
+      const c = conductorOfWorker(getDb(), id)
+      return c ? { workspaceId: c.workspaceId, mainChatId: c.chatId } : null
+    },
+    isGenerating: (id) => isGenerating(id),
+    typing: (id) => typingProbe(id),
+    mainSaidSince: (mainChatId, at) => mainSaidSince(mainChatId, at),
+    workingAgain: (id, since) => (askedAt.get(id) ?? 0) > since,
+    send,
+    log: (id, what) => {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('conductor-finish', id.slice(0, 8), what))
+        .catch(() => undefined)
+    }
+  })
   keeperOnly = (id) => keeper.pending(id)
   keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
@@ -1079,6 +1163,7 @@ export function watchConductor(
     } catch {
       // the store is gone (quitting)
     }
+    if (data.kind === 'user') turnSaid.delete(chatId)
     if (data.kind === 'assistant' || data.kind === 'user') {
       askCache.delete(chatId)
       // The card's line and its "New instruction" note read these: look again next time.
@@ -1096,8 +1181,10 @@ export function watchConductor(
           clearMarks(getDb(), chatId)
           lastMessageAt.set(chatId, Date.now())
           const src = (data as { source?: string }).source
-          if (src !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? ''))
+          if (src !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? '')) {
             piled.set(chatId, (piled.get(chatId) ?? 0) + 1)
+            askedAt.set(chatId, Date.now())
+          }
           const saved = listSessions(getDb(), conductorOfWorker(getDb(), chatId)!.workspaceId).find(
             (r) => r.chatId === chatId
           )?.saved
@@ -1116,6 +1203,10 @@ export function watchConductor(
     if (data.kind === 'assistant' && data.text) {
       lastReply.set(chatId, data.text)
       lastWordsAt.set(chatId, Date.now())
+      // Everything it said this turn: its screenshots may sit in an earlier message than the last.
+      const said = turnSaid.get(chatId) ?? []
+      said.push(data.text)
+      turnSaid.set(chatId, said.slice(-12))
     }
     // A tool ran or a turn ended: the copy may have changed. Read again on the next look (not now).
     if (data.kind === 'tool_result' || data.kind === 'turn_end') {
@@ -1133,6 +1224,8 @@ export function watchConductor(
       if (followPending.has(chatId)) setTimeout(() => void followMain(chatId), 500)
       const text = lastReply.get(chatId)
       lastReply.delete(chatId)
+      const turnTexts = turnSaid.get(chatId) ?? []
+      turnSaid.delete(chatId)
       imageCache.delete(chatId)
       // Its last word changed: the card's preview (and whether it stopped on a limit) with it.
       previews.delete(chatId)
@@ -1182,7 +1275,9 @@ export function watchConductor(
           void (async () => {
             // A reviewer's verdict is routed before the promise reminder, which it makes redundant.
             const wasReviewer = await handleReviewTurn(chatId, text, send)
-            await remindOfPromises(chatId, send, text)
+            // A reviewer's verdict is routed to Main already; any other finish is reported.
+            if (wasReviewer) await remindOfPromises(chatId, send, text)
+            else await reportFinish(chatId, text, turnTexts, send)
             if (!wasReviewer) {
               setTimeout(() => void considerLanding(chatId, text, send), 3000)
               setTimeout(() => void considerCombined(chatId, send), 6000)
@@ -1220,6 +1315,28 @@ export function watchConductor(
     const chat = approvals.end(requestId)
     if (chat) touch(chat)
   }) as never)
+}
+
+/**
+ * What Main told the person since `at` (replies of substance, not one-line routing receipts) and
+ * Superagent's own notices to it (the keeper's "went idle… Needs you"): a finish named there was
+ * reported already.
+ */
+function mainSaidSince(mainChatId: string, at: number): string[] {
+  const out: string[] = []
+  for (const e of tailChatEvents(mainChatId, 200)) {
+    if (e.ts < at) continue
+    try {
+      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
+      const t = d.text ?? ''
+      if (d.kind === 'assistant' && (t.length >= 120 || /!\[[^\]]*\]\(/.test(t))) out.push(t)
+      else if (d.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(t)))
+        out.push(t)
+    } catch {
+      // skip
+    }
+  }
+  return out
 }
 
 /** The last thing a chat's agent said (its whole last reply), for judging where it stands. */

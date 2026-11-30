@@ -17,6 +17,7 @@ export type NoticeKind =
   | 'verdict'
   | 'overlap'
   | 'promise'
+  | 'finished'
   | 'keep-going'
   | 'watch'
   | 'heartbeat'
@@ -33,6 +34,8 @@ export interface NoticeView {
   /** The raw instruction, for the "details" disclosure. */
   detail: string
 }
+
+import { parseFinishHead } from './conductor-finish'
 
 const PREFIX = /^\s*\[(Superagent|Conductor)\]\s*/
 
@@ -116,6 +119,16 @@ export function describeNotice(text: string): NoticeView {
       title: m[1],
       ticket: num(m[2]),
       label: 'finished and needs an independent review before it lands'
+    })
+
+  const fin = parseFinishHead(detail)
+  if (fin)
+    return view({
+      kind: 'finished',
+      label:
+        fin.count === 1
+          ? `${fin.names} finished, so the Conductor reports it`
+          : `${fin.count} agents finished, so the Conductor reports them`
     })
 
   if ((m = /^"(.+?)"(?: \(#(\d+)\))? just finished a turn\. You promised/.exec(detail)))

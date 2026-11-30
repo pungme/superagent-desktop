@@ -1,0 +1,195 @@
+import { judgeReply, endsMidWork } from './conductor-state'
+import { judgeIdle } from './conductor-keepgoing'
+import { imagesInText } from './agent-images'
+
+/**
+ * Finish reports (2026-11-30, WD-231): the Conductor told the person "#123 is still making the
+ * mockups, I'll show them here as soon as they're ready", saved no promise, and when #123 ended its
+ * turn with a DONE report and three screenshots nothing woke it: the person had to ask "status?".
+ * Following up must never depend on the model remembering a promise, so every finish that carries
+ * a real result or needs the person wakes the project's Conductor with a `[Superagent] Finished:`
+ * message, and the Conductor tells the person on its own. These are the rules; main/conductor-finish.ts
+ * has the timers (batching, holding while Main works, one report per finish).
+ */
+
+export type FinishKind = 'done' | 'needs-you' | 'result'
+
+export interface FinishJudgement {
+  report: boolean
+  kind?: FinishKind
+  /** A few words on why (tests and the agent log). */
+  why: string
+}
+
+/** Shorter than this, and with no picture, a turn without a status line is chatter ("OK, on it."). */
+const MIN_RESULT_CHARS = 160
+
+/** The reply's last words promise more work of its own: a progress note, not a result. */
+const FORWARD =
+  /\b(?:i(?:'ll| will| am going to|'m going to)|will (?:report|check|tell|show|confirm|continue|come back|ping)|next,? i|now i|then i|still (?:running|building|working|waiting)|in about \d+ ?(?:min|minutes|h)|check back|rendering now|building now|is running|are running)\b/i
+
+const plain = (t: string): string =>
+  t
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/**
+ * Whether a finished turn is worth a report to the person. Only real results and things that need
+ * them: a DONE line, an ask block or NEEDS YOU, a question to the person, or a finished report of
+ * some substance. Never a failed or limit-stopped turn (the stall watcher resumes those), never a
+ * turn the keeper or the stall watcher will send on (it ended mid-work), never a WAITING ON a build.
+ */
+export function finishKind(
+  reply: string,
+  opts: { ok?: boolean; isLimit?: boolean; hasOpenApproval?: boolean } = {}
+): FinishJudgement {
+  if (opts.ok === false) return { report: false, why: 'turn failed' }
+  if (opts.isLimit) return { report: false, why: 'usage limit' }
+  const text = plain(reply)
+  const pictures = imagesInText(reply).length
+  if (!text && !pictures) return { report: false, why: 'no report' }
+  const j = judgeReply(reply)
+  // The agent's own status line is the strongest word there is.
+  if (j.marked) {
+    if (j.state === 'done') return { report: true, kind: 'done', why: j.why }
+    if (j.state === 'needs-you') return { report: true, kind: 'needs-you', why: j.why }
+    // "NEEDS YOU: …" without choices is saved as Waiting for the person's answer: still theirs.
+    if (j.state === 'waiting' && j.why === 'your answer')
+      return { report: true, kind: 'needs-you', why: j.why }
+    if (j.state === 'waiting' && /\b(?:you|your|pung)\b/i.test(j.why))
+      return { report: true, kind: 'needs-you', why: j.why }
+    return { report: false, why: `status line: ${j.state} (${j.why})` }
+  }
+  if (j.state === 'needs-you') return { report: true, kind: 'needs-you', why: j.why }
+  const idle = judgeIdle(reply, { hasOpenApproval: opts.hasOpenApproval })
+  // The keeper sends it on by itself: a report now would be a step, not a result.
+  if (idle.kind === 'continue') return { report: false, why: 'the keeper sends it on' }
+  if (j.state === 'waiting' && (j.why === 'your answer' || /^(?:your|access)/.test(j.why)))
+    return { report: true, kind: 'needs-you', why: j.why }
+  // Only the open approval of needs-person is certain; its word guesses ("involves a payment")
+  // fired on 2000 mid-work notes in the replay of real data.
+  if (idle.kind === 'needs-person' && opts.hasOpenApproval)
+    return { report: true, kind: 'needs-you', why: idle.why }
+  if (j.state === 'waiting') return { report: false, why: `waits on ${j.why}` }
+  if (endsMidWork(text)) return { report: false, why: 'ends mid-work' }
+  if (FORWARD.test(text.slice(-350))) return { report: false, why: 'promises more work' }
+  if (text.length < MIN_RESULT_CHARS && !pictures) return { report: false, why: 'short reply' }
+  if (j.why === 'no DONE line' || idle.kind === 'finished' || pictures > 0)
+    return { report: true, kind: 'result', why: j.why }
+  // A long reply that neither says it finished nor what it waits on: a progress note.
+  return { report: false, why: 'progress note' }
+}
+
+export interface FinishItem {
+  chatId: string
+  title: string
+  ticket: number | null
+  kind: FinishKind
+  /** The whole last reply. */
+  reply: string
+  /** Its pictures, as absolute paths (or URLs). */
+  images: string[]
+  /** When the turn ended. */
+  at: number
+  /** Promises that waited on it ("what" (done when: …)). */
+  promises?: string[]
+}
+
+/** One finish, as a key: a second turn_end of the same words is the same finish. */
+export function finishSig(chatId: string, reply: string): string {
+  let h = 0
+  for (let i = 0; i < reply.length; i++) h = (h * 31 + reply.charCodeAt(i)) | 0
+  return `${chatId}:${reply.length}:${h}`
+}
+
+const label = (i: Pick<FinishItem, 'ticket' | 'title'>): string =>
+  `${i.ticket != null ? `#${i.ticket} ` : ''}"${i.title || 'A session'}"`
+
+const KIND_WORDS: Record<FinishKind, string> = {
+  done: 'done',
+  'needs-you': 'needs the person',
+  result: 'finished with a result'
+}
+
+/**
+ * Whether Main already told the person about this finish, from what Main wrote after it ended:
+ * a message that names the agent by its number or its title.
+ */
+export function alreadyReported(
+  item: Pick<FinishItem, 'ticket' | 'title'>,
+  mainSaidSince: string[]
+): boolean {
+  const num = item.ticket != null ? new RegExp(`#${item.ticket}\\b`) : null
+  const title = item.title?.trim().toLowerCase()
+  // A ticket key in its title ("WD-231 Recommendation score badge"): Main often names it so.
+  const keys = (item.title?.match(/\b[A-Z][A-Z0-9]{1,9}-\d+\b/g) ?? []).map(
+    (k) => new RegExp(`\\b${k}\\b`)
+  )
+  return mainSaidSince.some(
+    (t) =>
+      (num && num.test(t)) ||
+      keys.some((k) => k.test(t)) ||
+      (!!title && title.length >= 6 && t.toLowerCase().includes(title))
+  )
+}
+
+/** The report's words for one agent, kept short enough that 17 at once still fit one message. */
+function excerpt(reply: string, max: number): string {
+  // Pictures are listed apart; code blocks other than an ask block are noise for the person.
+  const t = reply
+    .replace(/!\[[^\]]*\]\([^)]*\)\s*/g, '')
+    .replace(/```(?!ask\b)[\s\S]*?```/g, '[code]')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+  if (t.length <= max) return t
+  // An ask block at the end must reach Main whole: it relays it word for word.
+  const ask = /```ask\b[\s\S]*?```/.exec(t)?.[0] ?? ''
+  const room = Math.max(200, max - ask.length)
+  const head = t.replace(ask, '').trim()
+  const cut = head.slice(0, room).replace(/\s+\S*$/, '')
+  return `${cut} …${ask ? `\n${ask}` : ''}`
+}
+
+/** The message that wakes Main: every agent that finished in this batch, one block each. */
+export function finishReportText(items: FinishItem[]): string {
+  const n = items.length
+  const per = n <= 2 ? 1400 : n <= 5 ? 700 : 350
+  const pics = n <= 5 ? 4 : 2
+  const head =
+    n === 1
+      ? `[Superagent] Finished: ${label(items[0])} ${KIND_WORDS[items[0].kind]}.`
+      : `[Superagent] Finished: ${n} agents. ${items.map((i) => `${label(i)} ${KIND_WORDS[i.kind]}`).join('; ')}.`
+  const how =
+    'Tell the person now, on your own, in one short message (they did not ask and should not have to): ' +
+    'per agent one or two plain sentences with what it delivered, or exactly what it needs from them. ' +
+    'Show its screenshots inline by copying the image lines below as they are. If its report ends with an ' +
+    'ask block, relay that block word for word as your own ask block. Before you say done or on main, ' +
+    'call conductor_verify for it. Leave out Superagent internals and anything the person already knows.'
+  const blocks = items.map((i) => {
+    const lines = [`${label(i)} — ${KIND_WORDS[i.kind]}. Its report:`, excerpt(i.reply, per)]
+    const imgs = i.images.slice(0, pics)
+    if (imgs.length) {
+      lines.push('Screenshots:')
+      for (const p of imgs) lines.push(`![${label(i).replace(/"/g, '')}](${p})`)
+      if (i.images.length > imgs.length)
+        lines.push(`(${i.images.length - imgs.length} more in conductor_inspect_session)`)
+    }
+    if (i.promises?.length)
+      lines.push(
+        `You promised: ${i.promises.join('; ')}. If that is now true, do the follow-up and close the promise.`
+      )
+    return lines.join('\n')
+  })
+  return [head, how, ...blocks].join('\n\n')
+}
+
+/** For the quiet notice in Main's chat: who finished. */
+export function parseFinishHead(detail: string): { names: string; count: number } | null {
+  const one = /^Finished: (#\d+ )?"(.+?)" (done|needs the person|finished with a result)\./.exec(detail)
+  if (one) return { names: `${one[1] ?? ''}${one[2]}`.trim(), count: 1 }
+  const many = /^Finished: (\d+) agents\. (.+?)\.(?:\n|$)/.exec(detail)
+  if (many) return { names: many[2], count: Number(many[1]) }
+  return null
+}
