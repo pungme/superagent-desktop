@@ -123,7 +123,7 @@ test('a Conductor with 17 agents: grouped list on a spine, narrow beside To-dos'
     ).catch(() => undefined)
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('conductor-session')).toHaveCount(15, { timeout: 15_000 })
     // What it is about before Approve: the plain line (nvm setup skipped), the script below it,

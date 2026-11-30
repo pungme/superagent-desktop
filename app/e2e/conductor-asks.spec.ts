@@ -162,7 +162,7 @@ test('an agent waiting on a question: options on its card and in the agent, answ
     expect(body).toContain('Ask Zoltan for a nightly restart meanwhile')
 
     // The card: the question and its options as buttons, no raw JSON.
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     const card = page.getByTestId('conductor-card-ask')
     await expect(card).toBeVisible({ timeout: 15_000 })
     await expect(card).toContainText('Go ahead with the fix?')

@@ -1409,6 +1409,10 @@ export interface CoveApi {
       later?: number
       idle?: number
       done?: number
+      /** The agent the row names: the latest that needs you, else the latest working one. */
+      lead?: { state: 'needs-you' | 'working'; title: string; ticket: number | null }
+      /** The live agents for the row's rectangles, in the list's order (at most 24). */
+      agents?: { chatId: string; title: string; ticket: number | null; state: string }[]
       /** Live agents' estimated progress, when they have an honest number. */
       progress?: {
         chatId: string

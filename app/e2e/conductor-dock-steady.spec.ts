@@ -48,7 +48,7 @@ test('an agent opened in another project never blanks the one on screen', async 
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows).toHaveCount(2, { timeout: 20_000 })
     const openAgentIn = async (name: string): Promise<void> => {
-      await rows.filter({ hasText: name }).first().click()
+      await rows.filter({ hasText: name }).first().locator('.sidebar-conductor-name').click()
       const panel = page.locator('[data-testid=conductor-panel]:visible')
       await expect(panel.locator('.cr').first()).toBeVisible({ timeout: 15_000 })
       await panel.locator('.cr .cr-open').first().click()

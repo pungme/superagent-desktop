@@ -175,7 +175,7 @@ test('real data: Needs you is only a request with choices, answered on the card'
       .then((r) => r.text())
       .catch(() => '')
 
-    await page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first().click()
+    await page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     const card = (id: string): Locator =>

@@ -67,7 +67,7 @@ test('real data: set an agent state by hand, it sticks until a new turn', async 
 
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows.first()).toBeVisible({ timeout: 30_000 })
-    await rows.filter({ hasText: PROJECT }).first().click()
+    await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     // Its own segment (a dropdown when the column is narrow, segments when it fits).
@@ -88,7 +88,7 @@ test('real data: set an agent state by hand, it sticks until a new turn', async 
         .catch(() => false))
     ) {
       await page.waitForTimeout(8000)
-      await rows.filter({ hasText: PROJECT }).first().click()
+      await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     }
     await expect(panel.locator('[data-testid=conductor-session]').first()).toBeVisible({
       timeout: 60_000
@@ -219,12 +219,7 @@ test('real data: set an agent state by hand, it sticks until a new turn', async 
 
     // The sidebar counts it.
     const row = page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first()
-    console.log(
-      'SIDEBAR',
-      (await row.getByTestId('sidebar-conductor-count').locator('.sc-part').allTextContents()).join(
-        ' / '
-      )
-    )
+    console.log('SIDEBAR', await row.getAttribute('title'))
     await row.screenshot({ path: join(OUT!, 'sidebar-row.png') })
     await shoot('list-after-marks')
 

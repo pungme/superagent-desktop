@@ -1,3 +1,9 @@
+import {
+  pickLead,
+  stripAgents,
+  type OverviewAgent,
+  type OverviewLead
+} from '../shared/conductor-overview'
 import { bestAccount, earliestReset } from '../shared/account-limits'
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
 import { cardImages } from '../shared/card-images'
@@ -3030,6 +3036,12 @@ export interface ConductorOverview {
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
    *  conductor.send. Absent when none; older phones ignore it. */
   asks?: { chatId: string; title: string; ticket: number | null; ask: ChoiceSpec }[]
+  /** The agent the sidebar row names: the latest that needs the person, else the latest working.
+   *  Absent when none; older phones ignore it. */
+  lead?: OverviewLead
+  /** The live agents for the row's rectangles, in the list's order, at most STRIP_MAX (the row's
+   *  "+N" counts from `total`). Older phones ignore it. */
+  agents?: OverviewAgent[]
   /** Live agents' estimated progress (only those with an honest number). Absent when none; older
    *  phones ignore it. */
   progress?: {
@@ -3041,6 +3053,19 @@ export interface ConductorOverview {
     needsYou?: boolean
   }[]
 }
+/** The row's lead as an optional field (absent when nothing asks or runs). */
+function lead(live: SessionRow[], states: AgentState[]): { lead?: OverviewLead } {
+  const l = pickLead(
+    live.map((r, i) => ({
+      state: states[i],
+      title: r.title,
+      ticket: r.ticket,
+      updatedAt: r.updatedAt
+    }))
+  )
+  return l ? { lead: l } : {}
+}
+
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
   const rows = db
@@ -3085,7 +3110,21 @@ export function conductorOverview(): ConductorOverview[] {
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
       needsFixes: live.filter((r) => r.review?.state === 'needs-fixes').length,
       ...(asks.length ? { asks } : {}),
-      ...(moving.length ? { progress: moving } : {})
+      ...(moving.length ? { progress: moving } : {}),
+      ...lead(live, states),
+      ...(live.length
+        ? {
+            agents: stripAgents(
+              live.map((r, i) => ({
+                chatId: r.chatId,
+                title: r.title,
+                ticket: r.ticket,
+                state: states[i],
+                updatedAt: r.updatedAt
+              }))
+            )
+          }
+        : {})
     })
   }
   return out

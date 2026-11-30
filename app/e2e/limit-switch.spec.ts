@@ -311,7 +311,7 @@ test('Conductor: a worker cut off by a limit carries on by itself on the best ac
       await window.cove.conductorEnable(ws, [a])
       return { a }
     }, r.ws)
-    await r.page.getByTestId('sidebar-conductor-row').first().click()
+    await r.page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await r.page.evaluate((id) => window.cove.conductorSend(id, 'Build the cards'), a)
     // The worker runs out on the login, moves and is told to carry on: the same
     // conversation, not the brief again.
@@ -370,7 +370,7 @@ test('Conductor: with every account out it waits once, asks nothing, and carries
       .poll(() => r.runs().map((x) => x.who), { timeout: 40_000 })
       .toEqual(['login', 'aaaaaa'])
     await expect.poll(() => (r.log().match(/limit-wait/g) ?? []).length, { timeout: 10_000 }).toBe(1)
-    await r.page.getByTestId('sidebar-conductor-row').first().click()
+    await r.page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(r.page.getByTestId('conductor-limit-continue')).toHaveCount(0)
     await expect(r.page.getByTestId('conductor-limited-bar')).toHaveCount(0)
     // A third account arrives with room: the Conductor's own move takes it there and it

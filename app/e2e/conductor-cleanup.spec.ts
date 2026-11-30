@@ -131,7 +131,7 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   await page.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.waitForSelector('.sidebar', { timeout: 20_000 })
-  await page.getByTestId('sidebar-conductor-row').click()
+  await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
   await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
   const first = page.getByTestId('cleanup-first')
   await expect(first).toBeVisible({ timeout: 20_000 })

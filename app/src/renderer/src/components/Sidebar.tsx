@@ -1,9 +1,17 @@
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
-import { overviewParts, overviewText } from '../../../shared/conductor-overview'
+import {
+  leadLine,
+  overviewText,
+  stripFit,
+  stripKind,
+  stripStateWord,
+  type OverviewAgent,
+  type OverviewLead
+} from '../../../shared/conductor-overview'
 import './agent-state.css'
 import { branchLabel, cleanUpQuestion, otherBranchesLabel } from '../../../shared/other-branches'
 import { createPortal } from 'react-dom'
@@ -2511,15 +2519,15 @@ function useSplitDrag(): {
 }
 
 /**
- * One project's Conductor row, read like an app list: the project's own icon big on the left (a dot
- * on its corner when an agent works or needs you), the name over a breakdown of its agents. The
- * breakdown steps down to dots with numbers when the row is too narrow for words; the tooltip
- * always has them all.
+ * One project's Conductor row: the project's tile, its name and total, its agents as small
+ * rectangles, and the one thing to look at first. Clicking the row opens the Conductor; clicking a
+ * rectangle opens that agent.
  */
 function ConductorRow({
   row,
   here,
-  open
+  open,
+  openAgent
 }: {
   row: {
     workspaceId: string
@@ -2532,26 +2540,40 @@ function ConductorRow({
     done?: number
     reviewing?: number
     needsFixes?: number
+    later?: number
+    lead?: OverviewLead
+    agents?: OverviewAgent[]
     progress?: ProgressLine[]
   }
   here: boolean
   open: () => void
+  openAgent: (chatId: string) => void
 }): React.JSX.Element {
   const ws = useStore((s) =>
     s.tree.flatMap((g) => g.workspaces).find((w) => w.id === row.workspaceId)
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
-  const parts = overviewParts(row)
-  // One calm line: the counts in words, in the list's order (needs you first, so a narrow
-  // sidebar cuts the least important end). Only "needs you" has colour; no dots, no corner badge,
-  // no animation. The full line and each agent's progress are in the tooltip.
+  const line = leadLine(row, row.lead)
+  // An orchestration summary, not a chat row: the name and total, the agents themselves as small
+  // rectangles tinted by state (amber only for needs you; each opens its agent), and one line on
+  // what to look at first: who needs you, else what runs, else the counts. The full counts and
+  // each agent's progress are in the row's tooltip. A div, so the rectangles can be buttons.
   return (
-    <button
+    <div
+      role="button"
+      tabIndex={0}
       className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
       data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          open()
+        }
+      }}
     >
       <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="sidebar-conductor-icon" />
       <span className="sidebar-conductor-text">
@@ -2561,17 +2583,97 @@ function ConductorRow({
             {row.total}
           </span>
         </span>
-        <span className="sidebar-conductor-count" data-testid="sidebar-conductor-count">
-          {parts.length === 0 && <span className="sc-part idle">No agents</span>}
-          {parts.map((p, i) => (
-            <span key={p.kind} className={`sc-part ${p.kind}`}>
-              {i > 0 && <span className="sc-sep"> · </span>}
-              {p.label}
-            </span>
-          ))}
+        <AgentStrip agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
+        <span
+          className={`sidebar-conductor-count ${line.kind}`}
+          data-testid="sidebar-conductor-count"
+        >
+          {line.kind === 'counts' ? (
+            <span className="sc-what">{line.label}</span>
+          ) : (
+            <>
+              <span className="sc-label">{line.label}</span>
+              <span className="sc-what">{line.title}</span>
+              {line.more > 0 && <span className="sc-more">+{line.more}</span>}
+            </>
+          )}
         </span>
       </span>
-    </button>
+    </div>
+  )
+}
+
+const STRIP = { cell: 11, gap: 3, plus: 24, max: 8 }
+
+/**
+ * A project's agents as small rectangles, like mini agent cards: amber for needs you, a soft pulse
+ * for working, muted for waiting, faded for done. As many as fit (at most 8), then "+N". Hover one
+ * for its title and state; click it to open that agent.
+ */
+function AgentStrip({
+  agents,
+  total,
+  openAgent
+}: {
+  agents: { chatId: string; title: string; ticket: number | null; state: string }[]
+  total: number
+  openAgent: (chatId: string) => void
+}): React.JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const count = Math.max(total, agents.length)
+  const shown = width ? stripFit(count, width, STRIP) : Math.min(count, STRIP.max)
+  const visible = agents.slice(0, shown)
+  const more = count - visible.length
+  return (
+    <span ref={ref} className="sc-strip" data-testid="sidebar-conductor-strip">
+      {visible.map((a) => (
+        <button
+          key={a.chatId}
+          type="button"
+          tabIndex={-1}
+          className={`sc-agent ${stripKind(a.state)}`}
+          data-testid="sidebar-conductor-agent"
+          data-state={a.state}
+          title={`${a.title.trim() || 'Untitled'}${a.ticket ? ` · #${a.ticket}` : ''} — ${stripStateWord(a.state)}`}
+          aria-label={`${a.title} (${stripStateWord(a.state)})`}
+          onClick={(e) => {
+            e.stopPropagation()
+            openAgent(a.chatId)
+          }}
+        />
+      ))}
+      {more > 0 && <span className="sc-plus">+{more}</span>}
+      {count === 0 && <span className="sc-empty" />}
+    </span>
+  )
+}
+
+/** The Conductor's mark: a root with three agents branching off it, as the agents list draws it. */
+function ConductorMark(): React.JSX.Element {
+  return (
+    <svg className="sidebar-conductor-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+      <circle cx="2.4" cy="6" r="1.7" fill="currentColor" />
+      <path
+        d="M4.1 6h1.4M5.5 6c0-2.6 1-3.4 3.2-3.4M5.5 6c0 2.6 1 3.4 3.2 3.4M5.5 6h3.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <circle cx="10.1" cy="2.6" r="1.1" fill="currentColor" />
+      <circle cx="10.1" cy="6" r="1.1" fill="currentColor" />
+      <circle cx="10.1" cy="9.4" r="1.1" fill="currentColor" />
+    </svg>
   )
 }
 
@@ -2591,6 +2693,9 @@ function ConductorSection(): React.JSX.Element | null {
       waiting?: number
       idle?: number
       done?: number
+      later?: number
+      agents?: OverviewAgent[]
+      lead?: OverviewLead
       progress?: ProgressLine[]
     }[]
   >([])
@@ -2635,6 +2740,7 @@ function ConductorSection(): React.JSX.Element | null {
           aria-expanded={open}
           title={open ? 'Hide the Conductors' : 'Show the Conductors'}
         >
+          <ConductorMark />
           <span className="sidebar-group-title">Conductor</span>
           <span
             className="sidebar-chats-caret"
@@ -2643,7 +2749,16 @@ function ConductorSection(): React.JSX.Element | null {
             <Chevron size={11} />
           </span>
           {!open && <span className="sidebar-chats-count">{rows.length}</span>}
-          {needs > 0 && <span className="sidebar-dash-badge">{needs} needs you</span>}
+          {needs > 0 && (
+            <span
+              className="sidebar-conductor-needs"
+              data-testid="sidebar-conductor-needs"
+              title={`${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you`}
+            >
+              {needs}
+              <span className="scn-words"> {needs === 1 ? 'needs' : 'need'} you</span>
+            </span>
+          )}
         </button>
       </div>
       {open &&
@@ -2655,6 +2770,7 @@ function ConductorSection(): React.JSX.Element | null {
               row={r}
               here={here}
               open={() => void openConductor(r.workspaceId)}
+              openAgent={(chatId) => void openConductor(r.workspaceId, chatId)}
             />
           )
         })}

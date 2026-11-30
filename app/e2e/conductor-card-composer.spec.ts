@@ -133,7 +133,7 @@ test('an expanded card has its own composer that writes to the agent', async () 
       await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
     }
 
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     const id = made[0]
     const card = page.locator(`[data-testid=conductor-session][data-chat="${id}"]`)
     await expect(card).toBeVisible({ timeout: 15_000 })

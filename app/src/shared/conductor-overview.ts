@@ -64,3 +64,108 @@ export function overviewText(c: OverviewCounts): string {
   words.push(agentsLabel(c.total))
   return words.join(' · ')
 }
+
+/** The one agent a project row names: who needs the person, else who is working. */
+export interface OverviewLead {
+  state: 'needs-you' | 'working'
+  title: string
+  ticket: number | null
+}
+
+/**
+ * Picks the row's lead from the live agents: the most recently active one that needs the person,
+ * else the most recently active working one; none when nothing asks or runs.
+ */
+export function pickLead(
+  agents: { state: string; title: string; ticket: number | null; updatedAt: number }[]
+): OverviewLead | undefined {
+  for (const state of ['needs-you', 'working'] as const) {
+    const pick = agents
+      .filter((a) => a.state === state)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    if (pick) return { state, title: pick.title.trim() || 'Untitled', ticket: pick.ticket }
+  }
+  return undefined
+}
+
+/**
+ * The row's third line: what the person should know first. "Needs you" + the asking agent, else
+ * "Working on" + the running one (with "+N" when more run), else the counts in words.
+ */
+export function leadLine(
+  c: OverviewCounts,
+  lead: OverviewLead | undefined
+): { kind: 'ask' | 'busy' | 'counts'; label: string; title: string; more: number } {
+  if (lead?.state === 'needs-you' && c.needsYou > 0)
+    return {
+      kind: 'ask',
+      label: c.needsYou === 1 ? 'Needs you' : `${c.needsYou} need you`,
+      title: lead.title,
+      more: 0
+    }
+  if (lead?.state === 'working' && c.working > 0)
+    return { kind: 'busy', label: 'Working on', title: lead.title, more: c.working - 1 }
+  const words = overviewParts(c).map((p) => p.label)
+  return { kind: 'counts', label: words.join(' · ') || 'No agents', title: '', more: 0 }
+}
+
+/** One agent as a small rectangle in its project's sidebar row. */
+export interface OverviewAgent {
+  chatId: string
+  title: string
+  ticket: number | null
+  /** The agent's state (shared/conductor-state.ts): needs-you, working, later, waiting, idle, done. */
+  state: string
+}
+
+const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'idle', 'done']
+/** At most this many agents travel with each project's overview. */
+export const STRIP_MAX = 24
+
+/**
+ * The row's agents in the list's order (needs you, working, later, waiting, done), the most
+ * recently active first within a state, capped at STRIP_MAX.
+ */
+export function stripAgents(agents: (OverviewAgent & { updatedAt: number })[]): OverviewAgent[] {
+  const rank = (s: string): number => {
+    const i = STRIP_ORDER.indexOf(s)
+    return i < 0 ? STRIP_ORDER.length : i
+  }
+  return [...agents]
+    .sort((a, b) => rank(a.state) - rank(b.state) || b.updatedAt - a.updatedAt)
+    .slice(0, STRIP_MAX)
+    .map(({ chatId, title, ticket, state }) => ({ chatId, title, ticket, state }))
+}
+
+/** The rectangle's look for a state (classes in main.css). */
+export function stripKind(state: string): OverviewKind {
+  if (state === 'needs-you') return 'ask'
+  if (state === 'working') return 'busy'
+  if (state === 'later') return 'later'
+  if (state === 'waiting') return 'wait'
+  if (state === 'done') return 'done'
+  return 'idle'
+}
+
+/** "Needs you", "Working", "Waiting"… for a rectangle's hover. */
+export function stripStateWord(state: string): string {
+  if (state === 'needs-you') return 'Needs you'
+  return state ? state[0].toUpperCase() + state.slice(1) : ''
+}
+
+/**
+ * How many rectangles fit `width` px (each `cell` wide, `gap` apart), at most `max`, leaving room
+ * for "+N" (`plus` px) when not every agent shows. At least one when there is any agent.
+ */
+export function stripFit(
+  count: number,
+  width: number,
+  o: { cell: number; gap: number; plus: number; max: number }
+): number {
+  if (count <= 0) return 0
+  const fits = (n: number): number => n * o.cell + Math.max(0, n - 1) * o.gap
+  if (count <= o.max && fits(count) <= width) return count
+  // n cells, a gap after each, then "+N".
+  const room = Math.floor((width - o.plus) / (o.cell + o.gap))
+  return Math.max(1, Math.min(o.max, count - 1, room))
+}

@@ -95,7 +95,7 @@ for (const [label, count] of [
     const t = await boot(names)
     const { page } = t
     try {
-      await page.getByTestId('sidebar-conductor-row').click()
+      await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-session')).toHaveCount(count, { timeout: 15_000 })
 
       // Three at once: staggered pulses, each row blooms after its pulse lands.
@@ -175,7 +175,7 @@ test('reduced motion: an instant highlight, no pulse travels', async () => {
   const t = await boot(['Fix the header', 'Pricing page'])
   try {
     await t.page.emulateMedia({ reducedMotion: 'reduce' })
-    await t.page.getByTestId('sidebar-conductor-row').click()
+    await t.page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     await expect(t.page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
     await cue(t, t.ids[0], 'send')
     await expect(t.page.locator('.cr.cued')).toHaveCount(1)

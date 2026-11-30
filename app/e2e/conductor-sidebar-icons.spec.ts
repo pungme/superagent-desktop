@@ -187,11 +187,11 @@ for (const count of [1, 4, 12]) {
       await page.waitForSelector('.sidebar', { timeout: 20_000 })
       const rows = page.getByTestId('sidebar-conductor-row')
       await expect(rows).toHaveCount(count, { timeout: 30_000 })
-      await expect(page.getByTestId('sidebar-conductor')).toContainText('working', {
+      await expect(page.getByTestId('sidebar-conductor')).toContainText(/working/i, {
         timeout: 20_000
       })
       if (count > 1)
-        await expect(page.getByTestId('sidebar-conductor')).toContainText('needs you', {
+        await expect(page.getByTestId('sidebar-conductor')).toContainText(/needs? you/i, {
           timeout: 20_000
         })
       // Row height holds whatever the count says.
@@ -202,7 +202,7 @@ for (const count of [1, 4, 12]) {
       expect(heights[0]).toBeGreaterThanOrEqual(44)
       const tile = await rows.first().locator('.sidebar-conductor-icon').boundingBox()
       expect(tile!.width).toBeGreaterThanOrEqual(28)
-      await rows.nth(count > 1 ? 1 : 0).click()
+      await rows.nth(count > 1 ? 1 : 0).locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
       await page.mouse.move(700, 600)
       await page.waitForTimeout(800)
@@ -231,21 +231,17 @@ for (const count of [1, 4, 12]) {
         const line = rows.nth(1).getByTestId('sidebar-conductor-count')
         expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
         await take('sidebar-icons-4-narrow-dark.png', true, 200)
-        // Narrow: it is cut with an ellipsis, needs you first so it stays in view.
-        await expect(line.locator('.sc-part').first()).toHaveClass(/ask/)
-        expect(await line.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
+        // Narrow: "Needs you" stays whole, the agent's title is what gets the ellipsis.
+        await expect(line).toHaveClass(/ask/)
+        expect(
+          await line.locator('.sc-what').evaluate((e) => getComputedStyle(e).textOverflow)
+        ).toBe('ellipsis')
       }
       if (count === 12) await take('sidebar-icons-12-narrow-light.png', false, 200)
       // Whatever the width, the line never spills: it fits or ends in an ellipsis.
       const spill = await page
         .getByTestId('sidebar-conductor-count')
-        .evaluateAll(
-          (els) =>
-            els.filter(
-              (e) =>
-                e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis'
-            ).length
-        )
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)
       expect(spill).toBe(0)
     } finally {
       await app.close()

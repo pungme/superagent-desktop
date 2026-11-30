@@ -133,7 +133,7 @@ test('an agent that sent screenshots shows them in its row', async () => {
     await note(104, 'Nothing to show, only words.')
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(4, { timeout: 15_000 })
     const row = (t: string) => page.locator('.cr', { hasText: t })
     // The line is plain words, never image syntax.

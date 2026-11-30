@@ -105,7 +105,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
   const t = await boot(['Fix the header', LONG, 'Pricing page'], true)
   const { page } = t
   try {
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     const panel = page.getByTestId('conductor-panel')
     await expect(panel).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('conductor-session')).toHaveCount(3)
@@ -192,7 +192,7 @@ test('empty Conductor: says what to do, no stray group headers', async () => {
   test.setTimeout(60_000)
   const t = await boot([], false)
   try {
-    await t.page.getByTestId('sidebar-conductor-row').click()
+    await t.page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     const panel = t.page.getByTestId('conductor-panel')
     await expect(panel).toContainText('No agents yet')
     await expect(t.page.locator('.cr')).toHaveCount(0)
@@ -220,7 +220,7 @@ test('17 agents: search, fold Closed, To-dos left with the list narrow, back aga
       })
     for (const id of t.ids.slice(-3))
       await page.evaluate(([w, c]) => window.cove.conductorClose(w, c), [t.ws, id])
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     const panel = page.getByTestId('conductor-panel')
     await expect(page.getByTestId('conductor-session')).toHaveCount(14, { timeout: 15_000 })
     // Search narrows the list and says when nothing matches.
@@ -285,7 +285,7 @@ test('To-dos has Todo and Contacts only; a saved Agents tab opens on Todo', asyn
       await expect(page.getByTestId('conductor-routing')).toHaveCount(0)
     }
     // In the Conductor view, To-dos open on the left beside the narrow list.
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
     await page.getByRole('button', { name: 'Todo' }).click()
     await check()

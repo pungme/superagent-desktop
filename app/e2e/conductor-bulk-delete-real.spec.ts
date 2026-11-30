@@ -69,7 +69,7 @@ test('real data: delete all closed agents with one confirmation, undo, then dele
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows.first()).toBeVisible({ timeout: 30_000 })
-    await rows.filter({ hasText: PROJECT }).first().click()
+    await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await page.waitForTimeout(1200)
@@ -128,7 +128,7 @@ test('real data: delete all closed agents with one confirmation, undo, then dele
     // The list in main agrees (not only the hidden rows): reload and look again.
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
-    await rows.filter({ hasText: PROJECT }).first().click()
+    await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await panel.getByTestId('conductor-filter-closed').click()
     await page.waitForTimeout(800)

@@ -200,7 +200,7 @@ test('an opened agent is its real chat: every normal-chat feature works there', 
     )
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(2, { timeout: 15_000 })
     await page.locator(`.cr[data-chat="${made.a}"] .cr-open`).click()
 

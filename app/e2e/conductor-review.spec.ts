@@ -199,7 +199,7 @@ test('conductor verifies: a reviewer in its own worktree, pass and fail routed, 
     )
 
     // The chip shows on the agent's row.
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
     await expect(row.getByTestId('review-chip')).toHaveText('needs fixes')

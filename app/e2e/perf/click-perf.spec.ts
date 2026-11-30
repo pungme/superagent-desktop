@@ -197,6 +197,8 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
       .getByTestId('sidebar-conductor-row')
       .filter({ hasText: info.name })
       .first()
+      // The name: the middle of the row is the agents' rectangles, each opening its agent.
+      .locator('.sidebar-conductor-name')
     // A plain chat of that project and one of another project, from the sidebar.
     const plainRows = page.locator('.sidebar .sidebar-chat-row:not(.sidebar-conductor-row)')
     await expect(plainRows.first()).toBeVisible({ timeout: 30_000 })

@@ -137,7 +137,7 @@ test('sidebar: Conductor section with several projects', async () => {
       timeout: 20_000
     })
     // wepush selected.
-    await rows.nth(1).click()
+    await rows.nth(1).locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
     await page.mouse.move(700, 600)
     await page.waitForTimeout(800)
@@ -157,7 +157,7 @@ test('sidebar: Conductor section with several projects', async () => {
     await take('sidebar-light.png', false)
     await take('sidebar-dark.png', true)
     // States: the working project selected, in light.
-    await rows.nth(0).click()
+    await rows.nth(0).locator('.sidebar-conductor-name').click()
     await page.mouse.move(700, 600)
     await page.waitForTimeout(600)
     await take('sidebar-states.png', false)

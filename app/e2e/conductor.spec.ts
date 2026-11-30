@@ -136,7 +136,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
@@ -180,7 +180,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     // The way in: the Conductor section under Routines opens Main as the Conductor view.
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.
@@ -430,7 +430,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     ).toContain('Remembered')
     expect(await tool('conductor_recall', { query: 'deleted' })).toContain('t800_campaigns')
     // Every message to Main carries the Conductor state, with the memory index in it.
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // The window's sidebar is macOS vibrancy, which a page capture cannot see (it comes out black
     // or white): give captures a solid stand-in so they look like the app.

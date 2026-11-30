@@ -99,7 +99,7 @@ for (const [label, count] of [
     // While a view slides, the old one is still in the page for 240 ms: look at the one coming in.
     const pos = page.locator('.cd-view:not(.cd-out)').getByTestId('agent-position')
     try {
-      await page.getByTestId('sidebar-conductor-row').click()
+      await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-session')).toHaveCount(count, { timeout: 15_000 })
 
       // A worker that needs you (the last agent), so the strip and its chip have one to show.

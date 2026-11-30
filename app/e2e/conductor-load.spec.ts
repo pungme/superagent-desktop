@@ -153,7 +153,7 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
     expect(state!.load?.line).toBe('Mac busy · 1 queued')
 
     // The person sees it: the card says queued, not working, and the header line says why.
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // One status in the agents header; the numbers and the waiting agent are in its popover.
     const status = page.getByTestId('conductor-mac-busy')
@@ -345,7 +345,7 @@ test('conductor: on a busy Mac a second heavy job waits for the build slot, and 
     expect(st!.load?.line).toBe('Mac busy · 1 agent waiting for a build slot')
 
     // The person sees it: the header line, and B's pill says it waits, not "Working".
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // One status line in the header (#129's numbers line is gone: its numbers are in the popover).
     const status = page.locator('.cd-list [data-testid="conductor-mac-busy"]')

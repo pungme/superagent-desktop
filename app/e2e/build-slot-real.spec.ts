@@ -130,7 +130,7 @@ test('real data: the gate lets an idle Mac work, holds a melting one, never more
 
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows.first()).toBeVisible({ timeout: 30_000 })
-    await rows.filter({ hasText: PROJECT }).first().click()
+    await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
       timeout: 30_000
     })

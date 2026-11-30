@@ -197,7 +197,7 @@ test('Needs you is only a request with choices, and the card answers it', async 
       { tool_name: 'Bash', input: { command: 'git push origin main' } },
       made.ids.perm
     )
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     const card = (id: string): Locator =>
       page.locator(`[data-testid=conductor-session][data-chat="${id}"]`)
     await expect(card(made.ids.ask)).toBeVisible({ timeout: 15_000 })

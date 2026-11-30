@@ -77,7 +77,7 @@ test('conductor list with 22 sessions stays fast', async () => {
     })
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-session').first()).toBeVisible({ timeout: 20_000 })
     await page.waitForTimeout(12_000)
     const lag = await app.evaluate(() => {

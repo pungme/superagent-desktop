@@ -109,7 +109,7 @@ test('real data: Conductor receipts fit, do not replay, card toolbar is safe', a
       await theme(false)
     }
     const open = async (project: string): Promise<void> => {
-      await rows.filter({ hasText: project }).first().click()
+      await rows.filter({ hasText: project }).first().locator('.sidebar-conductor-name').click()
       await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
         timeout: 30_000
       })

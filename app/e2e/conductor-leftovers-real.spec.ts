@@ -211,7 +211,7 @@ test('real data: wires, header toggles, ↓ strip, compact summaries, theme', as
 
     const rows = page.getByTestId('sidebar-conductor-row')
     await expect(rows.first()).toBeVisible({ timeout: 30_000 })
-    await rows.filter({ hasText: PROJECT }).first().click()
+    await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     const compact = page.getByTestId('conductor-compact')

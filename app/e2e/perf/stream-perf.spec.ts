@@ -257,7 +257,7 @@ test('main process under live load: N agents streaming, Conductor on screen', as
       { name: top.name, n: AGENTS }
     )
     report.project = `${top.name} (${picked.total} agents, ${picked.ids.length} streaming)`
-    await page.getByTestId('sidebar-conductor-row').filter({ hasText: top.name }).first().click()
+    await page.getByTestId('sidebar-conductor-row').filter({ hasText: top.name }).first().locator('.sidebar-conductor-name').click()
     await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
       timeout: 30_000
     })

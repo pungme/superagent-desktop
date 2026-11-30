@@ -149,7 +149,7 @@ test('CPU budget with many agents: on screen, unfocused, hidden, idle', async ()
       await page.evaluate((v) => window.dispatchEvent(new Event(v ? 'focus' : 'blur')), on)
     }
     const row = page.getByTestId('sidebar-conductor-row').filter({ hasText: projectName }).first()
-    await row.click({ timeout: 20_000 })
+    await row.locator('.sidebar-conductor-name').click({ timeout: 20_000 })
     try {
       await expect(page.locator('.cd-tree:visible').first()).toBeVisible({ timeout: 30_000 })
     } catch (e) {

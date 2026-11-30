@@ -235,7 +235,7 @@ test('conductor: Superagent notices are quiet rows, not user bubbles', async () 
       )
       .toBeGreaterThan(0)
 
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const rows = page.getByTestId('system-notice')
     await expect(rows.first()).toBeVisible({ timeout: 15_000 })

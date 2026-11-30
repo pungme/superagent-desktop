@@ -42,6 +42,7 @@ import './mac-load.css'
 import { slotPill } from '../../../shared/conductor-load'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
+import { takePendingInspect } from '../lib/open-conductor'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { summaryLine } from '../../../shared/agent-images'
@@ -394,19 +395,26 @@ export function ConductorPanel({
 
   // Inspect, from a card in Main: open that session here.
   useEffect(() => {
-    const on = (e: Event): void => {
-      const id = (e as CustomEvent<{ chatId: string }>).detail?.chatId
-      if (id) {
-        setPicked(id)
-        setInspecting(id)
-        // A short pulse on its row, so a receipt's click shows where the agent is in the list.
-        setSpot(id)
-        window.setTimeout(() => setSpot((p) => (p === id ? null : p)), 1400)
-      }
+    const show = (id: string): void => {
+      setPicked(id)
+      setInspecting(id)
+      // A short pulse on its row, so a receipt's click shows where the agent is in the list.
+      setSpot(id)
+      window.setTimeout(() => setSpot((p) => (p === id ? null : p)), 1400)
     }
+    const on = (e: Event): void => {
+      const d = (e as CustomEvent<{ chatId: string; workspaceId?: string }>).detail
+      // From the sidebar: only the list of that agent's project.
+      if (!d?.chatId || (d.workspaceId && d.workspaceId !== workspaceId)) return
+      if (d.workspaceId) takePendingInspect(workspaceId)
+      show(d.chatId)
+    }
+    // Opened from the sidebar's agent rectangle before this list was on screen.
+    const first = takePendingInspect(workspaceId)
+    if (first) show(first)
     window.addEventListener('cove:conductor-inspect', on)
     return () => window.removeEventListener('cove:conductor-inspect', on)
-  }, [])
+  }, [workspaceId])
 
   useLayoutEffect(() => {
     orderRef.current = state ? fleetOrder(state.sessions).map((x) => x.chatId) : []

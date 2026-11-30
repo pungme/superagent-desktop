@@ -163,7 +163,7 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     expect((await sessions()).find((s) => s.ticket === 102)?.keptGoing ?? 0).toBe(0)
 
     // The card shows it; the switch turns it off for one session.
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     const header = page.locator('[data-testid="conductor-session"]', { hasText: 'Fix header' })
     // A waiting agent is a slim row: its chips show once the pointer rests on it.

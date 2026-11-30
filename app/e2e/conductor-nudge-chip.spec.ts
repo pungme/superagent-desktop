@@ -156,7 +156,7 @@ test('a nudged agent carries a quiet chip on its own card, not a loose label', a
 
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
-    await page.getByTestId('sidebar-conductor-row').click()
+    await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('conductor-session')).toHaveCount(15, { timeout: 15_000 })
 

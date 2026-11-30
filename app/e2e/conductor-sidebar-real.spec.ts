@@ -23,7 +23,12 @@ const FAKE = `#!${process.execPath}
 const [cmd, sub] = process.argv.slice(2)
 if (cmd === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
 if (cmd === 'auth' && sub === 'status') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
-process.exit(0)
+if (cmd === 'mcp' || cmd === 'update') process.exit(0)
+if (process.argv.includes('text')) { console.log('Header'); process.exit(0) }
+// A turn that never ends: the agent it was sent to stays "working" for the pictures.
+process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', session_id: 's-w', model: 'claude-opus-5-5', tools: [] }) + '\\n')
+process.stdin.on('data', () => {})
+setInterval(() => {}, 1000)
 `
 
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and SIDEBAR_SHOTS')
@@ -67,7 +72,11 @@ test('real data: the sidebar Conductor rows', async () => {
 
     // The whole window, then the section cut out of it (sips): the same pixels a person sees.
     const crop = async (path: string): Promise<void> => {
-      const box = (await section.boundingBox())!
+      // Scrolled into view first: hovering a row can leave the section partly above the top.
+      await section.evaluate((e) => e.scrollIntoView({ block: 'nearest' }))
+      const raw = (await section.boundingBox())!
+      const top = Math.max(0, raw.y)
+      const box = { ...raw, y: top, height: raw.height - (top - raw.y) }
       const scale = await page.evaluate(() => devicePixelRatio)
       await page.screenshot({ path })
       const r = (n: number): string => String(Math.round(n * scale))
@@ -121,13 +130,7 @@ test('real data: the sidebar Conductor rows', async () => {
       // No row's line spills, whatever the width (checked at the narrow one, the last above).
       const spill = await page
         .getByTestId('sidebar-conductor-count')
-        .evaluateAll(
-          (els) =>
-            els.filter(
-              (e) =>
-                e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis'
-            ).length
-        )
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)
       console.log(name, 'rows whose line spills at the narrow width:', spill)
       if (TAG !== 'before') expect(spill).toBe(0)
       const heights = await rows.evaluateAll((els) =>
@@ -170,14 +173,53 @@ test('real data: the sidebar Conductor rows', async () => {
       await expect(rows).toHaveCount(list.length, { timeout: 30_000 })
       await page.waitForTimeout(3000)
     }
+    // A running agent, as on the person's screenshot: one of wepush's (on this copy, against the
+    // stand-in claude above) gets a message and stays working.
+    const running = await page.evaluate(async () => {
+      const tree = await window.cove.storeTree()
+      const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === 'wepush')
+      if (!w) return null
+      const st = await window.cove.conductorGet(w.id)
+      const s = st?.sessions.find((x) => x.status !== 'closed' && x.state !== 'needs-you')
+      if (!s) return null
+      const r = await window.cove.conductorSend(s.chatId, 'Carry on, please.')
+      return r.ok ? s.title : null
+    })
+    console.log('RUNNING', running)
+    if (running)
+      await expect(rows.filter({ hasText: 'Working on' }).first()).toBeVisible({
+        timeout: 30_000
+      })
+    await page.waitForTimeout(1500)
     await shoot('real')
+
+    // The rectangles on real data: one per agent (as many as fit, then +N), each titled, and a
+    // click opens that agent in the Conductor.
+    const wepush = rows.filter({ hasText: 'wepush' }).first()
+    const rects = wepush.getByTestId('sidebar-conductor-agent')
+    console.log(
+      'RECTS',
+      await rects.count(),
+      await wepush.getByTestId('sidebar-conductor-strip').textContent(),
+      '|',
+      await rects.first().getAttribute('title')
+    )
+    expect(await rects.count()).toBeGreaterThan(0)
+    const firstState = await rects.first().getAttribute('data-state')
+    await rects.first().click()
+    await expect(page.locator('[data-testid=conductor-inspector]:visible')).toHaveCount(1, {
+      timeout: 30_000
+    })
+    console.log('OPENED from rectangle', firstState)
+    if (process.env.SIDEBAR_OPEN_SHOT)
+      await page.screenshot({ path: join(OUT!, `${TAG}-rect-opened-window.png`) })
 
     // Hover and selected on the real rows.
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light')
       document.documentElement.style.setProperty('--sidebar-width', '244px')
     })
-    await rows.nth(1).click()
+    await rows.nth(1).locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 30_000 })
     await rows.nth(2).hover()
     await page.waitForTimeout(350)
@@ -206,10 +248,28 @@ test('real data: the sidebar Conductor rows', async () => {
     const mk = (
       p: string,
       name: string,
-      c: { needsYou?: number; working?: number; waiting?: number; later?: number; done?: number }
+      c: { needsYou?: number; working?: number; waiting?: number; later?: number; done?: number },
+      lead?: [string, string]
     ): object => {
       const total =
         (c.needsYou ?? 0) + (c.working ?? 0) + (c.waiting ?? 0) + (c.later ?? 0) + (c.done ?? 0)
+      // One rectangle per agent, in the list's order, the lead's title on its own one.
+      const agents: object[] = []
+      let k = 0
+      for (const [state, n] of [
+        ['needs-you', c.needsYou],
+        ['working', c.working],
+        ['later', c.later],
+        ['waiting', c.waiting],
+        ['done', c.done]
+      ] as [string, number | undefined][])
+        for (let i = 0; i < (n ?? 0) && agents.length < 24; i++)
+          agents.push({
+            chatId: `fake-${name}-${k++}`,
+            title: lead && lead[0] === state && i === 0 ? lead[1] : `${name} task ${k}`,
+            ticket: 100 + k,
+            state
+          })
       return {
         workspaceId: pick(p),
         name,
@@ -220,27 +280,55 @@ test('real data: the sidebar Conductor rows', async () => {
         waiting: c.waiting ?? 0,
         later: c.later ?? 0,
         idle: 0,
-        done: c.done ?? 0
+        done: c.done ?? 0,
+        ...(agents.length ? { agents } : {}),
+        ...(lead ? { lead: { state: lead[0], title: lead[1], ticket: null } } : {})
       }
     }
     const edge = [
       mk('supercut', 'supercut', { waiting: 11, done: 3 }),
-      mk('levantto', 'levantto', { needsYou: 1, working: 3, later: 1, waiting: 13, done: 2 }),
-      mk('superdoc', 'a-very-long-project-name-that-keeps-going-and-going', {
-        working: 2,
-        waiting: 4
-      }),
+      mk('levantto', 'levantto', { needsYou: 1, working: 3, later: 1, waiting: 13, done: 2 }, [
+        'needs-you',
+        'Billing address per team'
+      ]),
+      mk(
+        'superdoc',
+        'a-very-long-project-name-that-keeps-going-and-going',
+        {
+          working: 2,
+          waiting: 4
+        },
+        ['working', 'Rebuild the onboarding flow for the iPad layout']
+      ),
       mk('GrammarKeyboardAI', 'GrammarKeyboardAI', {}),
-      mk('wepush/wepush-portal', 'wepush-portal', { needsYou: 5 }),
+      mk('wepush/wepush-portal', 'wepush-portal', { needsYou: 5 }, [
+        'needs-you',
+        'Release notes for 8.3.1'
+      ]),
       mk('collectai-pro', 'collectai-pro', { done: 9 }),
-      mk('film-projects', 'film-projects', { working: 1 })
+      mk('film-projects', 'film-projects', { working: 1 }, ['working', 'Split view chats missing'])
     ]
     const many = [
       ...edge,
-      mk('superagent', 'superagent', { working: 1, waiting: 1, done: 2 }),
-      mk('wepush', 'wepush', { needsYou: 1, working: 1, waiting: 13, done: 2 }),
-      mk('mff-landingpage', 'mff-landingpage', { needsYou: 2, waiting: 5, done: 1 }),
+      mk('superagent', 'superagent', { working: 1, waiting: 1, done: 2 }, [
+        'working',
+        'Conductor sidebar rows'
+      ]),
+      mk('wepush', 'wepush', { needsYou: 1, working: 1, waiting: 13, done: 2 }, [
+        'needs-you',
+        'Creators discovery'
+      ]),
+      mk('mff-landingpage', 'mff-landingpage', { needsYou: 2, waiting: 5, done: 1 }, [
+        'needs-you',
+        'Hero video loop'
+      ]),
       mk('splitlist', 'splitlist', { waiting: 2 }),
+      mk(
+        'shotcaller',
+        'shotcaller (38 agents)',
+        { needsYou: 2, working: 4, waiting: 20, done: 12 },
+        ['needs-you', 'Pick the launch date']
+      ),
       mk('walletapp', 'walletapp', { done: 1 })
     ]
     await fakeOverview(edge)

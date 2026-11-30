@@ -49,7 +49,7 @@ for (const count of [3, 17]) {
       }, count)
       await page.reload()
       await page.waitForSelector('.sidebar')
-      await page.getByTestId('sidebar-conductor-row').click()
+      await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-split-handle')).toBeVisible({ timeout: 15_000 })
       const sizes: [string, number, number][] = [
         ['wide', 1440, 900],

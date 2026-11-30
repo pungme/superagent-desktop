@@ -155,7 +155,7 @@ test('conductor: a watch on the load wakes Main once when it drops', async () =>
       'needs agent'
     )
 
-    await page.getByTestId('sidebar-conductor-row').first().click()
+    await page.getByTestId('sidebar-conductor-row').first().locator('.sidebar-conductor-name').click()
     await expect(page.getByTestId('conductor-main-here')).toBeVisible({ timeout: 10_000 })
     // Watches are the Conductor's own bookkeeping (in Main's state block): never a row in the
     // agents header (removed 2026-11-30, "this status here is useless").

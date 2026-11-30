@@ -115,7 +115,7 @@ for (const count of [3, 17]) {
       ).catch(() => undefined)
       await page.reload()
       await page.waitForSelector('.sidebar', { timeout: 20_000 })
-      await page.getByTestId('sidebar-conductor-row').click()
+      await page.getByTestId('sidebar-conductor-row').locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
       const live = count > 5 ? count - 2 : count
       await expect(page.getByTestId('conductor-session')).toHaveCount(live, { timeout: 15_000 })

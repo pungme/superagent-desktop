@@ -50,7 +50,7 @@ test('real data: no du at Settings open, no guessed % on stopped agents', async 
 
     // Conductor list
     const rows = page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT })
-    await rows.first().click()
+    await rows.first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await page.waitForTimeout(1500)
