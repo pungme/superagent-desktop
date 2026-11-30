@@ -18192,11 +18192,7 @@ button.easy-run-agent {
   max-height: 220px;
   overflow: auto;
   white-space: pre-wrap;
-  font:
-    11.5px/1.5 ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text-secondary);
   background: var(--group-card);
   border-radius: 8px;
@@ -18284,9 +18280,7 @@ button.easy-run-agent {
     animation: none;
   }
 }
-.cd-row.unlinked::after {
-  display: none;
-}
+.cd-row.unlinked::after { display: none; }
 .cd-list {
   gap: 0;
   padding-top: 10px;
@@ -18344,9 +18338,7 @@ button.easy-run-agent {
   background: transparent;
   color: var(--text-primary);
 }
-.cd-row:not(.last)::after {
-  bottom: -1px;
-}
+.cd-row:not(.last)::after { bottom: -1px; }
 
 /* Local main is behind its remote: a quiet note with a Pull the person asks for. */
 .cd-behind {
@@ -18392,9 +18384,7 @@ button.easy-run-agent {
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--bg-panel);
-  box-shadow:
-    0 12px 32px var(--shadow, rgba(0, 0, 0, 0.28)),
-    0 1px 3px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 12px 32px var(--shadow, rgba(0, 0, 0, 0.28)), 0 1px 3px rgba(0, 0, 0, 0.18);
   outline: none;
   font-size: 13px;
   animation: ctx-in 90ms ease-out;
@@ -18647,6 +18637,16 @@ button.easy-run-agent {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.sidebar-conductor-count {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.sidebar-conductor-count.ask {
+  color: #f0b429;
+}
+.sidebar-conductor-count.busy {
+  color: #3ecf8e;
 }
 
 /* Main spawning a session: the node at the top of the trunk pulses, a spark runs down to where
@@ -19568,44 +19568,20 @@ button.easy-run-agent {
   animation-duration: 0.16s;
 }
 @keyframes cd-in-fwd {
-  from {
-    opacity: 0;
-    transform: translateX(28px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateX(28px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes cd-out-fwd {
-  from {
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    transform: translateX(-28px);
-  }
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(-28px); }
 }
 @keyframes cd-in-back {
-  from {
-    opacity: 0;
-    transform: translateX(-28px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateX(-28px); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes cd-out-back {
-  from {
-    opacity: 1;
-    transform: none;
-  }
-  to {
-    opacity: 0;
-    transform: translateX(28px);
-  }
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateX(28px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .cd-view.cd-out,
@@ -19663,12 +19639,7 @@ button.easy-run-agent {
   top: 9px;
   bottom: 0;
   width: 1px;
-  background: linear-gradient(
-    to bottom,
-    rgba(127, 127, 127, 0.4) 0,
-    rgba(127, 127, 127, 0.4) calc(100% - 36px),
-    transparent
-  );
+  background: linear-gradient(to bottom, rgba(127, 127, 127, 0.4) 0, rgba(127, 127, 127, 0.4) calc(100% - 36px), transparent);
 }
 .cd-grp {
   position: relative;
@@ -19711,15 +19682,9 @@ button.easy-run-agent {
   border: 1.5px solid var(--text-tertiary);
   box-sizing: border-box;
 }
-.cd-grp.needs-you .cd-grp-dot {
-  border-color: #e0912f;
-}
-.cd-grp.working .cd-grp-dot {
-  border-color: #5b8def;
-}
-.cd-grp.done .cd-grp-dot {
-  border-color: #3ecf8e;
-}
+.cd-grp.needs-you .cd-grp-dot { border-color: #e0912f; }
+.cd-grp.working .cd-grp-dot { border-color: #5b8def; }
+.cd-grp.done .cd-grp-dot { border-color: #3ecf8e; }
 
 .cr {
   position: relative;
@@ -19762,14 +19727,8 @@ button.easy-run-agent {
   }
 }
 @keyframes cr-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
 }
 .cr-open {
   display: flex;
@@ -19795,20 +19754,10 @@ button.easy-run-agent {
   border-radius: 50%;
   background: #8b8f99;
 }
-.cr-dot.working {
-  background: #5b8def;
-}
-.cr-dot.needs-you {
-  background: #e0912f;
-}
-.cr-dot.done {
-  background: #3ecf8e;
-}
-.cr-dot.closed {
-  background: transparent;
-  border: 1.5px solid var(--text-tertiary);
-  box-sizing: border-box;
-}
+.cr-dot.working { background: #5b8def; }
+.cr-dot.needs-you { background: #e0912f; }
+.cr-dot.done { background: #3ecf8e; }
+.cr-dot.closed { background: transparent; border: 1.5px solid var(--text-tertiary); box-sizing: border-box; }
 .cr-main {
   flex: 1;
   min-width: 0;
@@ -19832,9 +19781,7 @@ button.easy-run-agent {
   font-weight: 500;
   color: var(--text-primary);
 }
-.cr.closed .cr-title {
-  color: var(--text-secondary);
-}
+.cr.closed .cr-title { color: var(--text-secondary); }
 .cr-when {
   flex: none;
   font-size: 11px;
@@ -19856,9 +19803,7 @@ button.easy-run-agent {
   font-size: 12px;
   color: var(--text-tertiary);
 }
-.cr-line.live {
-  color: var(--text-secondary);
-}
+.cr-line.live { color: var(--text-secondary); }
 .cr-live {
   flex: none;
   width: 6px;
@@ -19868,13 +19813,8 @@ button.easy-run-agent {
   animation: cr-pulse 1.4s ease-in-out infinite;
 }
 @keyframes cr-spot {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
 .cr-chips {
   display: flex;
@@ -19940,24 +19880,14 @@ button.easy-run-agent {
   font-size: 12px;
   color: var(--text-secondary);
 }
-.cr-more p {
-  margin: 0;
-  line-height: 1.5;
-}
-.cr-agents,
-.cr-files {
+.cr-more p { margin: 0; line-height: 1.5; }
+.cr-agents, .cr-files {
   margin: 0;
   padding-left: 16px;
   color: var(--text-tertiary);
 }
-.cr-files {
-  font-family: var(--mono, ui-monospace, Menlo, monospace);
-  font-size: 11px;
-}
-.cr-msgs {
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
+.cr-files { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; }
+.cr-msgs { font-size: 11px; color: var(--text-tertiary); }
 
 /* Row actions: quiet icon buttons on hover or focus, right-aligned over the age. */
 .cr-actions {
@@ -20094,53 +20024,18 @@ button.easy-run-agent {
   color: var(--text-secondary);
 }
 /* One hue per kind, round the wheel; the tint reads on light and dark alike. */
-.cr-icon.bug {
-  background: rgba(217, 83, 79, 0.14);
-  color: #d9534f;
-}
-.cr-icon.feature {
-  background: rgba(230, 122, 50, 0.15);
-  color: #df7430;
-}
-.cr-icon.release {
-  background: rgba(224, 168, 30, 0.17);
-  color: #c08f00;
-}
-.cr-icon.test {
-  background: rgba(62, 207, 142, 0.16);
-  color: #2fb47a;
-}
-.cr-icon.research {
-  background: rgba(64, 180, 200, 0.16);
-  color: #2a9db0;
-}
-.cr-icon.backend {
-  background: rgba(91, 141, 239, 0.15);
-  color: #5b8def;
-}
-.cr-icon.phone {
-  background: rgba(120, 120, 230, 0.16);
-  color: #7474e0;
-}
-.cr-icon.design {
-  background: rgba(155, 114, 224, 0.15);
-  color: #9b72e0;
-}
-.cr-icon.performance {
-  background: rgba(214, 84, 150, 0.15);
-  color: #d05a90;
-}
-.cr-icon.docs {
-  background: rgba(127, 127, 127, 0.16);
-  color: var(--text-secondary);
-}
-.cr-icon.chat {
-  background: rgba(127, 127, 127, 0.16);
-  color: var(--text-secondary);
-}
-.cr-top .cr-icon {
-  align-self: center;
-}
+.cr-icon.bug { background: rgba(217, 83, 79, 0.14); color: #d9534f; }
+.cr-icon.feature { background: rgba(230, 122, 50, 0.15); color: #df7430; }
+.cr-icon.release { background: rgba(224, 168, 30, 0.17); color: #c08f00; }
+.cr-icon.test { background: rgba(62, 207, 142, 0.16); color: #2fb47a; }
+.cr-icon.research { background: rgba(64, 180, 200, 0.16); color: #2a9db0; }
+.cr-icon.backend { background: rgba(91, 141, 239, 0.15); color: #5b8def; }
+.cr-icon.phone { background: rgba(120, 120, 230, 0.16); color: #7474e0; }
+.cr-icon.design { background: rgba(155, 114, 224, 0.15); color: #9b72e0; }
+.cr-icon.performance { background: rgba(214, 84, 150, 0.15); color: #d05a90; }
+.cr-icon.docs { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
+.cr-icon.chat { background: rgba(127, 127, 127, 0.16); color: var(--text-secondary); }
+.cr-top .cr-icon { align-self: center; }
 
 /* An agent's number, as the Conductor says it (#106): small and quiet. */
 .cd-num {
@@ -20168,16 +20063,10 @@ button.easy-run-agent {
   background: var(--hover);
   cursor: zoom-in;
   opacity: 0.6;
-  transition:
-    opacity 0.15s,
-    transform 0.12s;
+  transition: opacity 0.15s, transform 0.12s;
 }
-.at-thumb.ready {
-  opacity: 1;
-}
-.at-thumb:hover {
-  transform: translateY(-1px);
-}
+.at-thumb.ready { opacity: 1; }
+.at-thumb:hover { transform: translateY(-1px); }
 .at-thumb img {
   display: block;
   width: 100%;
@@ -20218,12 +20107,8 @@ button.easy-run-agent {
   background: var(--text-tertiary);
   opacity: 0.7;
 }
-.cr-pics {
-  padding: 0 8px 6px 34px;
-}
-.cr-pics .at-strip {
-  margin-top: 0;
-}
+.cr-pics { padding: 0 8px 6px 34px; }
+.cr-pics .at-strip { margin-top: 0; }
 
 /* ── The conductor's baton ─────────────────────────────────────────────────────────────────
    Instructing an agent sends a pulse down the spine and along its elbow, then the row blooms and
@@ -20260,40 +20145,16 @@ button.easy-run-agent {
   animation-name: cd-pulse-back;
 }
 @keyframes cd-pulse-out {
-  0% {
-    opacity: 0;
-    transform: translate(var(--sx, -14px), 0) scale(0.7);
-  }
-  12% {
-    opacity: 1;
-    transform: translate(0, 0) scale(1);
-  }
-  82% {
-    opacity: 1;
-    transform: translate(0, var(--y)) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(var(--x), var(--y)) scale(0.6);
-  }
+  0% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
+  12% { opacity: 1; transform: translate(0, 0) scale(1); }
+  82% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
+  100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
 }
 @keyframes cd-pulse-back {
-  0% {
-    opacity: 0;
-    transform: translate(var(--x), var(--y)) scale(0.6);
-  }
-  18% {
-    opacity: 1;
-    transform: translate(0, var(--y)) scale(1);
-  }
-  88% {
-    opacity: 1;
-    transform: translate(0, 0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translate(var(--sx, -14px), 0) scale(0.7);
-  }
+  0% { opacity: 0; transform: translate(var(--x), var(--y)) scale(0.6); }
+  18% { opacity: 1; transform: translate(0, var(--y)) scale(1); }
+  88% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(var(--sx, -14px), 0) scale(0.7); }
 }
 /* The ring on the Conductor's own node, as a pulse leaves or lands. */
 .cd-ping {
@@ -20308,14 +20169,8 @@ button.easy-run-agent {
   animation: cd-ping 0.7s ease-out var(--delay) both;
 }
 @keyframes cd-ping {
-  0% {
-    opacity: 0.9;
-    transform: scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(2.6);
-  }
+  0% { opacity: 0.9; transform: scale(1); }
+  100% { opacity: 0; transform: scale(2.6); }
 }
 
 /* The row blooms once the pulse lands, holds a gentle glow, then fades (~3 s). */
@@ -20332,26 +20187,11 @@ button.easy-run-agent {
   animation: cr-bloom 3.1s ease-in-out var(--cue-delay, 0ms) both;
 }
 @keyframes cr-bloom {
-  0% {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  12% {
-    opacity: 1;
-    transform: scale(1.015);
-  }
-  22% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  70% {
-    opacity: 0.75;
-    transform: scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1);
-  }
+  0% { opacity: 0; transform: scale(0.97); }
+  12% { opacity: 1; transform: scale(1.015); }
+  22% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.75; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
 }
 /* A fresh agent: the wire draws itself in first, then the row grows in. */
 .cr.fresh {
@@ -20362,24 +20202,12 @@ button.easy-run-agent {
   animation: cr-wire 0.45s ease-out both;
 }
 @keyframes cr-grow {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
 }
 @keyframes cr-wire {
-  from {
-    transform: scaleY(0);
-    opacity: 0.3;
-  }
-  to {
-    transform: none;
-    opacity: 1;
-  }
+  from { transform: scaleY(0); opacity: 0.3; }
+  to { transform: none; opacity: 1; }
 }
 
 /* Needs you: a soft amber breath until answered. (The :not() only keeps this rule's weight.) */
@@ -20394,13 +20222,8 @@ button.easy-run-agent {
   animation: cr-breathe 2.8s ease-in-out infinite;
 }
 @keyframes cr-breathe {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
-  50% {
-    opacity: 1;
-  }
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 1; }
 }
 
 /* A changed status: the old colour fades out over the new one, with a small pop. */
@@ -20416,21 +20239,12 @@ button.easy-run-agent {
   animation: cr-dot-from 0.7s ease-in-out var(--cue-delay, 0ms) both;
 }
 @keyframes cr-dot-pop {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-  45% {
-    transform: scale(1.7);
-  }
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.7); }
 }
 @keyframes cr-dot-from {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 
 /* Working: a small light runs down the elbow, and along the spine. */
@@ -20448,26 +20262,11 @@ button.easy-run-agent {
   animation: cr-flow 2.4s ease-in-out infinite;
 }
 @keyframes cr-flow {
-  0% {
-    opacity: 0;
-    transform: translate(0, 0);
-  }
-  10% {
-    opacity: 1;
-  }
-  45% {
-    opacity: 1;
-    transform: translate(0, 19px);
-  }
-  70% {
-    opacity: 0.9;
-    transform: translate(9px, 22px);
-  }
-  85%,
-  100% {
-    opacity: 0;
-    transform: translate(22px, 22px);
-  }
+  0% { opacity: 0; transform: translate(0, 0); }
+  10% { opacity: 1; }
+  45% { opacity: 1; transform: translate(0, 19px); }
+  70% { opacity: 0.9; transform: translate(9px, 22px); }
+  85%, 100% { opacity: 0; transform: translate(22px, 22px); }
 }
 .cd-spine-flow {
   position: absolute;
@@ -20479,12 +20278,8 @@ button.easy-run-agent {
   animation: cd-spine-flow 3.2s linear infinite;
 }
 @keyframes cd-spine-flow {
-  from {
-    transform: translateY(-48px);
-  }
-  to {
-    transform: translateY(var(--tree-h, 600px));
-  }
+  from { transform: translateY(-48px); }
+  to { transform: translateY(var(--tree-h, 600px)); }
 }
 /* A card off screen, or past the few that may move, keeps no loop running (lib/conductor-motion.ts). */
 .cr[data-still] .cr-flow {
@@ -20543,20 +20338,14 @@ html[data-win-hidden] .cd-tree *::after {
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--bg-panel);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.05),
-    0 6px 14px -8px rgba(0, 0, 0, 0.16);
-  transition:
-    border-color 0.12s,
-    box-shadow 0.12s;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05), 0 6px 14px -8px rgba(0, 0, 0, 0.16);
+  transition: border-color 0.12s, box-shadow 0.12s;
 }
 .cd-tree.cards .cr:hover,
 .cd-tree.cards .cr:focus-within {
   background: var(--bg-panel);
   border-color: var(--text-tertiary);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.06),
-    0 8px 18px -8px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 18px -8px rgba(0, 0, 0, 0.22);
 }
 .cd-tree.cards .cr.here,
 .cd-tree.cards .cr.picked {
@@ -20818,9 +20607,7 @@ html[data-win-hidden] .cd-tree *::after {
   border-radius: 1px;
   background: var(--border-strong);
   opacity: 0.55;
-  transition:
-    opacity 0.12s,
-    background 0.12s;
+  transition: opacity 0.12s, background 0.12s;
 }
 .cd-split-handle::after {
   content: '';
@@ -20970,95 +20757,12 @@ body.cd-resizing * {
 }
 
 /* ===== Sidebar → Conductor rows: an orchestration summary per project (components/Sidebar.tsx ConductorRow) ===== */
-/* Each project is its own card: a soft raised face on the see-through sidebar, a hairline, a
-   gentle shadow (a raised tone in dark), 6px apart. The tile sits beside the name and the status
-   line (32px = the two lines), the agent stack under them aligned with the name, the total on
-   the name's line. Selected: a solid face and a thin ring in the theme's accent. Needs you: a
-   quiet amber edge on the left and the faintest amber tint. */
 .sidebar-conductor-row {
-  --scc-face: rgba(255, 255, 255, 0.55);
-  --scc-line: rgba(0, 0, 0, 0.07);
-  --scc-lift: 0 1px 2px rgba(0, 0, 0, 0.05);
-  /* As tall as its lines (at most three, then one quiet line): the card is the only thing that grows. */
-  min-height: 56px;
-  flex: none;
-  align-items: flex-start;
+  height: 76px;
+  padding: 0 8px;
   gap: 10px;
-  margin: 0 0 6px;
-  padding: 10px 10px 9px;
-  border-radius: 12px;
-  background: var(--scc-face);
-  box-shadow:
-    0 0 0 0.5px var(--scc-line),
-    var(--scc-lift);
-  cursor: default;
-  transition:
-    background 0.14s ease,
-    box-shadow 0.14s ease,
-    transform 0.1s ease;
-}
-.sidebar-conductor-row:last-child {
-  margin-bottom: 2px;
-}
-.sidebar-conductor-row:hover {
-  --scc-face: rgba(255, 255, 255, 0.8);
-  --scc-lift: 0 2px 6px rgba(0, 0, 0, 0.07);
-  background: var(--scc-face);
-}
-.sidebar-conductor-row:active:not(:has(.sc-line:active, .sc-toggle:active)) {
-  transform: scale(0.985);
-}
-.sidebar-conductor-row.active {
-  --scc-face: #ffffff;
-  --scc-line: color-mix(in srgb, var(--accent) 38%, transparent);
-  --scc-lift: 0 2px 8px rgba(0, 0, 0, 0.08);
-  background: var(--scc-face);
-}
-.sidebar-conductor-row:focus-visible {
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent),
-    var(--scc-lift);
-}
-.sidebar-conductor-row[data-needs] {
-  background:
-    linear-gradient(rgba(232, 163, 23, 0.045), rgba(232, 163, 23, 0.045)), var(--scc-face);
-}
-.sidebar-conductor-row[data-needs]::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 14px;
-  bottom: 14px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: #e8a317;
-  opacity: 0.75;
-}
-[data-theme='dark'] .sidebar-conductor-row {
-  --scc-face: rgba(255, 255, 255, 0.045);
-  --scc-line: rgba(255, 255, 255, 0.07);
-  --scc-lift: 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-[data-theme='dark'] .sidebar-conductor-row:hover {
-  --scc-face: rgba(255, 255, 255, 0.07);
-  --scc-lift: 0 2px 6px rgba(0, 0, 0, 0.35);
-}
-[data-theme='dark'] .sidebar-conductor-row.active {
-  --scc-face: rgba(255, 255, 255, 0.095);
-  --scc-line: color-mix(in srgb, var(--accent) 34%, transparent);
-  --scc-lift: 0 2px 8px rgba(0, 0, 0, 0.4);
-}
-[data-theme='dark'] .sidebar-conductor-row[data-needs] {
-  background: linear-gradient(rgba(245, 184, 61, 0.05), rgba(245, 184, 61, 0.05)), var(--scc-face);
-}
-[data-theme='dark'] .sidebar-conductor-row[data-needs]::before {
-  background: #f5b83d;
-  opacity: 0.7;
-}
-@media (prefers-reduced-motion: reduce) {
-  .sidebar-conductor-row:active {
-    transform: none;
-  }
+  /* A fixed height: the counts changing never moves the list. */
+  flex: none;
 }
 /* The project tile (ProjectTile): one size, radius and weight whatever the picture is. */
 .project-tile {
@@ -21147,80 +20851,74 @@ body.cd-resizing * {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
-/* The agents as text (ConductorRow): up to three lines under the name, one per agent, each a state
-   dot and the title on one line that ends in an ellipsis, never cut inside a word without one. The
-   dot is the state: amber = needs you (also said in words, the one colour), a blue dot that breathes =
-   working, a quiet grey dot = waiting, a hollow ring = later (also in words). Under them one quiet
-   line: "+N more · M done" opens the rest in place; done agents are only counted. */
-.sidebar-conductor-text {
-  gap: 0;
-}
-.sc-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  margin: 4px 0 0 -4px;
-}
-.sc-line,
-.sc-tail {
-  box-sizing: border-box;
+/* The agents as a stack of small cards (AgentStack): fanned left to right, the first on top, each
+   with its topic icon (.cr-icon's tint) on an opaque face so the overlaps read cleanly on the
+   see-through sidebar. Amber ring = needs you, the only colour; a small pulsing dot = working; a
+   dashed edge = Later; faded = done. Hover lifts a card above the rest. */
+.sc-stack {
   display: flex;
   align-items: center;
-  gap: 7px;
+  height: 22px;
+  margin: 6px 0 0;
+  padding-left: 1px;
   min-width: 0;
-  width: 100%;
-  height: 21px;
-  padding: 0 4px;
+  overflow: hidden;
+}
+.sc-card {
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 12px;
-  line-height: 16px;
-  text-align: left;
-  white-space: nowrap;
+  background: var(--bg-content);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    1.5px 0 2px rgba(0, 0, 0, 0.1);
   cursor: pointer;
   transition:
-    background 0.12s ease,
-    color 0.12s ease;
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
 }
-.sc-line:hover,
-.sc-toggle:hover {
-  background: var(--hover);
-  color: var(--text-primary);
+.sc-card + .sc-card {
+  margin-left: -4px;
 }
-.sc-line:active,
-.sc-toggle:active {
-  background: var(--active, var(--hover));
+.sc-card .cr-icon {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
 }
-.sc-dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--text-tertiary) 70%, transparent);
+.sc-card:hover {
+  z-index: 50 !important;
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.18),
+    0 3px 8px rgba(0, 0, 0, 0.16);
 }
-.sc-line.ask .sc-dot {
-  background: #e8a317;
+.sc-card.ask {
+  box-shadow:
+    inset 0 0 0 1.5px #e8a317,
+    1.5px 0 2px rgba(0, 0, 0, 0.1);
 }
-.sc-line.busy .sc-dot {
-  background: #5b8def;
-}
-.sc-line.later .sc-dot {
+/* Working: a small dot in the corner that breathes. */
+.sc-card.busy::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
   width: 7px;
   height: 7px;
-  box-sizing: border-box;
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+  border-radius: 50%;
+  background: var(--text-primary);
+  box-shadow: 0 0 0 1.5px var(--bg-content);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sc-line.busy .sc-dot {
-    animation: sc-dot-busy 1.6s ease-in-out infinite alternate;
+  .sc-card.busy::after {
+    animation: sc-card-busy 1.6s ease-in-out infinite alternate;
   }
 }
-@keyframes sc-dot-busy {
+@keyframes sc-card-busy {
   from {
     opacity: 1;
   }
@@ -21228,51 +20926,103 @@ body.cd-resizing * {
     opacity: 0.35;
   }
 }
-.sc-word {
+.sc-card.later {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.28),
+    1.5px 0 2px rgba(0, 0, 0, 0.08);
+}
+.sc-card.later .cr-icon {
+  opacity: 0.7;
+}
+.sc-card.done .cr-icon {
+  opacity: 0.45;
+  filter: saturate(0.2);
+}
+[data-theme='dark'] .sc-card {
+  background: #2c2d34;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
+}
+[data-theme='dark'] .sc-card:hover {
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 3px 8px rgba(0, 0, 0, 0.5);
+}
+[data-theme='dark'] .sc-card.ask {
+  box-shadow:
+    inset 0 0 0 1.5px #f5b83d,
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
+}
+[data-theme='dark'] .sc-card.later {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.3),
+    1.5px 0 3px rgba(0, 0, 0, 0.45);
+}
+[data-theme='dark'] .sc-card.busy::after {
+  box-shadow: 0 0 0 1.5px #2c2d34;
+}
+.sc-plus {
   flex: none;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font-size: 10.5px;
   font-weight: 600;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
-.sc-line.ask .sc-word {
-  color: #b77900;
+/* No agents: one empty card outline, so every row keeps the same rhythm. */
+.sc-empty {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
-.sc-line.later .sc-word {
+[data-theme='dark'] .sc-empty {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+/* What to look at first: "Needs you <agent>", "Working on <agent> +2", or the counts. One line,
+   the agent's title is what gives way when the sidebar is narrow. */
+.sidebar-conductor-row .sidebar-conductor-count {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 15px;
   color: var(--text-tertiary);
-  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-.sc-title {
-  flex: 1 1 auto;
+.sc-label,
+.sc-more {
+  flex: none;
+}
+.sc-what {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sc-tail {
-  margin: 1px 0 0 -4px;
-  width: calc(100% + 4px);
-  padding-left: 4px;
-  color: var(--text-tertiary);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: default;
+.sidebar-conductor-count.ask .sc-what,
+.sidebar-conductor-count.busy .sc-what {
+  color: var(--text-secondary);
 }
-.sc-lines + .sc-tail,
-.sidebar-conductor-top + .sc-tail {
-  margin-top: 1px;
+/* Needs you is the one thing with colour. */
+.sidebar-conductor-count.ask .sc-label {
+  color: #b77900;
+  font-weight: 600;
 }
-.sc-toggle {
-  cursor: pointer;
-}
-.sc-line:focus-visible,
-.sc-toggle:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  outline-offset: -1px;
-}
-[data-theme='dark'] .sc-line.ask .sc-word {
+[data-theme='dark'] .sidebar-conductor-count.ask .sc-label {
   color: #f5c04a;
-}
-[data-theme='dark'] .sc-line.ask .sc-dot {
-  background: #f5b83d;
 }
 /* The header: the Conductor's mark, the title, and a quiet badge when agents need you. */
 .sidebar-conductor-mark {

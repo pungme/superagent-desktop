@@ -1,11 +1,14 @@
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
+import { AgentIcon } from './AgentIcon'
+import { isAgentTopic, type AgentTopic } from '../../../shared/conductor'
 import {
-  rowLines,
+  leadLine,
   overviewText,
+  stripFit,
   stripKind,
   stripStateWord,
   type OverviewAgent,
@@ -2518,11 +2521,9 @@ function useSplitDrag(): {
 }
 
 /**
- * One project's Conductor card: the project's tile, its name and total, then its agents as plain
- * text, one line each (a state dot, the title; the state word only for Needs you and Later, where
- * the dot alone says too little). Up to three, needs you first, then working, then waiting; the
- * rest are one quiet "+N more · M done" line that opens the others in place; done agents are only
- * counted. Clicking the card opens the Conductor; clicking a line opens that agent.
+ * One project's Conductor row: the project's tile, its name and total, its agents as small
+ * rectangles, and the one thing to look at first. Clicking the row opens the Conductor; clicking a
+ * rectangle opens that agent.
  */
 function ConductorRow({
   row,
@@ -2554,16 +2555,11 @@ function ConductorRow({
     s.tree.flatMap((g) => g.workspaces).find((w) => w.id === row.workspaceId)
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
-  const [expanded, setExpanded] = useState(false)
-  const lines = rowLines(row.agents ?? [], row)
-  const listed = expanded ? lines.all : lines.shown
-  // What is left once the lines are named: "+N more · M done", or just "M done", or nothing.
-  const tail = [
-    lines.more > 0 && !expanded ? `+${lines.more} more` : '',
-    lines.done > 0 ? `${lines.done} done` : ''
-  ].filter(Boolean)
-  const canToggle = lines.more > 0
-  const stop = (e: React.SyntheticEvent): void => e.stopPropagation()
+  const line = leadLine(row, row.lead)
+  // An orchestration summary, not a chat row: the name and total, the agents themselves as small
+  // rectangles tinted by state (amber only for needs you; each opens its agent), and one line on
+  // what to look at first: who needs you, else what runs, else the counts. The full counts and
+  // each agent's progress are in the row's tooltip. A div, so the rectangles can be buttons.
   return (
     <div
       role="button"
@@ -2589,70 +2585,89 @@ function ConductorRow({
             {row.total}
           </span>
         </span>
-        {listed.length > 0 && (
-          <span className="sc-lines" data-testid="sidebar-conductor-lines">
-            {listed.map((a) => {
-              const title = a.title.trim() || 'Untitled'
-              return (
-                <button
-                  key={a.chatId}
-                  type="button"
-                  tabIndex={-1}
-                  className={`sc-line ${stripKind(a.state)}`}
-                  data-testid="sidebar-conductor-agent"
-                  data-state={a.state}
-                  title={`${title}${a.ticket ? ` · #${a.ticket}` : ''} — ${stripStateWord(a.state)}`}
-                  aria-label={`${title} (${stripStateWord(a.state)})`}
-                  onClick={(e) => {
-                    stop(e)
-                    openAgent(a.chatId)
-                  }}
-                  onKeyDown={stop}
-                >
-                  <i className="sc-dot" aria-hidden="true" />
-                  {(a.state === 'needs-you' || a.state === 'later') && (
-                    <span className="sc-word">{stripStateWord(a.state)}</span>
-                  )}
-                  <span className="sc-title">{title}</span>
-                </button>
-              )
-            })}
-          </span>
-        )}
-        {row.total === 0 && listed.length === 0 ? (
-          <span className="sc-tail" data-testid="sidebar-conductor-count">
-            No agents
-          </span>
-        ) : canToggle ? (
-          <button
-            type="button"
-            tabIndex={-1}
-            className="sc-tail sc-toggle"
-            data-testid="sidebar-conductor-count"
-            aria-expanded={expanded}
-            onClick={(e) => {
-              stop(e)
-              setExpanded((v) => !v)
-            }}
-            onKeyDown={stop}
-          >
-            {expanded
-              ? [
-                  'Show fewer',
-                  lines.rest > 0 ? `${lines.rest} more in the Conductor` : '',
-                  lines.done > 0 ? `${lines.done} done` : ''
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : tail.join(' · ')}
-          </button>
-        ) : tail.length > 0 ? (
-          <span className="sc-tail" data-testid="sidebar-conductor-count">
-            {tail.join(' · ')}
-          </span>
-        ) : null}
+        <span
+          className={`sidebar-conductor-count ${line.kind}`}
+          data-testid="sidebar-conductor-count"
+        >
+          {line.kind === 'counts' ? (
+            <span className="sc-what">{line.label}</span>
+          ) : (
+            <>
+              <span className="sc-label">{line.label}</span>
+              <span className="sc-what">{line.title}</span>
+              {line.more > 0 && <span className="sc-more">+{line.more}</span>}
+            </>
+          )}
+        </span>
+        <AgentStack agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
       </span>
     </div>
+  )
+}
+
+/** An icon key from the overview; one this build does not know reads as the neutral tile. */
+const agentTopicOf = (k: string | undefined): AgentTopic => (isAgentTopic(k) ? k : 'default')
+
+/** Agent cards: 20px, each starting 16px after the one before (they overlap by 4, so every icon
+ *  stays whole); "+N" sits 4px after the last one and is up to 24px wide (32 = 24 + 4 + the 4 of
+ *  overlap it does not have). */
+const STACK = { cell: 20, step: 16, plus: 32, max: 8 }
+
+/**
+ * A project's agents as a stack of small cards, fanned left to right like a hand of cards: each
+ * shows its topic icon (the same one its card in the Conductor shows) and its state: an amber ring
+ * when it needs you (the only colour), a small pulsing dot when it works, a dashed edge for Later,
+ * faded when done. As many as fit (at most 8), then "+N". Hover lifts one and shows its title and
+ * state; a click opens that agent.
+ */
+function AgentStack({
+  agents,
+  total,
+  openAgent
+}: {
+  agents: OverviewAgent[]
+  total: number
+  openAgent: (chatId: string) => void
+}): React.JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const count = Math.max(total, agents.length)
+  const shown = width ? stripFit(count, width, STACK) : Math.min(count, STACK.max)
+  const visible = agents.slice(0, shown)
+  const more = count - visible.length
+  return (
+    <span ref={ref} className="sc-stack" data-testid="sidebar-conductor-strip">
+      {visible.map((a, i) => (
+        <button
+          key={a.chatId}
+          type="button"
+          tabIndex={-1}
+          className={`sc-card ${stripKind(a.state)}`}
+          style={{ zIndex: visible.length - i }}
+          data-testid="sidebar-conductor-agent"
+          data-state={a.state}
+          title={`${a.title.trim() || 'Untitled'}${a.ticket ? ` · #${a.ticket}` : ''} — ${stripStateWord(a.state)}`}
+          aria-label={`${a.title} (${stripStateWord(a.state)})`}
+          onClick={(e) => {
+            e.stopPropagation()
+            openAgent(a.chatId)
+          }}
+        >
+          <AgentIcon topic={agentTopicOf(a.icon)} size={20} glyph={12} named={false} />
+        </button>
+      ))}
+      {more > 0 && <span className="sc-plus">+{more}</span>}
+      {count === 0 && <span className="sc-empty" />}
+    </span>
   )
 }
 

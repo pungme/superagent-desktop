@@ -187,23 +187,22 @@ for (const count of [1, 4, 12]) {
       await page.waitForSelector('.sidebar', { timeout: 20_000 })
       const rows = page.getByTestId('sidebar-conductor-row')
       await expect(rows).toHaveCount(count, { timeout: 30_000 })
-      // A working agent is a line with the breathing dot.
-      await expect(page.locator('.sc-line.busy').first()).toBeVisible({ timeout: 20_000 })
+      await expect(page.getByTestId('sidebar-conductor')).toContainText(/working/i, {
+        timeout: 20_000
+      })
       if (count > 1)
         await expect(page.getByTestId('sidebar-conductor')).toContainText(/needs? you/i, {
           timeout: 20_000
         })
-      // A card is as tall as its lines, and never short of its tile.
+      // Row height holds whatever the count says.
       const heights = await rows.evaluateAll((els) =>
         els.map((e) => Math.round(e.getBoundingClientRect().height))
       )
-      expect(Math.min(...heights)).toBeGreaterThanOrEqual(44)
+      expect(new Set(heights).size).toBe(1)
+      expect(heights[0]).toBeGreaterThanOrEqual(44)
       const tile = await rows.first().locator('.sidebar-conductor-icon').boundingBox()
       expect(tile!.width).toBeGreaterThanOrEqual(28)
-      await rows
-        .nth(count > 1 ? 1 : 0)
-        .locator('.sidebar-conductor-name')
-        .click()
+      await rows.nth(count > 1 ? 1 : 0).locator('.sidebar-conductor-name').click()
       await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
       await page.mouse.move(700, 600)
       await page.waitForTimeout(800)
@@ -228,35 +227,21 @@ for (const count of [1, 4, 12]) {
       await take(`sidebar-icons-${count}-dark.png`, true)
       if (count === 4) {
         await take('sidebar-icons-4-wide-light.png', false, 340)
-        // Wide enough: every line fits its card, nothing cut.
-        const fits = (): Promise<boolean> =>
-          rows.nth(1).evaluate((row) => {
-            const edge = row.getBoundingClientRect().right
-            return [...row.querySelectorAll('.sc-line, .sc-tail')].every(
-              (e) => e.getBoundingClientRect().right <= edge + 0.5
-            )
-          })
-        expect(await fits()).toBe(true)
+        // Wide enough: the whole line shows, nothing cut.
+        const line = rows.nth(1).getByTestId('sidebar-conductor-count')
+        expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
         await take('sidebar-icons-4-narrow-dark.png', true, 200)
         // Narrow: "Needs you" stays whole, the agent's title is what gets the ellipsis.
-        const ask = rows.nth(1).locator('.sc-line.ask').first()
-        await expect(ask.locator('.sc-word')).toHaveText('Needs you')
+        await expect(line).toHaveClass(/ask/)
         expect(
-          await ask.locator('.sc-title').evaluate((e) => getComputedStyle(e).textOverflow)
+          await line.locator('.sc-what').evaluate((e) => getComputedStyle(e).textOverflow)
         ).toBe('ellipsis')
-        expect(await fits()).toBe(true)
       }
       if (count === 12) await take('sidebar-icons-12-narrow-light.png', false, 200)
-      // Whatever the width, no card has a line past its edge: it fits or ends in an ellipsis.
-      const spill = await rows.evaluateAll(
-        (els) =>
-          els.filter((row) => {
-            const edge = row.getBoundingClientRect().right
-            return [...row.querySelectorAll('.sc-line, .sc-tail')].some(
-              (e) => e.getBoundingClientRect().right > edge + 0.5
-            )
-          }).length
-      )
+      // Whatever the width, the line never spills: it fits or ends in an ellipsis.
+      const spill = await page
+        .getByTestId('sidebar-conductor-count')
+        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)
       expect(spill).toBe(0)
     } finally {
       await app.close()

@@ -161,34 +161,22 @@ export function stripStateWord(state: string): string {
   return state ? state[0].toUpperCase() + state.slice(1) : ''
 }
 
-/** How many agents a project's card names before "+N more". */
-export const ROW_LINES = 3
-
 /**
- * What a project's card says about its agents, as text: up to `ROW_LINES` lines, one per agent
- * (needs you first, then working, then waiting; Later after them), the rest as "+N more", and the
- * Done ones only counted. `all` is every agent that is not done (what "+N more" expands to).
+ * How many agent cards fit `width` px: each `cell` wide, the next starting `step` px after it
+ * (less than `cell` when they overlap), at most `max`, leaving `plus` px for "+N" (which starts
+ * `step` after the last card) when not every agent shows. At least one when there is any agent.
  */
-export function rowLines(
-  agents: OverviewAgent[],
-  counts: { total: number; done?: number }
-): { shown: OverviewAgent[]; all: OverviewAgent[]; more: number; rest: number; done: number } {
-  const rank = (st: string): number =>
-    st === 'needs-you' ? 0 : st === 'working' ? 1 : st === 'later' ? 3 : 2
-  const all = agents
-    .filter((a) => a.state !== 'done')
-    .map((a, i) => [a, i] as const)
-    .sort((x, y) => rank(x[0].state) - rank(y[0].state) || x[1] - y[1])
-    .map(([a]) => a)
-  const done = counts.done ?? Math.max(0, counts.total - all.length)
-  // The agents the overview carries are capped; the counts are not.
-  const alive = Math.max(all.length, counts.total - done)
-  return {
-    shown: all.slice(0, ROW_LINES),
-    all,
-    more: Math.max(0, alive - ROW_LINES),
-    // Alive agents the overview did not carry (it holds at most STRIP_MAX): only the Conductor lists them.
-    rest: alive - all.length,
-    done
-  }
+export function stripFit(
+  count: number,
+  width: number,
+  o: { cell: number; step: number; plus: number; max: number }
+): number {
+  if (count <= 0) return 0
+  const span = (n: number): number => o.cell + (n - 1) * o.step
+  if (count <= o.max && span(count) <= width) return count
+  // n cards and then "+N", which starts one step after the last card.
+  const withPlus = (n: number): number => Math.max(span(n), n * o.step + o.plus)
+  let n = Math.min(o.max, count - 1)
+  while (n > 1 && withPlus(n) > width) n--
+  return Math.max(1, n)
 }
