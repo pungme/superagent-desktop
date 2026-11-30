@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
+import { knownFit, measureFit, type IconFit } from '../lib/icon-fit'
 import type { ProjectIconState } from '../hooks/useProjectIcon'
 
 export function KindIcon({ kind, size = 15 }: { kind: string; size?: number }): React.JSX.Element {
@@ -90,4 +91,62 @@ export function ProjectIcon({
     )
   }
   return <KindIcon kind={icon && icon.source === 'kind' ? icon.kind : kind} size={size} />
+}
+
+/**
+ * A project's icon as a square tile of one size, radius and weight, whatever the picture is
+ * (lib/icon-fit.ts): a full-bleed picture fills it, a macOS app icon's transparent margin is
+ * cropped so its squircle IS the tile, a logo on transparency sits inset on a neutral fill, and a
+ * project with no picture gets its kind's glyph on that fill. The caller sizes it in CSS.
+ */
+export function ProjectTile({
+  icon,
+  kind,
+  className = ''
+}: {
+  icon: ProjectIconState
+  kind: string
+  className?: string
+}): React.JSX.Element {
+  const src = icon && icon.source !== 'kind' ? icon.dataUri : ''
+  const [broken, setBroken] = useState(false)
+  const [fit, setFit] = useState<IconFit | undefined>(() => (src ? knownFit(src) : undefined))
+  const [seen, setSeen] = useState(src)
+  if (seen !== src) {
+    setSeen(src)
+    setBroken(false)
+    setFit(src ? knownFit(src) : undefined)
+  }
+  useEffect(() => {
+    if (!src || knownFit(src)) return
+    let alive = true
+    void measureFit(src).then((f) => {
+      if (alive) setFit(f)
+    })
+    return () => {
+      alive = false
+    }
+  }, [src])
+  if (src && !broken) {
+    const k = fit?.kind ?? 'pending'
+    const style: CSSProperties | undefined =
+      fit?.kind === 'padded'
+        ? {
+            width: `${100 / fit.box.w}%`,
+            height: `${100 / fit.box.h}%`,
+            left: `${(-fit.box.l / fit.box.w) * 100}%`,
+            top: `${(-fit.box.t / fit.box.h) * 100}%`
+          }
+        : undefined
+    return (
+      <span className={`project-tile ${k} ${className}`} data-fit={k}>
+        <img src={src} alt="" style={style} onError={() => setBroken(true)} />
+      </span>
+    )
+  }
+  return (
+    <span className={`project-tile glyph kind ${className}`} data-fit="kind">
+      <KindIcon kind={icon && icon.source === 'kind' ? icon.kind : kind} size={16} />
+    </span>
+  )
 }

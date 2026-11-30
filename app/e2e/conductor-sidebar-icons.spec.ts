@@ -227,21 +227,25 @@ for (const count of [1, 4, 12]) {
       await take(`sidebar-icons-${count}-dark.png`, true)
       if (count === 4) {
         await take('sidebar-icons-4-wide-light.png', false, 340)
-        // Wide enough: every count in words.
-        expect(
-          await rows.nth(1).locator('.sidebar-conductor-count').getAttribute('data-fit')
-        ).toBe('0')
+        // Wide enough: the whole line shows, nothing cut.
+        const line = rows.nth(1).getByTestId('sidebar-conductor-count')
+        expect(await line.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
         await take('sidebar-icons-4-narrow-dark.png', true, 200)
-        // Narrow: wepush steps down from words to dots with numbers.
-        expect(
-          await rows.nth(1).locator('.sidebar-conductor-count').getAttribute('data-fit')
-        ).not.toBe('0')
+        // Narrow: it is cut with an ellipsis, needs you first so it stays in view.
+        await expect(line.locator('.sc-part').first()).toHaveClass(/ask/)
+        expect(await line.evaluate((e) => getComputedStyle(e).textOverflow)).toBe('ellipsis')
       }
       if (count === 12) await take('sidebar-icons-12-narrow-light.png', false, 200)
-      // Whatever the width, the line never spills.
+      // Whatever the width, the line never spills: it fits or ends in an ellipsis.
       const spill = await page
         .getByTestId('sidebar-conductor-count')
-        .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).length)
+        .evaluateAll(
+          (els) =>
+            els.filter(
+              (e) =>
+                e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).textOverflow !== 'ellipsis'
+            ).length
+        )
       expect(spill).toBe(0)
     } finally {
       await app.close()

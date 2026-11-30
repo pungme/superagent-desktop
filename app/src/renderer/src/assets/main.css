@@ -20750,7 +20750,7 @@ body.cd-resizing * {
   margin-top: 0;
 }
 
-/* ===== Sidebar → Conductor rows: a big project icon, name over its agents' breakdown (components/Sidebar.tsx ConductorRow) ===== */
+/* ===== Sidebar → Conductor rows: project tile, name over one calm status line (components/Sidebar.tsx ConductorRow) ===== */
 .sidebar-conductor-row {
   height: 46px;
   padding: 0 8px;
@@ -20758,40 +20758,61 @@ body.cd-resizing * {
   /* A fixed height: the counts changing never moves the list. */
   flex: none;
 }
-.sidebar-conductor-row .sidebar-conductor-icon {
+/* The project tile (ProjectTile): one size, radius and weight whatever the picture is. */
+.project-tile {
   position: relative;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--hover);
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
   color: var(--text-secondary);
-  overflow: visible;
 }
-.sidebar-conductor-row .sidebar-conductor-icon .sidebar-favicon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+.project-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
 }
-.sidebar-conductor-row .sidebar-conductor-icon > svg {
-  width: 17px;
-  height: 17px;
-}
-.sidebar-conductor-dot {
+/* A macOS app icon: the picture is scaled so its squircle is the tile (sizes set inline). */
+.project-tile.padded img {
   position: absolute;
-  right: -3px;
-  bottom: -3px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  box-sizing: border-box;
-  border: 2px solid var(--bg-panel);
+  max-width: none;
 }
-.sidebar-conductor-dot.busy {
-  background: #3b82f6;
+/* A logo on transparency, and a project with no picture: inset on a neutral fill. */
+.project-tile.glyph {
+  background: var(--hover);
 }
-.sidebar-conductor-dot.ask {
-  background: #f0b429;
+.project-tile.glyph img {
+  width: 72%;
+  height: 72%;
+  object-fit: contain;
+}
+/* Measuring takes a moment the first time: never flash the wrong size. */
+.project-tile.pending img {
+  visibility: hidden;
+}
+/* A hairline edge so a white icon on a light sidebar (or a black one on dark) has the same
+   weight as the rest. */
+.project-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+}
+[data-theme='dark'] .project-tile::after {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.12);
+}
+.sidebar-conductor-row .sidebar-conductor-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+.sidebar-conductor-row .sidebar-conductor-icon > svg {
+  width: 16px;
+  height: 16px;
 }
 .sidebar-conductor-text {
   flex: 1;
@@ -20803,7 +20824,7 @@ body.cd-resizing * {
 .sidebar-conductor-top {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
 }
 .sidebar-conductor-row .sidebar-conductor-name {
@@ -20812,7 +20833,7 @@ body.cd-resizing * {
   font-weight: 500;
   line-height: 18px;
 }
-/* The total, quiet, on the name's line. (Overrides an older pill style of the same name.) */
+/* The total, quiet, right-aligned on the name's line. (Overrides an older pill style.) */
 .sidebar-conductor-row .sidebar-conductor-total {
   flex: none;
   margin: 0;
@@ -20824,99 +20845,32 @@ body.cd-resizing * {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
+/* One line, one tone; cut with an ellipsis when the sidebar is narrow. */
 .sidebar-conductor-row .sidebar-conductor-count {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: block;
   min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 11.5px;
+  line-height: 15px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 .sc-part {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
+  display: inline;
 }
-.sc-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-tertiary);
-  opacity: 0.7;
-}
-.sc-part.busy {
-  color: #2f6fdb;
-}
-.sc-part.busy .sc-dot {
-  background: #3b82f6;
-  opacity: 1;
-}
-/* Needs you is the loudest thing on the row. */
+/* Needs you is the one thing with colour. */
 .sc-part.ask {
   color: #b77900;
   font-weight: 600;
 }
-.sc-part.ask .sc-dot {
-  background: #f0b429;
-  opacity: 1;
-}
-[data-theme='dark'] .sc-part.busy {
-  color: #6ea8ff;
-}
 [data-theme='dark'] .sc-part.ask {
   color: #f5c04a;
 }
-/* How much of the line is words (set by ConductorRow after measuring). */
-.sc-num,
-[data-fit='1'] .sc-part:not(.ask) .sc-words,
-[data-fit='2'] .sc-words {
-  display: none;
-}
-[data-fit='1'] .sc-part:not(.ask) .sc-num,
-[data-fit='2'] .sc-num {
-  display: inline;
-}
-/* Something works: a light runs along a short wire, as on the Conductor's own spine. */
-.sidebar-conductor-live {
-  position: relative;
-  flex: none;
-  width: 12px;
-  height: 2px;
-  border-radius: 1px;
-  background: rgba(59, 130, 246, 0.22);
-  overflow: hidden;
-}
-.sidebar-conductor-live::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 5px;
-  height: 2px;
-  border-radius: 1px;
-  background: #3b82f6;
-  box-shadow: 0 0 4px #3b82f6;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .sidebar-conductor-live::after {
-    animation: sidebar-conductor-run 1.4s ease-in-out infinite;
-  }
-}
-[data-win-hidden] .sidebar-conductor-live::after {
-  animation: none;
-}
-@keyframes sidebar-conductor-run {
-  0% {
-    transform: translateX(-5px);
-  }
-  100% {
-    transform: translateX(12px);
-  }
+.sc-sep {
+  font-weight: 400;
+  color: var(--text-tertiary);
 }
 /* ===== end Sidebar → Conductor rows ===== */
 

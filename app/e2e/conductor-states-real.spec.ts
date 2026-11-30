@@ -187,9 +187,7 @@ test('real data: no unfinished agent sits under Done', async () => {
       'SIDEBAR',
       await row.locator('.sidebar-conductor-name').textContent(),
       '|',
-      (await line.locator('.sc-part').allTextContents()).join(' / '),
-      '| fit',
-      await line.getAttribute('data-fit')
+      await line.textContent()
     )
     await row.screenshot({ path: join(OUT!, 'states-sidebar-row.png') })
 

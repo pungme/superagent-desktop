@@ -1,7 +1,7 @@
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
 import { overviewParts, overviewText } from '../../../shared/conductor-overview'
 import './agent-state.css'
@@ -32,7 +32,7 @@ import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
 import { when } from '../lib/relative-time'
 import { openConductor } from '../lib/open-conductor'
-import { KindIcon, ProjectIcon } from './ProjectIcon'
+import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
 import { SplitsSection } from './SplitsSection'
@@ -2542,48 +2542,18 @@ function ConductorRow({
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
   const parts = overviewParts(row)
-  const key = parts.map((p) => `${p.kind}${p.n}`).join(',')
-  // Fit the line to the row: 0 every count in words, 1 "needs you" in words and the rest as
-  // dots with numbers, 2 all dots. Set on the element itself (measuring needs the DOM), again
-  // whenever the counts or the row's width change.
-  const lineRef = useRef<HTMLSpanElement>(null)
-  useLayoutEffect(() => {
-    const el = lineRef.current
-    if (!el) return
-    const fit = (): void => {
-      for (let f = 0; f <= 2; f++) {
-        el.dataset.fit = String(f)
-        if (el.scrollWidth <= el.clientWidth + 1) break
-      }
-    }
-    fit()
-    if (typeof ResizeObserver === 'undefined') return
-    let w = el.clientWidth
-    const ro = new ResizeObserver(() => {
-      if (el.clientWidth === w) return
-      w = el.clientWidth
-      fit()
-    })
-    ro.observe(el.parentElement ?? el)
-    return () => ro.disconnect()
-  }, [key])
-  const live = row.working > 0
+  // One calm line: the counts in words, in the list's order (needs you first, so a narrow
+  // sidebar cuts the least important end). Only "needs you" has colour; no dots, no corner badge,
+  // no animation. The full line and each agent's progress are in the tooltip.
   return (
     <button
       className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
+      data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
     >
-      <span className="sidebar-conductor-icon">
-        <ProjectIcon icon={icon} kind={ws?.kind ?? ''} size={30} />
-        {(row.needsYou > 0 || live) && (
-          <span
-            className={`sidebar-conductor-dot ${row.needsYou > 0 ? 'ask' : 'busy'}`}
-            data-testid="sidebar-conductor-dot"
-          />
-        )}
-      </span>
+      <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="sidebar-conductor-icon" />
       <span className="sidebar-conductor-text">
         <span className="sidebar-conductor-top">
           <span className="sidebar-conductor-name">{row.name}</span>
@@ -2591,18 +2561,12 @@ function ConductorRow({
             {row.total}
           </span>
         </span>
-        <span
-          ref={lineRef}
-          className="sidebar-conductor-count"
-          data-testid="sidebar-conductor-count"
-        >
-          {live && <span className="sidebar-conductor-live" aria-hidden />}
-          {parts.length === 0 && <span className="sc-part idle">no agents</span>}
-          {parts.map((p) => (
+        <span className="sidebar-conductor-count" data-testid="sidebar-conductor-count">
+          {parts.length === 0 && <span className="sc-part idle">No agents</span>}
+          {parts.map((p, i) => (
             <span key={p.kind} className={`sc-part ${p.kind}`}>
-              <i className="sc-dot" />
-              <span className="sc-words">{p.label}</span>
-              <span className="sc-num">{p.n}</span>
+              {i > 0 && <span className="sc-sep"> · </span>}
+              {p.label}
             </span>
           ))}
         </span>

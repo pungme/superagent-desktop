@@ -32,32 +32,6 @@
   background: var(--agent-waiting);
 }
 
-/* The sidebar's Conductor counts */
-.sc-part.wait {
-  color: #13808c;
-}
-.sc-part.wait .sc-dot {
-  background: var(--agent-waiting);
-  opacity: 1;
-}
-[data-theme='dark'] .sc-part.wait {
-  color: #5fd0dc;
-}
-.sc-part.later {
-  color: #6b7087;
-}
-[data-theme='dark'] .sc-part.later {
-  color: #a6abbf;
-}
-.sc-part.later .sc-dot {
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--agent-later, #8a8fa3);
-}
-.sc-part.done .sc-dot {
-  background: #3ecf8e;
-  opacity: 0.85;
-}
-
 /* The dot rail beside the browser (ConductorMiniRail) */
 .cd-dot.waiting {
   border-color: var(--agent-waiting);
