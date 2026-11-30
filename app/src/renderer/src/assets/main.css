@@ -18875,6 +18875,35 @@ button.easy-run-agent {
   min-width: 0;
   width: 85%;
 }
+/* ONE rule for every receipt kind (Started, Sent to, Closed, Merged, Renamed, Watching, Deleted,
+   Promise, failed…): inside the card everything may shrink, the title first, then the chips and the
+   word, each ending in an ellipsis, so no head is ever wider than its card. */
+.easy-receipt {
+  overflow: hidden;
+}
+.easy-receipt-head > *,
+.easy-receipt-agent > * {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.easy-receipt-head > .easy-receipt-mark,
+.easy-receipt-agent > svg {
+  flex-shrink: 0;
+}
+.easy-receipt-agent {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.easy-receipt-title {
+  flex-shrink: 100;
+}
+.easy-receipt-word,
+.easy-receipt-chip,
+.easy-receipt-closed {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .easy-receipt-head {
   display: flex;
   align-items: center;
