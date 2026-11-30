@@ -20589,35 +20589,38 @@ html[data-win-hidden] .cd-tree *::after {
   outline: none;
 }
 .cd-split-handle::before {
+  /* A short, rounded hairline in the theme's border tone, centred on the chat's edge. The 10px
+     hit area above stays full height and invisible. Faint at rest, a little firmer on hover. */
   content: '';
   position: absolute;
-  left: 2px;
-  top: 12px;
-  bottom: 12px;
-  width: 2px;
+  left: 4px;
+  top: 50%;
+  height: clamp(36px, 30%, 160px);
+  transform: translateY(-50%);
+  width: 1px;
   border-radius: 1px;
-  background: var(--accent, #4c8dff);
-  opacity: 0;
-  transition: opacity 0.12s;
+  background: var(--border-strong);
+  opacity: 0.55;
+  transition: opacity 0.12s, background 0.12s;
 }
 .cd-split-handle::after {
   content: '';
   position: absolute;
-  left: 0;
+  left: 1px;
   top: 50%;
   width: 6px;
-  height: 34px;
-  margin-top: -17px;
+  height: 22px;
+  margin-top: -11px;
   border-radius: 3px;
   background: var(--bg-panel, #fff);
-  border: 1px solid var(--text-tertiary);
+  border: 1px solid var(--border-strong);
   opacity: 0;
   transition: opacity 0.12s;
 }
 .cd-split-handle:hover::before,
 .cd-split-handle:focus-visible::before,
 .cd-split-handle.dragging::before {
-  opacity: 0.55;
+  opacity: 1;
 }
 .cd-split-handle:hover::after,
 .cd-split-handle:focus-visible::after,
