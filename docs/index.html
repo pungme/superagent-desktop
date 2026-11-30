@@ -3492,27 +3492,20 @@
     .rail a.on i { background: var(--deep, #5c7a86); transform: scale(1.4); }
     .rail a:focus-visible span { opacity: 1; transform: none; }
     @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
-    /* Narrower than the rail has room for (it sat in the margin beside a 980px column): the same
-       links become a row of chips under the nav, scrolled sideways, the current one filled. */
+    /* The rail stays on the right at every desktop width (a row of chips under the nav was tried
+       on 2026-11-30 and rejected). Where the margin is too thin for the current section's label,
+       only the dots show and the labels come out on hover, on a backing so they read over the page. */
     @media (max-width: 1240px) {
-      .rail {
-        position: sticky; top: 52px; right: auto; transform: none; z-index: 9;
-        flex-direction: row; align-items: center; gap: 8px; height: 44px; padding: 0 22px;
-        overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
-        background: rgba(255, 255, 255, 0.92); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
-        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-      }
-      .rail::-webkit-scrollbar { display: none; }
-      .rail a { flex: none; padding: 5px 12px; border-radius: 999px; background: #f5f5f7; color: var(--ink); font-size: 12px; letter-spacing: -0.01em; text-transform: none; }
-      .rail a span { opacity: 1; transform: none; }
-      .rail i { display: none; }
-      .rail a.on { background: var(--ink); color: #fff; }
-      html { scroll-padding-top: 96px; }
+      .rail { right: 12px; }
+      .rail a.on span { opacity: 0; transform: translateX(8px); }
+      .rail:hover a span, .rail a:focus-visible span { opacity: 1; transform: none; }
+      .rail a span { background: rgba(255, 255, 255, 0.92); padding: 2px 6px; border-radius: 4px; }
     }
-    @media (max-width: 734px) {
-      .rail { top: 48px; padding: 0 16px; }
-      html { scroll-padding-top: 92px; }
-    }
+    /* 19 sections: tighten the dots on short windows so the rail never runs off the screen */
+    @media (max-height: 760px) { .rail { gap: 10px; } }
+    @media (max-height: 560px) { .rail { gap: 6px; } }
+    /* phones: no margin to put it in */
+    @media (max-width: 734px) { .rail { display: none; } }
   </style>
 </head>
 <body>
@@ -4816,11 +4809,6 @@
         const i = stages.indexOf(e.target);
         if (i < 0 || !e.isIntersecting) return;
         links.forEach((a, j) => a.classList.toggle("on", j === i));
-        // as chips, keep the current one in view without moving the page
-        if (rail.scrollWidth > rail.clientWidth) {
-          const a = links[i];
-          rail.scrollTo({ left: a.offsetLeft - (rail.clientWidth - a.offsetWidth) / 2, behavior: "smooth" });
-        }
       }), { rootMargin: "-50% 0px -50% 0px" });
       stages.forEach((el) => el && railIo.observe(el));
     })();
