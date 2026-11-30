@@ -3354,7 +3354,6 @@
     .lead-media .gfx { border-radius: calc(16px * var(--k, 1)); background: #fff; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.35); }
     .lead-media.m { display: none; }
     .hero.lead .agents { margin-top: 24px; }
-    .lead-more { margin-top: 10px; font-size: 14px; }
     .window-shot { width: var(--wide); max-width: 87.5%; margin-top: 80px; }
     @media (max-width: 734px) { .window-shot { margin-top: 40px; } }
     @media (max-width: 734px) {
@@ -3467,6 +3466,53 @@
     .ld-m .ld-sub .br { display: none; }
     .ld-m .ld-q, .ld-m .ld-sub, .ld-m .ld-ans { margin-left: 0; }
     @media (prefers-reduced-motion: reduce) { .lead-media .vbtn { display: none; } }
+
+    /* ---------- section rail (restored from before 9fe44ef7) ---------- */
+    .rail {
+      position: fixed; right: 24px; top: 50%; transform: translateY(-50%); z-index: 40;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 15px;
+    }
+    /* dots are always there; the labels only surface on hover or when active */
+    .rail a {
+      display: flex; align-items: center; gap: 10px; text-decoration: none;
+      color: var(--faint); font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase;
+      transition: color 0.3s var(--ease);
+    }
+    .rail a.on { color: var(--muted); }
+    .rail a span {
+      white-space: nowrap; opacity: 0; transform: translateX(8px);
+      transition: opacity 0.3s var(--ease), transform 0.3s var(--ease);
+    }
+    .rail:hover a span, .rail a.on span { opacity: 1; transform: none; }
+    .rail i {
+      width: 7px; height: 7px; border-radius: 50%; flex: none;
+      background: rgba(49, 52, 45, 0.2);
+      transition: background 0.3s var(--ease), transform 0.3s var(--ease);
+    }
+    .rail a.on i { background: var(--deep, #5c7a86); transform: scale(1.4); }
+    .rail a:focus-visible span { opacity: 1; transform: none; }
+    @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+    /* Narrower than the rail has room for (it sat in the margin beside a 980px column): the same
+       links become a row of chips under the nav, scrolled sideways, the current one filled. */
+    @media (max-width: 1240px) {
+      .rail {
+        position: sticky; top: 52px; right: auto; transform: none; z-index: 9;
+        flex-direction: row; align-items: center; gap: 8px; height: 44px; padding: 0 22px;
+        overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch;
+        background: rgba(255, 255, 255, 0.92); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+        border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+      }
+      .rail::-webkit-scrollbar { display: none; }
+      .rail a { flex: none; padding: 5px 12px; border-radius: 999px; background: #f5f5f7; color: var(--ink); font-size: 12px; letter-spacing: -0.01em; text-transform: none; }
+      .rail a span { opacity: 1; transform: none; }
+      .rail i { display: none; }
+      .rail a.on { background: var(--ink); color: #fff; }
+      html { scroll-padding-top: 96px; }
+    }
+    @media (max-width: 734px) {
+      .rail { top: 48px; padding: 0 16px; }
+      html { scroll-padding-top: 92px; }
+    }
   </style>
 </head>
 <body>
@@ -3484,8 +3530,30 @@
     </div>
   </nav>
 
+  <nav class="rail" aria-label="Sections">
+    <a href="#start"><span>Conductor</span><i></i></a>
+    <a href="#window"><span>One window</span><i></i></a>
+    <a href="#conductor"><span>Main</span><i></i></a>
+    <a href="#agents"><span>Every agent</span><i></i></a>
+    <a href="#build"><span>Browser</span><i></i></a>
+    <a href="#worktrees"><span>Worktrees</span><i></i></a>
+    <a href="#simulator"><span>Simulator</span><i></i></a>
+    <a href="#split"><span>Split view</span><i></i></a>
+    <a href="#automation"><span>Automation</span><i></i></a>
+    <a href="#phone"><span>The phone</span><i></i></a>
+    <a href="#routines"><span>Routines</span><i></i></a>
+    <a href="#dot"><span>The dot</span><i></i></a>
+    <a href="#computer-use"><span>Computer use</span><i></i></a>
+    <a href="#desk"><span>The Computer</span><i></i></a>
+    <a href="#who"><span>vs. the rest</span><i></i></a>
+    <a href="#open"><span>Open source</span><i></i></a>
+    <a href="#details"><span>Small things</span><i></i></a>
+    <a href="#pricing"><span>Pricing</span><i></i></a>
+    <a href="#faq"><span>Questions</span><i></i></a>
+  </nav>
+
   <main id="top">
-    <section class="hero lead">
+    <section class="hero lead" id="start">
       <div class="content">
         <p class="eyebrow">Superagent<span class="jp" lang="ja">エージェントの帰る場所</span></p>
         <h1>One chat. A whole team of agents.</h1>
@@ -3501,7 +3569,6 @@
           <li><svg aria-hidden="true"><use href="#mk-antigravity"/></svg>Antigravity</li>
         </ul>
         <p class="fine">Free and <a class="gh" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>open source on GitHub</a>. Uses the AI plan you already have.</p>
-        <p class="lead-more"><a class="link" href="#conductor">How the Conductor works</a></p>
       </div>
       <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
       <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
@@ -4736,6 +4803,26 @@
       const g = document.querySelector(".bento");
       if (!g || !("IntersectionObserver" in window)) return;
       new IntersectionObserver((es) => es.forEach((e) => g.classList.toggle("live", e.isIntersecting)), { threshold: 0.12 }).observe(g);
+    })();
+  </script>
+  <script>
+    // Rail: light the dot for whichever stage is crossing the middle (restored from before 9fe44ef7).
+    (() => {
+      const rail = document.querySelector(".rail");
+      if (!rail || !("IntersectionObserver" in window)) return;
+      const links = [...rail.querySelectorAll("a")];
+      const stages = links.map((a) => document.querySelector(a.getAttribute("href")));
+      const railIo = new IntersectionObserver((entries) => entries.forEach((e) => {
+        const i = stages.indexOf(e.target);
+        if (i < 0 || !e.isIntersecting) return;
+        links.forEach((a, j) => a.classList.toggle("on", j === i));
+        // as chips, keep the current one in view without moving the page
+        if (rail.scrollWidth > rail.clientWidth) {
+          const a = links[i];
+          rail.scrollTo({ left: a.offsetLeft - (rail.clientWidth - a.offsetWidth) / 2, behavior: "smooth" });
+        }
+      }), { rootMargin: "-50% 0px -50% 0px" });
+      stages.forEach((el) => el && railIo.observe(el));
     })();
   </script>
 </body>
