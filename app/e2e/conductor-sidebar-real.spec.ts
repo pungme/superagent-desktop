@@ -189,9 +189,10 @@ test('real data: the sidebar Conductor rows', async () => {
     })
     console.log('RUNNING', running)
     if (running)
-      await expect(rows.filter({ hasText: 'Working on' }).first()).toBeVisible({
-        timeout: 30_000
-      })
+      // Its row leads with "Needs you" when another of its agents does: wait for the card instead.
+      await expect(
+        rows.filter({ hasText: 'wepush' }).first().locator('.sc-card.busy').first()
+      ).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1500)
     await shoot('real')
 
