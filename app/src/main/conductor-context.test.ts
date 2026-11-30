@@ -36,7 +36,7 @@ vi.mock('./store', () => ({
   openCards: () => []
 }))
 
-const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding } =
+const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding, RULES_REMINDER } =
   await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
@@ -202,6 +202,27 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(r.ok && r.text).toContain('NEEDS YOU: <what you need>')
     const twice = guardDelegation('main', r.ok ? r.text : '')
     expect(twice.ok && twice.text.match(/one status line of its own/g)).toHaveLength(1)
+  })
+
+  it('asks for the ask block once too, and a follow-up to a briefed agent gets a one-line reminder', () => {
+    h.said = ['fix the header']
+    const brief = guardDelegation('main', 'Fix the header spacing.')
+    expect(brief.ok && brief.text.match(/Only an ask block reaches the person/g)).toHaveLength(1)
+    const again = guardDelegation('main', brief.ok ? brief.text : '')
+    expect(again.ok && again.text.match(/Only an ask block reaches the person/g)).toHaveLength(1)
+    const db = h.db as Database.Database
+    db.exec('CREATE TABLE chat_events (chatId TEXT, seq INTEGER, ts INTEGER, kind TEXT, data TEXT)')
+    db.prepare("INSERT INTO chat_events VALUES ('wk', 1, 1, 'user', ?)").run(
+      JSON.stringify({ kind: 'user', text: brief.ok ? brief.text : '' })
+    )
+    const follow = guardDelegation('main', 'Also fix the footer spacing.', 'wk')
+    expect(follow.ok && follow.text).toContain(RULES_REMINDER)
+    expect(follow.ok && follow.text).not.toContain('one status line of its own')
+    expect(follow.ok && follow.text).not.toContain('Only an ask block reaches the person')
+    // An agent whose brief never had them (connected from an old chat) gets them whole.
+    const fresh = guardDelegation('main', 'Also fix the footer spacing.', 'other')
+    expect(fresh.ok && fresh.text).toContain('one status line of its own')
+    expect(fresh.ok && fresh.text).toContain('Only an ask block reaches the person')
   })
 
   it('refuses deploys, releases, mail and merges to main the person did not ask for', () => {

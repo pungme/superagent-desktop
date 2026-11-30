@@ -32,6 +32,7 @@ import {
   type ConductorSession
 } from '../shared/conductor'
 import { guardBrief, personAsked } from '../shared/conductor-guard'
+import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
 import { PROGRESS_ASK, PROGRESS_BRIEF } from '../shared/agent-progress'
 import {
   buildDetails,
@@ -58,7 +59,6 @@ import {
   MEMORY_KINDS,
   forget,
   getReview,
-  memoryIndex,
   recall,
   remember,
   reviewOfChat,
@@ -2249,7 +2249,9 @@ function personsWords(mainChatId: string): string {
  */
 export function guardDelegation(
   mainChatId: string,
-  text: string
+  text: string,
+  /** The agent it goes to, for a follow-up: rules its brief already carries are not sent again. */
+  target?: string
 ): { ok: true; text: string } | { ok: false; why: string } {
   const asked = (() => {
     try {
@@ -2263,13 +2265,38 @@ export function guardDelegation(
   let out = text
   if (ticketKeyIn(text) && !personAsked(asked).has('a ticket or board change') && !/do not change the ticket/i.test(text))
     out = `${out}\n\n${TICKET_HANDS_OFF}`
+  // A follow-up to an agent whose brief already has the rules gets a one-line reminder instead of
+  // all of them again (33 of 110 follow-ups on 2026-11-30 repeated ~1.2 KB of rules).
+  const had = (marker: string): boolean => !!target && briefHas(target, marker)
   // UI work and reviews carry the real-data verification brief, once.
-  if (isUiWork(text) && !/real-shaped data/i.test(text)) out = `${out}\n\n${VERIFY_BRIEF}`
+  if (isUiWork(text) && !/real-shaped data/i.test(text) && !had('real-shaped data'))
+    out = `${out}\n\n${VERIFY_BRIEF}`
+  const statusRule = /one status line of its own/i.test(text)
+  const askRule = /Only an ask block reaches the person/i.test(text)
+  if (!statusRule && !askRule && had('one status line of its own') && had('Only an ask block reaches the person'))
+    return { ok: true, text: `${out}\n\n${RULES_REMINDER}` }
   // Every report ends with a status line, so the list knows Done from Waiting from Needs you.
-  if (!/one status line of its own/i.test(text)) out = `${out}\n\n${STATUS_LINE_RULE}`
+  if (!statusRule) out = `${out}\n\n${STATUS_LINE_RULE}`
   // Anything for the person comes as buttons on its card, never a question in prose.
-  if (!/Never ask in plain text/i.test(text)) out = `${out}\n\n${ASK_RULE}`
+  if (!askRule) out = `${out}\n\n${ASK_RULE}`
   return { ok: true, text: out }
+}
+
+/** What a follow-up carries when the agent's brief already has the status-line and ask rules. */
+export const RULES_REMINDER =
+  'As in your brief: end with one status line (DONE, NEEDS YOU: … with an ```ask block, or WAITING ON …); anything for the person goes in an ask block.'
+
+/** Whether a message to this agent (its brief, usually) already carried these words. */
+function briefHas(chatId: string, marker: string): boolean {
+  try {
+    return !!getDb()
+      .prepare(
+        "SELECT 1 FROM chat_events WHERE chatId = ? AND kind = 'user' AND instr(data, ?) > 0 LIMIT 1"
+      )
+      .get(chatId, marker)
+  } catch {
+    return false
+  }
 }
 
 /** The open promises of a project, oldest first. */
@@ -2310,66 +2337,70 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   } catch {
     // memory is a help, never a blocker
   }
-  const parts = [manifestFor(info)]
+  const sessions = sessionsOf(info)
+  const prev = sentState.get(chatId) ?? null
+  const seen = seenDone.get(chatId) ?? new Map<string, string>()
+  const doneSig = (x: ConductorSession): string => `${x.state ?? x.status}|${x.summary}`
+  const manifest = buildManifest({
+    project: ws?.name ?? 'this project',
+    routing: info.routing,
+    sessions,
+    unlinked: listUnlinked(getDb(), info.workspaceId),
+    mainBehind: mainBehindOf(info),
+    // A Done agent Main already saw whole (summary, pictures) gets one short line from then on.
+    shortDone: (x) => groupOf(x) === 'done' && seen.get(x.chatId) === doneSig(x)
+  })
+  const load: string[] = []
   try {
-    parts.push(...loadLinesFor(info.workspaceId))
+    load.push(...loadLinesFor(info.workspaceId))
   } catch {
     // the load is a help, never a blocker
   }
+  let git: string | undefined
   if (ws?.path) {
     // From the cache: this runs in front of every message, and git must never hold one up.
     const g = cachedGit(ws.path, 60_000)
     if (g.branch)
-      parts.push(
-        `Project git: ${g.branch}${g.files?.length ? `, ${g.files.length} file(s) changed against main` : ', nothing changed against main'}.`
-      )
+      git = `Project git: ${g.branch}${g.files?.length ? `, ${g.files.length} file(s) changed against main` : ', nothing changed against main'}.`
   }
+  let todos: string[] = []
   try {
-    const todos = openCardsFor(info.workspaceId)
-    if (todos.length)
-      parts.push(
-        `Open to-dos (${todos.length}): ${todos.slice(0, 6).join('; ')}${todos.length > 6 ? ' …' : ''}`
-      )
+    todos = openCardsFor(info.workspaceId)
   } catch {
     // no board
   }
-  // Recall done for it: the saved entries that match what the person just wrote, in full.
-  const relevant = message.trim()
-    ? recall(getDb(), info.workspaceId, { query: message, limit: 5 })
-    : []
-  if (relevant.length)
-    parts.push(
-      `From your saved memory, matching this message:\n${relevant
-        .map((r) => `[${r.kind}] ${r.key}\n${r.text.slice(0, 1200)}`)
-        .join('\n\n')}`
-    )
-  const promised = describePromises(openPromises(info.workspaceId))
-  if (promised) parts.push(promised)
-  const watched = describeWatches(listWatches(getDb(), info.workspaceId))
-  if (watched) parts.push(watched)
-  // What the person decided, preferred or directed, newest first: short, so it survives compaction.
-  const decided = recall(getDb(), info.workspaceId, { limit: 500 })
-    .filter((r) => r.kind === 'decision' || r.kind === 'preference' || r.kind === 'plan')
-    .slice(0, 8)
-  if (decided.length)
-    parts.push(
-      `Recent decisions and directions (conductor_recall has the full text):\n${decided
-        .map((r) => `- ${r.key}: ${r.text.replace(/\s+/g, ' ').slice(0, 160)}`)
-        .join('\n')}`
-    )
-  const pics = attachmentLines(info.workspaceId)
-  if (pics.length)
-    parts.push(
-      `Pictures the person sent earlier (Read the path to see one; a message with no text, or a reply quoting one, is about these):\n${pics.join('\n')}`
-    )
-  const mem = memoryIndex(getDb(), info.workspaceId)
-  parts.push(
-    mem
-      ? `Your saved memory (conductor_recall reads an entry in full):\n${mem}`
-      : 'Your saved memory is empty. Save decisions, facts, preferences and data structures with conductor_remember.'
-  )
-  return `[Conductor state, as of this message]\n${parts.join('\n')}\n[End of Conductor state]\n\n`
+  let session: string | undefined
+  try {
+    session = (getChat(chatId) as { claudeSessionId?: string } | null)?.claudeSessionId ?? undefined
+  } catch {
+    // unknown: the block just goes whole more often
+  }
+  const { text, sent } = buildStateBlock({
+    manifest,
+    load,
+    git,
+    todos,
+    message,
+    memory: recall(getDb(), info.workspaceId, { limit: 500 }),
+    liveRecordKeys: new Set(sessions.map((x) => sessionKey(x.chatId))),
+    promises: describePromises(openPromises(info.workspaceId)) || undefined,
+    watches: describeWatches(listWatches(getDb(), info.workspaceId)) || undefined,
+    pictures: attachmentLines(info.workspaceId),
+    prev,
+    session
+  })
+  sentState.set(chatId, sent)
+  // Remember which Done agents went out whole, so the next block can shorten them.
+  const nextSeen = new Map<string, string>()
+  for (const x of sessions) if (groupOf(x) === 'done') nextSeen.set(x.chatId, doneSig(x))
+  seenDone.set(chatId, nextSeen)
+  return text
 }
+
+/** Per Main chat: what the last state block carried, so unchanged sections go as one line. */
+const sentState = new Map<string, SentState>()
+/** Per Main chat: the Done agents (and the summary) whose full line it has already seen. */
+const seenDone = new Map<string, Map<string, string>>()
 
 /** manifestFor, after git has answered for every session (what an agent's tool call gets). */
 export async function manifestForFresh(info: ConductorInfo): Promise<string> {
@@ -2585,7 +2616,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     async ({ ticket, chatId, text: rawText }) => {
       const s = find({ ticket, chatId })
       if (!s) return notFound()
-      const guarded = guardDelegation(now().chatId, rawText)
+      const guarded = guardDelegation(now().chatId, rawText, s.chatId)
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
       // Held for the load: Main means it now. Its brief goes first, then this.
@@ -3214,7 +3245,10 @@ setConductorProbe((chatId) => {
   if (!chatId) return ''
   try {
     const info = conductorOfMain(getDb(), chatId)
-    return info ? `${conductorPrompt(info.routing)}\n\nSessions now:\n${manifestFor(info)}` : ''
+    // No session list here: it changes, and a system prompt that differs from the one the
+    // conversation was cached with makes every restart re-write Main's whole context (300-900k
+    // tokens, token audit 2026-11-30). The list comes with every message in the state block.
+    return info ? conductorPrompt(info.routing) : ''
   } catch {
     return ''
   }

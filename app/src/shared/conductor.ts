@@ -378,6 +378,11 @@ export function buildManifest(input: {
   unlinked: { chatId: string; title: string }[]
   /** The person's local main is behind its remote (a quiet note, and a Pull they can ask for). */
   mainBehind?: MainBehind
+  /**
+   * Done agents Main already saw in full (summary and pictures) in an earlier state block: one short
+   * line each, with the state, the branch and the start of the summary (token audit 2026-11-30).
+   */
+  shortDone?: (s: ConductorSession) => boolean
 }): string {
   const live = input.sessions.filter((s) => s.status !== 'closed')
   const closed = input.sessions.length - live.length
@@ -386,7 +391,21 @@ export function buildManifest(input: {
     live.length ? 'Sessions:' : 'No sessions yet.'
   ]
   for (const s of live) {
-    const bits = [
+    const short = !!input.shortDone?.(s) && !s.ask && !s.check
+    const bits = short
+      ? [
+          s.ticket != null ? ticketLabel(s.ticket) : '—',
+          s.title || 'Untitled',
+          stateLabel(s),
+          s.hand
+            ? `state set by ${s.hand.by === 'person' ? 'the person' : 'you'} by hand, holds until its next turn${s.hand.note ? `; their note: ${JSON.stringify(s.hand.note)}` : ''}`
+            : '',
+          s.branch
+            ? `branch ${s.branch} (${s.unmerged ? unmergedWords(s) : s.unmerged === 0 ? 'on main' : 'main unknown'})`
+            : '',
+          s.summary ? `${s.summary.replace(/\s+/g, ' ').slice(0, 100)}${s.summary.length > 100 ? '…' : ''} (reported)` : ''
+        ].filter(Boolean)
+      : [
       s.ticket != null ? ticketLabel(s.ticket) : '—',
       s.title || 'Untitled',
       stateLabel(s),
@@ -408,7 +427,7 @@ export function buildManifest(input: {
       s.images?.length
         ? `pictures it made (show with ![alt](path)): ${s.images.slice(0, 3).join(', ')}`
         : ''
-    ].filter(Boolean)
+        ].filter(Boolean)
     lines.push(`- ${bits.join(' · ')}`)
   }
   for (const o of overlaps(input.sessions))
@@ -420,13 +439,21 @@ export function buildManifest(input: {
     lines.push(
       `Active: ${working.length} working, above the ~${ACTIVE_SOFT} that keep the Mac fast: send new work to an agent already warm in that area, or let one finish first.`
     )
-  for (const s of live.filter((x) => (x.piled ?? 0) >= PILE_SPLIT))
+  // One line each, however many agents: the rule once, the agents after it.
+  const name = (s: ConductorSession): string => (s.ticket != null ? ticketLabel(s.ticket) : s.title)
+  const piled = live.filter((x) => (x.piled ?? 0) >= PILE_SPLIT)
+  if (piled.length)
     lines.push(
-      `Piled: ${s.ticket != null ? ticketLabel(s.ticket) : s.title} got ${s.piled} requests since its last finished report: a new topic goes to a new agent, not to it.`
+      `Piled (requests since its last finished report; a new topic goes to a new agent, not to these): ${piled
+        .map((s) => `${name(s)} got ${s.piled}`)
+        .join(', ')}.`
     )
-  for (const s of live.filter((x) => (x.messages ?? 0) >= LONG_QUEUE))
+  const long = live.filter((x) => (x.messages ?? 0) >= LONG_QUEUE)
+  if (long.length)
     lines.push(
-      `Long queue: ${s.ticket != null ? ticketLabel(s.ticket) : s.title} has ${s.messages} messages; a new topic goes to a new session, not to it.`
+      `Long queue (a new topic goes to a new session, not to these): ${long
+        .map((s) => `${name(s)} has ${s.messages} messages`)
+        .join(', ')}.`
     )
   if (input.mainBehind)
     lines.push(
@@ -564,7 +591,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'decide where each message goes. Do not do heavy work here (reading many files, long edits, ' +
       'builds, long investigations): start a worker session with conductor_spawn_session and send ' +
       'follow-ups with conductor_send_to_session, so this conversation stays light. Answer questions ' +
-      'about status, architecture and plans yourself, from the session list below and ' +
+      'about status, architecture and plans yourself, from the session list in the state block and ' +
       'conductor_inspect_session when you need more. Every message to you starts with a [Conductor ' +
       'state] block that Superagent adds (the person did not write it): the sessions as they are now, ' +
       "the project's git state, open to-dos, the newest decisions and the saved index. Trust the " +

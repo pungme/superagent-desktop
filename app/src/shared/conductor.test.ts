@@ -274,7 +274,7 @@ describe('routing checklist', () => {
     })
     const text = (n: number): string =>
       buildManifest({ project: 'P', routing: 'auto', sessions: [s(n)], unlinked: [] })
-    expect(text(60)).toContain('Long queue: #101 has 60 messages')
+    expect(text(60)).toContain('Long queue (a new topic goes to a new session, not to these): #101 has 60 messages')
     expect(text(5)).not.toContain('Long queue')
   })
 })

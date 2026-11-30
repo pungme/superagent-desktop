@@ -1,0 +1,263 @@
+/**
+ * The [Conductor state] block that goes in front of every message to Main, as a pure function so it
+ * can be tested and replayed on real history (token audit, 2026-11-30: the block averaged 15 KB, 87 %
+ * of its lines repeated the previous message's, and every copy stays in Main's conversation, so old
+ * blocks were about half of Main's 470k-token context on every call).
+ *
+ * What it keeps whole on EVERY message (routing, verifying, promises and asks depend on them): the
+ * session list (every open agent with its state, branch, hand note, ask), the Mac's lines, open
+ * promises, open watches, recent decisions, and the saved entries that match the message. What it
+ * shortens, losing nothing the Conductor cannot fetch with a tool:
+ * - each memory entry once (the matching ones in full, the rest as one index line; an agent's own
+ *   session record only when that agent is not in the list, and as its title);
+ * - the person's pictures once, the last few;
+ * - to-dos, the memory index and the picture list say "unchanged" when they are the same as in the
+ *   previous message, with a full copy at least every REFRESH_EVERY messages or REFRESH_MS.
+ */
+
+export interface MemoryRow {
+  key: string
+  kind: string
+  text: string
+  updatedAt: number
+}
+
+/** What was last sent to one Main chat, to say "unchanged" instead of repeating a section. */
+export interface SentState {
+  /** Signature per elidable section as last sent in full. */
+  sig: Record<string, string>
+  /** When the last full copy of the elidable sections went. */
+  fullAt: number
+  /** Messages since that full copy. */
+  sinceFull: number
+  /** The agent conversation the block went to; a new one gets everything in full again. */
+  session?: string
+}
+
+export interface StateBlockInput {
+  /** The session list (buildManifest). */
+  manifest: string
+  /** Mac load / heavy-job lines. */
+  load?: string[]
+  /** The project's git line. */
+  git?: string
+  todos?: string[]
+  /** What the person (or Superagent) wrote: picks the matching memory entries. */
+  message?: string
+  /** All saved entries, newest first. */
+  memory?: MemoryRow[]
+  /** Keys of the session records whose agent is in the list ("session 1a2b3c4d"). */
+  liveRecordKeys?: Set<string>
+  promises?: string
+  watches?: string
+  /** Saved picture lines that still exist, newest last. */
+  pictures?: string[]
+  prev?: SentState | null
+  session?: string
+  now?: number
+}
+
+export const ATTACH_KEY = 'recent attachments'
+/** Elided sections are sent whole again at least this often. */
+export const REFRESH_EVERY = 6
+export const REFRESH_MS = 15 * 60_000
+const DECISIONS = 8
+const INDEX_MAX = 30
+const MATCH_MAX = 3
+const PICTURES = 4
+const DECIDED_KINDS = new Set(['decision', 'preference', 'plan'])
+
+const STOP = new Set(
+  (
+    'that this with from have what when where which will would could should there their they them ' +
+    'then than your yours about into just like also only some more most very much make made does ' +
+    'done doing been being were here please thanks thank okay sure want need know think look looks ' +
+    'still again after before because while each every other these those over under onto down ' +
+    'superagent conductor agent agents session sessions message messages said says show tell asks ' +
+    'finished report reports turn turns state status work working wait waiting check really first ' +
+    'last next time today good great right well take give used using user person'
+  ).split(/\s+/)
+)
+
+/** The words of a message worth matching memory on (4+ letters, not filler; ticket ids always). */
+export function matchWords(message: string): string[] {
+  const out = new Set<string>()
+  for (const m of message.matchAll(/#\d{2,}|\b[A-Z]{2,6}-\d+\b/g)) out.add(m[0].toLowerCase())
+  for (const w of message.toLowerCase().split(/[^a-z0-9äöüß]+/)) {
+    if (w.length >= 4 && !STOP.has(w) && !/^\d+$/.test(w)) out.add(w)
+  }
+  return [...out]
+}
+
+/**
+ * The saved entries that match a message, best first: at least two distinct words in common, or
+ * one in its key. The old rule (any word of two letters) matched every entry, so it always showed
+ * the five newest, mostly agents' own session records.
+ */
+export function matchMemory(rows: MemoryRow[], message: string, max = MATCH_MAX): MemoryRow[] {
+  const words = matchWords(message)
+  if (!words.length) return []
+  const scored: { r: MemoryRow; score: number; i: number }[] = []
+  rows.forEach((r, i) => {
+    if (r.key === ATTACH_KEY) return
+    const key = r.key.toLowerCase()
+    const hay = `${key}\n${r.text.toLowerCase()}`
+    let score = 0
+    let inKey = false
+    for (const w of words)
+      if (hay.includes(w)) {
+        score++
+        if (key.includes(w)) inKey = true
+      }
+    if (score >= 2 || inKey) scored.push({ r, score: score + (inKey ? 1 : 0), i })
+  })
+  return scored
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, max)
+    .map((s) => s.r)
+}
+
+const oneLine = (t: string, n: number): string => {
+  const s = t.replace(/\s+/g, ' ').trim()
+  return s.length > n ? `${s.slice(0, n - 1)}…` : s
+}
+
+/** An agent's session record names its title on its first line; that is what an index line needs. */
+function recordTitle(r: MemoryRow): string {
+  const m = r.text.match(/^Title:\s*(.+?)(?:\s+Task:|$)/m)
+  return oneLine(m ? m[1] : r.text, 90)
+}
+
+function sig(s: string): string {
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
+  return `${s.length}:${h}`
+}
+
+export function buildStateBlock(input: StateBlockInput): { text: string; sent: SentState } {
+  const now = input.now ?? Date.now()
+  const prev =
+    input.prev && (input.prev.session ?? '') === (input.session ?? '') ? input.prev : null
+  // A full copy of the elidable sections is due: first message, a new conversation, or enough time
+  // or messages since the last one (the conversation may have been compacted in between).
+  const fullDue = !prev || prev.sinceFull + 1 >= REFRESH_EVERY || now - prev.fullAt >= REFRESH_MS
+  const sentSig: Record<string, string> = {}
+  /** The whole section, or its "unchanged" line when the previous message carried the same. */
+  const maybe = (name: string, whole: string, short: string): string => {
+    const s = sig(whole)
+    sentSig[name] = s
+    if (!fullDue && prev?.sig[name] === s) {
+      return short
+    }
+    return whole
+  }
+
+  const parts: string[] = []
+  const memory = input.memory ?? []
+
+  // Decisions first: always, they are what the person settled.
+  const decided = memory.filter((r) => DECIDED_KINDS.has(r.kind)).slice(0, DECISIONS)
+  if (decided.length)
+    parts.push(
+      `Recent decisions and directions (conductor_recall has the full text):\n${decided
+        .map((r) => `- ${r.key}: ${oneLine(r.text, 160)}`)
+        .join('\n')}`
+    )
+
+  // Saved memory, each entry once.
+  const decidedKeys = new Set(decided.map((r) => r.key))
+  const matched = input.message?.trim()
+    ? matchMemory(
+        memory.filter((r) => !decidedKeys.has(r.key)),
+        input.message
+      )
+    : []
+  const shown = new Set([...decided, ...matched].map((r) => r.key))
+  const live = input.liveRecordKeys ?? new Set<string>()
+  const indexRows = memory
+    .filter((r) => r.key !== ATTACH_KEY && !shown.has(r.key) && !live.has(r.key))
+    .slice(0, INDEX_MAX)
+  const memLines: string[] = []
+  if (matched.length)
+    memLines.push(
+      `Matching this message:\n${matched
+        .map((r) =>
+          r.kind === 'history'
+            ? `- [history] ${r.key}: ${recordTitle(r)} (conductor_recall has the record)`
+            : `[${r.kind}] ${r.key}\n${r.text.slice(0, 1200)}`
+        )
+        .join('\n')}`
+    )
+  if (indexRows.length) {
+    const whole = indexRows
+      .map((r) =>
+        r.kind === 'history'
+          ? `- [history] ${r.key}: ${recordTitle(r)}`
+          : `- [${r.kind}] ${r.key}: ${oneLine(r.text, 90)}`
+      )
+      .join('\n')
+    memLines.push(
+      maybe(
+        'memory',
+        `Index:\n${whole}`,
+        `Index: unchanged since your last message (${indexRows.length} entries).`
+      )
+    )
+  }
+  if (memLines.length || memory.length)
+    parts.push(
+      memLines.length
+        ? `Your saved memory (conductor_recall reads an entry in full; the agents in the list below have their own records too):\n${memLines.join('\n')}`
+        : 'Your saved memory: only the decisions above and the records of the agents below.'
+    )
+  else
+    parts.push(
+      'Your saved memory is empty. Save decisions, facts, preferences and data structures with conductor_remember.'
+    )
+
+  const todos = input.todos ?? []
+  if (todos.length) {
+    const head = `Open to-dos (${todos.length})`
+    parts.push(
+      maybe(
+        'todos',
+        `${head}: ${todos.slice(0, 6).join('; ')}${todos.length > 6 ? ' …' : ''}`,
+        `${head}: unchanged since your last message.`
+      )
+    )
+  }
+
+  // The person's pictures, once and only the newest few. Always whole for a message with no words
+  // (it is about them) and when they changed.
+  const pics = (input.pictures ?? []).slice(-PICTURES)
+  if (pics.length) {
+    const whole = `Pictures the person sent earlier (Read the path to see one; a message with no text, or a reply quoting one, is about these):\n${pics.join('\n')}`
+    parts.push(
+      input.message?.trim()
+        ? maybe(
+            'pictures',
+            whole,
+            `Pictures the person sent earlier: unchanged since your last message; newest: ${pics[pics.length - 1]}`
+          )
+        : ((sentSig.pictures = sig(whole)), whole)
+    )
+  }
+
+  if (input.git) parts.push(input.git)
+  // What changes from message to message comes last, nearest the message itself.
+  parts.push(input.manifest)
+  parts.push(...(input.load ?? []))
+  if (input.promises) parts.push(input.promises)
+  if (input.watches) parts.push(input.watches)
+
+  const sent: SentState = {
+    sig: { ...(prev?.sig ?? {}), ...sentSig },
+    fullAt: fullDue || !prev ? now : prev.fullAt,
+    sinceFull: fullDue || !prev ? 0 : prev.sinceFull + 1,
+    session: input.session
+  }
+  return {
+    text: `[Conductor state, as of this message]\n${parts.join('\n')}\n[End of Conductor state]\n\n`,
+    sent
+  }
+}
