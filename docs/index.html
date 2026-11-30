@@ -3343,6 +3343,131 @@
     .g-rc b { color: #2fb47a; margin-right: 6px; }
     .g-mem { align-self: flex-start; margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: #f2f2f4; font-size: 12px; color: #6e6e73; }
     .g-mem b { color: #1d1d1f; }
+
+    /* ============ Lead hero: the Conductor ============ */
+    /* The first thing on the page: one chat (Main) you talk to, and the agents it runs, drawn the way
+       the app draws them (ConductorPanel: cards on a spine, blue working, teal waiting, amber needs you). */
+    main > section.hero.lead { padding-bottom: 0; }
+    .hero.lead h1 { max-width: 900px; margin-left: auto; margin-right: auto; }
+    .hero.lead .ctas { margin-top: 28px; }
+    .lead-media { width: min(1140px, 87.5%); margin: 56px auto 0; text-align: left; }
+    .lead-media .gfx { border-radius: calc(16px * var(--k, 1)); background: #fff; box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.35); }
+    .lead-media.m { display: none; }
+    @media (max-width: 734px) {
+      .lead-media.d { display: none; }
+      .lead-media.m { display: block; margin-top: 40px; }
+      .hero.lead h1 { font-size: 40px; line-height: 1.1; letter-spacing: 0; }
+    }
+    /* The old hero, now second: same content, its headline set at the hero size */
+    main > section.hero.home { padding-top: var(--section); }
+    .hero.home h2 { font-size: 80px; line-height: 1.05; letter-spacing: -0.015em; }
+    @media (max-width: 1068px) { .hero.home h2 { font-size: 64px; line-height: 1.0625; letter-spacing: -0.009em; } }
+    @media (max-width: 734px) { .hero.home h2 { font-size: 48px; line-height: 1.08349; letter-spacing: -0.003em; } }
+
+    /* the drawing */
+    .ld-win { position: absolute; inset: 0; display: flex; flex-direction: column; background: #fff; }
+    .ld-top { flex: none; display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 18px; border-bottom: 1px solid rgba(0, 0, 0, 0.07); font-size: 14px; white-space: nowrap; }
+    .ld-top .g-tl { padding: 0; margin-right: 8px; }
+    .ld-top .pj { font-weight: 600; }
+    .ld-top .g-pi { margin-right: -2px; }
+    .ld-cd { display: inline-flex; align-items: center; gap: 6px; padding: 3px 11px; border-radius: 999px; border: 1px solid rgba(0, 0, 0, 0.12); font-size: 12.5px; color: #3a3a3c; }
+    .ld-cd i { width: 7px; height: 7px; border-radius: 50%; background: #34c759; }
+    .ld-need { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: #c47f1c; transition: opacity 0.35s; }
+    .ld-need i { width: 7px; height: 7px; border-radius: 50%; background: #d4952f; }
+    .ld-need.off { opacity: 0; }
+    .ld-body { position: relative; flex: 1; min-height: 0; display: flex; background: #fafafb; }
+    .ld-chat { position: relative; flex: 0 0 540px; min-width: 0; display: flex; flex-direction: column; margin: 14px 0 14px 14px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 8px 24px -14px rgba(0, 0, 0, 0.18); overflow: hidden; }
+    .ld-chh { flex: none; height: 46px; display: flex; align-items: center; padding: 0 18px; font-weight: 600; font-size: 15px; border-bottom: 1px solid rgba(0, 0, 0, 0.06); background: #fbfbfc; }
+    .ld-chat .g-stream { gap: 10px; padding: 16px 18px 6px; }
+    .ld-chat .g-u, .ld-chat .g-a { font-size: 14.5px; }
+    .ld-chat .g-a { max-width: 92%; }
+    .ld-start { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid rgba(0, 0, 0, 0.08); border-radius: 10px; background: #fff; font-size: 13px; white-space: nowrap; }
+    .ld-start b { color: #2fa36b; font-weight: 600; }
+    .ld-start span { font-weight: 600; }
+    .ld-start em { font-style: normal; color: #8e8e93; }
+    .ld-esc { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e8c99d; border-radius: 10px; background: #f8efe3; font-size: 13px; line-height: 1.35; }
+    .ld-esc b { font-weight: 600; }
+    .ld-esc em { margin-left: auto; font-style: normal; font-size: 12px; font-weight: 600; color: #b5761a; white-space: nowrap; }
+
+    /* the agents column, with the spine down its left */
+    .ld-col { position: relative; flex: 1; min-width: 0; padding: 18px 22px 0 26px; }
+    .ld-colh { display: flex; align-items: center; gap: 8px; height: 26px; margin-left: 34px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #8e8e93; }
+    .ld-colh .n { min-width: 20px; padding: 0 6px; border-radius: 6px; background: #ececf0; color: #3a3a3c; text-align: center; letter-spacing: 0; }
+    .ld-colh .s { margin-left: 8px; display: inline-flex; align-items: center; gap: 5px; text-transform: none; letter-spacing: 0; font-weight: 500; color: #6e6e73; }
+    .ld-colh .s i { width: 7px; height: 7px; border-radius: 50%; background: #3b6fe0; }
+    .ld-wire { position: absolute; left: -1px; top: 38px; width: 34px; height: 2px; background: #c7c7cc; transform-origin: 0 50%; transform: scaleX(0); transition: transform 0.45s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-hub { position: absolute; left: 26px; top: 32px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid #b8b8be; opacity: 0; transform: scale(0.4); transition: opacity 0.3s 0.3s, transform 0.4s 0.3s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-list { position: relative; display: flex; flex-direction: column; gap: 12px; margin-top: 18px; padding-left: 34px; }
+    .ld-list::before { content: ""; position: absolute; left: 6px; top: -12px; bottom: 30px; width: 2px; border-radius: 1px; background: #d1d1d6; transform-origin: 50% 0; transform: scaleY(0); transition: transform 0.7s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-col.on .ld-wire { transform: scaleX(1); }
+    .ld-col.on .ld-hub { opacity: 1; transform: none; }
+    .ld-col.on .ld-list::before { transform: scaleY(1); }
+
+    /* a card, as ConductorPanel draws one */
+    .ld-c { --a: #3b6fe0; --bd: rgba(59, 111, 224, 0.38); --bg: #f4f7fe; --ib: #e3eafb;
+      position: relative; padding: 13px 14px 12px; border: 1.5px solid var(--bd); border-radius: 14px; background: var(--bg);
+      transition: border-color 0.45s, background-color 0.45s; }
+    .ld-c::before { content: ""; position: absolute; left: -34px; top: 22px; width: 26px; height: 2px; background: var(--bd); transition: background-color 0.45s; }
+    .ld-c::after { content: ""; position: absolute; left: -32px; top: 17px; width: 12px; height: 12px; border-radius: 50%; background: var(--a); box-shadow: 0 0 0 3px #fafafb; transition: background-color 0.45s; }
+    .ld-c.wt { --a: #2f9aa8; --bd: rgba(47, 154, 168, 0.4); --bg: #f0f8f9; --ib: #dceff1; }
+    .ld-c.nd { --a: #d4952f; --bd: #e6c393; --bg: #f8f0e6; --ib: #f0dfc6; }
+    .ld-c.dn { --a: #34a853; --bd: rgba(0, 0, 0, 0.1); --bg: #fff; --ib: #e7f4ea; }
+    .ld-ch { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .ld-ic { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border-radius: 7px; background: var(--ib); color: var(--a); transition: background-color 0.45s, color 0.45s; }
+    .gfx-stage .ld-ic svg { width: 15px; height: 15px; stroke-width: 1.6; }
+    .ld-t { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ld-pg { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; color: var(--a); font-variant-numeric: tabular-nums; transition: opacity 0.3s; }
+    .ld-pg i { width: 38px; height: 4px; border-radius: 2px; background: rgba(0, 0, 0, 0.08); overflow: hidden; }
+    .ld-pg i b { display: block; height: 100%; width: 0; border-radius: 2px; background: var(--a); }
+    .ld-pg em { font-style: normal; min-width: 34px; text-align: right; }
+    .ld-dot { width: 22px; height: 22px; flex: none; display: grid; place-items: center; border-radius: 50%; background: color-mix(in srgb, var(--a) 16%, transparent); transition: background-color 0.45s; }
+    .ld-dot::after { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--a); transition: background-color 0.45s; }
+    .ld-c.wk .ld-dot::after { animation: ld-breathe 1.6s ease-in-out infinite; }
+    @keyframes ld-breathe { 50% { transform: scale(0.6); opacity: 0.55; } }
+    .ld-c.dn .ld-pg { display: none; }
+    .ld-c.dn .ld-dot { background: #34a853; }
+    .ld-c.dn .ld-dot::after { width: 10px; height: 6px; border-radius: 0; background: none; border: solid #fff; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+    .ld-sub { display: flex; align-items: center; gap: 8px; margin: 5px 0 0 36px; font-size: 13px; color: #6e6e73; white-space: nowrap; min-width: 0; }
+    .ld-sub .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    .ld-sub .st { flex: none; font-weight: 600; color: var(--a); transition: color 0.45s; }
+    .ld-sub .br { flex: none; display: inline-flex; align-items: center; gap: 4px; font: 500 11.5px ui-monospace, Menlo, monospace; color: #8e8e93; }
+    .gfx-stage .ld-sub .br svg { width: 11px; height: 11px; }
+    /* the question, right on the card */
+    .ld-ask { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.55s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-ask > div { min-height: 0; overflow: hidden; }
+    .ld-c.ask .ld-ask { grid-template-rows: 1fr; }
+    .ld-q { margin: 12px 0 2px 36px; padding: 12px 12px 10px; border: 1px solid #e6cda8; border-radius: 12px; background: #f2e5d3; }
+    .ld-q p { font-size: 14px; font-weight: 500; line-height: 1.35; margin-bottom: 9px; }
+    .ld-o { display: flex; align-items: baseline; gap: 10px; margin-top: 6px; padding: 9px 12px; border: 1px solid #e9dcc8; border-radius: 10px; background: #fcf9f4; font-size: 14px; transition: background-color 0.25s, border-color 0.25s, color 0.25s; }
+    .ld-o span { font-size: 12.5px; color: #8e8e93; transition: color 0.25s; }
+    .ld-o.pick { background: #1d1d1f; border-color: #1d1d1f; color: #fff; }
+    .ld-o.pick span { color: rgba(255, 255, 255, 0.7); }
+    .ld-ans { display: none; margin: 8px 0 0 36px; font-size: 12.5px; color: #6e6e73; }
+    .ld-ans b { color: #1d1d1f; font-weight: 600; }
+    .ld-c.answered .ld-ans { display: block; }
+
+    /* phone: the chat on top, the agents under it */
+    .ld-m .ld-body { flex-direction: column; }
+    .ld-m .ld-chat { flex: 0 0 280px; margin: 12px 12px 0; }
+    .ld-m .ld-chat .g-stream { justify-content: flex-end; padding: 12px 14px 4px; }
+    .ld-m .ld-chat .g-u, .ld-m .ld-chat .g-a { font-size: 14px; padding: 9px 13px; }
+    .ld-m .ld-start, .ld-m .ld-esc, .ld-m .ld-hide-m { display: none !important; }
+    .ld-m .g-comp { padding: 8px 10px 10px; }
+    .ld-m .g-field { height: 36px; font-size: 13px; }
+    .ld-m .ld-col { padding: 14px 12px 0 14px; }
+    .ld-m .ld-wire { display: none; }
+    .ld-m .ld-hub { left: 15px; top: 6px; }
+    .ld-m .ld-colh { margin-left: 32px; }
+    .ld-m .ld-list { margin-top: 12px; gap: 10px; padding-left: 30px; }
+    .ld-m .ld-list::before { left: 7px; top: -18px; }
+    .ld-m .ld-c::before { left: -30px; width: 22px; }
+    .ld-m .ld-c::after { left: -28px; }
+    .ld-m .ld-c { padding: 11px 12px 10px; }
+    .ld-m .ld-t { font-size: 14.5px; }
+    .ld-m .ld-pg i { width: 28px; }
+    .ld-m .ld-sub .br { display: none; }
+    .ld-m .ld-q, .ld-m .ld-sub, .ld-m .ld-ans { margin-left: 0; }
+    @media (prefers-reduced-motion: reduce) { .lead-media .vbtn { display: none; } }
   </style>
 </head>
 <body>
@@ -3361,10 +3486,24 @@
   </nav>
 
   <main id="top">
-    <section class="hero">
+    <section class="hero lead">
+      <div class="content">
+        <p class="eyebrow">Conductor<span class="jp" lang="ja">指揮者</span></p>
+        <h1>One chat. A whole team of agents.</h1>
+        <p class="intro">Talk to Main. It starts agents in parallel, each on its own branch, tells you only when it needs you, and lands their work.</p>
+        <div class="ctas">
+          <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
+          <a class="link" href="#conductor">How the Conductor works</a>
+        </div>
+      </div>
+      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+    </section>
+
+    <section class="hero home" id="home">
       <div class="content">
         <p class="eyebrow">Superagent</p>
-        <h1>A home for your agent.</h1>
+        <h2>A home for your agent.</h2>
         <p class="hero-jp" lang="ja">エージェントの帰る場所。</p>
         <p class="intro">One chat that runs all your agents, a real browser, an iOS Simulator, and an iPhone app. All in one Mac window.</p>
         <div class="ctas">
@@ -4473,6 +4612,74 @@
           cls(8100, "nt", "on"),
         ],
       };
+
+      // Lead hero: you ask Main once; it starts three agents on a spine, they work in parallel, one
+      // waits on another, one stops to ask you (answered right on its card), and all three land on main.
+      const LDI = {
+        table: S('<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/>' + P("M2 6.4h12M6.4 6.4v6.8")),
+        card: S('<rect x="1.8" y="3.4" width="12.4" height="9.2" rx="1.6"/>' + P("M1.8 6.6h12.4M4.4 10h2.6")),
+        phone: S('<rect x="4.6" y="1.8" width="6.8" height="12.4" rx="1.6"/>' + P("M7 11.8h2")),
+      };
+      const LDC = (k, icon, title, line, num, branch, ask = "") => `<div class="ld-c wk g-hide"${K(k)}><div class="ld-ch"><span class="ld-ic">${LDI[icon]}</span><span class="ld-t">${title}</span><span class="ld-pg"><i><b${K(k + "-b")}></b></i><em${K(k + "-p")}>0%</em></span><span class="ld-dot"></span></div><div class="ld-sub"><span class="l"${K(k + "-l")}>${line}</span><span class="st"${K(k + "-st")}>Working</span><span class="br">${ic.branch}${branch}</span><span class="ld-hide-m" style="color:#aeaeb2">#${num}</span></div>${ask}</div>`;
+      const LDASK = `<div class="ld-ask"><div><div class="ld-q"><p>Charge in euros only, or in each visitor's own currency?</p><div class="ld-o"${K("o1")}>Euros only</div><div class="ld-o"${K("o2")}>Visitor's currency<span>Stripe converts</span></div><div class="ld-o"${K("o3")}>Other…</div></div></div></div><div class="ld-ans">You chose <b>Visitor's currency</b></div>`;
+      const ldPct = (t0, t1, k, a, b) => run(t0, t1 - t0, (p, st, c) => {
+        const v = Math.round(a + (b - a) * inout(p));
+        if (st.v === v) return;
+        st.v = v;
+        c.q(k + "-b").style.width = v + "%";
+        c.q(k + "-p").textContent = v + "%";
+      });
+      const ldState = (t, k, state, label, line) => at(t, (c) => {
+        const e = c.q(k);
+        e.classList.remove("wk", "wt", "nd", "dn");
+        e.classList.add(state);
+        c.q(k + "-st").textContent = label;
+        if (line) c.q(k + "-l").textContent = line;
+      });
+      const leadScene = (m) => ({
+        w: m ? 400 : 1200, h: m ? 850 : 680, end: 13900, hold: 2600, p0: m ? [330, 800] : [1100, 760],
+        html: () => `<div class="ld-win${m ? " ld-m" : ""}"><div class="ld-top"><div class="g-tl"><i></i><i></i><i></i></div>${PI("shop")}<span class="pj">shop-web</span><span class="ld-cd"><i></i>Conductor</span><span class="ld-need off"${K("need")}><i></i>1 needs you</span></div><div class="ld-body"><div class="ld-chat"><div class="ld-chh">Main</div><div class="g-stream">` +
+          U("Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", "u1") +
+          A("Three separate pieces, so three agents, each on its own branch. I'll only come to you if one needs a decision.", "a1") +
+          [["s1", "Plans table", "#201"], ["s2", "Stripe checkout", "#202"], ["s3", "Mobile nav", "#203"]].map(([k, n, h]) => `<div class="ld-start g-hide"${K(k)}><b>✦ Started</b><span>${n}</span><em>${h}</em></div>`).join("") +
+          `<div class="ld-esc g-hide"${K("esc")}><span><b>Stripe checkout</b> asks which currency to charge.</span><em>Answer on its card →</em></div>` +
+          A("All three are on main: the plans table, checkout in the visitor's own currency, and a nav that fits a 320-point phone.", "a2") +
+          `</div>${COMP("in")}</div><div class="ld-col"${K("col")}><i class="ld-wire"></i><i class="ld-hub"></i><div class="ld-colh">Agents<span class="n"${K("cnt")}>0</span><span class="s ld-hide-m"${K("sum")}></span></div><div class="ld-list">` +
+          LDC("c1", "table", "Plans table", "Reading pricing.tsx", 201, "plans-table") +
+          LDC("c2", "card", "Stripe checkout", "Wiring up Checkout", 202, "stripe-checkout", LDASK) +
+          LDC("c3", "phone", "Mobile nav", "Measuring the nav at 320 pt", 203, "mobile-nav") +
+          `</div></div></div></div>`,
+        steps: () => [
+          type(300, "in", "Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", 32),
+          send(3100, "in", "u1"),
+          stream(3450, 750, "a1"),
+          cls(4300, "col", "on"),
+          show(4700, "s1"), show(4700, "c1"), html(4700, "cnt", "1"),
+          show(5050, "s2"), show(5050, "c2"), html(5050, "cnt", "2"),
+          show(5400, "s3"), show(5400, "c3"), html(5400, "cnt", "3"),
+          html(5400, "sum", "<i></i>3 working"),
+          ldPct(4800, 8700, "c1", 0, 72), at(6100, (c) => { c.q("c1-l").textContent = "Building the plans grid"; }),
+          ldPct(5150, 7300, "c2", 0, 58),
+          ldPct(5500, 8400, "c3", 0, 100), at(6800, (c) => { c.q("c3-l").textContent = "Collapsing links into a menu"; }),
+          // checkout needs a decision: amber, the question opens on the card
+          ldState(7300, "c2", "nd", "Needs you", "Which currency?"), cls(7300, "c2", "ask"),
+          cls(7300, "need", "off", false), show(7300, "esc"), html(7300, "sum", "<i></i>2 working · <i style=\"background:#d4952f\"></i>1 needs you"),
+          ldState(8400, "c3", "dn", "Done · on main", "Merged mobile-nav"),
+          ldState(8700, "c1", "wt", "Waiting", "For #202's price IDs"),
+          html(8700, "sum", "<i style=\"background:#2f9aa8\"></i>1 waiting · <i style=\"background:#d4952f\"></i>1 needs you"),
+          ptr(7900, 900, "o2", 40, 2), click(8950), cls(9000, "o2", "pick"),
+          cls(9600, "c2", "ask", false), cls(9650, "c2", "answered"), ldState(9650, "c2", "wk", "Working", "Charging in local currency"),
+          cls(9650, "need", "off"), hide(9650, "esc"), ptrOff(9800),
+          html(9650, "sum", "<i></i>1 working · <i style=\"background:#2f9aa8\"></i>1 waiting"),
+          ldPct(9800, 11100, "c2", 58, 100), ldState(11100, "c2", "dn", "Done · on main", "Merged stripe-checkout"),
+          ldState(11200, "c1", "wk", "Working", "Using the new price IDs"), html(11200, "sum", "<i></i>1 working"),
+          ldPct(11250, 12400, "c1", 72, 100), ldState(12400, "c1", "dn", "Done · on main", "Merged plans-table"),
+          html(12400, "sum", "<i style=\"background:#34a853\"></i>3 done"),
+          stream(12700, 900, "a2"),
+        ],
+      });
+      scenes.lead = leadScene(false);
+      scenes["lead-m"] = leadScene(true);
 
       const all = {};
       document.querySelectorAll(".gfx[data-g]").forEach((g) => { all[g.dataset.g] = engine(g, scenes[g.dataset.g]); });
