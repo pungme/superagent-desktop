@@ -142,7 +142,6 @@ test('real data: window memory', async () => {
         by.set(name, e)
       }
       const big: { len: number; head: string; type: string }[] = []
-      const iL = f.indexOf('self_size')
       for (let i = 0; i < snap.nodes.length; i += w) {
         const t = types[snap.nodes[i + iT]]
         if ((t === 'string' || t === 'concatenated string') && snap.nodes[i + iS] > 200_000)
