@@ -1,0 +1,51 @@
+/* An agent's id after its topic icon (AgentRef.tsx): a ticket key tinted like the icon beside it,
+   or the Conductor's #N in neutral grey. Monospaced so a list's pills share one width (--ar-ch,
+   the longest id in the list, set by refColumn) and the titles after them line up. */
+.ar-pill {
+  --ar-c: #8a8a8a;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: calc(var(--ar-ch, 0) * 1ch + 12px);
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.1px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ar-c) 58%, var(--text-primary));
+  background: color-mix(in srgb, var(--ar-c) 12%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ar-c) 26%, transparent);
+}
+[data-theme='dark'] .ar-pill {
+  color: color-mix(in srgb, var(--ar-c) 62%, var(--text-primary));
+  background: color-mix(in srgb, var(--ar-c) 16%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--ar-c) 30%, transparent);
+}
+/* No ticket: the internal number, quieter than a real ticket. */
+.ar-pill.num {
+  color: var(--text-secondary);
+  background: rgba(127, 127, 127, 0.11);
+  box-shadow: inset 0 0 0 0.5px rgba(127, 127, 127, 0.18);
+}
+[data-theme='dark'] .ar-pill.num {
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+}
+/* The same colours as the topic tiles (.cr-icon.<kind> in main.css). */
+.ar-pill.bug { --ar-c: #d9534f; }
+.ar-pill.feature { --ar-c: #df7430; }
+.ar-pill.release { --ar-c: #c08f00; }
+.ar-pill.test { --ar-c: #2fb47a; }
+.ar-pill.research { --ar-c: #2a9db0; }
+.ar-pill.backend { --ar-c: #5b8def; }
+.ar-pill.phone { --ar-c: #7474e0; }
+.ar-pill.design { --ar-c: #9b72e0; }
+.ar-pill.performance { --ar-c: #d05a90; }

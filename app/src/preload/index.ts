@@ -1417,12 +1417,14 @@ export interface CoveApi {
       idle?: number
       done?: number
       /** The agent the row names: the latest that needs you, else the latest working one. */
-      lead?: { state: 'needs-you' | 'working'; title: string; ticket: number | null }
+      lead?: { state: 'needs-you' | 'working'; title: string; ticket: number | null; key?: string }
       /** The live agents for the row's rectangles, in the list's order (at most 24). */
       agents?: {
         chatId: string
         title: string
         ticket: number | null
+        /** Its ticket key ("WD-299"), shown in place of #ticket. */
+        key?: string
         state: string
         /** Its topic icon key, as its card shows it. */
         icon?: string

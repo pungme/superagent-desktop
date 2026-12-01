@@ -70,6 +70,8 @@ export interface OverviewLead {
   state: 'needs-you' | 'working'
   title: string
   ticket: number | null
+  /** Its ticket key ("WD-299"), shown in place of #ticket (`agentRef`). */
+  key?: string
 }
 
 /**
@@ -77,13 +79,19 @@ export interface OverviewLead {
  * else the most recently active working one; none when nothing asks or runs.
  */
 export function pickLead(
-  agents: { state: string; title: string; ticket: number | null; updatedAt: number }[]
+  agents: { state: string; title: string; ticket: number | null; key?: string; updatedAt: number }[]
 ): OverviewLead | undefined {
   for (const state of ['needs-you', 'working'] as const) {
     const pick = agents
       .filter((a) => a.state === state)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]
-    if (pick) return { state, title: pick.title.trim() || 'Untitled', ticket: pick.ticket }
+    if (pick)
+      return {
+        state,
+        title: pick.title.trim() || 'Untitled',
+        ticket: pick.ticket,
+        ...(pick.key ? { key: pick.key } : {})
+      }
   }
   return undefined
 }
@@ -114,6 +122,8 @@ export interface OverviewAgent {
   chatId: string
   title: string
   ticket: number | null
+  /** Its ticket key ("WD-299"), shown in place of #ticket (`agentRef`). */
+  key?: string
   /** The agent's state (shared/conductor-state.ts): needs-you, working, later, waiting, idle, done. */
   state: string
   /** Its topic icon key (AgentTopic: bug, design, release…), the same one its card shows. */
@@ -136,10 +146,11 @@ export function stripAgents(agents: (OverviewAgent & { updatedAt: number })[]): 
   return [...agents]
     .sort((a, b) => rank(a.state) - rank(b.state) || b.updatedAt - a.updatedAt)
     .slice(0, STRIP_MAX)
-    .map(({ chatId, title, ticket, state, icon }) => ({
+    .map(({ chatId, title, ticket, key, state, icon }) => ({
       chatId,
       title,
       ticket,
+      ...(key ? { key } : {}),
       state,
       ...(icon ? { icon } : {})
     }))

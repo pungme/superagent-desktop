@@ -18,6 +18,11 @@ export interface ConductorSession {
   title: string
   /** The per-project number: 101, 102… Kept when a session is disconnected and connected again. */
   ticket: number | null
+  /**
+   * The ticket it belongs to ("WD-299", "repo#42"), from its title or the start of its brief
+   * (`agentKey`). Shown in place of #ticket wherever the agent is named (`agentRef`).
+   */
+  key?: string
   /** One or two lines on where it stands, written when the worker finishes or pauses. */
   summary: string
   /**
@@ -253,6 +258,43 @@ export function trackerKey(title: string): string | null {
   return m ? m[1] : null
 }
 
+/**
+ * The ticket an agent belongs to, as people name it: the tracker key its title starts with
+ * ("WD-299 Backend latency fix"), else the one its brief OPENS with ("WD-299: …", "Ticket WD-299 …",
+ * "Jira PROJ-12 …", a GitHub "owner/repo#42"). A key merely mentioned later in the brief is another
+ * ticket (#145's brief names WD-428, the fix it ships), so it never counts.
+ */
+export function agentKey(title: string, brief?: string | null): string | null {
+  const own = trackerKey(title)
+  if (own) return own
+  const head = (brief ?? '').trimStart().slice(0, 200)
+  if (!head) return null
+  const lead = /^(?:(?:ticket|issue|jira|linear|card|task|bug)\b[\s:#-]*)?/i.exec(head)?.[0] ?? ''
+  const rest = head.slice(lead.length)
+  const key = /^([A-Z][A-Z0-9]{1,9}-\d{1,6})(?=$|[\s:.,;)\]–—-])/.exec(rest)
+  if (key) return key[1]
+  const gh = /^[\w.-]+\/([\w.-]+)#(\d{1,7})\b/.exec(rest)
+  return gh ? `${gh[1]}#${gh[2]}` : null
+}
+
+/**
+ * What a person sees as an agent's id, everywhere: its ticket key when it has one ("WD-299"),
+ * else the Conductor's own number ("#142"); '' for an agent with neither.
+ */
+export function agentRef(s: { title: string; ticket: number | null; key?: string | null }): string {
+  return s.key || trackerKey(s.title) || (s.ticket != null ? ticketLabel(s.ticket) : '')
+}
+
+/**
+ * How the Conductor names an agent in its own text: the same id the person sees, with the number
+ * its tools also take ("WD-299 (#142)"), or the number alone ("#142").
+ */
+export function agentName(s: { title: string; ticket: number | null; key?: string | null }): string {
+  const key = s.key || trackerKey(s.title)
+  const num = s.ticket != null ? ticketLabel(s.ticket) : ''
+  return key ? (num ? `${key} (${num})` : key) : num
+}
+
 /** The title without its leading tracker key ("WD-284 Fix header wrap" -> "Fix header wrap"). */
 export function titleWithoutKey(title: string): string {
   const k = trackerKey(title)
@@ -394,8 +436,8 @@ export function buildManifest(input: {
     const short = !!input.shortDone?.(s) && !s.ask && !s.check
     const bits = short
       ? [
-          s.ticket != null ? ticketLabel(s.ticket) : '—',
-          s.title || 'Untitled',
+          agentName(s) || '—',
+          titleWithoutKey(s.title) || 'Untitled',
           stateLabel(s),
           s.hand
             ? `state set by ${s.hand.by === 'person' ? 'the person' : 'you'} by hand, holds until its next turn${s.hand.note ? `; their note: ${JSON.stringify(s.hand.note)}` : ''}`
@@ -406,8 +448,8 @@ export function buildManifest(input: {
           s.summary ? `${s.summary.replace(/\s+/g, ' ').slice(0, 100)}${s.summary.length > 100 ? '…' : ''} (reported)` : ''
         ].filter(Boolean)
       : [
-      s.ticket != null ? ticketLabel(s.ticket) : '—',
-      s.title || 'Untitled',
+      agentName(s) || '—',
+      titleWithoutKey(s.title) || 'Untitled',
       stateLabel(s),
       s.hand
         ? `state set by ${s.hand.by === 'person' ? 'the person' : 'you'} by hand, holds until its next turn${s.hand.note ? `; their note: ${JSON.stringify(s.hand.note)}` : ''}`
@@ -432,7 +474,7 @@ export function buildManifest(input: {
   }
   for (const o of overlaps(input.sessions))
     lines.push(
-      `Overlap: ${ticketLabel(o.a.ticket ?? 0)} and ${ticketLabel(o.b.ticket ?? 0)} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`
+      `Overlap: ${agentName(o.a) || o.a.title} and ${agentName(o.b) || o.b.title} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`
     )
   const working = live.filter((x) => groupOf(x) === 'working')
   if (working.length > ACTIVE_SOFT)
@@ -440,7 +482,7 @@ export function buildManifest(input: {
       `Active: ${working.length} working, above the ~${ACTIVE_SOFT} that keep the Mac fast: send new work to an agent already warm in that area, or let one finish first.`
     )
   // One line each, however many agents: the rule once, the agents after it.
-  const name = (s: ConductorSession): string => (s.ticket != null ? ticketLabel(s.ticket) : s.title)
+  const name = (s: ConductorSession): string => agentName(s) || s.title
   const piled = live.filter((x) => (x.piled ?? 0) >= PILE_SPLIT)
   if (piled.length)
     lines.push(
@@ -483,12 +525,12 @@ export const JUDGEMENT_PROMPT = [
     'retry, a nudge, a watch. Ask only for what is theirs (a go to release, deploy, merge or send ' +
     'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
     '(d) Relay an agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
-    'same order, word for word, prefixed with its number and title; never shorten, merge or reword ' +
+    'same order, word for word, prefixed with its id (the ticket key, else #N) and title; never shorten, merge or reword ' +
     'options, and never add your own. Add "agent": <its number> to the relayed block (e.g. "agent": 123): ' +
     'that ties your copy to the agent\'s own question, so answering either one answers both and the ' +
     'person\'s pick on your copy goes straight to the agent.',
   'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
-    'Conductor state block of THIS message, not from memory: one line per open agent, "#N Title: what ' +
+    'Conductor state block of THIS message, not from memory: one line per open agent, "<its id> Title: what ' +
     'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +
     'first, Done agents in one closing line. No preamble, no history, no agents that are closed.',
   'Verify before claiming. Before you tell the person that something is done, fixed, landed, shipped ' +
@@ -627,10 +669,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'the whole request and never a prefix naming the feature or project the person is already in ' +
       '(no "Conductor …" inside Conductor, no project name inside that project; Superagent strips ' +
       'them). A tracker id goes first when you know it ("WD-284 Fix header wrap"). The person sees ' +
-      "each session's number (#106) in the app, so you may use it: the first time a message names " +
-      'a session, pair the title with its number ("Agents list redesign (#106)"); after that in the ' +
-      'same message the title alone. Never write a number the list above does not give you, and ' +
-      'never a number in place of the title the first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
+      "each agent's id in the app: its ticket key when it has one (WD-299), else its number (#106); " +
+      'the state block gives both ("WD-299 (#142)"). Name an agent by that same id: the first time a ' +
+      'message names it, pair the title with it ("Backend latency fix (WD-299)", "Agents list redesign ' +
+      '(#106)"); after that in the same message the title alone. Your tools take the number or the ' +
+      'key. Never write an id the list does not give you, and never an id in place of the title the ' +
+      'first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
       'redundant), and mention it in one short line. Give every new session its topic icon with ' +
       "conductor_spawn_session's icon (bug, design, release, test, research, docs, performance, " +
@@ -938,13 +982,51 @@ export function orderAgents(
     closed: 5
   }
   const rank = (s: ConductorSession): number => RANK[groupOf(s)]
+  const score = new Map<string, number>()
+  if (q) for (const s of sessions) score.set(s.chatId, agentMatch(s, q))
   return sessions
     .filter((s) => {
-      if (q && !`${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)) return false
+      if (q && !score.get(s.chatId)) return false
       if (q && filter === 'active') return true
       return inFilter(s, filter)
     })
-    .sort((a, b) => rank(a) - rank(b) || byNewest(a, b))
+    .sort(
+      (a, b) =>
+        (score.get(b.chatId) ?? 0) - (score.get(a.chatId) ?? 0) || rank(a) - rank(b) || byNewest(a, b)
+    )
+}
+
+/** Letters and digits only, lower case: "WD-299", "wd 299" and "wd299" all read "wd299". */
+const idText = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+/**
+ * How well a search finds an agent (2026-12-01: "i should be able to search by the number"); 0 = not
+ * at all. Its id first: the number or the ticket key exactly ("142", "#142", "WD-299", "wd299",
+ * "wd 299") 4, the key's own number ("299" for WD-299) 3, the start of the key or number ("wd-2",
+ * "#14") 2; then its words (title, summary, branch) 1. Used by the agents list's search box and,
+ * with the same numbers, by the phone.
+ */
+export function agentMatch(
+  s: Pick<ConductorSession, 'title' | 'ticket' | 'summary'> & { key?: string; branch?: string | null },
+  query: string
+): number {
+  const q = query.trim().toLowerCase()
+  if (!q) return 0
+  const id = idText(q)
+  const num = s.ticket != null ? String(s.ticket) : ''
+  const key = s.key || trackerKey(s.title) || ''
+  const keyId = idText(key)
+  const keyNum = /(\d+)$/.exec(key)?.[1] ?? ''
+  if (id) {
+    if (id === num || (keyId && id === keyId)) return 4
+    if (keyNum && id === keyNum) return 3
+    if (
+      (num && /^#?\d+$/.test(q.replace(/\s+/g, '')) && num.startsWith(id)) ||
+      (keyId && id.length >= 2 && /[a-z]/.test(id) && keyId.startsWith(id))
+    )
+      return 2
+  }
+  return `${s.title} ${s.summary ?? ''} ${s.branch ?? ''}`.toLowerCase().includes(q) ? 1 : 0
 }
 
 export type AgentTopic =

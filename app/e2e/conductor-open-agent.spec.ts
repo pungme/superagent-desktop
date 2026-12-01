@@ -132,7 +132,10 @@ for (const [label, count] of [
       await expect(insp).toHaveAttribute('data-chat', firstId)
       await expect(pos).toHaveText(`Agent 2 of ${count} · reporting to Conductor`)
       await expect(page.getByTestId('agent-status')).toBeVisible()
-      await expect(page.getByTestId('agent-number')).toContainText(/#\d+/)
+      await expect(page.getByTestId('agent-header').getByTestId('agent-ref')).toHaveText(
+        // Its ticket key when it has one (WD-215), else its number (#101).
+        /^(#\d+|[A-Z][A-Z0-9]*-\d+)$/
+      )
       // Every agent is a tile or counted in a "+N", and the strip never scrolls sideways.
       const fleet = page.locator('.cd-view:not(.cd-out) [data-testid=agent-fleet]')
       await expect

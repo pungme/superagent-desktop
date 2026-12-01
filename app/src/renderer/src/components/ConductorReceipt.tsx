@@ -1,11 +1,10 @@
 import { ReviewChip } from './ReviewChip'
 import { useEffect, useState } from 'react'
 import { AgentIcon } from './AgentIcon'
+import { AgentRef } from './AgentRef'
 import {
   agentTopic,
-  ticketLabel,
   titleWithoutKey,
-  trackerKey,
   type ConductorSession
 } from '../../../shared/conductor'
 
@@ -64,7 +63,6 @@ export function AgentName({
         <span className="easy-receipt-title">{fallback || 'an agent'}</span>
       </span>
     )
-  const key = trackerKey(agent.title)
   const closed = agent.status === 'closed'
   return (
     <button
@@ -80,13 +78,8 @@ export function AgentName({
       }
     >
       <AgentIcon topic={agentTopic(agent)} size={16} />
+      <AgentRef s={agent} className="easy-receipt-ref" />
       <span className="easy-receipt-title">{titleWithoutKey(agent.title) || 'Untitled'}</span>
-      {(key || agent.ticket != null) && (
-        <span className="easy-receipt-chip">
-          {key ?? (agent.ticket != null ? ticketLabel(agent.ticket) : '')}
-          {key && agent.ticket != null ? ` · ${ticketLabel(agent.ticket)}` : ''}
-        </span>
-      )}
       {closed && <span className="easy-receipt-closed">closed</span>}
       <ReviewChip review={agent.review} />
     </button>

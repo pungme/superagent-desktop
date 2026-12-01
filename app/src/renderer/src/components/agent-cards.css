@@ -464,18 +464,24 @@
   }
 }
 
-/* The Conductor's number ("#205") right after the title on a one-line row: the person hears it
-   from the Conductor and finds the row by it. It lives inside .cr-title, so the row lays out as
-   before; inside, the title's words are what is cut, never the number. Quiet: secondary text,
-   tabular figures. An open card has the number in its meta line instead. */
-.cd-list .cd-tree.cards:not(.compact) .cr-tnum {
-  display: none;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-tnum {
-  display: inline;
-}
-/* With the number taking ~40px of the title's room, the status words get a little less (40% of
-   the row, not 50%), so a narrow column's titles stay as readable as before. */
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top:has(.cr-tnum) .cr-pill.reason {
+/* The id pill (AgentRef) sits after the icon on every card, slim or open. With it, a slim row's
+   status words take at most 40% of the row (not 50%) so a narrow column's titles stay readable. */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top:has(.ar-pill) .cr-pill.reason {
   max-width: 40%;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-top .ar-pill {
+  align-self: center;
+  margin-left: -2px;
+}
+/* A narrow column: the pill tightens (the title keeps every pixel it can). */
+@container cdcol (max-width: 420px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr-top .ar-pill {
+    min-width: calc(var(--ar-ch, 0) * 1ch + 8px);
+    padding: 0 4px;
+    font-size: 10.5px;
+    letter-spacing: -0.3px;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr-top {
+    gap: 6px;
+  }
 }

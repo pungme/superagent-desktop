@@ -320,3 +320,30 @@
 .cd-compact-col.slim .cd-list.compact .cd-listhead .af {
   margin-left: 0;
 }
+
+/* The id pill (AgentRef) after the icon, tighter than in the full list. */
+.cd-tree.cards.compact .cr-top .ar-pill {
+  min-width: calc(var(--ar-ch, 0) * 1ch + 8px);
+  padding: 0 4px;
+  font-size: 10.5px;
+  letter-spacing: -0.3px;
+}
+/* A wait's chip has its own line under the title (main.css). With the pill on line 1 the title no
+   longer takes "the whole line but the icon": a zero-height break before the chip does it, so
+   icon, pill and title stay together on line 1. */
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting) {
+  row-gap: 0;
+}
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting) .cr-title {
+  flex: 1 1 0;
+}
+/* The one gap above the chip the row had before (the break line itself adds none). */
+.cd-tree.cards.compact .cr-top:has(.ar-pill) .cr-pill.waiting {
+  margin-top: 8px;
+}
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting)::after {
+  content: '';
+  order: 8;
+  flex-basis: 100%;
+  height: 0;
+}

@@ -23,6 +23,10 @@ import {
   sessionForTicket,
   ticketOfNewWork,
   ticketLabel,
+  agentKey,
+  parseTicketRef,
+  agentName,
+  trackerKey,
   agentMark,
   guessTopic,
   isAgentTopic,
@@ -1620,6 +1624,16 @@ export function topicOf(chatId: string, title: string, set: string | null): Agen
   return topic
 }
 
+/** The ticket an agent belongs to: from its title, else the start of its brief (`agentKey`). */
+export function keyOf(chatId: string, title: string): string | undefined {
+  return agentKey(title, trackerKey(title) ? '' : briefOf(chatId)) ?? undefined
+}
+
+/** How the Conductor names an agent in a tool's answer: "WD-299 (#142)", "#142", or ''. */
+function nameOf(r: { chatId: string; title: string; ticket: number | null }): string {
+  return agentName({ title: r.title, ticket: r.ticket, key: keyOf(r.chatId, r.title) })
+}
+
 const previews = new Map<string, { at: number; text: string | undefined }>()
 const imageCache = new Map<string, { at: number; summary: string; images: string[] }>()
 /** The pictures a session sent or saved lately: found in its last few messages, read at most every 30 s. */
@@ -1888,6 +1902,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       chatId: r.chatId,
       title: r.title,
       ticket: r.ticket,
+      key: keyOf(r.chatId, r.title),
       summary,
       // Always a key, worked out again on every launch unless the Conductor set one.
       icon: topicOf(r.chatId, r.title, r.icon),
@@ -2061,7 +2076,7 @@ function agentNamer(workspaceId: string): (chatId: string) => string | null {
   return (chatId) => {
     const r = rows.get(chatId)
     if (!r) return null
-    return r.ticket != null ? ticketLabel(r.ticket) : `"${r.title || 'Untitled'}"`
+    return (nameOf(r) || `"${r.title || 'Untitled'}"`)
   }
 }
 
@@ -2501,13 +2516,27 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
 
   const sessionRef = {
     ticket: z.number().int().optional().describe('The session number, like 101 for #101'),
+    key: z
+      .string()
+      .max(40)
+      .optional()
+      .describe('The agent’s ticket key as the person sees it, like WD-299, instead of its number'),
     chatId: z.string().max(100).optional().describe('The session’s chat id, instead of its number')
   }
-  const find = (ref: { ticket?: number; chatId?: string }): ReturnType<typeof findSession> =>
-    findSession(getDb(), ws, ref)
+  // By number, chat id, or the ticket key the person sees ("WD-299"; "#142" and "142" work too).
+  const find = (ref: { ticket?: number; key?: string; chatId?: string }): ReturnType<typeof findSession> => {
+    if (ref.ticket != null || ref.chatId || !ref.key) return findSession(getDb(), ws, ref)
+    const asNumber = parseTicketRef(ref.key)
+    if (asNumber != null) return findSession(getDb(), ws, { ticket: asNumber })
+    const want = ref.key.trim().toUpperCase()
+    const all = listSessions(getDb(), ws, { includeClosed: true })
+    // An open agent first: a closed one may carry the same key from an earlier round.
+    const hits = all.filter((r) => keyOf(r.chatId, r.title)?.toUpperCase() === want)
+    return hits.find((r) => r.closedAt == null) ?? hits[0]
+  }
   const notFound = (): Result =>
     said(
-      'No session of this project has that number or id. conductor_list_sessions shows them.',
+      'No session of this project has that number, key or id. conductor_list_sessions shows them.',
       true
     )
 
@@ -2526,7 +2555,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         s
           .map(
             (x) =>
-              `${x.ticket != null ? ticketLabel(x.ticket) : '—'} · ${x.title || 'Untitled'} · ${x.status}${x.branch ? ` · ${x.branch}` : ''}${x.summary ? ` · ${x.summary}` : ''}`
+              `${(nameOf(x) || '—')} · ${x.title || 'Untitled'} · ${x.status}${x.branch ? ` · ${x.branch}` : ''}${x.summary ? ` · ${x.summary}` : ''}`
           )
           .join('\n') || 'No sessions yet.'
       )
@@ -2585,7 +2614,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       )
       if (dup)
         return said(
-          `No new session started: ${wanted} already has one, "${dup.title}" (${dup.ticket != null ? ticketLabel(dup.ticket) : dup.chatId}${dup.closedAt != null ? ', closed' : ''}). ` +
+          `No new session started: ${wanted} already has one, "${dup.title}" (${(nameOf(dup) || dup.chatId)}${dup.closedAt != null ? ', closed' : ''}). ` +
             `${dup.closedAt != null ? 'Reopen it with conductor_reopen_session, then ' : ''}send the work to it with conductor_send_to_session instead. Start a new session only for a different ticket or topic.`,
           true
         )
@@ -2593,6 +2622,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       markPendingBranch(chatId)
       setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      // What the person will see it as: its ticket key from the title or the brief, else #N.
+      const spawnName = agentName({ title: getChat(chatId)?.title ?? '', ticket, key: agentKey(getChat(chatId)?.title ?? '', task) })
       if (icon) setSessionIcon(getDb(), chatId, icon)
       recordSession(chatId, { task })
       refresh()
@@ -2610,7 +2641,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         try {
           kvSet(HELD_KEY + chatId, JSON.stringify({ task, since: Date.now() }))
           spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
-          const label = `${ticket != null ? ticketLabel(ticket) : 'The session'} (id ${chatId})`
+          const label = `${spawnName || 'The session'} (id ${chatId})`
           return said(
             overCap
               ? capacityReceipt(
@@ -2618,7 +2649,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
                   active,
                   listSessions(getDb(), c.workspaceId)
                     .filter((r) => r.closedAt == null && r.chatId !== chatId && !isGenerating(r.chatId))
-                    .map((r) => `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim())
+                    .map((r) => `${(nameOf(r) || '')} ${r.title || ''}`.trim())
                 )
               : queuedReceipt(label, sample, ahead),
             false,
@@ -2633,12 +2664,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const sent = await askFromDot(chatId, task)
       if (!sent.ok)
         return said(
-          `Session ${ticket != null ? ticketLabel(ticket) : ''} was created (id ${chatId}) but the brief was not sent: ${sent.error}`,
+          `Session ${spawnName} was created (id ${chatId}) but the brief was not sent: ${sent.error}`,
           true,
           chatId
         )
       return said(
-        `Started ${ticket != null ? ticketLabel(ticket) : 'a session'} (id ${chatId}). Its agent is on it.`,
+        `Started ${spawnName || 'a session'} (id ${chatId}). Its agent is on it.`,
         false,
         chatId
       )
@@ -2652,8 +2683,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Send a follow-up or an instruction to one of this project's sessions, as the person would type it there. Say which session you sent it to when you answer.",
       inputSchema: { ...sessionRef, text: z.string().min(1).max(8000) }
     },
-    async ({ ticket, chatId, text: rawText }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, text: rawText }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const guarded = guardDelegation(now().chatId, rawText, s.chatId)
       if (!guarded.ok) return said(guarded.why, true)
@@ -2669,7 +2700,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const sent = await askFromDot(s.chatId, text)
       if (sent.ok) cue(ws, s.chatId, 'send')
       return sent.ok
-        ? said(`Sent to ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`, false, s.chatId)
+        ? said(`Sent to ${(nameOf(s) || s.title)}.`, false, s.chatId)
         : said(`Not sent: ${sent.error}`, true, s.chatId)
     }
   )
@@ -2701,11 +2732,11 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Read the end of one session's conversation (what was asked, what the agent answered, which tools failed) so you can answer about it without holding it in this chat.",
       inputSchema: { ...sessionRef, turns: z.number().int().min(1).max(20).optional() }
     },
-    async ({ ticket, chatId, turns }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, turns }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       return said(
-        `${s.ticket != null ? ticketLabel(s.ticket) : ''} ${s.title}\n\n${digest(s.chatId, turns ?? 6)}`
+        `${(nameOf(s) || '')} ${s.title}\n\n${digest(s.chatId, turns ?? 6)}`
       )
     }
   )
@@ -2733,12 +2764,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Close a session. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working.",
       inputSchema: { ...sessionRef, how: z.enum(['merge', 'keep', 'discard']).optional() }
     },
-    async ({ ticket, chatId, how }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, how }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const chat = getChat(s.chatId)
       const git = chat?.cwd ? await freshGit(chat.cwd) : {}
-      const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+      const label = (nameOf(s) || s.title)
       const gate = closeGate({
         // A folder that is gone (merged and removed) has nothing left to lose.
         hasCopy: !!chat?.cwd && existsSync(chat.cwd),
@@ -2794,7 +2825,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         `${prev?.text ?? `Title: ${s.title}`}\nStatus: ${how === 'merge' ? 'merged and closed' : how === 'discard' ? 'discarded and closed' : 'closed'} on ${new Date().toISOString().slice(0, 10)}`
       )
       refresh()
-      return said(`Closed ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`, false, s.chatId)
+      return said(`Closed ${(nameOf(s) || s.title)}.`, false, s.chatId)
     }
   )
 
@@ -2850,10 +2881,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ ticket, chatId, target, asked, claims, criteria, how, ui }) => {
+    async ({ ticket, key, chatId, target, asked, claims, criteria, how, ui }) => {
       let author: string | undefined
       if (target !== 'main') {
-        const s = find({ ticket, chatId })
+        const s = find({ ticket, key, chatId })
         if (!s) return notFound()
         author = s.chatId
       }
@@ -3035,10 +3066,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Merge a session's commits into the project's main branch and keep the session open. Only after the person agreed. Refuses while the session is working.",
       inputSchema: sessionRef
     },
-    async ({ ticket, chatId }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+      const label = (nameOf(s) || s.title)
       if (isGenerating(s.chatId))
         return said(`${label} is still working. Merge when it is done.`, true)
       const chat = getChat(s.chatId)
@@ -3063,13 +3094,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       description: 'Bring a closed session back among the active ones.',
       inputSchema: sessionRef
     },
-    async ({ ticket, chatId }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       reopenSession(getDb(), s.chatId)
       refresh()
       return said(
-        `Reopened ${s.ticket != null ? ticketLabel(s.ticket) : s.title}.`,
+        `Reopened ${(nameOf(s) || s.title)}.`,
         false,
         s.chatId
       )
@@ -3084,7 +3115,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     const chats = new Map<string, { name: string; finished: boolean; working: boolean }>()
     for (const r of listSessions(getDb(), ws, { includeClosed: true }))
       chats.set(r.chatId, {
-        name: `${r.ticket != null ? ticketLabel(r.ticket) : ''} ${r.title || ''}`.trim(),
+        name: `${(nameOf(r) || '')} ${r.title || ''}`.trim(),
         finished: r.closedAt != null || r.saved?.state === 'done',
         working: activeNow(r.chatId)
       })
@@ -3162,15 +3193,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         'Give a session a better title. Do it on your own, without asking, whenever its title no longer fits: the work grew or changed, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
       inputSchema: { ...sessionRef, title: z.string().min(1).max(80) }
     },
-    async ({ ticket, chatId, title }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, title }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const next = cleanTitle(title.trim(), getWorkspace(ws)?.name ?? '')
       setChatTitle(s.chatId, next)
       recordSession(s.chatId)
       refresh()
       return said(
-        `Renamed ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" to "${next}".`,
+        `Renamed ${(nameOf(s) || '')} "${s.title}" to "${next}".`,
         false,
         s.chatId
       )
@@ -3188,7 +3219,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         all_limited: z.boolean().optional()
       }
     },
-    async ({ ticket, chatId, account, all_limited }) => {
+    async ({ ticket, key, chatId, account, all_limited }) => {
       const { moveChatToAccount, moveLimitedChats } = await import('./account-move')
       if (all_limited) {
         const ids = listSessions(getDb(), ws).map((r) => r.chatId)
@@ -3199,12 +3230,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           `Moved ${r.moved.length} session${r.moved.length === 1 ? '' : 's'}: ${r.moved.map((m) => `${getChat(m.chatId)?.title ?? m.chatId} → ${m.account}`).join('; ')}.`
         )
       }
-      const s = find({ ticket, chatId })
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const r = await moveChatToAccount(s.chatId, account, { busy: isGenerating(s.chatId) })
       refresh()
       if (!r.ok) return said(r.error ?? 'Could not move it.', true)
-      const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+      const label = (nameOf(s) || s.title)
       return said(
         `${label} is on ${r.account!.name}${
           r.resent
@@ -3228,13 +3259,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         "Change an agent's topic icon when its work turned out to be another kind (a 'feature' that is really a bug fix, research that became a release). 'auto' goes back to Superagent's guess from its title and brief. Do it quietly, without asking.",
       inputSchema: { ...sessionRef, icon: z.enum([...PICKABLE_TOPICS, 'auto']) }
     },
-    async ({ ticket, chatId, icon }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, icon }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       setSessionIcon(getDb(), s.chatId, icon === 'auto' ? null : icon)
       refresh()
       return said(
-        `${s.ticket != null ? ticketLabel(s.ticket) : s.title} now shows the ${icon === 'auto' ? 'guessed' : icon} icon.`,
+        `${(nameOf(s) || s.title)} now shows the ${icon === 'auto' ? 'guessed' : icon} icon.`,
         false,
         s.chatId
       )
@@ -3248,8 +3279,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         'Write the one-line summary shown for a session in the list (where it stands). Use it after a worker reports back.',
       inputSchema: { ...sessionRef, summary: z.string().min(1).max(400) }
     },
-    async ({ ticket, chatId, summary }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, summary }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       setSummary(getDb(), s.chatId, summary)
       recordSession(s.chatId)
@@ -3269,12 +3300,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         note: z.string().max(140).optional()
       }
     },
-    async ({ ticket, chatId, state, why, note }) => {
-      const s = find({ ticket, chatId })
+    async ({ ticket, key, chatId, state, why, note }) => {
+      const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       setHandState(s.chatId, state, 'conductor', note, why)
       refresh()
-      return said(`Marked ${s.ticket != null ? ticketLabel(s.ticket) : ''} "${s.title}" ${state}.`, false, s.chatId)
+      return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }
   )
 }
@@ -3480,6 +3511,7 @@ function lead(live: SessionRow[], states: AgentState[]): { lead?: OverviewLead }
       state: states[i],
       title: r.title,
       ticket: r.ticket,
+      key: keyOf(r.chatId, r.title),
       updatedAt: r.updatedAt
     }))
   )
@@ -3539,6 +3571,7 @@ export function conductorOverview(): ConductorOverview[] {
                 chatId: r.chatId,
                 title: r.title,
                 ticket: r.ticket,
+                key: keyOf(r.chatId, r.title),
                 state: states[i],
                 icon: topicOf(r.chatId, r.title, r.icon),
                 updatedAt: r.updatedAt

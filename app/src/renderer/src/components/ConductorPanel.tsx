@@ -11,6 +11,7 @@ import { useWireSnap } from '../lib/wire-snap'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
+import { AgentRef, refColumn } from './AgentRef'
 import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
 import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
@@ -29,8 +30,8 @@ import {
   FILTER_EMPTY,
   FILTER_LABEL,
   ticketLabel,
+  agentRef,
   titleWithoutKey,
-  trackerKey,
   unmergedTitle,
   type ConductorSession
 } from '../../../shared/conductor'
@@ -880,7 +881,6 @@ export function ConductorPanel({
    * amber, the wire into its dot), on one line each. Approvals keep a compact Approve / Deny.
    */
   const compactRow = (s: ConductorSession): React.JSX.Element => {
-    const key = trackerKey(s.title)
     const grp = groupOf(s)
     const pics = s.images ?? []
     const b = busy[s.chatId]
@@ -901,9 +901,8 @@ export function ConductorPanel({
           }),
           pics.length
         ) || (s.ask ? s.ask.question || 'Asks you something' : '')
-    // The #number sits after the title (AgentNumber); the line under it keeps only a tracker key.
-    const num = key ?? ''
-    const label = [key, s.ticket != null ? ticketLabel(s.ticket) : ''].filter(Boolean).join(' · ')
+    // The id (ticket key, else #N) is the pill after the icon (AgentRef); its tooltip leads with it.
+    const label = agentRef(s)
     const title = titleWithoutKey(s.title) || 'Untitled'
     const inspect = (): void => {
       setPicked(s.chatId)
@@ -944,10 +943,8 @@ export function ConductorPanel({
           <span className="cr-main">
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} size={22} />
-              <span className="cr-title">
-                <span className="cr-title-t">{title}</span>
-                <AgentNumber s={s} />
-              </span>
+              <AgentRef s={s} />
+              <span className="cr-title">{title}</span>
               <span
                 className={`cd-pill cr-pill ${grp}`}
                 data-testid="conductor-pill"
@@ -970,7 +967,7 @@ export function ConductorPanel({
             >
               {grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
-            {(line || num || prog) && (
+            {(line || prog) && (
               <span className="cr-sub">
                 {step && !ask && <i className="cr-live" />}
                 {s.approval ? (
@@ -999,7 +996,6 @@ export function ConductorPanel({
                   />
                 )}
                 <ProgressInline progress={prog} />
-                {num && <span className="cr-num">{num}</span>}
               </span>
             )}
             {s.hand?.note && (
@@ -1051,7 +1047,6 @@ export function ConductorPanel({
     // The live line is the current step only; never the latest message, which is the summary line.
     const step = s.status === 'working' || b?.generating ? b?.step : undefined
     const agents = b?.what ?? []
-    const key = trackerKey(s.title)
     const full = expanded.has(s.chatId)
     const pics = s.images ?? []
     // The agent's own words: for a working agent the latest sentence it wrote, else its report line.
@@ -1068,10 +1063,9 @@ export function ConductorPanel({
     const files = s.files ?? []
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
     const keepOff = !!s.keepOff && s.status !== 'closed'
-    // The quiet meta at the end of row 2: key · #n · msgs · age (and the cleanup's word).
+    // The quiet meta at the end of row 2: msgs · age (and the cleanup's word).
+    // The id is the pill on row 1 (AgentRef), so the meta is the rest: msgs · age.
     const meta = [
-      key,
-      s.ticket != null ? ticketLabel(s.ticket) : '',
       s.messages ? `${s.messages.toLocaleString()} msgs` : '',
       when(s.updatedAt),
       // The cleanup of finished agents: why one is kept, when a closed one goes, or that
@@ -1147,11 +1141,8 @@ export function ConductorPanel({
             {/* Row 1: tile · title · progress and the status pill. */}
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} size={20} />
-              <span className="cr-title">
-                <span className="cr-title-t">{titleWithoutKey(s.title) || 'Untitled'}</span>
-                {/* Slim rows only (agent-cards.css): an open card has it in its meta line. */}
-                <AgentNumber s={s} />
-              </span>
+              <AgentRef s={s} />
+              <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
               {pillWords && (
                 <span
@@ -1677,7 +1668,7 @@ export function ConductorPanel({
             <input
               className="cd-search"
               type="search"
-              placeholder="Search agents"
+              placeholder="Search agents, #142 or WD-299"
               aria-label="Search agents"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -1731,6 +1722,7 @@ export function ConductorPanel({
             <div
               ref={treeRef}
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
+              style={refColumn(flat)}
               data-testid="conductor-tree"
             >
               <span className="cd-root" title="Conductor" />
@@ -1830,18 +1822,3 @@ export function ConductorPanel({
   )
 }
 
-/** The Conductor's own number for an agent ("#205"), quiet, right after its title on the one-line
- *  rows, so the agent the Conductor names can be found on the list. Never truncated: the title
- *  gives way first. */
-function AgentNumber({ s }: { s: ConductorSession }): React.JSX.Element | null {
-  if (s.ticket == null) return null
-  return (
-    <span
-      className="cr-tnum"
-      data-testid="conductor-agent-number"
-      title="The number the Conductor uses for this agent"
-    >
-      {ticketLabel(s.ticket)}
-    </span>
-  )
-}

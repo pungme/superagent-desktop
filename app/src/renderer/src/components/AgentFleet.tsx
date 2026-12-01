@@ -1,15 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentIcon } from './AgentIcon'
+import { AgentRef } from './AgentRef'
 import { NudgeChip } from './NudgeChip'
 import {
   agentTopic,
   groupOf,
   stateLabel,
   nudgeChip,
-  ticketLabel,
+  agentRef,
   titleWithoutKey,
-  trackerKey,
   type AgentFilter,
   type ConductorSession,
   type SessionGroupKey
@@ -64,7 +64,6 @@ export function AgentHeaderCard({
   head: React.ReactNode
 }): React.JSX.Element {
   const g = groupOf(session)
-  const key = trackerKey(session.title)
   const name = titleWithoutKey(session.title) || 'Untitled'
   const wireRef = useRef<SVGSVGElement>(null)
   useOaWire(wireRef, session.chatId)
@@ -114,16 +113,7 @@ export function AgentHeaderCard({
               <i />
               {slotPill(session) ?? stateLabel(session)}
             </span>
-            {key && <b className="cd-ticket oa-chip">{key}</b>}
-            {session.ticket != null && (
-              <span
-                className="cd-num oa-chip"
-                data-testid="agent-number"
-                title="The number the Conductor uses for this agent"
-              >
-                {ticketLabel(session.ticket)}
-              </span>
-            )}
+            <AgentRef s={session} className="oa-ref" />
             {session.branch && (
               <code className="cd-branch oa-chip oa-branch" title={session.branch}>
                 {session.branch}
@@ -433,7 +423,7 @@ export function AgentFleetStrip({
         <Tip
           at={tip}
           title={titleWithoutKey(tipOf.title) || 'Untitled'}
-          num={tipOf.ticket != null ? ticketLabel(tipOf.ticket) : undefined}
+          num={agentRef(tipOf) || undefined}
           step={tipStep(tipOf, busy[tipOf.chatId]?.doing)}
           here={tipOf.chatId === openId}
           status={groupOf(tipOf)}

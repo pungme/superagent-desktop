@@ -5,7 +5,9 @@ import { join } from 'node:path'
 // Every routing receipt (Started, Sent, Merged, Closed, Renamed, failed …) is the same `.easy-receipt`
 // markup, so one stylesheet rule keeps all of them inside the message column. This renders each kind
 // with a very long title and brief in narrow columns and checks that none is wider than its column.
-const css = readFileSync(join(__dirname, '../src/renderer/src/assets/main.css'), 'utf8')
+const css =
+  readFileSync(join(__dirname, '../src/renderer/src/assets/main.css'), 'utf8') +
+  readFileSync(join(__dirname, '../src/renderer/src/components/agent-ref.css'), 'utf8')
 const LONG =
   'Moving WePush Repos to GitHub and the integration of AppsFlyer into the iOS app and more'
 const BRIEF =
@@ -25,8 +27,8 @@ const receipt = (kind: string, mark: string, word: string): string => `
   <span class="easy-receipt ${kind}" data-testid="receipt">
     <span class="easy-receipt-head">
       <span class="easy-receipt-mark">${mark}</span><span class="easy-receipt-word">${word}</span>
-      <button class="easy-receipt-agent"><span class="easy-receipt-title">${LONG}</span>
-      <span class="easy-receipt-chip">WD-404 · #124</span></button>
+      <button class="easy-receipt-agent"><span class="ar-pill keyed backend easy-receipt-ref">WD-404</span>
+      <span class="easy-receipt-title">${LONG}</span></button>
     </span>
     <button class="easy-receipt-preview">${BRIEF}</button>
   </span>`

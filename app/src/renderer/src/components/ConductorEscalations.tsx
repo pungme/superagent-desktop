@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ConductorState } from '../../../preload'
-import { ticketLabel, titleWithoutKey, trackerKey } from '../../../shared/conductor'
+import { titleWithoutKey } from '../../../shared/conductor'
+import { AgentRef } from './AgentRef'
 import { ApprovalWhat } from './ApprovalAsk'
 
 /**
@@ -34,10 +35,8 @@ export function ConductorEscalations({
               approval={s.approval!}
               lead={
                 <>
-                  {trackerKey(s.title) && <b className="cd-esc-key">{trackerKey(s.title)}</b>}
-                  {trackerKey(s.title) ? ' ' : ''}
+                  <AgentRef s={s} className="cd-esc-ref" />{' '}
                   <b>{titleWithoutKey(s.title) || 'An agent'}</b>
-                  {s.ticket != null && <span className="cd-num"> {ticketLabel(s.ticket)}</span>}
                 </>
               }
             />

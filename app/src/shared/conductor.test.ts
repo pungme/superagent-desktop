@@ -1,6 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import {
   nudgeChip,
+  agentKey,
+  agentRef,
+  agentName,
   autoTitle,
   agentMark,
   agentIdOf,
@@ -198,14 +201,49 @@ describe('asking: clickable choices, never a prose question', () => {
   })
 })
 
-describe('numbers: the person sees them, always with the title first', () => {
-  it('lets Main use a session number, paired with its title the first time', () => {
+describe('ids: the person and Main name an agent the same way, title first', () => {
+  it('tells Main to use the ticket key, else #N, paired with the title the first time', () => {
     const p = conductorPrompt('auto')
-    expect(p).toContain("The person sees each session's number (#106) in the app")
+    expect(p).toContain('its ticket key when it has one (WD-299), else its number (#106)')
+    expect(p).toContain('"Backend latency fix (WD-299)"')
     expect(p).toContain('"Agents list redesign (#106)"')
     expect(p).toContain('the title alone')
-    expect(p).toContain('Never write a number the list above does not give you')
+    expect(p).toContain('Your tools take the number or the key')
+    expect(p).toContain('Never write an id the list does not give you')
     expect(p).not.toContain('only handles for your tools')
+  })
+})
+
+describe('agentKey / agentRef / agentName (2026-12-01, the WePush WAITING list)', () => {
+  it('takes the key the title starts with', () => {
+    expect(agentKey('WD-299 Backend latency fix')).toBe('WD-299')
+    expect(agentKey('WD-79 Creators discovery')).toBe('WD-79')
+  })
+  it('takes a key the brief OPENS with, never one it only mentions', () => {
+    expect(agentKey('Backend latency', 'WD-299: the CPU spikes on test…')).toBe('WD-299')
+    expect(agentKey('Backend latency', 'Ticket WD-299 — look at the CPU')).toBe('WD-299')
+    expect(agentKey('Backend latency', 'Jira PROJ-12 the login bug')).toBe('PROJ-12')
+    // #145's real brief: it ships the WD-428 fix, it is not WD-428.
+    expect(
+      agentKey(
+        'Android XSS fix Play review',
+        'Pung (CTO), word for word: "do it for me". He means pressing "Send for review" … carries the WD-428 stored-XSS fix.'
+      )
+    ).toBeNull()
+    expect(agentKey('Downpayment flow', 'Lets talk down payment invoice')).toBeNull()
+  })
+  it('reads a GitHub issue at the start of the brief', () => {
+    expect(agentKey('Fix crash', 'pungme/superagent-ios#42 crashes on launch')).toBe('superagent-ios#42')
+  })
+  it('shows the key in place of #N, and #N when there is none', () => {
+    expect(agentRef({ title: 'WD-299 Backend latency fix', ticket: 142 })).toBe('WD-299')
+    expect(agentRef({ title: 'Backend latency fix', ticket: 142, key: 'WD-299' })).toBe('WD-299')
+    expect(agentRef({ title: 'Downpayment flow', ticket: 103 })).toBe('#103')
+    expect(agentRef({ title: 'Untitled', ticket: null })).toBe('')
+  })
+  it("names it for Main with both, so either works in its tools", () => {
+    expect(agentName({ title: 'WD-299 Backend latency fix', ticket: 142 })).toBe('WD-299 (#142)')
+    expect(agentName({ title: 'Downpayment flow', ticket: 103 })).toBe('#103')
   })
 })
 

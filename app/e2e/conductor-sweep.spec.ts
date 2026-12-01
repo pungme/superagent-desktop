@@ -115,8 +115,12 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     for (const id of ['conductor-panel', 'conductor-mainhead', 'sidebar-conductor'])
       for (const word of [/\bSessions?\b/, /\bMain\b/])
         await expect(page.getByTestId(id)).not.toContainText(word)
-    // Each row carries the agent's number, the one the Conductor says (#101…).
-    await expect(page.locator('.cr-when', { hasText: /#10\d/ })).toHaveCount(3)
+    // Each row carries the agent's id as a pill after its icon: its ticket key when its title
+    // starts with one (the long "WD-999 …"), else the number the Conductor says (#101…).
+    const refs = page.locator('[data-testid=conductor-session] [data-testid=agent-ref]')
+    await expect(refs).toHaveCount(3)
+    await expect(refs.filter({ hasText: /^#10\d$/ })).toHaveCount(2)
+    await expect(refs.filter({ hasText: /^WD-999$/ })).toHaveCount(1)
     await shot(page, 'small-light')
 
     // Long titles are cut with an ellipsis, never wider than the row.
@@ -128,7 +132,7 @@ test('small project: open and back, focus, dark, narrow, long titles, close and 
     // Open an agent and come back.
     await page.getByTestId('conductor-session').first().locator('.cr-open').click()
     await expect(page.getByTestId('conductor-inspector')).toBeVisible()
-    await expect(page.getByTestId('agent-number')).toContainText(/#10\d/)
+    await expect(page.getByTestId('agent-header').getByTestId('agent-ref')).toContainText(/#10\d/)
     await shot(page, 'small-inspector')
     await page.getByTestId('conductor-inspector-back').first().click()
     await expect(page.getByTestId('conductor-session')).toHaveCount(3)

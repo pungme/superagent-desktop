@@ -5,18 +5,20 @@ import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 
 /**
- * The Conductor's number (#205) on every one-line agent row, on a COPY of the user's real stores (COVE_PERF_DATA = a folder holding
- * copies of cove.db and transcripts.sqlite; cloned again here, so the folder itself is never
- * written). Three agents are set running by a stand-in `claude`. Every slim row (the full list) and
- * every compact card (beside the browser, and the narrow column) must show its whole number right
- * after its title, on one line, the status words at the row's right edge. NUMBER_SHOTS=<folder>
- * saves the list (wide and narrow), the compact column (normal and narrow), light and dark.
+ * Every agent's id as a pill after its topic icon (2026-12-01: "put the ticket number as pill after
+ * the icon"), on a COPY of the user's real stores (COVE_PERF_DATA = a folder holding copies of
+ * cove.db and transcripts.sqlite; cloned again here, so the folder itself is never written). Three
+ * agents are set running by a stand-in `claude`. Every slim row (the full list) and every compact
+ * card (beside the browser, and the narrow column) shows its ticket key (WD-299), else #N, whole
+ * and on row 1; pills and titles line up; the status words keep the row's right edge.
+ * REF_SHOTS=<folder> saves the list (wide and narrow) and the compact column (normal and narrow),
+ * light and dark.
  */
 const DATA = process.env.COVE_PERF_DATA
-const OUT = process.env.NUMBER_SHOTS
-const PROJECT = process.env.NUMBER_PROJECT ?? 'wepush'
-/** NUMBER_BEFORE=1 (with COVE_APP_OUT for an old build): pictures only, no checks. */
-const BEFORE = !!process.env.NUMBER_BEFORE
+const OUT = process.env.REF_SHOTS
+const PROJECT = process.env.REF_PROJECT ?? 'wepush'
+/** REF_BEFORE=1 (with COVE_APP_OUT for an old build): pictures only, no checks. */
+const BEFORE = !!process.env.REF_BEFORE
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 
 const FAKE = `#!${process.execPath}
@@ -48,9 +50,9 @@ process.stdin.on('data', () => {
 setInterval(() => {}, 1000)
 `
 
-test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and NUMBER_SHOTS')
+test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and REF_SHOTS')
 
-test('real data: every one-line agent row shows its #number', async () => {
+test('real data: every agent row shows its ticket key (or #N) as a pill after the icon', async () => {
   test.setTimeout(300_000)
   const fake = mkdtempSync(join(tmpdir(), 'cove-num-fake-'))
   writeFileSync(join(fake, 'claude'), FAKE)
@@ -110,7 +112,17 @@ test('real data: every one-line agent row shows its #number', async () => {
       const live = st.sessions.filter((s) => s.status !== 'closed')
       return { live: live.length, quiet: live.filter((s) => s.status === 'idle').map((s) => s.chatId) }
     }, PROJECT)
-    console.log('NUMBER agents', JSON.stringify({ live: info.live }))
+    console.log('REF agents', JSON.stringify({ live: info.live }))
+    // REF_DUMP=<file>: the project's agents as the phone gets them ({"w-site": [...]}), for the iOS
+    // harness's CONDUCTOR_STATES real-data check.
+    if (process.env.REF_DUMP) {
+      const sessions = await page.evaluate(async (name) => {
+        const tree = await window.cove.storeTree()
+        const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!
+        return (await window.cove.conductorGet(w.id))!.sessions
+      }, PROJECT)
+      writeFileSync(process.env.REF_DUMP, JSON.stringify({ 'w-site': sessions }))
+    }
     expect(info.live).toBeGreaterThanOrEqual(17)
     for (const id of info.quiet.slice(0, 3))
       await page.evaluate(([c]) => void window.cove.conductorSend(c, 'Keep going.'), [id])
@@ -137,6 +149,10 @@ test('real data: every one-line agent row shows its #number', async () => {
       wrapped: string[]
       pillRight: number[]
       pillCut: string[]
+      refs: string[]
+      refLeft: number[]
+      titleLeft: number[]
+      keyLost: string[]
       titleW: number[]
       heights: number[]
     }> =>
@@ -144,11 +160,11 @@ test('real data: every one-line agent row shows its #number', async () => {
         const cards = [...document.querySelectorAll(sel)].filter(
           (c) => (c as HTMLElement).offsetParent && c.getBoundingClientRect().height > 0
         ) as HTMLElement[]
-        const out = { pillCut: [] as string[], rows: cards.length, missing: [] as string[], clipped: [] as string[], wrapped: [] as string[], pillRight: [] as number[], titleW: [] as number[], heights: [] as number[] }
+        const out = { refs: [] as string[], refLeft: [] as number[], titleLeft: [] as number[], keyLost: [] as string[], pillCut: [] as string[], rows: cards.length, missing: [] as string[], clipped: [] as string[], wrapped: [] as string[], pillRight: [] as number[], titleW: [] as number[], heights: [] as number[] }
         for (const c of cards) {
-          // The old build has no .cr-title-t: its .cr-title is the words.
+          // The id pill (.ar-pill; .cr-tnum in the 2026-11-30 build, none before).
           const title = (c.querySelector('.cr-title-t') ?? c.querySelector('.cr-title')) as HTMLElement
-          const num = c.querySelector('.cr-tnum') as HTMLElement | null
+          const num = (c.querySelector('.ar-pill') ?? c.querySelector('.cr-tnum')) as HTMLElement | null
           const top = c.querySelector('.cr-top') as HTMLElement
           const name = title?.textContent ?? '?'
           out.heights.push(Math.round(c.getBoundingClientRect().height))
@@ -159,6 +175,9 @@ test('real data: every one-line agent row shows its #number', async () => {
           const tr = top.getBoundingClientRect()
           if (num.scrollWidth > num.clientWidth + 1 || nr.right > tr.right + 0.5) out.clipped.push(name)
           if (Math.abs(nr.top + nr.height / 2 - (title.getBoundingClientRect().top + title.getBoundingClientRect().height / 2)) > 3) out.wrapped.push(name)
+          out.refs.push(num.textContent ?? '')
+          out.refLeft.push(Math.round(nr.left))
+          out.titleLeft.push(Math.round(title.getBoundingClientRect().left))
           const pill = top.querySelector('.cr-pill') as HTMLElement | null
           if (pill && pill.offsetParent && pill.textContent?.trim()) {
             out.pillRight.push(Math.round(pill.getBoundingClientRect().right))
@@ -175,14 +194,16 @@ test('real data: every one-line agent row shows its #number', async () => {
       }, sel)
 
     for (const [w, h, name] of [
-      [1440, 900, 'list-wide'],
+      // 1800: the list as wide as in the person's screenshot; 1440 and 1100: narrower columns.
+      [1800, 1100, 'list-wide'],
+      [1440, 900, 'list-normal'],
       [1100, 800, 'list-narrow']
     ] as const) {
       await size(w, h)
       await page.mouse.move(5, 5)
       await page.waitForTimeout(500)
       const m = await measure('[data-testid=conductor-panel] .cr.slim')
-      console.log(`NUMBER ${name}`, JSON.stringify(m))
+      console.log(`REF ${name}`, JSON.stringify(m))
       if (!BEFORE) {
         expect(m.rows).toBeGreaterThan(10)
         expect(m.missing).toEqual([])
@@ -190,12 +211,46 @@ test('real data: every one-line agent row shows its #number', async () => {
         expect(m.wrapped).toEqual([])
         expect(m.pillCut).toEqual([])
         expect(Math.max(...m.heights)).toBeLessThanOrEqual(36)
+        // Every pill starts at one x and every title after it at one x: the list lines up.
+        expect(Math.max(...m.refLeft) - Math.min(...m.refLeft)).toBeLessThanOrEqual(1)
+        expect(Math.max(...m.titleLeft) - Math.min(...m.titleLeft)).toBeLessThanOrEqual(1)
+        // The WePush agents that belong to a ticket show its key (WD-299), the rest their #N.
+        expect(m.refs.filter((r) => /^WD-\d+$/.test(r)).length).toBeGreaterThanOrEqual(8)
         // The status words end on one right edge.
         expect(Math.max(...m.pillRight) - Math.min(...m.pillRight)).toBeLessThanOrEqual(1)
-        // A title keeps room to be read: never squeezed under ~6 characters.
-        expect(Math.min(999, ...m.titleW)).toBeGreaterThanOrEqual(60)
+        // A cut title keeps room to be read (a few letters and its "…"), even in the narrow column.
+        expect(Math.min(999, ...m.titleW)).toBeGreaterThanOrEqual(40)
       }
       await shots(name)
+    }
+    await size(1800, 1100)
+
+    // Search by number or ticket key ("i should be able to search by the number"): the right agent
+    // first, with an exact id ahead of title matches.
+    if (!BEFORE) {
+      const search = panel.getByPlaceholder('Search agents, #142 or WD-299')
+      const first = (): Promise<string> =>
+        panel.locator('.cr').first().locator('[data-testid=agent-ref]').innerText()
+      for (const [q, want] of [
+        ['142', '#142'],
+        ['#142', '#142'],
+        ['WD-299', 'WD-299'],
+        ['wd299', 'WD-299'],
+        ['299', 'WD-299'],
+        ['wd 429', 'WD-429'],
+        ['#103', '#103']
+      ] as const) {
+        await search.fill(q)
+        await page.waitForTimeout(250)
+        const got = await first()
+        console.log(`REF search ${JSON.stringify(q)} → ${got}`)
+        // #142 carries WD-299 in its title, so both "142" and "WD-299" land on it (it shows WD-299).
+        expect(got).toBe(want === '#142' ? 'WD-299' : want)
+      }
+      await search.fill('wd299')
+      await page.waitForTimeout(300)
+      await shots('search-wd299')
+      await search.fill('')
     }
     await size(1440, 900)
 
@@ -209,7 +264,7 @@ test('real data: every one-line agent row shows its #number', async () => {
       await size(w, h)
       await page.waitForTimeout(500)
       const m = await measure('[data-testid=conductor-compact] .cr.cr-compact')
-      console.log(`NUMBER ${name}`, JSON.stringify(m))
+      console.log(`REF ${name}`, JSON.stringify(m))
       if (!BEFORE) {
         expect(m.rows).toBeGreaterThan(5)
         expect(m.missing).toEqual([])

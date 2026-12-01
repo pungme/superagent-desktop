@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useStore, useOverlayLock } from '../state'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { fuzzyFilter } from '../lib/fuzzy'
+import { agentMatch, agentRef } from '../../../shared/conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
 import { ProjectIcon } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
@@ -20,6 +21,8 @@ interface PaletteItem {
   shortcut?: string
   /** Extra text a query can match beyond the visible label. */
   keywords?: string
+  /** A Conductor agent: found by its number or ticket key too ("142", "#142", "WD-299"). */
+  agent?: { title: string; ticket: number | null }
   /** A project, or a chat's project: shown with that project's icon, the
    *  same one the sidebar shows, so you can tell results apart at a glance. */
   workspace?: Workspace
@@ -422,7 +425,14 @@ export function CommandPalette({
     const chatItems = allChats.map((c) => ({
       id: `chat.${c.id}`,
       label: c.title || 'New chat',
-      subtitle: projectNames.get(c.workspaceId) ?? 'Chat',
+      subtitle:
+        c.conductorParentId && c.ticketNumber != null
+          ? `${agentRef({ title: c.title ?? '', ticket: c.ticketNumber })} · ${projectNames.get(c.workspaceId) ?? 'Agent'}`
+          : (projectNames.get(c.workspaceId) ?? 'Chat'),
+      agent:
+        c.conductorParentId && c.ticketNumber != null
+          ? { title: c.title ?? '', ticket: c.ticketNumber }
+          : undefined,
       workspace: workspaces.find((w) => w.id === c.workspaceId),
       thenType: true,
       run: () => openChat(c.workspaceId, c.id),
@@ -452,7 +462,14 @@ export function CommandPalette({
         { title: 'Navigate', items: navigateCommands }
       ].filter((g) => g.items.length > 0)
     }
-    const ranked = fuzzyFilter(searchableItems, query, (i) => `${i.label} ${i.keywords ?? ''}`)
+    // An agent's number or ticket key ("142", "#142", "WD-299", "299") ranks first, best first.
+    const byId = searchableItems
+      .map((i) => ({ i, n: i.agent ? agentMatch({ ...i.agent, summary: '' }, query) : 0 }))
+      .filter((x) => x.n >= 2)
+      .sort((a, b) => b.n - a.n)
+      .map((x) => x.i)
+    const fuzzy = fuzzyFilter(searchableItems, query, (i) => `${i.label} ${i.keywords ?? ''}`)
+    const ranked = [...byId, ...fuzzy.filter((i) => !byId.includes(i))]
     // The best matches only: a one-letter query matches hundreds of chats, and
     // drawing every one of them is what you waited for.
     return ranked.length ? [{ title: 'Results', items: ranked.slice(0, MAX_RESULTS) }] : []
