@@ -25,7 +25,11 @@ export async function openConductor(workspaceId: string, chatId?: string): Promi
   st.setActive(workspaceId)
   // Main's desk shows as the Conductor view by itself: Main on the left, the sessions on the right.
   if (state) st.selectChat(workspaceId, state.chatId)
-  if (!chatId) return
+  if (!chatId) {
+    // Its message box takes the keyboard (EasyChat), also when it was already on screen.
+    window.dispatchEvent(new CustomEvent('cove:conductor-opened', { detail: { workspaceId } }))
+    return
+  }
   pending = { workspaceId, chatId, at: Date.now() }
   // A list already on screen takes it now; one that mounts with this render takes `pending`.
   window.dispatchEvent(

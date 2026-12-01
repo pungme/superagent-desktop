@@ -1,4 +1,5 @@
 import { visiblePoll } from '../lib/sight'
+import { mayTakeFocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { describeApproval } from '../../../shared/approval-words'
 import './approval-ask.css'
@@ -3645,6 +3646,52 @@ export const EasyChat = memo(function EasyChat({
     window.addEventListener('cove:command-focus-composer', onFocus)
     return () => window.removeEventListener('cove:command-focus-composer', onFocus)
   }, [focused])
+
+  // Opening a project's Conductor puts the keyboard in its message box: clicking it in the
+  // sidebar, switching to another project's Conductor, coming back from an opened agent, a
+  // shortcut. Fires only when Main BECOMES the chat on screen with no agent open over it, never on
+  // a re-render or a notice, and never takes focus from a field, dialog or menu (`mayTakeFocus`).
+  const agentOpen = useStore((s) => conductorMain && s.dock?.ws === workspaceId)
+  const conductorShown = conductorMain && focused && !agentOpen
+  const focusSoonRef = useRef<() => () => void>(() => () => {})
+  focusSoonRef.current = () => {
+    let raf = 0
+    let tries = 0
+    // The desk may still be laying out (display: none → shown) on the first frame.
+    const tryFocus = (): void => {
+      const el = inputRef.current
+      if (el && el.offsetParent !== null) {
+        if (mayTakeFocus(el)) {
+          el.focus({ preventScroll: true })
+          const end = el.value.length
+          el.setSelectionRange(end, end)
+        }
+        return
+      }
+      if (++tries < 10) raf = requestAnimationFrame(tryFocus)
+    }
+    raf = requestAnimationFrame(tryFocus)
+    return () => cancelAnimationFrame(raf)
+  }
+  useEffect(() => {
+    if (!conductorShown) return
+    return focusSoonRef.current()
+  }, [conductorShown])
+  // Asked for again while already on screen (the sidebar row clicked a second time).
+  useEffect(() => {
+    if (!conductorShown) return
+    let stop = (): void => {}
+    const onOpened = (e: Event): void => {
+      if ((e as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId !== workspaceId) return
+      stop()
+      stop = focusSoonRef.current()
+    }
+    window.addEventListener('cove:conductor-opened', onOpened)
+    return () => {
+      stop()
+      window.removeEventListener('cove:conductor-opened', onOpened)
+    }
+  }, [conductorShown, workspaceId])
 
   // The Conductor opened this agent because it needs the person: land on what it asks (its live
   // ask block, or its permission prompt), scrolled into view and highlighted for a moment.
