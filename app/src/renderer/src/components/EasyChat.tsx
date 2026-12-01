@@ -88,6 +88,7 @@ import { newTokens, processedTokens } from '../lib/token-usage'
 import { useAnimatedNumber } from '../lib/animated-number'
 import { seenRows, settleSeen } from '../lib/seen-rows'
 import { dictatingInto, useDictation } from '../lib/dictation'
+import { isDictationKey, NBSP, withoutStraySpace } from '../lib/dictation-key'
 import { redirectTarget } from '../lib/background'
 import {
   AGENT_PROVIDERS,
@@ -6397,29 +6398,62 @@ export const EasyChat = memo(function EasyChat({
 
   // Hold ⌥Space to dictate from anywhere in the window; release to transcribe.
   // Only the on-screen chat listens — a hidden busy sibling must not grab the mic.
+  // Every event of the gesture is swallowed, in the capture phase so no field
+  // sees it first: ⌥Space types a no-break space on a Mac, and the key repeats
+  // of a held press used to get through and push the text over (dictation-key.ts).
   useEffect(() => {
     if (!focused) return
+    /** Space is down as the dictation key: its repeats and release are ours too. */
+    let held = false
+    const swallow = (e: Event): void => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
     const down = (e: KeyboardEvent): void => {
-      if (e.altKey && e.code === 'Space' && !e.repeat) {
-        const now = Date.now()
-        // Double-tap = hands-free, so a long dictation doesn't mean a long hold.
-        if (now - lastMicKeyRef.current < 400) handsFreeRef.current = true
-        else handsFreeRef.current = false
-        lastMicKeyRef.current = now
-        e.preventDefault()
-        startDictation()
+      if (!(isDictationKey(e) || (held && e.code === 'Space'))) return
+      swallow(e)
+      if (e.repeat || held) return
+      held = true
+      // Backstop: if a space got into the field anyway, take it back out.
+      const field = document.activeElement
+      if (field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement) {
+        const before = field.value
+        const caret = field.selectionStart ?? before.length
+        setTimeout(() => {
+          const fixed = withoutStraySpace(before, caret, field.value)
+          if (fixed === null) return
+          if (field === inputRef.current) setInput(fixed)
+          else field.value = fixed
+          field.setSelectionRange(caret, caret)
+        }, 0)
       }
+      const now = Date.now()
+      // Double-tap = hands-free, so a long dictation doesn't mean a long hold.
+      if (now - lastMicKeyRef.current < 400) handsFreeRef.current = true
+      else handsFreeRef.current = false
+      lastMicKeyRef.current = now
+      startDictation()
     }
     const up = (e: KeyboardEvent): void => {
+      if (e.code === 'Space' && held) swallow(e)
       // Releasing either key ends the gesture — holding ⌥ and letting go of
       // Space (or vice versa) should both stop, not leave the mic open.
-      if ((e.code === 'Space' || e.key === 'Alt') && !handsFreeRef.current) finishDictation()
+      if (e.code === 'Space' || e.key === 'Alt') {
+        if (e.code === 'Space') held = false
+        if (!handsFreeRef.current) finishDictation()
+      }
     }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
+    // A text field's own input event, in case a key event slipped past.
+    const beforeInput = (e: InputEvent): void => {
+      if (held && e.inputType === 'insertText' && (e.data === NBSP || e.data === ' ')) swallow(e)
+    }
+    window.addEventListener('keydown', down, true)
+    window.addEventListener('keyup', up, true)
+    window.addEventListener('beforeinput', beforeInput, true)
     return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
+      window.removeEventListener('keydown', down, true)
+      window.removeEventListener('keyup', up, true)
+      window.removeEventListener('beforeinput', beforeInput, true)
     }
   }, [startDictation, finishDictation, focused])
 
