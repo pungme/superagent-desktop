@@ -341,10 +341,19 @@
   }
 }
 .oa-quiet {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
   margin: 0;
   font-size: 11.5px;
   line-height: 1.3;
   color: var(--text-tertiary);
+}
+
+.oa-quiet-t {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* The agents strip (AgentFleetStrip): line two of the header, under ‹ All agents. Calm on
@@ -744,22 +753,66 @@ html[data-win-hidden] .cd-insp *::before {
 }
 
 /* The agent's own chat sits over this slot (WorkspaceView places its desk here, see the store's
-   `dock`). The slot only reserves the room and draws the frame the chat sits in. */
+   `dock`). The slot only reserves the room and draws the frame the chat sits in.
+   ONE card with the header (2026-12-01, "put this together so it feels like it is together"): the
+   header card is the card's top (rounded on top only, no bottom border), the slot is the rest
+   (rounded at the bottom only), flush under it with the same left and right edge (the grid's 14px
+   gutter), its top border the hairline between them. The progress bar sits on that hairline. */
 .cd-insp .oa-chat-slot {
   flex: 1;
   min-height: 0;
+  margin: -8px 0 0 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 0 0 12px 12px;
   background: var(--bg-content);
 }
-/* The docked desk: just the chat, fitted to the slot's frame. */
+.cd-insp .oa-card {
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+.cd-insp .oa-card.needs-you::after,
+.cd-insp .oa-bloom {
+  border-radius: 11px 11px 0 0;
+}
+/* The card's whole edge carries the state: amber all round while it needs you. */
+.cd-insp.oa-st-needs-you .oa-chat-slot {
+  border-color: rgba(224, 145, 47, 0.5);
+  border-top-color: color-mix(in srgb, #e0912f 30%, var(--border));
+}
+/* The progress bar is the seam: 2px of fill on the hairline, no track of its own. */
+.cd-insp .oa-card .ap-edge::before {
+  display: none;
+}
+.cd-insp .oa-card .ap-fill {
+  height: 2px;
+}
+/* The docked desk: just the chat, fitted to the slot's frame. Clipped 1px inside it so the frame
+   stays drawn all round, whatever the chat paints at its edges (the strips below are flush). */
 .workspace-view.docked {
-  border-radius: 12px;
+  border-radius: 0 0 12px 12px;
   overflow: hidden;
   background: transparent;
+  clip-path: inset(1px round 0 0 11px 11px);
 }
 .workspace-view.docked .split-side-chat {
   flex-basis: 100% !important;
+}
+/* Inside the card, "Running in background" and an approval are bands of it, edge to edge, not
+   boxes of their own floating in it. */
+.workspace-view.docked .easy-runs {
+  margin: 0;
+  padding: 7px 52px 8px 14px;
+  border-radius: 0;
+  border-width: 1px 0 0;
+  border-left: 0;
+  background: color-mix(in srgb, #45b46a 6%, var(--bg-content));
+}
+.workspace-view.docked .easy-guard {
+  margin: 0;
+  border-radius: 0;
+  border-width: 1px 0 0;
+  border-top-color: rgba(224, 145, 47, 0.45);
+  box-shadow: none;
 }
 /* The Conductor's number after the title, quiet. */
 .of-tip-num {

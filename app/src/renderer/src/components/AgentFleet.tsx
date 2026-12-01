@@ -21,6 +21,8 @@ import { slotPill } from '../../../shared/conductor-load'
 import { ProgressEdge, ProgressText } from './AgentProgress'
 import { useOaWire } from '../lib/oa-wire'
 import { progressWords } from '../../../shared/agent-progress'
+import { MacBusyLine } from './MacBusy'
+import type { ConductorLoad } from '../../../shared/conductor-load'
 import './agent-open.css'
 import './agent-state.css'
 
@@ -51,7 +53,8 @@ export function AgentHeaderCard({
   total,
   cueN,
   lit,
-  head
+  head,
+  load
 }: {
   session: ConductorSession
   /** Zero-based place in the list, -1 for an agent that is closed. */
@@ -62,6 +65,8 @@ export function AgentHeaderCard({
   lit: boolean
   /** The row above the card (Back, the actions); the wire runs down beside it. */
   head: React.ReactNode
+  /** The Mac is busy or agents wait for a build slot: a chip at the end of the position line. */
+  load?: ConductorLoad
 }): React.JSX.Element {
   const g = groupOf(session)
   const name = titleWithoutKey(session.title) || 'Untitled'
@@ -120,22 +125,25 @@ export function AgentHeaderCard({
               </code>
             )}
           </div>
-          <p className="oa-quiet" data-testid="agent-position">
-            {index >= 0 ? (
-              <>
-                {`Agent ${index + 1} of ${total} · `}
-                {session.progress && (
-                  <>
-                    <ProgressText progress={session.progress} words />
-                    {' · '}
-                  </>
-                )}
-                reporting to Conductor
-              </>
-            ) : (
-              'Closed · was reporting to Conductor'
-            )}
-          </p>
+          <div className="oa-quiet">
+            <span className="oa-quiet-t" data-testid="agent-position">
+              {index >= 0 ? (
+                <>
+                  {`Agent ${index + 1} of ${total} · `}
+                  {session.progress && (
+                    <>
+                      <ProgressText progress={session.progress} words />
+                      {' · '}
+                    </>
+                  )}
+                  reporting to Conductor
+                </>
+              ) : (
+                'Closed · was reporting to Conductor'
+              )}
+            </span>
+            <MacBusyLine load={load} chip />
+          </div>
         </div>
       </header>
     </>

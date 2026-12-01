@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { AgentFilter, ConductorSession } from '../../../shared/conductor'
+import { groupOf, type AgentFilter, type ConductorSession } from '../../../shared/conductor'
 import { useStore } from '../state'
 import { AgentFleetStrip, AgentHeaderCard } from './AgentFleet'
 import { fleetOrder, ownsDock, sameRect, useCue } from '../lib/agent-fleet'
-import { MacBusyLine } from './MacBusy'
 import type { ConductorLoad } from '../../../shared/conductor-load'
 
 /** The box an absolutely placed desk is measured against: the nearest positioned ancestor. */
@@ -137,7 +136,7 @@ export function SessionInspector({
   session: ConductorSession
   /** Every agent of the Conductor, for the fleet strip. */
   sessions: ConductorSession[]
-  /** The Mac is busy or agents wait for a build slot: one line under the strip. */
+  /** The Mac is busy or agents wait for a build slot: a chip in the header. */
   load?: ConductorLoad
   /** The window is narrow (To-dos or Files are open): the strip is dots. */
   mini?: boolean
@@ -167,7 +166,7 @@ export function SessionInspector({
 
   return (
     <div
-      className={`cd-insp${narrow ? ' oa-narrow' : ''}`}
+      className={`cd-insp oa-st-${groupOf(session)}${narrow ? ' oa-narrow' : ''}`}
       data-testid="conductor-inspector"
       data-chat={session.chatId}
       ref={rootRef}
@@ -179,6 +178,7 @@ export function SessionInspector({
           total={order.length}
           cueN={cue.n}
           lit={cue.lit}
+          load={load}
           head={
             <div className="cd-insp-head">
               {/* Line one: the way back on the left, Open as full chat on the right. */}
@@ -240,7 +240,6 @@ export function SessionInspector({
           }
         />
       </div>
-      <MacBusyLine load={load} compact />
       <div className="oa-chat-slot" ref={slotRef} data-testid="agent-chat-slot" />
     </div>
   )

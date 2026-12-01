@@ -207,6 +207,9 @@ test('real data: an opened agent among many', async () => {
       await page.waitForTimeout(300)
       await shot('real-images-dark')
       await theme(false)
+      // The strip chip just clicked keeps its hover card over the transcript: move off it first.
+      await page.mouse.move(5, 5)
+      await page.waitForTimeout(300)
       await thumb.click()
       await expect(page.locator('.easy-lightbox img')).toBeVisible({ timeout: 10_000 })
       await page.waitForTimeout(400)
