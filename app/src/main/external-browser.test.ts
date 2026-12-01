@@ -16,6 +16,8 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] }
 }))
 vi.mock('./store', () => ({
+  kvByPrefix: (p: string) => new Map([...kv].filter(([k]) => k.startsWith(p))),
+  kvDel: (k: string) => kv.delete(k),
   kvGet: (k: string) => kv.get(k),
   kvSet: (k: string, v: string) => kv.set(k, v),
   DESKTOP_WORKSPACE_ID: '__desktop_chat__'
@@ -24,6 +26,7 @@ vi.mock('./store', () => ({
 import {
   externalBrowserForPane,
   browserFor,
+  resetBrowserPicksOnce,
   installedBrowsers,
   ensureRunning,
   externalPage,
@@ -83,6 +86,45 @@ describe('which browser a pane uses', () => {
   it('is the built-in pane unless the project picked another', () => {
     expect(externalBrowserForPane('ws1::chat1')).toBeNull()
     expect(browserFor('ws1')).toBe('builtin')
+  })
+
+  it('a new conversation starts on the built-in browser unless Settings says "My browser"', () => {
+    // Default (nothing stored, existing users too): built-in.
+    expect(browserFor('ws1::new-chat')).toBe('builtin')
+    kv.set('cove.agentBrowser', 'builtin')
+    expect(browserFor('ws1::new-chat')).toBe('builtin')
+    kv.set('cove.agentBrowser', 'yours')
+    const anyInstalled = installedBrowsers().find((b) => b.id !== 'builtin')
+    if (anyInstalled) expect(browserFor('ws1::new-chat')).not.toBe('builtin')
+    // A conversation that picked the built-in browser on its pill keeps it.
+    kv.set('browser:ws1::picked', 'builtin')
+    expect(browserFor('ws1::picked')).toBe('builtin')
+    // Routines and the Computer chat stay built-in whatever the setting.
+    expect(externalBrowserForPane('ws1::routine')).toBeNull()
+    expect(externalBrowserForPane('__desktop_chat__::c1')).toBeNull()
+  })
+
+  it('existing chats get the new default once: stored Brave picks go, built-in ones stay', () => {
+    kv.set('browser:ws1::old', 'brave')
+    kv.set('browser:ws1', 'chrome')
+    kv.set('browser:ws1::kept', 'builtin')
+    kv.set('cove.theme', 'dark')
+    expect(resetBrowserPicksOnce()).toBe(2)
+    expect(kv.has('browser:ws1::old')).toBe(false)
+    expect(kv.has('browser:ws1')).toBe(false)
+    expect(kv.get('browser:ws1::kept')).toBe('builtin')
+    expect(kv.get('cove.theme')).toBe('dark')
+    expect(browserFor('ws1::old')).toBe('builtin')
+    // Once only: a pick made afterwards (the pill, a yes on the card) stays.
+    kv.set('browser:ws1::old', 'brave')
+    expect(resetBrowserPicksOnce()).toBe(0)
+    expect(kv.get('browser:ws1::old')).toBe('brave')
+    // Someone who chose "My browser" keeps their picks.
+    kv.clear()
+    kv.set('cove.agentBrowser', 'yours')
+    kv.set('browser:ws1::old', 'brave')
+    expect(resetBrowserPicksOnce()).toBe(0)
+    expect(kv.get('browser:ws1::old')).toBe('brave')
   })
 
   it('never routes routines or the Computer chat to an external browser', () => {

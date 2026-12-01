@@ -68,10 +68,44 @@ export function userAskedForTheirBrowser(text: string): boolean {
 const lastUserText = new Map<string, string>()
 const stays = new Map<string, number>()
 
-/** The user sent a message in this chat (agentBus 'user'). */
-export function noteUserMessage(chatId: string | undefined, text: string | undefined): void {
+/**
+ * A Conductor's brief or follow-up to one of its agents (conductor-tools). It
+ * reaches the agent as a plain user message, so without this a brief that
+ * merely mentioned "Chrome" or "my browser" counted as the person asking, and
+ * the agent moved to their real browser without a card (2026-12-01: "default
+ * should be superagent browser", agents' Brave at 1.8 GB). Kept by text, a
+ * short while, until the message's own 'user' event goes by.
+ */
+const conductorSends = new Map<string, { text: string; at: number }[]>()
+const CONDUCTOR_SEND_MS = 10 * 60_000
+
+export function noteConductorSend(chatId: string, text: string): void {
+  const now = Date.now()
+  const kept = (conductorSends.get(chatId) ?? []).filter((x) => now - x.at < CONDUCTOR_SEND_MS)
+  kept.push({ text: String(text).trim(), at: now })
+  conductorSends.set(chatId, kept.slice(-20))
+}
+
+/** Whether a message the agent got was written by the Conductor, not the person. */
+function fromConductor(chatId: string, text: string): boolean {
+  const sent = conductorSends.get(chatId)
+  if (!sent?.length) return false
+  const t = text.trim()
+  const now = Date.now()
+  // Queued sends can arrive joined with others, or with a line added: a brief inside counts.
+  return sent.some((x) => now - x.at < CONDUCTOR_SEND_MS && !!x.text && t.includes(x.text))
+}
+
+/** The user sent a message in this chat (agentBus 'user'). A notice or a Conductor send is not them. */
+export function noteUserMessage(
+  chatId: string | undefined,
+  text: string | undefined,
+  source?: string
+): void {
   if (!chatId) return
-  lastUserText.set(chatId, String(text ?? ''))
+  const t = String(text ?? '')
+  if (source || fromConductor(chatId, t)) return
+  lastUserText.set(chatId, t)
 }
 
 export function lastUserMessage(chatId: string | null | undefined): string | undefined {
@@ -94,6 +128,7 @@ export function forgetStay(scope: string): void {
 /** For tests. */
 export function resetBrowserAsk(): void {
   lastUserText.clear()
+  conductorSends.clear()
   stays.clear()
   asking.clear()
 }

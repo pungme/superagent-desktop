@@ -1,6 +1,7 @@
 // Before everything: what the released app will not be started with.
 import { registerContactsIpc } from './contacts'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
+import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
 import { registerTodayIpc } from './today'
 import { duplicateChat } from './chat-duplicate'
@@ -396,8 +397,10 @@ function createWindow(): BrowserWindow {
   // Right-click in the app itself: images copied or saved, text cut and pasted.
   wireAppContextMenu(mainWindow)
 
+  // Web links the window did not route itself (links.ts records them in a test run instead of
+  // opening the person's browser); mailto:, deep links and the rest go to the system as before.
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (!openInSystemBrowser(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
   })
 
@@ -408,7 +411,7 @@ function createWindow(): BrowserWindow {
     try {
       if (new URL(url).origin !== new URL(mainWindow.webContents.getURL()).origin) {
         e.preventDefault()
-        shell.openExternal(url)
+        if (!openInSystemBrowser(url)) void shell.openExternal(url)
       }
     } catch {
       e.preventDefault()
@@ -604,6 +607,7 @@ app.whenReady().then(async () => {
   })
   registerContactsIpc()
   registerCtxMenuIpc()
+  registerLinkIpc()
   registerEnvironmentIpc()
   registerOpenRequests()
   registerDot()
@@ -648,7 +652,7 @@ app.whenReady().then(async () => {
   // What the user last said in each chat: their own "use my Brave" lets the
   // agent's browser_use switch without asking first (browser-ask.ts).
   agentBus.on('user', ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
-    noteUserMessage(chatId, text)
+    noteUserMessage(chatId, text, source)
     // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
     if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
   })

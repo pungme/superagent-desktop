@@ -34,6 +34,7 @@ import { BulkDeleteLayer } from './components/BulkDelete'
 import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
+import { installLinkClicks } from './lib/link-clicks'
 import { StartConductorModal } from './components/StartConductorModal'
 import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
@@ -715,7 +716,10 @@ function App(): React.JSX.Element {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const onChange = (): void => applyTheme()
     mq.addEventListener('change', onChange)
+    // Web links open in the Superagent browser pane beside the chat (⌘-click: the Mac's browser).
+    const offLinks = installLinkClicks()
     return () => {
+      offLinks()
       mq.removeEventListener('change', onChange)
       window.clearInterval(portTimer)
       window.removeEventListener('focus', onFocusCheckPorts)

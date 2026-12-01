@@ -12,7 +12,10 @@ describe("main's own settings are kept out of the window's mirror", () => {
       'companion.keepAwakeAlways',
       'power.lidAwake',
       'cove.betaUpdates',
-      'migrated.chat_data'
+      'migrated.chat_data',
+      // A conversation's browser: the window's stale copy used to put Brave back at every start.
+      'browser:ws1::chat1',
+      'browser:ws1'
     ])
       expect(isMainOwnedKey(k), k).toBe(true)
   })
@@ -23,7 +26,10 @@ describe("main's own settings are kept out of the window's mirror", () => {
       'cove.model',
       'cove.onboarded',
       'simOpen:w1',
-      'activeWorkspace'
+      'activeWorkspace',
+      'browserFirst',
+      'cove.linkTarget',
+      'cove.agentBrowser'
     ])
       expect(isMainOwnedKey(k), k).toBe(false)
   })

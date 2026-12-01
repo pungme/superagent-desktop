@@ -6,6 +6,7 @@ import {
   decideBrowserUse,
   forgetStay,
   lastUserMessage,
+  noteConductorSend,
   noteUserMessage,
   rememberStay,
   resetBrowserAsk,
@@ -65,6 +66,43 @@ describe("whether browser_use('yours') asks first", () => {
     expect(lastUserMessage('c1')).toBe('thanks')
     expect(lastUserMessage('c2')).toBe('hello')
     expect(lastUserMessage(null)).toBeUndefined()
+  })
+
+  it("a Conductor's brief or a notice is not the person asking: the agent still asks first", () => {
+    const now = Date.now()
+    // The person's own words count.
+    noteUserMessage('w1', 'please do it in my browser')
+    expect(
+      decideBrowserUse({
+        current: 'builtin',
+        lastUserText: lastUserMessage('w1'),
+        stayUntil: undefined,
+        now
+      })
+    ).toBe('asked')
+    // A brief from the Conductor that mentions Chrome never stands in for them.
+    resetBrowserAsk()
+    const brief = 'Ticket WD-12: check the checkout page in Chrome and my browser settings.'
+    noteConductorSend('w2', brief)
+    noteUserMessage('w2', brief)
+    expect(lastUserMessage('w2')).toBeUndefined()
+    expect(
+      decideBrowserUse({
+        current: 'builtin',
+        lastUserText: lastUserMessage('w2'),
+        stayUntil: undefined,
+        now
+      })
+    ).toBe('ask')
+    // Joined with another queued message, it is still the Conductor's.
+    noteUserMessage('w2', `${brief}\n\nMore from the user: hi`)
+    expect(lastUserMessage('w2')).toBeUndefined()
+    // A [Superagent] notice (source) is not the person either.
+    noteUserMessage('w3', '[Superagent] use Brave', 'superagent')
+    expect(lastUserMessage('w3')).toBeUndefined()
+    // The person typing afterwards still counts.
+    noteUserMessage('w2', 'use Brave')
+    expect(lastUserMessage('w2')).toBe('use Brave')
   })
 
   it('times out to "Stay here" well before the agent would give up', () => {

@@ -1,7 +1,7 @@
 import type { ConductorSession } from '../../../shared/conductor'
 import { settledLine } from '../../../shared/ask-link'
 import { putAskView, useAskView } from '../lib/ask-views'
-import { LinkedChoices } from './Choices'
+import { LinkText, LinkedChoices } from './Choices'
 import { AskImages } from './AskImages'
 import { foldAsk, foldedLine, isFolded, useAskFolds } from '../lib/ask-collapse'
 
@@ -152,7 +152,7 @@ export function ConductorCardAsk({
         </button>
         {s.ask.next && (
           <span className="cr-next" data-testid="conductor-ask-next">
-            {s.ask.next}
+            <LinkText text={s.ask.next} />
           </span>
         )}
         {failed && (

@@ -10,8 +10,9 @@ import type { Readable, Writable } from 'stream'
 import { homedir, tmpdir } from 'os'
 import { join } from 'path'
 import { app, ipcMain, WebContents } from 'electron'
-import { kvGet, kvSet, DESKTOP_WORKSPACE_ID } from './store'
+import { kvByPrefix, kvDel, kvGet, kvSet, DESKTOP_WORKSPACE_ID } from './store'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
+import { AGENT_BROWSER_KEY, agentBrowserOf } from '../shared/link-open'
 
 /**
  * A project can have its agent browse in the user's real Brave or Chrome
@@ -141,10 +142,48 @@ export function browserScope(workspaceId: string, chatId?: string | null): strin
   return chatId ? `${workspaceId}::${chatId}` : workspaceId
 }
 
-/** This conversation's pick — the built-in browser unless it chose one still installed. */
+/**
+ * This conversation's pick — the built-in browser unless it chose one still
+ * installed. A conversation that never chose starts where Settings → General →
+ * "Agents use" says: the Superagent browser by default (the person, 2026-12-01:
+ * "default should be superagent browser"), their own browser only if they set
+ * "My browser".
+ */
 export function browserFor(scope: string): BrowserId {
   const v = kvGet(kvKey(scope)) as BrowserId | undefined
+  if (v === undefined && agentBrowserOf(kvGet(AGENT_BROWSER_KEY)) === 'yours')
+    return yourBrowserCached() ?? 'builtin'
   return v && v !== 'builtin' && executablePath(v) ? v : 'builtin'
+}
+
+/**
+ * Once per Mac: every conversation's stored Brave / Chrome / Edge pick goes back to the default,
+ * so existing chats get the new default too, not only new ones (the person, 2026-12-01: "default
+ * should be superagent browser"; agents' Brave was at 1.8 GB). Most picks were left by builds
+ * before the agent asked first (browser-ask.ts) and stayed for good: 23 conversations on the
+ * person's Mac. An agent that needs their logins asks again, one tap. With "Agents use: My
+ * browser" set nothing is reset. Returns how many picks went.
+ */
+export const BROWSER_RESET_KEY = 'migrated.browserDefault-2026-12'
+export function resetBrowserPicksOnce(): number {
+  if (kvGet(BROWSER_RESET_KEY)) return 0
+  let n = 0
+  if (agentBrowserOf(kvGet(AGENT_BROWSER_KEY)) !== 'yours')
+    for (const [key, value] of kvByPrefix('browser:'))
+      if (value !== 'builtin') {
+        kvDel(key)
+        n++
+      }
+  kvSet(BROWSER_RESET_KEY, String(Date.now()))
+  return n
+}
+
+/** yourBrowser() reads a plist: browserFor runs on every tool call, so keep the answer a minute. */
+let yoursCache: { at: number; id: ReturnType<typeof yourBrowser> } | null = null
+function yourBrowserCached(): ReturnType<typeof yourBrowser> {
+  if (!yoursCache || Date.now() - yoursCache.at > 60_000)
+    yoursCache = { at: Date.now(), id: yourBrowser() }
+  return yoursCache.id
 }
 
 /** The Mac's default browser's bundle id (lowercased), or null for Safari or unset. */
@@ -1137,6 +1176,9 @@ async function startScreencast(paneId: string, page: ExternalPage, to: WebConten
 
 export function registerExternalBrowserIpc(appIcon?: string): void {
   ownIcon = appIcon
+  const reset = resetBrowserPicksOnce()
+  if (reset)
+    console.log(`[browser] ${reset} conversations back on the built-in browser (new default)`)
   ipcMain.handle('browsers:list', () =>
     installedBrowsers().map((b) => ({ ...b, icon: browserIcon(b.id) }))
   )

@@ -380,6 +380,12 @@ export interface CoveApi {
   /** Reload the page, bypassing the cache — the pane is always a dev server or a page the agent just edited, so a cached reload has no use here. Always reloads, even mid-load. */
   browserReload: (id: string) => void
   browserOpenExternal: (id: string) => void
+  /** A web link the person ⌘-clicked (or set to open outside): the Mac's default browser. */
+  linkOpenExternal: (url: string) => void
+  /** Test runs: the links that went to the system browser (recorded, never opened). */
+  linkOpenedExternally: () => Promise<string[]>
+  /** The link right-click menu's "Open in Superagent Browser". */
+  onLinkOpenPane: (cb: (url: string) => void) => () => void
   /** Main asks every mounted pane to re-push its bounds (e.g. after the user returns). */
   onBrowserResync: (cb: () => void) => () => void
   /** Whether the app window is focused — main's word, the renderer can't tell. */
@@ -1843,6 +1849,9 @@ const cove: CoveApi = {
   browserForward: (id) => ipcRenderer.send('browser:forward', id),
   browserReload: (id) => ipcRenderer.send('browser:reload', id),
   browserOpenExternal: (id) => ipcRenderer.send('browser:open-external', id),
+  linkOpenExternal: (url) => ipcRenderer.send('link:open-external', url),
+  linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),
+  onLinkOpenPane: (cb) => subscribe('link:open-pane', (u) => cb(String(u))),
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   onAppFocus: (cb) => subscribe('app:focus', (v) => cb(v as boolean)),
   browserZoom: (id, action) => ipcRenderer.invoke('browser:zoom', id, action),

@@ -71,4 +71,25 @@ describe("the app window's right-click menu", () => {
     ])
     expect(appContextTemplate(wc, base, () => {})).toEqual([])
   })
+  it('a web link opens beside the chat or in the default browser; a mailto: gets none of them', () => {
+    const pane = vi.fn()
+    const system = vi.fn()
+    const t = appContextTemplate(wc, { ...base, linkURL: 'https://x.test/a' }, () => {}, {
+      pane,
+      system
+    })
+    expect(labels(t)).toEqual([
+      'Open in Superagent Browser',
+      'Open in Default Browser',
+      '—',
+      'Copy Link'
+    ])
+    t[0].click?.({} as never, undefined as never, {} as never)
+    expect(pane).toHaveBeenCalledWith('https://x.test/a')
+    t[1].click?.({} as never, undefined as never, {} as never)
+    expect(system).toHaveBeenCalledWith('https://x.test/a')
+    expect(
+      appContextTemplate(wc, { ...base, linkURL: 'mailto:a@b.c' }, () => {}, { pane, system })
+    ).toEqual([])
+  })
 })

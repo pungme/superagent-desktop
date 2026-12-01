@@ -8027,6 +8027,14 @@ button {
   color: var(--text-secondary);
   margin-bottom: 2px;
 }
+/* An address in a question opens beside the chat (lib/link-clicks.ts), like a link in a reply. */
+.easy-choices-q a,
+.cr-next a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
 
 .easy-choices-opts {
   display: flex;

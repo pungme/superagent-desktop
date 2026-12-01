@@ -30,6 +30,7 @@ import { appendFileSync, renameSync, statSync } from 'fs'
 import { execFile } from 'child_process'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
+import { openInSystemBrowser } from './links'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
 // the bug has never reproduced on demand, so leave breadcrumbs where it happens.
@@ -341,14 +342,23 @@ export function appContextTemplate(
     Electron.ContextMenuParams,
     'linkURL' | 'mediaType' | 'srcURL' | 'x' | 'y' | 'isEditable' | 'editFlags' | 'selectionText'
   >,
-  saveImage: (url: string) => void
+  saveImage: (url: string) => void,
+  /** A web link in the app: open it in the pane beside the chat, or in the Mac's browser (links.ts). */
+  openLink?: { pane: (url: string) => void; system: (url: string) => void }
 ): Electron.MenuItemConstructorOptions[] {
   const template: Electron.MenuItemConstructorOptions[] = []
   const sep = (): void => {
     if (template.length) template.push({ type: 'separator' })
   }
   if (params.linkURL && /^https?:/i.test(params.linkURL)) {
-    template.push({ label: 'Copy Link', click: () => clipboard.writeText(params.linkURL) })
+    const url = params.linkURL
+    if (openLink)
+      template.push(
+        { label: 'Open in Superagent Browser', click: () => openLink.pane(url) },
+        { label: 'Open in Default Browser', click: () => openLink.system(url) },
+        { type: 'separator' }
+      )
+    template.push({ label: 'Copy Link', click: () => clipboard.writeText(url) })
   }
   if (params.mediaType === 'image' && params.srcURL) {
     sep()
@@ -383,9 +393,17 @@ export function appContextTemplate(
 export function wireAppContextMenu(window: BrowserWindow): void {
   const wc = window.webContents
   wc.on('context-menu', (_e, params) => {
-    const template = appContextTemplate(wc, params, (url) => {
-      void saveImageAs(window, wc, url, params.suggestedFilename)
-    })
+    const template = appContextTemplate(
+      wc,
+      params,
+      (url) => {
+        void saveImageAs(window, wc, url, params.suggestedFilename)
+      },
+      {
+        pane: (url) => wc.send('link:open-pane', url),
+        system: (url) => openInSystemBrowser(url)
+      }
+    )
     if (template.length) Menu.buildFromTemplate(template).popup({ window })
   })
 }

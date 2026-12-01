@@ -38,6 +38,14 @@ import { ConductorProjects } from './ConductorProjects'
 import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
 import {
+  AGENT_BROWSER_KEY,
+  LINK_TARGET_KEY,
+  agentBrowserOf,
+  linkTargetOf,
+  type AgentBrowser,
+  type LinkTarget
+} from '../../../shared/link-open'
+import {
   AGENT_PROVIDERS,
   PROVIDER_LABEL,
   PROVIDER_PRODUCT,
@@ -89,9 +97,9 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'general',
     label: 'General',
-    blurb: 'How Superagent looks, and when it notifies you.',
+    blurb: 'How Superagent looks, where links open, and when it notifies you.',
     keywords:
-      'appearance theme dark light accent colour color icon notifications sound sleep lid awake'
+      'appearance theme dark light accent colour color icon notifications sound sleep lid awake browser links open brave chrome edge'
   },
   {
     id: 'agents',
@@ -1017,6 +1025,85 @@ function Row({
  * user once the CLI is new enough.
  */
 const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' } as const
+
+/**
+ * Settings → General → Browser (shared/link-open.ts): where clicked links open, and which browser
+ * a new conversation's agent starts on. Both default to the Superagent browser, for existing users
+ * too (nothing stored = the default). Kept in localStorage, mirrored to kv for main.
+ */
+function BrowserSettings(): React.JSX.Element {
+  const [links, setLinks] = useState<LinkTarget>(() =>
+    linkTargetOf(localStorage.getItem(LINK_TARGET_KEY))
+  )
+  const [agents, setAgents] = useState<AgentBrowser>(() =>
+    agentBrowserOf(localStorage.getItem(AGENT_BROWSER_KEY))
+  )
+  const pickLinks = (v: LinkTarget): void => {
+    localStorage.setItem(LINK_TARGET_KEY, v)
+    setLinks(v)
+  }
+  const pickAgents = (v: AgentBrowser): void => {
+    localStorage.setItem(AGENT_BROWSER_KEY, v)
+    setAgents(v)
+  }
+  return (
+    <>
+      <GroupLabel>Browser</GroupLabel>
+      <Row
+        title="Open links in"
+        desc="Links in chats, reports and questions. ⌘-click a link to open it in your default browser instead."
+      >
+        <div className="mode-switch" role="radiogroup" aria-label="Open links in">
+          {(
+            [
+              ['pane', 'Superagent browser'],
+              ['system', 'System browser']
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              role="radio"
+              aria-checked={links === v}
+              data-testid={`link-target-${v}`}
+              className={`mode-switch-btn ${links === v ? 'active' : ''}`}
+              onClick={() => pickLinks(v)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Row>
+      <Row
+        title="Agents use"
+        desc={
+          agents === 'builtin'
+            ? 'New chats browse in the pane beside the chat. An agent that needs your own logins asks you before it moves to your browser.'
+            : 'New chats browse in your own Brave, Chrome or Edge, with a Superagent profile of its own.'
+        }
+      >
+        <div className="mode-switch" role="radiogroup" aria-label="Agents use">
+          {(
+            [
+              ['builtin', 'Superagent browser'],
+              ['yours', 'My browser']
+            ] as const
+          ).map(([v, label]) => (
+            <button
+              key={v}
+              role="radio"
+              aria-checked={agents === v}
+              data-testid={`agent-browser-${v}`}
+              className={`mode-switch-btn ${agents === v ? 'active' : ''}`}
+              onClick={() => pickAgents(v)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Row>
+    </>
+  )
+}
 
 function ClaudeCodeUpdates(): React.JSX.Element {
   const [on, setOn] = useState(localStorage.getItem('cove.cliAutoUpdate') !== '0')
@@ -1987,6 +2074,7 @@ export function Settings({
                   />
                 </div>
               </Row>
+              <BrowserSettings />
               <GroupLabel>Notifications</GroupLabel>
               <Row
                 title="When the agent finishes"

@@ -20,9 +20,12 @@ const OWNED = [
   'migrated.',
   'sim.',
   'cove.betaUpdates',
-  'cove.partitions-merged'
+  'cove.partitions-merged',
+  // Each conversation's browser (external-browser.ts). The window's copy used to be written back
+  // over main's at every start, so a chat moved back to the built-in browser returned to Brave.
+  'browser:'
 ]
 
 export function isMainOwnedKey(key: string): boolean {
-  return OWNED.some((k) => (k.endsWith('.') ? key.startsWith(k) : key === k))
+  return OWNED.some((k) => (k.endsWith('.') || k.endsWith(':') ? key.startsWith(k) : key === k))
 }

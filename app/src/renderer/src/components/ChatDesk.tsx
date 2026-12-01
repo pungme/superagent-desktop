@@ -920,6 +920,7 @@ export const ChatDesk = memo(function ChatDesk({
     <div
       className={`workspace-view${tile ? ' in-tile' : ''}${tile?.focused ? ' tile-focused' : ''}${dock ? ' docked' : ''}`}
       data-desk={chatId ?? ws.id}
+      data-link-ws={ws.id}
       data-testid={dock ? 'agent-docked-chat' : undefined}
       style={
         hidden

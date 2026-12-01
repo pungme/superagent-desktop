@@ -9,6 +9,7 @@ import {
   type GroupAction,
   type GroupResult
 } from '../shared/agent-groups'
+import { noteConductorSend } from './browser-ask'
 import { spawnCopyPlan } from '../shared/copy-plan'
 import { type RunningItem } from '../shared/running-mini'
 import {
@@ -1079,19 +1080,18 @@ export async function startReview(
   )
   recordSession(chatId, { task: `Review: ${title}` })
   const { askFromDot } = await import('./companion/rpc')
-  const sent = await askFromDot(
-    chatId,
-    reviewerBrief({
-      asked: r.asked,
-      claims: r.claims,
-      criteria: r.criteria,
-      how: r.how,
-      target,
-      branch: git.branch,
-      ui,
-      title
-    })
-  )
+  const brief = reviewerBrief({
+    asked: r.asked,
+    claims: r.claims,
+    criteria: r.criteria,
+    how: r.how,
+    target,
+    branch: git.branch,
+    ui,
+    title
+  })
+  noteConductorSend(chatId, brief)
+  const sent = await askFromDot(chatId, brief)
   changed(r.workspaceId)
   if (!sent.ok) {
     setReview(db, holder, author?.review ?? null)
@@ -2507,6 +2507,7 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   changed(workspaceId)
   cue(workspaceId, chatId, 'spawn')
   const { askFromDot } = await import('./companion/rpc')
+  noteConductorSend(chatId, task)
   const sent = await askFromDot(chatId, task)
   const main = getConductor(getDb(), workspaceId)?.chatId
   const t = listSessions(getDb(), workspaceId).find((r) => r.chatId === chatId)?.ticket
@@ -3223,6 +3224,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       cue(c.workspaceId, chatId, 'spawn')
       const { askFromDot } = await import('./companion/rpc')
+      noteConductorSend(chatId, task)
       const sent = await askFromDot(chatId, task)
       if (!sent.ok)
         return said(
@@ -3290,6 +3292,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         refresh()
       }
       const { askFromDot } = await import('./companion/rpc')
+      noteConductorSend(s.chatId, text)
       const sent = await askFromDot(s.chatId, text)
       if (sent.ok) cue(ws, s.chatId, 'send')
       return sent.ok

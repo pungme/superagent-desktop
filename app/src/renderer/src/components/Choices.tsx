@@ -2,7 +2,25 @@ import { useState } from 'react'
 import type { ChoiceSpec } from './assistantSegments'
 import { norm, settledLine, type AskVia, type AskView } from '../../../shared/ask-link'
 import { putAskView, useAskView, type AskReq } from '../lib/ask-views'
+import { splitLinks } from '../../../shared/link-open'
 import './ask-settled.css'
+
+/** A question's words with its web addresses clickable (they open beside the chat: lib/link-clicks.ts). */
+export function LinkText({ text }: { text: string }): React.JSX.Element {
+  return (
+    <>
+      {splitLinks(text).map((p, i) =>
+        p.href ? (
+          <a key={i} href={p.href} target="_blank" rel="noreferrer">
+            {p.text}
+          </a>
+        ) : (
+          p.text
+        )
+      )}
+    </>
+  )
+}
 
 /** The line a settled question leaves behind: the choice that was made. */
 export function ChoicesAnswered({ text }: { text: string }): React.JSX.Element {
@@ -18,7 +36,11 @@ export function ChoicesAnswered({ text }: { text: string }): React.JSX.Element {
 export function ChoicesStale({ spec }: { spec: ChoiceSpec }): React.JSX.Element {
   return (
     <div className="easy-choices stale" data-testid="choices-stale">
-      {spec.question && <div className="easy-choices-q">{spec.question}</div>}
+      {spec.question && (
+        <div className="easy-choices-q">
+          <LinkText text={spec.question} />
+        </div>
+      )}
       <div className="easy-choices-opts">
         {spec.options.map((o) => (
           <span key={o.label} className="easy-choice" aria-disabled="true">
@@ -81,7 +103,11 @@ export function Choices({
   return (
     <div className="easy-choices" role="group" aria-label={spec.question || 'Choices'}>
       {media}
-      {spec.question && <div className="easy-choices-q">{spec.question}</div>}
+      {spec.question && (
+        <div className="easy-choices-q">
+          <LinkText text={spec.question} />
+        </div>
+      )}
       <div className="easy-choices-opts">
         {spec.options.map((o) => (
           <button
@@ -178,7 +204,11 @@ export function ChoicesSettled({
       role="group"
     >
       {media}
-      {spec.question && <div className="easy-choices-q">{spec.question}</div>}
+      {spec.question && (
+        <div className="easy-choices-q">
+          <LinkText text={spec.question} />
+        </div>
+      )}
       <div className="easy-choices-opts">
         {spec.options.map((o) => {
           const on = chosen.has(norm(o.label))
