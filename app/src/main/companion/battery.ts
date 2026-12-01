@@ -16,7 +16,10 @@ export function toWireBattery(b: BatteryState): WireBattery | null {
   return b.percent === null ? null : { percent: b.percent, pluggedIn: b.onPower }
 }
 
-/** A test run has no battery to read: COVE_E2E_BATTERY="55" or "55:plugged" stands in for one. */
+/**
+ * A test run has no battery to read: COVE_E2E_BATTERY="55" or "55:plugged" stands in for one, and any
+ * other value ("none") means no battery (nothing is read and no frame is sent).
+ */
 function fake(): WireBattery | null | undefined {
   const v = process.env.COVE_E2E_BATTERY
   if (v === undefined) return undefined

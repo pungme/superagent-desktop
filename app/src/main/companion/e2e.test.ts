@@ -16,6 +16,10 @@ interface RelayServer {
  */
 
 const h = vi.hoisted(() => {
+  // No battery: the phone reads frames in strict order, and a real MacBook's `pmset` reading (late
+  // when the Mac is busy, or a level change during a long run) slipped a 'battery' frame between them
+  // ("expected a 'battery' frame to match an 'event'", 2026-12-01). battery.ts reads this as "none".
+  process.env.COVE_E2E_BATTERY = 'none'
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { EventEmitter } = require('events') as typeof import('events')
   return {
