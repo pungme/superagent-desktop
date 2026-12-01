@@ -49,16 +49,28 @@ export function autoCloseDecision(f: AutoCloseFacts): AutoClose {
   if (f.unmerged > 0) return { close: false, why: 'commits not on main' }
   const grace = f.grace ?? AUTO_CLOSE_GRACE_MS
   if (f.now - f.doneAt < grace) return { close: false, why: 'just finished' }
-  const settled = (at: number | null): boolean => at != null && at >= f.doneAt && f.now - at >= grace
+  const settled = (at: number | null): boolean =>
+    at != null && at >= f.doneAt && f.now - at >= grace
   if (settled(f.agentSeenAt)) return { close: true, why: 'you opened it' }
-  if (f.reportedAt != null && f.mainSeenAt != null && f.mainSeenAt >= f.reportedAt && settled(f.mainSeenAt))
+  if (
+    f.reportedAt != null &&
+    f.mainSeenAt != null &&
+    f.mainSeenAt >= f.reportedAt &&
+    settled(f.mainSeenAt)
+  )
     return { close: true, why: "you saw the Conductor's report" }
   if (f.now - f.doneAt >= AUTO_CLOSE_AFTER_MS) return { close: true, why: 'done for 24 hours' }
   return { close: false, why: 'not seen yet' }
 }
 
 /** The quiet line in Main's chat: "Closed #207 Hide account chip (done, in beta.87)". */
-export function autoCloseNote(o: { ticket: number | null; title: string; shipped?: string }): string {
-  const name = [o.ticket != null ? `#${o.ticket}` : '', o.title.trim().slice(0, 60)].filter(Boolean).join(' ')
+export function autoCloseNote(o: {
+  ticket: number | null
+  title: string
+  shipped?: string
+}): string {
+  const name = [o.ticket != null ? `#${o.ticket}` : '', o.title.trim().slice(0, 60)]
+    .filter(Boolean)
+    .join(' ')
   return `Closed ${name || 'an agent'} (done${o.shipped ? `, ${o.shipped}` : ''}). A follow-up reopens it.`
 }

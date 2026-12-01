@@ -68,7 +68,13 @@ test('real data: Done only when the agent said DONE and left nothing open', asyn
           overview: ov,
           sessions: st.sessions
             .filter((s) => s.status !== 'closed')
-            .map((s) => ({ id: s.chatId, ticket: s.ticket, title: s.title, state: s.state, why: s.stateWhy ?? '' }))
+            .map((s) => ({
+              id: s.chatId,
+              ticket: s.ticket,
+              title: s.title,
+              state: s.state,
+              why: s.stateWhy ?? ''
+            }))
         }
       }, PROJECT)
     let info = await read()
@@ -80,7 +86,9 @@ test('real data: Done only when the agent said DONE and left nothing open', asyn
       info = await read()
     }
     for (const s of info.sessions)
-      console.log(`${TAG} STATE ${String(s.state).padEnd(9)} #${s.ticket} ${s.title.slice(0, 44).padEnd(44)} ${s.why}`)
+      console.log(
+        `${TAG} STATE ${String(s.state).padEnd(9)} #${s.ticket} ${s.title.slice(0, 44).padEnd(44)} ${s.why}`
+      )
     console.log(`${TAG} OVERVIEW`, JSON.stringify(info.overview))
     // Counts are the list's states, whatever the build.
     const n = (k: string): number => info.sessions.filter((s) => s.state === k).length
@@ -101,7 +109,10 @@ test('real data: Done only when the agent said DONE and left nothing open', asyn
 
     mkdirSync(OUT!, { recursive: true })
     const theme = (dark: boolean): Promise<void> =>
-      page.evaluate((d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'), dark)
+      page.evaluate(
+        (d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'),
+        dark
+      )
     const shoot = async (name: string): Promise<void> => {
       for (const dark of [false, true]) {
         await theme(dark)
@@ -157,13 +168,17 @@ test('real data: Done only when the agent said DONE and left nothing open', asyn
       console.log(`${TAG} AUTOCLOSED #${done!.ticket} ${done!.title}`)
       // Back to the Conductor: the quiet line in Main's chat.
       await page.getByRole('button', { name: 'Back to all agents' }).click()
-      await expect(page.getByText(new RegExp(`Closed #${done!.ticket} .*A follow-up reopens it`)).first()).toBeVisible({
+      await expect(
+        page.getByText(new RegExp(`Closed #${done!.ticket} .*A follow-up reopens it`)).first()
+      ).toBeVisible({
         timeout: 15_000
       })
       for (const dark of [false, true]) {
         await theme(dark)
         await page.waitForTimeout(400)
-        await page.screenshot({ path: join(OUT!, `${TAG}-autoclosed-${dark ? 'dark' : 'light'}.png`) })
+        await page.screenshot({
+          path: join(OUT!, `${TAG}-autoclosed-${dark ? 'dark' : 'light'}.png`)
+        })
       }
       // A follow-up reopens it.
       await page.evaluate(

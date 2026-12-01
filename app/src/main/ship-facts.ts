@@ -18,8 +18,11 @@ const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT:
 
 function git(cwd: string, args: string[]): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('git', ['-C', cwd, ...args], { encoding: 'utf8', timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV }, (err, out) =>
-      resolve(err ? null : out)
+    execFile(
+      'git',
+      ['-C', cwd, ...args],
+      { encoding: 'utf8', timeout: 8000, maxBuffer: 2 << 20, env: READ_ENV },
+      (err, out) => resolve(err ? null : out)
     )
   })
 }
@@ -99,7 +102,10 @@ async function repoShip(repo: string, sha: string, knownOnMain?: boolean): Promi
   const base = await baseOf(repo)
   const onMain = knownOnMain ?? (base ? await ancestor(repo, sha, base) : null)
   if (onMain !== true) return { onMain }
-  const tags = (await git(repo, ['tag', '--list', '--sort=-creatordate']))?.split('\n').filter((t) => /^v?\d+\.\d+/.test(t)) ?? []
+  const tags =
+    (await git(repo, ['tag', '--list', '--sort=-creatordate']))
+      ?.split('\n')
+      .filter((t) => /^v?\d+\.\d+/.test(t)) ?? []
   const latestTag = tags[0] ?? null
   let tag: string | null = null
   if (latestTag && (await ancestor(repo, sha, latestTag))) tag = latestTag
@@ -116,7 +122,9 @@ async function repoShip(repo: string, sha: string, knownOnMain?: boolean): Promi
   // The website: every file it touched is under a GitHub Pages docs/ folder (docs/CNAME).
   let webOnly = false
   if (existsSync(join(repo, 'docs', 'CNAME'))) {
-    const files = (await git(repo, ['show', '--name-only', '--format=', sha]))?.split('\n').filter(Boolean) ?? []
+    const files =
+      (await git(repo, ['show', '--name-only', '--format=', sha]))?.split('\n').filter(Boolean) ??
+      []
     webOnly = files.length > 0 && files.every((f) => f.startsWith('docs/'))
   }
   return { onMain, tag, latestTag, testflight, testflightRepo, webOnly }
@@ -181,7 +189,12 @@ export function shipStale(chatId: string, now = Date.now()): boolean {
  * Refresh one agent's facts in the background when they are missing, older than five minutes, or
  * its folder or report changed; `changed` is called when the answer differs.
  */
-export function refreshShip(chatId: string, i: ShipInput, changed: () => void, force = false): void {
+export function refreshShip(
+  chatId: string,
+  i: ShipInput,
+  changed: () => void,
+  force = false
+): void {
   const key = `${i.cwd ?? ''}\n${i.reply.slice(-2000)}`
   const old = cache.get(chatId)
   if (!force && old && old.key === key && Date.now() - old.at < MAX_AGE) return

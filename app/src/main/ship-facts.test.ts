@@ -9,7 +9,13 @@ import { commitIdsIn, releaseWord, shipWords } from '../shared/ship-label'
 const g = (cwd: string, ...a: string[]): string =>
   execFileSync('git', ['-C', cwd, ...a], {
     encoding: 'utf8',
-    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 't',
+      GIT_AUTHOR_EMAIL: 't@t',
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@t'
+    }
   }).trim()
 
 function repo(): string {
@@ -33,14 +39,20 @@ describe('ship words', () => {
   it('names releases the way the person reads them', () => {
     expect(releaseWord('v2.1.3-beta.87')).toBe('beta.87')
     expect(releaseWord('v2.1.4')).toBe('2.1.4')
-    expect(shipWords([{ onMain: true, tag: 'v2.1.3-beta.87' }, { onMain: true, testflight: 233 }])).toBe(
-      'in beta.87 and TestFlight 233'
-    )
+    expect(
+      shipWords([
+        { onMain: true, tag: 'v2.1.3-beta.87' },
+        { onMain: true, testflight: 233 }
+      ])
+    ).toBe('in beta.87 and TestFlight 233')
     expect(shipWords([{ onMain: true, latestTag: 'v2.1.3-beta.87' }])).toBe('ships next beta')
     expect(shipWords([{ onMain: true, webOnly: true }])).toBe('live')
     expect(shipWords([{ onMain: true }])).toBe('on main')
     expect(shipWords([{ onMain: true, tag: 'v1' }, { onMain: false }])).toBeNull()
-    expect(commitIdsIn('pushed as `dc922103`, iOS a1f8d2e; see #4161 and deadbeef')).toEqual(['dc922103', 'a1f8d2e'])
+    expect(commitIdsIn('pushed as `dc922103`, iOS a1f8d2e; see #4161 and deadbeef')).toEqual([
+      'dc922103',
+      'a1f8d2e'
+    ])
   })
 })
 
@@ -53,8 +65,26 @@ describe('ship facts from real git repositories', () => {
     const a = commit(d, 'src/a.ts', 'feature a')
     g(d, 'tag', 'v2.1.3-beta.87')
     const b = commit(d, 'src/b.ts', 'feature b')
-    expect((await readShipFacts({ cwd: null, projectPath: d, reply: `Pushed as ${a}.`, unmergedOf: noCount })).words).toBe('in beta.87')
-    expect((await readShipFacts({ cwd: null, projectPath: d, reply: `Pushed as ${b}.`, unmergedOf: noCount })).words).toBe('ships next beta')
+    expect(
+      (
+        await readShipFacts({
+          cwd: null,
+          projectPath: d,
+          reply: `Pushed as ${a}.`,
+          unmergedOf: noCount
+        })
+      ).words
+    ).toBe('in beta.87')
+    expect(
+      (
+        await readShipFacts({
+          cwd: null,
+          projectPath: d,
+          reply: `Pushed as ${b}.`,
+          unmergedOf: noCount
+        })
+      ).words
+    ).toBe('ships next beta')
   })
 
   it('a TestFlight build commit holds it: "in TestFlight 233"', async () => {
@@ -62,8 +92,14 @@ describe('ship facts from real git repositories', () => {
     const a = commit(d, 'Sources/x.swift', 'fix x')
     commit(d, 'project.yml', 'iOS build 233 for TestFlight (1.0.4)')
     const b = commit(d, 'Sources/y.swift', 'fix y')
-    expect((await readShipFacts({ cwd: null, projectPath: d, reply: `iOS ${a}`, unmergedOf: noCount })).words).toBe('in TestFlight 233')
-    expect((await readShipFacts({ cwd: null, projectPath: d, reply: `iOS ${b}`, unmergedOf: noCount })).words).toBe('ships next TestFlight')
+    expect(
+      (await readShipFacts({ cwd: null, projectPath: d, reply: `iOS ${a}`, unmergedOf: noCount }))
+        .words
+    ).toBe('in TestFlight 233')
+    expect(
+      (await readShipFacts({ cwd: null, projectPath: d, reply: `iOS ${b}`, unmergedOf: noCount }))
+        .words
+    ).toBe('ships next TestFlight')
   })
 
   it('a website change (docs/ with a CNAME) on main is live', async () => {
@@ -74,7 +110,16 @@ describe('ship facts from real git repositories', () => {
     g(d, 'add', '-A')
     g(d, 'commit', '-q', '-m', 'site')
     const a = commit(d, 'docs/index.html', 'menu on the right')
-    expect((await readShipFacts({ cwd: null, projectPath: d, reply: `pushed as ${a}`, unmergedOf: noCount })).words).toBe('live')
+    expect(
+      (
+        await readShipFacts({
+          cwd: null,
+          projectPath: d,
+          reply: `pushed as ${a}`,
+          unmergedOf: noCount
+        })
+      ).words
+    ).toBe('live')
   })
 
   it("an agent's own checkout with commits not on main: unmerged, no words", async () => {
@@ -94,7 +139,12 @@ describe('ship facts from real git repositories', () => {
     g(desk, 'init', '-q', '-b', 'main')
     commit(desk, 'a.ts', 'one')
     g(desk, 'tag', 'v2.1.3-beta.87')
-    const f = await readShipFacts({ cwd: root, projectPath: null, reply: 'Done.', unmergedOf: () => 0 })
+    const f = await readShipFacts({
+      cwd: root,
+      projectPath: null,
+      reply: 'Done.',
+      unmergedOf: () => 0
+    })
     expect(f).toMatchObject({ unmerged: 0, words: 'in beta.87' })
   })
 })

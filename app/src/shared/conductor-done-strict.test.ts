@@ -21,7 +21,13 @@ import { filterCounts, groupOf, stateLabel, type ConductorSession } from './cond
 import { finishKind } from './conductor-finish'
 import { stallDecision } from './conductor-stall'
 
-const base: StateInput = { closed: false, approval: false, ask: false, generating: false, background: 0 }
+const base: StateInput = {
+  closed: false,
+  approval: false,
+  ask: false,
+  generating: false,
+  background: 0
+}
 const REPORT =
   'Fixed the header collapse on narrow windows: pushed to main as 1a2b3c4. Checked at 380, 400 and 1440 px, light and dark; typecheck and the header tests pass.'
 
@@ -53,7 +59,7 @@ describe('a DONE line is Done only when the report agrees', () => {
   it.each([
     'Want me to add the same fix to the iPad layout?',
     'If you want, I can also port it to the phone.',
-    'Next I\'ll look at the footer, which has the same problem.',
+    "Next I'll look at the footer, which has the same problem.",
     'Let me know if the 380 px cut-off should be 360 instead.'
   ])('an offer or announced next step before DONE: Waiting for your next step (%s)', (offer) => {
     const s = judged(`${REPORT}\n\n${offer}\n\nDONE`)
@@ -77,12 +83,17 @@ describe('a DONE line is Done only when the report agrees', () => {
     ["I couldn't check the unfolded Duo: its screen takes no input.", /couldn't check/],
     ['Real data was not tested: only the fixture.', /not tested/],
     ['It is still on the board in Testing as "Check the fix on the Duo".', /still on the board/]
-  ])('a DONE report whose only open items are checks for the person: Ready to check (%s)', (open, what) => {
-    const s = judged(`${REPORT}\n\n${open}\n\nDONE`)
-    expect(s.state).toBe('ready')
-    expect(s.why).toMatch(what)
-    expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toMatch(/^Ready to check · /)
-  })
+  ])(
+    'a DONE report whose only open items are checks for the person: Ready to check (%s)',
+    (open, what) => {
+      const s = judged(`${REPORT}\n\n${open}\n\nDONE`)
+      expect(s.state).toBe('ready')
+      expect(s.why).toMatch(what)
+      expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toMatch(
+        /^Ready to check · /
+      )
+    }
+  )
 
   it('READY TO CHECK and "WAITING ON you to try…" are Ready to check, with what to look at', () => {
     expect(judged(`${REPORT}\n\nREADY TO CHECK: try it in TestFlight 233`)).toEqual({
@@ -92,14 +103,16 @@ describe('a DONE line is Done only when the report agrees', () => {
     expect(
       stateLabel({ status: 'idle', state: 'ready', stateWhy: 'try it in TestFlight 233' })
     ).toBe('Ready to check · try it in TestFlight 233')
-    expect(judged(`${REPORT}\n\nWAITING ON you to install the build and confirm the pill`)).toEqual({
-      state: 'ready',
-      why: 'install the build and confirm the pill'
-    })
-    // A question still makes it a wait for the answer.
-    expect(judged(`${REPORT}\n\nWhich one looks better?\n\nREADY TO CHECK: the two layouts`).state).toBe(
-      'waiting'
+    expect(judged(`${REPORT}\n\nWAITING ON you to install the build and confirm the pill`)).toEqual(
+      {
+        state: 'ready',
+        why: 'install the build and confirm the pill'
+      }
     )
+    // A question still makes it a wait for the answer.
+    expect(
+      judged(`${REPORT}\n\nWhich one looks better?\n\nREADY TO CHECK: the two layouts`).state
+    ).toBe('waiting')
     // New work outranks it.
     expect(judged(`${REPORT}\n\nREADY TO CHECK: the pill`, { unread: 1 }).state).toBe('waiting')
   })
@@ -107,8 +120,8 @@ describe('a DONE line is Done only when the report agrees', () => {
   it('items it keeps outside the task do not count', () => {
     for (const aside of [
       'Two older e2e specs fail, but they fail the same way on the unchanged main.',
-      'The iPad screenshots are still on the board card; they weren\'t part of this task.',
-      'I didn\'t run the real-data check, because this static page has no app data.',
+      "The iPad screenshots are still on the board card; they weren't part of this task.",
+      "I didn't run the real-data check, because this static page has no app data.",
       'Each card reads "Waiting · not finished" when nothing more is known.'
     ])
       expect(doneContradiction(`${REPORT}\n\n${aside}\n\nDONE`)).toBeNull()
@@ -140,7 +153,8 @@ describe('a DONE line is Done only when the report agrees', () => {
 })
 
 describe('Done never outlives new work', () => {
-  const events = (...e: [string, object][]) => e.map(([kind, d]) => ({ kind, data: JSON.stringify(d) }))
+  const events = (...e: [string, object][]) =>
+    e.map(([kind, d]) => ({ kind, data: JSON.stringify(d) }))
 
   it('a message after its DONE report is new work: Waiting · a new message', () => {
     const e = events(
@@ -149,7 +163,10 @@ describe('Done never outlives new work', () => {
       ['user', { text: 'Also make the footer match.' }]
     )
     expect(afterLastReply(e)).toEqual({ reply: `${REPORT}\n\nDONE`, after: 'a new message' })
-    expect(judged(`${REPORT}\n\nDONE`, { unread: 1 })).toEqual({ state: 'waiting', why: 'a new message' })
+    expect(judged(`${REPORT}\n\nDONE`, { unread: 1 })).toEqual({
+      state: 'waiting',
+      why: 'a new message'
+    })
   })
 
   it('a later turn that failed with no words: not the old Done', () => {
@@ -166,7 +183,13 @@ describe('Done never outlives new work', () => {
     ['limit', 'its last turn stopped on a usage limit']
   ] as const)('a turn that stopped on an %s is not done, whatever it said', (lastTurn, why) => {
     expect(
-      honestDone({ reply: `${REPORT}\n\nDONE`, unread: 0, generating: false, background: 0, lastTurn })
+      honestDone({
+        reply: `${REPORT}\n\nDONE`,
+        unread: 0,
+        generating: false,
+        background: 0,
+        lastTurn
+      })
     ).toEqual({ done: false, why })
   })
 
@@ -179,11 +202,20 @@ describe('Done never outlives new work', () => {
       lastTurn: 'ok'
     })
     expect(v.done).toBe(false)
-    expect(honestDone({ reply: `${REPORT}\n\nDONE`, unread: 0, generating: false, background: 0, lastTurn: 'ok' })).toEqual({ done: true })
+    expect(
+      honestDone({
+        reply: `${REPORT}\n\nDONE`,
+        unread: 0,
+        generating: false,
+        background: 0,
+        lastTurn: 'ok'
+      })
+    ).toEqual({ done: true })
     // #200: marked done by the Conductor while its own report ended "WAITING ON you …".
     expect(
       honestDone({
-        reply: 'Fix is on main.\n\nWAITING ON you to install a build with b3f02a7 and confirm the Account pill',
+        reply:
+          'Fix is on main.\n\nWAITING ON you to install a build with b3f02a7 and confirm the Account pill',
         unread: 0,
         generating: false,
         background: 0,
@@ -195,8 +227,13 @@ describe('Done never outlives new work', () => {
   it('a Done mark gives way to a queued message or a Conductor nudge; a person mark holds otherwise', () => {
     const mark = { state: 'done' as const, by: 'person' as const }
     expect(agentStatus({ ...base, saved: mark })).toEqual({ state: 'done' })
-    expect(agentStatus({ ...base, saved: mark, unread: 1 })).toEqual({ state: 'waiting', why: 'a new message' })
-    expect(agentStatus({ ...base, saved: { ...mark, by: 'conductor' }, keeperPending: true })).toEqual({
+    expect(agentStatus({ ...base, saved: mark, unread: 1 })).toEqual({
+      state: 'waiting',
+      why: 'a new message'
+    })
+    expect(
+      agentStatus({ ...base, saved: { ...mark, by: 'conductor' }, keeperPending: true })
+    ).toEqual({
       state: 'waiting',
       why: 'Conductor nudge'
     })
@@ -213,15 +250,28 @@ describe('Done never outlives new work', () => {
 
 describe('the rest of the Conductor reads the new reasons', () => {
   it('a contradicted DONE is still reported to Main, as a result or a question', () => {
-    expect(finishKind(`${REPORT}\n\nThe footer is not fixed yet.\n\nDONE`)).toMatchObject({ report: true, kind: 'result' })
-    expect(finishKind(`${REPORT}\n\nNot verified: the iPad.\n\nDONE`)).toMatchObject({ report: true })
-    expect(finishKind(`${REPORT}\n\nREADY TO CHECK: try TestFlight 233`)).toMatchObject({ report: true })
-    expect(finishKind(`${REPORT}\n\nShall I cut a beta?\n\nDONE`)).toMatchObject({ report: true, kind: 'needs-you' })
+    expect(finishKind(`${REPORT}\n\nThe footer is not fixed yet.\n\nDONE`)).toMatchObject({
+      report: true,
+      kind: 'result'
+    })
+    expect(finishKind(`${REPORT}\n\nNot verified: the iPad.\n\nDONE`)).toMatchObject({
+      report: true
+    })
+    expect(finishKind(`${REPORT}\n\nREADY TO CHECK: try TestFlight 233`)).toMatchObject({
+      report: true
+    })
+    expect(finishKind(`${REPORT}\n\nShall I cut a beta?\n\nDONE`)).toMatchObject({
+      report: true,
+      kind: 'needs-you'
+    })
   })
 
   it('the stall watcher never pushes an agent that waits on the person', () => {
     const now = 1_000_000
-    for (const reply of [`${REPORT}\n\nShall I cut a beta?`, `${REPORT}\n\nWant me to do the iPad?\n\nDONE`]) {
+    for (const reply of [
+      `${REPORT}\n\nShall I cut a beta?`,
+      `${REPORT}\n\nWant me to do the iPad?\n\nDONE`
+    ]) {
       const j = judgeReply(reply)
       const d = stallDecision(
         {
@@ -260,13 +310,22 @@ const CASES: [string, Partial<StateInput> & { replyText?: string }][] = [
   ['DONE with a question', { replyText: `${REPORT}\n\nShall I cut a beta?\n\nDONE` }],
   ['DONE with an offer', { replyText: `${REPORT}\n\nWant me to do the iPad too?\n\nDONE` }],
   ['DONE with work left', { replyText: `${REPORT}\n\nThe footer is not fixed yet.\n\nDONE` }],
-  ['DONE with a check for the person', { replyText: `${REPORT}\n\nNot verified: the iPad.\n\nDONE` }],
+  [
+    'DONE with a check for the person',
+    { replyText: `${REPORT}\n\nNot verified: the iPad.\n\nDONE` }
+  ],
   ['READY TO CHECK', { replyText: `${REPORT}\n\nREADY TO CHECK: try it in TestFlight 233` }],
   ['DONE, commits not on main', { replyText: `${REPORT}\n\nDONE`, unmerged: 2 }],
   ['DONE, in a release', { replyText: `${REPORT}\n\nDONE`, shipped: 'in beta.87' }],
   ['no DONE line', { replyText: REPORT }],
   ['WAITING ON you', { replyText: `${REPORT}\n\nWAITING ON you to install the build` }],
-  ['ask block', { replyText: `${REPORT}\n\n\`\`\`ask\n{"question":"Cut a beta?","options":[{"label":"Yes"},{"label":"No"}]}\n\`\`\``, ask: true }],
+  [
+    'ask block',
+    {
+      replyText: `${REPORT}\n\n\`\`\`ask\n{"question":"Cut a beta?","options":[{"label":"Yes"},{"label":"No"}]}\n\`\`\``,
+      ask: true
+    }
+  ],
   ['DONE then a new message', { replyText: `${REPORT}\n\nDONE`, unread: 1 }],
   ['stopped on an error', { saved: { state: 'waiting', why: 'stopped on an error', by: 'agent' } }],
   ['usage limit', { saved: { state: 'waiting', why: 'usage limit', by: 'agent' } }],
@@ -278,7 +337,8 @@ const CASES: [string, Partial<StateInput> & { replyText?: string }][] = [
 
 function wireOf(name: string, c: (typeof CASES)[number][1]) {
   const { replyText, ...rest } = c
-  const saved = rest.saved ?? (replyText ? { ...judgeReply(replyText), by: 'agent' as const } : null)
+  const saved =
+    rest.saved ?? (replyText ? { ...judgeReply(replyText), by: 'agent' as const } : null)
   const st = agentStatus({ ...base, ...rest, saved, reply: replyText })
   return {
     name,
@@ -310,7 +370,9 @@ describe('desktop card, list counts, sidebar and iOS agree', () => {
       'WAITING ON you'
     ])
     expect(rows.find((r) => r.name === 'DONE, in a release')!.label).toBe('Done · in beta.87')
-    expect(rows.find((r) => r.name === 'DONE, commits not on main')!.label).toBe('Waiting · not on main yet')
+    expect(rows.find((r) => r.name === 'DONE, commits not on main')!.label).toBe(
+      'Waiting · not on main yet'
+    )
     expect(rows.find((r) => r.name === 'ask block')!.group).toBe('needs-you')
     for (const r of rows.filter((x) => x.group === 'waiting')) expect(r.label).toMatch(/^Waiting/)
   })

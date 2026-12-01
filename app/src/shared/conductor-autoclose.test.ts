@@ -48,7 +48,10 @@ describe('a done-done agent closes only after the person saw it, or after 24 h',
   })
 
   it('24 hours after it finished it closes anyway; never in the first minutes', () => {
-    expect(d({ now: doneAt + AUTO_CLOSE_AFTER_MS })).toMatchObject({ close: true, why: 'done for 24 hours' })
+    expect(d({ now: doneAt + AUTO_CLOSE_AFTER_MS })).toMatchObject({
+      close: true,
+      why: 'done for 24 hours'
+    })
     expect(d({ now: doneAt + 23 * H }).close).toBe(false)
     expect(d({ now: doneAt + AUTO_CLOSE_GRACE_MS - 1, agentSeenAt: doneAt }).close).toBe(false)
   })
@@ -63,11 +66,20 @@ describe('a done-done agent closes only after the person saw it, or after 24 h',
     [{ handMark: true }, 'state set by hand'],
     [{ reviewer: true }, 'a reviewer']
   ])('never: %o', (f, why) => {
-    expect(d({ ...f, now: doneAt + 2 * AUTO_CLOSE_AFTER_MS, agentSeenAt: doneAt + 1 })).toEqual({ close: false, why })
+    expect(d({ ...f, now: doneAt + 2 * AUTO_CLOSE_AFTER_MS, agentSeenAt: doneAt + 1 })).toEqual({
+      close: false,
+      why
+    })
   })
 
   it('says it in one quiet line', () => {
-    expect(autoCloseNote({ ticket: 207, title: 'Hide account chip on agent cards', shipped: 'in beta.87' })).toBe(
+    expect(
+      autoCloseNote({
+        ticket: 207,
+        title: 'Hide account chip on agent cards',
+        shipped: 'in beta.87'
+      })
+    ).toBe(
       'Closed #207 Hide account chip on agent cards (done, in beta.87). A follow-up reopens it.'
     )
   })

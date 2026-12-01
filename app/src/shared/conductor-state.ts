@@ -33,14 +33,7 @@
  */
 
 export type AgentState =
-  | 'working'
-  | 'needs-you'
-  | 'later'
-  | 'waiting'
-  | 'ready'
-  | 'idle'
-  | 'done'
-  | 'closed'
+  'working' | 'needs-you' | 'later' | 'waiting' | 'ready' | 'idle' | 'done' | 'closed'
 
 /** What the last reply says, judged when the turn ends and saved with the agent. */
 export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | 'later'
@@ -121,7 +114,10 @@ export function statusLine(reply: string): ReplyJudgement | null {
       const rest = body.slice(body.length - m[1].length).trim()
       // "WAITING ON you to install the build and confirm the pill": its side is done, it needs
       // the person's eyes.
-      const check = /^(?:you|pung|the person)(?: to)? ((?:install|try|test|check|confirm|look at|look|open|review|verify|see)\b.*)$/i.exec(rest)
+      const check =
+        /^(?:you|pung|the person)(?: to)? ((?:install|try|test|check|confirm|look at|look|open|review|verify|see)\b.*)$/i.exec(
+          rest
+        )
       if (check) return { state: 'ready', why: check[1], marked: true }
       return {
         state: 'waiting',
@@ -258,10 +254,7 @@ export function asksWhy(question: string): string {
 export function waitsOnPerson(why: string | undefined): boolean {
   const w = (why ?? '').trim()
   return (
-    w === 'your answer' ||
-    w === 'your next step' ||
-    /^asks you\b/i.test(w) ||
-    CHECK_WHYS.has(w)
+    w === 'your answer' || w === 'your next step' || /^asks you\b/i.test(w) || CHECK_WHYS.has(w)
   )
 }
 
@@ -325,22 +318,32 @@ const OUT_OF_SCOPE =
 
 /** The sentences of a report, as plain text (headings and list items each their own). */
 function sentencesOf(text: string): string[] {
-  return text
-    .replace(/```[\s\S]*?```/g, '\n')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    // Quoted words and code are labels or someone else's ("Waiting · not finished"), not its own.
-    .replace(/`[^`\n]*`|"[^"\n]{0,300}"|“[^”\n]{0,300}”/g, ' ')
-    .replace(/\|/g, '\n')
-    .split('\n')
-    .map((l) => l.replace(/[`*_>#]+/g, '').replace(/^\s*(?:[-•]|\d+[.)])\s+/, '').trim())
-    .filter(Boolean)
-    .flatMap((l) => l.split(/(?<=[.!?])\s+(?=[A-Z"“(])/))
-    .map((l) => l.trim())
-    .filter(Boolean)
+  return (
+    text
+      .replace(/```[\s\S]*?```/g, '\n')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      // Quoted words and code are labels or someone else's ("Waiting · not finished"), not its own.
+      .replace(/`[^`\n]*`|"[^"\n]{0,300}"|“[^”\n]{0,300}”/g, ' ')
+      .replace(/\|/g, '\n')
+      .split('\n')
+      .map((l) =>
+        l
+          .replace(/[`*_>#]+/g, '')
+          .replace(/^\s*(?:[-•]|\d+[.)])\s+/, '')
+          .trim()
+      )
+      .filter(Boolean)
+      .flatMap((l) => l.split(/(?<=[.!?])\s+(?=[A-Z"“(])/))
+      .map((l) => l.trim())
+      .filter(Boolean)
+  )
 }
 
 function short(s: string, n = 70): string {
-  const t = s.replace(/\s+/g, ' ').replace(/[.:;,\s]+$/, '').trim()
+  const t = s
+    .replace(/\s+/g, ' ')
+    .replace(/[.:;,\s]+$/, '')
+    .trim()
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
 }
 
@@ -387,7 +390,8 @@ export function doneVerdict(reply: string): { state: 'waiting' | 'ready'; why: s
     if (OUT_OF_SCOPE.test(s)) continue
     // A line that defines a state ("Needs you: an approval or a question waiting for your go") is
     // a description of the product, not where this agent stands.
-    if (/^(?:needs you|waiting|working|done|later|ready to check|idle|closed)\s*:/i.test(s)) continue
+    if (/^(?:needs you|waiting|working|done|later|ready to check|idle|closed)\s*:/i.test(s))
+      continue
     // Something still waits on the person's go, decision or access: not done.
     const needs = SOUNDS_NEEDED.slice(0, 3).find(([re]) => re.test(s))
     if (needs) return { state: 'waiting', why: needs[1] }
@@ -665,7 +669,8 @@ export function waitPhrase(why?: string): string {
     return 'stopped before finishing'
   if (WAIT_PHRASES[key]) return WAIT_PHRASES[key]
   // Already a sentence ("stopped on an error"): not a thing to wait for.
-  if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its|asks|left|offers)\b/i.test(w)) return w
+  if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its|asks|left|offers)\b/i.test(w))
+    return w
   if (/^\d+ new messages$/.test(key)) return 'for it to pick up the new messages'
   if (/^(?:for|on|until)\s/i.test(w)) return 'for ' + w.replace(/^(?:for|on|until)\s+/i, '')
   return `for ${w}`
@@ -729,10 +734,14 @@ export function honestDone(i: {
   if (j.state === 'needs-you') return { done: false, why: 'it asks the person to choose' }
   const line = statusLine(i.reply)
   if (line?.state !== 'done') return { done: false, why: 'its latest report has no DONE line' }
-  if (j.state === 'ready') return { done: false, why: `it is ready for the person to check: ${j.why}` }
+  if (j.state === 'ready')
+    return { done: false, why: `it is ready for the person to check: ${j.why}` }
   if (j.state !== 'done') return { done: false, why: `its report says DONE but ${j.why}` }
   if ((i.unmerged ?? 0) > 0)
-    return { done: false, why: `${i.unmerged} commit${i.unmerged === 1 ? ' is' : 's are'} not on main yet` }
+    return {
+      done: false,
+      why: `${i.unmerged} commit${i.unmerged === 1 ? ' is' : 's are'} not on main yet`
+    }
   return { done: true }
 }
 
@@ -741,9 +750,10 @@ export function honestDone(i: {
  * has not answered, or a turn that failed. Used when a saved state is judged again (after a
  * restart, or new rules), so a DONE from an earlier turn never outlives the turn that followed it.
  */
-export function afterLastReply(
-  events: { kind: string; data: string }[]
-): { reply: string | null; after: 'nothing' | 'a new message' | 'stopped on an error' } {
+export function afterLastReply(events: { kind: string; data: string }[]): {
+  reply: string | null
+  after: 'nothing' | 'a new message' | 'stopped on an error'
+} {
   let reply: string | null = null
   let at = -1
   for (let n = events.length - 1; n >= 0; n--) {
