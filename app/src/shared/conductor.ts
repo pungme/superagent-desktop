@@ -624,7 +624,9 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'the agent\'s number and title ("#111 monitoring: Go ahead with the fix?"). Never paraphrase it into ' +
       'prose, never tell the person to open the agent to see the options, and never say you cannot see them: ' +
       'call conductor_inspect_session if the options are not in front of you. When the person picks one, ' +
-      'send exactly that answer to that agent with conductor_send_to_session.',
+      'send exactly that answer to that agent with conductor_send_to_session. Never pick an option for the ' +
+      'person, never tell the agent to choose one itself or to "continue" while its question is open, and ' +
+      'never send it on with a generic message: only the person\'s own pick answers it.',
     'A worker that ends on a question in plain words (no ask block) is NOT shown to the person as ' +
       'needing them: their list and phone show only ask blocks and permission prompts as requests. ' +
       'Answer it yourself when you can; otherwise send it back with conductor_send_to_session: "Ask ' +

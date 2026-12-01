@@ -1,3 +1,4 @@
+import { NO_SELF_ANSWER } from './awaits-person'
 /**
  * What Superagent knows about an account's allowance, and the rule that picks
  * where a chat goes when its account runs out. Pure, so it is tested without the
@@ -244,7 +245,9 @@ export const LIMIT_CARRY_ON =
   'again, with everything said so far. Nothing the user said is missing. Do not start the ' +
   'task over and do not redo finished steps: check what you had already done, then carry on ' +
   'from exactly where you stopped. If a tool call was cut off, look at its result, or run it ' +
-  'again if there is none, and go on.)'
+  'again if there is none, and go on. ' +
+  NO_SELF_ANSWER +
+  ')'
 
 /** What to send a turn cut off by a limit when it runs again, and whether it is ours (quiet). */
 export interface CarryOn {

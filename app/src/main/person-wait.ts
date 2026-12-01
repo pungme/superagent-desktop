@@ -1,0 +1,121 @@
+/**
+ * The "waiting on the person" gate of main (shared/awaits-person.ts has the rules). Every message
+ * Superagent sends to an agent by itself (keep-going nudges, stall / restart / slot-free resumes,
+ * limit carry-ons) passes `nudgeBlocked` in companion/rpc.ts `sendToChatOnce`, so a path added
+ * later cannot forget it. The probes keep this file free of Electron and of conductor-tools (the
+ * import cycle broke start-up once): conductor-tools hands in the open-approval check.
+ */
+import { awaitsPerson, selfAnswer, type PersonWait, type TailRow } from '../shared/awaits-person'
+import { conductorOfMain, conductorOfWorker } from './conductor-store'
+import { getDb, tailChatTexts } from './store'
+
+export interface PersonWaitDeps {
+  /** The chat's last user / assistant rows, oldest first. */
+  tail: (chatId: string) => TailRow[]
+  /** A permission prompt of this chat is open (hook gate or Conductor approval). */
+  openApproval: (chatId: string) => boolean
+  /** For a Conductor worker: its Main chat and ticket. */
+  conductorOf: (chatId: string) => { mainChatId: string; ticket: number | null } | null
+  /** This chat is a Conductor's Main (notices to Main are wake-ups, not nudges). */
+  isMain: (chatId: string) => boolean
+}
+
+let deps: PersonWaitDeps | null = null
+const approvalProbes = new Set<(chatId: string) => boolean>()
+
+/**
+ * An open permission prompt counts as waiting: companion/rpc.ts hands in the hook's pending gates,
+ * conductor-tools its Conductor approvals.
+ */
+export function addPersonWaitApprovalProbe(fn: (chatId: string) => boolean): void {
+  approvalProbes.add(fn)
+}
+function approvalProbe(chatId: string): boolean {
+  for (const fn of approvalProbes) {
+    try {
+      if (fn(chatId)) return true
+    } catch {
+      // a probe that fails says nothing
+    }
+  }
+  return false
+}
+
+/** Tests hand in their own store. */
+export function setPersonWaitDeps(d: PersonWaitDeps | null): void {
+  deps = d
+}
+
+function parseRows(rows: { kind: string; data: string }[]): TailRow[] {
+  const out: TailRow[] = []
+  for (const r of rows) {
+    try {
+      const d = JSON.parse(r.data) as TailRow
+      out.push({ kind: d.kind ?? r.kind, text: d.text, source: d.source, system: d.system })
+    } catch {
+      // a broken row says nothing
+    }
+  }
+  return out
+}
+
+function realDeps(): PersonWaitDeps {
+  return {
+    tail: (chatId) => parseRows(tailChatTexts(chatId, 40)),
+    openApproval: (chatId) => approvalProbe(chatId),
+    conductorOf: (chatId) => {
+      const db = getDb()
+      const c = conductorOfWorker(db, chatId)
+      if (!c) return null
+      const row = db.prepare('SELECT ticketNumber FROM chats WHERE id = ?').get(chatId) as
+        { ticketNumber: number | null } | undefined
+      return { mainChatId: c.chatId, ticket: row?.ticketNumber ?? null }
+    },
+    isMain: (chatId) => conductorOfMain(getDb(), chatId) !== null
+  }
+}
+
+/** Why this chat is waiting on the person right now, or null. Any failure to look says null. */
+export function waitsOnPerson(chatId: string): PersonWait | null {
+  try {
+    const d = deps ?? realDeps()
+    const worker = d.conductorOf(chatId)
+    return awaitsPerson({
+      rows: d.tail(chatId),
+      openApproval: d.openApproval(chatId),
+      mainRows: worker ? d.tail(worker.mainChatId) : undefined,
+      ticket: worker?.ticket
+    })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether a message Superagent sends by itself must be held back. Only automatic sends
+ * (`source: 'superagent'`) to an agent: the person's own words, a click on an ask, Main's
+ * conductor_send_to_session and notices to a Conductor's Main always go.
+ */
+export function nudgeBlocked(chatId: string, source: string | undefined): PersonWait | null {
+  if (source !== 'superagent') return null
+  try {
+    const d = deps ?? realDeps()
+    if (d.isMain(chatId)) return null
+  } catch {
+    return null
+  }
+  return waitsOnPerson(chatId)
+}
+
+/** The agent's new reply picks one of its own pending options without the person's answer. */
+export function answeredItself(
+  chatId: string,
+  reply: string
+): { label: string; question: string } | null {
+  try {
+    const d = deps ?? realDeps()
+    return selfAnswer(d.tail(chatId), reply)
+  } catch {
+    return null
+  }
+}

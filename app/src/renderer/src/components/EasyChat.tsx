@@ -89,6 +89,7 @@ import {
 import { useArrivingText } from '../lib/use-arriving-text'
 import { quietRuns } from '../lib/quiet-rounds'
 import { AUTO_RESTART_WINDOW_MS, CARRY_ON_NUDGE, shouldAutoRestart } from '../lib/auto-restart'
+import { chatAwaitsPerson, type TailRow } from '../../../shared/awaits-person'
 import { humanInterval, isLoopCommand } from '../../../shared/loop'
 import { SignInsDialog } from './SignInsDialog'
 import type { ChatLoop } from '../../../preload'
@@ -4042,6 +4043,16 @@ export const EasyChat = memo(function EasyChat({
   // interval and must never write a transcript that is a render behind.
   const itemsRef = useRef<Item[]>(items)
   itemsRef.current = items
+  // The person owes this chat an answer (an open ask block or NEEDS YOU line in its latest message):
+  // the window's own carry-ons (a restart mid-reply, a usage-limit switch) never go then
+  // (shared/awaits-person.ts, 2026-12-01).
+  const awaitsPersonNow = (): boolean => {
+    const rows: TailRow[] = []
+    for (const it of itemsRef.current.slice(-60))
+      if (it.kind === 'msg' && (it.msg.role === 'assistant' || it.msg.role === 'user'))
+        rows.push({ kind: it.msg.role, text: it.msg.text, source: it.msg.source, system: it.msg.system })
+    return chatAwaitsPerson(rows) !== null
+  }
 
   const nameConversation = useCallback(async (): Promise<void> => {
     const store = useStore.getState()
@@ -6748,7 +6759,7 @@ export const EasyChat = memo(function EasyChat({
     if (!shouldAutoRestart(recent.length)) return false
     recent.push(now)
     autoRestartsRef.current = recent
-    const carryOn = wasWorking && !loop
+    const carryOn = wasWorking && !loop && !awaitsPersonNow()
     setRestarting(true)
     setItems((prev) => [
       ...prev,
@@ -6883,8 +6894,9 @@ export const EasyChat = memo(function EasyChat({
     // `limitCarryOn`), never the whole brief again. Without a session to resume, what was
     // typed here, else what main says the turn was given (a message from the phone or the
     // Conductor never went through this window's in-flight slot).
-    const again =
-      carryOn?.quiet && resumeIdRef.current
+    const again = carryOn?.quiet && awaitsPersonNow()
+      ? null
+      : carryOn?.quiet && resumeIdRef.current
         ? { text: carryOn.text, images: [], replyTo: undefined }
         : (inFlightSendRef.current ??
           (fallbackText ? { text: fallbackText, images: [], replyTo: undefined } : null))

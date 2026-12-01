@@ -7,6 +7,8 @@
  * Deliberately conservative: when the reply is not clearly one of these, nothing is sent.
  */
 
+import { NO_SELF_ANSWER, openRequestIn } from './awaits-person'
+
 export type IdleVerdict =
   | { kind: 'finished' }
   | { kind: 'needs-person'; why: string }
@@ -19,7 +21,7 @@ export const MAX_NUDGES_PER_RUN = 6
 export const MAX_IDLE_STRIKES = 2
 
 const GUIDE =
-  'Keep going until the whole task is done. Stop only if you truly need me for a decision, a permission, a payment or missing credentials, and then say exactly what you need.'
+  `Keep going until the whole task is done. Stop only if you truly need me for a decision, a permission, a payment or missing credentials, and then say exactly what you need. ${NO_SELF_ANSWER}`
 
 function plain(text: string): string {
   return text
@@ -82,9 +84,14 @@ function endsWithQuestion(text: string): boolean {
  * `hasOpenApproval` is a pending permission dialog: that is always the person's.
  */
 export function judgeIdle(reply: string, opts: { hasOpenApproval?: boolean } = {}): IdleVerdict {
+  if (opts.hasOpenApproval) return { kind: 'needs-person', why: 'it is waiting on a permission' }
+  // Read BEFORE `plain` strips code blocks: an ask block or a NEEDS YOU line is the person's, never
+  // a question to answer itself (2026-12-01, #124 picked its own "Yes, switch to DHCP").
+  const open = openRequestIn(reply)
+  if (open === 'an open ask block') return { kind: 'needs-person', why: 'it asks you to choose' }
+  if (open) return { kind: 'needs-person', why: 'it says it needs you' }
   const text = plain(reply)
   if (!text) return { kind: 'unsure' }
-  if (opts.hasOpenApproval) return { kind: 'needs-person', why: 'it is waiting on a permission' }
   // Only the end of a reply says why it stopped.
   const tail = text.slice(-700)
   for (const [re, why] of NEEDS_PERSON) if (re.test(tail)) return { kind: 'needs-person', why }
@@ -103,7 +110,7 @@ export function judgeIdle(reply: string, opts: { hasOpenApproval?: boolean } = {
   if (endsWithQuestion(end))
     return {
       kind: 'continue',
-      nudge: `Answer that yourself: pick the most reasonable option, say which you chose, and carry on. ${GUIDE}`
+      nudge: `If that question is one the task, the code or the docs settle, settle it, say what you decided, and carry on. If it is the person's to answer (their decision or go, or anything touching system or network settings, credentials, deleting, deploying, releasing or money), do NOT answer it yourself: ask it again as an \`\`\`ask block and stop. ${GUIDE}`
     }
   return { kind: 'unsure' }
 }

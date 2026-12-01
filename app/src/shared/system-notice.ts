@@ -181,6 +181,14 @@ export function describeNotice(text: string): NoticeView {
       label: 'was held while the Mac was busy, and its brief could not be sent'
     })
 
+  if ((m = /^"(.+?)"(?: \(#(\d+)\))? answered its own question: it picked "(.+?)"/.exec(detail)))
+    return view({
+      kind: 'needs-you',
+      title: m[1],
+      ticket: num(m[2]),
+      label: `answered its own question (picked "${m[3]}") without your answer`
+    })
+
   if (/^Your review ended without a verdict line/.test(detail))
     return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
 

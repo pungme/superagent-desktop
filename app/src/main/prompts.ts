@@ -1,5 +1,6 @@
 import { mailConnected } from './mail'
 import { DESKTOP_WORKSPACE_ID } from './store'
+import { NO_SELF_ANSWER_RULE } from '../shared/awaits-person'
 import type { AgentProvider } from '../shared/agent-provider'
 import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
 
@@ -152,7 +153,8 @@ const CHOICES_PROMPT =
   ' An answer can belong to an earlier question, not your last message: the user picks an ' +
   'option or replies to one from further up. When it arrives with a quote, that quote is the ' +
   'question it answers. When a short reply fits an earlier question better than your latest ' +
-  'message, act on that question, and say which one you took it for.'
+  'message, act on that question, and say which one you took it for. ' +
+  NO_SELF_ANSWER_RULE
 
 // A conversation here is a chat thread: the user sends several messages in a
 // row, or one more while the agent is mid-task, and an answer that does not say

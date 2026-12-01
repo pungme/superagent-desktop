@@ -1,3 +1,4 @@
+import { NO_SELF_ANSWER } from './awaits-person'
 /**
  * Watches: what the Conductor waits for, checked by Superagent itself (no LLM) so Main is woken
  * the moment it comes true instead of when the person asks "status?". Pure rules shared by main
@@ -364,7 +365,7 @@ export function stepSlotQueue(
 
 /** What a resumed agent is told. Keep the opening: system-notice.ts reads it. */
 export function resumeMessage(load1: number): string {
-  return `[Superagent] The Mac is free now (load ${load1.toFixed(1)}): go ahead with your run. Superagent's gate schedules heavy jobs from here, so do not wait for the load again; finish the run, then report.`
+  return `[Superagent] The Mac is free now (load ${load1.toFixed(1)}): go ahead with your run. Superagent's gate schedules heavy jobs from here, so do not wait for the load again; finish the run, then report. ${NO_SELF_ANSWER}`
 }
 
 // ── Stale reminders ───────────────────────────────────────────────────────────────────────────

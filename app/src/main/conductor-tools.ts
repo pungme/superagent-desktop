@@ -186,6 +186,7 @@ import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-image
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
+import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { restartPending } from './restart-resume'
@@ -1388,7 +1389,8 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
     closed,
     state,
     why,
-    needsPerson: approvals.has(chatId) || pendingAskOf(chatId) !== undefined,
+    needsPerson:
+      approvals.has(chatId) || pendingAskOf(chatId) !== undefined || waitsOnPerson(chatId) !== null,
     background: closed ? 0 : backgroundOf(chatId),
     // Its own keep-going look, not the stall's (statusOfRow folds both into "Conductor nudge").
     keeperPending: keeperOnly(chatId),
@@ -1401,6 +1403,47 @@ function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | nul
   }
 }
 let keeperOnly: (chatId: string) => boolean = () => false
+
+/**
+ * An agent picked an option of its own open ask with no answer from the person (2026-12-01, #124
+ * "I'm picking "Yes, switch to DHCP"" after a nudge). Flagged on its card and told to Main once
+ * per question, so the person hears it and can undo what it did.
+ */
+const selfAnswered = new Map<string, string>()
+/** Caught in the turn still running: its turn end keeps the card's flag. */
+const selfAnsweredTurn = new Set<string>()
+function noteSelfAnswer(
+  chatId: string,
+  reply: string,
+  send: (chatId: string, text: string) => Promise<{ ok: boolean }>
+): void {
+  try {
+    const db = getDb()
+    const info = conductorOfWorker(db, chatId)
+    if (!info) return
+    const hit = answeredItself(chatId, reply)
+    if (!hit) return
+    const sig = `${hit.question}|${hit.label}`
+    if (selfAnswered.get(chatId) === sig) return
+    selfAnswered.set(chatId, sig)
+    const row = listSessions(db, info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
+    const name = row ? `"${row.title || 'Untitled'}"${row.ticket != null ? ` (#${row.ticket})` : ''}` : 'an agent'
+    setKeepNote(db, chatId, `Answered its own question: picked "${hit.label}" without your answer`)
+    selfAnsweredTurn.add(chatId)
+    broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+    void import('./agent-log')
+      .then(({ agentLog }) => agentLog('self-answer', chatId.slice(0, 8), `picked "${hit.label}" for "${hit.question.slice(0, 80)}"`))
+      .catch(() => undefined)
+    void send(
+      info.chatId,
+      `[Superagent] ${name} answered its own question: it picked "${hit.label}" for "${hit.question}" without an answer from the person. ` +
+        'Tell the person now, in one or two plain sentences: what it picked and what it may have done because of it (look with conductor_inspect_session). ' +
+        'Do not tell it to go on, and do not pick anything for the person.'
+    ).catch(() => undefined)
+  } catch {
+    // the store is gone (quitting)
+  }
+}
 
 /** What the restart resume needs from a Conductor agent's row (null: not a Conductor agent). */
 export function restartRowFacts(
@@ -1488,6 +1531,12 @@ export function watchConductor(
     db: getDb,
     isGenerating: (id) => isGenerating(id),
     hasOpenApproval: (id) => approvals.has(id) || openApproval(id) !== undefined,
+    waitsOnPerson: (id) => waitsOnPerson(id),
+    log: (chatId, what) => {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('conductor-keepgoing', chatId.slice(0, 8), what))
+        .catch(() => undefined)
+    },
     // A nudge to an agent with no task list also asks it to say where it is.
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
@@ -1662,6 +1711,7 @@ export function watchConductor(
       }
     }
     if (data.kind === 'assistant' && data.text) {
+      noteSelfAnswer(chatId, data.text, send)
       lastReply.set(chatId, data.text)
       lastWordsAt.set(chatId, Date.now())
       // Everything it said this turn: its screenshots may sit in an earlier message than the last.
@@ -1721,8 +1771,9 @@ export function watchConductor(
         }
         if (text && !isLimit && data.ok !== false && conductorOfWorker(getDb(), chatId)) {
           setSummary(getDb(), chatId, summaryOf(text))
-          // Conductor's note was about the turn before; the keeper looks at this one afresh.
-          setKeepNote(getDb(), chatId, '')
+          // Conductor's note was about the turn before; the keeper looks at this one afresh. A
+          // self-answer caught in THIS turn stays on the card until the next message.
+          if (!selfAnsweredTurn.delete(chatId)) setKeepNote(getDb(), chatId, '')
           // Where it stands now, from what it said: done only when it reported the task finished.
           // A hand mark set during this turn holds: only a new turn (a user event) clears it.
           if (!getHandMark(getDb(), chatId)) {
@@ -2682,7 +2733,7 @@ export function guardDelegation(
 
 /** What a follow-up carries when the agent's brief already has the status-line and ask rules. */
 export const RULES_REMINDER =
-  'As in your brief: end with one status line (DONE, NEEDS YOU: … with an ```ask block, or WAITING ON …); anything for the person goes in an ask block.'
+  'As in your brief: end with one status line (DONE, NEEDS YOU: … with an ```ask block, or WAITING ON …); anything for the person goes in an ask block. Never pick an option of your own ask block: only the person answers it, and a generic "continue" is never their answer.'
 
 /** Whether a message to this agent (its brief, usually) already carried these words. */
 function briefHas(chatId: string, marker: string): boolean {
@@ -4330,6 +4381,8 @@ export function registerConductorIpc(): void {
   // One question wherever it shows (main/asks.ts): the card, the agent's chat, Main's relayed copy.
   setOpenAskProbe(pendingAskOf)
   setAskChangedProbe(changed)
+  // An open Conductor approval holds every automatic nudge to that agent (person-wait.ts).
+  addPersonWaitApprovalProbe(hasOpenApprovalFor)
   registerAskIpc()
   // A heavy job started, finished or is waiting: that session's Conductor looks again.
   setGovernorChangeHandler((ids) => {

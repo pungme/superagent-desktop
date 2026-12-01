@@ -15,6 +15,7 @@
  * restarts; a message from the person starts a new count).
  */
 import { MAX_STALL_RESUMES } from './conductor-stall'
+import { NO_SELF_ANSWER } from './awaits-person'
 
 /** A restart longer than this ago is not "the app restarted under it": old work is not woken. */
 export const RESTART_WINDOW_MS = 12 * 60 * 60_000
@@ -138,9 +139,9 @@ const RESTART_WHY =
 export function restartMessage(worker: boolean): string {
   return worker
     ? `[Conductor] Continue from where you stopped: ${RESTART_WHY}. ` +
-        'Check what is still done, restart what you need, pick up your last step and finish the task. Stop only for a decision, a permission or access only the person can give (ask it as an ask block), and end with your status line.'
+        `Check what is still done, restart what you need, pick up your last step and finish the task. Stop only for a decision, a permission or access only the person can give (ask it as an ask block), and end with your status line. ${NO_SELF_ANSWER}`
     : `[Superagent] Continue from where you stopped: ${RESTART_WHY}. ` +
-        'Check what is still done, restart what you need, pick up your last step and finish the task.'
+        `Check what is still done, restart what you need, pick up your last step and finish the task. ${NO_SELF_ANSWER}`
 }
 
 /** The words that mark a restart resume (system-notice.ts reads them). */

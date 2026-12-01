@@ -1,5 +1,7 @@
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { conductorMarks } from '../conductor-store'
+import { addPersonWaitApprovalProbe, nudgeBlocked } from '../person-wait'
+import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatTexts } from '../store'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { duplicateChat } from '../chat-duplicate'
@@ -114,7 +116,9 @@ import {
   resolveInside
 } from '../files'
 import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
-import { gateIsMacOnly, resolveGate } from '../hooks'
+import { gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
+// A permission prompt the person has not answered: no automatic nudge goes to that agent.
+addPersonWaitApprovalProbe((chatId) => hasPendingGate(chatId))
 import { workspaceStatuses } from './status'
 import { isGenerating, logBus, record } from './log'
 import { isChatActive } from './reaper'
@@ -1667,6 +1671,15 @@ async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
   p: ChatSendParams & { source?: 'superagent' }
 ): Promise<Awaited<RpcResult>> {
+  // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
+  // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
+  // permission, or its question relayed and unanswered (2026-12-01, #124 answered its own "switch
+  // the Wi-Fi to DHCP?" after a nudge). One gate here, so no path can skip it (person-wait.ts).
+  const waiting = nudgeBlocked(chat.id, p.source)
+  if (waiting) {
+    agentLog('nudge-held', chat.id.slice(0, 8), `waits on the person (${waiting}): ${p.text.slice(0, 80).replace(/\s+/g, ' ')}`)
+    return fail('unavailable', `not sent: it waits on the person (${waiting})`)
+  }
   // First message on a git project, or a folder of them: cut this chat its own
   // copy, named from what was asked for. Without it a chat from the phone runs in the project folder,
   // beside whatever else is working there.

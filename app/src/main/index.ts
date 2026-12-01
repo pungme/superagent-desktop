@@ -186,6 +186,7 @@ import {
   restartPending
 } from './restart-resume'
 import { restartMessage } from '../shared/restart-resume'
+import { waitsOnPerson } from './person-wait'
 import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
 import { startMemoryWatch } from './memory-watch'
@@ -1263,7 +1264,8 @@ app.whenReady().then(async () => {
           generating: chatIsGenerating(chatId),
           handMarked: row?.handMarked ?? false,
           keepOff: row?.keepOff ?? false,
-          asks: pendingAskOf(chatId) !== undefined,
+          // An open ask, a NEEDS YOU line, a permission or a relayed question: the person's (person-wait.ts).
+          asks: pendingAskOf(chatId) !== undefined || waitsOnPerson(chatId) !== null,
           resumes: resumesOf(chatId)
         }
       },

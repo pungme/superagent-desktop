@@ -1,3 +1,4 @@
+import { NO_SELF_ANSWER } from '../../../shared/awaits-person'
 /**
  * When a chat restarts its own agent session after it ended unasked
  * (EasyChat's autoRestartRef).
@@ -18,4 +19,6 @@ export function shouldAutoRestart(recentRestarts: number): boolean {
 export const CARRY_ON_NUDGE =
   '(Superagent: your session ended unexpectedly in the middle of your last reply and has been ' +
   'restarted. Nothing the user said is missing. Check what you had already done, then carry on ' +
-  'from where you were cut off.)'
+  'from where you were cut off. ' +
+  NO_SELF_ANSWER +
+  ')'

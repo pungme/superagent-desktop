@@ -39,6 +39,7 @@ export type AgentState =
 export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | 'later'
 
 import { endsOnQuestion } from './ask-block'
+import { NO_SELF_ANSWER_RULE } from './awaits-person'
 
 export interface ReplyJudgement {
   state: ReplyState
@@ -60,7 +61,8 @@ export const STATE_RULES_VERSION = 8
  * anything").
  */
 export const ASK_RULE =
-  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing.'
+  'When you need a decision, a go or an answer from the person, end your message with an ```ask block (JSON: {"question": "...", "next": "what you will do once they choose, one line", "multiple": false, "options": [{"label": "...", "hint": "..."}]}) with 2-4 clickable options, the one you recommend first; the person can always type their own answer beside them. They answer from the Conductor list or their phone without opening your chat, so the question must say exactly what you want from them. Only an ask block reaches the person as something to answer: a question in plain text is not shown to them as one, and you wait for nothing. For a permission just run the tool: the person answers it on the approval card. When nothing needs them, ask nothing. ' +
+  NO_SELF_ANSWER_RULE
 
 /** The line every worker is asked to end its report with. */
 export const STATUS_LINE_RULE =
@@ -619,6 +621,10 @@ function agentStatusQuiet(
   saved: ReplyState | undefined,
   savedWhy: string | undefined
 ): AgentStatus {
+  // It picked an option of its own question without the person (2026-12-01, #124): the row says
+  // so until the next message, whatever its report claims.
+  if (i.keepNote && /^answered its own question\b/i.test(i.keepNote))
+    return { state: 'waiting', why: 'answered its own question' }
   // Something of its is still alive or about to happen: not done, whatever the words say.
   if (i.keeperPending) return { state: 'waiting', why: 'Conductor nudge' }
   // A follow-up it has not taken up yet: its last report is not the end of its work.

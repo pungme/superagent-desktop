@@ -21,7 +21,10 @@ describe('judgeIdle: is the job finished, does it need the person, or did it sto
   it('sends on a question it could answer itself', () => {
     const v = judgeIdle('The tests live in two folders. Should I put the new one in src/test?')
     expect(v.kind).toBe('continue')
-    expect(v.kind === 'continue' && v.nudge).toContain('Answer that yourself')
+    // It may settle what the task settles, never the person's question (2026-12-01, #124).
+    expect(v.kind === 'continue' && v.nudge).toContain('settle it')
+    expect(v.kind === 'continue' && v.nudge).toContain('do NOT answer it yourself')
+    expect(v.kind === 'continue' && v.nudge).not.toContain('pick the most reasonable option')
   })
 
   it('sends on "next I will…" with the list unfinished', () => {

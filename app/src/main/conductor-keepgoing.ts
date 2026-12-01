@@ -22,6 +22,14 @@ export interface KeeperDeps {
   db: () => Database.Database
   isGenerating: (chatId: string) => boolean
   hasOpenApproval: (chatId: string) => boolean
+  /**
+   * Why it waits on the person right now (an open ask block or NEEDS YOU line in its latest
+   * message, an open permission, its question relayed and unanswered), or null: person-wait.ts.
+   * Read from the store at the moment of deciding, never from the turn this keeper saw.
+   */
+  waitsOnPerson?: (chatId: string) => string | null
+  /** One line per decision in agents.log. */
+  log?: (chatId: string, what: string) => void
   /** Deliver text to a session as if the person typed it. */
   send: (chatId: string, text: string) => Promise<{ ok: boolean }>
   /** Say something to Main so it tells the person. */
@@ -103,7 +111,15 @@ export function createKeeper(deps: KeeperDeps): {
       return null
     }
 
-    const verdict = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
+    const waiting = deps.waitsOnPerson?.(chatId) ?? null
+    const judged = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
+    // The store's word wins over the reply this keeper saw: never a nudge while the person owes
+    // an answer (2026-12-01, #124).
+    const verdict: typeof judged =
+      waiting && judged.kind !== 'needs-person'
+        ? { kind: 'needs-person', why: `it waits on you (${waiting})` }
+        : judged
+    deps.log?.(chatId, `verdict ${verdict.kind}${verdict.kind === 'needs-person' ? `: ${verdict.why}` : ''}`)
     // Keeping it going would start more work on a Mac that is already loaded: look again later.
     if (verdict.kind === 'continue' && deps.loaded?.(chatId)) {
       const n = (loadWaits.get(chatId) ?? 0) + 1
@@ -130,7 +146,16 @@ export function createKeeper(deps: KeeperDeps): {
 
     if (decision.act === 'nudge') {
       nudging.set(chatId, Date.now())
+      // Looked at once more right before sending: an ask may have landed since.
+      const late = deps.waitsOnPerson?.(chatId) ?? null
+      if (late) {
+        deps.log?.(chatId, `nudge held: it waits on you (${late})`)
+        run.nudges = Math.max(0, run.nudges - 1)
+        run.awaiting = false
+        return { act: 'none' }
+      }
       const sent = await deps.send(chatId, decision.text)
+      deps.log?.(chatId, `nudge ${sent.ok ? 'sent' : 'not sent'}: ${decision.text.slice(0, 80)}`)
       if (!sent.ok) {
         nudging.delete(chatId)
         run.nudges = Math.max(0, run.nudges - 1)

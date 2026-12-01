@@ -19,6 +19,7 @@
  * once that window has passed and nothing started, so it never sends a second message on top.
  */
 import { endsMidWork, statusLine, waitsOnPerson } from './conductor-state'
+import { NO_SELF_ANSWER } from './awaits-person'
 
 /** A turn ended this long ago with nothing happening since: look at it. */
 export const STALL_AFTER_MS = 60_000
@@ -200,7 +201,7 @@ export function cutShort(
 export function stallMessage(why: string, limit = false): string {
   return (
     `[Conductor] Continue from where you stopped: ${limit ? 'your turn was cut by a usage limit' : why}. ` +
-    'Pick up your last step and finish the task. Stop only for a decision, a permission or access only the person can give (ask it as an ask block), and end with your status line.'
+    `Pick up your last step and finish the task. Stop only for a decision, a permission or access only the person can give (ask it as an ask block), and end with your status line. ${NO_SELF_ANSWER}`
   )
 }
 
