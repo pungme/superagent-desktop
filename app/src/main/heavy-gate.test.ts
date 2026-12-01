@@ -502,4 +502,17 @@ describe('heavy gate: limits that hold under load (2026-12-01, "6 of 2 in use")'
     await Promise.resolve()
     expect(b).toBe('granted')
   })
+
+  it('a second Xcode build waits the long wait on a Mac that is not idle, not 2 minutes', async () => {
+    const { gate, tick } = gateWith(Infinity, { busy: () => false, idle: () => false })
+    await gate.acquire(kjob('x1', 'xcode'))
+    let x2 = ''
+    void gate.acquire({ ...kjob('x2', 'xcode'), toolUseId: 'tu-x2' }).then((v) => (x2 = v))
+    tick(5 * 60_000)
+    await Promise.resolve()
+    expect(x2).toBe('')
+    tick(5 * 60_000)
+    await Promise.resolve()
+    expect(x2).toBe('timeout')
+  })
 })

@@ -742,7 +742,7 @@ unique and off macOS's). Add a new key to both.
   open) at a time (`kindCaps`; a capped job does not block the queue behind it), except while the Mac is idle
   (load < 1 × cores, the gate's `idle` dep: nothing waits, one past a limit per 5 s). A wait is shown on the card
   only after 10 s (`shownWaiting`), and after 2 min the job runs anyway (`late`), 10 min while the Mac is busy
-  (`maxWaitBusyMs`). **Limits that hold** (2026-12-01, popover "6 of 2 in use" at load 55, 11 agents working with a
+  (`maxWaitBusyMs`); a job held by a one-at-a-time cap (Xcode, e2e) waits the 10 min whenever the Mac is not idle (beta.88 on the user's Mac: five iOS agents each ran "anyway" after 2 min). **Limits that hold** (2026-12-01, popover "6 of 2 in use" at load 55, 11 agents working with a
   cap of 4): two e2e runs at once whatever the load (`kindCaps.e2e`, except idle); between idle and busy gated
   starts are paced one per `warmGapMs` (8 s) so a burst cannot outrun the 1-minute load; heavy work an agent runs
   WITHOUT a slot (a script's xcodebuild, a `node render.mjs` with headless Chrome + ffmpeg) is found in a light `ps`

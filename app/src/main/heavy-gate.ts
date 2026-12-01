@@ -184,8 +184,13 @@ export function createHeavyGate(deps: GateDeps): {
       next.grant('granted')
     }
     // Waited too long: run anyway (fail-open), and the card says so. Longer while the Mac is busy.
-    const maxWait = maxWaitFor(safe(deps.busy, false))
+    // A one-at-a-time kind (an Xcode build, an e2e run) waits the long wait whenever the Mac is not
+    // idle: on 2026-12-01 (beta.88) five iOS agents each ran "anyway" after 2 min and two builds overlapped.
+    const busyNow = safe(deps.busy, false)
+    const idleNow = isIdle()
     for (let i = queue.length - 1; i >= 0; i--) {
+      const capped = capKeys(queue[i].job).length > 0
+      const maxWait = maxWaitFor(busyNow || (capped && !idleNow))
       if (t - queue[i].job.since >= maxWait) {
         const [late] = queue.splice(i, 1)
         start(late.job, t, true)
