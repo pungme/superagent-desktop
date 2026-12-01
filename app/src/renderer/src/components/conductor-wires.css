@@ -251,22 +251,8 @@
     animation-timeline: auto, view(block var(--fade-at) 0px);
     animation-range: normal, exit -18px exit 100%;
   }
-  @media (prefers-reduced-motion: no-preference) {
-    .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot.cr-dot:not(.shift) {
-      animation:
-        cr-hero-dot 1.6s ease-in-out infinite,
-        cr-wire-fade linear both;
-      animation-timeline: auto, view(block var(--fade-at) 0px);
-      animation-range: normal, exit -18px exit 100%;
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot.cr-dot {
-      animation: cr-wire-fade linear both;
-      animation-timeline: view(block var(--fade-at) 0px);
-      animation-range: exit -18px exit 100%;
-    }
-  }
+  /* A working card's dot pulses on its ::before (agent-cards.css), so the dot itself keeps only
+     the fade. */
 }
 @keyframes cr-wire-fade {
   to {

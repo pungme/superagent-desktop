@@ -15,7 +15,9 @@ describe('capacity', () => {
     const base = { queue: [{ since: 0 }], sample: { load1: 0, cores: 18 }, holdBack: true, lastStartAt: 0, now: 100_000 }
     expect(nextFromQueue({ ...base, room: false })).toBeNull()
     expect(nextFromQueue({ ...base, room: true })).toEqual({ since: 0 })
-    expect(nextFromQueue({ ...base, room: false, now: 21 * 60_000 })).toEqual({ since: 0 })
+    // Room is the cap: 20 min (the load's longest wait) is not enough, 45 is.
+    expect(nextFromQueue({ ...base, room: false, now: 21 * 60_000 })).toBeNull()
+    expect(nextFromQueue({ ...base, room: false, now: 45 * 60_000 })).toEqual({ since: 0 })
     expect(nextFromQueue(base)).toEqual({ since: 0 })
   })
   it('the receipt points at warm agents', () => {

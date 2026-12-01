@@ -272,10 +272,18 @@ const kjob = (
 })
 
 describe('heavy gate: kind caps and ungated kinds (load-policy.ts)', () => {
-  it('headless e2e runs are ordinary jobs: no cap', async () => {
+  it('two headless e2e runs at once, a third waits (no slot limit needed)', async () => {
     const { gate } = fake(Infinity)
     expect(await gate.acquire(kjob('h1', 'e2e', false))).toBe('granted')
     expect(await gate.acquire(kjob('h2', 'e2e', false))).toBe('granted')
+    let h3 = ''
+    void gate.acquire(kjob('h3', 'e2e', false)).then((v) => (h3 = v))
+    await Promise.resolve()
+    expect(h3).toBe('')
+    expect(await gate.acquire(kjob('t1', 'test'))).toBe('granted')
+    gate.releaseTool('tu-h1')
+    await Promise.resolve()
+    expect(h3).toBe('granted')
   })
 
   it('one windowed e2e and one Xcode build at a time, while other kinds run', async () => {
@@ -404,5 +412,94 @@ describe('heavy gate: an idle Mac never keeps a job waiting', () => {
     await Promise.resolve()
     expect(b).toBe('timeout')
     expect(gate.stateOf('b')).toEqual({ slot: 'running', kind: 'test', ahead: 0, late: true })
+  })
+})
+
+describe('heavy gate: limits that hold under load (2026-12-01, "6 of 2 in use")', () => {
+  const gateWith = (
+    slots: number,
+    extra: Partial<Parameters<typeof createHeavyGate>[0]> = {}
+  ): { gate: ReturnType<typeof createHeavyGate>; tick: (ms: number) => void; logs: string[] } => {
+    let t = 0
+    let timers: { at: number; fn: () => void }[] = []
+    const logs: string[] = []
+    const gate = createHeavyGate({
+      slots: () => slots,
+      now: () => t,
+      setTimer: (fn, ms) => {
+        const x = { at: t + ms, fn }
+        timers.push(x)
+        return x
+      },
+      clearTimer: (x) => (timers = timers.filter((y) => y !== x)),
+      log: (c, w) => logs.push(`${c} ${w}`),
+      ...extra
+    })
+    const tick = (ms: number): void => {
+      const end = t + ms
+      for (;;) {
+        const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]
+        if (!due) break
+        t = due.at
+        timers = timers.filter((x) => x !== due)
+        due.fn()
+      }
+      t = end
+    }
+    return { gate, tick, logs }
+  }
+
+  it('while busy a job waits up to 10 minutes, not 2, before it runs anyway', async () => {
+    const { gate, tick, logs } = gateWith(1, { busy: () => true })
+    await gate.acquire(kjob('a', 'test'))
+    let b = ''
+    void gate.acquire(kjob('b', 'test')).then((v) => (b = v))
+    tick(3 * 60_000)
+    await Promise.resolve()
+    expect(b).toBe('')
+    tick(7 * 60_000)
+    await Promise.resolve()
+    expect(b).toBe('timeout')
+    expect(logs.at(-1)).toMatch(/^b test ran anyway after 600 s/)
+  })
+
+  it('heavy work under an agent without a slot takes a slot (a render, a script-run Xcode build)', async () => {
+    const seen: { chatId: string; kind: 'e2e' | 'xcode' }[] = [{ chatId: 'render', kind: 'e2e' }]
+    const { gate } = gateWith(2, { untracked: () => seen })
+    expect(await gate.acquire(kjob('a', 'test'))).toBe('granted')
+    let b = ''
+    void gate.acquire(kjob('b', 'build')).then((v) => (b = v))
+    await Promise.resolve()
+    expect(b).toBe('') // 1 gated + 1 seen in ps = 2 slots
+    // The script's Xcode build also fills the Xcode cap.
+    seen.push({ chatId: 'ios', kind: 'xcode' })
+    let x = ''
+    void gate.acquire({ ...kjob('x', 'xcode'), toolUseId: 'tu-x' }).then((v) => (x = v))
+    await Promise.resolve()
+    expect(x).toBe('')
+    seen.length = 0
+    gate.recheck()
+    await Promise.resolve()
+    expect(b).toBe('granted')
+  })
+
+  it("an agent's own gated job covers what runs under it (not counted twice)", async () => {
+    const { gate } = gateWith(2, { untracked: () => [{ chatId: 'a', kind: 'test' }] })
+    expect(await gate.acquire(kjob('a', 'test'))).toBe('granted')
+    expect(await gate.acquire(kjob('b', 'test'))).toBe('granted')
+  })
+
+  it('between idle and busy, starts are paced so a burst cannot outrun the load average', async () => {
+    const { gate, tick } = gateWith(Infinity, { warm: () => true })
+    expect(await gate.acquire(kjob('a', 'test'))).toBe('granted')
+    let b = ''
+    void gate.acquire(kjob('b', 'build')).then((v) => (b = v))
+    await Promise.resolve()
+    expect(b).toBe('')
+    // A typecheck never waits for the pacing.
+    expect(await gate.acquire(kjob('tc', 'typecheck'))).toBe('granted')
+    tick(10_000)
+    await Promise.resolve()
+    expect(b).toBe('granted')
   })
 })

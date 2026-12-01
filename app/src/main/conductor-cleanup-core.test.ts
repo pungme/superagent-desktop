@@ -475,10 +475,23 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     expect(recall(db, 'w1', { kind: 'history' })[0].text).toContain('Folder cleaned up')
   })
 
-  it('a Done agent too, once idle past the grace', async () => {
+  it('an open Done agent keeps its warm folder on a scheduled run; Clean up now takes it', async () => {
     const wt = worktree('done-idle')
     const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 1 })
+    expect((await folders(30 * 60_000)).cleaned).toEqual([])
+    expect((await folders(0)).cleaned).toEqual([])
+    expect(existsSync(wt)).toBe(true)
+    expect(cwdOf(id)).toBe(wt)
+    expect((await folders(null)).cleaned.map((c) => c.chatId)).toEqual([id])
+  })
+
+  it('a Done agent loses its folder once it is closed (and the grace has passed)', async () => {
+    const wt = worktree('done-then-closed')
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 1 })
+    expect((await folders(0)).cleaned).toEqual([])
+    db.prepare('UPDATE chats SET conductorClosedAt = ? WHERE id = ?').run(NOW - 31 * 60_000, id)
     expect((await folders(30 * 60_000)).cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
   })
 
   it('waits for the grace', async () => {
@@ -611,7 +624,7 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
   it('the slow layer later removes the record of a Done agent whose folder the fast layer took', async () => {
     const wt = worktree('two-step')
     const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 40 })
-    await folders()
+    await folders(null)
     expect(cwdOf(id)).toBeNull()
     const slow = await applyCleanup(db, 30, { ...deps(), wasCleaned: (c) => c === id }, null)
     expect(slow.removed.map((x) => x.chatId)).toEqual([id])

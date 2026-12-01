@@ -17,6 +17,7 @@ import { recall, remember } from './conductor-store'
 import {
   clockStart,
   folderDue,
+  folderTakes,
   historyLine,
   isDue,
   judgeWorktree,
@@ -894,9 +895,10 @@ interface FolderRow {
 }
 
 /**
- * Finished agents that still have a folder: closed ones, and Done ones (idle, reported back, not
- * running). With `graceMs` (not null) only those that waited long enough; null takes all of them
- * (the manual Clean up now).
+ * Finished agents that still have a folder: closed ones, and (only for the person's Clean up now,
+ * `graceMs` null) Done ones (idle, reported back, not running): a scheduled run leaves an open Done
+ * agent its warm folder for its next message (`folderTakes`). With `graceMs` (not null) only those
+ * that waited long enough.
  */
 export function folderCandidates(
   db: Db,
@@ -934,6 +936,8 @@ export function folderCandidates(
       cwd: r.cwd,
       state: closed ? 'closed' : 'done'
     }
+    // An open Done agent keeps its warm folder; only the person's Clean up now (graceMs null) takes it.
+    if (!folderTakes(c.state, graceMs == null)) continue
     if (graceMs != null && !folderDue(c, graceMs, now)) continue
     out.push(c)
   }

@@ -30,7 +30,14 @@ function overlaps(a: DOMRect, b: DOMRect): boolean {
   return w > MIN_OVERLAP && h > MIN_OVERLAP
 }
 
+/** Live, so "is there any pane" costs nothing: this runs on every DOM change, and a streaming reply
+ *  changes the DOM on every token (a querySelectorAll over the whole page each time, plus a forced
+ *  layout, showed in the renderer's profile with 11 agents working). */
+let hostList: HTMLCollectionOf<Element> | null = null
+
 function paneHosts(): HTMLElement[] {
+  hostList ??= document.getElementsByClassName('browser-host')
+  if (hostList.length === 0) return []
   return [...document.querySelectorAll<HTMLElement>('.browser-host[data-pane-id]')].filter((h) => {
     const r = h.getBoundingClientRect()
     return r.width > MIN_OVERLAP && r.height > MIN_OVERLAP
@@ -186,8 +193,7 @@ function shown(el: HTMLElement): boolean {
  */
 const stacked = new Set<HTMLElement>()
 
-function noteStacked(root: Element): void {
-  const hosts = paneHosts()
+function noteStacked(root: Element, hosts: HTMLElement[] = paneHosts()): void {
   if (hosts.length === 0) return
   for (const el of offenders(root, hosts)) stacked.add(el)
 }
@@ -259,11 +265,14 @@ export function startAutoOverlayLock(enter: () => void, exit: () => void): () =>
   const observer = new MutationObserver((records) => {
     // What arrived, and what changed its look (a class or style flip is how a
     // dialog kept in the tree is shown): the only places a new overlay can be.
-    for (const r of records) {
-      if (r.type === 'attributes' && r.target instanceof Element) noteStacked(r.target)
-      for (const node of r.addedNodes) if (node instanceof Element) noteStacked(node)
-    }
-    schedule()
+    // The panes once per batch (a streamed token is many records), and nothing more without one.
+    const hosts = paneHosts()
+    if (hosts.length > 0)
+      for (const r of records) {
+        if (r.type === 'attributes' && r.target instanceof Element) noteStacked(r.target, hosts)
+        for (const node of r.addedNodes) if (node instanceof Element) noteStacked(node, hosts)
+      }
+    if (hosts.length > 0 || held || stacked.size > 0) schedule()
   })
   observer.observe(document.body, {
     childList: true,

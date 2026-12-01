@@ -1,3 +1,4 @@
+import { spawnCopyPlan } from '../shared/copy-plan'
 import {
   pickLead,
   stripAgents,
@@ -7,7 +8,7 @@ import {
 import { bestAccount, earliestReset } from '../shared/account-limits'
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
 import { cardImages } from '../shared/card-images'
-import { LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
+import { ACTIVE_MAX, LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -1356,7 +1357,8 @@ export function watchConductor(
     isLimitText: (text) => isLimitReply(text),
     onLimit: (chatId) => checkMovedOffLimit(chatId),
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
-    loaded: () => macIsLoaded(),
+    // Busy Mac, or the most agents of its project already working: the nudge waits.
+    loaded: (chatId) => macIsLoaded() || !roomFor(chatId),
     delayMs: keepDelayMs
   })
   // Behind the keeper: an agent still idle a minute later with its work cut short is resumed.
@@ -1364,6 +1366,7 @@ export function watchConductor(
   stall = createStallWatcher({
     now: () => Date.now(),
     facts: stallFacts,
+    room: (chatId) => roomFor(chatId) && !macIsLoaded(),
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
@@ -2215,6 +2218,23 @@ function activeAgents(workspaceId: string): number {
   }
 }
 
+/**
+ * May this worker start a turn now without going past ACTIVE_MAX in its project? Yes when it is working
+ * already (a turn of its own), or is not a Conductor worker. 2026-12-01: 11 agents were working with a
+ * cap of 4, because only spawns were counted: sends to idle agents, keep-going nudges and stall resumes
+ * started turns past it.
+ */
+export function roomFor(chatId: string): boolean {
+  try {
+    if (activeNow(chatId)) return true
+    const c = conductorOfWorker(getDb(), chatId)
+    if (!c) return true
+    return hasRoom(activeAgents(c.workspaceId))
+  } catch {
+    return true
+  }
+}
+
 export const spawnQueue = createSpawnQueue({
   room: (ws) => hasRoom(activeAgents(ws)),
   sample: loadSample,
@@ -2824,6 +2844,15 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
+      // A research / review agent that only reads starts in the project's checkout and gets its
+      // worktree when it first writes (shared/copy-plan.ts; a folder of repos already starts as links).
+      if (spawnCopyPlan({ icon, brief: rawTask }) === 'lazy') {
+        const { copyKind } = await import('./chat-copy')
+        if (copyKind(project.path) === 'repo') {
+          const { markLazyCopy } = await import('./lazy-copy')
+          markLazyCopy(chatId)
+        }
+      }
       setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       // What the person will see it as: its ticket key from the title or the brief, else #N.
@@ -2885,14 +2914,45 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     {
       description:
         "Send a follow-up or an instruction to one of this project's sessions, as the person would type it there. Say which session you sent it to when you answer.",
-      inputSchema: { ...sessionRef, text: z.string().min(1).max(8000) }
+      inputSchema: {
+        ...sessionRef,
+        text: z.string().min(1).max(8000),
+        now: z
+          .boolean()
+          .optional()
+          .describe('Send even though the most agents are already working (only when the person wants it now)')
+      }
     },
-    async ({ ticket, key, chatId, text: rawText }) => {
+    async ({ ticket, key, chatId, text: rawText, now: sendNow }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const guarded = guardDelegation(now().chatId, rawText, s.chatId)
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
+      // About ACTIVE_MAX agents at once counts sends too: a message that would start an idle agent
+      // while the most are working waits (held like a spawn, after anything already held for it).
+      const active = activeAgents(ws)
+      if (!sendNow && !activeNow(s.chatId) && !hasRoom(active)) {
+        try {
+          const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number })
+          const task = prev.task ? `${prev.task}\n\n${text}` : text
+          kvSet(HELD_KEY + s.chatId, JSON.stringify({ task, since: prev.since ?? Date.now() }))
+          spawnQueue.hold({ chatId: s.chatId, workspaceId: ws, since: prev.since })
+          if (s.closedAt != null) {
+            reopenSession(getDb(), s.chatId)
+            refresh()
+          }
+          const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+          return said(
+            `Queued: ${active} agents are already working (the most is ${ACTIVE_MAX}). Your message to ${label} is held and goes by itself when one finishes. ` +
+              'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
+            false,
+            s.chatId
+          )
+        } catch {
+          // could not keep it: send it now rather than lose it
+        }
+      }
       // Held for the load: Main means it now. Its brief goes first, then this.
       if (spawnQueue.isHeld(s.chatId)) await spawnQueue.release(s.chatId)
       // Work for a finished session goes to it: bring it back first rather than refuse.

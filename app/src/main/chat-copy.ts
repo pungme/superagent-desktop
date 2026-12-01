@@ -38,6 +38,7 @@ import {
   type SetMember
 } from './repo-set'
 import { removeMetaOf, removeShellFolder } from './leftover-folder'
+import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, setChatCwd, takePendingBranch } from './store'
 import { broadcastToWindows } from './util'
 
@@ -266,7 +267,7 @@ async function cutRepoNow(setPath: string, name: string): Promise<CutResult> {
     return { ok: false, reason: 'error', detail: 'git could not make a worktree of it.' }
   }
   // Warm the copy's incremental caches from the main checkout's (build-cache.ts), in the background.
-  void import('./build-cache').then((m) => m.seedBuildCaches(repo, made.path)).catch(() => undefined)
+  seedInBackground(repo, made.path)
   // The repo's project now has a branch row, and this chat a repo chip.
   broadcastToWindows('projects:changed', {})
   // The chat's Worktrees pill counts it (see chatCopies): there to be looked at,
@@ -369,7 +370,16 @@ export async function ensureChatBranch(projectPath: string, hint: string): Promi
       ? { newBranch: await freeBranchName([{ repo: projectPath }], name), autoName: true }
       : undefined
   )
+  // Warm the copy's caches (tsbuildinfo, iOS DerivedData) from the main checkout's, in the background.
+  if (wt) seedInBackground(projectPath, wt.path)
   return wt?.path ?? null
+}
+
+/** build-cache.ts's seeding, never waited for and never failing the cut. */
+function seedInBackground(mainRoot: string, copyRoot: string): void {
+  void import('./build-cache')
+    .then((m) => m.seedBuildCaches(mainRoot, copyRoot))
+    .catch(() => undefined)
 }
 
 /**
@@ -399,6 +409,7 @@ export async function cutChatBranch(
     return null
   }
   setChatCwd(chatId, cwd)
+  noteLazyCut(chatId)
   try {
     onCut?.(chatId, cwd)
   } catch {

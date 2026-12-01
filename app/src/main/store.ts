@@ -31,6 +31,8 @@ import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
+import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
+import { healthLog } from './health'
 
 /**
  * Superagent persistence: groups → workspaces → tabs.
@@ -84,7 +86,16 @@ const COLORS = ['#8b8ff8', '#6ee7b7', '#fbbf24', '#f472b6', '#60a5fa', '#fb923c'
 
 export function initStore(): void {
   const dbPath = join(app.getPath('userData'), 'cove.db')
-  db = new Database(dbPath)
+  // Tried again on start-up (registerStoreIpc): a connection left from a failed try goes first.
+  if (db?.open)
+    try {
+      db.close()
+    } catch {
+      // already unusable
+    }
+  // Another program on the file (a backup, a copy tool) is waited out, at open and at every write
+  // later, instead of failing (sqlite-retry.ts).
+  db = rideOutOtherPrograms(new Database(dbPath, { timeout: 5000 }), { log: healthLog })
   db.pragma('journal_mode = WAL')
   db.exec(`
     CREATE TABLE IF NOT EXISTS groups (
@@ -2275,8 +2286,18 @@ export function removeCalendarEvent(id: string): void {
 }
 
 export async function registerStoreIpc(): Promise<void> {
-  initStore()
-  await transcriptRequest('barrier')
+  // Another program holding the files for a moment (sqlite3 .backup, a copy, a long read) is not
+  // a reason to stop: tried again for ~8 s before index.ts says anything.
+  await retryAsync(
+    async () => {
+      initStore()
+      await transcriptRequest('barrier')
+    },
+    {
+      budgetMs: 8000,
+      onRetry: (err, n) => healthLog(`store open try ${n} failed (${(err as Error)?.message ?? err}); trying again`)
+    }
+  )
 
   // Ensuring the ungrouped section here means the sidebar always has somewhere
   // to draw a project with no group — including installs made before there

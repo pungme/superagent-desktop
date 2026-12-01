@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   DAY_MS,
   DONE_FLOOR_MS,
+  fastForwardDecision,
+  folderTakes,
   clockStart,
   folderDue,
   folderGraceMs,
@@ -194,6 +196,21 @@ describe('the fast layer (a finished agent folder)', () => {
     const done = { state: 'done' as const, closedAt: null, updatedAt: now - 60_000 }
     expect(folderDue(done, 0, now)).toBe(false)
     expect(folderDue({ ...done, updatedAt: now - DONE_FLOOR_MS }, 0, now)).toBe(true)
+  })
+  it('takes closed agents; an open Done agent keeps its warm folder unless the person cleans up now', () => {
+    expect(folderTakes('closed', false)).toBe(true)
+    expect(folderTakes('done', false)).toBe(false)
+    expect(folderTakes('done', true)).toBe(true)
+  })
+  it('fast-forwards a kept folder only when clean, on a branch and fully in main', () => {
+    const ok = { dirty: false, onBranch: true, headInMain: true, current: false }
+    expect(fastForwardDecision(ok)).toBe('ff')
+    expect(fastForwardDecision({ ...ok, current: true })).toBe('current')
+    expect(fastForwardDecision({ ...ok, dirty: true })).toBe('keep')
+    expect(fastForwardDecision({ ...ok, dirty: null })).toBe('keep')
+    expect(fastForwardDecision({ ...ok, onBranch: false })).toBe('keep')
+    expect(fastForwardDecision({ ...ok, headInMain: false })).toBe('keep')
+    expect(fastForwardDecision({ ...ok, headInMain: null })).toBe('keep')
   })
   it('only rebuildable ignored files may be lost; a .env or notes may not', () => {
     expect(isRebuildable('node_modules/')).toBe(true)

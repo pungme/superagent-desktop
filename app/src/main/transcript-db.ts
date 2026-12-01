@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
+import { rideOutOtherPrograms } from './sqlite-retry'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
 
 export const TRANSCRIPT_SCHEMA = `
@@ -19,20 +20,21 @@ export class TranscriptDatabase {
   readonly db: Database.Database
   private legacy: Database.Database
   constructor(path: string, legacyPath: string) {
-    this.db = new Database(path)
+    // Another program on the files (a backup, a copy) is waited out rather than failing a save.
+    this.db = rideOutOtherPrograms(new Database(path, { timeout: 5000 }))
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('synchronous = FULL')
     this.db.exec(TRANSCRIPT_SCHEMA)
     // Upgrade pre-beta.60 metadata layout once, off the main thread and before app startup.
     // The transaction retains the original blob in chat_data; never delete the only copy.
-    const upgrade = new Database(legacyPath)
+    const upgrade = rideOutOtherPrograms(new Database(legacyPath, { timeout: 5000 }))
     upgrade.exec('CREATE TABLE IF NOT EXISTS chat_data(id TEXT PRIMARY KEY, data TEXT NOT NULL)')
     upgrade.transaction(() => {
       upgrade.exec("INSERT OR IGNORE INTO chat_data SELECT id,data FROM chats WHERE data NOT IN ('', '[]')")
       upgrade.exec("UPDATE chats SET data='' WHERE data NOT IN ('', '[]') AND EXISTS (SELECT 1 FROM chat_data d WHERE d.id=chats.id AND d.data=chats.data)")
     })()
     upgrade.close()
-    this.legacy = new Database(legacyPath, { readonly: true })
+    this.legacy = rideOutOtherPrograms(new Database(legacyPath, { readonly: true, timeout: 5000 }))
   }
   private state(id: string): { revision: number; length: number; operation: string | null } | undefined {
     return this.db.prepare('SELECT revision, length, operation FROM transcripts WHERE id=?').get(id) as ReturnType<TranscriptDatabase['state']>

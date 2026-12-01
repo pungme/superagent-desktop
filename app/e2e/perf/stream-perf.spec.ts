@@ -202,6 +202,7 @@ test('main process under live load: N agents streaming, Conductor on screen', as
   const tmp = mkdtempSync(join(tmpdir(), 'cove-stream-'))
   const data = join(tmp, 'data')
   execFileSync('cp', ['-cR', DATA!, data])
+  execFileSync('chmod', ['-R', 'u+w', data]) // a read-only source copy stays read-only
   const replay = join(tmp, 'replay')
   mkdirSync(replay)
   const replays = prepareReplays(replay, AGENTS)
@@ -257,6 +258,7 @@ test('main process under live load: N agents streaming, Conductor on screen', as
       { name: top.name, n: AGENTS }
     )
     report.project = `${top.name} (${picked.total} agents, ${picked.ids.length} streaming)`
+    console.log('STREAMPERF ids', JSON.stringify({ opened: picked.ids[0], ws: picked.ws }))
     await page.getByTestId('sidebar-conductor-row').filter({ hasText: top.name }).first().locator('.sidebar-conductor-name').click()
     await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
       timeout: 30_000
@@ -287,6 +289,11 @@ test('main process under live load: N agents streaming, Conductor on screen', as
       wc.send = (ch: unknown, ...rest: unknown[]) => {
         const k = String(ch).replace(/:[0-9a-f-]{8,}$/i, ':<id>')
         m.sends[k] = (m.sends[k] ?? 0) + 1
+        const cid = (rest[0] as { chatId?: string } | undefined)?.chatId
+        if (k === 'chat:appended' && typeof cid === 'string') {
+          const kk = `${k}#${cid.slice(0, 8)}`
+          m.sends[kk] = (m.sends[kk] ?? 0) + 1
+        }
         send(ch, ...rest)
       }
       const handlers = (
@@ -296,6 +303,11 @@ test('main process under live load: N agents streaming, Conductor on screen', as
         for (const [ch, fn] of handlers) {
           handlers.set(ch, (...a: unknown[]) => {
             m.invokes[ch] = (m.invokes[ch] ?? 0) + 1
+            // Which chats re-read or save their whole transcript.
+            if ((ch === 'chat:load-snapshot' || ch === 'chat:save-patch') && typeof a[1] === 'string') {
+              const k = `${ch}#${(a[1] as string).slice(0, 8)}`
+              m.invokes[k] = (m.invokes[k] ?? 0) + 1
+            }
             return fn(...a)
           })
         }
@@ -341,8 +353,52 @@ test('main process under live load: N agents streaming, Conductor on screen', as
           s.post('Profiler.setSamplingInterval', { interval: 1000 })
           s.post('Profiler.start')
         })
+      // The renderer too: its JS profile, and a timeline trace of the native work JS profiles show
+      // as "(program)" (style, layout, paint, animations), summed by event name.
+      const cdp = profile ? await page.context().newCDPSession(page) : null
+      const trace: { name: string; dur?: number; ph: string }[] = []
+      if (cdp) {
+        await cdp.send('Profiler.enable')
+        await cdp.send('Profiler.setSamplingInterval', { interval: 1000 })
+        await cdp.send('Profiler.start')
+        cdp.on('Tracing.dataCollected', (e: { value: { name: string; dur?: number; ph: string }[] }) => {
+          for (const x of e.value) if (x.ph === 'X' && x.dur) trace.push(x)
+        })
+        await cdp.send('Tracing.start', {
+          categories: 'devtools.timeline,disabled-by-default-devtools.timeline,blink,cc,viz',
+          options: 'record-continuously'
+        } as never)
+      }
       await page.waitForTimeout(ms)
       const b = await sample()
+      let traceTop = ''
+      let animations = 0
+      let animNames = ''
+      if (cdp) {
+        const r = (await cdp.send('Profiler.stop')) as { profile: unknown }
+        writeFileSync(profile!.replace('main-', 'renderer-'), JSON.stringify(r.profile))
+        const done = new Promise<void>((res) => cdp.once('Tracing.tracingComplete', () => res()))
+        await cdp.send('Tracing.end')
+        await done
+        const by: Record<string, number> = {}
+        for (const x of trace) by[x.name] = (by[x.name] ?? 0) + x.dur! / 1000
+        traceTop = Object.entries(by)
+          .sort((x, y) => y[1] - x[1])
+          .slice(0, 25)
+          .map(([k, v]) => `${k}=${Math.round(v / (ms / 1000))}ms/s`)
+          .join(' ')
+        ;[animations, animNames] = await page.evaluate(() => {
+          const run = document.getAnimations().filter((x) => x.playState === 'running')
+          const n: Record<string, number> = {}
+          for (const a of run) {
+            const t = (a.effect as KeyframeEffect | null)?.target as Element | null
+            const k = `${(a as CSSAnimation).animationName ?? 'js'}@${t?.className?.toString().split(' ')[0] ?? '?'}`
+            n[k] = (n[k] ?? 0) + 1
+          }
+          return [run.length, Object.entries(n).map(([k, v]) => `${k}×${v}`).join(' ')] as const
+        })
+        await cdp.detach()
+      }
       if (profile) {
         const prof = await ev(
           app,
@@ -390,7 +446,7 @@ test('main process under live load: N agents streaming, Conductor on screen', as
       const top = (o: Record<string, number>): string =>
         Object.entries(o)
           .sort((x, y) => y[1] - x[1])
-          .slice(0, 8)
+          .slice(0, 14)
           .map(([k, v]) => `${k}=${Math.round((v / sec) * 10) / 10}/s`)
           .join(' ')
       const row = {
@@ -407,6 +463,9 @@ test('main process under live load: N agents streaming, Conductor on screen', as
         sendsPerSec:
           Math.round((Object.values(m.sends).reduce((x, y) => x + y, 0) / sec) * 10) / 10,
         thumbnailsPerSec: Math.round(((m.invokes['files:thumbnail'] ?? 0) / sec) * 10) / 10,
+        animations,
+        animNames,
+        traceTop,
         topSends: top(m.sends),
         topInvokes: top(m.invokes)
       }
@@ -415,6 +474,9 @@ test('main process under live load: N agents streaming, Conductor on screen', as
     }
 
     await page.waitForTimeout(Number(process.env.STREAM_SETTLE_MS || 10_000))
+    // An A/B experiment: extra css for the whole run (STREAM_CSS='.x { animation: none !important }').
+    if (process.env.STREAM_CSS)
+      await page.addStyleTag({ content: process.env.STREAM_CSS })
     const idle = await phase('Conductor on screen, nothing streaming', IDLE_MS)
     // The person watches one of them: its card opened, its real chat docked beside Main, and its
     // message sent from there, so the window owns that agent and draws every delta (as when someone
@@ -422,11 +484,29 @@ test('main process under live load: N agents streaming, Conductor on screen', as
     const watch = process.env.STREAM_OPEN !== '0'
     if (watch) {
       const card = page.locator(
-        `[data-testid=conductor-panel]:visible .cr[data-chat="${picked.ids[0]}"]`
+        `[data-testid=conductor-panel]:visible .cr[data-chat="${picked.ids[0]}"] .cr-open`
       )
-      await card.first().click({ timeout: 20_000 })
+      // On its left edge: the hover actions sit over the middle of a narrow card.
+      await card.first().click({ timeout: 20_000, position: { x: 24, y: 12 } })
       const box = page.getByTestId('agent-docked-chat').locator('textarea').first()
-      await box.click({ timeout: 20_000 })
+      await box.click({ timeout: 20_000 }).catch(async (e) => {
+        if (OUT) await page.screenshot({ path: join(OUT, 'open-failed.png') })
+        console.log(
+          'STREAMPERF open-failed',
+          await page.evaluate(() =>
+            JSON.stringify(
+              [...document.querySelectorAll('[data-testid=agent-docked-chat], .workspace-view')].map((e) => ({
+                cls: e.className,
+                desk: (e as HTMLElement).dataset.desk,
+                r: e.getBoundingClientRect().toJSON(),
+                ta: e.querySelectorAll('textarea').length,
+                html: e.innerHTML.length
+              }))
+            )
+          )
+        )
+        throw e
+      })
       await box.fill('Keep going.')
       await box.press('Enter')
       if (OUT && process.env.STREAM_SHOT_OPEN) {

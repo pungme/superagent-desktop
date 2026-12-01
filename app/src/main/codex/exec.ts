@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { lowerAgentPriority } from '../agent-priority'
 import os from 'os'
 import { agentEnv, findCodex } from '../claude-cli'
 import { killProcessTree, trackOneShot, DETACH_FOR_TREE_KILL } from '../kill-tree'
@@ -64,6 +65,7 @@ export function codexExec(prompt: string, opts: CodexExecOptions = {}): Promise<
       detached: DETACH_FOR_TREE_KILL
     })
     trackOneShot(proc)
+    lowerAgentPriority(proc.pid)
 
     const events: Record<string, unknown>[] = []
     let out = ''

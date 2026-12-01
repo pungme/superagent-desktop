@@ -20,12 +20,18 @@ vi.mock('electron', () => ({
   nativeImage: {},
   BrowserWindow: { getAllWindows: () => [] }
 }))
-const chats = new Map<string, { cwd?: string }>()
+const chats = new Map<string, { cwd?: string; workspaceId?: string; title?: string }>()
+const kv = new Map<string, string>()
+const workspaces = new Map<string, { path: string }>()
 vi.mock('./store', () => ({
   chatIdByCwd: (cwd: string) => [...chats].find(([, c]) => c.cwd === cwd)?.[0] ?? null,
   getChat: (id: string) => chats.get(id),
-  setChatCwd: (id: string, cwd: string) => chats.set(id, { cwd }),
-  takePendingBranch: () => true
+  setChatCwd: (id: string, cwd: string) => chats.set(id, { ...chats.get(id), cwd }),
+  takePendingBranch: () => true,
+  getWorkspace: (id: string) => workspaces.get(id),
+  kvGet: (k: string) => kv.get(k),
+  kvSet: (k: string, v: string) => void kv.set(k, v),
+  kvDel: (k: string) => void kv.delete(k)
 }))
 const sent: { channel: string; payload: unknown }[] = []
 vi.mock('./util', () => ({
@@ -58,6 +64,7 @@ import {
   setMetaPath
 } from './repo-set'
 import { copyBeforeWrite, writesFiles } from './copy-on-write'
+import { lazyState, markLazyCopy } from './lazy-copy'
 
 // Real git, in a throwaway folder. Everything here is about what ends up on
 // disk and in each repo's history, which a mock of git could only agree with.
@@ -110,6 +117,8 @@ beforeEach(() => {
   // realpath: macOS hands out /var/… and git answers /private/var/….
   root = realpathSync(mkdtempSync(join(tmpdir(), 'sa-set-')))
   chats.clear()
+  kv.clear()
+  workspaces.clear()
 })
 afterEach(() => {
   rmSync(root, { recursive: true, force: true })
@@ -622,6 +631,76 @@ describe('a project that is one repo', () => {
     expect(subjects(api)).toEqual(['Fix login', 'first'])
     expect(await removeCopy(api, b!)).toBe(true)
     expect(branches(api)).toEqual(['main'])
+  })
+})
+
+describe('a read-only chat in a one-repo project (lazy copy)', () => {
+  function lazyChat(): string {
+    const api = repo('api', { 'src/a.ts': 'export const a = 1\n' })
+    workspaces.set('w', { path: api })
+    chats.set('c', { workspaceId: 'w', title: 'Measure the load' })
+    markLazyCopy('c')
+    return api
+  }
+
+  it('reads and runs read-only commands in the checkout without a worktree', async () => {
+    const api = lazyChat()
+    expect(
+      await copyBeforeWrite('Read', { file_path: join(api, 'src/a.ts') }, undefined, api, 'c')
+    ).toBeNull()
+    expect(
+      await copyBeforeWrite('Bash', { command: 'git log --oneline | head' }, undefined, api, 'c')
+    ).toBeNull()
+    // A write outside the project is not a write to it.
+    expect(
+      await copyBeforeWrite('Write', { file_path: '/tmp/x.txt' }, undefined, api, 'c')
+    ).toBeNull()
+    expect(existsSync(join(api, '.worktrees'))).toBe(false)
+    expect(chats.get('c')!.cwd).toBeUndefined()
+  })
+
+  it('its first write cuts its worktree and sends it there; later writes to the checkout are redirected', async () => {
+    const api = lazyChat()
+    const held = await copyBeforeWrite(
+      'Edit',
+      { file_path: join(api, 'src/a.ts') },
+      undefined,
+      api,
+      'c'
+    )
+    const cwd = chats.get('c')!.cwd!
+    expect(cwd.startsWith(join(api, '.worktrees'))).toBe(true)
+    expect(held).toContain(join(cwd, 'src/a.ts'))
+    expect(held).toContain('Never change files in')
+    expect(lazyState('c')).toBe('cut')
+    expect(readFileSync(join(api, 'src/a.ts'), 'utf8')).toBe('export const a = 1\n')
+    // The agent still runs from the project folder: an edit to the checkout goes to the copy.
+    expect(
+      await copyBeforeWrite('Edit', { file_path: join(api, 'src/a.ts') }, cwd, api, 'c')
+    ).toContain(join(cwd, 'src/a.ts'))
+    expect(await copyBeforeWrite('Bash', { command: 'git commit -am x' }, cwd, api, 'c')).toContain(
+      `cd ${cwd}`
+    )
+    // In the copy: allowed.
+    expect(
+      await copyBeforeWrite('Edit', { file_path: join(cwd, 'src/a.ts') }, cwd, api, 'c')
+    ).toBeNull()
+    expect(
+      await copyBeforeWrite('Bash', { command: `cd ${cwd} && git commit -am x` }, cwd, api, 'c')
+    ).toBeNull()
+    expect(await copyBeforeWrite('Bash', { command: 'git commit -am x' }, cwd, cwd, 'c')).toBeNull()
+    expect(branches(api)).toEqual(['main', 'measure-load'])
+  })
+
+  it('a shell command that writes in the checkout cuts it too; a chat that is not lazy is never touched', async () => {
+    const api = lazyChat()
+    expect(
+      await copyBeforeWrite('Bash', { command: 'npm install' }, undefined, api, 'c')
+    ).toContain('own copy')
+    chats.set('d', { workspaceId: 'w' })
+    expect(
+      await copyBeforeWrite('Edit', { file_path: join(api, 'src/a.ts') }, undefined, api, 'd')
+    ).toBeNull()
   })
 })
 

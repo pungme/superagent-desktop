@@ -86,6 +86,8 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
+import { clearLazyCopy, lazyState } from '../lazy-copy'
+import { refreshKeptCopy } from '../warm-copy'
 import { nativeImage, BrowserWindow } from 'electron'
 import { statSync } from 'fs'
 import { extname, resolve, sep, join } from 'path'
@@ -1660,7 +1662,13 @@ async function sendToChatOnce(
   // project folder has no cwd either, and branching it took the conversation
   // out from under the project row and left an empty one in its place — from
   // the phone, writing a message appeared to create a second chat.
-  if (!chat.cwd && takePendingBranch(chat.id)) {
+  // A chat marked read-only (lazy-copy.ts) works in the project folder and gets its copy when it is
+  // about to write (copy-on-write.ts). Only Claude and Antigravity have the hook that sees a write
+  // coming; any other agent gets its copy now, as before.
+  const lazyWait =
+    !chat.cwd && lazyState(chat.id) === 'wait' && ['claude', 'antigravity'].includes(getChatProvider(chat.id))
+  if (!chat.cwd && !lazyWait && lazyState(chat.id) === 'wait') clearLazyCopy(chat.id)
+  if (!chat.cwd && !lazyWait && takePendingBranch(chat.id)) {
     const ws = getWorkspace(chat.workspaceId)
     if (ws && ws.kind !== 'browser' && copyKind(ws.path) !== null) {
       const cwd = await cutChatBranch(chat.id, ws.path, p.text)
@@ -1675,6 +1683,9 @@ async function sendToChatOnce(
       chat = cut
     }
   }
+  // A kept copy (an open Done agent keeps its warm folder) is brought up to date before the next
+  // message when nothing can be lost: clean and fully merged into the up-to-date main (warm-copy.ts).
+  if (chat.cwd && !isGenerating(chat.id)) await refreshKeptCopy(chat.cwd)
   let session = findSessionByChat(p.chatId)
   // A different model or mode than the running agent's: restart it on the
   // same session, exactly as the desktop does when its pickers change.

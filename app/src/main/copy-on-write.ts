@@ -1,5 +1,8 @@
-import { resolve, sep } from 'path'
-import { cutRepo } from './chat-copy'
+import { relative, resolve, sep } from 'path'
+import { cutChatBranch, cutRepo } from './chat-copy'
+import { gitBranch } from './files'
+import { lazyState } from './lazy-copy'
+import { getChat, getWorkspace, takePendingBranch } from './store'
 import { linkedRepos, repoAt, repoSetOf, repoSetRoot, setMembers } from './repo-set'
 
 /**
@@ -83,8 +86,13 @@ export async function copyBeforeWrite(
   toolName: string,
   input: unknown,
   chatCwd: string | undefined,
-  toolCwd?: string
+  toolCwd?: string,
+  chatId?: string | null
 ): Promise<string | null> {
+  if (chatId) {
+    const lazy = await lazyCopyBeforeWrite(toolName, input, chatId, toolCwd)
+    if (lazy) return lazy
+  }
   const setPath = repoSetOf(chatCwd) ?? repoSetOf(toolCwd)
   if (!setPath) return null
   const cwd = toolCwd || setPath
@@ -139,4 +147,77 @@ export async function copyBeforeWrite(
     )
   }
   return null
+}
+
+// --- A chat that started read-only in a single repo's own checkout (lazy-copy.ts) -----------------
+
+/** Inside `dir` and not in one of its agent copies. */
+const inCheckout = (project: string, path: string): boolean =>
+  within(project, path) && !within(resolve(project, '.worktrees'), path)
+
+/** `cd <dir> && …` at the start of a command: where it really runs. */
+function leadingCd(command: string, cwd: string): string {
+  const m = /^\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|]+)\s*(?:&&|;)/.exec(command)
+  return m ? resolve(cwd, m[1].replace(/^["']|["']$/g, '')) : cwd
+}
+
+const lazyCutNote = (project: string, copy: string, branch: string, example: string): string =>
+  "Not an error. This conversation started read-only in the project's shared checkout " +
+  `(${project}). It is about to change files, so Superagent has just given it its own copy: ` +
+  `${copy} is a git worktree on the branch \`${branch}\`, cut from the last commit. Nothing was ` +
+  `changed. Make every change there: use paths under ${copy} (for example ${example}) and run ` +
+  `shell commands from it (\`cd ${copy}\` first). Never change files in ${project} itself. Read ` +
+  'the file again from the copy (unsaved changes in the shared checkout are not in it) and repeat ' +
+  'what you were doing.'
+
+/**
+ * A lazy chat (no copy yet, working in the project's checkout) about to write there: cut its own
+ * worktree now and send it there. After the cut, while its agent still runs from the project folder,
+ * a write into the shared checkout is sent to the copy. Null lets the tool run.
+ *
+ * Fail-open like the rest of this file: if git cannot cut, the write goes ahead in the checkout.
+ */
+export async function lazyCopyBeforeWrite(
+  toolName: string,
+  input: unknown,
+  chatId: string,
+  toolCwd?: string
+): Promise<string | null> {
+  const state = lazyState(chatId)
+  if (!state) return null
+  const chat = getChat(chatId)
+  const ws = chat ? getWorkspace(chat.workspaceId) : undefined
+  if (!chat || !ws?.path) return null
+  const project = resolve(ws.path)
+  const args = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  const runsIn = resolve(toolCwd || chat.cwd || project)
+
+  // Where the write lands, inside the shared checkout; null when it is not a write there.
+  let target: string | null = null
+  if (EDIT_TOOLS.has(toolName)) {
+    const file = str(args.file_path) || str(args.notebook_path)
+    if (file && inCheckout(project, resolve(runsIn, file))) target = resolve(runsIn, file)
+  } else if (toolName === 'Bash') {
+    const command = str(args.command)
+    const at = command ? leadingCd(command, runsIn) : runsIn
+    if (command && writesFiles(command) && inCheckout(project, at)) target = at
+  }
+  if (!target) return null
+
+  if (state === 'cut') {
+    const copy =
+      chat.cwd && within(resolve(project, '.worktrees'), resolve(chat.cwd)) ? chat.cwd : null
+    if (!copy) return null
+    const there = resolve(copy, relative(project, target))
+    return EDIT_TOOLS.has(toolName)
+      ? `That path is the shared checkout. This conversation has its own copy: make the change at ${there} instead.`
+      : `This command would change the shared checkout (${project}). This conversation has its own copy: run it from ${copy} (\`cd ${copy}\` first).`
+  }
+
+  // `wait`: its first write. The same claim the first message makes, so nothing cuts twice.
+  if (chat.cwd) return null
+  takePendingBranch(chatId)
+  const cwd = await cutChatBranch(chatId, project, chat.title || 'work')
+  if (!cwd) return null
+  return lazyCutNote(project, cwd, gitBranch(cwd) ?? '', resolve(cwd, relative(project, target)))
 }

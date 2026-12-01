@@ -1,0 +1,169 @@
+import Database from 'better-sqlite3'
+import { execFile } from 'child_process'
+import { constants, existsSync, statSync } from 'fs'
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'fs/promises'
+import { join } from 'path'
+
+/**
+ * A consistent copy of Superagent's live stores, taken by the app itself, for agents that need real
+ * data (COVE_PERF_DATA). Agents used to run `sqlite3 <live cove.db> .backup`, a second program on the
+ * app's own file while it writes (2026-12-01: the app then showed "could not open its data").
+ *
+ * How: a connection of the app's own holds a read transaction, which pins a WAL snapshot (no
+ * checkpoint can restart the WAL under it), while the database file and its WAL are cloned (`cp -c`
+ * style: APFS clones are instant and cost no space; elsewhere a plain copy). A checkpoint may write
+ * pages into the main file meanwhile, but only pages whose frames are in the WAL we copy, so opening
+ * the copy replays the WAL and is consistent. The copy is then folded into one plain file by the
+ * system sqlite3 working on the COPY (async, never the live file). The -shm is never copied.
+ *
+ * Copies live under `root/<stamp>/` and are reused for an hour while their files are untouched,
+ * so five agents asking at once share one; copies older than a day are removed. No Electron.
+ */
+
+export const COPIED_STORES = ['cove.db', 'transcripts.sqlite'] as const
+export const REUSE_MS = 60 * 60_000
+const KEEP_MS = 24 * 60 * 60_000
+const MANIFEST = 'copy.json'
+
+export interface DataCopy {
+  folder: string
+  files: string[]
+  takenAt: number
+  reused: boolean
+}
+
+interface Manifest {
+  takenAt: number
+  files: Record<string, { size: number; mtimeMs: number }>
+}
+
+const clone = (from: string, to: string): Promise<void> =>
+  copyFile(from, to, constants.COPYFILE_FICLONE)
+
+/** One store, consistent, into `dest` (no -shm; the WAL folded in). */
+export async function snapshotStore(src: string, dest: string): Promise<void> {
+  const conn = new Database(src, { readonly: true, fileMustExist: true, timeout: 5000 })
+  try {
+    conn.exec('BEGIN')
+    // The first read starts the transaction: from here the WAL cannot be reset under us.
+    conn.prepare('SELECT count(*) FROM sqlite_master').get()
+    await clone(src, dest)
+    if (existsSync(src + '-wal')) await clone(src + '-wal', dest + '-wal')
+    conn.exec('COMMIT')
+  } finally {
+    conn.close()
+  }
+  if (existsSync(dest + '-wal')) await foldWal(dest)
+}
+
+/** Replay and fold the copy's WAL into its file, off the main thread (the system sqlite3, on the copy). */
+function foldWal(dest: string): Promise<void> {
+  return new Promise<void>((resolve, reject) =>
+    execFile(
+      '/usr/bin/sqlite3',
+      [dest, 'PRAGMA wal_checkpoint(TRUNCATE);'],
+      { timeout: 5 * 60_000 },
+      (err) => (err ? reject(err) : resolve())
+    )
+  ).then(async () => {
+    await rm(dest + '-wal', { force: true })
+    await rm(dest + '-shm', { force: true })
+  })
+}
+
+function stamp(now: number): string {
+  const d = new Date(now)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+async function readManifest(folder: string): Promise<Manifest | null> {
+  try {
+    return JSON.parse(await readFile(join(folder, MANIFEST), 'utf8')) as Manifest
+  } catch {
+    return null
+  }
+}
+
+/** Untouched since it was taken: every file there, same size and time. */
+function untouched(folder: string, m: Manifest): boolean {
+  return Object.entries(m.files).every(([name, was]) => {
+    try {
+      const st = statSync(join(folder, name))
+      return st.size === was.size && st.mtimeMs === was.mtimeMs
+    } catch {
+      return false
+    }
+  })
+}
+
+let inFlight: Promise<DataCopy> | null = null
+
+/**
+ * The folder of a fresh copy of the stores in `dataDir`: a reused one (< 1 h old, untouched) unless
+ * `fresh`. Calls that come while one is being taken share it.
+ */
+export function copyStores(
+  dataDir: string,
+  root: string,
+  opts: { fresh?: boolean; now?: () => number } = {}
+): Promise<DataCopy> {
+  if (inFlight) return inFlight
+  inFlight = takeCopy(dataDir, root, opts).finally(() => {
+    inFlight = null
+  })
+  return inFlight
+}
+
+async function takeCopy(
+  dataDir: string,
+  root: string,
+  { fresh = false, now = Date.now }: { fresh?: boolean; now?: () => number }
+): Promise<DataCopy> {
+  await mkdir(root, { recursive: true })
+  const names = (await readdir(root)).sort().reverse()
+  let reuse: DataCopy | null = null
+  for (const name of names) {
+    const folder = join(root, name)
+    const m = await readManifest(folder)
+    const age = m ? now() - m.takenAt : Infinity
+    if (!reuse && !fresh && m && age < REUSE_MS && untouched(folder, m)) {
+      reuse = { folder, files: Object.keys(m.files), takenAt: m.takenAt, reused: true }
+      continue
+    }
+    // Old or broken copies go (a half-written one has no manifest: give it an hour first).
+    const born = m?.takenAt ?? statSync(folder).mtimeMs
+    if (now() - born > (m ? KEEP_MS : REUSE_MS)) await rm(folder, { recursive: true, force: true })
+  }
+  if (reuse) return reuse
+  const takenAt = now()
+  let folder = join(root, stamp(takenAt))
+  for (let i = 2; existsSync(folder); i++) folder = join(root, `${stamp(takenAt)}-${i}`)
+  await mkdir(folder, { recursive: true })
+  const manifest: Manifest = { takenAt, files: {} }
+  try {
+    for (const file of COPIED_STORES) {
+      const src = join(dataDir, file)
+      if (!existsSync(src)) continue
+      await snapshotStore(src, join(folder, file))
+      const st = statSync(join(folder, file))
+      manifest.files[file] = { size: st.size, mtimeMs: st.mtimeMs }
+    }
+  } catch (e) {
+    await rm(folder, { recursive: true, force: true })
+    throw e
+  }
+  await writeFile(join(folder, MANIFEST), JSON.stringify(manifest))
+  return { folder, files: Object.keys(manifest.files), takenAt, reused: false }
+}
+
+/** What the agent is told. */
+export function describeCopy(c: DataCopy, now = Date.now()): string {
+  const mins = Math.round((now - c.takenAt) / 60_000)
+  return (
+    `${c.folder}\n` +
+    `Copies of ${c.files.join(' and ')} (${c.reused ? `taken ${mins} min ago, shared` : 'taken now'}). ` +
+    'Use the folder as COVE_PERF_DATA. Other agents may share it: clone it (cp -c) before anything ' +
+    'writes to it. Never open the live stores in the app data folder.'
+  )
+}

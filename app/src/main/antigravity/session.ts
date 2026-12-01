@@ -1,4 +1,6 @@
 import { followSubagent } from './subagent-follow'
+import { DATA_COPY_HINT } from '../../shared/live-data-guard'
+import { lowerAgentPriority } from '../agent-priority'
 import { browserFor, browserScope, browserName } from '../external-browser'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
@@ -297,6 +299,10 @@ export function startAntigravitySession(
           ...ctx.env,
           COVE_HOOK_URL: getHookUrl(),
           COVE_MCP_URL: getMcpUrl(),
+          // How to get real data without opening the live stores (shared/live-data-guard.ts).
+          COVE_DATA_COPY_HINT: DATA_COPY_HINT,
+          // Errors of apps it launches go to the log, never a dialog (boot.ts).
+          SUPERAGENT_AGENT_RUN: '1',
           ...(opts.workspaceId ? { COVE_WORKSPACE_ID: opts.workspaceId } : {})
         },
         shell: false,
@@ -305,6 +311,7 @@ export function startAntigravitySession(
       }
     ) as ChildProcessWithoutNullStreams
     proc = p
+    lowerAgentPriority(p.pid)
 
     /** Whether the chat has been told this process is up. */
     let announced = false

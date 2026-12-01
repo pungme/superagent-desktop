@@ -3,7 +3,7 @@ import { createStallWatcher, type LiveFacts } from './conductor-stall'
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Berlin) · out of usage credits"
 
-function setup(over: Partial<LiveFacts> = {}) {
+function setup(over: Partial<LiveFacts> = {}, room?: () => boolean) {
   const sent: { chatId: string; text: string }[] = []
   const gaveUp: string[] = []
   let live: LiveFacts = {
@@ -31,7 +31,8 @@ function setup(over: Partial<LiveFacts> = {}) {
     },
     stopped: () => false,
     isLimitText: (t) => t.startsWith("You've hit your"),
-    gaveUp: (_id, note) => gaveUp.push(note)
+    gaveUp: (_id, note) => gaveUp.push(note),
+    room
   })
   const turn = (reply: string, ok = true, tools = 2): void => {
     for (let i = 0; i < tools; i++) w.onEvent('wk', { kind: 'tool' })
@@ -48,6 +49,17 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('the stall watcher', () => {
+  it('waits while the most agents are working (ACTIVE_MAX), then resumes when one finishes', async () => {
+    let free = false
+    const { sent, turn } = setup({}, () => free)
+    turn('Layout numbers are identical. Checking which crops it hits.')
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    expect(sent).toHaveLength(0)
+    free = true
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(sent).toHaveLength(1)
+  })
+
   it('resumes an agent that stopped mid-work about a minute later, once', async () => {
     const { sent, turn } = setup()
     turn('Layout numbers are identical. Checking which crops it hits.')

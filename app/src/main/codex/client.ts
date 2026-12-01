@@ -1,4 +1,5 @@
 import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
+import { lowerAgentPriority } from '../agent-priority'
 import { EventEmitter } from 'events'
 import { agentEnv, findCodex } from '../claude-cli'
 import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
@@ -82,6 +83,7 @@ export class CodexClient extends EventEmitter {
       detached: DETACH_FOR_TREE_KILL
     }) as ChildProcessWithoutNullStreams
     this.proc = proc
+    lowerAgentPriority(proc.pid)
 
     // Writing to a server that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and takes down the main process.

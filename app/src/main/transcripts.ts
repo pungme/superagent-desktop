@@ -4,18 +4,28 @@ import { Worker } from 'node:worker_threads'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { TRANSCRIPT_SCHEMA } from './transcript-db'
+import { retrySync, rideOutOtherPrograms } from './sqlite-retry'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
 let worker: Worker | undefined
 let reader: Database.Database | undefined
 let seq = 0
 const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>()
+let started = false
 export function initTranscripts(root: string): void {
+  // registerStoreIpc may try the start-up again: the worker, listeners and reader are made once.
+  if (started) return
   const path = join(root, 'transcripts.sqlite')
   // Only small, empty schema creation is synchronous; migration and writes use the worker.
-  const setup = new Database(path)
-  setup.exec(TRANSCRIPT_SCHEMA)
-  setup.close()
-  reader = new Database(path, { readonly: true })
+  retrySync(() => {
+    const setup = new Database(path, { timeout: 5000 })
+    try {
+      setup.exec(TRANSCRIPT_SCHEMA)
+    } finally {
+      setup.close()
+    }
+  })
+  reader = rideOutOtherPrograms(new Database(path, { readonly: true, timeout: 5000 }), { log: healthLog })
+  started = true
   // The worker that writes every conversation. If it stops (an error inside it, the system
   // killing it), saving used to stay off until Superagent was restarted: every save, every
   // phone append and every chat load failed with "Transcript storage is unavailable". It is

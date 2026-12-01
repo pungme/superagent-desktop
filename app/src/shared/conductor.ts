@@ -372,12 +372,18 @@ export { stateChangeIn, stateChangeMatch } from './conductor-guard'
 export const TICKET_HANDS_OFF =
   "Do not change the ticket's status, tags, assignee, dates or description."
 
+/** How an agent gets real data: never the live stores, always the app's copy (shared/live-data-guard.ts). */
+export const LIVE_DATA_RULE =
+  "Never open the live stores in Superagent's Application Support folder (cove.db, transcripts.sqlite) with sqlite3, python, node, cp or anything else while the app runs: it can stop the app. Get a copy with the data_copy tool (or `curl -s -X POST \"$COVE_HOOK_URL/DataCopy\"`) and point COVE_PERF_DATA at the folder it returns."
+
 /**
  * What every brief for UI work (and every review) carries: a fixture is not enough. Added to
  * delegated briefs that touch the UI; the agent's report must show this evidence.
  */
 export const VERIFY_BRIEF =
-  "Verification (required before you report done): test with REAL-shaped data, not only a fixture: read-only copies of the user's real stores (COVE_PERF_DATA style), long outputs, errors, images, thousands of messages, 17+ agents, a running agent, in light and dark. Attach the real-data screenshots to your report. If the bug came with a screenshot, re-open that exact view after the fix and compare. If you could not test this way, say so plainly."
+  "Verification (required before you report done): test with REAL-shaped data, not only a fixture: read-only copies of the user's real stores (COVE_PERF_DATA style), long outputs, errors, images, thousands of messages, 17+ agents, a running agent, in light and dark. " +
+  LIVE_DATA_RULE +
+  " Attach the real-data screenshots to your report. If the bug came with a screenshot, re-open that exact view after the fix and compare. If you could not test this way, say so plainly."
 
 /** Whether a brief is about UI work or a review of it. */
 export function isUiWork(text: string): boolean {
@@ -756,7 +762,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
     'A fixture is not enough. A UI change is verified with REAL-shaped data before anyone calls it ' +
       "done: read-only copies of the person's real stores (COVE_PERF_DATA style), long outputs, " +
       'errors, images, thousands of messages, 17 or more sessions, a running agent, in light and ' +
-      'dark. Authors verify this before reporting done and reviewers check it again; the real-data ' +
+      'dark. The copies come from the data_copy tool, never from the live files (an agent\'s sqlite3 ' +
+      'on the live cove.db once stopped the app). Authors verify this before reporting done and reviewers check it again; the real-data ' +
       'screenshots go with the verdict. When a bug came with a screenshot, re-open the exact view ' +
       'from that screenshot after the fix and compare. Do not tell the person something is done, ' +
       'and do not propose landing it, until that evidence exists; if you have to report without it, ' +

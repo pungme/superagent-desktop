@@ -1,4 +1,5 @@
 import { app, ipcMain } from 'electron'
+import { execFile } from 'child_process'
 import type { EventEmitter } from 'events'
 import { cpus } from 'os'
 import { loadSample, setGateView } from './conductor-load'
@@ -12,7 +13,8 @@ import {
   type MacLoad
 } from '../shared/heavy-jobs'
 import { createHeavyGate } from './heavy-gate'
-import { LOAD_POLICY, isIdle } from '../shared/load-policy'
+import { LOAD_POLICY, isIdle, isUngated } from '../shared/load-policy'
+import { untrackedHeavy, type PsRow } from '../shared/untracked-heavy'
 
 /**
  * Superagent's resource governor: it keeps a Mac with many agents usable.
@@ -64,10 +66,59 @@ export function setGovernorChangeHandler(fn: (chatIds: string[]) => void): void 
   onChange = fn
 }
 
+// ---- heavy work the gate never saw start (scripts, renders): one light `ps`, only while it matters ----
+
+/** Each running agent's root pids (index.ts hands in agent.ts's agentPidsOf; no import of the agents here). */
+let rootsProbe: () => Map<string, number[]> = () => new Map()
+export function setAgentRootsProbe(fn: () => Map<string, number[]>): void {
+  rootsProbe = fn
+}
+const PS_EVERY_MS = 15_000
+let psRows: { at: number; rows: PsRow[] } | null = null
+let psBusy = false
+function refreshRows(): void {
+  if (psBusy || process.env.VITEST) return
+  psBusy = true
+  execFile('/bin/ps', ['-axo', 'pid=,ppid=,pcpu=,args='], { maxBuffer: 16 * 1024 * 1024, timeout: 5000 }, (err, out) => {
+    psBusy = false
+    if (err) return
+    const rows: PsRow[] = []
+    for (const line of String(out).split('\n')) {
+      const m = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(.*)$/.exec(line)
+      if (m) rows.push({ pid: +m[1], ppid: +m[2], cpu: parseFloat(m[3]) || 0, args: m[4] })
+    }
+    psRows = { at: Date.now(), rows }
+  })
+}
+/**
+ * Heavy work running under agents without a slot. Nothing on an idle Mac (nothing waits there) or with
+ * no agent running; the `ps` behind it runs in the background at most every 15 s and is read stale.
+ */
+function untrackedNow(): { chatId: string; kind: import('../shared/heavy-jobs').HeavyKind }[] {
+  const l = loadSample()
+  if (isIdle(l)) return []
+  const roots = rootsProbe()
+  if (!roots.size) return []
+  if (!psRows || Date.now() - psRows.at > PS_EVERY_MS) refreshRows()
+  if (!psRows || Date.now() - psRows.at > 4 * PS_EVERY_MS) return []
+  return untrackedHeavy(psRows.rows, roots)
+}
+
+function gateLog(chatId: string, what: string): void {
+  void import('./agent-log')
+    .then(({ agentLog }) => agentLog('heavy-gate', chatId.slice(0, 8), what))
+    .catch(() => undefined)
+}
+
 export const gate = createHeavyGate({
   slots: () => now().slots,
   // An idle Mac (load under 1 × cores) lets queued jobs in past the slots.
   idle: () => isIdle(loadSample()),
+  busy: () => now().holdBack,
+  // Between idle and busy: paced starts (load-policy warmGapMs). Not when "Hold back" is off.
+  warm: () => settings.holdBack && !isIdle(loadSample()) && !now().holdBack,
+  untracked: () => (settings.holdBack ? untrackedNow() : []),
+  log: gateLog,
   onChange: (ids) => onChange(ids)
 })
 
@@ -114,7 +165,7 @@ export async function heavyBeforeTool(
   })
   // Died while it waited: the slot it was just given goes straight back.
   if (gone()) return gate.cancel(id)
-  if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited 2 min; let through`)
+  if (how === 'timeout') console.log(`[governor] ${kind} in ${chatId} waited the longest; let through`)
 }
 
 /** Slots come back when the command's result arrives, the turn ends, or the agent exits. */
@@ -235,7 +286,17 @@ export function macLoad(): MacLoad {
     slots: Number.isFinite(n.slots) ? n.slots : null,
     holdingBack: n.holdBack,
     settings,
-    heavy: gate.running().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
+    heavy: [
+      // Type checks take no slot: counting them read "6 of 2 in use" when two slots were taken.
+      ...gate
+        .running()
+        .filter((j) => !isUngated(j.kind))
+        .map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
+      // Heavy work seen under an agent without a slot: it counts against the slots, so it shows.
+      ...(settings.holdBack ? untrackedNow() : [])
+        .filter((u) => !gate.running().some((j) => j.chatId === u.chatId))
+        .map((u) => ({ chatId: u.chatId, kind: u.kind, since: now }))
+    ],
     waiting: gate.shownWaiting().map((j) => ({ chatId: j.chatId, kind: j.kind, since: j.since })),
     freed: extras.freed(),
     sims: extras.sims()

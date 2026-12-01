@@ -1,4 +1,7 @@
 import { browserFor, browserScope, browserName } from '../external-browser'
+import { DATA_COPY_HINT } from '../../shared/live-data-guard'
+import { carryTranscript } from '../transcript-carry'
+import { lowerAgentPriority } from '../agent-priority'
 import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'string_decoder'
@@ -208,6 +211,9 @@ export function startClaudeSession(
   let sawInit = false
 
   const spawnProc = (resume: string | null): void => {
+    // The chat's folder may have changed since its last run (a copy cut on its first write, a fresh
+    // copy after a cleanup): put its transcript where this run's --resume looks (transcript-carry.ts).
+    if (resume && opts.cwd) carryTranscript(resume, opts.cwd)
     const args = promptAsFile(buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath }))
 
     const proc = spawn(findClaude(), args, {
@@ -216,6 +222,10 @@ export function startClaudeSession(
         ...withAccountEnv(process.env, ctx.env ?? {}),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
+        // How to get real data without opening the live stores (shared/live-data-guard.ts).
+        COVE_DATA_COPY_HINT: DATA_COPY_HINT,
+        // Errors of apps it launches go to the log, never a dialog (boot.ts).
+        SUPERAGENT_AGENT_RUN: '1',
         ...(opts.workspaceId ? { COVE_WORKSPACE_ID: opts.workspaceId } : {})
       },
       // Login shell resolves the user's PATH (nvm/homebrew/~/.local/bin).
@@ -226,6 +236,7 @@ export function startClaudeSession(
       detached: DETACH_FOR_TREE_KILL
     }) as ChildProcessWithoutNullStreams
 
+    lowerAgentPriority(proc.pid)
     host.ready(claudeBackend(proc))
 
     // Writing to a claude that has already closed stdin throws EPIPE; without a

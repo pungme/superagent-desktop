@@ -188,6 +188,38 @@ export function normalizeFolderChoice(raw: unknown): FolderChoice {
 /** The grace in ms, or null when Off. */
 export const folderGraceMs = (c: FolderChoice): number | null => FOLDER_MS[c]
 
+/**
+ * Which finished agents the fast layer takes a folder from. A CLOSED agent's, once due. A Done agent
+ * that is still open keeps its warm folder (dependencies linked, caches built, DerivedData warm): a
+ * follow-up goes to the same agent and would otherwise start in a fresh, cold copy that recompiles
+ * everything (an iOS agent's first xcodebuild ran ~18 swift-frontends, 2026-12-01). Only the
+ * person's own "Clean up now" (`manual`) takes a Done agent's folder; the slow layer and closing
+ * the agent still clean it up. A kept folder is brought up to date before its next message
+ * (`fastForwardDecision`).
+ */
+export function folderTakes(state: 'closed' | 'done', manual: boolean): boolean {
+  return state === 'closed' || manual
+}
+
+/**
+ * Bring a kept agent folder up to date before its next message? Only when it is clean, on a branch,
+ * and every commit of that branch is already in the up-to-date main (HEAD an ancestor of it): then
+ * `git merge --ff-only` moves it to main and nothing can be lost. Anything else is left as it is
+ * (never a rebase, a merge commit or a force).
+ */
+export function fastForwardDecision(f: {
+  dirty: boolean | null
+  onBranch: boolean
+  /** HEAD is an ancestor of the up-to-date main. */
+  headInMain: boolean | null
+  /** HEAD already equals the up-to-date main. */
+  current: boolean
+}): 'ff' | 'current' | 'keep' {
+  if (f.current) return 'current'
+  if (f.dirty !== false || !f.onBranch || f.headInMain !== true) return 'keep'
+  return 'ff'
+}
+
 /** Has a finished agent waited long enough? Closed: from its close; Done: from its last move. */
 export function folderDue(
   c: { state: 'closed' | 'done'; closedAt: number | null; updatedAt: number },

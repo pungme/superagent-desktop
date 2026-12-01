@@ -71,10 +71,29 @@
   opacity: 0;
   pointer-events: none;
 }
+/* The light from the root dot down to the card. It used to animate `top`, a layout property: the
+   page's main thread laid out and repainted every frame for as long as the agent worked. Now the
+   element is the whole run (from the dot's start to its end, 50% + 4px tall), the light is its
+   ::before at the top, and the element moves by its own height with transform (compositor only). */
 .oa-flow.a {
   left: 6px;
   top: calc(50% + 4px);
+  height: calc(50% + 4px);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
   animation: oa-flow-a 2.4s ease-in-out infinite;
+}
+.oa-flow.a::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--oa-working);
+  box-shadow: 0 0 5px 1px rgba(91, 141, 239, 0.7);
 }
 .oa-flow.b {
   left: 6px;
@@ -84,19 +103,19 @@
 @keyframes oa-flow-a {
   0% {
     opacity: 0;
-    top: calc(50% + 4px);
+    transform: translateY(0);
   }
   8% {
     opacity: 1;
   }
   48% {
     opacity: 1;
-    top: calc(100% + 8px);
+    transform: translateY(100%);
   }
   50%,
   100% {
     opacity: 0;
-    top: calc(100% + 8px);
+    transform: translateY(100%);
   }
 }
 @keyframes oa-flow-b {

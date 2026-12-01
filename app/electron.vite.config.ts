@@ -6,10 +6,12 @@ export default defineConfig({
   main: {
     build: {
       rollupOptions: {
-        // index: the app. sim-input-worker: the simulator's input, in a process
+        // index: boot.ts, the first code of main (quiet errors for agent and test runs), which
+        // loads app: the app. sim-input-worker: the simulator's input, in a process
         // of its own so a finger on it never waits behind main.
         input: {
-          index: resolve('src/main/index.ts'),
+          index: resolve('src/main/boot.ts'),
+          app: resolve('src/main/index.ts'),
           'transcript-worker': resolve('src/main/transcript-worker.ts'),
           'sim-input-worker': resolve('src/main/sim-input-worker.ts')
         },

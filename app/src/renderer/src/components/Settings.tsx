@@ -1116,11 +1116,11 @@ function ConductorCleanupSetting(): React.JSX.Element {
   return (
     <>
       <Row
-        title="Remove a finished agent's folder"
+        title="Remove a closed agent's folder"
         desc={
           folders === 'off'
             ? "Off. A finished agent's working folder stays on disk (often about 1 GB each, with its node_modules) until the agent is cleaned up."
-            : "When an agent is Done or closed, its working folder and branch are removed once nothing in them is unsaved, unmerged or in use. The agent keeps its chat, summary and number; its next message gets a fresh folder from main. A .superagent folder in it is moved to the project's .superagent/from-agents."
+            : "When an agent is closed, its working folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder, so a follow-up starts warm, and it is brought up to date with main first when its work is merged. A reopened agent with no folder gets a fresh one from main. A .superagent folder in it is moved to the project's .superagent/from-agents."
         }
       >
         <FolderSelect
@@ -2399,7 +2399,7 @@ export function Settings({
               </Row>
               <Row
                 title="Hold back agents when the Mac is busy"
-                desc="Agents' builds and tests run at once unless the Mac is busy (load at two and a half times its cores, until it falls below one and a half times). Then only a few run at a time, nobody waits more than two minutes, and the Conductor waits before starting or keeping agents going. Type checks never wait. Off: agents run as they ask."
+                desc="Agents' builds and tests run at once unless the Mac is busy (load at two and a half times its cores, until it falls below one and a half times). Then only a few run at a time (two e2e runs at most), nobody waits more than two minutes while the Mac is calm or ten while it is busy, and the Conductor waits before starting or keeping agents going. Type checks never wait. Off: agents run as they ask."
               >
                 <Toggle
                   checked={gov?.holdBack ?? true}
@@ -2410,7 +2410,7 @@ export function Settings({
               </Row>
               <Row
                 title="Heavy jobs at once while busy"
-                desc="How many builds, test suites and installs run at once while the Mac is busy; otherwise there is no limit. One Xcode build and one e2e run with windows at a time (unless the Mac is idle); type checks never wait; nothing waits more than two minutes, and Run now on the card skips the line. Applies at once."
+                desc="How many builds, test suites and installs run at once while the Mac is busy; otherwise there is no limit. One Xcode build, two e2e runs and one e2e run with windows at a time (unless the Mac is idle); type checks never wait; nothing waits more than ten minutes, and Run now on the card skips the line. Applies at once."
               >
                 <select
                   className="settings-select"

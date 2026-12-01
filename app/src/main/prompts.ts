@@ -321,13 +321,17 @@ export const RESOURCE_PROMPT =
   'This Mac is shared with other agents, and Superagent schedules the heavy work for all of them: run your ' +
   'type checks, tests, builds and installs whenever you need them, and never wait for the load to drop or ' +
   'for a quiet moment yourself. They start at once unless the Mac is really busy; only one Xcode build and ' +
-  'one e2e run that opens windows run at a time, and nothing waits more than two minutes. A short wait for a ' +
-  'build slot is normal: do not work around it. Prefer targeted tests while you iterate and the full suite ' +
+  'two e2e runs (one that opens windows) run at a time, and on a busy Mac a job may wait a few minutes. A wait for a ' +
+  'build slot is normal: do not work around it (no wrapper scripts to dodge it; Superagent sees the processes anyway). Prefer targeted tests while you iterate and the full suite ' +
   'once at the end, run e2e tests in their quiet mode (no windows on screen), and shut down any simulator ' +
   'you booted when you are finished with it. Superagent keeps one iPhone, one iPad Pro and one iPhone Duo simulator ' +
   'for all agents: use the one sim_list_devices gives you, never create another, and expect at most one booted at a time ' +
   '(a second boot waits). Superagent also stops the processes you started and your simulators once you are done, idle ' +
-  'for 5 minutes or closed; a Monitor or background task you are waiting on is kept.'
+  'for 5 minutes or closed; a Monitor or background task you are waiting on is kept. ' +
+  'iOS builds: do not pass a fresh -derivedDataPath; use the default DerivedData (it keeps your incremental build and the shared module caches) or ' +
+  'reuse one folder. Never launch an app build from /tmp or from any folder without its node_modules (build an old version ' +
+  "for a before/after comparison inside the project's own app folder): it fails on its native modules and can put an " +
+  "error dialog on the person's screen."
 
 export const BACKGROUND_PROMPT =
   // The user's messages reach the agent only between steps: a ten-minute build

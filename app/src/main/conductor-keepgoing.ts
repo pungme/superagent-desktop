@@ -43,7 +43,7 @@ export interface KeeperDeps {
   /** How long a session has to stay idle before it is read; lets a queued message or a stop win. */
   delayMs?: number
   /** The Mac is loaded (governor.ts): a nudge waits, LOAD_RETRY_MS at a time, up to MAX_LOAD_WAITS. */
-  loaded?: () => boolean
+  loaded?: (chatId: string) => boolean
   /** Tests shorten the wait for the load to fall. */
   loadRetryMs?: number
 }
@@ -105,7 +105,7 @@ export function createKeeper(deps: KeeperDeps): {
 
     const verdict = judgeIdle(turn.reply, { hasOpenApproval: deps.hasOpenApproval(chatId) })
     // Keeping it going would start more work on a Mac that is already loaded: look again later.
-    if (verdict.kind === 'continue' && deps.loaded?.()) {
+    if (verdict.kind === 'continue' && deps.loaded?.(chatId)) {
       const n = (loadWaits.get(chatId) ?? 0) + 1
       if (n <= MAX_LOAD_WAITS) {
         loadWaits.set(chatId, n)

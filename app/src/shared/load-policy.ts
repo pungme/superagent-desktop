@@ -29,8 +29,24 @@ export const LOAD_POLICY = {
   idleRatio: 1,
   /** Past a limit, on an idle Mac, one more job starts at most this often (the load lags). */
   burstGapMs: 5_000,
-  /** A job never waits longer than this: then it runs anyway, and its card says so. */
+  /** A job never waits longer than this while the Mac is not busy: then it runs anyway, and its card says so. */
   maxWaitMs: 2 * 60_000,
+  /**
+   * …and this while it IS busy (2026-12-01: with 2 slots and five agents queued, every job ran "late"
+   * after 2 min and the popover read "6 of 2 in use" at load 55). Still fail-open, never a wedge.
+   */
+  maxWaitBusyMs: 10 * 60_000,
+  /**
+   * Between idle and busy, gated jobs start at most this often: the 1-minute load lags a burst, so
+   * five agents starting e2e in the same breath at load 30 had the Mac at 70 before the latch knew.
+   */
+  warmGapMs: 8_000,
+  /**
+   * Heavy work under an agent that holds no slot (a script running xcodebuild, a video render, a
+   * test runner the parser did not recognise) counts against the slots once its tree uses this much
+   * CPU (% of one core), so the limit holds for jobs the gate never saw start.
+   */
+  untrackedCpu: 150,
   /** A waiting job shows on its card (and in the counts) only after this long. */
   showWaitMs: 10_000,
   /** Worth a line in Main's state block (and a look at `ps`) even when not busy. */
@@ -43,9 +59,10 @@ export const LOAD_POLICY = {
   maxSlots: 8,
   /**
    * Capped across the whole Mac whatever the load (except idle): an Xcode build, and an e2e run that
-   * opens a window (`e2e-window`; headless e2e, the default here, is an ordinary job).
+   * opens a window (`e2e-window`), and e2e runs of any kind (`e2e`: each starts an Electron app and a
+   * browser; on 2026-12-01 five agents ran headless suites at once, ~400% CPU between them).
    */
-  kindCaps: { 'e2e-window': 1, xcode: 1 } as Readonly<Record<string, number>>,
+  kindCaps: { 'e2e-window': 1, e2e: 2, xcode: 1 } as Readonly<Record<string, number>>,
   /**
    * Simulators booted at once across all agents (each is a whole iOS, some 230 processes; on 2026-11-30
    * iPhone + iPad Pro + Duo with their widget extensions took the Mac to load 430–610). A boot past
@@ -54,6 +71,12 @@ export const LOAD_POLICY = {
    */
   simBootCap: 1,
   simBootCapBusy: 1,
+  /**
+   * Agents (and everything they start: builds, tests, simulators' tools) run at this nice value, so
+   * under contention the window, WindowServer and the person's own apps go first. It costs nothing on a
+   * Mac with room: nice only orders who runs when cores are short.
+   */
+  agentNice: 5,
   /** Kinds that never wait for a slot (and do not take one). */
   ungated: ['typecheck'] as readonly string[]
 } as const
@@ -130,11 +153,22 @@ export function kindCap(kind: string): number {
   return LOAD_POLICY.kindCaps[kind] ?? Infinity
 }
 
-/** The cap a job falls under: an Xcode build, a windowed e2e run, or none. */
+/** The caps a job falls under: an Xcode build; an e2e run (and a windowed one also the window cap). */
+export function capKeys(job: { kind: string; windowed?: boolean }): string[] {
+  if (job.kind === 'xcode') return ['xcode']
+  if (job.kind === 'e2e') return job.windowed ? ['e2e', 'e2e-window'] : ['e2e']
+  return []
+}
+
+/** The tightest cap a job falls under (kept for callers that name one). */
 export function capKey(job: { kind: string; windowed?: boolean }): string | null {
-  if (job.kind === 'xcode') return 'xcode'
-  if (job.kind === 'e2e' && job.windowed) return 'e2e-window'
-  return null
+  const keys = capKeys(job)
+  return keys.length ? keys[keys.length - 1] : null
+}
+
+/** How long a job may wait before it runs anyway (fail-open): longer while the Mac is busy. */
+export function maxWaitFor(busy: boolean): number {
+  return busy ? LOAD_POLICY.maxWaitBusyMs : LOAD_POLICY.maxWaitMs
 }
 
 /**

@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'child_process'
+import { lowerAgentPriority } from '../agent-priority'
 import os from 'os'
 import { agentEnv, findAgy } from '../claude-cli'
 import { killProcessTree, trackOneShot, DETACH_FOR_TREE_KILL } from '../kill-tree'
@@ -76,6 +77,7 @@ export function agyRun(prompt: string, opts: AgyRunOptions = {}): Promise<AgyRun
       detached: DETACH_FOR_TREE_KILL
     })
     trackOneShot(proc)
+    lowerAgentPriority(proc.pid)
 
     const translator = new AntigravityTranslator()
     const events: StreamJsonEvent[] = []

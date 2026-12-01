@@ -102,7 +102,8 @@ export function agentEnv(bin: string, env: NodeJS.ProcessEnv = process.env): Nod
     .split(':')
     .filter((p) => p && !seen.has(p) && (seen.add(p), true))
     .join(':')
-  return { ...env, PATH: path }
+  // Codex and Antigravity one-shots: errors of apps they launch go to the log, never a dialog (boot.ts).
+  return { ...env, PATH: path, SUPERAGENT_AGENT_RUN: '1' }
 }
 
 /** Absolute path to `claude`. */

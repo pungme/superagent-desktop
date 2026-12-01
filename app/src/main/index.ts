@@ -37,7 +37,7 @@ import {
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
-import { startGovernor, setGovernorExtras, macIsLoaded } from './governor'
+import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe } from './governor'
 import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
 import { loadSample } from './conductor-load'
@@ -91,7 +91,9 @@ import {
   markContextLost,
   agentBus,
   findSessionByChat,
-  setTurnPrefixProbe
+  setTurnPrefixProbe,
+  agentPidsOf,
+  listSessions as listAgentSessions
 } from './agent'
 import { noteUserMessage } from './browser-ask'
 import { registerLoops, restoreLoopsAfterUpdate, saveLoopsForUpdate } from './loops'
@@ -123,6 +125,7 @@ import {
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
+import { isHeldByAnother } from './sqlite-retry'
 import { fromMainWindow, registerRemoteControlIpc, startRemoteControl } from './remote-control'
 import {
   startCompanion,
@@ -446,24 +449,43 @@ app.whenReady().then(async () => {
   })
 
   registerBrowserIpc()
-  try {
-    await registerStoreIpc()
-  } catch (error) {
-    // The data file would not open (damaged, locked, or a migration failed). Without this the
-    // app sat in the Dock with no window and no word why.
-    healthLog(`CRASH the store would not open: ${(error as Error)?.stack ?? error}`)
-    const choice = dialog.showMessageBoxSync({
-      type: 'error',
-      message: 'Superagent could not open its data',
-      detail:
-        `${(error as Error)?.message ?? error}\n\nNothing was changed. Quit and open it again; if this ` +
-        'keeps happening, show the data folder and send the file cove.db with this message.',
-      buttons: ['Quit', 'Show the data folder'],
-      defaultId: 0
-    })
-    if (choice === 1) shell.showItemInFolder(app.getPath('userData'))
-    app.exit(1)
-    return
+  // The stores open, or the person is told why. registerStoreIpc already waits ~8 s for another
+  // program holding the files (a backup, a copy tool: sqlite-retry.ts); if it still is, the person
+  // is told that in plain words and can try again, quit or look at the folder.
+  for (;;) {
+    try {
+      await registerStoreIpc()
+      break
+    } catch (error) {
+      // The data file would not open (damaged, locked, or a migration failed). Without this the
+      // app sat in the Dock with no window and no word why.
+      healthLog(`CRASH the store would not open: ${(error as Error)?.stack ?? error}`)
+      const held = isHeldByAnother(error)
+      const buttons = held
+        ? ['Try again', 'Quit', 'Show the data folder']
+        : ['Quit', 'Show the data folder']
+      const choice =
+        !app.isPackaged && process.env.COVE_E2E_STORE_ANSWER === 'quit'
+          ? buttons.indexOf('Quit')
+          : dialog.showMessageBoxSync({
+              type: held ? 'warning' : 'error',
+              message: held
+                ? 'Another program is holding Superagent\'s data file'
+                : 'Superagent could not open its data',
+              detail: held
+                ? 'Something else has cove.db open right now (for example a backup or a copy tool), ' +
+                  'so Superagent cannot write to it. Nothing was changed. Close that program or wait ' +
+                  `for it to finish, then try again.\n\n(${(error as Error)?.message ?? error})`
+                : `${(error as Error)?.message ?? error}\n\nNothing was changed. Quit and open it again; if this ` +
+                  'keeps happening, show the data folder and send the file cove.db with this message.',
+              buttons,
+              defaultId: 0
+            })
+      if (buttons[choice] === 'Try again') continue
+      if (buttons[choice] === 'Show the data folder') shell.showItemInFolder(app.getPath('userData'))
+      app.exit(1)
+      return
+    }
   }
   registerDesktopIpc()
   registerChatBrowserTabsIpc()
@@ -485,6 +507,12 @@ app.whenReady().then(async () => {
   startCompanionLog()
   // Heavy jobs (builds, test suites, installs) share a few slots; results give them back.
   startGovernor(agentBus, { get: kvGet, set: kvSet })
+  // Heavy work an agent runs without a slot (a script's xcodebuild, a render) counts against the limits.
+  setAgentRootsProbe(() => {
+    const m = new Map<string, number[]>()
+    for (const s of listAgentSessions()) if (s.chatId && !m.has(s.chatId)) m.set(s.chatId, agentPidsOf(s.chatId))
+    return m
+  })
   // Settings → Advanced: what Superagent costs; a dev warning when timers or watchers keep growing.
   registerPerfIpc()
   registerSkillsIpc()

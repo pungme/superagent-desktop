@@ -167,6 +167,8 @@ export function spawnDecision(input: {
 export const QUEUE_GAP_MS = 60_000
 /** A held spawn starts anyway after this long: the queue slows work, it never loses it. */
 export const QUEUE_MAX_WAIT_MS = 20 * 60_000
+/** A spawn or send held only for room (ACTIVE_MAX) starts anyway after this. */
+export const QUEUE_ROOM_MAX_WAIT_MS = 45 * 60_000
 
 /**
  * Which held spawn starts now, if any: the oldest, once the Mac is not busy (or holding back is off)
@@ -184,8 +186,10 @@ export function nextFromQueue<T extends { since: number }>(input: {
   const { queue, now } = input
   if (!queue.length) return null
   const oldest = queue.reduce((a, b) => (b.since < a.since ? b : a))
+  // No room (ACTIVE_MAX agents working): the cap is real for longer than the load's 20 min, but an
+  // agent that never finishes (a Monitor watching CI) must not hold the queue for ever.
+  if (input.room === false) return now - oldest.since >= QUEUE_ROOM_MAX_WAIT_MS ? oldest : null
   if (now - oldest.since >= QUEUE_MAX_WAIT_MS) return oldest
-  if (input.room === false) return null
   if (input.holdBack && isBusy(input.sample)) return null
   if (now - input.lastStartAt < QUEUE_GAP_MS) return null
   return oldest
@@ -208,7 +212,7 @@ export function workerLoadNote(sample: LoadSample): string {
   return (
     `[Superagent: the Mac is busy (load ${sample.load1.toFixed(1)} on ${sample.cores} cores). ` +
     'Keep working: typechecks and targeted tests (the files you changed) run at once. A full suite, e2e or a build ' +
-    'may wait up to two minutes for a build slot; just run it when you need it and Superagent schedules it. Do not ' +
+    'may wait for a build slot (up to ten minutes while the Mac is busy); just run it when you need it and Superagent schedules it. Do not ' +
     'wait for the load yourself.]\n\n'
   )
 }

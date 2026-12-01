@@ -443,25 +443,51 @@
   background: color-mix(in srgb, #5b8def 8%, var(--bg-panel));
   border-color: color-mix(in srgb, #5b8def 65%, var(--border));
 }
-.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot {
-  animation: cr-hero-dot 1.6s ease-in-out infinite;
-}
 .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-pill i {
   animation: cr-hero-pill 1.6s ease-in-out infinite;
 }
 /* The same 2px ring as every other dot (conductor-wires.css); the pulse is one soft wave leaving it,
-   so at rest the working dot is the same size as the rest, not a dot in a bigger double ring. */
+   so at rest the working dot is the same size as the rest, not a dot in a bigger double ring.
+   The wave is a disc behind the dot that grows and fades (transform + opacity, drawn by the
+   compositor). It was an animated box-shadow: repainted on the page's main thread every frame, and
+   with 25 working cards that alone kept the renderer at ~70 % of a core (stream-perf, 2026-12-01).
+   The disc is the dot plus 6px (radius 4.5 + 6 for the 9px dot); it starts at the ring's edge
+   (4.5 + 2 = 6.5 → scale 0.62) and ends 4px further out, like the shadow's spread 2px → 6px. Its
+   z-index puts it over the dot's own fill (the dot is a stacking context), so ::after paints the
+   dot and its ring again on top. */
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot:not(.shift)::before,
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot:not(.shift)::after {
+  content: '';
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot:not(.shift)::before {
+  inset: -6px;
+  z-index: -1;
+  background: rgba(91, 141, 239, 0.4);
+  opacity: 0;
+  animation: cr-hero-dot 1.6s ease-in-out infinite;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot:not(.shift)::after {
+  inset: 0;
+  background: inherit;
+  box-shadow: 0 0 0 2px var(--bg-content, var(--bg-panel));
+}
+/* A card off screen or past the few that may move (lib/conductor-motion.ts) keeps its dot still. */
+.cd-list .cd-tree.cards:not(.compact) .cr.hero[data-still] .cr-dot::before,
+.cd-list .cd-tree.cards:not(.compact) .cr.hero[data-still] .cr-pill i {
+  animation: none;
+}
 @keyframes cr-hero-dot {
   0% {
-    box-shadow:
-      0 0 0 2px var(--bg-content, var(--bg-panel)),
-      0 0 0 2px rgba(91, 141, 239, 0.4);
+    opacity: 1;
+    transform: scale(0.62);
   }
   70%,
   100% {
-    box-shadow:
-      0 0 0 2px var(--bg-content, var(--bg-panel)),
-      0 0 0 6px rgba(91, 141, 239, 0);
+    opacity: 0;
+    transform: scale(1);
   }
 }
 @keyframes cr-hero-pill {
@@ -474,7 +500,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot,
+  .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-dot::before,
   .cd-list .cd-tree.cards:not(.compact) .cr.hero .cr-pill i {
     animation: none;
   }

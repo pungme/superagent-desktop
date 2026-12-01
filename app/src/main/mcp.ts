@@ -104,6 +104,7 @@ import { readJsonBody, workspaceIdFromPane, broadcastToWindows } from './util'
 import { isAbsolute, resolve } from 'path'
 import { homedir } from 'os'
 import { agentIdleLoop, requestLoopWait } from './loops'
+import { dataCopyText } from './live-data'
 
 let port = 0
 let secret = ''
@@ -1176,6 +1177,30 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
       }
       await openFileInApp(ws, abs, CHAT_ID)
       return { content: [{ type: 'text', text: `Opened ${abs} in Superagent.` }] }
+    }
+  )
+
+  server.registerTool(
+    'data_copy',
+    {
+      description:
+        "Get a consistent copy of Superagent's real data (cove.db and transcripts.sqlite) for a real-data test (COVE_PERF_DATA). Returns a folder path. NEVER open the live stores in Superagent's Application Support folder with sqlite3, python, node, cp or anything else while the app runs: it can stop the app. The copy is taken by the app itself, reused for an hour and shared with other agents, so clone it (cp -c) before anything writes to it.",
+      inputSchema: {
+        fresh: z
+          .boolean()
+          .optional()
+          .describe('Take a new copy even if one from the last hour exists')
+      }
+    },
+    async ({ fresh }) => {
+      try {
+        return { content: [{ type: 'text', text: await dataCopyText(fresh === true) }] }
+      } catch (e) {
+        return {
+          content: [{ type: 'text', text: `Could not copy the data: ${(e as Error)?.message ?? e}` }],
+          isError: true
+        }
+      }
     }
   )
 

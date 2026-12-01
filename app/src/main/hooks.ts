@@ -20,6 +20,7 @@ import { copyBeforeWrite } from './copy-on-write'
 import { ASK_TIMEOUT_MS } from './browser-ask'
 import { simulatorBeforeShell } from './sim-guard'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
+import { dataCopyText, liveDataBeforeShell } from './live-data'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL } from '../shared/agent-provider'
 import { backgroundCapVerdict } from '../shared/bg-tasks'
 import { paneLog, allowUserFocus } from './browser'
@@ -309,12 +310,16 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   // A chat in a folder of repos has a worktree only of the repos it has
   // changed. This is the moment one is about to be: cut it first, and have the
   // agent do the same thing again in its own copy (copy-on-write.ts).
+  // Never the live stores from an agent's shell: it gets a copy instead (live-data.ts).
+  const live = liveDataBeforeShell(toolName, body.tool_input)
+  if (live) return DENY_JSON(live)
   const chatId = getChatIdBySession(sessionId)
   const held = await copyBeforeWrite(
     toolName,
     body.tool_input,
     (chatId ? getChat(chatId)?.cwd : undefined) ?? undefined,
-    typeof body.cwd === 'string' ? body.cwd : undefined
+    typeof body.cwd === 'string' ? body.cwd : undefined,
+    chatId
   ).catch(() => null)
   if (held) return DENY_JSON(held)
   // An install in an agent's copy: share the main checkout's node_modules instead of a 1 GB install
@@ -398,9 +403,13 @@ async function decideAntigravityTool(
   const held = await copyBeforeWrite(
     call.name,
     call.input,
-    (chatId ? getChat(chatId)?.cwd : undefined) ?? undefined
+    (chatId ? getChat(chatId)?.cwd : undefined) ?? undefined,
+    undefined,
+    chatId
   ).catch(() => null)
   if (held) return agyDecision('deny', held)
+  const live = liveDataBeforeShell(call.name, call.input)
+  if (live) return agyDecision('deny', live)
   const sim = simulatorBeforeShell(call.name, call.input, chatId)
   if (sim) return agyDecision('deny', sim)
   const hands = computerBeforeShell(call.name, call.input)
@@ -570,6 +579,17 @@ export function startHookServer(): Promise<string> {
       })
       const verdict = await decidePreTool(workspaceId, body, () => gone)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
+      return
+    }
+    // `curl -s -X POST "$COVE_HOOK_URL/DataCopy"`: the folder of a consistent copy of the live stores,
+    // for an agent's real-data test (live-data.ts). `?fresh=1` takes a new one.
+    if (event === 'DataCopy') {
+      const fresh = new URL(req.url, 'http://127.0.0.1').searchParams.get('fresh') === '1'
+      try {
+        res.writeHead(200, { 'content-type': 'text/plain' }).end((await dataCopyText(fresh)) + '\n')
+      } catch (e) {
+        res.writeHead(500, { 'content-type': 'text/plain' }).end(`Could not copy: ${(e as Error)?.message ?? e}\n`)
+      }
       return
     }
     if (event === 'PermissionRequest') {

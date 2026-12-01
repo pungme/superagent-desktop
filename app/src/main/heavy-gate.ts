@@ -1,5 +1,5 @@
 import type { HeavyKind } from '../shared/heavy-jobs'
-import { LOAD_POLICY, capKey, isUngated, kindCap } from '../shared/load-policy'
+import { LOAD_POLICY, capKeys, isUngated, kindCap, maxWaitFor } from '../shared/load-policy'
 
 /**
  * The heavy-job gate: agents' heavy shell commands (builds, test suites, e2e, installs, xcodebuild)
@@ -46,6 +46,20 @@ export interface GateDeps {
   slots: () => number
   /** The Mac is idle (load under LOAD_POLICY.idleRatio × cores): nothing waits. */
   idle?: () => boolean
+  /** The Mac is busy (the load latch): a job waits up to maxWaitBusyMs instead of maxWaitMs. */
+  busy?: () => boolean
+  /**
+   * Neither idle nor busy: gated jobs start at most one per LOAD_POLICY.warmGapMs, so a burst
+   * does not outrun the 1-minute load average.
+   */
+  warm?: () => boolean
+  /**
+   * Heavy work running under agents WITHOUT a slot (seen in `ps`: a script's xcodebuild, a render, an
+   * unrecognised runner). Counted against the slots and the caps like a running job.
+   */
+  untracked?: () => { chatId: string; kind: HeavyKind }[]
+  /** One line per decision worth keeping (agents.log). */
+  log?: (chatId: string, what: string) => void
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
@@ -107,17 +121,33 @@ export function createHeavyGate(deps: GateDeps): {
       return false
     }
   }
+  const safe = <T,>(f: (() => T) | undefined, d: T): T => {
+    try {
+      return f ? f() : d
+    } catch {
+      return d
+    }
+  }
+  /** Heavy work seen under agents that hold no slot for it (a chat's own gated job of that kind covers it). */
+  const untracked = (): { chatId: string; kind: HeavyKind }[] =>
+    safe(deps.untracked, []).filter(
+      (u) => !isUngated(u.kind) && !run.some((j) => j.chatId === u.chatId && j.kind === u.kind)
+    )
   /** Gated jobs running (what the slots count), and how many under a cap run. */
-  const used = (): number => run.filter((j) => !isUngated(j.kind)).length
-  const capUsed = (key: string): number => run.filter((j) => capKey(j) === key).length
+  const used = (): number => run.filter((j) => !isUngated(j.kind)).length + untracked().length
+  const capUsed = (key: string): number =>
+    run.filter((j) => capKeys(j).includes(key)).length +
+    untracked().filter((u) => capKeys(u).includes(key)).length
+  /** When a gated job last started (for the warm-zone pacing). */
+  let lastStart = -Infinity
 
   /** May it run now, and does it need the idle allowance to? */
   const admit = (job: HeavyJob, t: number): 'yes' | 'burst' | 'no' => {
     if (isUngated(job.kind)) return 'yes'
-    const key = capKey(job)
-    const withinCap = !key || capUsed(key) < kindCap(key)
+    const withinCap = capKeys(job).every((key) => capUsed(key) < kindCap(key))
     const withinSlots = used() < deps.slots()
-    if (withinCap && withinSlots) return 'yes'
+    const paced = !safe(deps.warm, false) || t - lastStart >= LOAD_POLICY.warmGapMs
+    if (withinCap && withinSlots && paced) return 'yes'
     return isIdle() && t - lastBurst >= LOAD_POLICY.burstGapMs ? 'burst' : 'no'
   }
 
@@ -126,7 +156,10 @@ export function createHeavyGate(deps: GateDeps): {
     job.since = t
     if (late) job.late = true
     shown.delete(job.toolUseId)
+    if (!isUngated(job.kind)) lastStart = t
     run.push(job)
+    if (job.waitedMs >= SHOW_WAIT_MS || late)
+      deps.log?.(job.chatId, `${job.kind} ${late ? 'ran anyway' : 'got a slot'} after ${Math.round(job.waitedMs / 1000)} s`)
   }
 
   const pump = (): void => {
@@ -150,9 +183,10 @@ export function createHeavyGate(deps: GateDeps): {
       touched.push(next.job.chatId)
       next.grant('granted')
     }
-    // Waited too long: run anyway (fail-open), and the card says so.
+    // Waited too long: run anyway (fail-open), and the card says so. Longer while the Mac is busy.
+    const maxWait = maxWaitFor(safe(deps.busy, false))
     for (let i = queue.length - 1; i >= 0; i--) {
-      if (t - queue[i].job.since >= MAX_WAIT_MS) {
+      if (t - queue[i].job.since >= maxWait) {
         const [late] = queue.splice(i, 1)
         start(late.job, t, true)
         touched.push(late.job.chatId)

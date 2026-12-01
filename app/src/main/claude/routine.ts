@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { DATA_COPY_HINT } from '../../shared/live-data-guard'
 import { getHookUrl } from '../hooks'
 import { findClaude } from '../claude-cli'
 import { killProcessTree, trackOneShot, DETACH_FOR_TREE_KILL } from '../kill-tree'
@@ -100,6 +101,9 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         env: {
           ...process.env,
           COVE_HOOK_URL: getHookUrl(),
+          COVE_DATA_COPY_HINT: DATA_COPY_HINT,
+          // Errors of apps it launches go to the log, never a dialog (boot.ts).
+          SUPERAGENT_AGENT_RUN: '1',
           COVE_WORKSPACE_ID: opts.paneId
         },
         // Its own process group, so a timeout or quitting the app stops the
