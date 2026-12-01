@@ -59,6 +59,7 @@ import './agent-state.css'
 import { AgentFilters } from './AgentFilters'
 import { CardDetails } from './ConductorCardDetails'
 import { useCardDetails } from '../lib/card-details'
+import { createHoverIntent, type HoverIntent } from '../lib/hover-intent'
 import { CardComposer, type CardSent } from './CardComposer'
 import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
@@ -182,19 +183,13 @@ export function ConductorPanel({
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // What an expanded card adds (its last report whole, steps, instruction, commits), read on open.
   const details = useCardDetails(state?.sessions ?? [], expanded)
-  // A slim row the pointer rests on opens to the full card (after a moment, so moving the pointer
-  // down the list does not open every row it crosses).
-  const [resting, setResting] = useState<string | null>(null)
-  const peekTimer = useRef<number | null>(null)
-  const peekOn = (chatId: string): void => {
-    if (peekTimer.current) window.clearTimeout(peekTimer.current)
-    peekTimer.current = window.setTimeout(() => setResting(chatId), 350)
-  }
-  const peekOff = (): void => {
-    if (peekTimer.current) window.clearTimeout(peekTimer.current)
-    peekTimer.current = null
-    setResting(null)
-  }
+  // Which card shows its toolbar (lib/hover-intent.ts): after the pointer rests ~100 ms, kept
+  // ~250 ms after it leaves, handed straight to the next card once one is up. A slim row stays
+  // one line under the pointer: it used to open to the full card after 350 ms, which moved every
+  // card below it while the pointer travelled down the list.
+  const [barOn, setBarOn] = useState<string | null>(null)
+  const [hover] = useState<HoverIntent>(() => createHoverIntent(setBarOn))
+  useEffect(() => () => hover.clear(), [hover])
   const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
@@ -1129,8 +1124,8 @@ export function ConductorPanel({
         (s.status === 'closed' && s.removesInDays != null ? removesIn(s.removesInDays) : ''),
       s.folderGone ? 'folder cleaned up' : ''
     ].filter(Boolean)
-    // Working agents are the hero cards; every other agent is a slim one-line row until the
-    // pointer rests on it or it is expanded. An ask or an approval keeps its buttons in view.
+    // Working agents are the hero cards; every other agent is a slim one-line row until it is
+    // expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
     // A question folded "for now" (lib/ask-collapse.ts) lets the card be a slim row again: its one
     // "Asks you: …" line stays under the title. Still Needs you; nothing was answered.
@@ -1141,12 +1136,10 @@ export function ConductorPanel({
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
-    // Slim unless something keeps it open; the pointer resting on it opens it for a peek.
-    const slimByNature = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
-    const slim = slimByNature && resting !== s.chatId
-    // The pictures get their own row under the summary on an open card only: never on a slim row,
-    // and not on a hover peek (that would grow the row by a strip).
-    const showPics = pics.length > 0 && !slimByNature
+    // Slim unless something keeps it open. It stays one line under the pointer (no hover peek).
+    const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
+    // The pictures get their own row under the summary on an open card only, never on a slim row.
+    const showPics = pics.length > 0 && !slim
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
     const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
@@ -1160,13 +1153,17 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}`}
-        onMouseEnter={full ? undefined : () => peekOn(s.chatId)}
-        onMouseLeave={full ? undefined : peekOff}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}${barOn === s.chatId ? ' bar-on' : ''}`}
+        // pointermove too: a card that slides under a still pointer (the list reorders live) gets
+        // no enter event until the pointer moves.
+        onPointerEnter={() => hover.enter(s.chatId)}
+        onPointerMove={() => hover.enter(s.chatId)}
+        onPointerLeave={() => hover.leave(s.chatId)}
         style={
-          cued[s.chatId]
-            ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
-            : undefined
+          {
+            '--bar-n': s.status === 'closed' ? 2 : 5,
+            ...(cued[s.chatId] ? { '--cue-delay': `${cued[s.chatId].delay}ms` } : {})
+          } as React.CSSProperties
         }
         data-chat={s.chatId}
         data-status={s.status}
@@ -1310,7 +1307,7 @@ export function ConductorPanel({
                     </span>
                   </span>
                 )}
-                {(s.review || ((full || resting === s.chatId) && hasChips)) && (
+                {(s.review || (full && hasChips)) && (
                   <span className="cr-chips">
                     <ReviewChip review={s.review} />
                     {s.branch && (
@@ -1460,10 +1457,10 @@ export function ConductorPanel({
             )}
           </div>
         )}
-        <span className="cr-actions">
+        <span className="cr-actions" onClick={(e) => e.stopPropagation()}>
           <button
             className="cr-act"
-            title={askFolded ? 'Show the question (→)' : full ? 'Hide details' : 'Show details'}
+            data-tip={askFolded ? 'Show the question (→)' : full ? 'Hide details' : 'Show details'}
             aria-label={askFolded ? 'Show the question' : full ? 'Hide details' : 'Show details'}
             aria-expanded={askFolded ? false : full}
             onClick={() =>
@@ -1485,12 +1482,11 @@ export function ConductorPanel({
             >
               <path d="M4 6l4 4 4-4" />
             </svg>
-            <span className="cr-act-w">{askFolded ? 'Question' : full ? 'Hide' : 'Details'}</span>
           </button>
           {s.status === 'closed' ? (
             <button
               className="cr-act"
-              title="Reopen this agent"
+              data-tip="Reopen this agent"
               aria-label="Reopen"
               onClick={() => void window.cove.conductorReopen(workspaceId, s.chatId)}
             >
@@ -1506,16 +1502,15 @@ export function ConductorPanel({
               >
                 <path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3" />
               </svg>
-              <span className="cr-act-w">Reopen</span>
             </button>
           ) : (
             <>
               <button
                 className="cr-act"
-                title={
+                data-tip={
                   s.keepOff
-                    ? 'Keep going is off: click to have the Conductor tell it to continue when it stops early'
-                    : 'Keep going is on: the Conductor tells it to continue when it stops early. Click to turn off'
+                    ? 'Keep going: off. Click to have the Conductor tell it to continue when it stops early'
+                    : 'Keep going: on. The Conductor tells it to continue when it stops early'
                 }
                 aria-label={s.keepOff ? 'Keep going: off' : 'Keep going: on'}
                 aria-pressed={!s.keepOff}
@@ -1537,11 +1532,10 @@ export function ConductorPanel({
                 >
                   <path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.5v3h-3" />
                 </svg>
-                <span className="cr-act-w">Keep going</span>
               </button>
               <button
                 className="cr-act"
-                title="Peek at its latest messages"
+                data-tip="Peek at its latest messages"
                 aria-label="Peek"
                 aria-expanded={peeking === s.chatId}
                 onClick={() => {
@@ -1562,7 +1556,6 @@ export function ConductorPanel({
                   <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z" />
                   <circle cx="8" cy="8" r="1.8" />
                 </svg>
-                <span className="cr-act-w">Peek</span>
               </button>
               <AgentStateMenu workspaceId={workspaceId} s={s} variant="bar" />
               {(() => {
@@ -1571,7 +1564,7 @@ export function ConductorPanel({
                 return (
                   <button
                     className="cr-act quiet-danger"
-                    title={
+                    data-tip={
                       running
                         ? 'Running now: stop it first, then it can be deleted'
                         : 'Delete agent (it asks first, and you can undo)'
@@ -1598,7 +1591,6 @@ export function ConductorPanel({
                     >
                       <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8M6.8 7v4M9.2 7v4" />
                     </svg>
-                    <span className="cr-act-w">Delete</span>
                   </button>
                 )
               })()}

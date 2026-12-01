@@ -139,6 +139,8 @@ test('an expanded card has its own composer that writes to the agent', async () 
     await expect(card).toBeVisible({ timeout: 15_000 })
     // Not expanded: no composer.
     await expect(card.getByTestId('card-composer')).toHaveCount(0)
+    // The toolbar shows for the card the pointer rests on (lib/hover-intent.ts).
+    await card.hover()
     await card.getByRole('button', { name: 'Show details' }).click()
     await card.getByRole('button', { name: 'Peek' }).click()
     const input = card.getByTestId('card-composer-input')

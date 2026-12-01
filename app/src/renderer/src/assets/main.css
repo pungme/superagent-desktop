@@ -19971,50 +19971,50 @@ button.easy-run-agent {
 .cr-files { font-family: var(--mono, ui-monospace, Menlo, monospace); font-size: 11px; }
 .cr-msgs { font-size: 11px; color: var(--text-tertiary); }
 
-/* Row actions: quiet icon buttons on hover or focus, right-aligned over the age. */
+/* Row actions: quiet icon buttons, right-aligned on row 1. Shown for the card the pointer rests on
+   (`.bar-on`, lib/hover-intent.ts: ~100 ms in, ~250 ms grace out), for keyboard focus and while
+   the state menu is open. Hidden it takes no pointer (it stays in the accessibility tree and the
+   Tab order): an invisible toolbar used to swallow hovers and clicks on every card's right half. Fixed 28px buttons that never change width; the word is
+   a tooltip after half a second (data-tip), below the button, never over its neighbours. */
 .cr-actions {
   position: absolute;
-  top: 6px;
+  top: 4px;
   right: 6px;
+  z-index: 3;
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 0.12s;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
 }
-.cr:hover .cr-actions,
-.cr:focus-within .cr-actions {
+.cr.bar-on .cr-actions,
+.cr:has(.cr-actions :focus-visible) .cr-actions,
+.cr:has(.cr-open:focus-visible) .cr-actions,
+.cr:has(.asm-btn.bar.open) .cr-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+/* A near miss lands on the toolbar, not on the card under it (which would open the agent). */
+.cr-actions::before {
+  content: '';
+  position: absolute;
+  inset: -4px -6px -4px -8px;
 }
 .cr-act {
+  position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  height: 24px;
-  min-width: 24px;
-  padding: 0 5px;
-  gap: 4px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
   cursor: default;
-}
-/* Icon only at rest; the one under the pointer (or keyboard focus) says its word. */
-.cr-act-w {
-  display: inline-block;
-  max-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  transition: max-width 0.14s ease, opacity 0.1s;
-}
-.cr-act:hover .cr-act-w,
-.cr-act:focus-visible .cr-act-w {
-  max-width: 130px;
-  opacity: 1;
 }
 .cr-act:hover,
 .cr-act:focus-visible {
@@ -20022,9 +20022,52 @@ button.easy-run-agent {
   color: var(--text-primary);
   outline: none;
 }
-.cr-act.quiet-danger:hover,
-.cr-act.quiet-danger:focus-visible {
+.cr-act:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent, #4a8cff);
+}
+.cr-act.quiet-danger:hover:not(:disabled),
+.cr-act.quiet-danger:focus-visible:not(:disabled) {
   color: #d9534f;
+}
+.cr-act:disabled {
+  opacity: 0.4;
+}
+/* The tooltip: after 500 ms of rest, below the toolbar, right-aligned so it stays in the card. */
+.cr-act[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--bg-tooltip, rgba(30, 30, 32, 0.94));
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.1s ease,
+    visibility 0s linear 0.1s;
+}
+.cr-act[data-tip]:hover::after {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.12s ease 0.5s,
+    visibility 0s linear 0.5s;
+}
+.cr-act.open[data-tip]::after,
+.cr-act[aria-expanded='true'][data-tip]:hover::after {
+  display: none;
 }
 
 /* A session waiting on a yes: a short line, the command behind a toggle, real buttons. */
@@ -20531,13 +20574,7 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-tree.cards .cr-more {
   padding: 0 14px 12px 16px;
 }
-.cd-tree.cards .cr-actions {
-  top: 8px;
-  right: 10px;
-  padding-left: 16px;
-  border-radius: 8px;
-  background: linear-gradient(to right, transparent, var(--bg-panel) 14px);
-}
+
 /* The quiet actions take the pill's place while the card is hovered. */
 .cr-pill {
   transition: opacity 0.12s;
@@ -20660,10 +20697,7 @@ html[data-win-hidden] .cd-tree *::after {
 .cd-tree.cards .cr-more {
   padding: 0 16px 14px 60px;
 }
-.cd-tree.cards .cr-actions {
-  top: 12px;
-  right: 14px;
-}
+
 
 /* The drag handle in the gutter: a wide hit area, a quiet line and grip when it matters. */
 .split-main.conductor .split-side.desk {

@@ -299,7 +299,8 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await panel.getByRole('button', { name: 'Close', exact: true }).first().click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(1)
     await panel.getByTestId('conductor-filter-closed').click()
-    await panel.getByRole('button', { name: 'Reopen' }).click({ force: true })
+    await panel.getByTestId('conductor-session').first().hover()
+    await panel.getByRole('button', { name: 'Reopen' }).click()
     await panel.getByTestId('conductor-filter-active').click()
     await expect(panel.getByTestId('conductor-session')).toHaveCount(2)
 

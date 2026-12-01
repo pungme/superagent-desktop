@@ -140,9 +140,9 @@ export function AgentStateMenu({
         aria-label="Set this agent's state"
         aria-haspopup="menu"
         aria-expanded={open}
-        title={
-'Mark this agent Finished, Later or Not finished'
-        }
+        {...(variant === 'bar'
+          ? { 'data-tip': 'Set state: Finished, Later or Not finished' }
+          : { title: 'Mark this agent Finished, Later or Not finished' })}
         data-testid={variant === 'details' ? 'agent-state-menu-details' : 'agent-state-menu'}
         onClick={(e) => {
           e.stopPropagation()
@@ -173,7 +173,6 @@ export function AgentStateMenu({
               <circle cx="8" cy="8" r="5.8" />
               <path d="M5.4 8.2l1.8 1.8 3.4-3.6" />
             </svg>
-            <span className="cr-act-w">Set state</span>
           </>
         ) : variant === 'details' ? (
           <>

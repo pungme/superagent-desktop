@@ -207,7 +207,7 @@ test('real data: a card says what the agent does; its details add, never repeat'
       [waiting, 'slot-waiting'],
       [long, 'long-report']
     ] as const) {
-      // Collapsed: the pointer resting opens a slim row, so hover it for the crop as people see it.
+      // Collapsed, with the pointer on it (its toolbar up) as people see it.
       await card(id).hover()
       await page.waitForTimeout(600)
       await crop(id, `${name}-collapsed`)

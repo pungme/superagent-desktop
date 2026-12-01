@@ -72,7 +72,7 @@ test('real data: the card toolbar corner, light and dark', async () => {
       await page.screenshot({ path: join(OUT!, `card-${tag}-${t}.png`), clip: { x: b.x - 4, y: b.y - 4, width: b.width + 8, height: b.height + 8 } })
       if (!BEFORE) {
         for (const name of ['Keep going', 'Peek', 'Delete', 'Set state']) {
-          const btn = card.locator('.cr-act', { hasText: name }).first()
+          const btn = card.locator(`.cr-act[data-tip^="${name}"]`).first()
           if (await btn.count()) {
             await btn.hover()
             await page.waitForTimeout(400)

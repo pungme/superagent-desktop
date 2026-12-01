@@ -200,16 +200,18 @@ test('real data: compact agent cards, no account control, light and dark', async
     }
     await size(1440, 900)
     if (!BEFORE) {
-      // The pointer resting on a slim row opens it to the full card; leaving folds it again.
+      // The pointer resting on a slim row shows its toolbar and the row stays one line (it used
+      // to open to the full card, moving every card below the pointer; 2026-12-01).
       const slimRow = panel.locator('.cr.slim').nth(2)
       const id = await slimRow.getAttribute('data-chat')
       await slimRow.hover()
       const row = panel.locator(`.cr[data-chat="${id}"]`)
-      await expect(row).not.toHaveClass(/\bslim\b/, { timeout: 3000 })
+      await expect(row).toHaveClass(/\bbar-on\b/, { timeout: 3000 })
       await page.waitForTimeout(400)
+      await expect(row).toHaveClass(/\bslim\b/)
       await shots('peek')
       await page.mouse.move(5, 5)
-      await expect(row).toHaveClass(/\bslim\b/, { timeout: 3000 })
+      await expect(row).not.toHaveClass(/\bbar-on\b/, { timeout: 3000 })
     }
 
     // The compact column beside the browser.

@@ -37,11 +37,25 @@
   font-weight: 600;
   letter-spacing: -0.05px;
 }
+/* Row 1 ends on the same edge as row 2's meta (2026-12-01: "you can align right here"): the pill
+   is last and flush right, and the progress bar takes the room the title leaves (never less than
+   its own width; the title is the one cut). */
 .cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline {
-  flex: none;
-  margin-left: auto;
+  flex: 1 0 auto;
+  margin-left: 0;
   font-size: 11.5px;
-  transition: opacity 0.12s;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr:not(.slim) .cr-top:has(.ap-inline) .cr-title {
+  flex: 0 1 auto;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-top > .cr-pill {
+  margin-left: auto;
+  margin-right: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
+  flex: 1 1 34px;
+  width: auto;
+  min-width: 34px;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-pill {
   display: inline-block;
@@ -63,10 +77,6 @@
   height: 5px;
   margin-right: 4px;
   vertical-align: 1px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr:hover .cr-top .ap-inline,
-.cd-list .cd-tree.cards:not(.compact) .cr:focus-within .cr-top .ap-inline {
-  opacity: 0;
 }
 
 /* Row 2, and every line under the title, starts under the title. */
@@ -197,10 +207,64 @@
   padding: 0 12px 10px 42px;
 }
 
-/* The quiet actions take the pill's place on hover, on row 1. */
+/* The toolbar (main.css .cr-actions) on row 1's right end. Its place is fixed: the same top in a
+   slim row and an open card, so Details never moves it under the pointer. Nothing is reserved
+   for it at rest (2026-12-01: "whats with the space on the right side of every agent?" — row 1
+   kept 22px for a ⋯ that only the compact column has): the status words run to the row's
+   padding, and while the toolbar is up row 1's end fades out under it (a mask, no layout change).
+   An expanded card keeps the toolbar up and keeps its room, so it never covers the title. */
+@property --cr-veil {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr {
+  --bar-w: calc(var(--bar-n, 5) * 30px - 2px);
+}
 .cd-list .cd-tree.cards:not(.compact) .cr-actions {
-  top: 6px;
-  right: 8px;
+  top: 4px;
+  right: 6px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr .cr-top {
+  padding-right: 0;
+  --cr-veil: 0;
+  mask-image: linear-gradient(
+    to left,
+    rgb(0 0 0 / calc(1 - var(--cr-veil))) 0,
+    rgb(0 0 0 / calc(1 - var(--cr-veil))) calc(var(--bar-w) - 4px),
+    #000 calc(var(--bar-w) + 18px)
+  );
+  transition: --cr-veil 0.14s ease;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.bar-on .cr-top,
+.cd-list .cd-tree.cards:not(.compact) .cr:has(.cr-actions :focus-visible) .cr-top,
+.cd-list .cd-tree.cards:not(.compact) .cr:has(.cr-open:focus-visible) .cr-top,
+.cd-list .cd-tree.cards:not(.compact) .cr:has(.asm-btn.bar.open) .cr-top {
+  --cr-veil: 1;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top {
+  --cr-veil: 0;
+  padding-right: calc(var(--bar-w) - 4px);
+}
+/* With its room kept for the toolbar, an expanded card's title comes first: the bar keeps its
+   short size and, in a narrow column, only its number. */
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .cr-title {
+  flex: 1 1 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline {
+  flex: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline-bar {
+  flex: 0 0 34px;
+}
+@container cdcol (max-width: 460px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline-bar {
+    display: none;
+  }
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-actions {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 /* The dot, the branch and the working light follow row 1 by themselves (conductor-wires.css). */
@@ -210,20 +274,22 @@
   border-radius: 11px;
 }
 
-/* A narrow agents column: the title keeps its room. The progress bar gets shorter (22px below
-   460px, 16px below 400px; its number stays), below 400px the status pill keeps only its coloured
+/* A narrow agents column: the title keeps its room. The progress bar gets shorter (at least 22px
+   below 460px, 16px below 400px; its number stays), below 400px the status pill keeps only its coloured
    dot (its words are its tooltip) and the meta keeps less. */
 @container cdcol (max-width: 460px) {
-  .cd-list .cd-tree.cards:not(.compact) .ap-inline-bar {
-    width: 22px;
+  .cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
+    flex-basis: 22px;
+    min-width: 22px;
   }
   .cd-list .cd-tree.cards:not(.compact) .cr-when {
     max-width: 40%;
   }
 }
 @container cdcol (max-width: 400px) {
-  .cd-list .cd-tree.cards:not(.compact) .ap-inline-bar {
-    width: 16px;
+  .cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
+    flex-basis: 16px;
+    min-width: 16px;
   }
   .cd-list .cd-tree.cards:not(.compact) .cr-row2 {
     gap: 6px;

@@ -206,12 +206,14 @@ test('real data: set an agent state by hand, it sticks until a new turn', async 
 
     // A finished agent is set to Not finished with a note, then back to Finished.
     if (done) {
+      await card(done.chatId).hover()
       await card(done.chatId).getByTestId('agent-state-menu').click()
       await page.getByTestId('agent-state-idle').click()
       await page.getByTestId('agent-state-note').fill('CI went red after this')
       await page.getByTestId('agent-state-save').click()
       await expect(card(done.chatId)).toHaveAttribute('data-state', 'waiting', { timeout: 10_000 })
       await shoot('card-not-finished', done.chatId)
+      await card(done.chatId).hover()
       await card(done.chatId).getByTestId('agent-state-menu').click()
       await page.getByTestId('agent-state-done').click()
       await expect(card(done.chatId)).toHaveAttribute('data-state', 'done', { timeout: 10_000 })
@@ -236,6 +238,7 @@ test('real data: set an agent state by hand, it sticks until a new turn', async 
     const closed = info.sessions.find((s) => s.status === 'closed')
     if (closed) {
       await filterTo('closed')
+      await card(closed.chatId).hover()
       await card(closed.chatId).getByTestId('agent-state-menu').click()
       await expect(page.getByTestId('agent-state-reopen')).toBeVisible()
       await expect(page.getByTestId('agent-state-later')).toHaveCount(0)
