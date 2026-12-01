@@ -59,23 +59,29 @@ describe('the Conductor row: lead and bar', () => {
     expect(pickLead([a('working', 'A', 1), a('working', 'B', 3)])?.title).toBe('B')
     expect(pickLead([a('waiting', 'A', 1), a('done', 'B', 3)])).toBeUndefined()
   })
-  it('says what to look at first, else the counts', () => {
+  it('shows the state only, loudest first, no agent name', () => {
     const c = { total: 17, needsYou: 2, working: 3, waiting: 10, done: 2 }
-    expect(leadLine(c, { state: 'needs-you', title: 'Release notes', ticket: null })).toEqual({
+    expect(leadLine(c)).toEqual({
       kind: 'ask',
-      label: '2 need you',
-      title: 'Release notes',
-      more: 0
+      parts: ['2 need you', '3 working', '10 waiting', '2 done']
     })
-    expect(
-      leadLine({ ...c, needsYou: 0 }, { state: 'working', title: 'Split view', ticket: null })
-    ).toEqual({ kind: 'busy', label: 'Working on', title: 'Split view', more: 2 })
-    expect(
-      leadLine({ total: 5, needsYou: 0, working: 0, waiting: 2, done: 3 }, undefined).label
-    ).toBe('2 waiting · 3 done')
-    expect(
-      leadLine({ total: 0, needsYou: 0, working: 0, waiting: 0, done: 0 }, undefined).label
-    ).toBe('No agents')
+    expect(leadLine({ total: 3, needsYou: 1, working: 1, waiting: 1, done: 0 })).toEqual({
+      kind: 'ask',
+      parts: ['Needs you', '1 working', '1 waiting']
+    })
+    expect(leadLine({ ...c, needsYou: 0 }).parts[0]).toBe('3 working')
+    expect(leadLine({ ...c, needsYou: 0 }).kind).toBe('busy')
+    expect(leadLine({ total: 2, needsYou: 0, working: 1, waiting: 1, done: 0 }).parts).toEqual([
+      'Working',
+      '1 waiting'
+    ])
+    expect(leadLine({ total: 5, needsYou: 0, working: 0, waiting: 2, done: 3 })).toEqual({
+      kind: 'counts',
+      parts: ['2 waiting', '3 done']
+    })
+    expect(leadLine({ total: 0, needsYou: 0, working: 0, waiting: 0, done: 0 }).parts).toEqual([
+      'No agents'
+    ])
   })
 })
 

@@ -2559,7 +2559,7 @@ function ConductorRow({
     s.tree.flatMap((g) => g.workspaces).find((w) => w.id === row.workspaceId)
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
-  const line = leadLine(row, row.lead)
+  const line = leadLine(row)
   // An orchestration summary, not a chat row: the name and total, the agents themselves as small
   // rectangles tinted by state (amber only for needs you; each opens its agent), and one line on
   // what to look at first: who needs you, else what runs, else the counts. The full counts and
@@ -2621,15 +2621,11 @@ function ConductorRow({
           className={`sidebar-conductor-count ${line.kind}`}
           data-testid="sidebar-conductor-count"
         >
-          {line.kind === 'counts' ? (
-            <span className="sc-what">{line.label}</span>
-          ) : (
-            <>
-              <span className="sc-label">{line.label}</span>
-              <span className="sc-what">{titleWithoutKey(line.title) || line.title}</span>
-              {line.more > 0 && <span className="sc-more">+{line.more}</span>}
-            </>
-          )}
+          {line.parts.map((p, i) => (
+            <span key={p} className={i === 0 ? 'sc-label' : 'sc-rest'}>
+              {p}
+            </span>
+          ))}
         </span>
         <AgentStack agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
       </span>
