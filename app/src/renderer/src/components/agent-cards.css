@@ -294,11 +294,12 @@
   font-size: 13px;
   font-weight: 500;
 }
-/* Lines under the card (a kept note, "Check this agent", details) wait for the full card. */
+/* Lines under the card (a kept note, "Check this agent", details) wait for the full card. A
+   question folded for now keeps its one line (lib/ask-collapse.ts). */
 .cd-list
   .cd-tree.cards:not(.compact)
   .cr.slim
-  > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow):not(.asm-btn) {
+  > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow):not(.asm-btn):not(.cr-qfold) {
   display: none;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline,

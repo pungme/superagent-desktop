@@ -61,6 +61,7 @@ import { CardComposer, type CardSent } from './CardComposer'
 import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
+import { foldAsk, isFolded, pruneAskFolds, useAskFolds } from '../lib/ask-collapse'
 import {
   answerDone,
   HOLD_MS,
@@ -186,6 +187,8 @@ export function ConductorPanel({
   const todos = useStore((s) => s.todos)
   const browserOpen = useStore((s) => s.browserOpen)
   const [picked, setPicked] = useState<string | null>(null)
+  // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
+  const folds = useAskFolds()
   // A picture an agent sent, opened full size.
   const [shown, setShown] = useState<Shown | null>(null)
   useOverlayLock(shown !== null)
@@ -461,6 +464,49 @@ export function ConductorPanel({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [inspecting, shown, switchTo])
+
+  // A folded question is forgotten once it is answered or the agent asks something new, so a new
+  // question opens out once (lib/ask-collapse.ts).
+  useEffect(() => {
+    if (loaded) pruneAskFolds(loaded.sessions)
+  }, [loaded])
+  // ← folds the question of the selected card for now, → opens it (the list's ↑ / ↓ / Return / Esc
+  // pick and open cards). The selected card: the one holding the focus, else the last one picked.
+  // Plain arrows only, never while text is edited or an agent is open.
+  useEffect(() => {
+    if (inspecting) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || shown) return
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+      if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
+      const root = rootRef.current
+      if (!root || root.getClientRects().length === 0) return
+      const inCard =
+        el && root.contains(el)
+          ? (el.closest('[data-chat]') as HTMLElement | null)?.dataset.chat
+          : undefined
+      const id = inCard ?? picked
+      const s = id ? state?.sessions.find((x) => x.chatId === id) : undefined
+      if (!s?.ask || s.approval || s.status === 'closed') return
+      const fold = e.key === 'ArrowLeft'
+      if (isFolded(folds, s.chatId, s.ask) === fold) return
+      e.preventDefault()
+      foldAsk(s.chatId, s.ask, fold)
+      // The focus follows to the control that undoes it, so ← then → works from the keyboard.
+      requestAnimationFrame(() => {
+        const card = root.querySelector<HTMLElement>(`[data-chat="${CSS.escape(s.chatId)}"]`)
+        card
+          ?.querySelector<HTMLElement>(
+            fold ? '[data-testid="conductor-ask-folded"]' : '[data-testid="conductor-ask-fold"]'
+          )
+          ?.focus({ preventScroll: true })
+      })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [inspecting, shown, picked, state, folds])
 
   // Only a changed answer re-renders the column (it was a new object every five seconds).
   const lastJson = useRef(lastStates.get(workspaceId)?.json ?? '')
@@ -894,9 +940,13 @@ export function ConductorPanel({
     // Working agents are the hero cards; every other agent is a slim one-line row until the
     // pointer rests on it or it is expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
+    // A question folded "for now" (lib/ask-collapse.ts) lets the card be a slim row again: its one
+    // "Asks you: …" line stays under the title. Still Needs you; nothing was answered.
+    const askFolded =
+      !s.approval && s.status !== 'closed' && !!s.ask && isFolded(folds, s.chatId, s.ask)
     const actionable =
       !!s.approval ||
-      (!!s.ask && s.status !== 'closed') ||
+      (!!s.ask && s.status !== 'closed' && !askFolded) ||
       answered.has(s.chatId)
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
@@ -1235,10 +1285,14 @@ export function ConductorPanel({
         <span className="cr-actions">
           <button
             className="cr-act"
-            title={full ? 'Hide details' : 'Show details'}
-            aria-label={full ? 'Hide details' : 'Show details'}
-            aria-expanded={full}
-            onClick={() => setExpanded((e) => toggle(e, s.chatId))}
+            title={askFolded ? 'Show the question (→)' : full ? 'Hide details' : 'Show details'}
+            aria-label={askFolded ? 'Show the question' : full ? 'Hide details' : 'Show details'}
+            aria-expanded={askFolded ? false : full}
+            onClick={() =>
+              askFolded && s.ask
+                ? foldAsk(s.chatId, s.ask, false)
+                : setExpanded((e) => toggle(e, s.chatId))
+            }
           >
             <svg
               viewBox="0 0 16 16"
@@ -1249,11 +1303,11 @@ export function ConductorPanel({
               strokeWidth="1.5"
               strokeLinecap="round"
               strokeLinejoin="round"
-              style={{ transform: full ? 'rotate(180deg)' : 'none' }}
+              style={{ transform: full && !askFolded ? 'rotate(180deg)' : 'none' }}
             >
               <path d="M4 6l4 4 4-4" />
             </svg>
-            <span className="cr-act-w">{full ? 'Hide' : 'Details'}</span>
+            <span className="cr-act-w">{askFolded ? 'Question' : full ? 'Hide' : 'Details'}</span>
           </button>
           {s.status === 'closed' ? (
             <button

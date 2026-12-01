@@ -171,3 +171,98 @@
   display: inline;
   margin: 0;
 }
+
+/* A question folded "for now" (lib/ask-collapse.ts, 2026-12-01): one amber line in the question's
+   place, "Asks you: …" cut at the end and a small Answer that opens it again. Like the phone's
+   collapsed needs-you row (#200). The card stays in Needs you; nothing was answered. */
+.cr-question {
+  position: relative;
+}
+.cr-question .easy-choices-q {
+  padding-right: 24px;
+}
+.cr-qhide {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-dim, #8a8a8f);
+  cursor: pointer;
+}
+.cr-qhide:hover {
+  background: rgba(224, 145, 47, 0.16);
+  color: var(--text-primary);
+}
+.cr-qfold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 30px);
+  min-width: 0;
+  margin: 0 12px 8px 18px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid rgba(224, 145, 47, 0.35);
+  border-radius: 8px;
+  background: rgba(224, 145, 47, 0.1);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  animation: cr-sent-in 0.18s ease-out;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-qfold {
+  width: calc(100% - 54px);
+  margin: 0 12px 8px 42px;
+}
+.cr-qfold.compact {
+  width: calc(100% - 20px);
+  margin: 4px 8px 8px 12px;
+}
+.cr-qfold:hover {
+  background: rgba(224, 145, 47, 0.16);
+}
+.cr-qhide:focus-visible,
+.cr-qfold:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 2px;
+}
+/* Up to two lines, like the phone's row: a narrow column still reads the question. */
+.cr-qfold-t {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.35;
+}
+.cr-qfold-t em {
+  font-style: normal;
+  color: #f0a54a;
+  font-weight: 600;
+}
+:root[data-theme='light'] .cr-qfold-t em {
+  color: #b8711c;
+}
+.cr-qfold-go {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgba(224, 145, 47, 0.9);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr-qfold {
+    animation: none;
+  }
+}

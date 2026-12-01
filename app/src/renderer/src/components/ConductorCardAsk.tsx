@@ -2,6 +2,7 @@ import type { ConductorSession } from '../../../shared/conductor'
 import { settledLine } from '../../../shared/ask-link'
 import { putAskView, useAskView } from '../lib/ask-views'
 import { LinkedChoices } from './Choices'
+import { foldAsk, foldedLine, isFolded, useAskFolds } from '../lib/ask-collapse'
 
 /**
  * What an agent's card in the Conductor list asks of the person, answered right there
@@ -38,6 +39,7 @@ export function ConductorCardAsk({
   // set aside anywhere (its chat, the Conductor's relayed copy, a phone) shows here too.
   const req = s.ask && s.status !== 'closed' ? { chatId: s.chatId, at: null, spec: s.ask } : null
   const view = useAskView(req)
+  const folds = useAskFolds()
   if (s.status === 'closed') return null
   if (sent)
     return (
@@ -71,9 +73,50 @@ export function ConductorCardAsk({
         </button>
       </span>
     )
-  if (req && s.ask)
+  // Folded for now (lib/ask-collapse.ts): one line and "Answer"; still waiting, still Needs you.
+  if (req && s.ask && isFolded(folds, s.chatId, s.ask)) {
+    const ask = s.ask
+    const line = foldedLine(ask)
+    return (
+      <button
+        className={`cr-qfold${compact ? ' compact' : ''}`}
+        data-testid="conductor-ask-folded"
+        aria-expanded={false}
+        title={`${line}\nShow the question to answer it (→)`}
+        onClick={() => foldAsk(s.chatId, ask, false)}
+      >
+        <span className="cr-qfold-t">
+          <em>Asks you:</em> {line}
+        </span>
+        <span className="cr-qfold-go">Answer</span>
+      </button>
+    )
+  }
+  if (req && s.ask) {
+    const ask = s.ask
     return (
       <div className={`cr-question${compact ? ' compact' : ''}`} data-testid="conductor-card-ask">
+        <button
+          className="cr-qhide"
+          data-testid="conductor-ask-fold"
+          aria-expanded={true}
+          aria-label="Collapse the question for now"
+          title="Collapse to one line for now (←). It still needs you; nothing is answered."
+          onClick={() => foldAsk(s.chatId, ask, true)}
+        >
+          <svg
+            viewBox="0 0 16 16"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M4 10l4-4 4 4" />
+          </svg>
+        </button>
         <LinkedChoices
           key={`${s.chatId}:${s.ask.question ?? ''}:${s.ask.options.length}`}
           req={req}
@@ -107,6 +150,7 @@ export function ConductorCardAsk({
         )}
       </div>
     )
+  }
   if (s.check && !compact)
     return (
       <button className="cr-check" data-testid="conductor-check" title={s.check} onClick={onCheck}>
