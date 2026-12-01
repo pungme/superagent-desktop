@@ -101,24 +101,27 @@ export function pickLead(
 }
 
 /**
- * The row's third line: what the person should know first. "Needs you" + the asking agent, else
- * "Working on" + the running one (with "+N" when more run), else the counts in words.
+ * The row's third line: the state only, never an agent's name or ticket (the icons under it name
+ * them on hover). The loudest state first ("Needs you", "2 need you", "Working", "3 working"),
+ * then the rest of the counts ("Needs you · 1 working"), which the row shows only as far as there is room.
  */
-export function leadLine(
-  c: OverviewCounts,
-  lead: OverviewLead | undefined
-): { kind: 'ask' | 'busy' | 'counts'; label: string; title: string; more: number } {
-  if (lead?.state === 'needs-you' && c.needsYou > 0)
-    return {
-      kind: 'ask',
-      label: c.needsYou === 1 ? 'Needs you' : `${c.needsYou} need you`,
-      title: lead.title,
-      more: 0
-    }
-  if (lead?.state === 'working' && c.working > 0)
-    return { kind: 'busy', label: 'Working on', title: lead.title, more: c.working - 1 }
-  const words = overviewParts(c).map((p) => p.label)
-  return { kind: 'counts', label: words.join(' · ') || 'No agents', title: '', more: 0 }
+export function leadLine(c: OverviewCounts): {
+  kind: 'ask' | 'busy' | 'counts'
+  parts: string[]
+} {
+  const parts = overviewParts(c)
+  const first = parts[0]
+  if (!first) return { kind: 'counts', parts: ['No agents'] }
+  // One alone reads as the state itself ("Needs you", "Working"); after another, as a count.
+  const bare =
+    first.n === 1 && first.kind === 'ask'
+      ? 'Needs you'
+      : first.n === 1 && first.kind === 'busy'
+        ? 'Working'
+        : first.label
+  const words = [bare, ...parts.slice(1).map((p) => p.label)]
+  const kind = first.kind === 'ask' ? 'ask' : first.kind === 'busy' ? 'busy' : 'counts'
+  return { kind, parts: words }
 }
 
 /** One agent as a small rectangle in its project's sidebar row. */

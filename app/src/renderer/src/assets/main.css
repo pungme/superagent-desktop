@@ -21266,13 +21266,16 @@ body.cd-resizing * {
 [data-theme='dark'] .sc-empty {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
-/* What to look at first: "Needs you <agent>", "Working on <agent> +2", or the counts. One line,
-   the agent's title is what gives way when the sidebar is narrow. */
+/* The state only: "Needs you", "2 need you · 3 working", "10 waiting · 2 done". The loudest state
+   always shows; each next one shows only when it fits whole: the line wraps and only its first
+   row is visible, so a count never ends in an ellipsis. */
 .sidebar-conductor-row .sidebar-conductor-count {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px;
+  column-gap: 4px;
   min-width: 0;
+  height: 15px;
   overflow: hidden;
   white-space: nowrap;
   font-size: 11.5px;
@@ -21280,24 +21283,17 @@ body.cd-resizing * {
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
-.sc-label,
-.sc-more {
-  flex: none;
-}
-/* "2 need you · Instagram login block", "Working on Videos on shots": plain words, no id pill
-   (that is for agent cards). */
-.sidebar-conductor-count.ask .sc-label + .sc-what::before {
-  content: '· ';
-}
-.sc-what {
+.sidebar-conductor-count .sc-label {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.sidebar-conductor-count.ask .sc-what,
-.sidebar-conductor-count.busy .sc-what {
-  color: var(--text-secondary);
+.sidebar-conductor-count .sc-rest {
+  flex: none;
+}
+.sidebar-conductor-count .sc-rest::before {
+  content: '· ';
 }
 /* Needs you is the one thing with colour. */
 .sidebar-conductor-count.ask .sc-label {
