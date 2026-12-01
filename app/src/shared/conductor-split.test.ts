@@ -17,7 +17,9 @@ import {
   ROOM_SLACK,
   VIEW_MIN,
   roomFit,
-  roomNeed
+  roomNeed,
+  openPaneMin,
+  OPEN_CHROME
 } from './conductor-split'
 
 describe('conductor split', () => {
@@ -104,5 +106,34 @@ describe('room in a narrow window (review #236)', () => {
   it('a sidebar the person hid gives nothing back', () => {
     expect(roomFit(700, 0, full, false)).toEqual({ collapseSidebar: false, hideAgents: true })
     expect(roomFit(0, 244, full, false)).toEqual({ collapseSidebar: false, hideAgents: false })
+  })
+})
+
+describe('an opened agent is a chat too (review #245)', () => {
+  it('its pane keeps a chat plus the inspector round it', () => {
+    expect(openPaneMin()).toBe(CHAT_MIN + OPEN_CHROME)
+    expect(openPaneMin(60)).toBe(CHAT_MIN + 60)
+    expect(openPaneMin(NaN)).toBe(CHAT_MIN + OPEN_CHROME)
+    expect(openPaneMin(5000)).toBe(CHAT_MIN + 200)
+    expect(roomNeed('open', 44, 60)).toBe(CHAT_MIN * 2 + 60 + 44)
+  })
+  it('1100px: the sidebar folds so both chats keep their room', () => {
+    // 1100 - 332 sidebar - ~15 margins.
+    expect(roomFit(753, 332, roomNeed('open', 44, 60), false)).toEqual({
+      collapseSidebar: true,
+      hideAgents: false
+    })
+  })
+  it('950px: even folded there is no room for two chats, so Main steps aside', () => {
+    expect(roomFit(603, 332, roomNeed('open', 44, 60), false)).toEqual({
+      collapseSidebar: true,
+      hideAgents: true
+    })
+  })
+  it('1440px: nothing gives way', () => {
+    expect(roomFit(1093, 332, roomNeed('open', 44, 60), false)).toEqual({
+      collapseSidebar: false,
+      hideAgents: false
+    })
   })
 })

@@ -20,6 +20,7 @@ import {
   agentsSlim,
   compactSlim,
   readChatWidth,
+  openPaneMin,
   roomFit,
   roomNeed,
   type RoomFit
@@ -694,6 +695,10 @@ export const ChatDesk = memo(function ChatDesk({
   // then does an agents column step aside (`roomFit` in shared/conductor-split.ts).
   const roomOn = isMain && !agentsHidden && visible && !inSplit && !miniWanted && !dock && !hidden
   const [fit, setFit] = useState<RoomFit>({ collapseSidebar: false, hideAgents: false })
+  // An agent opened in this project's list (the inspector's docked chat): it needs a chat's room.
+  const agentOpen = useStore((s) => isMain && !!s.dock && s.dock.ws === ws.id)
+  // What the inspector draws round its docked chat, measured once it is there.
+  const [openChrome, setOpenChrome] = useState<number | null>(null)
   useEffect(() => {
     const say = (fold: boolean): void => {
       window.dispatchEvent(
@@ -730,7 +735,18 @@ export const ChatDesk = memo(function ChatDesk({
           conductorView && split
             ? parseFloat(getComputedStyle(split).paddingLeft) + parseFloat(getComputedStyle(split).paddingRight)
             : 0
-        const next = roomFit(room, sidebar, roomNeed(conductorView ? 'full' : 'compact', pad), auto)
+        const open = conductorView && agentOpen
+        let chrome: number | undefined
+        if (open) {
+          const desk = deskSideRef.current?.getBoundingClientRect().width ?? 0
+          const slot = deskSideRef.current?.querySelector('.oa-chat-slot')?.getBoundingClientRect().width ?? 0
+          if (desk > 0 && slot > 0) {
+            chrome = Math.round(desk - slot)
+            setOpenChrome((c) => (c !== null && Math.abs(c - chrome!) < 2 ? c : chrome!))
+          }
+        }
+        const layout = open ? 'open' : conductorView ? 'full' : 'compact'
+        const next = roomFit(room, sidebar, roomNeed(layout, pad, chrome ?? openChrome ?? undefined), auto)
         setFit((f) =>
           f.collapseSidebar === next.collapseSidebar && f.hideAgents === next.hideAgents ? f : next
         )
@@ -747,8 +763,11 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('resize', measure)
       say(false)
     }
-  }, [roomOn, conductorView, deskKey])
-  const agentsAside = roomOn && fit.hideAgents
+  }, [roomOn, conductorView, deskKey, agentOpen, openChrome])
+  // Not even room for Main's chat and an opened agent's: Main steps aside while the agent is open
+  // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
+  const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents
+  const agentsAside = roomOn && fit.hideAgents && !mainAside
 
   // While the floating chat is open the page moves over to make room for it
   // (FloatChat sends how much); the floating chat itself stays where it is.
@@ -1333,13 +1352,18 @@ export const ChatDesk = memo(function ChatDesk({
                               flexGrow: 1,
                               // 360, but in a window too small for both columns the agents give way
                               // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
-                              minWidth: `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
+                              // An opened agent is a chat of its own: its pane keeps a chat's room
+                              // (`openPaneMin`), and Main beside it keeps CHAT_MIN or steps aside.
+                              minWidth:
+                                agentOpen && conductorView
+                                  ? `min(100%, ${openPaneMin(openChrome ?? undefined)}px)`
+                                  : `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
                             }
                           : {})
                       }
                 }
               >
-                {conductorView && !floating && (
+                {conductorView && !floating && !mainAside && (
                   <ConductorSplitHandle
                     chatRef={chatColRef}
                     splitRef={splitRef}
@@ -1404,10 +1428,17 @@ export const ChatDesk = memo(function ChatDesk({
           <div
             ref={chatColRef}
             className={`split-side split-side-chat ${floating ? 'floating' : ''}${conductorView ? ' cd-wide' : ''}${cdCompact ? ' cd-beside' : ''}`}
+            data-aside={mainAside ? 'true' : undefined}
             style={
-              floating
+              floating || mainAside
                 ? // Still mounted (its agent lives here), out of the way.
-                  { flexBasis: 0, width: 0, minWidth: 0, overflow: 'hidden' }
+                  {
+                    flexBasis: 0,
+                    width: 0,
+                    minWidth: 0,
+                    overflow: 'hidden',
+                    ...(mainAside ? { border: 0, boxShadow: 'none', flexGrow: 0 } : {})
+                  }
                 : {
                     flexBasis: conductorView
                       ? agentsAside

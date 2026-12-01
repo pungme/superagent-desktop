@@ -150,14 +150,21 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
     await expect(page.getByTestId('conductor-escalations')).toBeVisible({ timeout: 15_000 })
     await page.waitForTimeout(800)
 
-    const sweep = async (surface: string): Promise<void> => {
-      for (const w of [800, 900, 1100, 1440]) {
+    const STEPS = [...Array.from({ length: 13 }, (_, i) => 800 + i * 50), 1440]
+    const sweep = async (surface: string, widths = [800, 900, 1100, 1440]): Promise<void> => {
+      for (const w of widths) {
         await sizeWindow(app, page, w)
         const r = await narrowReport(page)
         const tag = `${surface}@${w}`
         console.log('NARROW', tag, JSON.stringify(r))
-        if (r.chat < CHAT_MIN - 1) failures.push(`${tag}: chat ${r.chat}px < ${CHAT_MIN}`)
-        if (r.box < 200) failures.push(`${tag}: message box ${r.box}px`)
+        if (!r.mainAside && r.chat < CHAT_MIN - 1) failures.push(`${tag}: chat ${r.chat}px < ${CHAT_MIN}`)
+        if (r.box > 0 ? r.box < 200 : !r.mainAside) failures.push(`${tag}: message box ${r.box}px`)
+        // Every message box on screen, an opened agent's own included (review #245: "Messag / e").
+        if (r.boxMin > 0 && r.boxMin < 300) failures.push(`${tag}: a message box is ${r.boxMin}px`)
+        if (surface === 'opened' && r.open < CHAT_MIN - 1)
+          failures.push(`${tag}: the opened agent's chat ${r.open}px < ${CHAT_MIN}`)
+        // Main steps aside only when both chats cannot have their room.
+        if (r.mainAside && w >= 1050) failures.push(`${tag}: Main stepped aside with room for both`)
         if (r.view > 0 && r.view < 300) failures.push(`${tag}: view beside the chat ${r.view}px`)
         for (const c of r.clipped) failures.push(`${tag}: clipped ${c}`)
         for (const s of r.squeezed) failures.push(`${tag}: squeezed ${s}`)
@@ -180,7 +187,7 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
     expect(peek.sidebar).toBeGreaterThan(200)
     expect(peek.chat).toBeGreaterThanOrEqual(CHAT_MIN - 1)
     // On the agents, right of the sidebar laid over the chat.
-    await page.locator('.split-main.conductor > .split-side.desk').first().click({ position: { x: 200, y: 20 } })
+    await page.locator('.split-main.conductor > .split-side.desk:visible').first().click({ position: { x: 200, y: 20 } })
     await expect(page.locator('.app.sidebar-peek')).toHaveCount(0)
     // The person's own setting was never touched.
     expect(await page.evaluate(() => localStorage.getItem('cove.sidebarCollapsed'))).not.toBe('1')
@@ -199,7 +206,7 @@ test('a narrow window never squeezes the Conductor chat or clips a button', asyn
     await expect(page.locator('[data-testid=conductor-inspector]:visible')).toHaveCount(1, {
       timeout: 15_000
     })
-    await sweep('opened')
+    await sweep('opened', STEPS)
   } finally {
     await app.close().catch(() => undefined)
     for (const d of [data, proj, fake, home]) rmSync(d, { recursive: true, force: true })

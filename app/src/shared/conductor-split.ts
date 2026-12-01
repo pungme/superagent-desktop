@@ -82,10 +82,24 @@ export function compactSlim(px: number): boolean {
 export const ROOM_SLACK = 24
 
 /** Width the Conductor's row needs: the full view (chat | agents), or a view beside the chat. */
-export function roomNeed(layout: 'full' | 'compact', padding = 0): number {
+export function roomNeed(layout: 'full' | 'compact' | 'open', padding = 0, chrome = OPEN_CHROME): number {
+  if (layout === 'open') return CHAT_MIN + openPaneMin(chrome) + padding
   return layout === 'full'
     ? CHAT_MIN + AGENTS_FLOOR + padding
     : CHAT_MIN + VIEW_MIN + COMPACT_FLOOR + padding
+}
+
+/**
+ * An agent opened beside Main (the inspector) is a chat too: its own message box keeps CHAT_MIN,
+ * plus what the inspector draws round it (`chrome`: the spine's gutter and the card's edges,
+ * measured; OPEN_CHROME until it is). Review #245 (beta.89): at 1100px its box read "Messag / e /
+ * Claude …". When even a folded sidebar leaves no room for both chats, Main's column steps aside
+ * while the agent is open (`roomFit`'s hideAgents, read as "the other chat"), never squeezed.
+ */
+export const OPEN_CHROME = 72
+export function openPaneMin(chrome = OPEN_CHROME): number {
+  const c = Number.isFinite(chrome) ? Math.min(200, Math.max(24, chrome)) : OPEN_CHROME
+  return CHAT_MIN + Math.round(c)
 }
 
 export type RoomFit = {

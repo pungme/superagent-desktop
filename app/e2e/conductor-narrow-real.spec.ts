@@ -35,6 +35,10 @@ const LABEL = process.env.NARROW_LABEL ?? 'after'
 const BEFORE = !!process.env.NARROW_BEFORE
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 const WIDTHS = (process.env.NARROW_WIDTHS ?? '800,900,1000,1100,1440').split(',').map(Number)
+/** Every 50px from the 800px minimum to 1440: the sidebar's fold point flips in between (#245). */
+const STEPS = process.env.NARROW_WIDTHS
+  ? WIDTHS
+  : [...Array.from({ length: 13 }, (_, i) => 800 + i * 50), 1440]
 
 const FAKE = `#!${process.execPath}
 const args = process.argv.slice(2)
@@ -123,14 +127,14 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
       }).catch(() => '')
     }
 
-    const sweep = async (surface: string, chatCheck: boolean): Promise<void> => {
-      for (const w of WIDTHS) {
+    const sweep = async (surface: string, chatCheck: boolean, widths = WIDTHS): Promise<void> => {
+      for (const w of widths) {
         await sizeWindow(app, page, w)
         for (const dark of [false, true]) {
           await backdrop(page, dark)
           const tag = `${surface}-w${w}-${dark ? 'dark' : 'light'}`
           // A resize (and the sidebar folding) never closes an opened agent.
-          if (surface === 'opened' && !dark) {
+          if (surface.startsWith('opened') && !dark) {
             const n = await page.locator('[data-testid=conductor-inspector]:visible').count()
             if (n !== 1) failures.push(`${tag}: the opened agent closed while the window was resized`)
           }
@@ -142,6 +146,11 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
           if (chatCheck && r.chat > 0 && r.chat < CHAT_MIN - 1)
             failures.push(`${tag}: chat ${r.chat}px < ${CHAT_MIN}`)
           if (chatCheck && r.box > 0 && r.box < 200) failures.push(`${tag}: message box ${r.box}px`)
+          // Every message box on screen, an opened agent's docked chat included (#245: "Messag / e").
+          if (chatCheck && r.boxMin > 0 && r.boxMin < 300)
+            failures.push(`${tag}: a message box is ${r.boxMin}px`)
+          if (surface.startsWith('opened') && !BEFORE && r.open > 0 && r.open < CHAT_MIN - 1)
+            failures.push(`${tag}: the opened agent's chat ${r.open}px < ${CHAT_MIN}`)
           if (chatCheck && r.view > 0 && r.view < 300) failures.push(`${tag}: view beside the chat ${r.view}px`)
           for (const c of r.clipped) failures.push(`${tag}: clipped ${c}`)
           for (const s of r.squeezed) failures.push(`${tag}: squeezed ${s}`)
@@ -175,7 +184,7 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
     ask(idOf(216), 'git push origin main')
     ask(idOf(212), 'rm -rf node_modules && npm install')
     await page.waitForTimeout(1500)
-    await sweep('conductor', true)
+    await sweep('conductor', true, STEPS)
     if (!BEFORE) {
       // The folded sidebar shown anyway at 800: laid over the content, the chat keeps its width.
       await sizeWindow(app, page, 800)
@@ -187,7 +196,7 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
       }
       const r = await narrowReport(page)
       if (r.chat < CHAT_MIN - 1) failures.push(`peek: chat ${r.chat}px`)
-      await page.locator('.split-main.conductor > .split-side.desk').first().click({ position: { x: 200, y: 20 } })
+      await page.locator('.split-main.conductor > .split-side.desk:visible').first().click({ position: { x: 200, y: 20 } })
       await sizeWindow(app, page, 1440)
     }
 
@@ -207,12 +216,26 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
       timeout: 15_000
     })
     await page.waitForTimeout(1500)
-    await sweep('opened', true)
+    await sweep('opened', true, STEPS)
     await page.locator('[aria-label="Back to all agents"]').first().click().catch(() => undefined)
 
     // wepush: ask cards.
     await open('wepush')
-    await sweep('wepush', true)
+    await sweep('wepush', true, STEPS)
+
+    // An opened agent with a question on it (an ask card inside its own chat).
+    const asking = page.locator(
+      '[data-testid=conductor-panel]:visible .cr[data-state="needs-you"] .cr-open'
+    )
+    if ((await asking.count()) > 0) {
+      await asking.first().click()
+      await expect(page.locator('[data-testid=conductor-inspector]:visible')).toHaveCount(1, {
+        timeout: 15_000
+      })
+      await page.waitForTimeout(1500)
+      await sweep('opened-ask', true, STEPS)
+      await page.locator('[aria-label="Back to all agents"]').first().click().catch(() => undefined)
+    } else failures.push('wepush: no agent with a question to open')
 
     // Settings.
     for (const section of ['statistics', 'conductor']) {

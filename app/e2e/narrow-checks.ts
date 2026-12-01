@@ -14,6 +14,12 @@ export type NarrowReport = {
   agents: number
   /** The page / To-dos beside the chat in the compact layout (0 otherwise). */
   view: number
+  /** The narrowest message box on screen (0: none). */
+  boxMin: number
+  /** An opened agent's chat slot (0: none open). */
+  open: number
+  /** Main's chat stepped aside for an opened agent in a window too narrow for both. */
+  mainAside: boolean
   /** The message box's text area. */
   box: number
   sidebar: number
@@ -32,6 +38,8 @@ export async function narrowReport(page: Page): Promise<NarrowReport> {
         const s = getComputedStyle(a)
         if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) < 0.05)
           return false
+        // Inside a column kept mounted at no width (Main stepped aside, a floating chat): unseen.
+        if (a !== el && s.overflow !== 'visible' && a.getBoundingClientRect().width < 1) return false
       }
       return true
     }
@@ -107,6 +115,16 @@ export async function narrowReport(page: Page): Promise<NarrowReport> {
         ? width('.split-main:not(.conductor) > .split-side.desk')
         : 0,
       box: ta ? Math.round(ta.getBoundingClientRect().width) : 0,
+      // Every message box on screen (Main's, an opened agent's docked chat): the narrowest one.
+      // A placeholder is no text node, so the squeeze check above cannot see "Messag / e" (#245).
+      boxMin: (() => {
+        const ws = [...document.querySelectorAll('textarea')]
+          .filter((t) => seen(t) && t.closest('.content'))
+          .map((t) => Math.round(t.getBoundingClientRect().width))
+        return ws.length ? Math.min(...ws) : 0
+      })(),
+      open: width('.oa-chat-slot'),
+      mainAside: !!document.querySelector('.split-side-chat[data-aside="true"]'),
       sidebar: width('.sidebar'),
       clipped: [...new Set(clipped)],
       squeezed: [...new Set(squeezed)]
