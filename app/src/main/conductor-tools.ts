@@ -187,7 +187,7 @@ import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
-import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
+import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { refreshShip, shipOf, shipStale } from './ship-facts'
@@ -1352,8 +1352,7 @@ export function watchConductor(
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
     stopped: (id) => stoppedProbe(id),
-    isLimitText: (text) =>
-      limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
+    isLimitText: (text) => isLimitReply(text),
     onLimit: (chatId) => checkMovedOffLimit(chatId),
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId }),
     loaded: () => macIsLoaded(),
@@ -1367,8 +1366,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
-    isLimitText: (text) =>
-      limitFromEvent({ type: 'result', is_error: true, result: text }) !== null,
+    isLimitText: (text) => isLimitReply(text),
     resumed: (chatId) => {
       try {
         bumpNudges(getDb(), chatId)
@@ -1551,7 +1549,7 @@ export function watchConductor(
       tails.delete(chatId)
       try {
         // The limit line is not where the work stands: the agent moves on and carries on.
-        const isLimit = !!text && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
+        const isLimit = !!text && isLimitReply(text)
         // Never Done after a turn that failed, hit a limit or said nothing: an older Done must not
         // outlive the turn that followed it.
         if (conductorOfWorker(getDb(), chatId) && !getHandMark(getDb(), chatId)) {
@@ -1673,7 +1671,7 @@ function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?:
   const { reply, after } = afterLastReply(tailChatEvents(chatId, 400))
   if (after !== 'nothing') return { state: 'waiting', why: after }
   if (!reply) return { state: 'idle', why: 'no report yet' }
-  if (limitFromEvent({ type: 'result', is_error: true, result: reply }) !== null)
+  if (isLimitReply(reply))
     return { state: 'waiting', why: 'usage limit' }
   return judgeReply(reply)
 }
@@ -1969,7 +1967,7 @@ setFollowProbe({
 
 /** The CLI's "you've hit your limit" words. */
 function limitLine(text: string): boolean {
-  return text.length < 400 && limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
+  return isLimitReply(text)
 }
 
 /**

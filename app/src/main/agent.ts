@@ -30,6 +30,7 @@ import {
   authFailureFromEvent,
   LimitGate,
   limitFromEvent,
+  isLimitReply,
   CURRENT_MODEL,
   markAuth,
   markModelLimited,
@@ -1054,10 +1055,7 @@ export function endedOnLimit(chatId: string): boolean {
 
 /** The CLI's own "you've hit your limit" words. */
 export function isLimitText(text: string): boolean {
-  return (
-    text.length < 400 &&
-    limitFromEvent({ type: 'result', is_error: true, result: text }) !== null
-  )
+  return isLimitReply(text)
 }
 
 export function sendToAgent(

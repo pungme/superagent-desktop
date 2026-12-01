@@ -967,6 +967,27 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
   return null
 }
 
+/**
+ * The CLI's own "you've hit your limit" message as a whole reply, never an agent's report that only
+ * mentions a limit. 2026-12-01: a finished agent's short "nothing was lost to the usage limit" was
+ * read as a limit stop, and the stall watcher resumed it three times; with no length cap at all, a
+ * report about limits was also saved as "Waiting · usage limit". The real ones are one or two short
+ * lines ("You've hit your weekly limit · resets Nov 30 at 9pm (Europe/Berlin)", "Claude AI usage
+ * limit reached|1764540000", "Individual quota reached. Please upgrade … Resets in 141h17m16s.").
+ */
+export function isLimitReply(text: string): boolean {
+  const t = (text ?? '').trim()
+  if (!t || t.length > 300) return false
+  // An agent's own words: a status line, markdown, several lines or several sentences.
+  if (/^(?:DONE|NEEDS YOU|WAITING|READY (?:TO|FOR)|STATUS)\b/im.test(t)) return false
+  if (/[`*#]|\]\(/.test(t)) return false
+  if (t.split('\n').filter((l) => l.trim()).length > 2) return false
+  if (t.split(/[.!?](?:\s|$)/).filter((x) => x.trim()).length > 3) return false
+  // Limit words only inside quotes are someone else's ("the card says \"usage limit reached\"").
+  const bare = t.replace(/"[^"]*"|“[^”]*”/g, ' ')
+  return limitFromEvent({ type: 'result', is_error: true, result: bare }) !== null
+}
+
 /** "Resets in 141h17m16s" / "resets in 3m" as milliseconds, or null when the text names none. */
 function resetInMs(text: string): number | null {
   const m = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i.exec(text)
