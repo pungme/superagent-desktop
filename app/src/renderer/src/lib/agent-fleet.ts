@@ -72,40 +72,29 @@ export function fleetGroups(sessions: ConductorSession[]): FleetGroup[] {
 }
 
 /**
- * How many tiles of each group fit in `budget` px, when a tile costs `tile` and a group that is
- * cut needs a "+N" costing `more`. The open agent shows whenever one tile fits (its tile is paid
- * first, wherever it is; the header card below names it anyway); then Needs you, Working, Waiting, Done in that order, each as far as the room goes. A
- * group with no room keeps only its label (which opens the list), never a lone "+N".
- * Returns, per group, the agents to show (in order) and how many are left out.
+ * How many chips of the strip sit past its right edge (more than half a pixel), from each chip's
+ * right edge in screen px. The "+N" shows only while this is above 0: only when the row truly
+ * overflows, and only for what is really out of sight.
  */
-export function fitFleet(
-  groups: { items: { chatId: string }[] }[],
-  openId: string,
-  budget: number,
-  tile: number,
-  more: number
-): { shown: string[]; hidden: number }[] {
-  let room = budget
-  if (room < tile) openId = ''
-  const openIn = groups.findIndex((g) => g.items.some((s) => s.chatId === openId))
-  if (openIn >= 0) room -= tile
-  return groups.map((g, gi) => {
-    const hasOpen = gi === openIn
-    const rest = g.items.filter((s) => s.chatId !== openId)
-    let k: number
-    if (rest.length * tile <= room) k = rest.length
-    else k = Math.max(0, Math.floor((room - more) / tile))
-    k = Math.min(k, rest.length)
-    const hidden = rest.length - k
-    // A "+N" only beside tiles; a group with none shown is its label alone.
-    const showsMore = hidden > 0 && (k > 0 || hasOpen)
-    room -= k * tile + (showsMore ? more : 0)
-    const keep = new Set(rest.slice(0, k).map((s) => s.chatId))
-    const shown = g.items
-      .filter((s) => s.chatId === openId || keep.has(s.chatId))
-      .map((s) => s.chatId)
-    return { shown, hidden: g.items.length - shown.length }
-  })
+export function chipsPast(rights: number[], edge: number): number {
+  return rights.filter((r) => r > edge + 0.5).length
+}
+
+/**
+ * The scrollLeft that brings an item fully into a sideways-scrolling row with `pad` px to spare,
+ * moving as little as possible (none when it is already in view). Positions are in the row's
+ * content coordinates (an item's offsetLeft), `max` is scrollWidth - clientWidth.
+ */
+export function scrollToShow(
+  view: { left: number; width: number; max: number },
+  item: { left: number; width: number },
+  pad = 24
+): number {
+  const clamp = (v: number): number => Math.max(0, Math.min(view.max, Math.round(v)))
+  if (item.left - pad < view.left) return clamp(item.left - pad)
+  if (item.left + item.width + pad > view.left + view.width)
+    return clamp(item.left + item.width + pad - view.width)
+  return clamp(view.left)
 }
 
 /** The Conductor sent this agent something (the same event the list's baton listens to). */

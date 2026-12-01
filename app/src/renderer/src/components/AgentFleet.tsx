@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentIcon } from './AgentIcon'
-import { AgentRef } from './AgentRef'
+import { AgentRef, refColumn } from './AgentRef'
 import { NudgeChip } from './NudgeChip'
 import {
   agentTopic,
@@ -16,7 +16,7 @@ import {
 } from '../../../shared/conductor'
 import { summaryLine } from '../../../shared/agent-images'
 import { useStore } from '../state'
-import { PILL, fitFleet, fleetGroups, type FleetGroup } from '../lib/agent-fleet'
+import { PILL, chipsPast, fleetGroups, scrollToShow } from '../lib/agent-fleet'
 import { slotPill } from '../../../shared/conductor-load'
 import { ProgressEdge, ProgressText } from './AgentProgress'
 import { useOaWire } from '../lib/oa-wire'
@@ -208,27 +208,20 @@ function Tip({
   )
 }
 
-/** A tile, a "+N" and a count label cost this much of the strip (CSS: agent-open.css, .of-*). */
-const TILE = 26
-const TILE_GAP = 3
-const MORE = 28
-const LABEL_PAD = 8
-const SEP = 11
-
-/** Text width in the strip's label font, without touching the layout. */
-let ctx: CanvasRenderingContext2D | null = null
-function textWidth(text: string, font: string): number {
-  ctx ??= document.createElement('canvas').getContext('2d')
-  if (!ctx) return text.length * 6.5
-  ctx.font = font
-  return ctx.measureText(text).width
+/** One pill width for the strip's chips, from its longest id but never wider than "WD-123": a
+ *  rare long key widens only its own chip. */
+function stripColumn(sessions: ConductorSession[]): React.CSSProperties {
+  const ch = Number(refColumn(sessions)['--ar-ch' as keyof React.CSSProperties] ?? 3)
+  return { ['--ar-ch' as string]: String(Math.min(ch, 6)) }
 }
 
 /**
- * The other agents, grouped as the list groups them: Needs you, Working, Waiting, Done. Each group
- * is a count label (it opens the list on that state) and the agents' topic tiles, one small state
- * dot inside each tile. What does not fit becomes a "+N" at the end of its group, never a
- * sideways scroll; the open agent always shows, ringed.
+ * The agents, grouped as the list groups them (Needs you, Working, Waiting, Done), on a line of
+ * their own under ‹ All agents. Each group is a small quiet label (it opens the list on that state)
+ * and its agents as chips of one size: topic icon + ticket key / #N pill, so agents tell apart
+ * without hovering. The row scrolls sideways (wheel, trackpad, keys) and never wraps; a "+N" at
+ * its end shows only while chips are really out of sight (it scrolls on). The open agent is the
+ * one softly filled, ringed chip and is kept in view.
  */
 export function AgentFleetStrip({
   sessions,
@@ -241,16 +234,14 @@ export function AgentFleetStrip({
   openId: string
   narrow: boolean
   onSwitch: (chatId: string) => void
-  /** A group's label or its "+N": show the list on that state. */
+  /** A group's label: show the list on that state. */
   onShowGroup?: (filter: AgentFilter) => void
 }): React.JSX.Element | null {
   const busy = useStore((s) => s.busy)
   const groups = fleetGroups(sessions)
   const order = groups.flatMap((g) => g.items)
-  const navRef = useRef<HTMLElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
-  const [font, setFont] = useState('500 11.5px system-ui')
+  const [edge, setEdge] = useState<{ left: boolean; past: number }>({ left: false, past: 0 })
   const [tip, setTip] = useState<{
     id: string
     x: number
@@ -272,54 +263,73 @@ export function AgentFleetStrip({
     setTip(null)
   }
   useEffect(() => () => hide(), [])
+
+  /** Which ends of the row have something out of sight (the fades and the "+N"). */
+  const measure = (): void => {
+    const el = rowRef.current
+    if (!el) return
+    const box = el.getBoundingClientRect()
+    const rights = [...el.querySelectorAll<HTMLElement>('.of-chip')].map(
+      (c) => c.getBoundingClientRect().right
+    )
+    const next = { left: el.scrollLeft > 1, past: chipsPast(rights, box.right) }
+    setEdge((p) => (p.left === next.left && p.past === next.past ? p : next))
+  }
+  /** Scroll the row just enough to show `chip` whole. */
+  const reveal = (chip: HTMLElement | null | undefined, smooth = false): void => {
+    const el = rowRef.current
+    if (!el || !chip) return
+    const left = scrollToShow(
+      { left: el.scrollLeft, width: el.clientWidth, max: el.scrollWidth - el.clientWidth },
+      { left: chip.offsetLeft, width: chip.offsetWidth },
+      // Clear of the fades and the "+N" that may appear at the right end.
+      44
+    )
+    if (Math.abs(left - el.scrollLeft) >= 1)
+      el.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' })
+  }
   const any = order.length > 0
   useLayoutEffect(() => {
-    const el = navRef.current
+    const el = rowRef.current
     if (!el) return
-    const lab = el.querySelector('.of-lab')
-    if (lab) setFont(getComputedStyle(lab).font)
-    const ro = new ResizeObserver(([e]) => setWidth(Math.floor(e.contentRect.width)))
+    const ro = new ResizeObserver(() => measure())
     ro.observe(el)
-    setWidth(Math.floor(el.getBoundingClientRect().width))
+    const track = el.firstElementChild
+    if (track) ro.observe(track)
+    measure()
     return () => ro.disconnect()
   }, [any])
+  // The open agent is always in view: on opening, on switching, and when the row changes.
+  useLayoutEffect(() => {
+    const el = rowRef.current
+    reveal(el?.querySelector<HTMLElement>(`.of-chip[data-chat="${CSS.escape(openId)}"]`))
+    measure()
+  }, [openId, order.length])
 
-  if (order.length === 0) return null
+  if (!any) return null
   const tipOf = tip ? order.find((s) => s.chatId === tip.id) : undefined
-
-  // Every label keeps its words ("1 working"): a bare number with a coloured dot told nobody which
-  // state it was. Tight, the tiles give way first; only when even the words do not fit do the last
-  // states fold into one "+N" that opens the whole list.
-  const labelCost = (gs: FleetGroup[]): number =>
-    gs.reduce(
-      (n, g) => n + LABEL_PAD + textWidth(`${g.items.length} ${g.word}`, font) + TILE_GAP,
-      0
-    ) +
-    SEP * (gs.length - 1)
-  const tileCost = TILE + TILE_GAP
-  const w = width || 9999
-  let labeled = groups
-  let room = w - labelCost(labeled)
-  for (;;) {
-    if (room >= 0 || labeled.length < 2) break
-    // The last state that does not hold the open agent goes first.
-    const drop = labeled.findLastIndex((g) => !g.items.some((s) => s.chatId === openId))
-    if (drop < 0) break
-    labeled = labeled.filter((_, i) => i !== drop)
-    room = w - labelCost(labeled) - SEP - MORE
-  }
-  const folded = order.length - labeled.reduce((n, g) => n + g.items.length, 0)
-  const fits = fitFleet(labeled, openId, room, tileCost, MORE + TILE_GAP)
 
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
     const all = [...(rowRef.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     const i = all.indexOf(document.activeElement as HTMLElement)
     const next = all[i + (e.key === 'ArrowRight' ? 1 : -1)]
     if (next) {
       e.preventDefault()
-      next.focus()
+      next.focus({ preventScroll: true })
+      reveal(next, true)
     }
+  }
+  // A mouse wheel scrolls the row sideways (a trackpad already does).
+  const onWheel = (e: React.WheelEvent): void => {
+    const el = rowRef.current
+    if (!el || el.scrollWidth <= el.clientWidth) return
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaY
+  }
+  const more = (): void => {
+    const el = rowRef.current
+    if (el) el.scrollBy({ left: Math.max(80, el.clientWidth - 80), behavior: 'smooth' })
   }
 
   return (
@@ -328,96 +338,91 @@ export function AgentFleetStrip({
         className={`of${narrow ? ' narrow' : ''}`}
         aria-label="Agents"
         data-testid="agent-fleet"
-        ref={navRef}
+        style={stripColumn(order)}
       >
         <div
-          className="of-groups"
+          className={`of-scroll${edge.left ? ' fade-l' : ''}${edge.past ? ' fade-r' : ''}`}
           ref={rowRef}
+          onScroll={measure}
+          onWheel={onWheel}
           onKeyDown={onKey}
           data-testid="fleet-summary"
           aria-label={groups.map((g) => `${g.items.length} ${g.word}`).join(', ')}
         >
-          {labeled.map((g, gi) => {
-            const fit = fits[gi]
-            const n = g.items.length
-            return (
-              <div
-                key={g.key}
-                className={`of-grp ${g.key}`}
-                role="group"
-                aria-label={`${n} ${g.word}`}
-              >
-                <button
-                  className="of-lab"
-                  data-testid="fleet-group"
-                  data-group={g.key}
-                  title={`${PILL[g.key]}: ${n}. Show them in the list`}
-                  onClick={() => onShowGroup?.(g.filter)}
+          <div className="of-track">
+            {groups.map((g) => {
+              const n = g.items.length
+              return (
+                <div
+                  key={g.key}
+                  className={`of-grp ${g.key}`}
+                  role="group"
+                  aria-label={`${n} ${g.word}`}
                 >
-                  <b>{n}</b>
-                  <span className="of-lab-w"> {g.word}</span>
-                </button>
-                {fit.shown.map((id) => {
-                  const s = g.items.find((x) => x.chatId === id)!
-                  const i = order.indexOf(s)
-                  const here = id === openId
-                  const step = stepOf(s, busy[id]?.doing)
-                  const name = titleWithoutKey(s.title) || 'Untitled'
-                  return (
-                    <button
-                      key={id}
-                      className={`of-chip ${g.key}${here ? ' here' : ''}`}
-                      data-testid="fleet-chip"
-                      data-chat={id}
-                      data-status={g.key}
-                      aria-current={here ? 'true' : undefined}
-                      aria-label={`Agent ${i + 1} of ${order.length}: ${name}, ${PILL[g.key].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}${nudgeChip(s) ? ' ' + nudgeChip(s)!.title : ''}`}
-                      onClick={() => {
-                        hide()
-                        if (!here) onSwitch(id)
-                      }}
-                      onMouseEnter={(e) => show(id, e.currentTarget)}
-                      onMouseLeave={hide}
-                      onFocus={(e) => {
-                        if (e.currentTarget.matches(':focus-visible')) show(id, e.currentTarget)
-                      }}
-                      onBlur={hide}
-                    >
-                      <AgentIcon topic={agentTopic(s)} size={TILE} glyph={14} named={false} />
-                      <i className={`of-dot ${g.key}`} aria-hidden="true" />
-                    </button>
-                  )
-                })}
-                {fit.hidden > 0 && fit.shown.length > 0 && (
                   <button
-                    className="of-more"
-                    data-testid="fleet-more"
+                    className="of-lab"
+                    data-testid="fleet-group"
                     data-group={g.key}
-                    title={`${fit.hidden} more: show them in the list`}
-                    aria-label={`${fit.hidden} more ${g.word}: show them in the list`}
+                    title={`${PILL[g.key]}: ${n}. Show them in the list`}
                     onClick={() => onShowGroup?.(g.filter)}
+                    onFocus={(e) => reveal(e.currentTarget)}
                   >
-                    +{fit.hidden}
+                    {PILL[g.key]}
+                    <b>{n}</b>
                   </button>
-                )}
-              </div>
-            )
-          })}
-          {folded > 0 && (
-            <div className="of-grp rest">
-              <button
-                className="of-more"
-                data-testid="fleet-more"
-                data-group="rest"
-                title={`${folded} more: show every agent in the list`}
-                aria-label={`${folded} more agents: show every agent in the list`}
-                onClick={() => onShowGroup?.('active')}
-              >
-                +{folded}
-              </button>
-            </div>
-          )}
+                  {g.items.map((s) => {
+                    const id = s.chatId
+                    const i = order.indexOf(s)
+                    const here = id === openId
+                    const step = stepOf(s, busy[id]?.doing)
+                    const name = titleWithoutKey(s.title) || 'Untitled'
+                    return (
+                      <button
+                        key={id}
+                        className={`of-chip ${g.key}${here ? ' here' : ''}`}
+                        data-testid="fleet-chip"
+                        data-chat={id}
+                        data-status={g.key}
+                        aria-current={here ? 'true' : undefined}
+                        aria-label={`Agent ${i + 1} of ${order.length}: ${agentRef(s) ? agentRef(s) + ' ' : ''}${name}, ${PILL[g.key].toLowerCase()}${s.progress ? `, ${progressWords(s.progress)}` : ''}. ${step}${nudgeChip(s) ? ' ' + nudgeChip(s)!.title : ''}`}
+                        onClick={() => {
+                          hide()
+                          if (!here) onSwitch(id)
+                        }}
+                        onMouseEnter={(e) => show(id, e.currentTarget)}
+                        onMouseLeave={hide}
+                        onFocus={(e) => {
+                          reveal(e.currentTarget, true)
+                          if (e.currentTarget.matches(':focus-visible')) show(id, e.currentTarget)
+                        }}
+                        onBlur={hide}
+                      >
+                        <span className="of-ic">
+                          <AgentIcon topic={agentTopic(s)} size={18} glyph={11} named={false} />
+                          {(g.key === 'needs-you' || g.key === 'working') && (
+                            <i className={`of-dot ${g.key}`} aria-hidden="true" />
+                          )}
+                        </span>
+                        <AgentRef s={s} className="of-ref" />
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
         </div>
+        {edge.past > 0 && (
+          <button
+            className="of-more"
+            data-testid="fleet-more"
+            title={`${edge.past} more agent${edge.past === 1 ? '' : 's'}: scroll to them`}
+            aria-label={`${edge.past} more agents: scroll to them`}
+            onClick={more}
+          >
+            +{edge.past}
+          </button>
+        )}
       </nav>
       {tip && tipOf && (
         <Tip

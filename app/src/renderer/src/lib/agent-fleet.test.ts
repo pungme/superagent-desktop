@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fitFleet, fleetCounts, fleetGroups, fleetOrder } from './agent-fleet'
+import { chipsPast, scrollToShow, fleetCounts, fleetGroups, fleetOrder } from './agent-fleet'
 import type { ConductorSession } from '../../../shared/conductor'
 
 const s = (chatId: string, state: ConductorSession['state'], updatedAt = 1): ConductorSession => ({
@@ -53,40 +53,23 @@ describe('the strip groups agents and fits them without scrolling', () => {
     expect(g.map((x) => x.filter)).toEqual(['needs', 'waiting', 'done'])
   })
 
-  it('shows everything when it fits', () => {
-    const g = fleetGroups([...many('n', 'needs-you', 2), ...many('w', 'waiting', 3)])
-    const fit = fitFleet(g, 'w1', 10 * 29, 29, 31)
-    expect(fit.map((f) => f.hidden)).toEqual([0, 0])
-    expect(fit[1].shown).toEqual(['w0', 'w1', 'w2'])
+  it('counts only the chips really past the edge', () => {
+    expect(chipsPast([100, 200, 300], 300)).toBe(0)
+    expect(chipsPast([100, 200, 300.4], 300)).toBe(0)
+    expect(chipsPast([100, 200, 301, 380], 300)).toBe(2)
+    expect(chipsPast([], 300)).toBe(0)
   })
 
-  it('cuts later groups first, ends a cut group with +N, and always keeps the open agent', () => {
-    const g = fleetGroups([
-      ...many('n', 'needs-you', 3),
-      ...many('k', 'working', 1),
-      ...many('w', 'waiting', 20),
-      ...many('d', 'done', 4)
-    ])
-    // Room for 8 tiles; the open agent is the last waiting one.
-    const fit = fitFleet(g, 'w19', 8 * 29, 29, 31)
-    expect(fit[0]).toEqual({ shown: ['n0', 'n1', 'n2'], hidden: 0 })
-    expect(fit[1]).toEqual({ shown: ['k0'], hidden: 0 })
-    expect(fit[2].shown).toContain('w19')
-    expect(fit[2].hidden).toBe(20 - fit[2].shown.length)
-    expect(fit[2].hidden).toBeGreaterThan(0)
-    // Done got no room: its label alone stands for it.
-    expect(fit[3]).toEqual({ shown: [], hidden: 4 })
-    // Never more than the room: tiles plus the one "+N".
-    const used = fit.reduce(
-      (n, f) => n + f.shown.length * 29 + (f.hidden && f.shown.length ? 31 : 0),
-      0
-    )
-    expect(used).toBeLessThanOrEqual(8 * 29)
-  })
-
-  it('keeps the open agent while one tile fits, and never overflows when none does', () => {
-    const g = fleetGroups(many('w', 'waiting', 5))
-    expect(fitFleet(g, 'w3', 30, 29, 31)[0]).toEqual({ shown: ['w3'], hidden: 4 })
-    expect(fitFleet(g, 'w3', 10, 29, 31)[0]).toEqual({ shown: [], hidden: 5 })
+  it('scrolls a chip into view by as little as it takes', () => {
+    const view = { left: 0, width: 300, max: 700 }
+    // Already in view: stays.
+    expect(scrollToShow(view, { left: 40, width: 70 })).toBe(0)
+    // Past the right edge: its right edge plus the margin lands on the edge.
+    expect(scrollToShow(view, { left: 400, width: 70 })).toBe(194)
+    // Before the left edge.
+    expect(scrollToShow({ ...view, left: 500 }, { left: 420, width: 70 })).toBe(396)
+    // Never past either end.
+    expect(scrollToShow(view, { left: 980, width: 70 }, 24)).toBe(700)
+    expect(scrollToShow({ ...view, left: 200 }, { left: 0, width: 70 })).toBe(0)
   })
 })

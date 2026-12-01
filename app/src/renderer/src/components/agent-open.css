@@ -82,17 +82,44 @@
   animation: oa-flow-b 2.4s ease-in-out infinite;
 }
 @keyframes oa-flow-a {
-  0% { opacity: 0; top: calc(50% + 4px); }
-  8% { opacity: 1; }
-  48% { opacity: 1; top: calc(100% + 8px); }
-  50%, 100% { opacity: 0; top: calc(100% + 8px); }
+  0% {
+    opacity: 0;
+    top: calc(50% + 4px);
+  }
+  8% {
+    opacity: 1;
+  }
+  48% {
+    opacity: 1;
+    top: calc(100% + 8px);
+  }
+  50%,
+  100% {
+    opacity: 0;
+    top: calc(100% + 8px);
+  }
 }
 @keyframes oa-flow-b {
-  0%, 48% { opacity: 0; transform: translate(0, 0); }
-  52% { opacity: 1; }
-  75% { opacity: 1; transform: translate(0, 34px); }
-  92% { opacity: 0.8; transform: translate(9px, 34px); }
-  100% { opacity: 0; transform: translate(9px, 34px); }
+  0%,
+  48% {
+    opacity: 0;
+    transform: translate(0, 0);
+  }
+  52% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+    transform: translate(0, 34px);
+  }
+  92% {
+    opacity: 0.8;
+    transform: translate(9px, 34px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(9px, 34px);
+  }
 }
 /* The Conductor sent it something: a light runs down the wire and into the card, which then glows. */
 .oa-pulse {
@@ -118,14 +145,31 @@
   animation: oa-pulse-b 0.4s cubic-bezier(0.65, 0, 0.35, 1) 0.32s both;
 }
 @keyframes oa-pulse-a {
-  0% { opacity: 0; top: calc(50% + 4px); }
-  15% { opacity: 1; }
-  100% { opacity: 1; top: calc(100% + 8px); }
+  0% {
+    opacity: 0;
+    top: calc(50% + 4px);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    top: calc(100% + 8px);
+  }
 }
 @keyframes oa-pulse-b {
-  0% { opacity: 1; transform: translate(0, 0); }
-  60% { opacity: 1; transform: translate(0, 34px); }
-  100% { opacity: 0; transform: translate(9px, 34px); }
+  0% {
+    opacity: 1;
+    transform: translate(0, 0);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(0, 34px);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(9px, 34px);
+  }
 }
 .oa-card {
   position: relative;
@@ -153,8 +197,13 @@
   animation: oa-breathe 2.8s ease-in-out infinite;
 }
 @keyframes oa-breathe {
-  0%, 100% { opacity: 0.2; }
-  50% { opacity: 1; }
+  0%,
+  100% {
+    opacity: 0.2;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .oa-bloom {
   position: absolute;
@@ -167,11 +216,24 @@
   animation: oa-bloom 3.1s ease-in-out 0.62s both;
 }
 @keyframes oa-bloom {
-  0% { opacity: 0; transform: scale(0.985); }
-  12% { opacity: 1; transform: scale(1.01); }
-  22% { opacity: 1; transform: scale(1); }
-  70% { opacity: 0.75; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+  12% {
+    opacity: 1;
+    transform: scale(1.01);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 .oa-tile {
   flex: none;
@@ -238,13 +300,26 @@
   border-radius: 50%;
   background: var(--sc);
 }
-.oa-pill.working { --sc: var(--oa-working); }
-.oa-pill.needs-you { --sc: var(--oa-ask); }
-.oa-pill.done { --sc: var(--oa-done); }
-.oa-pill.working i { animation: oa-blink 1.6s ease-in-out infinite; }
+.oa-pill.working {
+  --sc: var(--oa-working);
+}
+.oa-pill.needs-you {
+  --sc: var(--oa-ask);
+}
+.oa-pill.done {
+  --sc: var(--oa-done);
+}
+.oa-pill.working i {
+  animation: oa-blink 1.6s ease-in-out infinite;
+}
 @keyframes oa-blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 .oa-quiet {
   margin: 0;
@@ -253,48 +328,68 @@
   color: var(--text-tertiary);
 }
 
-/* The fleet strip (AgentFleetStrip): the other agents grouped by state, in the list's order
-   (Needs you, Working, Waiting, Done). A group is a count label that opens the list on that state,
-   then its topic tiles, then a "+N" when the row is full; hairlines between groups. One state mark
-   per tile: a small dot inside it, under the glyph, on the same line for every tile. Amber only
-   for Needs you. The open agent is the one ringed tile. Sizes match TILE / MORE / LABEL_PAD / SEP
-   in AgentFleet.tsx, which fit the row without a sideways scroll. All under .cd-insp-head .of to
-   beat main.css's `.cd-insp-head button`. */
-.of {
+/* The agents strip (AgentFleetStrip): line two of the header, under ‹ All agents. Calm on
+   purpose: no hairlines, no counts in colour, one size of chip. A group is a small quiet label
+   (it opens the list on that state) and its agents' chips; groups are set apart by space alone.
+   A chip is the agent's topic icon and its ticket key / #N pill (AgentRef, one width per strip via
+   --ar-ch), so agents tell apart without hovering. Only Needs you and Working carry a dot (on the
+   icon's corner). The open agent is the softly filled, ringed chip. The row scrolls sideways and
+   never wraps; fades mark a hidden end, and "+N" counts the chips past the right one. All under
+   .cd-insp-head .of to beat main.css's `.cd-insp-head button`. */
+.cd-insp-head .of {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.cd-insp-head .of .of-scroll {
   flex: 1;
   min-width: 0;
-  display: flex;
-  align-items: center;
-}
-.cd-insp-head .of .of-groups {
-  display: flex;
-  align-items: center;
-  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   /* Room for the ring and the focus outline, given back with the margin. */
-  padding: 4px;
-  margin: -4px;
-  overflow: hidden;
+  padding: 3px;
+  margin: -3px;
+  --of-fade-l: 0px;
+  --of-fade-r: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--of-fade-l),
+    #000 calc(100% - var(--of-fade-r)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--of-fade-l),
+    #000 calc(100% - var(--of-fade-r)),
+    transparent 100%
+  );
+}
+.cd-insp-head .of .of-scroll::-webkit-scrollbar {
+  display: none;
+}
+.cd-insp-head .of .of-scroll.fade-l {
+  --of-fade-l: 18px;
+}
+.cd-insp-head .of .of-scroll.fade-r {
+  --of-fade-r: 22px;
+}
+.cd-insp-head .of .of-track {
+  display: flex;
+  align-items: center;
+  width: max-content;
+  gap: 14px;
 }
 .cd-insp-head .of .of-grp {
-  position: relative;
   flex: none;
   display: flex;
   align-items: center;
-  gap: 3px;
-}
-.cd-insp-head .of .of-grp + .of-grp {
-  margin-left: 5px;
-  padding-left: 5px;
-}
-.cd-insp-head .of .of-grp + .of-grp::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 1px;
-  height: 14px;
-  margin-top: -7px;
-  background: var(--border);
+  gap: 4px;
 }
 .cd-insp-head .of button {
   box-sizing: border-box;
@@ -308,23 +403,28 @@
 }
 .cd-insp-head .of button:focus-visible {
   outline: 2px solid var(--accent, #5b8def);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
 
-/* The count label: "6 needs you", or just "6" when the row is tight (.terse). */
+/* The group's label: "Working 2", small and quiet; Needs you alone is amber. */
 .cd-insp-head .of .of-lab {
   flex: none;
-  height: 26px;
-  padding: 0 4px;
-  border-radius: 7px;
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
+  gap: 4px;
+  height: 24px;
+  line-height: 24px;
+  padding: 0 5px 0 4px;
+  margin-right: 1px;
+  border-radius: 6px;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1;
+  letter-spacing: 0.1px;
   color: var(--text-tertiary);
-  transition: background 0.12s, color 0.12s;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
 .cd-insp-head .of .of-lab b {
   font-weight: 600;
@@ -338,75 +438,75 @@
 .cd-insp-head .of .of-lab:hover b {
   color: var(--text-primary);
 }
-.cd-insp-head .of .of-lab-w {
-  /* Keeps the space after the number (a flex item drops a leading one). */
-  white-space: pre;
+.cd-insp-head .of .of-grp.needs-you .of-lab,
+.cd-insp-head .of .of-grp.needs-you .of-lab b {
+  color: color-mix(in srgb, var(--oa-ask) 80%, var(--text-primary));
 }
-/* Every label in its state's colour, words and number alike ("1 working · 1 waiting · 2 done"),
-   the same colour as the dot in each of its tiles. Mixed toward the text colour so it reads on
-   light and dark. */
-.cd-insp-head .of .of-grp {
-  --of-c: var(--oa-idle);
-}
-.cd-insp-head .of .of-grp.needs-you { --of-c: var(--oa-ask); }
-.cd-insp-head .of .of-grp.working { --of-c: var(--oa-working); }
-.cd-insp-head .of .of-grp.waiting { --of-c: var(--agent-waiting, #2aa7b5); }
-.cd-insp-head .of .of-grp.done { --of-c: var(--oa-done); }
-.cd-insp-head .of .of-lab,
-.cd-insp-head .of .of-lab b,
-.cd-insp-head .of .of-lab:hover,
-.cd-insp-head .of .of-lab:hover b {
-  color: color-mix(in srgb, var(--of-c) 78%, var(--text-primary));
-}
-.cd-insp-head .of .of-lab:hover {
-  background: color-mix(in srgb, var(--of-c) 12%, transparent);
+.cd-insp-head .of .of-grp:first-child .of-lab {
+  /* The first label's words start at Back's left edge. */
+  margin-left: -4px;
 }
 
-/* A tile: the agent's topic glyph on a quiet square, its state dot under the glyph. */
+/* A chip: topic icon + ticket pill, one height and (through --ar-ch) one width. */
 .cd-insp-head .of .of-chip {
   position: relative;
   flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  animation: of-in 0.18s ease-out both;
-}
-.cd-insp-head .of .of-chip .cr-icon {
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 3px;
+  border-radius: 7px;
   transition: background 0.12s;
 }
-.cd-insp-head .of .of-chip .cr-icon svg {
-  transform: translateY(-2px);
+.cd-insp-head .of .of-chip:hover {
+  background: var(--hover);
 }
-.cd-insp-head .of .of-chip:hover .cr-icon {
-  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+.cd-insp-head .of .of-ic {
+  position: relative;
+  flex: none;
+  display: grid;
+}
+.cd-insp-head .of .of-chip .cr-icon {
+  border-radius: 5px;
+}
+.cd-insp-head .of .of-ref {
+  height: 18px;
+  line-height: 18px;
+}
+/* Done agents step back a little; the open one never does. */
+.cd-insp-head .of .of-chip.done:not(.here) {
+  opacity: 0.72;
+}
+.cd-insp-head .of .of-chip.done:not(.here):hover {
+  opacity: 1;
+}
+/* The open agent: a soft fill and a thin ring, clear without shouting. */
+.cd-insp-head .of .of-chip.here {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 30%, transparent);
+}
+[data-theme='dark'] .cd-insp-head .of .of-chip.here {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-primary) 34%, transparent);
 }
 .of-dot {
   position: absolute;
-  left: 50%;
-  bottom: 3.5px;
-  width: 4px;
-  height: 4px;
-  margin-left: -2px;
+  right: -2px;
+  bottom: -2px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--oa-idle);
+  box-shadow: 0 0 0 1.5px var(--bg-content, #fff);
   pointer-events: none;
 }
 .of-dot.working {
   background: var(--oa-working);
   animation: oa-blink 1.6s ease-in-out infinite;
 }
-.of-dot.needs-you { background: var(--oa-ask); }
-.of-dot.done { background: var(--oa-done); }
-/* The open agent: the one ringed tile, a firm ring with a gap so it reads at a glance. */
-.cd-insp-head .of .of-chip.here .cr-icon {
-  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
-  box-shadow:
-    0 0 0 2px var(--bg-content, #fff),
-    0 0 0 3.5px color-mix(in srgb, var(--text-primary) 78%, transparent);
+.of-dot.needs-you {
+  background: var(--oa-ask);
 }
 .of-tip-here {
   font-style: normal;
@@ -415,25 +515,28 @@
   color: var(--text-tertiary);
 }
 
-/* "+6": the rest of the group, in the list. */
+/* "+6": that many chips past the right edge; a click scrolls on. */
 .cd-insp-head .of .of-more {
   flex: none;
-  min-width: 28px;
-  height: 26px;
-  padding: 0 5px;
-  border-radius: 8px;
+  min-width: 26px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 11px;
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  line-height: 26px;
+  line-height: 22px;
   text-align: center;
-  animation: of-in 0.18s ease-out both;
+  animation: of-in 0.16s ease-out both;
 }
 .cd-insp-head .of .of-more:hover {
   background: color-mix(in srgb, var(--text-primary) 12%, transparent);
   color: var(--text-primary);
+}
+.cd-insp-head .of.narrow .of-track {
+  gap: 10px;
 }
 @keyframes of-in {
   from {
@@ -482,10 +585,18 @@
   /* The tip is portaled to <body>, outside .cd-insp's colours: each has its value as fallback. */
   background: var(--oa-idle, #8b8f99);
 }
-.of-tip-step.working i { background: var(--oa-working, #5b8def); }
-.of-tip-step.needs-you i { background: var(--oa-ask, #e0912f); }
-.of-tip-step.waiting i { background: var(--agent-waiting, #2aa7b5); }
-.of-tip-step.done i { background: var(--oa-done, #3ecf8e); }
+.of-tip-step.working i {
+  background: var(--oa-working, #5b8def);
+}
+.of-tip-step.needs-you i {
+  background: var(--oa-ask, #e0912f);
+}
+.of-tip-step.waiting i {
+  background: var(--agent-waiting, #2aa7b5);
+}
+.of-tip-step.done i {
+  background: var(--oa-done, #3ecf8e);
+}
 /* The Conductor sent it on after it stopped early (NudgeChip). */
 .of-tip-nudge {
   display: flex;
@@ -501,35 +612,31 @@
   color: var(--text-tertiary);
 }
 
-/* The top row, which stays put while the transcript scrolls below: Back, the fleet strip, and one
-   quiet icon. */
+/* The header above the card: two calm lines. Line one is ‹ All agents on the left and Open as
+   full chat on the right; line two is the agents strip. */
 .oa-top .cd-insp-head {
+  flex-direction: column;
   flex-wrap: nowrap;
-  gap: 6px;
+  align-items: stretch;
+  gap: 7px;
   min-width: 0;
 }
-.oa-top .cd-insp-head .of {
-  flex: 1;
-  min-width: 0;
-}
-/* The agents by state and the expand icon: one row, the icon at its right end. */
-.oa-top .cd-insp-head .oa-summary {
-  flex: 1;
-  min-width: 0;
+.oa-top .cd-insp-head .oa-head-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  min-width: 0;
 }
 .oa-top .cd-insp-back {
   flex: none;
   white-space: nowrap;
 }
-/* The way back: a real button (border, fill, chevron and words), set apart from the strip. */
+/* The way back: a real button (border, fill, chevron and words). */
 .cd-insp-head button.cd-insp-back {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 26px;
   padding: 0 11px 0 8px;
   border: 1px solid var(--border-strong, var(--border));
   border-radius: 8px;
@@ -555,18 +662,6 @@
 .cd-insp-head button.cd-insp-back svg {
   flex: none;
   color: var(--text-secondary);
-}
-/* A hairline and room between the button and the strip, so they never read as one cluster. */
-.oa-back-sep {
-  flex: none;
-  align-self: center;
-  width: 1px;
-  height: 18px;
-  margin: 0 8px 0 6px;
-  background: var(--border);
-}
-.oa-narrow .oa-back-sep {
-  display: none;
 }
 .cd-insp-head .oa-full {
   flex: none;
@@ -607,7 +702,6 @@ html[data-win-hidden] .cd-insp *::before {
   .oa-pulse {
     display: none;
   }
-  .cd-insp-head .of .of-chip,
   .cd-insp-head .of .of-more {
     animation: none;
   }
@@ -625,35 +719,9 @@ html[data-win-hidden] .cd-insp *::before {
   }
 }
 
-/* The top row: Back, the strip (it fits itself, never scrolls), the icon. In a narrow pane the
-   strip takes a full-width line of its own under Back and the icon, starting at Back's edge. */
-.oa-top .cd-insp-head,
-.oa-top .cd-insp-head .of {
-  align-items: center;
-}
-.oa-narrow .oa-top .cd-insp-head {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-/* Narrow: Back on the first line, the summary row (states, tiles, the expand icon) a deliberate
-   second line, its first label's number exactly under Back's left edge (the card's edge), so the
-   two lines read as one header. */
-.oa-narrow .oa-top .cd-insp-head {
-  row-gap: 6px;
-}
-.oa-narrow .oa-top .cd-insp-head .oa-summary {
-  flex: 1 0 100%;
-}
-.oa-narrow .oa-top .cd-insp-head .of .of-groups {
-  margin-left: -8px;
-  padding-left: 8px;
-}
-.oa-narrow .oa-top .cd-insp-head .of .of-grp:first-child .of-lab {
-  margin-left: -4px;
-}
-/* The root dot and the spine start at Back's middle (Back is 28px tall). */
-.oa-narrow .oa-root {
-  top: 10px;
+/* The root dot and the spine start at Back's middle (Back is 26px tall). */
+.oa-root {
+  top: 9px;
 }
 
 /* The agent's own chat sits over this slot (WorkspaceView places its desk here, see the store's

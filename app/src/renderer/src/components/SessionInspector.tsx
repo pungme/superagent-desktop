@@ -181,40 +181,31 @@ export function SessionInspector({
           lit={cue.lit}
           head={
             <div className="cd-insp-head">
-              <button
-                className="cd-insp-back"
-                onClick={onBack}
-                title="Back to all agents (Esc or ⌘[)"
-                aria-label="Back to all agents"
-                aria-keyshortcuts="Escape Meta+["
-                data-testid="conductor-inspector-back"
-              >
-                <svg
-                  viewBox="0 0 16 16"
-                  width="12"
-                  height="12"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
+              {/* Line one: the way back on the left, Open as full chat on the right. */}
+              <div className="oa-head-row" data-testid="agent-summary-row">
+                <button
+                  className="cd-insp-back"
+                  onClick={onBack}
+                  title="Back to all agents (Esc or ⌘[)"
+                  aria-label="Back to all agents"
+                  aria-keyshortcuts="Escape Meta+["
+                  data-testid="conductor-inspector-back"
                 >
-                  <path d="M10 3 5 8l5 5" />
-                </svg>
-                All agents
-              </button>
-              <i className="oa-back-sep" aria-hidden="true" />
-              {/* The agents by state and the expand icon are one row: beside Back when there is
-                  room, else a second line of its own starting at the card's left edge. */}
-              <div className="oa-summary" data-testid="agent-summary-row">
-                <AgentFleetStrip
-                  sessions={sessions}
-                  openId={session.chatId}
-                  narrow={narrow}
-                  onSwitch={onSwitch}
-                  onShowGroup={onShowGroup}
-                />
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="12"
+                    height="12"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M10 3 5 8l5 5" />
+                  </svg>
+                  All agents
+                </button>
                 <button
                   className="oa-full"
                   onClick={onOpenChat}
@@ -237,6 +228,14 @@ export function SessionInspector({
                   </svg>
                 </button>
               </div>
+              {/* Line two: the agents themselves, a row of its own that scrolls sideways. */}
+              <AgentFleetStrip
+                sessions={sessions}
+                openId={session.chatId}
+                narrow={narrow}
+                onSwitch={onSwitch}
+                onShowGroup={onShowGroup}
+              />
             </div>
           }
         />

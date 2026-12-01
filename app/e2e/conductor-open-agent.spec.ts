@@ -136,31 +136,32 @@ for (const [label, count] of [
         // Its ticket key when it has one (WD-215), else its number (#101).
         /^(#\d+|[A-Z][A-Z0-9]*-\d+)$/
       )
-      // Every agent is a tile or counted in a "+N", and the strip never scrolls sideways.
+      // Every agent is a chip (icon + id) on one line that scrolls sideways; a "+N" counts only
+      // the chips really past the right edge.
       const fleet = page.locator('.cd-view:not(.cd-out) [data-testid=agent-fleet]')
-      await expect
-        .poll(() =>
-          fleet.evaluate((el) => {
-            const tiles = el.querySelectorAll('[data-testid=fleet-chip]').length
-            const more = [...el.querySelectorAll('[data-testid=fleet-more]')].reduce(
-              (n, b) => n + Number(b.textContent!.replace('+', '')),
-              0
-            )
-            return tiles + more
-          })
+      await expect(fleet.getByTestId('fleet-chip')).toHaveCount(count)
+      await expect(fleet.getByTestId('fleet-chip').first().getByTestId('agent-ref')).toBeVisible()
+      const row = await fleet.evaluate((el) => {
+        const sc = el.querySelector<HTMLElement>('.of-scroll')!
+        const tops = new Set(
+          [...el.querySelectorAll<HTMLElement>('[data-testid=fleet-chip]')].map((c) => c.offsetTop)
         )
-        .toBe(count)
-      expect(
-        await fleet.evaluate((el) => {
-          const row = el.querySelector<HTMLElement>('.of-groups')!
-          return row.scrollWidth - row.clientWidth
-        })
-      ).toBe(0)
+        const edge = sc.getBoundingClientRect().right
+        const past = [...el.querySelectorAll<HTMLElement>('[data-testid=fleet-chip]')].filter(
+          (c) => c.getBoundingClientRect().right > edge + 0.5
+        ).length
+        const more = el.querySelector('[data-testid=fleet-more]')?.textContent ?? ''
+        return { lines: tops.size, past, more }
+      })
+      expect(row.lines).toBe(1)
+      expect(row.more).toBe(row.past ? `+${row.past}` : '')
       await expect(page.locator('[data-testid=fleet-chip][aria-current=true]')).toHaveAttribute(
         'data-chat',
         firstId
       )
-      await expect(page.getByTestId('fleet-summary')).toContainText('1 needs you')
+      await expect(
+        page.locator('.cd-view:not(.cd-out) [data-testid=fleet-group][data-group=needs-you]')
+      ).toHaveText('Needs you1')
       await expect(page.getByTestId('agent-wire')).toBeVisible()
       // No second Needs you banner inside an opened agent: the list's cards are the only place.
       await expect(page.getByTestId('fleet-ask')).toHaveCount(0)
@@ -234,13 +235,23 @@ for (const [label, count] of [
       await page.waitForTimeout(400)
       await shot(page, `${label}-needs-you`)
 
-      // Narrow: the strip on a line of its own, still no sideways scroll, the open agent ringed.
+      // Narrow: the strip still one line (it scrolls), the open agent in view.
       await page.setViewportSize({ width: 760, height: 900 })
       await page.waitForTimeout(400)
-      const strip = page.locator('.cd-view:not(.cd-out) .of-groups')
-      // A window this small shows the compact agents column, whose strip is dots (no .of-groups).
-      if (await strip.count())
-        expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+      const strip = page.locator('.cd-view:not(.cd-out) .of-scroll')
+      // A window this small may show the compact agents column instead.
+      if (await strip.count()) {
+        const r = await strip.evaluate((el) => {
+          const box = el.getBoundingClientRect()
+          const here = el.querySelector('.of-chip.here')!.getBoundingClientRect()
+          return {
+            h: Math.round(box.height),
+            inView: here.left >= box.left - 1 && here.right <= box.right + 1
+          }
+        })
+        expect(r.h).toBeLessThanOrEqual(32)
+        expect(r.inView).toBe(true)
+      }
       await shot(page, `${label}-narrow`)
       await page.setViewportSize({ width: 1440, height: 900 })
 

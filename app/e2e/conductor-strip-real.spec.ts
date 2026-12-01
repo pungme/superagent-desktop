@@ -52,10 +52,9 @@ const theme = (page: Page, dark: boolean): Promise<void> =>
     document.documentElement.setAttribute('data-theme', t)
   }, dark)
 
-/** The strip's row of the inspector on screen, with the spine's root dot at its left. */
+/** The opened agent's top on screen: the header lines, the strip and the card, with the spine's
+ *  root dot at its left. */
 async function crop(page: Page, path: string): Promise<void> {
-  const head = page.locator('.cd-view:not(.cd-out) .oa-top .cd-insp-head').last()
-  const box = (await head.boundingBox())!
   const top = page.locator('.cd-view:not(.cd-out) .oa-top').last()
   const tb = (await top.boundingBox())!
   const x = Math.max(0, tb.x - 8)
@@ -64,9 +63,9 @@ async function crop(page: Page, path: string): Promise<void> {
     path,
     clip: {
       x,
-      y: box.y - 8,
-      width: Math.min(box.x + box.width + 8, vw) - x,
-      height: box.height + 16
+      y: tb.y - 8,
+      width: Math.min(tb.x + tb.width + 8, vw) - x,
+      height: tb.height + 16
     }
   })
 }
