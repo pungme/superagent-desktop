@@ -181,7 +181,7 @@ import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { withAskRef } from '../shared/ask-link'
-import { imagesInTexts } from '../shared/agent-images'
+import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
@@ -1967,13 +1967,18 @@ function imagesOf(chatId: string, summary = ''): string[] {
   return images
 }
 /** The question a session ended its last message with, while the person has not answered it. */
-const askCache = new Map<string, { at: number; ask: ChoiceSpec | undefined }>()
-export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
+const askCache = new Map<
+  string,
+  { at: number; ask: ChoiceSpec | undefined; images: AskImage[] | undefined }
+>()
+function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskImage[] | undefined } {
   const hit = askCache.get(chatId)
   const now = Date.now()
-  if (hit && now - hit.at < 5_000) return hit.ask
+  if (hit && now - hit.at < 5_000) return hit
   let ask: ChoiceSpec | undefined
+  let images: AskImage[] | undefined
   try {
+    let asking = ''
     for (const e of tailChatEvents(chatId, 40).reverse()) {
       let d: { kind?: string; text?: string }
       try {
@@ -1985,14 +1990,31 @@ export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
       if (d.kind === 'assistant' && d.text) {
         // Only an ask block asks the person: a plain-text question is not Needs you (2026-11-30).
         ask = pendingAsk(d.text) ?? undefined
+        if (ask) asking = d.text
         break
       }
+    }
+    if (ask) {
+      // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
+      const cwd = getChat(chatId)?.cwd
+      const found = askImagesIn(asking).map((im) =>
+        cwd && !/^(https?:|file:|~\/|\/)/i.test(im.src) ? { ...im, src: resolve(cwd, im.src) } : im
+      )
+      images = found.length ? found : undefined
     }
   } catch {
     // the store is gone (quitting)
   }
-  askCache.set(chatId, { at: now, ask })
-  return ask
+  const entry = { at: now, ask, images }
+  askCache.set(chatId, entry)
+  return entry
+}
+export function pendingAskOf(chatId: string): ChoiceSpec | undefined {
+  return askEntry(chatId).ask
+}
+/** The pictures in the message that asks its open question, in the order written. */
+function askImagesOf(chatId: string): AskImage[] | undefined {
+  return askEntry(chatId).ask ? askEntry(chatId).images : undefined
 }
 /**
  * The latest thing the agent itself wrote and the latest message it received (shared/agent-card.ts):
@@ -2234,6 +2256,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId, cwd || undefined),
       ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
+      askImages: r.closedAt != null || isGenerating(r.chatId) ? undefined : askImagesOf(r.chatId),
       ...state,
       updatedAt: r.updatedAt,
       // From the cache, at once; a read in the background tells the windows when it finds more.

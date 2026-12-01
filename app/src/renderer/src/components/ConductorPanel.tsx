@@ -48,7 +48,7 @@ import { AgentThumbs, openAgentImage } from './AgentThumbs'
 import { takePendingInspect } from '../lib/open-conductor'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
-import { summaryLine } from '../../../shared/agent-images'
+import { galleryOf, summaryLine } from '../../../shared/agent-images'
 import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
 import { deleteAllClosed, useHiddenAgents } from '../lib/bulk-delete'
 import { removesIn } from '../../../shared/conductor-cleanup'
@@ -227,6 +227,16 @@ export function ConductorPanel({
     setGallery(pathGallery(all))
     void openAgentImage(src, setShown)
   }
+  // A picture in an agent's question: the viewer steps through the question's pictures, then the
+  // agent's others.
+  const openAskImage = (s: ConductorSession, src: string): void =>
+    openImage(
+      src,
+      galleryOf(
+        (s.askImages ?? []).map((im) => im.src),
+        s.images ?? []
+      )
+    )
   const [spot, setSpot] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
@@ -1088,6 +1098,7 @@ export function ConductorPanel({
           onAnswer={(a) => answerAsk(s, a)}
           onFailed={(why) => askFailed(s, why)}
           onCheck={() => switchTo(s.chatId)}
+          onOpenImage={(src) => openAskImage(s, src)}
         />
       </div>
     )
@@ -1144,6 +1155,7 @@ export function ConductorPanel({
     // Slim unless something keeps it open. It stays one line under the pointer (no hover peek).
     const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
     // The pictures get their own row under the summary on an open card only, never on a slim row.
+    // While its question is open the strip hides (agent-cards.css): it is not the question's.
     const showPics = pics.length > 0 && !slim
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
@@ -1407,6 +1419,7 @@ export function ConductorPanel({
           onAnswer={(a) => answerAsk(s, a)}
           onFailed={(why) => askFailed(s, why)}
           onCheck={() => switchTo(s.chatId)}
+          onOpenImage={(src) => openAskImage(s, src)}
         />
         {outOfUsage && s.limitResumeAt && (
           // The account is the Conductor's to pick and switch, so the card never names it. It

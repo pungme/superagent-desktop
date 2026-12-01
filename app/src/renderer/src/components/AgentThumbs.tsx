@@ -91,6 +91,7 @@ function Thumb({
         type="button"
         className={`at-thumb${url ? ' ready' : ''}`}
         data-testid="agent-thumb"
+        data-src={src}
         title={src.split('/').pop() || 'Picture'}
         onClick={(e) => {
           e.stopPropagation()

@@ -1,0 +1,134 @@
+/* The pictures inside a question (AskImages.tsx): on an agent's card, in its chat, in the
+   Conductor's relayed copy. Large enough to judge a mockup while answering. */
+.ask-imgs {
+  container-type: inline-size;
+  margin: 0 0 10px;
+}
+.ask-imgs-grid {
+  display: grid;
+  /* auto-fill counts columns by the max track: a fixed 320px max gave one column in a 595px question. */
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.ask-img {
+  margin: 0;
+  min-width: 0;
+}
+.ask-img-frame {
+  display: block;
+  width: 100%;
+  /* The tile's height is set before the picture arrives: nothing below moves when it loads. */
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+  /* Opaque: a transparent PNG or a see-through sidebar never shows through. */
+  background: var(--bg-content, #fff);
+  cursor: zoom-in;
+  transition:
+    border-color 0.12s,
+    transform 0.12s;
+}
+.ask-img-frame:not(.ready) {
+  background:
+    linear-gradient(var(--hover, rgba(128, 128, 128, 0.12)), var(--hover, rgba(128, 128, 128, 0.12))),
+    var(--bg-content, #fff);
+}
+.ask-img-frame:hover {
+  border-color: var(--border-strong, rgba(128, 128, 128, 0.45));
+}
+.ask-img-frame:focus-visible {
+  outline: 2px solid var(--accent, #0a84ff);
+  outline-offset: 1px;
+}
+.ask-img-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* The whole design, never cropped: it is what the person is asked to judge. */
+  object-fit: contain;
+  animation: ask-img-in 0.16s ease-out;
+}
+@keyframes ask-img-in {
+  from {
+    opacity: 0;
+  }
+}
+.ask-img figcaption {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--text-secondary, #6e6e73);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Captions line up: a tile without one keeps the row's caption height. */
+.ask-imgs.captions .ask-img:not(:has(figcaption))::after {
+  content: '';
+  display: block;
+  height: 19px;
+}
+.ask-img-more {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  border-radius: 8px;
+  background: var(--hover, rgba(128, 128, 128, 0.12));
+  color: var(--text-secondary, #6e6e73);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: zoom-in;
+}
+.ask-img-more:hover {
+  color: var(--text-primary, inherit);
+}
+.ask-imgs-moreline {
+  display: none;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary, #6e6e73);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* A narrow column: the first picture alone, full width, and "+N more" under it. */
+@container (max-width: 459px) {
+  .ask-imgs-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ask-imgs-grid > :not(:first-child) {
+    display: none;
+  }
+  .ask-imgs-moreline {
+    display: inline-block;
+  }
+}
+/* On an agent's card the question's collapse ^ sits in its top corner, over the first picture:
+   it gets an opaque chip of its own so it reads on any picture. */
+.cr-question:has(.ask-imgs) .cr-qhide {
+  z-index: 1;
+  top: 8px;
+  right: 8px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.25));
+  background: var(--bg-content, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.cr-question:has(.ask-imgs) .cr-qhide:hover {
+  background: var(--bg-content, #fff);
+  color: var(--text-primary);
+}
+/* While a card's question is open, the agent's general picture strip (#225) is hidden: older
+   pictures above a question read as part of it (2026-12-01, #233: perf shots above "Restart into
+   beta.88?"). The question shows only its own. Folded, set aside or answered, the strip is back. */
+.cr:has([data-testid='conductor-card-ask']) .cr-pics {
+  display: none;
+}

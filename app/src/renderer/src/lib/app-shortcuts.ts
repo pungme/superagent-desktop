@@ -229,6 +229,9 @@ export function useAppShortcuts(opts: {
     // card) or back to the message box (in a chat). Caught first, so nothing else reads the digit.
     const onCapture = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing) return
+      // A picture of the question open in the viewer (focus stays on its tile): Esc closes the
+      // viewer, never "Not now", and a digit picks nothing.
+      if (overlayOpen()) return
       const a = document.activeElement
       const group = a instanceof HTMLElement ? a.closest('.easy-choices') : null
       if (!group || isEditable(a)) return

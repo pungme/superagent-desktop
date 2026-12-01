@@ -49,7 +49,7 @@ import {
   type Shot
 } from '../state'
 import { ChatImagesView, Lightbox, SaveCorner, type Shown } from './ChatImages'
-import { chatImageRefs, type ChatImageRef } from '../../../shared/chat-images'
+import { chatImageRefs, markdownImages, type ChatImageRef } from '../../../shared/chat-images'
 import { KNOWN_TOOLS } from '../../../shared/known-tools'
 import { CARD_MIME } from './BoardPanel'
 import { useChatBrowser } from '../hooks/useChatBrowser'
@@ -65,7 +65,14 @@ import { withoutAgentNudge } from '../../../shared/agent-nudge'
 import { TasksPanel } from './TasksPanel'
 import { Markdown } from './Markdown'
 import { Choices, LinkedChoices } from './Choices'
-import { splitAssistant, type ChoiceSpec } from './assistantSegments'
+import {
+  liftAskImages,
+  splitAssistant,
+  type ChoiceSpec,
+  type LiftedImage
+} from './assistantSegments'
+import { AskImages } from './AskImages'
+import { askImageUrl } from '../lib/ask-images'
 import { replyingTo } from '../../../shared/reply-quote'
 import { loopLabel, splitLoopNote } from '../lib/loop-note'
 import {
@@ -1972,8 +1979,11 @@ function RowChoices({
   at,
   spec,
   streaming,
-  onAnswer
+  onAnswer,
+  media
 }: {
+  /** The pictures shown with the question (RowAskImages). */
+  media?: React.ReactNode
   chatId?: string
   /** A reply still being written: nothing to claim until it is saved. */
   streaming?: boolean
@@ -1983,8 +1993,42 @@ function RowChoices({
 }): React.JSX.Element {
   // A message with no time (newer assistant ids carry none) is still the same question: main
   // finds its time in the chat log (2026-12-01, #224's relayed copy stayed open for this).
-  if (!chatId || streaming) return <Choices spec={spec} onAnswer={onAnswer} />
-  return <LinkedChoices req={{ chatId, at, spec }} via="chat" aside onAnswer={onAnswer} />
+  if (!chatId || streaming) return <Choices spec={spec} onAnswer={onAnswer} media={media} />
+  return (
+    <LinkedChoices req={{ chatId, at, spec }} via="chat" aside onAnswer={onAnswer} media={media} />
+  )
+}
+
+/**
+ * The pictures a reply showed right before its question, inside the question (liftAskImages). A
+ * click opens the chat's viewer at that picture, so ← / → go on through the chat's other pictures
+ * (its key is the one chatImageRefs gives a markdown picture: `<msg id>:md:<n>`).
+ */
+function RowAskImages({
+  images,
+  msgId,
+  text,
+  cwd,
+  onLightbox
+}: {
+  images: LiftedImage[]
+  msgId: string
+  text: string
+  cwd?: string
+  onLightbox: (src: string, origin?: string, key?: string) => void
+}): React.JSX.Element {
+  return (
+    <AskImages
+      images={images.map((im) => (im.alt ? im : { src: im.src }))}
+      base={cwd}
+      onOpen={(src) => {
+        const n = markdownImages(text).findIndex((im) => im.src === src)
+        void askImageUrl(src, 1600, cwd).then((url) => {
+          if (url) onLightbox(url, src, n >= 0 ? `${msgId}:md:${n}` : undefined)
+        })
+      }}
+    />
+  )
 }
 
 const MessageRow = memo(function MessageRow({
@@ -2040,7 +2084,9 @@ const MessageRow = memo(function MessageRow({
   )
   const segments = useMemo(
     () =>
-      isAssistant ? splitAssistant(withoutAgentNudge(answering ? answering.rest : said)) : null,
+      isAssistant
+        ? liftAskImages(splitAssistant(withoutAgentNudge(answering ? answering.rest : said)))
+        : null,
     [isAssistant, said, answering]
   )
   // The /loop skill appends a mechanical reminder ("run sleep as your last
@@ -2119,6 +2165,17 @@ const MessageRow = memo(function MessageRow({
               streaming={!!msg.streaming}
               at={msg.streaming ? null : at}
               spec={seg.ask}
+              media={
+                seg.images?.length ? (
+                  <RowAskImages
+                    images={seg.images}
+                    msgId={msg.id}
+                    text={msg.text}
+                    cwd={cwd}
+                    onLightbox={onLightbox}
+                  />
+                ) : undefined
+              }
               onAnswer={(a, question) =>
                 onAnswer(a, {
                   id: msg.id,

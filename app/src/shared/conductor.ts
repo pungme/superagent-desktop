@@ -86,6 +86,12 @@ export interface ConductorSession {
    * it. Absent on older builds; the phone ignores it when it does not know it.
    */
   ask?: ChoiceSpec
+  /**
+   * The pictures the agent showed in the turn that ended on that question (its mockups, before /
+   * after shots), in the order it wrote them, with the alt text it gave. Shown inside the question
+   * so the person can judge them while answering. Absent when the question has none.
+   */
+  askImages?: { src: string; alt?: string }[]
   branch?: string
   /**
    * Commits on its branch not yet in the project's up-to-date main (origin/main when it is ahead of

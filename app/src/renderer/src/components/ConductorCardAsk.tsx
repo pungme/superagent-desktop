@@ -2,6 +2,7 @@ import type { ConductorSession } from '../../../shared/conductor'
 import { settledLine } from '../../../shared/ask-link'
 import { putAskView, useAskView } from '../lib/ask-views'
 import { LinkedChoices } from './Choices'
+import { AskImages } from './AskImages'
 import { foldAsk, foldedLine, isFolded, useAskFolds } from '../lib/ask-collapse'
 
 /**
@@ -20,9 +21,15 @@ export function ConductorCardAsk({
   compact,
   onAnswer,
   onFailed,
-  onCheck
+  onCheck,
+  onOpenImage
 }: {
-  s: Pick<ConductorSession, 'chatId' | 'ask' | 'approval' | 'check' | 'status'>
+  s: Pick<ConductorSession, 'chatId' | 'ask' | 'askImages' | 'approval' | 'check' | 'status'>
+  /**
+   * Opens one of the question's pictures in the viewer. Without it the question shows no pictures
+   * (they stay in the card's strip).
+   */
+  onOpenImage?: (src: string) => void
   /** What was just sent from this card ("Yes, run it"). */
   sent?: string
   /** Why the last answer did not go. */
@@ -125,6 +132,11 @@ export function ConductorCardAsk({
           other
           onSent={onAnswer}
           onFailed={onFailed}
+          media={
+            onOpenImage && s.askImages?.length ? (
+              <AskImages images={s.askImages} onOpen={onOpenImage} />
+            ) : undefined
+          }
         />
         <button
           className="cr-check"

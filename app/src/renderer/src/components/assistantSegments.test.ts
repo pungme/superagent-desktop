@@ -67,3 +67,34 @@ describe('splitAssistant', () => {
     expect(segs.filter((s) => 'ask' in s)).toHaveLength(2)
   })
 })
+
+import { liftAskImages } from './assistantSegments'
+
+describe('liftAskImages (the pictures go inside the question)', () => {
+  const ask = '```ask\n{"question":"Build it?","options":[{"label":"Yes"},{"label":"No"}]}\n```'
+  it('moves picture-only lines before the question into it, with alt text, in order', () => {
+    const text = `Made it.\n\n![Before](/m/a.png)\n- ![After](</m/b c.png>)\n\nPick one.\n${ask}`
+    const segs = liftAskImages(splitAssistant(text))
+    expect(segs).toHaveLength(2)
+    expect(segs[0]).toEqual({ md: 'Made it.\n\n\nPick one.\n' })
+    expect(segs[1]).toMatchObject({
+      images: [
+        { src: '/m/a.png', alt: 'Before' },
+        { src: '/m/b c.png', alt: 'After' }
+      ]
+    })
+  })
+  it('leaves a picture inside a sentence, in code, and after the question where it is', () => {
+    const text = `Here ![x](/m/x.png) it is.\n\`\`\`\n![y](/m/y.png)\n\`\`\`\n${ask}\n![z](/m/z.png)`
+    const segs = liftAskImages(splitAssistant(text))
+    expect(segs.find((s) => 'ask' in s)).toEqual({ ask: expect.anything() })
+    expect(segs.filter((s) => 'md' in s).map((s) => ('md' in s ? s.md : ''))).toEqual([
+      `Here ![x](/m/x.png) it is.\n\`\`\`\n![y](/m/y.png)\n\`\`\`\n`,
+      '\n![z](/m/z.png)'
+    ])
+  })
+  it('a message with no question is unchanged', () => {
+    const segs = splitAssistant('![a](/a.png)')
+    expect(liftAskImages(segs)).toBe(segs)
+  })
+})

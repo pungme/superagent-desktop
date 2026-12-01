@@ -5,9 +5,17 @@ import { ConductorCardAsk } from './ConductorCardAsk'
 import { pendingAsk } from '../../../shared/ask-block'
 import type { ConductorSession } from '../../../shared/conductor'
 
-type Card = Pick<ConductorSession, 'chatId' | 'ask' | 'approval' | 'check' | 'status'>
+type Card = Pick<ConductorSession, 'chatId' | 'ask' | 'askImages' | 'approval' | 'check' | 'status'>
 const noop = (): void => undefined
-const html = (s: Card, extra: { sent?: string; failed?: string; compact?: boolean } = {}): string =>
+const html = (
+  s: Card,
+  extra: {
+    sent?: string
+    failed?: string
+    compact?: boolean
+    onOpenImage?: (src: string) => void
+  } = {}
+): string =>
   renderToStaticMarkup(
     createElement(ConductorCardAsk, { s, onAnswer: noop, onCheck: noop, ...extra })
   )
@@ -72,5 +80,28 @@ describe('the card answers from the Conductor list (2026-11-30)', () => {
     const out = html(card(ASK))
     expect(out).toContain('data-testid="conductor-ask-dismiss"')
     expect(out).toContain('Not now')
+  })
+})
+
+describe('the question shows the pictures that go with it (2026-12-01, #240)', () => {
+  const pics = [
+    { src: '/m/before.png', alt: 'Before' },
+    { src: '/m/after.png', alt: 'After' }
+  ]
+  it('above the question, with captions', () => {
+    const out = html(card(ASK, { askImages: pics }), { onOpenImage: noop })
+    expect(out).toContain('data-testid="ask-images"')
+    expect(out.indexOf('ask-images')).toBeLessThan(out.indexOf('easy-choices-q'))
+    expect(out).toContain('<figcaption title="Before">Before</figcaption>')
+    expect(out.match(/data-testid="ask-image"/g)).toHaveLength(2)
+  })
+  it('more than four: three and "+N more"', () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ src: `/m/${i}.png` }))
+    const out = html(card(ASK, { askImages: many }), { onOpenImage: noop })
+    expect(out.match(/data-testid="ask-image"/g)).toHaveLength(3)
+    expect(out).toContain('+5 more')
+  })
+  it('a question with no pictures is unchanged', () => {
+    expect(html(card(ASK), { onOpenImage: noop })).toBe(html(card(ASK)))
   })
 })

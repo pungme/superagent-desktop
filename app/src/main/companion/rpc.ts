@@ -690,7 +690,11 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const session = conductorStateFor(p.data.workspaceId)?.sessions.find(
           (x) => x.chatId === p.data.chatId
         )
-        if (!session?.images?.includes(p.data.path)) return fail('not-found', 'not one of its pictures')
+        // Its pictures: the ones it made lately, and the ones shown with its open question.
+        const mine =
+          session?.images?.includes(p.data.path) ||
+          session?.askImages?.some((im) => im.src === p.data.path)
+        if (!mine) return fail('not-found', 'not one of its pictures')
         if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()] || !existsSync(p.data.path))
           return fail('not-found', 'that picture is not on this Mac')
         return { ok: true, result: readForPhone(p.data.path, p.data.path) }

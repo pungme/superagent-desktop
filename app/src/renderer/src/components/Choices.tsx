@@ -34,8 +34,11 @@ export function ChoicesStale({ spec }: { spec: ChoiceSpec }): React.JSX.Element 
 export function Choices({
   spec,
   onAnswer,
-  other
+  other,
+  media
 }: {
+  /** What goes above the question: the pictures the agent showed with it (AskImages). */
+  media?: React.ReactNode
   /** Offer an "Other…" free-text answer under the options (used where there is no composer). */
   other?: boolean
   spec: ChoiceSpec
@@ -48,7 +51,16 @@ export function Choices({
   const [otherOpen, setOtherOpen] = useState(false)
   const [otherText, setOtherText] = useState('')
 
-  if (answered !== null) return <ChoicesAnswered text={answered} />
+  if (answered !== null)
+    return media ? (
+      <div className="easy-choices answered with-media" data-testid="choices-answered">
+        {media}
+        <span className="easy-choices-check">✓</span>
+        {answered}
+      </div>
+    ) : (
+      <ChoicesAnswered text={answered} />
+    )
 
   const toggle = (label: string): void =>
     setPicked((prev) => {
@@ -68,6 +80,7 @@ export function Choices({
 
   return (
     <div className="easy-choices" role="group" aria-label={spec.question || 'Choices'}>
+      {media}
       {spec.question && <div className="easy-choices-q">{spec.question}</div>}
       <div className="easy-choices-opts">
         {spec.options.map((o) => (
@@ -148,9 +161,11 @@ export function Choices({
 export function ChoicesSettled({
   spec,
   view,
-  onShow
+  onShow,
+  media
 }: {
   spec: ChoiceSpec
+  media?: React.ReactNode
   view: Exclude<AskView, { state: 'open' }>
   onShow?: () => void
 }): React.JSX.Element {
@@ -162,6 +177,7 @@ export function ChoicesSettled({
       aria-label={spec.question || 'Choices'}
       role="group"
     >
+      {media}
       {spec.question && <div className="easy-choices-q">{spec.question}</div>}
       <div className="easy-choices-opts">
         {spec.options.map((o) => {
@@ -215,9 +231,12 @@ export function LinkedChoices({
   aside,
   onAnswer,
   onSent,
-  onFailed
+  onFailed,
+  media
 }: {
   req: AskReq
+  /** The pictures the agent showed with the question, drawn above it in every state. */
+  media?: React.ReactNode
   via: AskVia
   other?: boolean
   /** Main sends the answer to the agent itself (an agent's card). */
@@ -237,6 +256,7 @@ export function LinkedChoices({
       <ChoicesSettled
         spec={req.spec}
         view={view}
+        media={media}
         onShow={
           view.state === 'aside'
             ? () =>
@@ -253,6 +273,7 @@ export function LinkedChoices({
         key={round}
         spec={req.spec}
         other={other}
+        media={media}
         onAnswer={(text, question) => {
           setError(null)
           void window.cove

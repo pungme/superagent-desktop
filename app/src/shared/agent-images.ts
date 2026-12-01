@@ -72,3 +72,45 @@ function plainOf(md: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+/** A picture an agent showed with its question: where it is and what it called it ("Before"). */
+export interface AskImage {
+  src: string
+  alt?: string
+}
+
+/**
+ * The pictures that go with an agent's question, from the ONE message that holds its ask block
+ * (2026-12-01: "the picture is unrelated. it should be related if it ask something"): the markdown
+ * images of that message in the order written, with their alt text, then picture paths the ask
+ * block itself names (in its question, options or hints). Never the agent's other or older
+ * pictures, never a path merely mentioned in its prose. Code, data: addresses and repeats are left
+ * out; at most `max`.
+ */
+export function askImagesIn(message: string, max = 12): AskImage[] {
+  const out: AskImage[] = []
+  const at = new Map<string, number>()
+  const add = (src: string, alt?: string): void => {
+    const s = src.trim()
+    if (!s || /^data:/i.test(s) || out.length >= max) return
+    const seen = at.get(s)
+    if (seen !== undefined) {
+      if (alt && !out[seen].alt) out[seen] = { src: s, alt }
+      return
+    }
+    if (!/^(https?:|file:|~\/|\/)/i.test(s) && !/\.(png|jpe?g|webp|gif)(\?|$)/i.test(s)) return
+    at.set(s, out.length)
+    out.push(alt ? { src: s, alt } : { src: s })
+  }
+  if (!message) return out
+  for (const im of markdownImages(message)) add(im.src, im.alt.trim() || undefined)
+  // Paths named inside the ask block itself ("Which of /x/a.png or /x/b.png?").
+  for (const m of message.matchAll(/```ask\s*\n([\s\S]*?)```/g))
+    for (const src of imagesInText(m[1].replace(/\\"/g, '"').replace(/[",]/g, ' '))) add(src)
+  return out
+}
+
+/** Every picture once, in order: the ask's first, then the agent's others (for the lightbox). */
+export function galleryOf(first: string[], rest: string[]): string[] {
+  return [...new Set([...first, ...rest])]
+}
