@@ -11,6 +11,7 @@ import {
   type CopyGroup,
   type DerivedFolder
 } from '../shared/store-copies'
+import { measureSize } from './cleanup-children'
 
 /**
  * Removes the copies of Superagent's stores that agents leave under `.superagent/` (rules and the why in
@@ -322,14 +323,6 @@ function psArgs(): Promise<string | null> {
   )
 }
 
-async function sizeOf(path: string): Promise<number> {
-  return new Promise((resolve) =>
-    execFile('/usr/bin/du', ['-sk', path], { timeout: 60_000 }, (err, out) =>
-      resolve(err ? 0 : Number(String(out).split(/\s/)[0]) * 1024)
-    )
-  )
-}
-
 /** Build folders Xcode keeps for agent copies that no longer exist; Xcode makes them again if needed. */
 export async function cleanDerivedOrphans(
   deps: DerivedDeps
@@ -371,7 +364,9 @@ export async function cleanDerivedOrphans(
         inUse: procs.includes(name)
       }
       if (!derivedOrphan(d).remove) continue
-      const bytes = await sizeOf(folder)
+      // Measured like every other size Superagent takes: niced, skipping build caches, with a
+      // timeout, and killed on quit (cleanup-children.ts). 0 when it could not say.
+      const bytes = await measureSize(folder)
       if (!deps.dryRun) await rm(folder, { recursive: true, force: true })
       out.removed++
       out.bytes += bytes
