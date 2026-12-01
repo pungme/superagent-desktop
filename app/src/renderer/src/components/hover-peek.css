@@ -1,0 +1,157 @@
+/* A slim agent row's hover peek (HoverPeek.tsx, lib/peek-place.ts): a floating card beside the
+   row, never part of the list's layout. */
+.hpk {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2900;
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 11px 13px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 14px 34px -10px rgba(0, 0, 0, 0.32);
+  font-size: 12px;
+  line-height: 1.45;
+  cursor: pointer;
+  visibility: hidden;
+  opacity: 0;
+}
+:root[data-theme='dark'] .hpk {
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 16px 36px -10px rgba(0, 0, 0, 0.6);
+}
+.hpk.on {
+  visibility: visible;
+  opacity: 1;
+  animation: hpk-in 0.12s ease-out;
+}
+.hpk.on.left {
+  animation-name: hpk-in-left;
+}
+/* Lying over the list: the rows under it stay reachable. */
+.hpk.through {
+  pointer-events: none;
+}
+@keyframes hpk-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+@keyframes hpk-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hpk.on {
+    animation: none;
+  }
+}
+
+.hpk-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.hpk-head .cr-icon,
+.hpk-head svg {
+  flex: none;
+  margin-top: 1px;
+}
+.hpk-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hpk-head .cd-pill {
+  flex: none;
+  white-space: nowrap;
+}
+.hpk-sum {
+  margin: 7px 0 0;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.hpk-ask {
+  margin: 7px 0 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, #d8873a 80%, var(--text-primary));
+}
+.hpk-ask b {
+  font-weight: 600;
+}
+.hpk-run {
+  margin-top: 7px;
+}
+.hpk-run .rm-fold {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.hpk-run .rm-row {
+  margin-left: 0;
+}
+.hpk-pic {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 132px;
+  margin: 9px 0 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  cursor: zoom-in;
+}
+.hpk-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.hpk-more {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+}
+.hpk-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 9px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.hpk-meta > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

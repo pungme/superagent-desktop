@@ -73,6 +73,7 @@ import { CardDetails } from './ConductorCardDetails'
 import { useSeenWhileExpanded } from '../lib/use-seen-expanded'
 import { useCardDetails } from '../lib/card-details'
 import { createHoverIntent, type HoverIntent } from '../lib/hover-intent'
+import { HoverPeek, PeekPicture } from './HoverPeek'
 import { CardComposer, type CardSent } from './CardComposer'
 import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
@@ -127,6 +128,9 @@ const STATUS_COLOR: Record<string, string> = {
 const FIRST_CARDS = 40
 /** How long the list's order holds after the arrows last moved the selection. */
 const KEYS_HOLD_MS = 2500
+// A slim row's hover peek: shown after this rest, kept this long after the pointer leaves.
+const PEEK_SHOW_MS = 400
+const PEEK_HIDE_MS = 200
 
 /** Each project's last Conductor answer, shared by the full list and the compact column. */
 const lastStates = new Map<string, { state: ConductorState | null; json: string }>()
@@ -211,7 +215,42 @@ export function ConductorPanel({
   const [barOn, setBarOn] = useState<string | null>(null)
   const [hover] = useState<HoverIntent>(() => createHoverIntent(setBarOn))
   useEffect(() => () => hover.clear(), [hover])
-  const toggle = (set: Set<string>, id: string): Set<string> => {
+  // A slim row's detail floats beside it instead (HoverPeek.tsx): shown after the pointer rests
+  // ~400 ms, kept 200 ms after it leaves the row or the peek, swapped at once to the next row. The
+  // arrows show the selected row's peek too. Nothing in the list moves.
+  const [peekOn, setPeekOn] = useState<string | null>(null)
+  const [rowPeek] = useState<HoverIntent>(() =>
+    createHoverIntent(setPeekOn, { showMs: PEEK_SHOW_MS, hideMs: PEEK_HIDE_MS })
+  )
+  // Who showed it: the keyboard's peek follows its row while the list scrolls it into view; the
+  // pointer's goes as soon as the list scrolls.
+  const peekBy = useRef<'pointer' | 'keys'>('pointer')
+  useEffect(() => () => rowPeek.clear(), [rowPeek])
+  useEffect(() => {
+    if (!peekOn) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') rowPeek.clear()
+    }
+    const onWheel = (): void => rowPeek.clear()
+    const onScroll = (e: Event): void => {
+      if (peekBy.current === 'pointer' && !(e.target as Element | null)?.closest?.('.hpk')) {
+        rowPeek.clear()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    window.addEventListener('wheel', onWheel, { capture: true, passive: true })
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('wheel', onWheel, true)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [peekOn, rowPeek])
+  const peekEnter = (chatId: string): void => {
+    peekBy.current = 'pointer'
+    rowPeek.enter(chatId)
+  }
+  const toggle =(set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
     return n
@@ -287,6 +326,13 @@ export function ConductorPanel({
   // The agents in the list's order (for the arrows and the slide's direction), and the open one.
   const orderRef = useRef<string[]>([])
   const rootRef = useRef<HTMLDivElement>(null)
+  // An opened agent, or the keyboard letting go of its row, takes the peek away.
+  useEffect(() => {
+    if (inspecting) rowPeek.clear()
+  }, [inspecting, rowPeek])
+  useEffect(() => {
+    if (!sel && peekBy.current === 'keys') rowPeek.clear()
+  }, [sel, rowPeek])
   // Another agent, from the strip, ⌘[ / ⌘]: the same slide as the list.
   const switchTo = useCallback((chatId: string) => {
     setPicked(chatId)
@@ -575,9 +621,12 @@ export function ConductorPanel({
       selNow.current = next
       setSel(next)
       holdForKeys()
+      // The selected row's peek, as for a resting pointer (only a slim row draws one).
+      peekBy.current = 'keys'
+      rowPeek.enter(next)
       return true
     },
-    [inspecting, switchTo, shownOrder, holdForKeys]
+    [inspecting, switchTo, shownOrder, holdForKeys, rowPeek]
   )
   const forward = useCallback((): void => {
     const id = lastOpenRef.current ?? selNow.current ?? shownOrder()[0] ?? null
@@ -1260,7 +1309,8 @@ export function ConductorPanel({
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
-    // Slim unless something keeps it open. It stays one line under the pointer (no hover peek).
+    // Slim unless something keeps it open. It stays one line under the pointer; its detail floats
+    // beside it in the hover peek (HoverPeek.tsx) instead.
     const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
     // The pictures get their own row under the summary on an open card only, never on a slim row.
     // While its question is open the strip hides (agent-cards.css): it is not the question's.
@@ -1298,9 +1348,19 @@ export function ConductorPanel({
         data-group={memberOf.get(s.chatId)?.id}
         // pointermove too: a card that slides under a still pointer (the list reorders live) gets
         // no enter event until the pointer moves.
-        onPointerEnter={() => hover.enter(s.chatId)}
-        onPointerMove={() => hover.enter(s.chatId)}
-        onPointerLeave={() => hover.leave(s.chatId)}
+        onPointerEnter={() => {
+          hover.enter(s.chatId)
+          if (slim) peekEnter(s.chatId)
+        }}
+        onPointerMove={() => {
+          hover.enter(s.chatId)
+          if (slim) peekEnter(s.chatId)
+        }}
+        onPointerLeave={() => {
+          hover.leave(s.chatId)
+          rowPeek.leave(s.chatId)
+        }}
+        onPointerDown={() => rowPeek.clear()}
         style={
           {
             '--bar-n': s.status === 'closed' ? 2 : 5,
@@ -1314,6 +1374,66 @@ export function ConductorPanel({
       >
         <i className="cr-bloom" aria-hidden="true" />
         {working && <i className="cr-flow" aria-hidden="true" />}
+        {slim && peekOn === s.chatId && (
+          <HoverPeek
+            chatId={s.chatId}
+            anchor={() =>
+              rootRef.current?.querySelector<HTMLElement>(
+                `.cr[data-chat="${CSS.escape(s.chatId)}"]`
+              ) ?? null
+            }
+            onEnter={() => peekEnter(s.chatId)}
+            onLeave={() => rowPeek.leave(s.chatId)}
+            onOpen={() => {
+              rowPeek.clear()
+              setPicked(s.chatId)
+              setInspecting(s.chatId)
+            }}
+          >
+            <div className="hpk-head">
+              <AgentIcon topic={agentTopic(s)} size={18} />
+              <span className="hpk-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              {/* The state in a word; the whole state line is its tooltip. */}
+              <span
+                className={`cd-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}`}
+                title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+              >
+                <i />
+                {meterWord}
+              </span>
+            </div>
+            {(doing || fallback) && (
+              <p className="hpk-sum" data-testid="agent-hover-peek-summary">
+                {doing ? summaryLine(doing) : fallback}
+              </p>
+            )}
+            {s.ask?.question && s.status !== 'closed' && (
+              <p className="hpk-ask" title={s.ask.question}>
+                <b>Asks you:</b> {s.ask.question}
+              </p>
+            )}
+            {running.length > 0 && (
+              <div className="hpk-run">
+                <RunningMini items={running} onOpen={(it) => openRunning(s.chatId, it)} />
+              </div>
+            )}
+            {pics.length > 0 && (
+              <PeekPicture
+                key={pics[0]}
+                src={pics[0]}
+                more={pics.length - 1}
+                onOpen={() => {
+                  rowPeek.clear()
+                  openImage(pics[0], pics)
+                }}
+              />
+            )}
+            <div className="hpk-meta">
+              <AgentRef s={s} />
+              <span>{meta.join(' · ')}</span>
+            </div>
+          </HoverPeek>
+        )}
         <button
           className="cr-open"
           {...dragProps(s)}
