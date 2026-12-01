@@ -4,8 +4,7 @@ import { progressHover, type ProgressLine } from '../../../shared/agent-progress
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
 import { AgentIcon } from './AgentIcon'
-import { AgentRef } from './AgentRef'
-import { agentRef, isAgentTopic, titleWithoutKey, type AgentTopic } from '../../../shared/conductor'
+import { isAgentTopic, titleWithoutKey, type AgentTopic } from '../../../shared/conductor'
 import {
   leadLine,
   overviewText,
@@ -2599,7 +2598,6 @@ function ConductorRow({
           ) : (
             <>
               <span className="sc-label">{line.label}</span>
-              {row.lead && <AgentRef s={row.lead} className="sc-ref" />}
               <span className="sc-what">{titleWithoutKey(line.title) || line.title}</span>
               {line.more > 0 && <span className="sc-more">+{line.more}</span>}
             </>
@@ -2661,7 +2659,7 @@ function AgentStack({
           style={{ zIndex: visible.length - i }}
           data-testid="sidebar-conductor-agent"
           data-state={a.state}
-          title={`${agentRef(a) ? `${agentRef(a)} · ` : ''}${titleWithoutKey(a.title).trim() || 'Untitled'} — ${stripStateWord(a.state)}`}
+          title={`${titleWithoutKey(a.title).trim() || a.title.trim() || 'Untitled'} — ${stripStateWord(a.state)}`}
           aria-label={`${a.title} (${stripStateWord(a.state)})`}
           onClick={(e) => {
             e.stopPropagation()

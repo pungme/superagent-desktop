@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -33,6 +33,13 @@ setInterval(() => {}, 1000)
 
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and SIDEBAR_SHOTS')
 
+/** quiet-launch.cjs copied beside the build's main/index.js; returns its path. */
+function quietEntry(): string {
+  const to = join(APP_OUT, 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), to)
+  return to
+}
+
 test('real data: the sidebar Conductor rows', async () => {
   test.setTimeout(300_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-scr-data-'))
@@ -42,7 +49,8 @@ test('real data: the sidebar Conductor rows', async () => {
   writeFileSync(join(fake, 'claude'), FAKE)
   chmodSync(join(fake, 'claude'), 0o755)
   const app = await electron.launch({
-    args: [join(APP_OUT, 'main', 'index.js')],
+    // Through quiet-launch.cjs: no native dialog can reach the screen.
+    args: [quietEntry()],
     env: {
       ...process.env,
       COVE_USER_DATA: data,
@@ -68,6 +76,9 @@ test('real data: the sidebar Conductor rows', async () => {
     await expect(rows.first()).toBeVisible({ timeout: 60_000 })
     // Project icons are found one at a time: let them all arrive.
     await page.waitForTimeout(4000)
+    // A project card reads plainly ("2 need you · Instagram login block"): the agent id pill
+    // (AgentRef) belongs to agent cards, never to the sidebar.
+    if (TAG !== 'before') await expect(section.getByTestId('agent-ref')).toHaveCount(0)
     mkdirSync(OUT!, { recursive: true })
 
     // The whole window, then the section cut out of it (sips): the same pixels a person sees.
@@ -223,7 +234,9 @@ test('real data: the sidebar Conductor rows', async () => {
       document.documentElement.style.setProperty('--sidebar-width', '244px')
     })
     await rows.nth(1).locator('.sidebar-conductor-name').click()
-    await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator('[data-testid=conductor-panel]:visible').first()).toBeVisible({
+      timeout: 30_000
+    })
     await rows.nth(2).hover()
     await page.waitForTimeout(350)
     for (const dark of [false, true]) {

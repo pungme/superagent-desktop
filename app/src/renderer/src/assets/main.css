@@ -21268,13 +21268,10 @@ body.cd-resizing * {
 .sc-more {
   flex: none;
 }
-/* The lead agent's id pill (AgentRef) before its title: the title gives way, never the pill. */
-.sidebar-conductor-count .sc-ref {
-  align-self: center;
-  height: 16px;
-  padding: 0 5px;
-  font-size: 10.5px;
-  line-height: 16px;
+/* "2 need you · Instagram login block", "Working on Videos on shots": plain words, no id pill
+   (that is for agent cards). */
+.sidebar-conductor-count.ask .sc-label + .sc-what::before {
+  content: '· ';
 }
 .sc-what {
   flex: 0 1 auto;
