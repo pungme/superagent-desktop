@@ -9,6 +9,7 @@ import { pendingPairing, offerPairing, cancelPairing, prettyHostname } from './p
 import { lastChatEventSeq } from '../store'
 import { eventsAfter, logDiverged, tailStart } from './log'
 import { PhoneQuiet } from '../../shared/quiet-turns'
+import { isStatusTool } from '../../shared/agent-status'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
@@ -114,6 +115,17 @@ export class ClientConn {
         frame = { ...frame, event: { ...frame.event, data: { kind: 'hidden' } as never } }
       else if (v !== 'as-is')
         frame = { ...frame, event: { ...frame.event, data: { kind: 'notice', text: v.notice } } }
+      // A worker's agent_status call is no step on the phone (hidden; its ask reaches the phone as
+      // the agent's question on its card, from the Conductor's sessions: shared/agent-status.ts).
+      const d = frame.event.data
+      if (d.kind === 'tool' && (d.agentStatus || isStatusTool(d.name)))
+        frame = {
+          ...frame,
+          event: {
+            ...frame.event,
+            data: { kind: 'hidden' } as never
+          }
+        }
     }
     this.relay.send(this.id, this.sealer.seal(stringifyForPhone(frame)))
   }

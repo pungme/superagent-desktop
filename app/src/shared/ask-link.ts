@@ -293,6 +293,29 @@ export function resolvesAsk(agentText: string): boolean {
   )
 }
 
+/**
+ * The agent went on after the person wrote back: its reply ends with a status line that no longer
+ * waits on the person (READY TO CHECK, WAITING ON CI / a release / its own run). The question was
+ * answered in words, not a pick (2026-12-01, #233: "ive restarted" to "Restart into beta.88?" left
+ * the card "Needs you · asks you to choose" hours after it measured beta.88 and moved on).
+ */
+function movedOn(agentText: string): boolean {
+  const lines = agentText
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split('\n')
+    .map((l) => l.replace(/[*_`>#]+/g, '').trim())
+    .filter(Boolean)
+  const last = lines[lines.length - 1] ?? ''
+  if (/^READY (?:TO|FOR) (?:CHECK|REVIEW|TEST)/.test(last)) return true
+  const w = /^WAITING(?: ON| FOR)?\b\s*[:\-—–]?\s*(.*)$/.exec(last)
+  return (
+    !!w &&
+    !/\b(?:you|pung|the person)\b|\byour (?:pick|choice|answer|decision|go|reply|call|ok|okay|approval|answer)\b/i.test(
+      w[1]
+    )
+  )
+}
+
 /** A chat message as the rule reads it, oldest first. */
 export interface ThreadRow {
   kind: 'user' | 'assistant'
@@ -323,18 +346,22 @@ export interface ThreadAsk {
 export function askThread(rows: ThreadRow[]): ThreadAsk[] {
   const out: ThreadAsk[] = []
   let open: ThreadAsk | null = null
+  // The person (or Main) wrote to it since the open ask.
+  let heard = false
   for (const r of rows) {
     if (r.kind === 'assistant') {
       const spec = r.text.includes('```ask') ? extractAsk(r.text) : null
       if (spec) {
         if (open) open.closed = 'superseded'
         open = { spec, at: r.at, text: r.text }
+        heard = false
         out.push(open)
-      } else if (open && resolvesAsk(r.text)) {
+      } else if (open && (resolvesAsk(r.text) || (heard && movedOn(r.text)))) {
         open.closed = 'resolved'
         open = null
       }
     } else if (open && !r.notice) {
+      heard = true
       const picked = optionPick(r.text, open.spec)
       if (picked.length) {
         open.answerText = r.text.trim()

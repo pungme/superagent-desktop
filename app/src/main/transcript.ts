@@ -1,4 +1,5 @@
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
+import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
 /**
@@ -146,6 +147,7 @@ export class TranscriptProjector {
         const detail = toolDetail(block.input)
         const about = toolAbout(block.input, detail)
         const route = conductorRoute(name, block.input)
+        const agentStatus = isStatusTool(name) ? parseStatusCall(block.input) : null
         out.push(
           diff ?? {
             kind: 'tool',
@@ -154,7 +156,8 @@ export class TranscriptProjector {
             detail,
             ...(task ? { task } : {}),
             ...(about ? { about } : {}),
-            ...(route ? { route } : {})
+            ...(route ? { route } : {}),
+            ...(agentStatus ? { agentStatus } : {})
           }
         )
       }
@@ -323,7 +326,7 @@ function trimCommon(removed: string[], added: string[]): DiffHunk {
  * unowned session) should see the same clean message.
  */
 export function userDisplayText(text: string): string {
-  return text.replace(
+  return withoutProtocol(text).replace(
     /^\[The user sent this WHILE you are still working on the previous request\.[\s\S]*?\]\n\n/,
     ''
   )
@@ -385,6 +388,8 @@ export type LegacyItem =
         ref?: { ticket?: number; chatId?: string; title?: string }
         outcome?: 'pending' | 'ok' | 'failed'
         why?: string
+        /** A worker's agent_status call (shared/agent-status.ts). */
+        agentStatus?: import('../shared/agent-status').AgentStatusCall
       }
     }
   | { kind: 'diff'; diff: { id: string; file: string; hunks: DiffHunk[] } }
@@ -472,7 +477,15 @@ export function toLegacyItems(events: WireEventData[]): LegacyItem[] {
         }
       })
     else if (e.kind === 'tool')
-      out.push({ kind: 'tool', tool: { id: e.id, name: e.name, detail: e.detail } })
+      out.push({
+        kind: 'tool',
+        tool: {
+          id: e.id,
+          name: e.name,
+          detail: e.detail,
+          ...(e.agentStatus ? { agentStatus: e.agentStatus } : {})
+        }
+      })
     else if (e.kind === 'diff')
       out.push({ kind: 'diff', diff: { id: e.id, file: e.file, hunks: e.hunks } })
     else if (e.kind === 'thinking') out.push({ kind: 'thinking', id: e.id, text: e.text })

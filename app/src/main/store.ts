@@ -6,6 +6,7 @@ import {
   saveTranscriptPatch,
   transcriptRequest
 } from './transcripts'
+import { foldStatusRows } from '../shared/agent-status'
 import { swapSessions, type AgentSessions } from '../shared/agent-sessions'
 import type { TranscriptPatch } from '../shared/transcript'
 import { isMainOwnedKey } from '../shared/kv-owned'
@@ -647,7 +648,8 @@ export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
       'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT ?'
     )
     .all(chatId, n) as ChatEventRow[]
-  return rows.reverse()
+  // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
+  return foldStatusRows(rows.reverse())
 }
 
 /**
@@ -658,10 +660,12 @@ export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
 export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
   const rows = db
     .prepare(
-      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND kind IN ('assistant', 'user') ORDER BY seq DESC LIMIT ?"
+      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) ORDER BY seq DESC LIMIT ?"
     )
     .all(chatId, n) as ChatEventRow[]
-  return rows.reverse()
+  // A worker's agent_status call is folded into its turn's last reply (shared/agent-status.ts):
+  // the ask card, the state and the nudge gate read the call first, the words as a fallback.
+  return foldStatusRows(rows.reverse())
 }
 
 /** A chat's unsent text, or '' when its composer is empty. */

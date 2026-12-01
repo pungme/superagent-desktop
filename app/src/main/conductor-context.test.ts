@@ -36,7 +36,7 @@ vi.mock('./store', () => ({
   openCards: () => []
 }))
 
-const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding, RULES_REMINDER } =
+const { conductorTurnPrefix, remindOfPromises, guardDelegation, considerLanding, RULES_REMINDER, workerProtocol, registerWorkerTools } =
   await import('./conductor-tools')
 const { noteAttachments } = await import('./attachment-log')
 const { enableConductor, remember, connectChat } = await import('./conductor-store')
@@ -174,55 +174,66 @@ describe('delegating never smuggles in state changes the person did not ask for'
     expect(guardDelegation('main', 'Move WD-231 to todo.').ok).toBe(false)
   })
 
-  it('adds the hands-off line to a brief that touches a ticket, once', () => {
+  it('keeps the hands-off line out of the visible brief: it goes hidden, once', () => {
     h.said = ['look at 231']
     const r = guardDelegation('main', 'Check what is built for WD-231.')
-    expect(r.ok && r.text).toContain(
+    expect(r.ok && r.text).toBe('Check what is built for WD-231.')
+    expect(r.ok && r.hidden).toContain(
       "Do not change the ticket's status, tags, assignee, dates or description."
     )
     const again = guardDelegation('main', "Check WD-231. Do not change the ticket's status.")
-    expect(again.ok && again.text.match(/Do not change the ticket/g)).toHaveLength(1)
+    expect(again.ok && again.hidden).not.toContain('Do not change the ticket')
     expect(guardDelegation('main', 'Fix the header').ok && true).toBe(true)
   })
 
-  it('adds the real-data verification brief to UI work and reviews, once', () => {
+  it('gives UI work the real-data verification brief hidden, never in the visible text', () => {
     h.said = ['redesign the sidebar']
     const r = guardDelegation('main', 'Redesign the sidebar rows.')
-    expect(r.ok && r.text).toContain('REAL-shaped data')
-    const twice = guardDelegation('main', r.ok ? r.text : '')
-    expect(twice.ok && twice.text.match(/REAL-shaped data/g)).toHaveLength(1)
-    expect(guardDelegation('main', 'Rotate the keys.').ok && true).toBe(true)
+    expect(r.ok && r.text).toBe('Redesign the sidebar rows.')
+    expect(r.ok && r.hidden).toContain('REAL-shaped data')
     const plain = guardDelegation('main', 'Rotate the keys.')
-    expect(plain.ok && plain.text).not.toContain('REAL-shaped data')
+    expect(plain.ok && plain.hidden).toBe('')
   })
 
-  it('asks every worker to end with a status line, once, without tripping the guard', () => {
+  it('never puts the status-line or ask rules in a message the person sees (2026-12-01)', () => {
     h.said = ['fix the header']
-    const r = guardDelegation('main', 'Fix the header spacing.')
-    expect(r.ok && r.text).toContain('NEEDS YOU: <what you need>')
-    const twice = guardDelegation('main', r.ok ? r.text : '')
-    expect(twice.ok && twice.text.match(/one status line of its own/g)).toHaveLength(1)
+    for (const target of [undefined, 'wk', 'other']) {
+      const r = guardDelegation('main', 'Fix the header spacing.', target)
+      expect(r.ok && r.text).toBe('Fix the header spacing.')
+      expect(r.ok && r.text).not.toContain(RULES_REMINDER)
+      expect(r.ok && r.hidden).not.toContain('one status line of its own')
+    }
   })
 
-  it('asks for the ask block once too, and a follow-up to a briefed agent gets a one-line reminder', () => {
-    h.said = ['fix the header']
-    const brief = guardDelegation('main', 'Fix the header spacing.')
-    expect(brief.ok && brief.text.match(/Only an ask block reaches the person/g)).toHaveLength(1)
-    const again = guardDelegation('main', brief.ok ? brief.text : '')
-    expect(again.ok && again.text.match(/Only an ask block reaches the person/g)).toHaveLength(1)
-    const db = h.db as Database.Database
-    db.exec('CREATE TABLE chat_events (chatId TEXT, seq INTEGER, ts INTEGER, kind TEXT, data TEXT)')
-    db.prepare("INSERT INTO chat_events VALUES ('wk', 1, 1, 'user', ?)").run(
-      JSON.stringify({ kind: 'user', text: brief.ok ? brief.text : '' })
-    )
-    const follow = guardDelegation('main', 'Also fix the footer spacing.', 'wk')
-    expect(follow.ok && follow.text).toContain(RULES_REMINDER)
-    expect(follow.ok && follow.text).not.toContain('one status line of its own')
-    expect(follow.ok && follow.text).not.toContain('Only an ask block reaches the person')
-    // An agent whose brief never had them (connected from an old chat) gets them whole.
-    const fresh = guardDelegation('main', 'Also fix the footer spacing.', 'other')
-    expect(fresh.ok && fresh.text).toContain('one status line of its own')
-    expect(fresh.ok && fresh.text).toContain('Only an ask block reaches the person')
+  it('a worker gets the standing rules once, from its system prompt or else its first hidden prefix', () => {
+    const p = workerProtocol()
+    expect(p).toContain('one status line of its own')
+    expect(p).toContain('Only an ask block reaches the person')
+    expect(p).toContain('call the agent_status tool')
+    expect(p).toContain('Progress: keep a task list')
+    expect(p).toContain('Checks: keep them light')
+    // A worker whose running agent started without them (connected after it started): the next
+    // message carries them in its hidden prefix, once.
+    ;(h.db as Database.Database).prepare("INSERT INTO chats (id, workspaceId, updatedAt) VALUES ('wk2', 'w1', 1)").run()
+    connectChat(h.db as never, 'w1', 'wk2')
+    const first = conductorTurnPrefix('wk2', 'go on')
+    expect(first).toContain('call the agent_status tool')
+    expect(first).toContain('the person does not see this')
+    expect(conductorTurnPrefix('wk2', 'and more')).not.toContain('agent_status')
+  })
+
+  it('gives agent_status to a worker only, and answers a call', async () => {
+    const tools = new Map<string, (input: unknown) => Promise<{ content: { text: string }[]; isError?: boolean }>>()
+    const server = { registerTool: (name: string, _def: unknown, fn: never) => void tools.set(name, fn) }
+    registerWorkerTools(server as never, { chatId: 'main' })
+    expect(tools.has('agent_status')).toBe(false)
+    ;(h.db as Database.Database).prepare("INSERT INTO chats (id, workspaceId, updatedAt) VALUES ('wk3', 'w1', 1)").run()
+    connectChat(h.db as never, 'w1', 'wk3')
+    registerWorkerTools(server as never, { chatId: 'wk3' })
+    const call = tools.get('agent_status')!
+    expect((await call({ state: 'done', summary: 'shipped' })).content[0].text).toMatch(/^Recorded: done/)
+    expect((await call({ state: 'needs_you', summary: 'a go' })).content[0].text).toMatch(/no ask the person has nothing to click/)
+    expect((await call({ state: 'bogus', summary: 'x' })).isError).toBe(true)
   })
 
   it('refuses deploys, releases, mail and merges to main the person did not ask for', () => {

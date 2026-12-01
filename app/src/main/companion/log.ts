@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events'
 import { fallbackNotice } from '../../shared/model-fallback'
+import { withoutProtocol } from '../../shared/agent-status'
 import { basename, extname, isAbsolute, relative } from 'path'
 import { statSync } from 'fs'
 import { agentBus, listSessions, getSessionOpts } from '../agent'
@@ -131,7 +132,15 @@ const WIRE_TEXT_LIMIT = 60_000
  * app was killed opening the conversation. The window still shows all of it.
  */
 export function clipForPhone(e: WireEvent): WireEvent {
-  const d = e.data as { kind?: string; text?: unknown }
+  let d = e.data as { kind?: string; text?: unknown }
+  // Superagent's protocol for the agent is never drawn as the person's words (older rows held it).
+  if (d.kind === 'user' && typeof d.text === 'string') {
+    const shown = withoutProtocol(d.text)
+    if (shown !== d.text) {
+      e = { ...e, data: { ...(e.data as object), text: shown } as WireEventData }
+      d = e.data as { kind?: string; text?: unknown }
+    }
+  }
   if (
     (d.kind === 'user' || d.kind === 'assistant' || d.kind === 'thinking') &&
     typeof d.text === 'string'

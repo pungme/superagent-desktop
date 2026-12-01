@@ -73,6 +73,11 @@ export type WireEventData =
        * receipt can say "Sent to <title> #107" and not only what was sent. Absent from older Macs.
        */
       route?: { ticket?: number; chatId?: string; title?: string }
+      /**
+       * A worker's `agent_status` call (shared/agent-status.ts): where it stands, its ask. Main
+       * reads it as its turn's last word; a device may skip the row. Absent from older Macs.
+       */
+      agentStatus?: import('./agent-status').AgentStatusCall
     }
   | {
       kind: 'tool_result'

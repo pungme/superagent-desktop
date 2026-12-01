@@ -57,6 +57,10 @@ export function describeNotice(text: string): NoticeView {
 
   if (RESTART_MARK.test(text))
     return view({ kind: 'resume', label: 'Superagent restarted: resumed it where it stopped' })
+  if (/^\s*\[Conductor\] What you (?:waited for happened|were waiting on can no longer happen)/.test(text))
+    return view({ kind: 'keep-going', label: 'told it what it waited for already happened' })
+  if (/^\s*\[Conductor\] Still waiting on /.test(text))
+    return view({ kind: 'keep-going', label: 'asked whether it still waits' })
   if (/^\s*\[Conductor\] Continue from where you stopped/.test(text))
     return view({ kind: 'keep-going', label: 'resumed it after it stalled' })
   if (/^\s*\[Conductor\]/.test(text))

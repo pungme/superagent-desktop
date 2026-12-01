@@ -149,6 +149,15 @@ import {
   setAskChangedProbe,
   setOpenAskProbe
 } from './asks'
+import {
+  AGENT_STATUS_TOOL,
+  STATUS_STATES,
+  STATUS_TOOL_RULE,
+  isStatusTool,
+  parseStatusCall,
+  withStatus,
+  type AgentStatusCall
+} from '../shared/agent-status'
 import { countQueuedSends, kvByPrefix, kvDel, kvGet, kvSet } from './store'
 import {
   agentJobs,
@@ -209,7 +218,19 @@ import { PendingApprovals } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
-import { refreshShip, shipOf, shipStale } from './ship-facts'
+import { projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
+import {
+  WAIT_TICK_MS,
+  checkWaits,
+  ciRunState,
+  noteWait,
+  readWait,
+  releaseFacts,
+  staleWaitLines,
+  waitOverOf,
+  type WaitDeps
+} from './conductor-waits'
+import { describeWait, type WaitFacts } from '../shared/agent-wait'
 import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
 import {
   CLOSE_ASK_WINDOW_MS,
@@ -222,6 +243,7 @@ import {
   judgeReply,
   honestDone,
   afterLastReply,
+  statusLine,
   type ReplyState,
   legacyStatus,
   isActive,
@@ -429,6 +451,7 @@ function statusOfRow(
     resuming: !closed && !generating && restartPending(r.chatId),
     keepNote: r.keepNote,
     saved: r.saved,
+    waitOver: closed ? undefined : waitOver(r.chatId),
     review: r.review?.state ?? null,
     unmerged,
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -1520,6 +1543,141 @@ const PROGRESS_KINDS = new Set([
   'turn_end'
 ])
 
+/** kv for the waits (main/conductor-waits.ts). */
+const waitStore = {
+  kvGet: (k: string) => kvGet(k),
+  kvSet: (k: string, v: string) => kvSet(k, v),
+  kvDel: (k: string) => kvDel(k),
+  kvByPrefix: (p: string) => [...kvByPrefix(p)].map(([key, value]) => ({ key, value })),
+  now: () => Date.now()
+}
+let waitSend: ((chatId: string, text: string) => Promise<{ ok: boolean }>) | null = null
+let waitRunning = false
+
+/** The app the person runs (a person_action wait: "restart into beta.90"). */
+function installedVersion(): string | null {
+  try {
+    if (app?.isPackaged) return app.getVersion()
+    // From source, app.getVersion() is Electron's own version: read the app's package.json.
+    for (const p of [join(__dirname, '..', '..', 'package.json'), join(process.cwd(), 'package.json')])
+      if (existsSync(p)) {
+        const v = (JSON.parse(readFileSync(p, 'utf8')) as { name?: string; version?: string })
+        if (v.name === 'superagent' && v.version) return v.version
+      }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Where another agent of this project stands, by #N, N or its key. */
+function agentWhere(workspaceId: string, ref: string): ReturnType<WaitFacts['agent']> {
+  const rows = listSessions(getDb(), workspaceId, { includeClosed: true })
+  const n = parseTicketRef(ref)
+  const want = ref.trim().toUpperCase()
+  const r =
+    n != null
+      ? rows.find((x) => x.ticket === n)
+      : rows.find((x) => keyOf(x.chatId, x.title)?.toUpperCase() === want)
+  if (!r) return 'gone'
+  const done = r.saved?.state === 'done' || r.saved?.state === 'ready'
+  if (r.closedAt != null) return done ? 'done' : 'closed'
+  if (done) return 'done'
+  return isGenerating(r.chatId) ? 'working' : 'waiting'
+}
+
+async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
+  const info = conductorOfWorker(getDb(), chatId)
+  if (!info) return null
+  const ws = getWorkspace(info.workspaceId)
+  const rel = await releaseFacts(projectRepos(ws?.path ?? null))
+  const w = readWait(waitStore, chatId)
+  const ci =
+    w?.spec.kind === 'external' && w.spec.ci_run
+      ? await ciRunState(w.spec.ci_run, getChat(chatId)?.cwd ?? ws?.path ?? undefined)
+      : null
+  return {
+    now: Date.now(),
+    agent: (ref) => agentWhere(info.workspaceId, ref),
+    desktopTags: rel.tags,
+    testflight: rel.testflight,
+    installed: installedVersion(),
+    ciRun: () => ci
+  }
+}
+
+/** A wait record for every open worker saved as Waiting on its own WAITING ON line, if it has none. */
+export function seedWaits(): number {
+  const db = getDb()
+  const projects = db
+    .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string }[]
+  let n = 0
+  for (const w of projects)
+    for (const r of listSessions(db, w.id)) {
+      if (r.saved?.state !== 'waiting' || r.saved.by !== 'agent' || readWait(waitStore, r.chatId)) continue
+      const { reply, after } = afterLastReply(tailChatEvents(r.chatId, 400))
+      if (!reply || after !== 'nothing') continue
+      const line = statusLine(reply)
+      if (line?.state !== 'waiting' || /^its own run\b/.test(line.why)) continue
+      noteWait(waitStore, r.chatId, { text: line.why })
+      n++
+    }
+  return n
+}
+
+/** One look at every open wait (never two at once). */
+async function waitsNow(): Promise<void> {
+  if (waitRunning || !waitSend) return
+  waitRunning = true
+  try {
+    const send = waitSend
+    const deps: WaitDeps = {
+      ...waitStore,
+      facts: waitFactsFor,
+      gone: (chatId) => {
+        const c = conductorOfWorker(getDb(), chatId)
+        if (!c) return true
+        const r = listSessions(getDb(), c.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+        return !r || r.closedAt != null
+      },
+      mayTell: (chatId) =>
+        !isGenerating(chatId) &&
+        !getHandMark(getDb(), chatId) &&
+        !listSessions(getDb(), conductorOfWorker(getDb(), chatId)?.workspaceId ?? '').find(
+          (x) => x.chatId === chatId
+        )?.keepOff &&
+        !approvals.has(chatId) &&
+        pendingAskOf(chatId) === undefined,
+      send,
+      changed: (chatId) => {
+        const c = conductorOfWorker(getDb(), chatId)
+        if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
+      },
+      log: (chatId, what) => {
+        void import('./agent-log')
+          .then(({ agentLog }) => agentLog('conductor-waits', chatId.slice(0, 8), what))
+          .catch(() => undefined)
+      }
+    }
+    await checkWaits(deps)
+  } catch {
+    // the store is gone (quitting)
+  } finally {
+    waitRunning = false
+  }
+}
+
+/** A worker's wait that already happened (or can no longer happen): its card says so. */
+function waitOver(chatId: string): string | undefined {
+  try {
+    const o = waitOverOf(waitStore, chatId)
+    return o ? o.what : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function watchConductor(
   logBus: EventEmitter,
   hookBus: EventEmitter,
@@ -1527,6 +1685,8 @@ export function watchConductor(
 ): void {
   const lastReply = new Map<string, string>()
   const turnSaid = new Map<string, string[]>()
+  /** The agent_status call of each worker's running turn (its last one wins). */
+  const turnStatus = new Map<string, AgentStatusCall>()
   // Keeps a session going when it goes idle early; the cap, loop stop and switch live there.
   const send = async (chatId: string, text: string): Promise<{ ok: boolean }> => {
     const { askFromDot } = await import('./companion/rpc')
@@ -1648,6 +1808,20 @@ export function watchConductor(
   keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
   startWatcher(send)
+  // Re-checks what waiting agents wait on, and tells them once it happened (conductor-waits.ts).
+  waitSend = send
+  const waitTimer = setInterval(() => void waitsNow(), Number(process.env.COVE_E2E_WAIT_MS) || WAIT_TICK_MS)
+  waitTimer.unref?.()
+  // Agents already waiting when Superagent starts (an older build kept no wait record): their own
+  // WAITING ON line is read once, so a wait that happened meanwhile is caught on the first look.
+  setTimeout(() => {
+    try {
+      seedWaits()
+    } catch {
+      // no store in this run
+    }
+    void waitsNow()
+  }, Number(process.env.COVE_E2E_WAIT_MS) || 20_000).unref?.()
   const touch = (chatId: string): void => {
     const c = conductorOfWorker(getDb(), chatId)
     if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
@@ -1659,6 +1833,33 @@ export function watchConductor(
   }) => {
     const { chatId, data } = event
     watcher?.onEvent(chatId, data.kind)
+    // A worker's agent_status call is its turn's last word (shared/agent-status.ts): at the turn's
+    // end it is folded into the reply every reader below judges (state, finish report, keeper,
+    // stall watcher), ahead of the words. A turn without a call is read from its words as before.
+    if (data.kind === 'tool') {
+      const st = (data as { name?: string; agentStatus?: AgentStatusCall }).agentStatus
+      if (st && isStatusTool((data as { name?: string }).name)) turnStatus.set(chatId, st)
+    }
+    if (data.kind === 'user') turnStatus.delete(chatId)
+    let endedWith: AgentStatusCall | undefined
+    if (data.kind === 'turn_end' && turnStatus.has(chatId)) {
+      const st = turnStatus.get(chatId)!
+      endedWith = st
+      turnStatus.delete(chatId)
+      const said = withStatus(lastReply.get(chatId) ?? '', st)
+      try {
+        keeper.onEvent(chatId, { kind: 'assistant', text: said })
+        stallNow.onEvent(chatId, { kind: 'assistant', text: said })
+      } catch {
+        // the store is gone (quitting)
+      }
+      lastReply.set(chatId, said)
+      const all = turnSaid.get(chatId) ?? []
+      turnSaid.set(chatId, [...all.slice(0, -1), said].slice(-12))
+      askCache.delete(chatId)
+      forgetAsksOf(chatId)
+      tails.delete(chatId)
+    }
     try {
       keeper.onEvent(chatId, data)
     } catch {
@@ -1793,6 +1994,19 @@ export function watchConductor(
             if (j.state === 'done') piled.delete(chatId)
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
             if (j.state === 'done') refreshShipOf(chatId, true)
+            // What it waits on, kept so Superagent can check it (main/conductor-waits.ts): only an
+            // explicit wait (its agent_status call or its own WAITING ON line), never its own run.
+            try {
+              const explicit = j.state === 'waiting' && j.marked && endedWith?.state !== 'working'
+              const what =
+                endedWith?.waiting_on ||
+                (endedWith?.wait ? describeWait(endedWith.wait) : '') ||
+                j.why
+              noteWait(waitStore, chatId, explicit && !/^its own run\b/.test(what) ? { text: what, spec: endedWith?.wait } : null)
+              setTimeout(() => void waitsNow(), 5_000).unref?.()
+            } catch {
+              // the store is gone (quitting)
+            }
           }
           recordSession(chatId)
           setTimeout(() => finisher?.sweep(), 61_000).unref?.()
@@ -2788,9 +3002,9 @@ function personsWords(mainChatId: string): string {
 export function guardDelegation(
   mainChatId: string,
   text: string,
-  /** The agent it goes to, for a follow-up: rules its brief already carries are not sent again. */
+  /** The agent it goes to, for a follow-up: a verification brief it already had is not sent again. */
   target?: string
-): { ok: true; text: string } | { ok: false; why: string } {
+): { ok: true; text: string; hidden: string } | { ok: false; why: string } {
   const asked = (() => {
     try {
       return personsWords(mainChatId)
@@ -2800,25 +3014,75 @@ export function guardDelegation(
   })()
   const verdict = guardBrief(text, asked)
   if (!verdict.ok) return verdict
-  let out = text
+  // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
+  // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The
+  // standing rules (status line, ask blocks, agent_status, progress, light checks) are in the
+  // worker's system prompt (`workerProtocol`); what belongs to this task goes in its hidden turn
+  // prefix (`queueHidden` → conductorTurnPrefix). The visible message is the brief alone.
+  const hidden: string[] = []
   if (ticketKeyIn(text) && !personAsked(asked).has('a ticket or board change') && !/do not change the ticket/i.test(text))
-    out = `${out}\n\n${TICKET_HANDS_OFF}`
-  // A follow-up to an agent whose brief already has the rules gets a one-line reminder instead of
-  // all of them again (33 of 110 follow-ups on 2026-11-30 repeated ~1.2 KB of rules).
-  const had = (marker: string): boolean => !!target && briefHas(target, marker)
+    hidden.push(TICKET_HANDS_OFF)
+  const had = (marker: string): boolean => {
+    if (!target) return false
+    if (briefHas(target, marker)) return true
+    try {
+      return kvGet(VERIFY_GIVEN + target) === '1'
+    } catch {
+      return false
+    }
+  }
   // UI work and reviews carry the real-data verification brief, once.
   if (isUiWork(text) && !/real-shaped data/i.test(text) && !had('real-shaped data'))
-    out = `${out}\n\n${VERIFY_BRIEF}`
-  const statusRule = /one status line of its own/i.test(text)
-  const askRule = /Only an ask block reaches the person/i.test(text)
-  if (!statusRule && !askRule && had('one status line of its own') && had('Only an ask block reaches the person'))
-    return { ok: true, text: `${out}\n\n${RULES_REMINDER}` }
-  // Every report ends with a status line, so the list knows Done from Waiting from Needs you.
-  if (!statusRule) out = `${out}\n\n${STATUS_LINE_RULE}`
-  // Anything for the person comes as buttons on its card, never a question in prose.
-  if (!askRule) out = `${out}\n\n${ASK_RULE}`
-  return { ok: true, text: out }
+    hidden.push(VERIFY_BRIEF)
+  return { ok: true, text, hidden: hidden.join('\n\n') }
 }
+
+/** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
+const VERIFY_GIVEN = 'conductor.verifyGiven:'
+/** kv: protocol for this agent's next message, kept until a message reaches it (held sends too). */
+const HIDDEN_KEY = 'conductor.hidden:'
+
+/** Keep protocol text for the next message that reaches this agent (its turn prefix). */
+export function queueHidden(chatId: string, text: string): void {
+  if (!text.trim()) return
+  try {
+    const prev = kvGet(HIDDEN_KEY + chatId) ?? ''
+    if (prev.includes(text)) return
+    kvSet(HIDDEN_KEY + chatId, prev ? `${prev}\n\n${text}` : text)
+    if (text.includes(VERIFY_BRIEF)) kvSet(VERIFY_GIVEN + chatId, '1')
+  } catch {
+    // no store: the brief goes without it
+  }
+}
+
+function takeHidden(chatId: string): string {
+  try {
+    const t = kvGet(HIDDEN_KEY + chatId) ?? ''
+    if (t) kvDel(HIDDEN_KEY + chatId)
+    return t
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Everything a worker is told once, in its system prompt (never in a message the person sees):
+ * where it stands at each turn's end (agent_status, else the status line), how it asks the person,
+ * its progress and how heavy its checks are.
+ */
+export function workerProtocol(): string {
+  return [
+    "You are an agent of this project's Conductor. The Conductor sends you work and the person answers your questions from its list or their phone. These rules hold for every message, whoever sends it:",
+    STATUS_TOOL_RULE,
+    STATUS_LINE_RULE,
+    ASK_RULE,
+    PROGRESS_BRIEF,
+    LIGHT_CHECKS_BRIEF
+  ].join('\n\n')
+}
+
+/** Worker chats whose running agent got `workerProtocol` in its system prompt (this run). */
+const protocolGiven = new Set<string>()
 
 /** What a follow-up carries when the agent's brief already has the status-line and ask rules. */
 export const RULES_REMINDER =
@@ -2858,12 +3122,39 @@ export function attachmentLines(workspaceId: string): string[] {
  * session list as it is now, the project's git state and open to-dos, and the index of what it
  * has saved. So Main never works from a stale picture, and its own memory survives compaction.
  */
+/** Waits of this project's agents that already happened (main/conductor-waits.ts), for Main. */
+function staleWaitsOf(workspaceId: string): string[] | undefined {
+  try {
+    const rows = listSessions(getDb(), workspaceId)
+    const lines = staleWaitLines(waitStore, (chatId) => {
+      const r = rows.find((x) => x.chatId === chatId)
+      return r ? `${nameOf(r) || r.title} "${r.title}"` : null
+    })
+    return lines.length ? lines : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function conductorTurnPrefix(chatId: string, message = ''): string {
   const info = conductorOfMain(getDb(), chatId)
   if (!info) {
-    // A worker of a Conductor: a short note while the Mac is busy, nothing otherwise.
+    // A worker of a Conductor: a short note while the Mac is busy, and protocol Superagent keeps
+    // out of the visible message (shared/agent-status.ts): this task's extras, and the standing
+    // rules when its running agent started without them (it became a worker after it started).
     try {
-      return conductorOfWorker(getDb(), chatId) ? workerLoadNote(loadSample()) : ''
+      if (!conductorOfWorker(getDb(), chatId)) return ''
+      const parts: string[] = []
+      if (!protocolGiven.has(chatId)) {
+        protocolGiven.add(chatId)
+        parts.push(workerProtocol())
+      }
+      const extra = takeHidden(chatId)
+      if (extra) parts.push(extra)
+      const rules = parts.length
+        ? `[Superagent, for you only (the person does not see this): ${parts.join('\n\n')}]\n\n`
+        : ''
+      return workerLoadNote(loadSample()) + rules
     } catch {
       return ''
     }
@@ -2945,6 +3236,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
         .filter(Boolean)
         .join('\n') || undefined,
     watches: describeWatches(listWatches(getDb(), info.workspaceId)) || undefined,
+    staleWaits: staleWaitsOf(info.workspaceId),
     pictures: attachmentLines(info.workspaceId),
     rules: rulesDriftSafe(chatId, info.workspaceId),
     prev,
@@ -3055,6 +3347,62 @@ function digest(chatId: string, turns: number): string {
  * other conversation never see them), and only for that project's own sessions. Starting and
  * messaging the project's own workers is the Conductor's job, so no permission dialog each time.
  */
+/**
+ * A worker's own tool: `agent_status`, called at the end of each turn (shared/agent-status.ts). The
+ * call itself is the record: the transcript keeps it on the `tool` event (`agentStatus`) and every
+ * reader folds it into the turn's last reply. Only a Conductor's worker gets it.
+ */
+export function registerWorkerTools(server: McpServer, ctx: { chatId: string | null }): void {
+  if (!ctx.chatId) return
+  try {
+    if (!conductorOfWorker(getDb(), ctx.chatId)) return
+  } catch {
+    return
+  }
+  server.registerTool(
+    AGENT_STATUS_TOOL,
+    {
+      description:
+        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = your side is finished but the person should look or try something; waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat.",
+      inputSchema: {
+        state: z.enum(STATUS_STATES as [string, ...string[]]).describe('Where the work stands now'),
+        summary: z.string().min(1).max(300).describe('One line for the person: what is done, or what is left'),
+        waiting_on: z
+          .string()
+          .max(160)
+          .optional()
+          .describe('For waiting_on: what you wait on ("CI", "a build slot", "Apple review")'),
+        ask: z
+          .object({
+            question: z.string().min(1).max(400).describe('Exactly what you want from the person'),
+            options: z
+              .array(z.object({ label: z.string().min(1).max(120), hint: z.string().max(200).optional() }))
+              .min(2)
+              .max(4)
+              .describe('2-4 choices, the one you recommend first'),
+            multiple: z.boolean().optional().describe('Several may be picked together'),
+            next: z.string().max(200).optional().describe('What you will do once they choose, one line')
+          })
+          .optional()
+          .describe('For needs_you: the question the person answers with one click')
+      }
+    },
+    async (input) => {
+      const call = parseStatusCall(input)
+      if (!call) return said('Not recorded: state must be one of ' + STATUS_STATES.join(', ') + '.', true)
+      if (call.state === 'needs_you' && !call.ask)
+        return said(
+          'Recorded, but with no ask the person has nothing to click: it shows as waiting for their answer. Call agent_status again with an ask (question and 2-4 options) if you need a decision.'
+        )
+      return said(
+        call.state === 'done'
+          ? 'Recorded: done. End your turn now; anything you do after this is a new step.'
+          : `Recorded: ${call.state.replace(/_/g, ' ')}. End your turn now.`
+      )
+    }
+  )
+}
+
 export function registerConductorTools(server: McpServer, ctx: { chatId: string | null }): void {
   if (!ctx.chatId) return
   const info = conductorOfMain(getDb(), ctx.chatId)
@@ -3150,14 +3498,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
-      // Every worker is asked for something its progress can be read from.
-      const withProgress = /\bProgress: keep a task list\b/.test(guarded.text)
-        ? guarded.text
-        : `${guarded.text}\n\n${PROGRESS_BRIEF}`
-      // Light checks by default (conductor-capacity.ts): small fixes run only their own tests.
-      const task = /\bChecks: keep them light\b/.test(withProgress)
-        ? withProgress
-        : `${withProgress}\n\n${LIGHT_CHECKS_BRIEF}`
+      // Progress and light checks are in every worker's system prompt (workerProtocol), not here.
+      const task = guarded.text
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
       // Guard: a ticket that already has a session goes to that session, not to a new one.
@@ -3185,6 +3527,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
+      queueHidden(chatId, guarded.hidden)
       // What the person will see it as: its ticket key from the title or the brief, else #N.
       const spawnName = agentName({ title: getChat(chatId)?.title ?? '', ticket, key: agentKey(getChat(chatId)?.title ?? '', task) })
       if (icon) setSessionIcon(getDb(), chatId, icon)
@@ -3260,6 +3603,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const guarded = guardDelegation(now().chatId, rawText, s.chatId)
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
+      queueHidden(s.chatId, guarded.hidden)
       // About ACTIVE_MAX agents at once counts sends too: a message that would start an idle agent
       // while the most are working waits (held like a spawn, after anything already held for it).
       const active = activeAgents(ws)
@@ -4097,6 +4441,11 @@ setConductorProbe((chatId) => {
   if (!chatId) return ''
   try {
     const info = conductorOfMain(getDb(), chatId)
+    // A worker: its standing rules, once per agent (a follow-up carries none of them any more).
+    if (!info && conductorOfWorker(getDb(), chatId)) {
+      protocolGiven.add(chatId)
+      return workerProtocol()
+    }
     // No session list here: it changes, and a system prompt that differs from the one the
     // conversation was cached with makes every restart re-write Main's whole context (300-900k
     // tokens, token audit 2026-11-30). The list comes with every message in the state block.
@@ -4186,7 +4535,7 @@ export function conductorRuleAction(
 
 // --- The window's side: what the Conductor panel reads and does ------------------------------
 
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import {
   disconnectChat,
   enableConductor,

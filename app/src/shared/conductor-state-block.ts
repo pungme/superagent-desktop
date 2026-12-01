@@ -52,6 +52,8 @@ export interface StateBlockInput {
   liveRecordKeys?: Set<string>
   promises?: string
   watches?: string
+  /** Waits that already happened or can no longer happen (main/conductor-waits.ts), one line each. */
+  staleWaits?: string[]
   /** Saved picture lines that still exist, newest last. */
   pictures?: string[]
   /**
@@ -269,6 +271,11 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   parts.push(...(input.load ?? []))
   if (input.promises) parts.push(input.promises)
   if (input.watches) parts.push(input.watches)
+  // Always whole and last: Main must never relay one of these as a wait.
+  if (input.staleWaits?.length)
+    parts.push(
+      `STALE WAITS (what these agents wait on already happened or can no longer happen; never call them waiting on it, check where they stand and move them on):\n${input.staleWaits.join('\n')}`
+    )
 
   const sent: SentState = {
     sig: { ...(prev?.sig ?? {}), ...sentSig },

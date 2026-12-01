@@ -53,7 +53,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 8
+export const STATE_RULES_VERSION = 9
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -133,48 +133,7 @@ export function statusLine(reply: string): ReplyJudgement | null {
   return null
 }
 
-/**
- * Words that say the person may be needed, with no action the card can offer. Since rules v3 they
- * no longer make an agent Needs you (only an ask block or an approval does): the agent
- * is Done when its report says finished, else Waiting with this reason, and its card gets a quiet
- * "Check this agent" link.
- */
-const SOUNDS_NEEDED: [RegExp, string][] = [
-  [
-    /\b(need|needs|require|requires|missing|waiting (?:for|on)|awaiting)\b[^.?!]{0,70}\b(password|passcode|api[ -]?key|credentials?|secret|access token|2fa|one-time code|verification code|login|sign[ -]?in|captcha)\b/i,
-    'access'
-  ],
-  [
-    /\b(need|needs|requires?|waiting (?:for|on)|awaiting|without)\b[^.?!]{0,40}\b(your (?:permission|approval|go[- ]ahead|go|ok(?:ay)?|sign[- ]off|decision|input|call|answer|confirmation|reply)|a go from you)\b/i,
-    'your go'
-  ],
-  [
-    /\b(which (?:one|option|approach|of these|do you)|do you (?:prefer|want)|would you (?:prefer|like)|your (?:call|decision|choice)|up to you|you (?:decide|choose|pick))\b/i,
-    'your decision'
-  ],
-  [
-    /\b(tell me|let me know|say)\b[^.?!]{0,30}\b(if|whether|which|when|once)\b[^.?!]{0,30}\b(you|want|go|ok|okay|agree|approve|prefer|start|proceed)\b/i,
-    'your go'
-  ],
-  [
-    /\b(?:want|would you like|do you want|shall|should|can|may) (?:me|i|we)\b[^.?!]{0,140}\?/i,
-    'your go'
-  ],
-  [
-    /\b(?:i(?:'d| would) (?:use|suggest|propose|recommend|go with)|my (?:proposal|suggestion|recommendation) is|i propose|i suggest|i recommend|proposed (?:plan|thresholds?|values?|change))\b/i,
-    'your go'
-  ],
-  [
-    /\b(?:once|when|after|if) you (?:approve|agree|confirm|say (?:go|yes|ok)|give the go|decide|pick|choose)\b/i,
-    'your go'
-  ],
-  [
-    /\b(?:you can run|run (?:it|this|that|the (?:check|script|command)) yourself|(?:please|could you|can you) (?:run|try|check|test|look|open|sign in|log in|confirm))\b/i,
-    'your check'
-  ]
-]
-
-/** The reasons above: an agent waiting with one of them gets the "Check this agent" link. */
+/** Reasons that say the person may be needed: an agent waiting with one of them gets the "Check this agent" link. */
 export const CHECK_WHYS = new Set(['access', 'your go', 'your decision', 'your check'])
 
 /** Its turn ended but its work goes on somewhere, or it will pick it up later. */
@@ -399,9 +358,10 @@ export function doneVerdict(reply: string): { state: 'waiting' | 'ready'; why: s
     // a description of the product, not where this agent stands.
     if (/^(?:needs you|waiting|working|done|later|ready to check|idle|closed)\s*:/i.test(s))
       continue
-    // Something still waits on the person's go, decision or access: not done.
-    const needs = SOUNDS_NEEDED.slice(0, 3).find(([re]) => re.test(s))
-    if (needs) return { state: 'waiting', why: needs[1] }
+    // Words that only mention the person ("until you pick an answer", "your decision") are never
+    // read as a wait on them (2026-12-01, #253: release notes saying "Questions stay open until you
+    // pick an answer" made a finished release "Waiting · your decision"). A real question ends the
+    // report (endsOnQuestion above) or comes as an ask block / NEEDS YOU line.
     if (!OPEN_ITEM.some((re) => re.test(s))) continue
     if (WORK_LEFT.test(s) || !CHECK_ITEM.test(s))
       return { state: 'waiting', why: `left open: ${short(withItem(n), 90)}` }
@@ -415,6 +375,16 @@ export function doneVerdict(reply: string): { state: 'waiting' | 'ready'; why: s
  * at the end outranks the work report above it); then waiting; then done only on a clear
  * completion with nothing contradicting it; else idle.
  */
+/**
+ * The DONE line Superagent writes for an agent's own `agent_status` done call (shared/agent-status.ts):
+ * the agent said it in a structured call, so no word of its report takes it back.
+ */
+export const DONE_BY_TOOL = 'DONE (agent_status)'
+
+function doneByTool(reply: string): boolean {
+  return /(?:^|\n)DONE \(agent_status\)\s*$/.test(reply)
+}
+
 export function judgeReply(reply: string): ReplyJudgement {
   const asks = /```ask\b/.test(reply)
   const line = statusLine(reply)
@@ -435,6 +405,7 @@ export function judgeReply(reply: string): ReplyJudgement {
   // DONE is strict (rules v6, 2026-12-01: "a lot of things say Done but they're actually not
   // done"): a DONE line whose own report asks something, offers a next step or lists what is
   // still open is a wait, with that reason.
+  if (line?.state === 'done' && doneByTool(reply)) return { state: 'done', why: 'agent_status: done', marked: true }
   if (line?.state === 'done') {
     const c = doneVerdict(reply)
     if (c) return { ...c, marked: true }
@@ -451,7 +422,6 @@ export function judgeReply(reply: string): ReplyJudgement {
   // above it is finished, else Waiting for the person's answer.
   const question = endsOnQuestion(reply)
   const tail = text.slice(-600)
-  const wide = text.slice(-1500)
   // Narration of what comes next ("…Now the UI tests…", "Rebooting and retrying:") with no status
   // line: the agent is mid-work, not finished and not asking (2026-12-01, #218 was reported as
   // needing the person four times). Never "your go" from a sentence earlier in the text.
@@ -459,22 +429,18 @@ export function judgeReply(reply: string): ReplyJudgement {
     return WAITING.some((re) => re.test(tail))
       ? { state: 'waiting', why: waitReason(text, 'later') }
       : { state: 'idle', why: 'not finished' }
-  // Sounds like it needs the person, but there is nothing to click: never Needs you. A finished
-  // report is Done; otherwise Waiting with that reason (its card gets a "Check this agent" link).
-  const sounds = SOUNDS_NEEDED.find(([re]) => re.test(wide))
+  // No status line: the state never comes from words in the body that only sound like the person
+  // ("your decision", "your go": 2026-12-01, #253). A question it ENDS on is the one exception.
   const waits = WAITING.some((re) => re.test(tail))
-  if (waits && !sounds) return { state: 'waiting', why: waitReason(text, 'later') }
+  if (waits && !question) return { state: 'waiting', why: waitReason(text, 'later') }
   // Done is honest (rules v5, 2026-11-30): only the agent's own DONE status line says it. Words
-  // that sound finished are not enough: #182 read Done on a short reply to a side remark, #179 on
-  // "Good, the flash is gone" with the flashing still there and two items queued.
+  // that sound finished are not enough.
   const soundsDone =
     (DONE_WORDS.test(tail) || ON_MAIN.test(text.slice(0, 500))) &&
     !NOT_DONE.test(tail) &&
     !endsMidWork(text)
   if (question) return { state: 'waiting', why: asksWhy(question) }
-  if (sounds) return { state: 'waiting', why: sounds[1] }
   if (soundsDone) return { state: 'idle', why: 'no DONE line' }
-  if (waits) return { state: 'waiting', why: waitReason(text, 'later') }
   return { state: 'idle', why: 'not finished' }
 }
 
@@ -511,6 +477,11 @@ export interface StateInput {
     /** A hand mark's one-line note ("still need the iPad check"). */
     note?: string
   } | null
+  /**
+   * What its last turn waited on already happened (or can no longer happen as written):
+   * main/conductor-waits.ts checks it. Its card says so instead of the stale wait.
+   */
+  waitOver?: string
   /** Its review: one running is a wait, a failed one is not done. */
   review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
   /** Commits on its branch not yet on main. */
@@ -587,7 +558,9 @@ export function agentStatus(i: StateInput): AgentStatus {
   const check =
     s.state !== 'waiting'
       ? undefined
-      : (note ??
+      : s.why?.startsWith('already happened')
+        ? 'Waiting on something that already happened'
+        : (note ??
         (saved === 'needs-you' ? savedWhy || 'it said it needs you' : undefined) ??
         (s.why && CHECK_WHYS.has(s.why) ? s.why : undefined))
   return check ? { ...s, check } : s
@@ -640,6 +613,10 @@ function agentStatusQuiet(
     return i.shipped ? { state: 'done', why: i.shipped } : { state: 'done' }
   }
   if (saved === 'ready') return { state: 'ready', why: savedWhy || 'your check' }
+  // A wait that already happened is never shown as one (2026-12-01, #233: "waiting on beta.89"
+  // hours after beta.89 and beta.90 shipped). Superagent told the agent; the card says so.
+  if ((saved === 'waiting' || saved === 'needs-you' || saved === 'idle') && i.waitOver)
+    return { state: 'waiting', why: `already happened: ${i.waitOver}` }
   if (saved === 'waiting')
     return { state: 'waiting', why: savedWhy === 'later' ? 'later' : savedWhy }
   // Saved as needs-you, but its question is gone (answered, or words only): not amber.
@@ -687,6 +664,7 @@ export function waitPhrase(why?: string): string {
     return 'stopped before finishing'
   if (WAIT_PHRASES[key]) return WAIT_PHRASES[key]
   // Already a sentence ("stopped on an error"): not a thing to wait for.
+  if (/^already happened\b/i.test(w)) return `on something that ${w.replace(/^already happened:?\s*/i, 'already happened: ')}`
   if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its|asks|left|offers)\b/i.test(w))
     return w
   if (/^\d+ new messages$/.test(key)) return 'for it to pick up the new messages'

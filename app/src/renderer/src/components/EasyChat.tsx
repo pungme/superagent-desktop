@@ -2,6 +2,13 @@ import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { describeApproval } from '../../../shared/approval-words'
+import {
+  askBlockOf,
+  isStatusTool,
+  parseStatusCall,
+  withoutProtocol,
+  type AgentStatusCall
+} from '../../../shared/agent-status'
 import './approval-ask.css'
 import { GhostGlyph } from './GhostGlyph'
 import {
@@ -266,6 +273,8 @@ interface ToolCall {
   queued?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
+  /** A worker's agent_status call (shared/agent-status.ts): never a row, its ask is a question. */
+  agentStatus?: AgentStatusCall
 }
 
 interface DiffHunk {
@@ -301,6 +310,69 @@ function quietView(it: Item): QuietRow {
 }
 const clockOnly = (ms: number): string =>
   new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+/**
+ * What Superagent says to an agent stays the agent's (shared/agent-status.ts): a message's protocol
+ * paragraphs ("As in your brief: end with one status line…") are not drawn as the person's words,
+ * and a worker's agent_status call is no row of its own: its ask shows as the turn's question (in
+ * the turn's last reply, like an ask block the agent wrote) unless that reply already asks.
+ */
+function protocolItems(items: Item[]): Item[] {
+  let changed = false
+  const out: Item[] = []
+  let turnStart = 0
+  let pendingAsk: AgentStatusCall['ask'] | null = null
+  const flushAsk = (): void => {
+    if (!pendingAsk) return
+    const ask = pendingAsk
+    pendingAsk = null
+    let last = -1
+    for (let n = out.length - 1; n >= turnStart; n--) {
+      const it = out[n]
+      if (it.kind === 'msg' && it.msg.role === 'assistant' && !it.msg.system) {
+        last = n
+        break
+      }
+    }
+    for (let n = turnStart; n < out.length; n++) {
+      const it = out[n]
+      if (it.kind === 'msg' && it.msg.role === 'assistant' && /```ask\b/.test(it.msg.text)) return
+    }
+    if (last >= 0) {
+      const it = out[last] as Extract<Item, { kind: 'msg' }>
+      out[last] = { ...it, msg: { ...it.msg, text: `${it.msg.text.replace(/\s+$/, '')}\n\n${askBlockOf(ask)}` } }
+    } else
+      out.push({
+        kind: 'msg',
+        msg: { id: `status-ask-${out.length}`, role: 'assistant', text: askBlockOf(ask) } as ChatMessage
+      })
+  }
+  for (const it of items) {
+    if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) {
+      flushAsk()
+      const shown = withoutProtocol(it.msg.text)
+      if (shown !== it.msg.text) {
+        changed = true
+        // A message that was only protocol (an old one-line reminder) is not drawn at all.
+        if (shown.trim() || it.msg.images?.length || it.msg.imageCount)
+          out.push({ ...it, msg: { ...it.msg, text: shown } })
+      } else out.push(it)
+      turnStart = out.length
+      continue
+    }
+    if (it.kind === 'tool' && (it.tool.agentStatus || isStatusTool(it.tool.name))) {
+      changed = true
+      if (it.tool.agentStatus?.ask) pendingAsk = it.tool.agentStatus.ask
+      continue
+    }
+    out.push(it)
+  }
+  if (pendingAsk) {
+    changed = true
+    flushAsk()
+  }
+  return changed ? out : items
+}
+
 /** Superagent's notices as one human line each, quiet check-ins folded (shared/quiet-turns.ts). */
 function quietItems(items: Item[]): Item[] {
   return applyQuiet(
@@ -4613,6 +4685,9 @@ export const EasyChat = memo(function EasyChat({
                       about: toolAbout(block.input),
                       route: routeOf(name, block.input),
                       ref: refOf(name, block.input),
+                      ...(isStatusTool(name) && parseStatusCall(block.input)
+                        ? { agentStatus: parseStatusCall(block.input)! }
+                        : {}),
                       ...(routingTool(name) ? { outcome: 'pending' as const } : {})
                     }
                   }
@@ -6350,7 +6425,7 @@ export const EasyChat = memo(function EasyChat({
   // every keystroke/timer render of the surrounding component.
   const shownItems = tail && items.length === 0 ? tail : items
   // Superagent's notices read as one human line; quiet check-ins fold into it.
-  const rows = useMemo(() => toRows(quietItems(shownItems)), [shownItems])
+  const rows = useMemo(() => toRows(quietItems(protocolItems(shownItems))), [shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes

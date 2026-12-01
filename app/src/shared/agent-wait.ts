@@ -1,0 +1,308 @@
+/**
+ * What a waiting agent waits on, in a form Superagent can check itself (2026-12-01: #233 read
+ * "Waiting · beta.89 (being prepared by 238)" hours after beta.89 and beta.90 shipped, and #238 was
+ * not even the agent cutting it). Pure: the facts (agents, releases, the installed version, a CI
+ * run, the clock) are handed in; main/conductor-waits.ts gathers them and acts.
+ *
+ * A wait comes from the agent's `agent_status` call (`wait`, structured) or, for agents that only
+ * wrote a "WAITING ON …" line, from its words (`inferWait`). `checkWait` says whether it still holds,
+ * happened (`met`), or can no longer happen as written (`stale`: the agent it names is gone).
+ */
+
+export type WaitSpec =
+  /** Another agent of the project finishing: "#238", "WD-299". */
+  | { kind: 'agent'; agent: string }
+  /** A release being published: desktop "2.1.3-beta.90" / "beta.90", iOS TestFlight build "233". */
+  | { kind: 'release'; product: 'desktop' | 'ios'; version: string }
+  /** Something the person does; checkable when it names a desktop version ("restart into beta.90"). */
+  | { kind: 'person_action'; what: string; version?: string }
+  /** Outside the Mac: Apple review, a CI run (checkable by its run id), a deploy. */
+  | { kind: 'external'; what: string; ci_run?: string }
+  /** Until a time: "21:00", or an ISO date-time. */
+  | { kind: 'time'; until: string }
+  /** Free text, the last resort: re-asked after a while, never checked. */
+  | { kind: 'other'; what: string }
+
+export const WAIT_KINDS = [
+  'agent',
+  'release',
+  'person_action',
+  'external',
+  'time',
+  'other'
+] as const
+
+const clip = (s: unknown, n: number): string =>
+  typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : ''
+
+/** A `wait` input from the tool, checked; null when it is not one. */
+export function parseWait(input: unknown): WaitSpec | null {
+  if (!input || typeof input !== 'object') return null
+  const o = input as Record<string, unknown>
+  switch (o.kind) {
+    case 'agent': {
+      const agent = clip(o.agent ?? o.ticket, 40)
+      return agent ? { kind: 'agent', agent } : null
+    }
+    case 'release': {
+      const version = clip(o.version, 40)
+      const product =
+        o.product === 'ios' || /testflight|ios|build/i.test(String(o.product ?? ''))
+          ? 'ios'
+          : 'desktop'
+      return version ? { kind: 'release', product, version } : null
+    }
+    case 'person_action': {
+      const what = clip(o.what, 200)
+      const version = clip(o.version, 40)
+      return what || version
+        ? {
+            kind: 'person_action',
+            what: what || `install ${version}`,
+            ...(version ? { version } : {})
+          }
+        : null
+    }
+    case 'external': {
+      const what = clip(o.what, 200)
+      const ci = clip(o.ci_run, 40)
+      return what || ci
+        ? { kind: 'external', what: what || `CI run ${ci}`, ...(ci ? { ci_run: ci } : {}) }
+        : null
+    }
+    case 'time': {
+      const until = clip(o.until, 40)
+      return until ? { kind: 'time', until } : null
+    }
+    case 'other': {
+      const what = clip(o.what, 200)
+      return what ? { kind: 'other', what } : null
+    }
+  }
+  return null
+}
+
+/** One line for the person / Main: "#238 to finish", "desktop beta.90 to be published". */
+export function describeWait(w: WaitSpec): string {
+  switch (w.kind) {
+    case 'agent':
+      return `${/^\d+$/.test(w.agent) ? '#' + w.agent : w.agent} to finish`
+    case 'release':
+      return w.product === 'ios'
+        ? `TestFlight build ${w.version}`
+        : `desktop ${w.version} to be published`
+    case 'person_action':
+      return w.what
+    case 'external':
+      return w.what
+    case 'time':
+      return `until ${w.until}`
+    case 'other':
+      return w.what
+  }
+}
+
+/** A desktop version as numbers: "2.1.3-beta.90" → [2,1,3,90]; a stable sorts after its betas. */
+export function versionKey(v: string, base?: number[]): number[] | null {
+  const t = v.trim().replace(/^v/i, '')
+  const full = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/i.exec(t)
+  if (full) {
+    const [, a, b, c, beta] = full
+    return [Number(a), Number(b), Number(c), beta != null ? Number(beta) : Number.MAX_SAFE_INTEGER]
+  }
+  // "beta.90" alone: the newest base this project releases.
+  const bare = /^beta\.?\s*(\d+)$/i.exec(t)
+  if (bare && base) return [base[0], base[1], base[2], Number(bare[1])]
+  return null
+}
+
+function cmp(a: number[], b: number[]): number {
+  for (let n = 0; n < Math.max(a.length, b.length); n++) {
+    const d = (a[n] ?? 0) - (b[n] ?? 0)
+    if (d) return d
+  }
+  return 0
+}
+
+/** Whether `version` is out, given the project's release tags (newest first or in any order). */
+export function desktopReleased(version: string, tags: string[]): boolean | null {
+  const keys = tags.map((t) => versionKey(t)).filter((k): k is number[] => !!k)
+  if (!keys.length) return null
+  const newest = keys.reduce((a, b) => (cmp(a, b) >= 0 ? a : b))
+  const want = versionKey(version, newest)
+  if (!want) return null
+  return keys.some((k) => cmp(k, want) >= 0)
+}
+
+/** Whether the installed desktop app is at least `version`. */
+export function installedAtLeast(version: string, installed: string | null): boolean | null {
+  if (!installed) return null
+  const have = versionKey(installed)
+  if (!have) return null
+  const want = versionKey(version, have)
+  return want ? cmp(have, want) >= 0 : null
+}
+
+/** A desktop version named in prose: "2.1.3-beta.90", "v2.1.3", "beta.89", "beta 89". */
+function versionIn(text: string): string | null {
+  const m = /\bv?(\d+\.\d+\.\d+(?:-beta\.\d+)?)\b/i.exec(text) ?? /\b(beta[. ]\d+)\b/i.exec(text)
+  return m ? m[1].replace(/\s/, '.') : null
+}
+
+/**
+ * A wait read from an agent's own words ("WAITING ON beta.89 (being prepared by #238) to reach your
+ * Mac, …"). A version wins over an agent named beside it: what it really waits for is the release
+ * (or the person installing it), the agent is a guess of who makes it.
+ */
+export function inferWait(text: string): WaitSpec {
+  const t = clip(text, 300)
+  const tf =
+    /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
+      t
+    )
+  if (tf) return { kind: 'release', product: 'ios', version: tf[1] ?? tf[2] }
+  const version = versionIn(t)
+  if (version) {
+    if (
+      /\b(?:reach(?:es)? (?:your|the) mac|restart|relaunch|install|update|on your mac|you (?:run|are on)|your mac (?:is|runs))\b/i.test(
+        t
+      )
+    )
+      return { kind: 'person_action', what: t, version }
+    return { kind: 'release', product: 'desktop', version }
+  }
+  const run = /\b(?:ci|workflow|actions?) run\s*#?(\d{6,})\b|\bactions\/runs\/(\d{6,})\b/i.exec(t)
+  if (run) return { kind: 'external', what: t, ci_run: run[1] ?? run[2] }
+  const agent = /(?:^|[\s(])#(\d{2,5})\b|\bagent (\d{2,5})\b|\bby (\d{3})\b/i.exec(t)
+  if (agent) return { kind: 'agent', agent: agent[1] ?? agent[2] ?? agent[3] }
+  const at = /\b(?:until|at|after)\s+(\d{1,2}:\d{2})\b/i.exec(t)
+  if (at) return { kind: 'time', until: at[1] }
+  if (/\b(?:apple|app store|review|ci\b|github actions|deploy|pipeline|notari[sz]ation)\b/i.test(t))
+    return { kind: 'external', what: t }
+  return { kind: 'other', what: t }
+}
+
+export interface WaitFacts {
+  now: number
+  /** Where another agent of the project stands; 'gone' when no agent has that number or key. */
+  agent: (ref: string) => 'working' | 'waiting' | 'done' | 'closed' | 'gone' | 'unknown'
+  /** The project's desktop release tags ("v2.1.3-beta.90"); null when unknown. */
+  desktopTags: string[] | null
+  /** The newest TestFlight build number published (from its repo's "build N for TestFlight"). */
+  testflight: number | null
+  /** The desktop app the person runs now. */
+  installed: string | null
+  /** A CI run's state, when it can be asked. */
+  ciRun?: (id: string) => 'running' | 'success' | 'failure' | null
+}
+
+export type WaitCheck =
+  | { status: 'open' }
+  /** It happened: the agent can go on. */
+  | { status: 'met'; what: string }
+  /** It cannot happen as written (the agent it names is closed or gone). */
+  | { status: 'stale'; what: string }
+  /** Nothing here can check it (free text, Apple review): re-asked after a while. */
+  | { status: 'unknown' }
+
+/** Is this wait over? */
+export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
+  switch (w.kind) {
+    case 'agent': {
+      const s = f.agent(w.agent)
+      const name = /^\d+$/.test(w.agent) ? `#${w.agent}` : w.agent
+      if (s === 'done') return { status: 'met', what: `${name} is done` }
+      if (s === 'closed') return { status: 'stale', what: `${name} is closed` }
+      if (s === 'gone') return { status: 'stale', what: `there is no agent ${name}` }
+      return s === 'unknown' ? { status: 'unknown' } : { status: 'open' }
+    }
+    case 'release': {
+      if (w.product === 'ios') {
+        const n = Number(w.version.replace(/\D/g, ''))
+        if (!n || f.testflight == null) return { status: 'unknown' }
+        return f.testflight >= n
+          ? { status: 'met', what: `TestFlight build ${f.testflight} is out` }
+          : { status: 'open' }
+      }
+      const out = f.desktopTags ? desktopReleased(w.version, f.desktopTags) : null
+      // The person already runs it (or newer): it is out, whatever the tags here say.
+      const have = installedAtLeast(w.version, f.installed)
+      if (out || have)
+        return {
+          status: 'met',
+          what: `${w.version} is out${f.installed ? ` (this Mac runs ${f.installed})` : ''}`
+        }
+      return out === false ? { status: 'open' } : { status: 'unknown' }
+    }
+    case 'person_action': {
+      if (!w.version) return { status: 'unknown' }
+      const have = installedAtLeast(w.version, f.installed)
+      if (have)
+        return { status: 'met', what: `this Mac runs ${f.installed} (${w.version} or newer)` }
+      return have === false ? { status: 'open' } : { status: 'unknown' }
+    }
+    case 'external': {
+      if (!w.ci_run || !f.ciRun) return { status: 'unknown' }
+      const s = f.ciRun(w.ci_run)
+      if (s === 'success' || s === 'failure')
+        return { status: 'met', what: `CI run ${w.ci_run} finished (${s})` }
+      return s === 'running' ? { status: 'open' } : { status: 'unknown' }
+    }
+    case 'time': {
+      const at = untilMs(w.until, f.now)
+      if (at == null) return { status: 'unknown' }
+      return f.now >= at ? { status: 'met', what: `it is past ${w.until}` } : { status: 'open' }
+    }
+    case 'other':
+      return { status: 'unknown' }
+  }
+}
+
+/** "21:00" today (or an ISO time) in ms; null when it cannot be read. */
+export function untilMs(until: string, now: number): number | null {
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(until.trim())
+  if (hm) {
+    const d = new Date(now)
+    d.setHours(Number(hm[1]), Number(hm[2]), 0, 0)
+    return d.getTime()
+  }
+  const t = Date.parse(until)
+  return Number.isNaN(t) ? null : t
+}
+
+/** An open wait as Superagent keeps it (kv), from the turn that said it. */
+export interface OpenWait {
+  spec: WaitSpec
+  /** The agent's own words for it. */
+  text: string
+  since: number
+  /** Set once it happened (met) or can no longer happen (stale). */
+  over?: { what: string; stale: boolean; at: number }
+  /** When the agent was told it happened (once). */
+  wokeAt?: number
+  /** When it was asked "still waiting?" (free text, once). */
+  askedAt?: number
+}
+
+/** Free-text waits are re-asked after this long with no way to check them. */
+export const SOFT_RECHECK_MS = 2 * 60 * 60_000
+
+/** What to do about one open wait now. */
+export function waitAction(w: OpenWait, check: WaitCheck, now: number): 'wake' | 'ask' | 'none' {
+  if (check.status === 'met' || check.status === 'stale') return w.wokeAt ? 'none' : 'wake'
+  if (check.status === 'unknown' && !w.askedAt && now - w.since >= SOFT_RECHECK_MS) return 'ask'
+  return 'none'
+}
+
+/** The note an agent gets when its wait is over. Words for the agent only (a notice in the chat). */
+export function wakeText(w: OpenWait): string {
+  const what = w.over?.what ?? 'it happened'
+  return w.over?.stale
+    ? `[Conductor] What you were waiting on can no longer happen as you wrote it: ${what} (you waited on: ${clip(w.text, 160)}). Check where your task stands now and carry on; if nothing is left for you, say so with agent_status (done or ready_to_check).`
+    : `[Conductor] What you waited for happened: ${what} (you waited on: ${clip(w.text, 160)}). Pick up from there and finish; if nothing is left for you, say so with agent_status (done or ready_to_check).`
+}
+
+/** The soft re-check of a free-text wait, to the agent (never the person). */
+export function stillWaitingText(w: OpenWait): string {
+  return `[Conductor] Still waiting on ${clip(w.text, 160)}? If it already happened or no longer matters, carry on with your task. If you still wait, call agent_status waiting_on again with a wait Superagent can check (agent, release, person_action, external with a CI run id, or time).`
+}

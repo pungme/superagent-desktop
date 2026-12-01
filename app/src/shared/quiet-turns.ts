@@ -107,7 +107,11 @@ export function noticeLine(text: string): string {
     case 'keep-going':
       return /Continue from where you stopped/.test(text)
         ? 'Told it to pick up where it stopped'
-        : 'Told it to keep going'
+        : /What you (?:waited for happened|were waiting on can no longer happen)/.test(text)
+          ? 'Told it what it waited for already happened'
+          : /Still waiting on /.test(text)
+            ? 'Asked whether it is still waiting'
+            : 'Told it to keep going'
     case 'resume':
       return /^The Mac is free now/.test(d)
         ? 'The Mac has room now, carrying on'

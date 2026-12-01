@@ -61,8 +61,9 @@ describe('the first report: not Done', () => {
     // answer, never amber (2026-11-30).
     expect(judgeReply(BADGE_REPLY)).toMatchObject({ state: 'waiting' })
     expect(judgeReply(BADGE_REPLY).why).toMatch(/^asks you: Tell me if you want/)
-    // Only the proposal, nothing asked: Waiting for your go, never amber with nothing to click.
-    expect(judgeReply(BADGE_SUMMARY)).toMatchObject({ state: 'waiting', why: 'your go' })
+    // Only the proposal, nothing asked and no status line: not finished, never Done, never amber,
+    // and never "your go" from words in the body (rules v9, 2026-12-01 #253).
+    expect(judgeReply(BADGE_SUMMARY)).toMatchObject({ state: 'idle', why: 'not finished' })
     // Conductor's "Needs you" note alone has no action for the card: Waiting, with a check link.
     const c = agentStatus({
       ...base,
@@ -331,7 +332,9 @@ describe('Needs you = a request with choices, only', () => {
   it.each([
     ['Foldable & iPad (iPad landscape not checked)', REAL.foldableSplitView, 'ready', /iPad landscape/],
     // Its TestFlight build still "needs … your go": waits on the person.
-    ['iPhone transcript (TestFlight needs your go)', REAL.transcriptScrollJump, 'waiting', /your go/]
+    // "needs your go" in passing is no wait on the person any more (rules v9); its unverified
+    // TestFlight check still keeps it from Done.
+    ['iPhone transcript (TestFlight needs your go)', REAL.transcriptScrollJump, 'ready', /./]
   ])('rules v7: %s with a DONE line is not Done', (_name, reply, state, what) => {
     const s = after2(`${reply}\n\nDONE`)
     expect(s.state).toBe(state)
