@@ -126,9 +126,11 @@ test('real data: the Conductor header has no ⋯ and no layout toggle', async ()
       if (!BEFORE) {
         expect(h.more, `⋯ in the Conductor (${label})`).toBeNull()
         expect(h.layout, `layout toggle in the Conductor (${label})`).toBeNull()
-        // The title and the crumb are still there; the log is compared with the before run's.
+        // The title is still there; the Conductor's name and menu moved onto its chat card's
+        // header (conductor-mainhead-real.spec.ts), so the toolbar does not say it twice.
         expect(h.title).not.toBeNull()
-        expect(h.conductor).not.toBeNull()
+        expect(h.conductor).toBeNull()
+        await expect(page.locator('[data-testid=conductor-mainhead] [data-testid=crumb-conductor]:visible')).toHaveCount(1)
       }
       await shoot(`conductor-header-${TAG}-${label}`)
     }

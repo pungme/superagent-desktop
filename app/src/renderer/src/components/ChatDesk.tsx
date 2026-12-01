@@ -30,7 +30,7 @@ import { RoutineRunView } from './RoutineRunView'
 import { BranchMenu } from './BranchMenu'
 import type { Workspace, Routine } from '../../../preload'
 import { onGripPointerDown } from '../lib/split-drag'
-import { ProjectIcon } from './ProjectIcon'
+import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 
 const EXTERNAL_NAMES: Record<string, string> = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge' }
@@ -1138,38 +1138,8 @@ export const ChatDesk = memo(function ChatDesk({
                   </span>
                 </>
               )}
-              {activeChat && isMain && (
-                <button
-                  type="button"
-                  className="workspace-conductor workspace-conductor-menu"
-                  data-testid="crumb-conductor"
-                  title="Conductor: settings, remove"
-                  aria-haspopup="menu"
-                  onClick={(e) => {
-                    const r = e.currentTarget.getBoundingClientRect()
-                    window.cove.conductorCardMenu(ws.id, 'view', { x: r.left, y: r.bottom + 4 })
-                  }}
-                >
-                  <i />
-                  Conductor
-                  <svg
-                    className="workspace-conductor-caret"
-                    width="8"
-                    height="8"
-                    viewBox="0 0 8 8"
-                    aria-hidden="true"
-                  >
-                    <path
-                      d="M1.5 3l2.5 2.5L6.5 3"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.3"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                </button>
-              )}
+              {/* A Conductor's own name and menu are on its chat card's header (below), not
+                repeated here: the toolbar names the project like any other. */}
               <span className="workspace-path" title={ws.path}>
                 {ws.path}
               </span>
@@ -1488,8 +1458,43 @@ export const ChatDesk = memo(function ChatDesk({
               turn keeps streaming. Stable key per chat → switching never remounts,
               so it never tears down a running session. */}
             {isMain && (
+              // Whose Conductor this is (2026-12-01: with several open, a bare "Conductor" said
+              // nothing): the project's tile and name, then "Conductor" quieter. The title is the
+              // Conductor's menu (Conductor Settings… · Remove Conductor…, #249).
               <div className="cd-mainhead" data-testid="conductor-mainhead">
-                <b>Conductor</b>
+                <button
+                  type="button"
+                  className="cd-mainhead-title"
+                  data-testid="crumb-conductor"
+                  title={`${ws.name} Conductor: settings, remove`}
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect()
+                    window.cove.conductorCardMenu(ws.id, 'view', { x: r.left, y: r.bottom + 4 })
+                  }}
+                >
+                  <ProjectTile icon={projectIcon} kind={ws.kind} className="cd-mainhead-icon" />
+                  <span className="cd-mainhead-name">{ws.name}</span>
+                  <span className="cd-mainhead-role">
+                    <span aria-hidden="true">·</span> Conductor
+                  </span>
+                  <svg
+                    className="cd-mainhead-caret"
+                    width="8"
+                    height="8"
+                    viewBox="0 0 8 8"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M1.5 3l2.5 2.5L6.5 3"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
               </div>
             )}
             {activeChat && (
