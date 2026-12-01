@@ -2394,6 +2394,14 @@ const GROUPS_KEY = 'conductor.groups:'
  * Conductor group whose agents are all closed is dissolved. Saved back when that changed anything.
  */
 export function groupsOf(workspaceId: string): AgentGroup[] {
+  try {
+    return readGroups(workspaceId)
+  } catch {
+    return [] // groups are a help, never a blocker
+  }
+}
+
+function readGroups(workspaceId: string): AgentGroup[] {
   const raw = kvGet(GROUPS_KEY + workspaceId)
   if (!raw) return []
   const saved = parseGroups(raw)
