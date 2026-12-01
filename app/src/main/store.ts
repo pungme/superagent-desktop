@@ -1617,11 +1617,14 @@ export function getDashboard(rangeDays = 14): unknown {
   const msgEntries: Entry[] = []
   let totalMessages = 0
   const chatRows = db
-    .prepare('SELECT c.workspaceId, d.data FROM chat_data d JOIN chats c ON c.id = d.id')
+    .prepare('SELECT d.id, c.workspaceId, d.data FROM chat_data d JOIN chats c ON c.id = d.id')
     .all() as {
+    id: string
     workspaceId: string
     data: string
   }[]
+  /** Chats whose messages are in their saved transcript. */
+  const inTranscript = new Set<string>()
   for (const row of chatRows) {
     try {
       const items = JSON.parse(row.data) as {
@@ -1632,12 +1635,30 @@ export function getDashboard(rangeDays = 14): unknown {
       for (const it of items) {
         if (it?.kind !== 'msg' || !it.msg || it.msg.system) continue
         totalMessages += 1
+        inTranscript.add(row.id)
         if (it.msg.role === 'assistant' && typeof it.msg.at === 'number')
           msgEntries.push({ ts: it.msg.at, ws: row.workspaceId })
       }
     } catch {
       // one corrupt transcript shouldn't blank the dashboard
     }
+  }
+  // Most chats have no saved transcript at all (on a real Mac: 50 of 178) —
+  // their conversation is only in chat_events, which the statistics never
+  // read, so they showed a fraction of the messages. A user or assistant event
+  // is a message, a turn_end is a turn. Only for chats the transcript did not
+  // already count, so nothing is counted twice.
+  const evRows = db
+    .prepare(
+      `SELECT e.chatId id, c.workspaceId ws, e.ts ts, e.kind kind
+         FROM chat_events e JOIN chats c ON c.id = e.chatId
+        WHERE e.kind IN ('user', 'assistant', 'turn_end')`
+    )
+    .all() as { id: string; ws: string; ts: number; kind: string }[]
+  for (const r of evRows) {
+    if (inTranscript.has(r.id)) continue
+    if (r.kind === 'turn_end') msgEntries.push({ ts: r.ts, ws: r.ws })
+    else totalMessages += 1
   }
 
   // Per-day, keep whichever source saw more turns that day.

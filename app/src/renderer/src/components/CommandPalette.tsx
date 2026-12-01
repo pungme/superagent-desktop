@@ -321,10 +321,11 @@ export function CommandPalette({
       },
       { id: 'nav.skills', label: 'Skills', run: () => dispatch('cove:open-skills') },
       { id: 'nav.routines', label: 'Routines', run: () => dispatch('cove:open-routines') },
+      { id: 'nav.computer', label: 'Computer', run: () => dispatch('cove:open-computer') },
       {
-        id: 'nav.dashboard',
-        label: 'Computer',
-        keywords: 'dashboard',
+        id: 'nav.statistics',
+        label: 'Statistics',
+        keywords: 'dashboard stats usage tokens activity streak',
         run: () => dispatch('cove:open-dashboard')
       }
     )

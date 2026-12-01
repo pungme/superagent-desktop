@@ -23,6 +23,7 @@ const RoutinesOverview = lazy(() =>
 const Onboarding = lazy(() =>
   import('./components/Onboarding').then((m) => ({ default: m.Onboarding }))
 )
+import type { SettingsSection } from './components/Settings'
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 import { Sidebar } from './components/Sidebar'
 import { WorkspaceView, type WorkspaceTile } from './components/WorkspaceView'
@@ -118,9 +119,7 @@ function App(): React.JSX.Element {
   const startRoutinesListener = useStore((s) => s.startRoutinesListener)
   const startGuardrailListener = useStore((s) => s.startGuardrailListener)
   const allWorkspaces = tree.flatMap((g) => g.workspaces)
-  const [settingsInitialSection, setSettingsInitialSection] = useState<
-    'general' | 'connections' | 'skills' | 'agents' | 'advanced'
-  >('general')
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('general')
   const [connectionsOffered, setConnectionsOffered] = useState(
     () => localStorage.getItem('cove.connectionsOffered') === '1'
   )
@@ -529,14 +528,12 @@ function App(): React.JSX.Element {
     })
     // These live on the desktop now. Show it, then let it raise the window —
     // after a tick, so a freshly mounted desktop is listening by then.
-    const openOnDesktop = (app: 'dashboard' | 'skills' | 'routines') => (): void => {
-      show('computer')
-      setTimeout(
-        () => window.dispatchEvent(new CustomEvent('cove:open-desktop-app', { detail: { app } })),
-        60
-      )
+    // The Dashboard was an app on the Computer's desk, which the sidebar no
+    // longer opens; its statistics live in Settings › Statistics now.
+    const open = (): void => {
+      setSettingsInitialSection('statistics')
+      setSettingsOpen(true)
     }
-    const open = openOnDesktop('dashboard')
     // Skills live in Settings.
     const openSkills = (): void => {
       setSettingsInitialSection('skills')
@@ -657,10 +654,12 @@ function App(): React.JSX.Element {
   ])
 
   useEffect(() => {
-    // `detail.section` opens it at that section (the Conductor's Mac status links to Advanced).
+    // `detail.section` opens it at that section (the Conductor's Mac status links to Advanced,
+    // anything that opened the old Dashboard to Statistics).
     const openSettings = (e: Event): void => {
       const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
-      if (section === 'agents' || section === 'advanced') setSettingsInitialSection(section)
+      if (section === 'agents' || section === 'advanced' || section === 'statistics')
+        setSettingsInitialSection(section)
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)

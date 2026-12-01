@@ -12,6 +12,8 @@ import {
 } from '../../../shared/dot-hotkey'
 import { APP_HOTKEYS, NO_APP_HOTKEY, appHotkeyLabel } from '../../../shared/app-hotkey'
 import { resetLabel } from '../../../shared/usage-reset'
+import { AccountUsage } from './AccountUsage'
+import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import {
   APP_SHORTCUTS,
@@ -63,13 +65,14 @@ const AGENT_COPY: Record<AgentProvider, { signIn: string; terminal: string; inst
 }
 
 interface SettingsProps {
-  initialSection?: 'general' | 'connections' | 'skills' | 'agents' | 'conductor' | 'advanced'
+  initialSection?: SettingsSection
   onClose: () => void
 }
 
-type SectionId =
+export type SettingsSection =
   | 'general'
   | 'agents'
+  | 'statistics'
   | 'conductor'
   | 'skills'
   | 'connections'
@@ -77,31 +80,82 @@ type SectionId =
   | 'keyboard'
   | 'advanced'
   | 'about'
+type SectionId = SettingsSection
 
 /** Each section: its name in the list, and the line under its heading. */
-const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
-  { id: 'general', label: 'General', blurb: 'How Superagent looks, and when it notifies you.' },
+const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string }[] = [
+  {
+    id: 'general',
+    label: 'General',
+    blurb: 'How Superagent looks, and when it notifies you.',
+    keywords:
+      'appearance theme dark light accent colour color icon notifications sound sleep lid awake'
+  },
   {
     id: 'agents',
     label: 'Agents',
-    blurb: 'The coding agents on this Mac, the accounts they run on, and how new chats start.'
+    blurb: 'The coding agents on this Mac, the accounts they run on, and how new chats start.',
+    keywords: 'claude codex antigravity accounts sign in login token permissions provider limits'
+  },
+  {
+    id: 'statistics',
+    label: 'Statistics',
+    blurb: 'How much you and your agents have done, and what it used. All counted on this Mac.',
+    keywords:
+      'stats usage tokens cost spend dashboard activity turns streak projects limits plan history'
   },
   {
     id: 'conductor',
     label: 'Conductor',
-    blurb: 'Your rules for how the Conductor works, and when finished agents are cleaned up.'
+    blurb: 'Your rules for how the Conductor works, and when finished agents are cleaned up.',
+    keywords: 'rules cleanup finished agents done memory'
   },
   {
     id: 'skills',
     label: 'Skills',
-    blurb: 'What your agents know how to do, for this project and everywhere.'
+    blurb: 'What your agents know how to do, for this project and everywhere.',
+    keywords: 'skill install plugins abilities'
   },
-  { id: 'connections', label: 'Connections', blurb: 'The apps your agents can reach.' },
-  { id: 'phone', label: 'Phone', blurb: 'Follow this Mac from your iPhone.' },
-  { id: 'keyboard', label: 'Keyboard', blurb: 'The main shortcuts, and the one you can change.' },
-  { id: 'advanced', label: 'Advanced', blurb: 'Storage, developer tools, and starting over.' },
-  { id: 'about', label: 'About', blurb: 'This version, and updates.' }
+  {
+    id: 'connections',
+    label: 'Connections',
+    blurb: 'The apps your agents can reach.',
+    keywords: 'mail email apple mail calendar integrations connectors'
+  },
+  {
+    id: 'phone',
+    label: 'Phone',
+    blurb: 'Follow this Mac from your iPhone.',
+    keywords: 'iphone ios companion pair qr mobile'
+  },
+  {
+    id: 'keyboard',
+    label: 'Keyboard',
+    blurb: 'The main shortcuts, and the one you can change.',
+    keywords: 'shortcuts hotkey keys dictation'
+  },
+  {
+    id: 'advanced',
+    label: 'Advanced',
+    blurb: 'Storage, developer tools, and starting over.',
+    keywords: 'storage disk developer dev tools reset data cpu simulators'
+  },
+  {
+    id: 'about',
+    label: 'About',
+    blurb: 'This version, and updates.',
+    keywords: 'version update beta release'
+  }
 ]
+
+/** The sections a search in the list matches: every word, in the name or its keywords. */
+function matchSections(query: string): SectionId[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  return SECTIONS.filter((s) => {
+    const hay = `${s.label} ${s.keywords}`.toLowerCase()
+    return words.every((w) => hay.includes(w))
+  }).map((s) => s.id)
+}
 
 /**
  * The section list's icons: one family, drawn as lines in the text colour. They
@@ -153,6 +207,12 @@ const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
   advanced: (
     <>
       <path d="M12.5 3.5a4 4 0 0 0-4.6 5.3L3 13.7 6.3 17l4.9-4.9a4 4 0 0 0 5.3-4.6l-2.6 2.6-2.4-.6-.6-2.4z" />
+    </>
+  ),
+  statistics: (
+    <>
+      <path d="M3.5 16.5h13" />
+      <path d="M5.5 13.5v-3M9 13.5v-8M12.5 13.5V9M16 13.5V6.5" />
     </>
   ),
   about: (
@@ -258,52 +318,6 @@ function AccountMenu({
         </div>
       )}
     </span>
-  )
-}
-
-/**
- * How much of an account's allowance is used, one meter per window — the same
- * numbers `/usage` shows, read from the CLI (main/usage.ts). A window that has
- * started over since it was read is shown empty rather than as it was.
- */
-function AccountUsage({ usage }: { usage: NonNullable<Account['usage']> }): React.JSX.Element {
-  // The moment the numbers were drawn: new numbers draw them again.
-  const [now] = useState(() => Date.now())
-  return (
-    <div
-      className="settings-account-usage"
-      data-count={usage.windows.length}
-      title={`Updated ${ago(usage.at, now)}`}
-    >
-      {usage.windows.map((w) => {
-        const over = w.resetsAt !== null && w.resetsAt <= now
-        const pct = over ? 0 : w.percent
-        return (
-          <span
-            key={w.label}
-            className={`settings-usage-window ${pct >= 90 ? 'high' : pct >= 75 ? 'warn' : ''}`}
-          >
-            <span className="settings-usage-head">
-              <span className="settings-usage-label">{w.label}</span>
-              <span className="settings-usage-pct">{pct}% used</span>
-            </span>
-            <span
-              className="settings-usage-bar"
-              role="progressbar"
-              aria-label={`${w.label} used`}
-              aria-valuenow={pct}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <i style={{ width: `${pct}%` }} />
-            </span>
-            <span className="settings-usage-reset">
-              {w.resetsAt && !over ? `Resets ${resetLabel(w.resetsAt, now)}` : ' '}
-            </span>
-          </span>
-        )
-      })}
-    </div>
   )
 }
 
@@ -1544,6 +1558,21 @@ export function Settings({
   const permissionMode = useStore((s) => s.permissionMode)
   const setPermissionMode = useStore((s) => s.setPermissionMode)
   const [section, setSection] = useState<SectionId>(initialSection)
+  // Asked for a section while already open (the palette's "Statistics"):
+  // go there rather than stay where the page was.
+  const [askedFor, setAskedFor] = useState(initialSection)
+  if (askedFor !== initialSection) {
+    setAskedFor(initialSection)
+    setSection(initialSection)
+  }
+  const [query, setQuery] = useState('')
+  const shown = query.trim() ? matchSections(query) : SECTIONS.map((s) => s.id)
+  const goTo = (id: SectionId): void => {
+    setSection(id)
+    // Probe on the way in, not on mount: the sign-in check costs a real (tiny)
+    // call on Claude's side, and Settings usually opens for something else.
+    if (id === 'agents' && !env && !envChecking) checkAgents()
+  }
   // Skills belong to a project (or to all): the one you are in.
   const skillsProject = useStore((s) => {
     const id = s.activeWorkspaceId
@@ -1755,22 +1784,36 @@ export function Settings({
       </header>
       <div className="settings-page-body">
         <nav className="settings-nav">
-          {SECTIONS.map((s) => (
+          <input
+            className="settings-search"
+            type="search"
+            placeholder="Search"
+            aria-label="Search settings"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter goes to the first match; Escape clears before it closes.
+              if (e.key === 'Enter' && shown[0]) goTo(shown[0])
+              if (e.key === 'Escape' && query) {
+                e.stopPropagation()
+                e.nativeEvent.stopImmediatePropagation()
+                setQuery('')
+              }
+            }}
+          />
+          {SECTIONS.filter((s) => shown.includes(s.id)).map((s) => (
             <button
               key={s.id}
               className={`settings-nav-item ${section === s.id ? 'on' : ''}`}
-              onClick={() => {
-                setSection(s.id)
-                // Probe on the way in, not on mount: the sign-in check costs a
-                // real (tiny) call on Claude's side, and Settings usually opens
-                // for something else entirely.
-                if (s.id === 'agents' && !env && !envChecking) checkAgents()
-              }}
+              onClick={() => goTo(s.id)}
             >
               <NavIcon id={s.id} />
               {s.label}
             </button>
           ))}
+          {shown.length === 0 && (
+            <div className="settings-search-none">Nothing matches &ldquo;{query.trim()}&rdquo;</div>
+          )}
         </nav>
 
         <div className="settings-content">
@@ -2326,6 +2369,8 @@ export function Settings({
               )}
             </section>
           )}
+
+          {section === 'statistics' && <StatisticsPanel onOpenAgents={() => goTo('agents')} />}
 
           {section === 'phone' && <PhoneSettings />}
 

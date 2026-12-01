@@ -2155,7 +2155,7 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
   // Only for the desktop's own chat: these drive the desktop itself, which a
   // project's agent has no business rearranging.
   if (isDesktop) {
-    const APP = z.enum(['chat', 'browser', 'dashboard', 'skills', 'routines'])
+    const APP = z.enum(['chat', 'browser', 'skills', 'routines'])
     const command = (kind: string, payload: Record<string, unknown> = {}): void =>
       broadcastToWindows('desktop:command', { kind, ...payload })
 
@@ -2173,7 +2173,7 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
       'computer_open_app',
       {
         description:
-          "Open an application on the desktop, or bring it forward if it is already open. Chat is this conversation, Browser is a tabbed web browser, Dashboard is the user's usage and activity, Skills and Routines belong to whichever project is selected.",
+          'Open an application on the desktop, or bring it forward if it is already open. Chat is this conversation, Browser is a tabbed web browser, Skills and Routines belong to whichever project is selected.',
         inputSchema: { app: APP }
       },
       async ({ app }) => {

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
 import { DesktopWindow, WindowRect } from './DesktopWindow'
-import { AppId, DESKTOP_APPS, appById } from './desktopApps'
-import { DashboardPanel } from './DashboardPanel'
+import { AppId, DESKTOP_APPS, appById, isKnownApp } from './desktopApps'
 import { DesktopChat } from './DesktopChat'
 import { DesktopBrowser } from './DesktopBrowser'
 import { BrowserPane } from './BrowserPane'
@@ -45,10 +44,24 @@ const WIN_KEY = 'cove.computerWindows'
 function loadWindows(): OpenWindow[] {
   try {
     const raw = localStorage.getItem(WIN_KEY)
-    return raw ? (JSON.parse(raw) as OpenWindow[]) : []
+    const saved = raw ? (JSON.parse(raw) as OpenWindow[]) : []
+    // A window of an app that has since left the desk (the Dashboard, now
+    // Settings › Statistics) is not reopened as an empty frame.
+    return Array.isArray(saved) ? saved.filter((w) => isKnownApp(w?.app)) : []
   } catch {
     return []
   }
+}
+
+/**
+ * The Dashboard left the desk for Settings › Statistics. Anything that still
+ * asks for it (an older agent, a remembered request) is sent there; true when
+ * the request was handled that way and no window should open.
+ */
+function redirectRetired(app: string): boolean {
+  if (isKnownApp(app)) return false
+  if (app === 'dashboard') window.dispatchEvent(new CustomEvent('cove:open-dashboard'))
+  return true
 }
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'bmp', 'avif', 'tiff']
@@ -580,7 +593,7 @@ export function ComputerPanel({
   useEffect(() => {
     return window.cove.onDesktopCommand?.((c) => {
       const app = c.app as AppId | undefined
-      if (c.kind === 'open' && app) openApp(app)
+      if (c.kind === 'open' && app && !redirectRetired(app)) openApp(app)
       if (c.kind === 'browser') {
         openApp('browser')
         // The Browser app has to be mounted before it can be told where to go.
@@ -642,7 +655,7 @@ export function ComputerPanel({
   useEffect(() => {
     const onOpen = (e: Event): void => {
       const app = (e as CustomEvent<{ app?: AppId }>).detail?.app
-      if (app) openApp(app)
+      if (app && !redirectRetired(app)) openApp(app)
     }
     window.addEventListener('cove:open-desktop-app', onOpen)
     const pending = sessionStorage.getItem('cove.openDesktopApp') as AppId | null
@@ -771,7 +784,6 @@ export function ComputerPanel({
       )
     }
     if (app === 'calendar') return <CalendarApp />
-    if (app === 'dashboard') return <DashboardPanel embedded onClose={() => {}} />
     if (app === 'skills') {
       return activeWorkspace ? (
         <SkillsPanel

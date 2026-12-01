@@ -1,7 +1,7 @@
 import { ReactNode } from 'react'
 
 /** The applications that live on the Computer desktop. */
-export type AppId = 'chat' | 'browser' | 'dashboard' | 'skills' | 'routines' | 'calendar' | 'file' | 'folder'
+export type AppId = 'chat' | 'browser' | 'skills' | 'routines' | 'calendar' | 'file' | 'folder'
 
 export interface DesktopApp {
   id: AppId
@@ -42,16 +42,6 @@ export const DESKTOP_APPS: DesktopApp[] = [
       <svg viewBox="0 0 24 24" {...stroke}>
         <circle cx="12" cy="12" r="9" />
         <path d="M3 12h18M12 3c3.6 4.8 3.6 13.2 0 18M12 3C8.4 7.8 8.4 16.2 12 21" />
-      </svg>
-    )
-  },
-  {
-    id: 'dashboard',
-    name: 'Dashboard',
-    initial: { w: 900, h: 620 },
-    icon: (
-      <svg viewBox="0 0 24 24" {...stroke}>
-        <path d="M4 20V11M9.5 20V5M15 20v-6.5M20.5 20V8" />
       </svg>
     )
   },
@@ -124,3 +114,7 @@ export const appById = (id: AppId): DesktopApp =>
     : id === 'folder'
       ? FOLDER_APP
       : (DESKTOP_APPS.find((a) => a.id === id) ?? DESKTOP_APPS[0])
+
+/** An app the desk can still open — saved layouts and agents may name an old one. */
+export const isKnownApp = (id: unknown): id is AppId =>
+  id === 'file' || id === 'folder' || DESKTOP_APPS.some((a) => a.id === id)

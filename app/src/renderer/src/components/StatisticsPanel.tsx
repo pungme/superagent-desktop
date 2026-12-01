@@ -1,0 +1,441 @@
+import { useEffect, useState } from 'react'
+import type { Account } from '../../../preload'
+import { fmtTokens } from '../lib/format-tokens'
+import { AccountUsage } from './AccountUsage'
+import { PROVIDER_LABEL, type AgentProvider } from '../../../shared/agent-provider'
+
+interface Dash {
+  turnsToday: number
+  tasksToday: number
+  streak: number
+  longestStreak: number
+  spark: { day: string; date: string; turns: number; tokens: number }[]
+  attention: { name: string; turns: number }[]
+  attentionAll: { name: string; turns: number }[]
+  hours: number[]
+  busiestDay: { date: string; turns: number } | null
+  avgTurns30: number
+  activeDays30: number
+  firstTs: number | null
+  tokens: { today: number; week: number; month: number }
+  trends: { turnsWeek: number; turnsPrevWeek: number; tokensWeek: number; tokensPrevWeek: number }
+  weekdayAvg: number[]
+  tokensByProject: { name: string; tokens: number }[]
+  avgMsgsPerChat: number
+  totals: {
+    turns: number
+    tasks: number
+    chats: number
+    projects: number
+    messages: number
+    tokens: number
+  }
+}
+
+/** ▲ 23% / ▼ 8% / — vs the previous period; hidden when there's no baseline. */
+function Trend({ cur, prev }: { cur: number; prev: number }): React.JSX.Element | null {
+  if (prev === 0 && cur === 0) return null
+  if (prev === 0) return <span className="dash-trend up">new</span>
+  const pct = Math.round(((cur - prev) / prev) * 100)
+  if (pct === 0) return <span className="dash-trend flat">—</span>
+  return (
+    <span className={`dash-trend ${pct > 0 ? 'up' : 'down'}`}>
+      {pct > 0 ? '▲' : '▼'} {Math.abs(pct)}%
+    </span>
+  )
+}
+
+type AccountList = Awaited<ReturnType<typeof window.cove.accountsList>>
+
+/** A bar list: a name, a bar against the longest, a number. */
+function Bars({
+  items,
+  fmt = (n) => n.toLocaleString(),
+  tone = ''
+}: {
+  items: { name: string; n: number }[]
+  fmt?: (n: number) => string
+  tone?: string
+}): React.JSX.Element {
+  const max = Math.max(1, ...items.map((i) => i.n))
+  return (
+    <>
+      {items.map((a) => (
+        <div key={a.name} className="dash-row">
+          <span className="dash-row-name" title={a.name}>
+            {a.name}
+          </span>
+          <div className="dash-row-track">
+            <div className={`dash-row-bar ${tone}`} style={{ width: `${(a.n / max) * 100}%` }} />
+          </div>
+          <span className="dash-row-n">{fmt(a.n)}</span>
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * Settings › Statistics: what the Computer's Dashboard app used to show — all
+ * local. Turns are reconstructed from the activity log and the chat
+ * transcripts (main/store.ts getDashboard); plan usage is the same reading
+ * Settings › Agents shows per account (main/usage.ts).
+ */
+export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }): React.JSX.Element {
+  const [dash, setDash] = useState<Dash | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [range, setRange] = useState(14)
+  /** Bumped by "Try again" — the only thing that re-runs a fetch on demand. */
+  const [attempt, setAttempt] = useState(0)
+  const [accounts, setAccounts] = useState<AccountList | null>(null)
+
+  useEffect(() => {
+    let live = true
+    window.cove
+      .eventsDashboard(range)
+      .then((d) => {
+        if (!live) return
+        // Never let a malformed payload (e.g. a stale main process during dev)
+        // throw mid-render and take the whole page down — normalize it here.
+        setDash({
+          turnsToday: d?.turnsToday ?? 0,
+          tasksToday: d?.tasksToday ?? 0,
+          streak: d?.streak ?? 0,
+          longestStreak: d?.longestStreak ?? 0,
+          spark: Array.isArray(d?.spark)
+            ? d.spark.map((s) =>
+                typeof s === 'number'
+                  ? { day: '', date: '', turns: s, tokens: 0 }
+                  : {
+                      day: s?.day ?? '',
+                      date: s?.date ?? '',
+                      turns: s?.turns ?? 0,
+                      tokens: s?.tokens ?? 0
+                    }
+              )
+            : [],
+          attention: d?.attention ?? [],
+          attentionAll: d?.attentionAll ?? [],
+          hours: Array.isArray(d?.hours) ? d.hours : new Array(24).fill(0),
+          busiestDay: d?.busiestDay ?? null,
+          avgTurns30: d?.avgTurns30 ?? 0,
+          activeDays30: d?.activeDays30 ?? 0,
+          firstTs: d?.firstTs ?? null,
+          tokens: {
+            today: d?.tokens?.today ?? 0,
+            week: d?.tokens?.week ?? 0,
+            month: d?.tokens?.month ?? 0
+          },
+          trends: {
+            turnsWeek: d?.trends?.turnsWeek ?? 0,
+            turnsPrevWeek: d?.trends?.turnsPrevWeek ?? 0,
+            tokensWeek: d?.trends?.tokensWeek ?? 0,
+            tokensPrevWeek: d?.trends?.tokensPrevWeek ?? 0
+          },
+          weekdayAvg:
+            Array.isArray(d?.weekdayAvg) && d.weekdayAvg.length === 7
+              ? d.weekdayAvg
+              : new Array(7).fill(0),
+          tokensByProject: d?.tokensByProject ?? [],
+          avgMsgsPerChat: d?.avgMsgsPerChat ?? 0,
+          totals: {
+            turns: d?.totals?.turns ?? 0,
+            tasks: d?.totals?.tasks ?? 0,
+            chats: d?.totals?.chats ?? 0,
+            projects: d?.totals?.projects ?? 0,
+            messages: d?.totals?.messages ?? 0,
+            tokens: d?.totals?.tokens ?? 0
+          }
+        })
+        setFailed(false)
+      })
+      .catch(() => live && setFailed(true))
+    return () => {
+      live = false
+    }
+  }, [range, attempt])
+
+  useEffect(() => {
+    const load = (): void => void window.cove.accountsList().then(setAccounts)
+    load()
+    void window.cove.accountsRefreshUsage().then(load)
+    return window.cove.onAccountsChanged?.(load)
+  }, [])
+
+  const metered = accounts
+    ? (['claude', 'codex', 'antigravity'] as AgentProvider[]).flatMap((p) =>
+        (accounts[p] ?? [])
+          .filter((a: Account) => a.usage && !a.needsAuth && a.usage.windows.length > 0)
+          .map((a: Account) => ({ provider: p, account: a }))
+      )
+    : []
+
+  if (failed) {
+    return (
+      <section className="settings-section settings-stats">
+        <div className="settings-stats-empty">
+          <p>Couldn&rsquo;t load your statistics.</p>
+          <button
+            className="settings-agent-btn ghost"
+            onClick={() => {
+              setFailed(false)
+              setAttempt((n) => n + 1)
+            }}
+          >
+            Try again
+          </button>
+        </div>
+      </section>
+    )
+  }
+  if (!dash) {
+    return (
+      <section className="settings-section settings-stats">
+        <div className="settings-stats-empty">Counting…</div>
+      </section>
+    )
+  }
+
+  const hasTokens = dash.spark.some((s) => s.tokens > 0)
+  const maxSpark = Math.max(1, ...dash.spark.map((s) => s.tokens))
+  const maxHour = Math.max(1, ...dash.hours)
+  const maxWeekday = Math.max(0.1, ...dash.weekdayAvg)
+  const tiles: { n: React.ReactNode; l: string }[] = [
+    { n: dash.turnsToday.toLocaleString(), l: 'Turns today' },
+    {
+      n: (
+        <>
+          {dash.trends.turnsWeek.toLocaleString()}
+          <Trend cur={dash.trends.turnsWeek} prev={dash.trends.turnsPrevWeek} />
+        </>
+      ),
+      l: 'Turns in 7 days'
+    },
+    { n: dash.tasksToday.toLocaleString(), l: 'Tasks done today' },
+    {
+      n: `${dash.streak} ${dash.streak === 1 ? 'day' : 'days'}`,
+      l: `Streak · best ${dash.longestStreak}`
+    },
+    {
+      n: (
+        <>
+          {dash.activeDays30}
+          <span className="dash-stat-sub">/30</span>
+        </>
+      ),
+      l: 'Active days'
+    },
+    {
+      n: (dash.busiestDay?.turns ?? 0).toLocaleString(),
+      l: dash.busiestDay ? `Best day · ${dash.busiestDay.date}` : 'Best day'
+    }
+  ]
+
+  return (
+    <section className="settings-section settings-stats">
+      <div className="settings-stats-tiles">
+        {tiles.map((t) => (
+          <div key={t.l} className="settings-stats-tile">
+            <span className="settings-stats-n">{t.n}</span>
+            <span className="settings-stats-l">{t.l}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="settings-group-label settings-stats-label">
+        <span>Tokens{!hasTokens && <span className="dash-note"> · counting from today</span>}</span>
+        <div className="mode-switch">
+          {[7, 14, 30, 90].map((r) => (
+            <button
+              key={r}
+              className={`mode-switch-btn ${range === r ? 'active' : ''}`}
+              onClick={() => setRange(r)}
+            >
+              {r} days
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="settings-stats-card">
+        <div className="dash-tok-row">
+          <div>
+            <b>{fmtTokens(dash.tokens.today)}</b> today
+          </div>
+          <div>
+            <b>{fmtTokens(dash.tokens.week)}</b> 7 days
+            <Trend cur={dash.trends.tokensWeek} prev={dash.trends.tokensPrevWeek} />
+          </div>
+          <div>
+            <b>{fmtTokens(dash.tokens.month)}</b> 30 days
+          </div>
+          <div>
+            <b>{fmtTokens(dash.totals.tokens)}</b> all time
+          </div>
+        </div>
+        <div className={`dash-spark ${range > 14 ? 'many' : ''}`}>
+          {dash.spark.map((s, i) => (
+            <div
+              key={i}
+              className="dash-spark-col dash-tip"
+              data-tip={`${s.date ? `${s.date} · ` : ''}${fmtTokens(s.tokens)} tokens · ${s.turns} turns`}
+            >
+              <span className="dash-spark-val">
+                {s.tokens > 0 && range <= 14 ? fmtTokens(s.tokens) : ''}
+              </span>
+              <div className="dash-spark-track">
+                <div
+                  className="dash-spark-bar"
+                  style={{ height: `${Math.max(3, (s.tokens / maxSpark) * 100)}%` }}
+                />
+              </div>
+              <span className="dash-spark-day">{s.day}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="settings-group-label settings-stats-label">
+        <span>Plan usage</span>
+        <button className="settings-stats-link" onClick={onOpenAgents}>
+          Accounts in Agents
+        </button>
+      </div>
+      <div className="settings-stats-card">
+        {!accounts ? (
+          <div className="settings-stats-empty">Reading your plans…</div>
+        ) : metered.length === 0 ? (
+          <div className="settings-stats-empty">
+            No plan limits to show. They appear here once an agent has run on a signed-in plan.
+          </div>
+        ) : (
+          metered.map(({ provider, account }) => (
+            <div key={account.id} className="settings-stats-account">
+              <div className="settings-stats-account-name">
+                {account.name}
+                <span>{PROVIDER_LABEL[provider]}</span>
+              </div>
+              <AccountUsage key={account.usage!.at} usage={account.usage!} />
+            </div>
+          ))
+        )}
+      </div>
+
+      {dash.tokensByProject.length > 0 && (
+        <>
+          <div className="settings-group-label">Tokens by project · 30 days</div>
+          <div className="settings-stats-card">
+            <Bars
+              items={dash.tokensByProject.map((p) => ({ name: p.name, n: p.tokens }))}
+              fmt={fmtTokens}
+              tone="dash-bar-site"
+            />
+          </div>
+        </>
+      )}
+
+      <div className="settings-group-label">Where your attention went · 7 days</div>
+      <div className="settings-stats-card">
+        {dash.attention.length === 0 ? (
+          <div className="settings-stats-empty">Nothing this week yet.</div>
+        ) : (
+          <Bars items={dash.attention.map((a) => ({ name: a.name, n: a.turns }))} />
+        )}
+      </div>
+
+      <div className="settings-group-label">Most turns of all time</div>
+      <div className="settings-stats-card">
+        {dash.attentionAll.length === 0 ? (
+          <div className="settings-stats-empty">No activity recorded yet.</div>
+        ) : (
+          <Bars
+            items={dash.attentionAll.map((a) => ({ name: a.name, n: a.turns }))}
+            tone="dash-bar-alt"
+          />
+        )}
+      </div>
+
+      <div className="settings-group-label">Rhythm</div>
+      <div className="settings-stats-cols">
+        <div className="settings-stats-card">
+          <div className="settings-stats-card-title">Busiest hours · 30 days</div>
+          <div className="dash-hours">
+            {dash.hours.map((n, h) => (
+              <div
+                key={h}
+                className="dash-hour-wrap dash-tip"
+                data-tip={`${String(h).padStart(2, '0')}:00 · ${n} turns`}
+              >
+                <div
+                  className="dash-hour-bar"
+                  style={{ height: `${Math.max(6, (n / maxHour) * 100)}%` }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="dash-hours-axis">
+            <span>0</span>
+            <span>6</span>
+            <span>12</span>
+            <span>18</span>
+            <span>23</span>
+          </div>
+        </div>
+        <div className="settings-stats-card">
+          <div className="settings-stats-card-title">Average turns by weekday · 8 weeks</div>
+          <div className="dash-hours dash-weekdays">
+            {dash.weekdayAvg.map((n, i) => (
+              <div
+                key={i}
+                className="dash-hour-wrap dash-tip"
+                data-tip={`${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} · avg ${n} turns`}
+              >
+                <div
+                  className="dash-hour-bar"
+                  style={{ height: `${Math.max(6, (n / maxWeekday) * 100)}%` }}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="dash-hours-axis">
+            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+              <span key={i}>{d}</span>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="settings-group-label">All time</div>
+      <div className="settings-stats-card">
+        <div className="settings-stats-totals">
+          {(
+            [
+              [dash.totals.turns.toLocaleString(), 'turns'],
+              [dash.totals.messages.toLocaleString(), 'messages'],
+              [dash.totals.tasks.toLocaleString(), 'tasks done'],
+              [dash.totals.chats.toLocaleString(), 'chats'],
+              [dash.totals.projects.toLocaleString(), 'projects'],
+              [fmtTokens(dash.totals.tokens), 'tokens'],
+              [String(dash.avgTurns30), 'turns / active day'],
+              [String(dash.avgMsgsPerChat), 'messages / chat']
+            ] as const
+          ).map(([n, l]) => (
+            <div key={l}>
+              <b>{n}</b>
+              <span>{l}</span>
+            </div>
+          ))}
+        </div>
+        {dash.firstTs && (
+          <div className="dash-since">
+            Since{' '}
+            {new Date(dash.firstTs).toLocaleDateString(undefined, {
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric'
+            })}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
