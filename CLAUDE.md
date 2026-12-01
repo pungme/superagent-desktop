@@ -535,7 +535,7 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   every card's right half). Fixed 28px icon buttons at a fixed place (top 4px, same slim or expanded, so Details
   never moves it), words as `data-tip` tooltips after 500 ms, a catch zone round it so a near miss never opens the
   agent. Nothing is reserved for it at rest: row 1's end fades under it (mask, `--cr-veil`); an expanded card keeps
-  it up with room kept. Row 1 ends on row 2's edge: pill flush right, the progress bar takes what the title leaves.
+  it up with room kept (in a column wider than 460px; narrower, it fades in like the others). Row 1 ends on row 2's edge: pill flush right, the progress bar takes what the title leaves.
   Real data: `e2e/conductor-hover-real.spec.ts` (COVE_PERF_DATA, HOVER_SHOTS, HOVER_TAG, HOVER_W, HOVER_BEFORE +
   COVE_APP_OUT; a streaming stand-in claude, real mouse moves, per-frame metrics and a screencast). Progress is in ONE place: a short
   bar with its number (`ProgressInline`), no bottom-edge bar and no "%" in the meta. Pulses

@@ -262,6 +262,23 @@
     display: none;
   }
 }
+/* A narrow column has no room to keep for it (the title went down to one letter beside the ticket
+   pill): an expanded card there is like the others, its whole title at rest and the toolbar fading
+   in over row 1's end while the pointer is on it. It still never moves. */
+@container cdcol (max-width: 460px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top {
+    padding-right: 0;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr.full:not(.bar-on):not(:has(.cr-actions :focus-visible)):not(:has(.asm-btn.bar.open)) .cr-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr.full.bar-on .cr-top,
+  .cd-list .cd-tree.cards:not(.compact) .cr.full:has(.cr-actions :focus-visible) .cr-top,
+  .cd-list .cd-tree.cards:not(.compact) .cr.full:has(.asm-btn.bar.open) .cr-top {
+    --cr-veil: 1;
+  }
+}
 .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-actions {
   opacity: 1;
   pointer-events: auto;
