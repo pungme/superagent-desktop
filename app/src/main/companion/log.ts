@@ -6,6 +6,7 @@ import { agentBus, listSessions, getSessionOpts } from '../agent'
 import { keepThumbnails } from './attachments'
 import { getWorkspacePath, chatCwd } from '../store'
 import { discoverSkills } from '../skills'
+import { RoutingReceipts } from '../legacy-routing'
 import {
   TranscriptProjector,
   projectLegacyItems,
@@ -43,6 +44,8 @@ export const logBus = new EventEmitter()
 logBus.setMaxListeners(50)
 
 const projectors = new Map<string, TranscriptProjector>()
+// Main's own copy of Conductor receipts for chats no window shows (legacy-routing.ts).
+const routingReceipts = new RoutingReceipts()
 /** Last ~500 events per chat, so a reconnecting phone rarely touches SQLite. */
 const ring = new Map<string, WireEvent[]>()
 const RING_MAX = 500
@@ -365,14 +368,16 @@ export function startCompanionLog(): void {
       // and remember the session so it can be resumed later — with the backend
       // that issued it, since only that one can resume it.
       if (!isOwned(id, owned)) {
-        void appendChatItems(chatId, toLegacyItems(stored.map((e) => e.data))).catch(console.error)
+        // Routing calls wait for their result, so the receipt says what happened.
+        const items = routingReceipts.take(chatId, stored.map((e) => e.data))
+        if (items.length) void appendChatItems(chatId, items).catch(console.error)
         for (const e of stored)
           if (e.data.kind === 'session')
             setChatSession(chatId, e.data.claudeSessionId, getSessionOpts(id)?.provider)
         // A window may be sitting on this chat with an older copy in memory,
         // which it would write back over what the phone just added.
         // appendChatItems broadcasts only after the durable commit.
-      }
+      } else routingReceipts.drop(chatId)
     }
   )
 

@@ -125,6 +125,18 @@ describe('TranscriptProjector', () => {
     expect((out[0] as { summary: string }).summary).toHaveLength(400)
   })
 
+  it("keeps a long routing result's agent mark in its summary", () => {
+    const p = new TranscriptProjector()
+    const text = `Started "${'y'.repeat(900)}". [agent:abc-123]`
+    const out = p.project({
+      type: 'user',
+      message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: text }] }
+    }).persist
+    const summary = (out[0] as { summary: string }).summary
+    expect(summary).toHaveLength(400)
+    expect(summary.endsWith(' [agent:abc-123]')).toBe(true)
+  })
+
   it('carries a screenshot tool_result as an image, bytes returned separately for keepThumbnails', () => {
     const p = new TranscriptProjector()
     const out = p.project({

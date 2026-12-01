@@ -178,7 +178,7 @@ export class TranscriptProjector {
         kind: 'tool_result',
         toolId: block.tool_use_id,
         ok: block.is_error !== true,
-        summary: resultText(block.content).slice(0, 400),
+        summary: clipKeepingAgent(resultText(block.content)),
         ...(pics.length
           ? { images: pics.map((p) => ({ mediaType: p.mediaType, size: base64Bytes(p.data) })) }
           : {})
@@ -187,6 +187,16 @@ export class TranscriptProjector {
     }
     return { persist: out, ...(images.length ? { images } : {}) }
   }
+}
+
+/**
+ * A result's first 400 characters. A routing result names its agent at the END ("[agent:<id>]",
+ * shared/conductor.ts), so a long one keeps that mark: the receipt reads the outcome from it.
+ */
+function clipKeepingAgent(text: string): string {
+  if (text.length <= 400) return text
+  const mark = /\s*(\[agent:[^\]\s]+\])\s*$/.exec(text)
+  return mark ? `${text.slice(0, 400 - mark[1].length - 1)} ${mark[1]}` : text.slice(0, 400)
 }
 
 function resultText(c: unknown): string {
@@ -365,7 +375,18 @@ export type LegacyItem =
         replyTo?: { role: 'user' | 'assistant'; text: string }
       }
     }
-  | { kind: 'tool'; tool: { id: string; name: string; detail: string } }
+  | {
+      kind: 'tool'
+      tool: {
+        id: string
+        name: string
+        detail: string
+        /** A Conductor routing call's target and result (main/legacy-routing.ts). */
+        ref?: { ticket?: number; chatId?: string; title?: string }
+        outcome?: 'pending' | 'ok' | 'failed'
+        why?: string
+      }
+    }
   | { kind: 'diff'; diff: { id: string; file: string; hunks: DiffHunk[] } }
   | { kind: 'thinking'; id: string; text: string }
 

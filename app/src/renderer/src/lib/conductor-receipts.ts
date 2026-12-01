@@ -7,7 +7,7 @@
  * ("[agent:<chat id>]", `agentMark` in shared/conductor.ts). Receipts are judged when the
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
-import { agentIdOf } from '../../../shared/conductor'
+import { routingTool, outcomeOfResult } from '../../../shared/routing-outcome'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
 /** What a receipt row shows: the receipt, a quiet "Not started: why" line, or nothing. */
@@ -23,33 +23,14 @@ export interface ReceiptCall {
   why?: string
 }
 
-const ROUTING =
-  /^mcp__[a-z0-9-]+__(conductor_(?:spawn|send_to|merge|close|adopt|rename|reopen)_session)$/i
-
-/** The routing tool a call is ("conductor_spawn_session"), or null for any other tool. */
-export function routingTool(name: string): string | null {
-  const m = ROUTING.exec(name)
-  return m ? m[1] : null
-}
-
-// Results that name the agent but still say it did not happen (a backend that drops is_error).
-const FAILED_WORDS = /^(?:Not sent:|Session [^\n]*? but the brief was not sent)/
-
-/** A routing call's outcome from its result's text and error flag. */
-export function outcomeOfResult(
-  text: string,
-  isError: boolean
-): { outcome: 'ok' | 'failed'; why?: string } {
-  const named = agentIdOf(text)
-  const clean = text.replace(/\s*\[agent:[^\]\s]+\]/g, '').trim()
-  if (isError || !named || FAILED_WORDS.test(clean))
-    return { outcome: 'failed', why: clean || undefined }
-  return { outcome: 'ok' }
-}
+export { routingTool, outcomeOfResult }
 
 /** A call's outcome, with the rule for transcripts saved before outcomes were kept. */
 export function outcomeOf(c: ReceiptCall): ReceiptOutcome {
   if (c.outcome) return c.outcome
+  // Saved by main for a turn no window showed, before it kept outcomes (main/legacy-routing.ts):
+  // no ref and no outcome says nothing about the call. Unknown is not "Not closed": draw nothing.
+  if (!c.ref) return 'pending'
   // Older transcripts: the result's agent id was copied into ref.chatId only on success
   // (a refused spawn has none). A send whose input named a chat id cannot be told apart.
   return c.ref?.chatId ? 'ok' : 'failed'
