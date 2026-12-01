@@ -496,8 +496,26 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
 - **Opening a Conductor focuses its message box** (2026-12-01): EasyChat focuses Main's composer when Main becomes the chat on screen with no agent open over it (sidebar click, switching projects' Conductors, back from an opened agent, closing Settings) and on `cove:conductor-opened` from `openConductor` (already on screen). Never on a re-render or a notice, and never from a field in use, an open dialog or menu (`mayTakeFocus` in `lib/composer-autofocus.ts`). e2e `conductor-focus.spec.ts`; real data `conductor-focus-real.spec.ts` (COVE_PERF_DATA, FOCUS_SHOTS).
 - Routing (Confirm / Auto) is a pill in Main's composer (`RoutingPill`); the mode is in the Main's briefing.
 - e2e: `conductor.spec.ts` (tools over HTTP; a stand-in `claude` for spawn/send/summary).
-- Sessions that need you also show as Approve / Deny cards inside the Main chat
-  (`ConductorEscalations.tsx`), with Inspect opening that session beside Main.
+- **Permission requests: one request, one look, everywhere** (2026-12-01). Agents' permission
+  requests sit in a strip right above Main's message box (`ConductorEscalations.tsx`, own
+  `approval-strip.css`), in the chat's layout so the transcript gives up the room and stays pinned
+  to its newest message (it used to be pinned at the top, over the conversation). One line (agent
+  name, key, #number, what it wants) with the amber careful tag outside the cut text, "Show command"
+  opening the same two-line preview with Show all (`CommandPreview` in ApprovalAsk.tsx) upward;
+  several waiting: the first shows, "+N more" lists them. The answer is `PermissionButtons.tsx`
+  (`permission-buttons.css`) on the strip, the agent's card (slim and full) and a chat's own
+  request card (`easy-guard`, a normal chat or the agent opened beside Main): **Allow · Deny ·
+  Inspect**, macOS's words, the same pills; the chat card adds a quieter "Allow for this turn".
+  Keys (`lib/approval-keys.ts` + `lib/use-permission-keys.ts`, hints on the buttons and in their
+  tooltips): ⌘↩ Allow, ⌘⌫ Deny (Esc while the request has focus), ⌘I Inspect, ⌘⇧↑/↓ page; only ⌘
+  chords, and a focused field with text keeps its own keys (⌘↩ sends, ⌘⌫ deletes); with nothing
+  pending nothing listens. Picked against #216's sheet (⌥↑/↓ and ⌥⌘↑/↓ and ⌘⇧I are taken there).
+  Where the keys do not reach the request right now the hints stay, faded (`keysLive`): removing
+  them changed the buttons' width under the pointer and the first click into an opened agent
+  missed. Answering any copy announces it (`lib/permission-answered.ts`) and every other copy
+  (strip, card, the chat's card through the store) drops it in the same frame; main settles them
+  all through `resolveGate`. Real data: `e2e/conductor-approval-strip-real.spec.ts` (COVE_PERF_DATA,
+  APPROVAL_SHOTS, APPROVAL_LABEL, APPROVAL_BEFORE + COVE_APP_OUT for an old build).
 - `conductor-live.spec.ts`: a real agent as Main (`CONDUCTOR_AGENTS=claude,codex,antigravity`, `CLAUDE_LIVE=1`): Auto starts a titled session, Confirm asks first, a follow-up routes to the existing session.
 - **Keeps sessions going** (`shared/conductor-keepgoing.ts` judges a worker's last reply: finished / needs the person / continue; `main/conductor-keepgoing.ts` watches turns, waits 2.5 s idle, sends "[Conductor] …continue"). Cap 6 nudges per run (reset when the person writes), stops on 2 no-progress turns or repeated words, per-session switch (`chats.conductorKeepOff`, card button), count `conductorNudges` (+ `conductorNudgedAt`) shown as a quiet "nudged N×" chip on its card, the narrow list and the fleet hover (`nudgeChip`, `NudgeChip.tsx`; tooltip "Stopped early, so the Conductor told it to continue (N×). Last: <time>."), a block tells Main with a `[Superagent]` message. Never nudges a stopped, failed or closed session or one with an open approval. Tests: `conductor-keepgoing.test.ts` (both), `e2e/conductor-keepgoing.spec.ts`.
 - Main acts without asking: the prompt starts with "act on what makes sense"; Confirm/Auto only decide what happens when the target is ambiguous. Titles go through `cleanTitle` (no "Conductor"/project prefix), `conductor_spawn_session` refuses a second session for a ticket id that already has one, `conductor_rename_session` renames.

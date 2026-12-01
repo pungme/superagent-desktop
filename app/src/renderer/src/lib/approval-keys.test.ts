@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { approvalKeyAction, hintOf, tipOf } from './approval-keys'
+
+type Mods = Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>>
+const k = (
+  key: string,
+  mods: Mods = {}
+): Record<string, unknown> & {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+} => ({
+  key,
+  metaKey: false,
+  ctrlKey: false,
+  altKey: false,
+  shiftKey: false,
+  ...mods
+})
+const idle = { typing: false, onStrip: false, several: false }
+
+describe('approval strip keys', () => {
+  it('⌘↩ approves, ⌘⌫ denies, ⌘I inspects', () => {
+    expect(approvalKeyAction(k('Enter', { metaKey: true }), idle)).toBe('approve')
+    expect(approvalKeyAction(k('Backspace', { metaKey: true }), idle)).toBe('deny')
+    expect(approvalKeyAction(k('i', { metaKey: true }), idle)).toBe('inspect')
+    expect(approvalKeyAction(k('I', { metaKey: true }), idle)).toBe('inspect')
+  })
+
+  it('a field with text keeps its own keys: ⌘↩ sends, ⌘⌫ deletes', () => {
+    const typing = { ...idle, typing: true }
+    expect(approvalKeyAction(k('Enter', { metaKey: true }), typing)).toBeNull()
+    expect(approvalKeyAction(k('Backspace', { metaKey: true }), typing)).toBeNull()
+    expect(approvalKeyAction(k('i', { metaKey: true }), typing)).toBeNull()
+  })
+
+  it('never a bare key; Esc only on the strip', () => {
+    expect(approvalKeyAction(k('Enter'), idle)).toBeNull()
+    expect(approvalKeyAction(k('Backspace'), idle)).toBeNull()
+    expect(approvalKeyAction(k('Escape'), idle)).toBeNull()
+    expect(approvalKeyAction(k('Escape'), { ...idle, onStrip: true })).toBe('deny')
+    expect(
+      approvalKeyAction(k('Escape', { shiftKey: true }), { ...idle, onStrip: true })
+    ).toBeNull()
+  })
+
+  it('does not take chords #216 uses', () => {
+    // ⌥↑/↓ move through the agents, ⌥⌘↑/↓ switch projects, ⌘⇧I goes to the newest question.
+    const several = { ...idle, several: true }
+    expect(approvalKeyAction(k('ArrowUp', { altKey: true }), several)).toBeNull()
+    expect(approvalKeyAction(k('ArrowDown', { altKey: true, metaKey: true }), several)).toBeNull()
+    expect(approvalKeyAction(k('I', { metaKey: true, shiftKey: true }), several)).toBeNull()
+    expect(approvalKeyAction(k('Enter', { metaKey: true, shiftKey: true }), several)).toBeNull()
+  })
+
+  it('⌘⇧↑/↓ page only when several wait', () => {
+    expect(approvalKeyAction(k('ArrowDown', { metaKey: true, shiftKey: true }), idle)).toBeNull()
+    const several = { ...idle, several: true }
+    expect(approvalKeyAction(k('ArrowDown', { metaKey: true, shiftKey: true }), several)).toBe(
+      'next'
+    )
+    expect(approvalKeyAction(k('ArrowUp', { metaKey: true, shiftKey: true }), several)).toBe('prev')
+  })
+
+  it('hints and tooltips name the keys', () => {
+    expect(hintOf('approve')).toBe('⌘↩')
+    expect(hintOf('deny')).toBe('⌘⌫')
+    expect(hintOf('inspect')).toBe('⌘I')
+    expect(tipOf('Deny', 'deny')).toContain('Esc')
+  })
+})

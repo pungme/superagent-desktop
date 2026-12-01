@@ -74,6 +74,24 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
     ]
   },
   {
+    // renderer/src/lib/approval-keys.ts: on the Conductor's strip above Main's message box and on
+    // a chat's own request card, wherever the request shows and that chat has the keyboard.
+    title: 'Permission requests',
+    items: [
+      { keys: [['⌘', '↩']], label: 'Allow', when: 'message box empty or not focused' },
+      { keys: [['⌘', '⌫'], ['Esc']], label: 'Deny', when: 'Esc while the request has focus' },
+      { keys: [['⌘', 'I']], label: 'Open the agent that asks', when: 'in the Conductor' },
+      {
+        keys: [
+          ['⌘', '⇧', '↑'],
+          ['⌘', '⇧', '↓']
+        ],
+        label: 'Previous / next request',
+        when: 'when several agents wait'
+      }
+    ]
+  },
+  {
     title: 'Chat',
     items: [
       { keys: [['⌘', 'L'], ['/']], label: 'Focus the message box' },

@@ -15,6 +15,7 @@ import {
 import { useEffect } from 'react'
 import type { TreeGroup, Routine, Chat, GuardrailAsk } from '../../preload'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
+import { announceAnswered, onAnswered } from './lib/permission-answered'
 
 export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
 
@@ -1065,11 +1066,21 @@ export const useStore = create<CoveState>((set, get) => ({
       )
     )
     // Someone/something else settled it (e.g. the main-side timeout) — drop it.
+    // Answered on the Conductor's strip or the agent's card: the chat's own card goes at once.
+    onAnswered(({ requestId }) =>
+      set((s) =>
+        s.guardrailAsks.some((a) => a.requestId === requestId)
+          ? { guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }
+          : {}
+      )
+    )
     window.cove.onGuardrailResolved((requestId) =>
       set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
     )
   },
   resolveGuardrailAsk: (requestId, approve, trustRest) => {
+    // The same request may show on the Conductor's strip and the agent's card: settle them too.
+    announceAnswered(requestId, approve)
     window.cove.guardrailResolve(requestId, approve, trustRest)
     set((s) => ({ guardrailAsks: s.guardrailAsks.filter((a) => a.requestId !== requestId) }))
   },

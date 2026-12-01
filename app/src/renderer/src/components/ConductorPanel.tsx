@@ -63,6 +63,8 @@ import { CardComposer, type CardSent } from './CardComposer'
 import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
+import { announceAnswered, announceUnanswered, onAnswered } from '../lib/permission-answered'
+import { PermissionButtons } from './PermissionButtons'
 import { foldAsk, isFolded, pruneAskFolds, useAskFolds } from '../lib/ask-collapse'
 import { stepClamped } from '../../../shared/shortcut-sheet'
 import {
@@ -308,21 +310,36 @@ export function ConductorPanel({
     setAnswerNow(at)
     setAnswers((a) => ({ ...a, [s.chatId]: { key, text: '', at, failed: why || 'try again' } }))
   }, [])
+  // A permission is ONE request wherever it shows (this card, the strip above Main's message box,
+  // the agent's own chat): any answer in the window marks the card at once (lib/permission-answered).
+  const sessionsRef = useRef<ConductorSession[]>([])
+  useEffect(() => {
+    sessionsRef.current = state?.sessions ?? []
+  })
+  useEffect(
+    () =>
+      onAnswered(({ requestId, allow }) => {
+        const s = sessionsRef.current.find((x) => x.approval?.requestId === requestId)
+        const key = s && requestKey(s)
+        if (!s || !key) return
+        const at = Date.now()
+        setAnswerNow(at)
+        setAnswers((a) => ({ ...a, [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at } }))
+      }),
+    []
+  )
   const answerApproval = useCallback(
     (s: ConductorSession, allow: boolean) => {
       const key = requestKey(s)
       if (!key || !s.approval) return
-      const at = Date.now()
-      setAnswerNow(at)
-      setAnswers((a) => ({
-        ...a,
-        [s.chatId]: { key, text: allow ? 'Allowed' : 'Denied', at }
-      }))
+      const id = s.approval.requestId
+      announceAnswered(id, allow)
       void window.cove
-        .conductorAnswer(workspaceId, s.approval.requestId, allow)
+        .conductorAnswer(workspaceId, id, allow)
         .catch(() => false)
         .then((ok) => {
           if (ok) return
+          announceUnanswered(id)
           setAnswers((a) =>
             a[s.chatId]?.key === key
               ? { ...a, [s.chatId]: { ...a[s.chatId], failed: 'it was already answered' } }
@@ -1055,21 +1072,12 @@ export function ConductorPanel({
         <AgentStateMenu workspaceId={workspaceId} s={s} />
         {ask && s.approval && (
           <span className="cr-ask-btns compact" data-testid="conductor-approval">
-            <button
-              className="cr-approve"
-              data-testid="conductor-approve"
-              title={ask.command || ask.line}
-              onClick={() => answerApproval(s, true)}
-            >
-              Allow
-            </button>
-            <button
-              className="cr-deny"
-              data-testid="conductor-deny"
-              onClick={() => answerApproval(s, false)}
-            >
-              Deny
-            </button>
+            <PermissionButtons
+              compact
+              testid="conductor"
+              onAllow={() => answerApproval(s, true)}
+              onDeny={() => answerApproval(s, false)}
+            />
           </span>
         )}
         <ConductorCardAsk
@@ -1129,9 +1137,7 @@ export function ConductorPanel({
     const askFolded =
       !s.approval && s.status !== 'closed' && !!s.ask && isFolded(folds, s.chatId, s.ask)
     const actionable =
-      !!s.approval ||
-      (!!s.ask && s.status !== 'closed' && !askFolded) ||
-      answered.has(s.chatId)
+      !!s.approval || (!!s.ask && s.status !== 'closed' && !askFolded) || answered.has(s.chatId)
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
@@ -1382,20 +1388,12 @@ export function ConductorPanel({
           <div className="cr-ask" data-testid="conductor-approval">
             <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
             <span className="cr-ask-btns">
-              <button
-                className="cr-approve"
-                data-testid="conductor-approve"
-                onClick={() => answerApproval(s, true)}
-              >
-                Allow
-              </button>
-              <button
-                className="cr-deny"
-                data-testid="conductor-deny"
-                onClick={() => answerApproval(s, false)}
-              >
-                Deny
-              </button>
+              <PermissionButtons
+                testid="conductor"
+                onAllow={() => answerApproval(s, true)}
+                onDeny={() => answerApproval(s, false)}
+                onInspect={() => switchTo(s.chatId)}
+              />
             </span>
           </div>
         )}
@@ -1875,4 +1873,3 @@ export function ConductorPanel({
     </div>
   )
 }
-

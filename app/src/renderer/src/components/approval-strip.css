@@ -1,0 +1,146 @@
+/* The Conductor's approval strip above Main's message box (ConductorEscalations.tsx).
+   In the chat's column layout, so the conversation above gives up its room. */
+.aps {
+  flex: 0 0 auto;
+  margin: 0 12px 8px;
+  padding: 6px 8px 6px 10px;
+  border-radius: 11px;
+  background: rgba(224, 145, 47, 0.1);
+  border: 1px solid rgba(224, 145, 47, 0.38);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: aps-in 140ms ease-out;
+  outline: none;
+}
+.aps:focus-visible,
+.aps:focus-within {
+  border-color: rgba(224, 145, 47, 0.7);
+}
+@keyframes aps-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.aps-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 26px;
+}
+.aps-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f0a840;
+  box-shadow: 0 0 0 3px rgba(240, 168, 64, 0.18);
+}
+/* One line: who, then what it wants; the words are cut, never the buttons. */
+.aps-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+.aps-key {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+}
+.aps-name {
+  font-weight: 600;
+}
+.aps-num {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.aps-say {
+  color: var(--text-secondary);
+}
+.aps-row .aps-careful {
+  flex: none;
+  margin-left: -4px;
+}
+
+.aps-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: none;
+}
+.aps-link,
+.aps-more {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+.aps-link:hover,
+.aps-more:hover,
+.aps-more.on {
+  color: var(--text-primary);
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.aps-more {
+  font-weight: 600;
+  color: #c97f1f;
+}
+[data-theme='dark'] .aps-more {
+  color: #f0b45a;
+}
+
+/* "Show command": the card's own two-line preview, opening upward above the line. */
+.aps-cmd {
+  min-width: 0;
+}
+
+/* "+N more": every waiting request, one line each; a click shows that one. */
+.aps-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 6px;
+  max-height: min(180px, 30vh);
+  overflow: auto;
+  border-bottom: 1px solid rgba(224, 145, 47, 0.25);
+}
+.aps-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.aps-list button:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.aps-list button.on {
+  background: rgba(224, 145, 47, 0.16);
+}
+.aps-list .aps-who {
+  margin-right: 6px;
+}

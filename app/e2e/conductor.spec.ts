@@ -255,6 +255,8 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await expect(
       page.getByTestId('conductor-escalations').getByTestId('approval-careful')
     ).toContainText('publishes')
+    // The command folds behind Show command, which opens it upward above the strip.
+    await page.getByTestId('conductor-escalations').getByTestId('approval-show-command').click()
     await expect(
       page.getByTestId('conductor-escalations').getByTestId('approval-command')
     ).toHaveText('make deploy')
@@ -269,7 +271,7 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
 
       .getByTestId('conductor-inspector-back')
       .click()
-    await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Approve' }).click()
+    await page.getByTestId('conductor-escalations').getByRole('button', { name: 'Allow' }).click()
     expect(await asked3).toContain('allow')
     await expect(page.getByTestId('conductor-escalations')).toHaveCount(0)
     // The side panel is per conversation: bring Sessions back on Main for what follows.

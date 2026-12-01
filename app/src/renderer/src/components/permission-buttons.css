@@ -1,0 +1,118 @@
+/* Allow · Deny · Inspect for an agent's permission request (PermissionButtons.tsx): the same
+   pills on the Conductor's strip, the agent's card and a chat's own request card. */
+.perm-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.perm-btns button {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong, var(--border));
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.perm-btns button:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.perm-btns .perm-allow {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.perm-btns .perm-allow:hover {
+  background: var(--accent);
+  filter: brightness(1.12);
+}
+.perm-btns .perm-extra {
+  border-color: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.perm-btns.compact button {
+  font-size: 11px;
+  padding: 2px 10px;
+}
+/* The key, as a quiet hint on its button. */
+.perm-btns kbd {
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  opacity: 0.55;
+  transition: opacity 120ms;
+}
+.typing .perm-btns kbd,
+.perm-btns.keys-off kbd {
+  opacity: 0.22;
+}
+
+/* A chat's own request card is always a light card (dark under a dark system appearance), with
+   ink of its own, so the pills take its ink rather than the app theme's. */
+.easy-guard .perm-btns button {
+  border-color: #d4d4d8;
+  color: #18181b;
+}
+.easy-guard .perm-btns .perm-allow {
+  background: #18181b;
+  border-color: #18181b;
+  color: #fff;
+}
+.easy-guard .perm-btns .perm-extra {
+  border-color: transparent;
+  color: #52525b;
+}
+.easy-guard .perm-btns button:not(.perm-allow):hover {
+  background: #f4f4f5;
+}
+@media (prefers-color-scheme: dark) {
+  .easy-guard .perm-btns button {
+    border-color: #3f3f46;
+    color: #e4e4e7;
+  }
+  .easy-guard .perm-btns .perm-allow {
+    background: #f4f4f5;
+    border-color: #f4f4f5;
+    color: #18181b;
+  }
+  .easy-guard .perm-btns .perm-extra {
+    color: #a1a1aa;
+  }
+  .easy-guard .perm-btns button:not(.perm-allow):hover {
+    background: #27272a;
+  }
+}
+
+/* The command on a chat's own request card: the same preview as everywhere, in the card's ink. */
+.easy-guard .apx-cmd-wrap {
+  margin: 0 0 12px;
+}
+.easy-guard .apx-cmd {
+  background: #f4f4f5;
+  border-color: #e4e4e7;
+  color: #18181b;
+  font-size: 12px;
+}
+.easy-guard .apx-toggle {
+  color: #52525b;
+}
+@media (prefers-color-scheme: dark) {
+  .easy-guard .apx-cmd {
+    background: #27272a;
+    border-color: #3f3f46;
+    color: #e4e4e7;
+  }
+  .easy-guard .apx-toggle {
+    color: #a1a1aa;
+  }
+}

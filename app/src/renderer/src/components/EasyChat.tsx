@@ -18,6 +18,9 @@ import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
 import { ConductorEscalations } from './ConductorEscalations'
+import { CommandPreview } from './ApprovalAsk'
+import { PermissionButtons } from './PermissionButtons'
+import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
@@ -2756,6 +2759,23 @@ export const EasyChat = memo(function EasyChat({
   // ("The agent needs you": a login, a captcha). Lock only when the card is
   // actually under a browser pane.
   const guardRef = useRef<HTMLDivElement>(null)
+  // Its keys, the same as the Conductor's strip (⌘↩ Allow, ⌘⌫ Deny, Esc on the card), while this
+  // chat has the keyboard.
+  const guardId =
+    myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' && myGuardrailAsk.kind !== 'browser'
+      ? myGuardrailAsk.requestId
+      : null
+  const guardKeys = focused && visible && !!guardId
+  usePermissionKeys({
+    active: guardKeys,
+    requestId: guardId,
+    box: guardRef,
+    act: (a) => {
+      if (!guardId) return
+      if (a === 'approve') resolveGuardrailAsk(guardId, true, false)
+      else if (a === 'deny') resolveGuardrailAsk(guardId, false, false)
+    }
+  })
   const [guardCovered, setGuardCovered] = useState(false)
   useLayoutEffect(() => {
     if (!myGuardrailAsk || !visible) return
@@ -7220,7 +7240,6 @@ export const EasyChat = memo(function EasyChat({
           <button onClick={saveTranscript}>Retry save</button>
         </div>
       )}
-      <ConductorEscalations workspaceId={workspaceId} chatId={chatId} />
       {dragOver && <div className="easy-drop-hint">Drop a file to add it</div>}
       {agentFailed && (
         <div className="easy-error">
@@ -7618,27 +7637,28 @@ export const EasyChat = memo(function EasyChat({
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web or email content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
-          <pre className="easy-guard-preview">{myGuardrailAsk.preview}</pre>
+          <CommandPreview command={myGuardrailAsk.preview} />
           <div className="easy-guard-actions">
-            <button
-              className="easy-guard-deny"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
-            >
-              Deny
-            </button>
-            <div className="easy-guard-spacer" />
-            <button
-              className="easy-guard-once"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
-            >
-              Approve once
-            </button>
-            <button
-              className="easy-guard-trust"
-              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
-            >
-              Approve rest of turn
-            </button>
+            {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
+                Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}
+            <PermissionButtons
+              keys
+              keysLive={guardKeys}
+              testid="guard"
+              onAllow={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
+              onDeny={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
+              extra={
+                <button
+                  type="button"
+                  className="perm-extra"
+                  title="Allow this and anything else it asks until its turn ends"
+                  onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+                  data-testid="guard-allow-turn"
+                >
+                  Allow for this turn
+                </button>
+              }
+            />
           </div>
         </div>
       )}
@@ -7840,6 +7860,9 @@ export const EasyChat = memo(function EasyChat({
         onSend={sendSaved}
         onRemove={(p) => savedPrompts.remove(p.id)}
       />
+      {/* Main: the agents' permission requests sit right above the message box, in the layout,
+          so the conversation gives up the room and nothing covers its last message. */}
+      <ConductorEscalations workspaceId={workspaceId} chatId={chatId} active={focused} />
       <div className="easy-input-row">
         {mentionMatches.length > 0 && (
           <div className="easy-mention-menu">

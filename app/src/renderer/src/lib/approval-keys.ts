@@ -1,0 +1,107 @@
+/**
+ * The keys of the Conductor's approval strip (the agents' permission requests above Main's
+ * message box, ConductorEscalations.tsx). One place for what each key does, what the buttons show
+ * and what the cheat sheet lists.
+ *
+ * Rules (2026-12-01, "also include the keyboard shortcut"):
+ * - Only ⌘ chords, and Esc only while the strip itself has focus: a bare key never answers a
+ *   request while someone types.
+ * - The keys work while the strip shows, the message box focused or not, but a field with text in
+ *   it keeps its own keys: ⌘⏎ then still sends (interrupting the agent), ⌘⌫ deletes to the line
+ *   start, ⌘⇧↑/↓ select. With no request pending nothing here listens, so ⌘⏎ is always Send then.
+ * - Chosen against the cheat sheet of #216 (shared/shortcut-sheet.ts there): ⌥↑/⌥↓ already move
+ *   through the agents while typing, ⌥⌘↑/↓ switch projects, ⌘⇧I goes to the newest question; ⌘I,
+ *   ⌘⌫ and ⌘⇧↑/↓ were free.
+ */
+
+export type ApprovalAction = 'approve' | 'deny' | 'inspect' | 'prev' | 'next'
+
+export interface ApprovalKey {
+  action: ApprovalAction
+  /** As a person reads it, one entry per alternative. */
+  keys: string[][]
+  label: string
+  when?: string
+}
+
+export const APPROVAL_KEYS: readonly ApprovalKey[] = [
+  { action: 'approve', keys: [['⌘', '↩']], label: 'Approve the request' },
+  {
+    action: 'deny',
+    keys: [['⌘', '⌫'], ['Esc']],
+    label: 'Deny the request',
+    when: 'Esc while the request has focus'
+  },
+  { action: 'inspect', keys: [['⌘', 'I']], label: 'Open the agent that asks' },
+  {
+    action: 'prev',
+    keys: [
+      ['⌘', '⇧', '↑'],
+      ['⌘', '⇧', '↓']
+    ],
+    label: 'Previous / next request',
+    when: 'when several agents wait'
+  }
+]
+
+/** The hint a button carries, e.g. "⌘↩". */
+export function hintOf(action: ApprovalAction): string {
+  if (action === 'next') return '⌘⇧↓'
+  if (action === 'prev') return '⌘⇧↑'
+  const k = APPROVAL_KEYS.find((x) => x.action === action)
+  return k ? k.keys[0].join('') : ''
+}
+
+/** A tooltip that names the key(s): "Approve (⌘↩)". */
+export function tipOf(label: string, action: ApprovalAction): string {
+  if (action === 'deny') return `${label} (⌘⌫, or Esc on the request)`
+  return `${label} (${hintOf(action)})`
+}
+
+interface KeyLike {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}
+
+/**
+ * What a key does to the strip, or null. `typing` = the focused field has text in it (its own
+ * keys win); `onStrip` = focus is inside the strip (Esc denies there); `several` = more than one
+ * request waits (paging).
+ */
+export function approvalKeyAction(
+  e: KeyLike,
+  { typing, onStrip, several }: { typing: boolean; onStrip: boolean; several: boolean }
+): ApprovalAction | null {
+  if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)
+    return onStrip ? 'deny' : null
+  if (!e.metaKey || e.ctrlKey || e.altKey || typing) return null
+  if (!e.shiftKey) {
+    if (e.key === 'Enter') return 'approve'
+    if (e.key === 'Backspace') return 'deny'
+    if (e.key.toLowerCase() === 'i') return 'inspect'
+    return null
+  }
+  if (!several) return null
+  if (e.key === 'ArrowUp') return 'prev'
+  if (e.key === 'ArrowDown') return 'next'
+  return null
+}
+
+/** The focused element is a text field with something typed in it. */
+export function fieldHasText(el: Element | null): boolean {
+  if (!el) return false
+  if (el instanceof HTMLTextAreaElement) return el.value.length > 0
+  if (el instanceof HTMLInputElement) {
+    const t = el.type
+    return (
+      (t === 'text' || t === 'search' || t === '' || t === 'url' || t === 'email') &&
+      el.value.length > 0
+    )
+  }
+  if ((el as HTMLElement).isContentEditable)
+    return ((el as HTMLElement).textContent ?? '').length > 0
+  return false
+}
