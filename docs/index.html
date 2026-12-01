@@ -449,6 +449,8 @@
     .det.big b { font-size: 40px; line-height: 1.1; letter-spacing: 0; }
     .det.big span { font-family: var(--display); font-size: 21px; line-height: 1.38095; letter-spacing: 0.011em; max-width: 520px; }
     .det.big .glyph { width: 64px; height: 64px; }
+    .det .bt { display: inline-block; vertical-align: 0.3em; margin-left: 6px; padding: 2px 7px; border-radius: 6px; background: #e4e4e9; font-family: var(--font); font-size: 11px; line-height: 1.3; font-weight: 600; letter-spacing: 0; color: var(--ink-2); }
+    .det[id] { scroll-margin-top: 96px; }
     .keycaps { order: 3; display: flex; gap: 8px; margin-top: auto; padding-top: 32px; }
     .keycaps kbd { font-family: var(--display); font-size: 24px; line-height: 1; font-weight: 500; color: var(--ink); min-width: 52px; height: 52px; padding: 0 12px; border-radius: 12px; background: #fff; display: grid; place-items: center; box-shadow: 0 1px 0 rgba(0, 0, 0, 0.12); }
 
@@ -3507,7 +3509,7 @@
       .rail:hover a span, .rail a:focus-visible span { opacity: 1; transform: none; }
       .rail a span { background: rgba(255, 255, 255, 0.92); padding: 2px 6px; border-radius: 4px; }
     }
-    /* 19 sections: tighten the dots on short windows so the rail never runs off the screen */
+    /* 12 sections: tighten the dots on short windows so the rail never runs off the screen */
     @media (max-height: 760px) { .rail { gap: 10px; } }
     @media (max-height: 560px) { .rail { gap: 6px; } }
     /* phones: no margin to put it in */
@@ -3531,22 +3533,15 @@
 
   <nav class="rail" aria-label="Sections">
     <a href="#start"><span>Conductor</span><i></i></a>
-    <a href="#window"><span>One window</span><i></i></a>
     <a href="#conductor"><span>Main</span><i></i></a>
-    <a href="#agents"><span>Every agent</span><i></i></a>
-    <a href="#build"><span>Browser</span><i></i></a>
     <a href="#worktrees"><span>Worktrees</span><i></i></a>
+    <a href="#build"><span>Browser</span><i></i></a>
     <a href="#simulator"><span>Simulator</span><i></i></a>
-    <a href="#split"><span>Split view</span><i></i></a>
-    <a href="#automation"><span>Automation</span><i></i></a>
     <a href="#phone"><span>The phone</span><i></i></a>
-    <a href="#routines"><span>Routines</span><i></i></a>
-    <a href="#dot"><span>The dot</span><i></i></a>
-    <a href="#computer-use"><span>Computer use</span><i></i></a>
-    <a href="#desk"><span>The Computer</span><i></i></a>
+    <a href="#agents"><span>Every agent</span><i></i></a>
     <a href="#who"><span>vs. the rest</span><i></i></a>
     <a href="#open"><span>Open source</span><i></i></a>
-    <a href="#details"><span>Small things</span><i></i></a>
+    <a href="#details"><span>More</span><i></i></a>
     <a href="#pricing"><span>Pricing</span><i></i></a>
     <a href="#faq"><span>Questions</span><i></i></a>
   </nav>
@@ -3584,19 +3579,6 @@
       </div>
     </section>
 
-    <section id="window" class="feature">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">One window<span class="jp" lang="ja">ひとつの窓</span></p>
-          <h2>A home for your agent.</h2>
-          <p class="intro">One chat that runs all your agents, a real browser, an iOS Simulator, and an iPhone app. All in one Mac window.</p>
-        </div>
-      </div>
-      <div class="shot window-shot">
-        <div class="gfx" id="hero-film" data-g="hero" role="img" aria-label="Animated drawing of the Superagent window: a question is typed, stripe.com opens in the browser pane and then on an iPhone beside it, four chats from four projects glide in side by side, and Command-K finds a chat" style="aspect-ratio:1200/750"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="hero-window.png" alt="" /></noscript></div>
-      </div>
-    </section>
-
     <section id="conductor" class="feature">
       <div class="content">
         <div class="head">
@@ -3611,33 +3593,6 @@
       </div>
     </section>
 
-    <section id="agents" class="feature alt">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Every agent<span class="jp" lang="ja">すべてのエージェント</span></p>
-          <h2>Claude, Codex, Gemini. Never stuck.</h2>
-          <p class="intro">Use Claude Code, Codex, or Antigravity in any chat. When one account hits its limit, the chat moves to your next one, even across agents.</p>
-        </div>
-      </div>
-      <div class="media clip"><div class="gfx" data-g="agents" role="img" aria-label="Animated drawing of Superagent: a chat is working on the pricing page when the Personal Claude account runs out; the chat moves to the Work account at once and keeps working; when Work runs out too it moves to Codex with the conversation so far, and the answer arrives without the work ever stopping" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">Set your account order in Settings &rarr; Agents. Turn on Automatic to switch as soon as a limit hits, or leave it off to confirm with a click. If a single model hits its quota, Superagent steps to the next available model and returns when it resets.</p>
-      </div>
-    </section>
-    <section id="build" class="feature">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Browser<span class="jp" lang="ja">ブラウザ</span></p>
-          <h2>You ask. It builds. You watch.</h2>
-          <p class="intro">Your site opens beside the chat in a real browser the agent can click, scroll, and test itself.</p>
-          <p class="more"><a class="link" href="docs/#browser">Learn more</a></p>
-        </div>
-      </div>
-      <div class="media clip"><div class="gfx" data-g="build" role="img" aria-label="Animated drawing of Superagent: you ask for the Sign up button to be blue, and the shop page in the browser beside the chat changes" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/build.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">A built-in Chromium browser with DevTools, live reload, and your signed-in sessions.</p>
-      </div>
-    </section>
     <section id="worktrees" class="feature alt">
       <div class="content">
         <div class="head">
@@ -3652,7 +3607,23 @@
         <p class="note">Each chat gets its own git worktree. Your main folder stays untouched until you click Keep changes.</p>
       </div>
     </section>
-    <section id="simulator" class="feature">
+
+    <section id="build" class="feature">
+      <div class="content">
+        <div class="head">
+          <p class="eyebrow">Browser<span class="jp" lang="ja">ブラウザ</span></p>
+          <h2>You ask. It builds. You watch.</h2>
+          <p class="intro">Your site opens beside the chat in a real browser the agent can click, scroll, and test itself.</p>
+          <p class="more"><a class="link" href="docs/#browser">Learn more</a></p>
+        </div>
+      </div>
+      <div class="media clip"><div class="gfx" data-g="build" role="img" aria-label="Animated drawing of Superagent: you ask for the Sign up button to be blue, and the shop page in the browser beside the chat changes" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/build.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="content">
+        <p class="note">A built-in Chromium browser with DevTools, live reload, and your signed-in sessions.</p>
+      </div>
+    </section>
+
+    <section id="simulator" class="feature alt">
       <div class="content">
         <div class="head">
           <p class="eyebrow">iOS Simulator<span class="jp" lang="ja">シミュレーター</span></p>
@@ -3666,34 +3637,8 @@
         <p class="note">Uses the Simulator included with Xcode. Nothing else to install.</p>
       </div>
     </section>
-    <section id="split" class="feature alt">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Split view<span class="jp" lang="ja">分割表示</span><span class="beta">Beta</span></p>
-          <h2>Eight agents. One window.</h2>
-          <p class="intro">Chats from any project, side by side, working at the same time.</p>
-        </div>
-      </div>
-      <div class="media clip"><div class="gfx" data-g="split" role="img" aria-label="Animated drawing of split view: chats from different projects glide into the window one by one until there are four side by side" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/split.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">⌘-click or drag chats from the sidebar or ⌘K. Resize, reorder, or expand any pane. Layouts stay saved in the sidebar, and ⌘1&ndash;8 switches between them. Up to eight on Mac, four on iPad.</p>
-      </div>
-    </section>
-    <section id="automation" class="feature">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Browser automation<span class="jp" lang="ja">自動操作</span></p>
-          <h2>It does the clicking.</h2>
-          <p class="intro">On the sites you&rsquo;re signed in to, your agent reads pages, fills forms, and handles repetitive work.</p>
-          <p class="more"><a class="link" href="docs/#browser">Learn more</a></p>
-        </div>
-      </div>
-      <div class="media clip"><div class="gfx" data-g="automation" role="img" aria-label="Animated drawing of browser automation: the agent works down a signed-in inbox, replying to each message in turn while the count goes up" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">Runs in its own tab so yours stays untouched. Pause or take over anytime.</p>
-      </div>
-    </section>
-    <section id="phone" class="feature alt">
+
+    <section id="phone" class="feature">
       <div class="content">
         <div class="head">
           <p class="eyebrow">iPhone and iPad<span class="jp" lang="ja">電話</span></p>
@@ -3734,82 +3679,18 @@
         <p class="note">Pair once with a QR code. Chats are end-to-end encrypted through a relay that can&rsquo;t read them, or you can host your own. The same sidebar and pins stay in sync across your Macs, with notifications when the app is closed. iPhone and iPad &middot; iOS&nbsp;26 &middot; Free and open source.</p>
       </div>
     </section>
-    <section id="routines" class="feature">
+
+    <section id="agents" class="feature alt">
       <div class="content">
         <div class="head">
-          <p class="eyebrow">Routines<span class="jp" lang="ja">ルーティン</span></p>
-          <h2>Runs on your schedule.</h2>
-          <p class="intro">Say &ldquo;do this every morning&rdquo; or add a schedule in View &rarr; Routines.</p>
-          <p class="more"><a class="link" href="docs/#board">Learn more</a></p>
+          <p class="eyebrow">Every agent<span class="jp" lang="ja">すべてのエージェント</span></p>
+          <h2>Claude, Codex, Gemini. Never stuck.</h2>
+          <p class="intro">Use Claude Code, Codex, or Antigravity in any chat. When one account hits its limit, the chat moves to your next one, even across agents.</p>
         </div>
       </div>
-      <div class="media clip"><div class="gfx" data-g="routines" role="img" aria-label="Animated drawing of Routines: the clock reaches nine, the Every morning job runs by itself and its chat appears with a dot" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/routines.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media clip"><div class="gfx" data-g="agents" role="img" aria-label="Animated drawing of Superagent: a chat is working on the pricing page when the Personal Claude account runs out; the chat moves to the Work account at once and keeps working; when Work runs out too it moves to Codex with the conversation so far, and the answer arrives without the work ever stopping" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
       <div class="content">
-        <p class="note">Routines run locally whenever Superagent is open.</p>
-      </div>
-    </section>
-    <section id="dot" class="feature alt">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">The dot<span class="jp" lang="ja">点</span><span class="beta">Beta</span></p>
-          <h2>Ask from any app.</h2>
-          <p class="intro">Press ⌥ Space from anywhere on your Mac. It sees what&rsquo;s on screen, answers, or takes action.</p>
-          <p class="more"><a class="link" href="docs/#dot">Learn more</a></p>
-        </div>
-      </div>
-      <div class="media scene" role="img" aria-label="Option-Space opens the dot over another app; a request to go to a chat is typed, and Superagent opens that chat"><div class="scene-fit" aria-hidden="true"><div class="tour-scene" style="--still:-13.6s"><div class="d7-desk">
-<div class="dq-win d9-other"><div class="dq-top"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span class="chrome-title">invoice.tsx &mdash; editor</span></div><div class="dq-code"><span class="ln dk" style="width:38%"></span><span class="ln" style="width:64%"></span><span class="ln" style="width:52%"></span><span class="ln" style="width:70%"></span><span class="ln dk" style="width:30%"></span><span class="ln" style="width:58%"></span><span class="ln" style="width:44%"></span><span class="ln" style="width:66%"></span><span class="ln" style="width:36%"></span><span class="ln dk" style="width:48%"></span><span class="ln" style="width:61%"></span><span class="ln" style="width:40%"></span></div></div>
-<div class="dq-win d9-sa"><div class="dq-top"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span class="chrome-title">Superagent</span></div><div class="d9-body"><div class="d9-side"><div class="d9-grp">Projects</div><div class="d9-row proj"><i class="tpi d"><svg viewBox="0 0 16 16"><path d="M4.5 11.5V7.8a3.5 3.5 0 0 1 7 0v3.7zM3.4 11.5h9.2M7 13.4h2"/></svg></i><span>wepush</span></div><div class="d9-row sub on"><span>e2e test and harness</span><svg class="tag" viewBox="0 0 24 24"><use href="#mk-codex"/></svg></div><div class="d9-row sub"><span>Slow loads on the feed</span><svg class="tag" viewBox="0 0 24 24"><use href="#mk-claude"/></svg></div><div class="d9-row proj"><i class="tpi l"><svg viewBox="0 0 16 16"><rect x="5" y="2.5" width="6" height="11" rx="1.4"/><path d="M7 11.6h2"/></svg></i><span>wepush-portal</span></div><div class="d9-row sub"><span>Pricing page copy</span><svg class="tag" viewBox="0 0 24 24"><use href="#mk-antigravity"/></svg></div></div>
-<div class="d9-chat"><div class="d9-ttl">e2e test and harness<small>wepush &middot; 2 days ago</small></div><div class="d9-msg">Add a harness so the checkout flow runs headless.</div><div class="d9-reply">Done. <code>npm run e2e</code> now boots the app with a seeded shop and runs 14 flows.</div></div></div></div>
-<div class="dq-panel d9-panel"><div class="dq-in">In <span class="dq-chip">Computer &#9662;</span></div><div class="d9-q"><span>go to the wepush chat about e2e testing</span></div>
-<div class="dq-step d9-s1"><i></i>Looking for the chat &middot; e2e testing wepush</div><div class="dq-step d9-s2"><i></i>Opening it</div>
-<div class="dq-ans d9-ans">You&rsquo;re now in <b>e2e test and harness</b>, in wepush.</div><div class="dq-foot d9-foot"><span>Open in Superagent &#8599;</span><span>Clear</span></div></div>
-<div class="d9-keys"><kbd>&#8997;</kbd><kbd>Space</kbd></div>
-<div class="dq-tile d9-tile"><i></i></div>
-</div></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">Nothing is recorded in the background. Answers appear beside the dot, and the chat is saved for later. Turn it on in Settings &rarr; General.</p>
-      </div>
-    </section>
-    <section id="computer-use" class="feature">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">Computer use<span class="jp" lang="ja">コンピューター操作</span><span class="beta">Beta</span></p>
-          <h2>It can use your Mac. Only when you allow it.</h2>
-          <p class="intro">It asks before touching your screen, and asks again for each app. ⌥ Esc stops it immediately.</p>
-          <p class="more"><a class="link" href="docs/#computer">Learn more</a></p>
-        </div>
-      </div>
-      <div class="media scene" role="img" aria-label="The agent asks to use the Mac, is allowed, clicks Export in an invoices app, and stops when a password manager comes on screen"><div class="scene-fit" aria-hidden="true"><div class="tour-scene" style="--still:-14s"><div class="d7-desk">
-<div class="dq-win d10-app"><div class="dq-top"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span class="chrome-title">Invoices &mdash; October</span></div><div class="d10-bar"><span class="d10-btn">Filter</span><span class="d10-btn">Share</span><span class="d10-btn go">Export&hellip;</span></div>
-<div class="d10-table"><div class="d10-tr hd"><span class="ln dk" style="width:40%"></span><span class="ln dk" style="width:50%"></span><span class="ln dk" style="width:60%"></span></div><div class="d10-tr"><span class="ln" style="width:72%"></span><span class="ln" style="width:58%"></span><span class="ln dk" style="width:70%"></span></div><div class="d10-tr"><span class="ln" style="width:55%"></span><span class="ln" style="width:66%"></span><span class="ln dk" style="width:52%"></span></div><div class="d10-tr"><span class="ln" style="width:80%"></span><span class="ln" style="width:44%"></span><span class="ln dk" style="width:64%"></span></div><div class="d10-tr"><span class="ln" style="width:62%"></span><span class="ln" style="width:70%"></span><span class="ln dk" style="width:48%"></span></div><div class="d10-tr"><span class="ln" style="width:48%"></span><span class="ln" style="width:52%"></span><span class="ln dk" style="width:72%"></span></div></div><div class="d10-sheet"><i></i>Exported invoices-october.pdf</div></div>
-<div class="d10-ring"></div>
-<svg class="d10-cursor" viewBox="0 0 16 22" aria-hidden="true"><path d="M1 1v17l4.5-4.2 3 6.6 2.6-1.2-3-6.4H14z"/></svg>
-<div class="d10-pw"><div class="dq-top"><span class="tl r"></span><span class="tl y"></span><span class="tl g"></span><span class="chrome-title">Passwords</span></div><div class="d10-pwrow"><b></b><span class="ln"></span><span>&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span></div><div class="d10-pwrow"><b></b><span class="ln"></span><span>&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span></div><div class="d10-pwrow"><b></b><span class="ln"></span><span>&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span></div><div class="d10-pwrow"><b></b><span class="ln"></span><span>&bull;&bull;&bull;&bull;&bull;&bull;&bull;</span></div></div>
-<div class="dq-panel d10-panel"><div class="dq-in">In <span class="dq-chip">Computer &#9662;</span><span style="margin-left:auto">export this month&rsquo;s invoices</span></div>
-<div class="d10-ask">Use this Mac: see the screen, click and type in your apps, for this task.<small>&#8997; Esc stops it at any time.</small></div>
-<div class="d10-btns"><span>Not now</span><span class="yes">Allow</span></div>
-<div class="d10-using"><span>Using your Mac</span><kbd>&#8997; Esc &middot; Stop</kbd></div>
-<div class="dq-step d10-s1"><i></i>Reading the controls &middot; Invoices</div><div class="dq-step d10-s2"><i></i>Clicking &middot; Export&hellip;</div><div class="dq-step d10-s3"><i></i>Exported invoices-october.pdf</div>
-<div class="d10-stop"><b>Stopped.</b> Passwords is on screen &mdash; off-limits.</div></div>
-<div class="dq-tile d10-tile"><i></i></div>
-</div></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">Off by default until you approve. Password managers, Keychain, and the lock screen are always off-limits.</p>
-      </div>
-    </section>
-    <section id="desk" class="feature alt">
-      <div class="content">
-        <div class="head">
-          <p class="eyebrow">The Computer<span class="jp" lang="ja">机</span></p>
-          <h2>A desk for your agents.</h2>
-          <p class="intro">A desktop inside Superagent, with windows, a dock, and room for several agents at once.</p>
-          <p class="more"><a class="link" href="docs/#computer">Learn more</a></p>
-        </div>
-      </div>
-      <div class="media clip"><div class="gfx" data-g="desk" role="img" aria-label="Animated drawing of the Computer view: a chat, a browser and a calendar open from the dock as windows on the desk, and the chat comes forward" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div><noscript><img src="media/computer.jpg" alt="" /></noscript></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="content">
-        <p class="note">Chat, browser, dashboard, skills, routines, and calendar, each in its own window.</p>
+        <p class="note">Set your account order in Settings &rarr; Agents. Turn on Automatic to switch as soon as a limit hits, or leave it off to confirm with a click. If a single model hits its quota, Superagent steps to the next available model and returns when it resets.</p>
       </div>
     </section>
     <section id="who" class="feature">
@@ -3911,10 +3792,17 @@
     <section id="details" class="feature">
       <div class="content">
         <div class="head">
-          <p class="eyebrow">The small things<span class="jp" lang="ja">小さな事</span></p>
-          <h2>Sweat the small stuff.</h2>
+          <p class="eyebrow">Everything else<span class="jp" lang="ja">ほかにも</span></p>
+          <h2>And so much more.</h2>
         </div>
         <div class="bento">
+          <div class="det w4 big" id="window"><b>One window</b><span>The chat, a real browser, an iOS Simulator and your iPhone, together in one Mac window.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="8" width="40" height="32" rx="5"/><path d="M4 16h40M17 16v24"/></svg></div>
+          <div class="det w2" id="split"><b>Split view <small class="bt">Beta</small></b><span>Up to eight chats from any project, side by side.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="10" width="40" height="28" rx="5"/><path d="M17.3 10v28M30.7 10v28"/></svg></div>
+          <div class="det w2" id="automation"><b>It does the clicking</b><span>On sites you&rsquo;re signed in to, it reads, fills in forms and does the busywork.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 7l21 14-9.5 2.6 5.6 10.2-4.2 2.3-5.6-10.2L14 32z"/></svg></div>
+          <div class="det w2" id="routines"><b>Runs on your schedule</b><span>Say &ldquo;every morning&rdquo; and it runs then, right on your Mac.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 14v10l7 4"/></svg></div>
+          <div class="det w2" id="dot"><b>Ask from any app <small class="bt">Beta</small></b><span>Press &#8997; Space anywhere. It sees the screen and answers or acts.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><circle class="f" cx="24" cy="24" r="6"/></svg></div>
+          <div class="det w3" id="computer-use"><b>It can use your Mac <small class="bt">Beta</small></b><span>Clicks and types in your apps, only after you allow it. &#8997; Esc stops it.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="5" y="7" width="38" height="26" rx="4"/><path d="M17 41h14M24 33v8"/><path d="M18 20l4.5 4.5L31 16"/></svg></div>
+          <div class="det w3" id="desk"><b>A desk for your agents</b><span>A desktop inside Superagent, with windows, a dock and room for several agents at once.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="7" width="40" height="30" rx="4"/><rect x="10" y="12" width="15" height="11" rx="2"/><rect x="21" y="18" width="16" height="12" rx="2"/><path d="M16 42h16"/></svg></div>
           <div class="det w4 big"><b>Survives restarts</b><span>Panes, files, and chats come back where you left them, even after an update.</span><div class="art" aria-hidden="true"><div class="sc"><i class="w a-restart" style="left:0;top:4px;width:190px;height:76px"><em class="b" style="left:16px;top:16px;font-size:12px">Pricing page</em><em class="g" style="left:16px;top:35px">app.tsx &middot; Preview</em><em class="g" style="left:16px;top:52px">3 panes, 2 files</em><i class="d bl" style="right:16px;top:17px"></i></i><svg class="a-turn" style="left:216px;top:18px;width:32px;height:32px" viewBox="0 0 48 48"><path d="M38 24a14 14 0 1 1-4.1-9.9"/><path d="M34.5 6.5v8h-8"/></svg><em class="g a-late" style="left:204px;top:62px;--dl:1.6s">Back as it was</em></div></div></div>
           <div class="det w2"><b>Never steals focus</b><span>Agents finish in the background. The window only comes forward when you ask.</span><div class="art" aria-hidden="true"><div class="sc"><i class="w" style="left:0;top:4px;width:150px;height:58px"><em class="g" style="left:12px;top:11px">notes.md</em><em style="left:12px;top:30px">Ship on Friday</em><i class="a-cur" style="left:89px;top:28px;width:1.5px;height:14px;background:var(--blue)"></i></i><i class="w a-r" style="left:106px;top:0;width:126px;height:26px;box-shadow:0 0 0 0.5px rgba(0,0,0,.14),0 6px 16px -6px rgba(0,0,0,.28)"><i class="d bl" style="left:10px;top:9px"></i><em style="left:24px;top:8px">Finished &middot; Pricing</em></i></div></div></div>
           <div class="det w2"><b>Every task, its own chat</b><span>A spinner while it works, a dot when it&rsquo;s done. Nothing to babysit.</span><div class="art" aria-hidden="true"><div class="sc"><i class="w" style="left:0;top:0;width:190px;height:18px"><i class="sp a-spin" style="left:6px;top:3.5px;width:11px;height:11px"></i><em style="left:24px;top:4px;font-weight:600">Pricing page</em></i><i class="w" style="left:0;top:22px;width:190px;height:18px"><i class="d bl a-pop" style="left:8px;top:5px;width:8px;height:8px"></i><em style="left:24px;top:4px">Fix the login</em></i><i class="w" style="left:0;top:44px;width:190px;height:18px"><i class="d" style="left:8px;top:5px;width:8px;height:8px;background:#c7c7cc"></i><em class="g" style="left:24px;top:4px">Write the docs</em></i></div></div></div>
