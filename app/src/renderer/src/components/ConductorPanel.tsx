@@ -38,6 +38,8 @@ import {
   type ConductorSession
 } from '../../../shared/conductor'
 import { useStore, useOverlayLock } from '../state'
+import { RunningMini, RunningCount } from './RunningMini'
+import { fromWhat, type RunningItem } from '../../../shared/running-mini'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
 import { MacStatus } from './MacStatus'
@@ -274,6 +276,26 @@ export function ConductorPanel({
   const switchTo = useCallback((chatId: string) => {
     setPicked(chatId)
     setInspecting(chatId)
+  }, [])
+  // A chip of the mini "running" row: open the agent, then its docked chat opens that sub-agent's
+  // or task's pill in "Running in background" (EasyChat, cove:show-running). No such pill (it
+  // just finished, or the chat runs elsewhere): the agent is simply open.
+  const openRunning = useCallback((chatId: string, it: RunningItem) => {
+    setPicked(chatId)
+    setInspecting(chatId)
+    let tries = 0
+    const tick = (): void => {
+      if (useStore.getState().dock?.chatId === chatId) {
+        window.dispatchEvent(
+          new CustomEvent('cove:show-running', {
+            detail: { chatId, toolUseId: it.toolUseId, label: it.label, kind: it.kind }
+          })
+        )
+        return
+      }
+      if (++tries < 40) setTimeout(tick, 50)
+    }
+    setTimeout(tick, 80)
   }, [])
   // Opening an agent that needs the person lands on its request: once its chat is docked, the chat
   // scrolls the live ask (or permission prompt) into view and highlights it (EasyChat).
@@ -1017,6 +1039,7 @@ export function ConductorPanel({
               <AgentRef s={s} />
               <span className="cr-title">{title}</span>
               {s.sleeping && <SleepHint />}
+              <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
               <span
                 className={`cd-pill cr-pill ${grp}`}
                 data-testid="conductor-pill"
@@ -1112,7 +1135,8 @@ export function ConductorPanel({
     const doneN = todo.filter((t) => t.status === 'completed').length
     // The live line is the current step only; never the latest message, which is the summary line.
     const step = s.status === 'working' || b?.generating ? b?.step : undefined
-    const agents = b?.what ?? []
+    // Its sub-agents and background tasks by name: main's live list, else what its mounted chat says.
+    const running = s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))
     const full = expanded.has(s.chatId)
     const pics = s.images ?? []
     // The agent's own words: for a working agent the latest sentence it wrote, else its report line.
@@ -1165,7 +1189,6 @@ export function ConductorPanel({
       keepOff ||
       !!s.branch ||
       browserOpen[s.chatId] ||
-      agents.length > 0 ||
       (todo.length > 0 && !!b?.generating)
     return (
       <div
@@ -1216,6 +1239,7 @@ export function ConductorPanel({
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
               {s.sleeping && <SleepHint />}
+              {slim && <RunningCount items={running} />}
               {pillWords && (
                 <span
                   className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${slim && stateShown ? ' reason' : ''}`}
@@ -1260,6 +1284,8 @@ export function ConductorPanel({
                     ))}
                   </span>
                 </span>
+                {/* What runs in the background, by name: the opened strip, mini. */}
+                <RunningMini items={running} onOpen={(it) => openRunning(s.chatId, it)} />
                 {s.hand?.note && (
                   <span
                     className="cr-hand-note"
@@ -1363,12 +1389,6 @@ export function ConductorPanel({
                       </span>
                     )}
                     {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
-                    {agents.length > 0 && (
-                      <span className="cr-chip live">
-                        <i className="cr-live" />
-                        {agents.length} {agents.length === 1 ? 'agent' : 'agents'} working
-                      </span>
-                    )}
                     {nudge && <NudgeChip chip={nudge} />}
                     {keepOff && (
                       <span
@@ -1438,7 +1458,7 @@ export function ConductorPanel({
             <CardDetails
               s={s}
               d={det}
-              what={agents}
+              what={running.map((r) => r.label)}
               shown={doing ? summaryLine(doing) : lineInReport ? '' : fallback}
             />
             {files.length > 0 && (

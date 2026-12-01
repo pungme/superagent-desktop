@@ -220,6 +220,7 @@ import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
+  runningOfChat,
   subAgentsOfChat,
   trackBackground,
   setSleepProbes,
@@ -566,7 +567,7 @@ app.whenReady().then(async () => {
     setTypingProbe((id) => Date.now() - (typedAt.get(id) ?? 0) < 120_000 && !!draftOf(id).trim())
   }
   trackBackground()
-  setBackgroundProbe(backgroundOfChat, subAgentsOfChat)
+  setBackgroundProbe(backgroundOfChat, subAgentsOfChat, runningOfChat)
   // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
   setSleepProbes({
     setting: () => kvGet(SLEEP_KEY),

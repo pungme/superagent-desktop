@@ -1,4 +1,5 @@
 import { spawnCopyPlan } from '../shared/copy-plan'
+import { type RunningItem } from '../shared/running-mini'
 import {
   pickLead,
   stripAgents,
@@ -302,10 +303,17 @@ export function setBulkDeleteProbe(fn: typeof bulkDelete): void {
  * `background_tasks_changed`); handed in by index.ts like the probes above.
  */
 let backgroundOf: (chatId: string) => number = () => 0
-export function setBackgroundProbe(fn: (chatId: string) => number, subAgents?: (chatId: string) => number): void {
+export function setBackgroundProbe(
+  fn: (chatId: string) => number,
+  subAgents?: (chatId: string) => number,
+  running?: (chatId: string) => RunningItem[]
+): void {
   backgroundOf = fn
   if (subAgents) subAgentsOf = subAgents
+  if (running) runningOf = running
 }
+/** The same live work by name: the cards' mini "running" row (shared/running-mini.ts). */
+let runningOf: (chatId: string) => RunningItem[] = () => []
 /** Of those, the sub-agents: while they run the agent is Working, though its own turn ended. */
 let subAgentsOf: (chatId: string) => number = () => 0
 /**
@@ -2274,6 +2282,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keptGoingAt: r.nudgedAt ?? undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
+      running: r.closedAt == null ? nonEmpty(runningOf(r.chatId)) : undefined,
       sleeping:
         sleepingHint({
           live: liveAgent(r.chatId),
@@ -4542,3 +4551,8 @@ export async function startConductorDialog(
   return info
 }
 
+
+/** A list, or nothing: an agent with nothing running carries no field (the phone and the JSON stay small). */
+function nonEmpty<T>(xs: T[]): T[] | undefined {
+  return xs.length ? xs : undefined
+}

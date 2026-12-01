@@ -116,6 +116,7 @@ import {
   type ReceiptRef
 } from './ConductorReceipt'
 import { agentIdOf, stateLabel, type ConductorSession } from '../../../shared/conductor'
+import { runAge, runTitle, type RunningItem } from '../../../shared/running-mini'
 import { agentStatus } from '../../../shared/conductor-state'
 import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
@@ -3828,6 +3829,53 @@ export const EasyChat = memo(function EasyChat({
     return () => window.removeEventListener('cove:show-request', onShow)
   }, [chatId])
 
+  // A chip in the agents list's mini "running" row (RunningMini) opened this agent: open that
+  // sub-agent's or task's pill in "Running in background", so what was clicked is what shows.
+  const runsLiveRef = useRef<{
+    agents: typeof runningAgents
+    tasks: typeof bgTasks
+    extra: RunningItem[]
+  }>({ agents: [], tasks: [], extra: [] })
+  useEffect(() => {
+    const onShow = (e: Event): void => {
+      const d = (e as CustomEvent<{ chatId?: string; toolUseId?: string; label?: string; kind?: string }>)
+        .detail
+      if (!d || d.chatId !== chatId) return
+      setRunsHidden(false)
+      let tries = 0
+      const find = (): void => {
+        const { agents, tasks, extra } = runsLiveRef.current
+        const a =
+          d.kind !== 'task'
+            ? agents.find((x) => (d.toolUseId && x.toolUseId === d.toolUseId) || x.label === d.label)
+            : undefined
+        const t = !a
+          ? tasks.find(
+              (x) =>
+                (d.toolUseId && x.toolUseId === d.toolUseId) ||
+                (!!d.label && (x.description === d.label || x.command === d.label))
+            )
+          : undefined
+        const x =
+          !a && !t
+            ? extra.find(
+                (r) => (d.toolUseId && r.toolUseId === d.toolUseId) || r.label === d.label
+              )
+            : undefined
+        if (a) setControlMenu(`agent-${a.toolUseId}`)
+        else if (x) setControlMenu(`pub-${x.id}`)
+        else if (t) {
+          // The strip shows one pill per group of copies, keyed on the group's head.
+          const head = groupTasks(tasks).find((g) => g.all.includes(t))?.head
+          setControlMenu(`bg-${(head ?? t).toolUseId}`)
+        } else if (++tries < 30) setTimeout(find, 100)
+      }
+      find()
+    }
+    window.addEventListener('cove:show-running', onShow)
+    return () => window.removeEventListener('cove:show-running', onShow)
+  }, [chatId])
+
   // Command palette → Copy prompt link: a superagent:// link that opens this
   // prompt drafted, in this project. What is in the box, else the last thing
   // you sent here.
@@ -5377,6 +5425,21 @@ export const EasyChat = memo(function EasyChat({
           stateWhy: localStatus.why
         })
   const visiblyWorking = visibleStatus?.state === 'working'
+  // Work main sees running for this agent (its live task list, the same the cards' mini row shows)
+  // that this view never saw start: it was opened after the agent started it. Shown in the strip
+  // too, so the opened agent and its card say the same.
+  const extraRuns = useMemo((): RunningItem[] => {
+    const pub = publishedStatus?.running ?? []
+    if (!pub.length) return []
+    return pub.filter(
+      (r) =>
+        !runningAgents.some((a) => !!r.toolUseId && a.toolUseId === r.toolUseId) &&
+        !bgTasks.some(
+          (t) => (!!r.toolUseId && t.toolUseId === r.toolUseId) || (!!t.taskId && t.taskId === r.id)
+        )
+    )
+  }, [publishedStatus, runningAgents, bgTasks])
+  runsLiveRef.current = { agents: runningAgents, tasks: bgTasks, extra: extraRuns }
   const workingLabel = visibleStatus ? stateLabel(visibleStatus) : ''
   const setBusy = useStore((s) => s.setBusy)
   const clearBusy = useStore((s) => s.clearBusy)
@@ -8790,7 +8853,13 @@ export const EasyChat = memo(function EasyChat({
           sleepDurationSec(t.command) != null && !t.description
         const waits = bgTasks.filter(isBareWait)
         const jobs = bgTasks.filter((t) => !isBareWait(t))
-        if (jobs.length === 0 && waits.length === 0 && runningAgents.length === 0) return null
+        if (
+          jobs.length === 0 &&
+          waits.length === 0 &&
+          runningAgents.length === 0 &&
+          extraRuns.length === 0
+        )
+          return null
         const remainMs = waits.length
           ? Math.max(0, ...waits.map((t) => (t.expiresAt ?? now) - now))
           : 0
@@ -8801,7 +8870,8 @@ export const EasyChat = memo(function EasyChat({
         // One quiet action for the strip: copies first (keeps the newest of each),
         // and only when there is no copy, a way to end a crowd of three or more.
         const sweep = dupes.length > 0 ? dupes : jobs.length >= 3 ? jobs : []
-        const count = groups.length + runningAgents.length + (waits.length ? 1 : 0)
+        const count =
+          groups.length + runningAgents.length + extraRuns.length + (waits.length ? 1 : 0)
         if (runsHidden) {
           return (
             <div className="easy-runs collapsed">
@@ -8870,6 +8940,48 @@ export const EasyChat = memo(function EasyChat({
                         </span>
                         <span className="easy-control-item-hint">Ask the agent to kill it</span>
                       </button>
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+            {extraRuns.map((r) => {
+              // Started before this view opened: main's live list names it (no steps or output here).
+              const key = `pub-${r.id}`
+              const age = runAge(r.startedAt, now)
+              return (
+                <div className="easy-control" key={key}>
+                  <button
+                    className={`easy-control-btn ${r.kind === 'agent' ? 'easy-run-agent' : 'easy-run-pill'} ${controlMenu === key ? 'open' : ''}`}
+                    data-testid={r.kind === 'agent' ? 'subagent-pill' : 'bg-pill'}
+                    onClick={() => setControlMenu((m) => (m === key ? null : key))}
+                    title={runTitle(r, now)}
+                  >
+                    {r.kind === 'agent' ? (
+                      <span className="status-spinner easy-run-agent-spin" />
+                    ) : (
+                      <span className="easy-run-dot" />
+                    )}
+                    <span className="easy-control-val">
+                      {r.kind === 'agent' ? `🤖 ${r.label}` : r.label}
+                    </span>
+                    {r.kind === 'task' && age && (
+                      <span className="easy-run-age-inline">{age}</span>
+                    )}
+                  </button>
+                  {controlMenu === key && (
+                    <div
+                      className="easy-control-menu easy-run-menu easy-agent-menu"
+                      data-testid={r.kind === 'agent' ? 'subagent-menu' : 'bg-menu'}
+                    >
+                      <div className="easy-run-head">
+                        <b>{r.label}</b>
+                        {age && <span className="easy-run-age">{age}</span>}
+                      </div>
+                      <div className="easy-run-desc">
+                        {r.kind === 'agent' ? 'Sub-agent' : 'Background task'} started before this
+                        chat was opened, so its steps are not shown here. It is still running.
+                      </div>
                     </div>
                   )}
                 </div>

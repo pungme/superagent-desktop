@@ -10,6 +10,7 @@ import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
 import { STATE_WORD, waitPhrase, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
+import type { RunningItem } from './running-mini'
 import { describeApproval, type ApprovalWords } from './approval-words'
 
 export type ConductorRouting = 'confirm' | 'auto'
@@ -121,6 +122,11 @@ export interface ConductorSession {
    * next message resumes the same conversation. Not a state: the card shows a quiet hint only.
    */
   sleeping?: boolean
+  /**
+   * Its sub-agents and background tasks running now, by name (the reaper's live list; absent when
+   * none). The card's mini "running" row; the opened chat's strip shows the same work.
+   */
+  running?: RunningItem[]
   /** Why Conductor stopped pushing it or left it to the person. */
   keepNote?: string
   /**

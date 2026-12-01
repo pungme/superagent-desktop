@@ -1,0 +1,158 @@
+/* The mini "running" row on an agent's card (RunningMini.tsx): the opened chat's green "Running in
+   background" strip, quieter. Chips: spinner or dot · short name (ellipsis) · age for tasks. */
+
+.rm-fold {
+  --rm-green: #45b46a;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 0.22s cubic-bezier(0.2, 0.7, 0.2, 1),
+    opacity 0.18s;
+  container: rm / inline-size;
+}
+.rm-fold.on {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.rm-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  /* Under the title, like row 2; a hair of room for the chips' borders. */
+  margin-left: 28px;
+  padding: 1px 0;
+}
+.cr-compact .rm-row {
+  margin-left: 0;
+}
+
+.rm-chip,
+.rm-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--rm-green) 22%, var(--border));
+  background: color-mix(in srgb, var(--rm-green) 6%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s;
+}
+.rm-chip {
+  /* Chips share the row; each gives way to an ellipsis rather than pushing the next out. */
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+}
+.rm-more {
+  flex: none;
+  padding: 0 6px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.rm-chip:hover,
+.rm-more:hover,
+.rm-chip:focus-visible,
+.rm-more:focus-visible {
+  outline: none;
+  border-color: color-mix(in srgb, var(--rm-green) 45%, var(--border));
+  background: color-mix(in srgb, var(--rm-green) 12%, transparent);
+  color: var(--text-primary);
+}
+.rm-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rm-age {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Wide enough for two or three chips: the narrow count stays hidden. Narrow (a card in a tight
+   column): the first chip alone, readable, and "+N" for the rest, never three stubs. */
+.rm-more.narrow {
+  display: none;
+}
+@container rm (max-width: 330px) {
+  .rm-chip:not(:first-child),
+  .rm-more.wide {
+    display: none;
+  }
+  .rm-more.narrow {
+    display: inline-flex;
+  }
+  .rm-chip {
+    max-width: none;
+  }
+}
+
+/* A sub-agent: a small ring spinner (transform only, composited). A task: a quiet green dot. */
+.rm-spin {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.4px solid color-mix(in srgb, var(--rm-green) 30%, transparent);
+  border-top-color: var(--rm-green);
+  animation: rm-spin 0.9s linear infinite;
+}
+.rm-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--rm-green) 75%, var(--text-tertiary));
+}
+@keyframes rm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* One-line rows: a tiny green dot and the count. */
+.rm-count {
+  --rm-green: #45b46a;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--rm-green) 70%, var(--text-secondary));
+  font-variant-numeric: tabular-nums;
+}
+.rm-count i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--rm-green);
+}
+
+/* Like every loop in the list: none off screen, none in a hidden window, none for reduced motion. */
+.cr[data-still] .rm-spin {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rm-spin {
+    animation: none;
+  }
+  .rm-fold {
+    transition: none;
+  }
+}

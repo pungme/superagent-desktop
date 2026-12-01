@@ -3,6 +3,12 @@ import { isGenerating, logBus } from './log'
 import { isActive } from '../../shared/conductor-state'
 import { type LiveTask } from '../../shared/bg-tasks'
 import {
+  orderRunning,
+  runningItem,
+  type RunningItem,
+  type TrackedLive
+} from '../../shared/running-mini'
+import {
   SLEEP_KEY,
   sleepAfterMs,
   sleepReason,
@@ -24,7 +30,7 @@ const lastActivity = new Map<string, number>()
  */
 // Keep identities, not separate counters: a finish notification and a replacement
 // list must remove the same child, even when no further parent output arrives.
-const liveTasks = new Map<string, Map<string, { kind?: string; tool?: string }>>()
+const liveTasks = new Map<string, Map<string, TrackedLive>>()
 const taskAliases = new Map<string, Map<string, string>>()
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -40,18 +46,36 @@ export function trackBackground(): void {
     'event',
     ({ id, chatId, event }: { id: string; chatId?: string; event?: Record<string, unknown> }) => {
       if (!event || event.type !== 'system') return
-      const tasks = liveTasks.get(id) ?? new Map<string, { kind?: string; tool?: string }>()
+      const tasks = liveTasks.get(id) ?? new Map<string, TrackedLive>()
       const aliases = taskAliases.get(id) ?? new Map<string, string>()
       const task = typeof event.task_id === 'string' ? event.task_id : undefined
       const tool = typeof event.tool_use_id === 'string' ? event.tool_use_id : undefined
+      const desc = typeof event.description === 'string' ? event.description : undefined
       if (event.subtype === 'background_tasks_changed') {
+        // Replace semantics, but a task that was already live keeps its start time, its tool id
+        // and its name: the cards show how long it has run and open its pill.
+        const before = new Map(tasks)
         tasks.clear()
-        for (const t of (event.tasks as LiveTask[] | undefined) ?? [])
-          if (t.task_id) tasks.set(t.task_id, { kind: t.task_type })
+        for (const t of (event.tasks as LiveTask[] | undefined) ?? []) {
+          if (!t.task_id) continue
+          const was = before.get(t.task_id)
+          tasks.set(t.task_id, {
+            kind: t.task_type ?? was?.kind,
+            tool: was?.tool,
+            description: t.description || was?.description,
+            startedAt: was?.startedAt ?? Date.now()
+          })
+        }
       } else if (event.subtype === 'task_started' && (task || tool)) {
         const key = task ?? tool!
         if (tool) aliases.set(tool, key)
-        tasks.set(key, { kind: String(event.task_type ?? ''), tool })
+        const was = tasks.get(key)
+        tasks.set(key, {
+          kind: String(event.task_type ?? ''),
+          tool,
+          description: desc || was?.description,
+          startedAt: was?.startedAt ?? Date.now()
+        })
       } else if (event.subtype === 'task_notification' && (task || tool)) {
         tasks.delete(task ?? aliases.get(tool!) ?? tool!)
         if (tool) aliases.delete(tool)
@@ -207,6 +231,19 @@ export function subAgentsOfChat(chatId: string): number {
     if (s.chatId === chatId)
       n += [...(liveTasks.get(s.id)?.values() ?? [])].filter((t) => t.kind === 'local_agent').length
   return n
+}
+
+/**
+ * The same live tasks by name, for the cards' mini "running" row (shared/running-mini.ts): sub-agents
+ * first, then background tasks and Monitors, oldest first.
+ */
+export function runningOfChat(chatId: string): RunningItem[] {
+  const now = Date.now()
+  const out: RunningItem[] = []
+  for (const s of listSessions())
+    if (s.chatId === chatId)
+      for (const [id, t] of liveTasks.get(s.id) ?? []) out.push(runningItem(id, t, now))
+  return orderRunning(out)
 }
 
 /** Anything of this chat's agent running (turn or sub-agents): shared/conductor-state.ts `isActive`. */

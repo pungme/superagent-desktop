@@ -16,7 +16,7 @@ vi.mock('../agent', async () => {
   }
 })
 
-const { startReaper, subAgentsOfChat, _resetReaperForTests } = await import('./reaper')
+const { startReaper, subAgentsOfChat, runningOfChat, _resetReaperForTests } = await import('./reaper')
 
 describe('the reaper for chats the phone started', () => {
   beforeEach(() => {
@@ -156,5 +156,66 @@ describe('the reaper for chats the phone started', () => {
         event: { type: 'system', subtype: 'task_notification', task_id }
       })
     expect(subAgentsOfChat('c1')).toBe(0)
+  })
+})
+
+describe('what runs, by name (the cards\' mini running row)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    _resetReaperForTests()
+    h.sessions.length = 0
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('keeps names, tool ids and start times through a replacing list, and drops what ended', () => {
+    startReaper()
+    h.sessions.push({ id: 'p', owned: true, chatId: 'c1' })
+    const sys = (e: Record<string, unknown>): boolean =>
+      h.bus.emit('event', { id: 'p', chatId: 'c1', event: { type: 'system', ...e } })
+    sys({
+      subtype: 'task_started',
+      task_id: 't1',
+      tool_use_id: 'tu1',
+      task_type: 'local_bash',
+      description: 'Wait for rc2 to finish test deploy'
+    })
+    vi.advanceTimersByTime(60_000)
+    sys({
+      subtype: 'task_started',
+      task_id: 'a1',
+      tool_use_id: 'tu2',
+      task_type: 'local_agent',
+      description: 'Refuse join when budget short'
+    })
+    vi.advanceTimersByTime(4 * 60_000)
+    // The full list comes again (no tool ids in it): what was live keeps what it had.
+    sys({
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 't1', task_type: 'local_bash', description: 'Wait for rc2 to finish test deploy' },
+        { task_id: 'a1', task_type: 'local_agent', description: 'Refuse join when budget short' }
+      ]
+    })
+    expect(runningOfChat('c1')).toEqual([
+      {
+        id: 'a1',
+        kind: 'agent',
+        label: 'Refuse join when budget short',
+        startedAt: 1_060_000,
+        toolUseId: 'tu2'
+      },
+      {
+        id: 't1',
+        kind: 'task',
+        label: 'Wait for rc2 to finish test deploy',
+        startedAt: 1_000_000,
+        toolUseId: 'tu1'
+      }
+    ])
+    sys({ subtype: 'task_notification', tool_use_id: 'tu2' })
+    expect(runningOfChat('c1').map((r) => r.id)).toEqual(['t1'])
+    h.bus.emit('exit', { id: 'p', chatId: 'c1' })
+    expect(runningOfChat('c1')).toEqual([])
   })
 })
