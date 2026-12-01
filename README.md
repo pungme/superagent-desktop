@@ -6,7 +6,7 @@
 
 <p align="center"><b>A home for your agent.</b></p>
 
-<p align="center">A free, open-source Mac app for <b>Claude Code</b>, <b>OpenAI Codex</b> and <b>Google Antigravity</b>: a desktop GUI where your AI coding agent works next to a real browser it drives, an iOS Simulator in the window, and your iPhone in the loop. Run several agents in parallel, each on its own git branch. No API key: it runs on the subscription you already have.</p>
+<p align="center">A free, open-source Mac app for <b>Claude Code</b>, <b>OpenAI Codex</b> and <b>Google Antigravity</b>: a desktop GUI where your AI coding agent works next to a real browser it drives, an iOS Simulator in the window, and your iPhone in the loop. One <b>Conductor</b> chat runs a whole team of agents in parallel, each on its own git branch. No API key: it runs on the subscription you already have.</p>
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/pungme/superagent-desktop?label=release&color=1c1d1a" alt="Latest release"></a>
@@ -34,7 +34,9 @@ Your agent already writes the code. Superagent gives it a place to work — and
 gives you a place to watch. Every project is a chat sitting next to the thing
 being built: a real browser on the sites you're already logged into, the files
 it's editing, an iOS Simulator streamed straight into the window. Every chat
-works in its own copy of the project, so nothing collides. And when you leave
+works in its own copy of the project, so nothing collides. And with the
+Conductor, one chat runs them all: you talk to Main, and it starts, briefs and
+keeps track of the agents for you. When you leave
 the desk, the iPhone app follows the conversation and lets you answer the
 agent's questions from anywhere.
 
@@ -48,6 +50,51 @@ Google, then select Antigravity in the chat’s agent picker. Its model picker
 reads the models available to your account.
 
 ![Superagent, a desktop app for Claude Code, Codex and Antigravity: four AI coding agents working side by side in split view, from four projects, with stripe.com open in the built-in browser](docs/hero.png)
+
+---
+
+## Conductor: one chat runs the whole project
+
+Start a Conductor on a project and you get one **Main** chat. You just talk to
+it. Main starts agents for each piece of work and briefs them, each in its own
+copy of the project on its own branch, so they never trip over each other. A
+follow-up goes to the agent already on that job; a new topic gets a new agent.
+
+![The Conductor: the Main chat on the left, the project's agents on the right — one asking a question with its options as buttons, two working with what they run in the background](docs/conductor.png)
+
+- **Live agent cards.** Every agent is a card beside Main, grouped by what it
+  is doing: **Needs you**, **Working**, **Waiting** (and on what: a build slot,
+  CI, a review), **Ready to check**, **Done**. A working card shows its
+  progress and what runs in the background; a Done card says where the work
+  shipped.
+- **Questions become buttons.** When an agent needs a decision, its options
+  show on its card and in Main's chat. One click answers it, wherever you see
+  it.
+- **It checks the work.** Before it proposes landing a change, Main can start
+  an independent reviewer in a fresh copy that builds the app, runs the tests
+  and looks at the screens, then sends what it finds back to the author.
+- **It asks before anything that counts.** Merging, releasing, deploying,
+  sending mail or anything destructive waits for your yes. The rest it just
+  does: routing follow-ups, nudging a stalled agent, holding new work while
+  the Mac is busy.
+- **It remembers.** Decisions and what every agent did are saved, so Main
+  answers from facts after a restart, not from a model's recollection.
+- **From your phone too.** The iPhone app shows the same agents and the same
+  questions, so you can answer one from anywhere.
+
+<table>
+<tr>
+<td width="46%" valign="top">
+
+**Twenty agents, one glance.** The list reads top to bottom: what needs you,
+then what is running, then what waits, what is ready for you to check, and
+what is done. Click a card to open that agent's own chat right there; Main
+stays one click away.
+
+</td>
+<td valign="top"><img src="docs/conductor-dark.png" alt="The agents list in dark mode: two working agents with their background tasks, one waiting on App Store review, four ready to check and the finished ones below"></td>
+</tr>
+</table>
 
 ---
 
