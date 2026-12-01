@@ -176,6 +176,7 @@ function workerWorkspace(chatId: string): string | null {
 import { conductorPrompt } from '../shared/conductor'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
+import { withAskRef } from '../shared/ask-link'
 import { imagesInTexts } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
@@ -2497,6 +2498,17 @@ export async function manifestForFresh(info: ConductorInfo): Promise<string> {
 /** A readable digest of the end of a worker's conversation. */
 function digest(chatId: string, turns: number): string {
   const tail = tailChatEvents(chatId, Math.max(20, turns * 12))
+  // Its ask blocks carry the hidden reference Main copies into a relay (shared/ask-link.ts).
+  let ticket: number | null = null
+  try {
+    const info = conductorOfWorker(getDb(), chatId)
+    ticket = info
+      ? (listSessions(getDb(), info.workspaceId, { includeClosed: true }).find((r) => r.chatId === chatId)
+          ?.ticket ?? null)
+      : null
+  } catch {
+    // no number: the relay falls back to matching words
+  }
   const lines: string[] = []
   for (const e of tail) {
     let d: {
@@ -2513,7 +2525,8 @@ function digest(chatId: string, turns: number): string {
       continue
     }
     if (d.kind === 'user') lines.push(`USER: ${(d.text ?? '').slice(0, 500)}`)
-    else if (d.kind === 'assistant') lines.push(`AGENT: ${forConductor(d.text ?? '', 1800)}`)
+    else if (d.kind === 'assistant')
+      lines.push(`AGENT: ${forConductor(withAskRef(d.text ?? '', ticket), 1800)}`)
     else if (d.kind === 'tool')
       lines.push(`  · ${d.name ?? 'tool'} ${(d.detail ?? '').slice(0, 100)}`)
     else if (d.kind === 'tool_result' && d.ok === false)

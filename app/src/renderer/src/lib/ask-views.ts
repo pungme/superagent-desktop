@@ -13,9 +13,12 @@ export interface AskReq {
   chatId: string
   at: number | null
   spec: ChoiceSpec
+  /** The agent's open question (its card). */
+  open?: boolean
 }
 
-const reqKey = (r: AskReq): string => `${r.chatId}|${r.at ?? ''}|${askSig(r.spec)}`
+const reqKey = (r: AskReq): string =>
+  `${r.chatId}|${r.at ?? ''}|${r.open ? 'open' : ''}|${askSig(r.spec)}`
 
 const views = new Map<string, AskView>()
 const mounted = new Map<string, { req: AskReq; subs: Set<() => void> }>()

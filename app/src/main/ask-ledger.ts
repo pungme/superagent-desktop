@@ -14,6 +14,7 @@ import {
   choiceIn,
   leadTicket,
   matchRelayed,
+  parseAskRef,
   mayAnswer,
   type AgentRef,
   type AskRecord,
@@ -62,9 +63,12 @@ export const MAX_RECORDS = 2000
 
 export interface AskRequest {
   chatId: string
-  /** When the message with the ask was written; null when unknown (a card: the agent's open ask). */
+  /** When the message with the ask was written; null when the window does not know (an older
+   *  transcript row with no time, 2026-12-01 #224): the chat log's latest copy of it is used. */
   at: number | null
   spec: ChoiceSpec
+  /** The agent's OPEN question (its card, a phone answering the card): nothing came after it. */
+  open?: boolean
 }
 
 export type AnswerResult =
@@ -129,7 +133,7 @@ export function createAskLedger(deps: LedgerDeps): {
       const w = workers.find((x) => x.chatId === chatOf(saved))
       if (w) return { key: saved, agent: w }
     }
-    const named = leadTicket(req.spec)
+    const named = parseAskRef((req.spec as { ask?: unknown }).ask)?.ticket ?? leadTicket(req.spec)
     const pool = named != null ? workers.filter((w) => w.ticket === named) : workers
     const sources: SourceAsk[] = []
     for (const w of pool)
@@ -195,7 +199,7 @@ export function createAskLedger(deps: LedgerDeps): {
         .pop()
       if (latest) req = { ...req, at: latest.at }
     }
-    const cardLike = asked.at == null
+    const cardLike = asked.open === true
     const ownKey = askKey(req.chatId, req.spec)
     const d = get()
     const own = d.records[ownKey]

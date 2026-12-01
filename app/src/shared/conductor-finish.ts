@@ -1,6 +1,7 @@
 import { judgeReply, endsMidWork } from './conductor-state'
 import { judgeIdle } from './conductor-keepgoing'
 import { imagesInText } from './agent-images'
+import { withAskRef } from './ask-link'
 
 /**
  * Finish reports (2026-11-30, WD-231): the Conductor told the person "#123 is still making the
@@ -168,7 +169,11 @@ export function finishReportText(items: FinishItem[]): string {
     'ask block, relay that block word for word as your own ask block. Before you say done or on main, ' +
     'call conductor_verify for it. Leave out Superagent internals and anything the person already knows.'
   const blocks = items.map((i) => {
-    const lines = [`${label(i)} — ${KIND_WORDS[i.kind]}. Its report:`, excerpt(i.reply, per)]
+    // Its ask block carries the hidden reference Main copies into its relay (shared/ask-link.ts).
+    const lines = [
+      `${label(i)} — ${KIND_WORDS[i.kind]}. Its report:`,
+      excerpt(withAskRef(i.reply, i.ticket), per)
+    ]
     const imgs = i.images.slice(0, pics)
     if (imgs.length) {
       lines.push('Screenshots:')

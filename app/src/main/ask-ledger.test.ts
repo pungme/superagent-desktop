@@ -54,7 +54,7 @@ function world(opts: { failDeliver?: boolean } = {}) {
 }
 
 const copy = { chatId: 'main', at: 2000, spec: RELAYED }
-const card = { chatId: 'w', at: null, spec: OWN }
+const card = { chatId: 'w', at: null, spec: OWN, open: true }
 
 describe('one question across its copies (ask ledger)', () => {
   it('answered on the card → the Conductor copy is answered with that pick, and refuses a click', async () => {
@@ -193,7 +193,7 @@ describe('one question across its copies (ask ledger)', () => {
     w.setOpen(multi)
     w.chats.main = [{ spec: { ...multi, question: '#123 Builds: Which builds?' }, at: 2000 }]
     const l = w.make()
-    await l.answer({ chatId: 'w', at: null, spec: multi }, 'iOS, Android', {
+    await l.answer({ chatId: 'w', at: null, spec: multi, open: true }, 'iOS, Android', {
       via: 'card',
       deliver: true
     })
@@ -207,5 +207,28 @@ describe('one question across its copies (ask ledger)', () => {
       state: 'answered',
       choice: ['iOS', 'Android']
     })
+  })
+})
+
+describe('a copy with no time (newer assistant ids carry none, 2026-12-01 #224)', () => {
+  it('finds its time in the chat log and settles from the agent chat', () => {
+    const w = world()
+    w.chats.w[0].nextText = 'Not yet' // answered on the card, before the app restarted
+    w.setOpen(undefined)
+    const l = w.make()
+    expect(l.viewOf({ chatId: 'main', at: null, spec: RELAYED })).toMatchObject({
+      state: 'answered',
+      choice: ['Not yet']
+    })
+  })
+
+  it('no time and still open: open, and a click goes to the agent once', async () => {
+    const w = world()
+    const l = w.make()
+    const req = { chatId: 'main', at: null, spec: RELAYED }
+    expect(l.viewOf(req).state).toBe('open')
+    expect((await l.answer(req, 'Not yet', { via: 'chat' })).ok).toBe(true)
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'Not yet' }])
+    expect((await l.answer(req, 'Yes, merge and deploy', { via: 'chat' })).ok).toBe(false)
   })
 })

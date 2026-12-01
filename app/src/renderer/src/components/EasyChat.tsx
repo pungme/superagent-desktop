@@ -1965,14 +1965,19 @@ function RowChoices({
   chatId,
   at,
   spec,
+  streaming,
   onAnswer
 }: {
   chatId?: string
+  /** A reply still being written: nothing to claim until it is saved. */
+  streaming?: boolean
   at: number | null
   spec: ChoiceSpec
   onAnswer: (text: string, question?: string) => void
 }): React.JSX.Element {
-  if (!chatId || at == null) return <Choices spec={spec} onAnswer={onAnswer} />
+  // A message with no time (newer assistant ids carry none) is still the same question: main
+  // finds its time in the chat log (2026-12-01, #224's relayed copy stayed open for this).
+  if (!chatId || streaming) return <Choices spec={spec} onAnswer={onAnswer} />
   return <LinkedChoices req={{ chatId, at, spec }} via="chat" aside onAnswer={onAnswer} />
 }
 
@@ -2105,6 +2110,7 @@ const MessageRow = memo(function MessageRow({
             <RowChoices
               key={si}
               chatId={chatId}
+              streaming={!!msg.streaming}
               at={msg.streaming ? null : at}
               spec={seg.ask}
               onAnswer={(a, question) =>

@@ -27,6 +27,61 @@ export function askKey(chatId: string, spec: Pick<ChoiceSpec, 'question' | 'opti
   return `${chatId}#${askSig(spec)}`
 }
 
+/** A short, stable hash of a question's signature (FNV-1a, 8 hex). */
+export function sigHash(sig: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < sig.length; i++) {
+    h ^= sig.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+/**
+ * The hidden reference an agent's ask carries when Main is shown it (`"ask": "224/1a2b3c4d"`): the
+ * agent's number and the hash of its OWN question. Main copies it into its relayed block, so the
+ * copy finds the agent's ask even when Main prefixed, reworded or trimmed the words (2026-12-01,
+ * #224: the copy had no time and stayed open).
+ */
+export function askRef(ticket: number, spec: Pick<ChoiceSpec, 'question' | 'options'>): string {
+  return `${ticket}/${sigHash(askSig(spec))}`
+}
+
+export function parseAskRef(v: unknown): { ticket: number; hash: string } | null {
+  if (typeof v !== 'string') return null
+  const m = /^#?(\d{1,6})\/([0-9a-f]{8})$/.exec(v.trim())
+  return m ? { ticket: Number(m[1]), hash: m[2] } : null
+}
+
+/**
+ * The agent's message as Main is shown it: its LAST ask block gets `"agent"` and `"ask"` (the
+ * reference above), so a relay that copies the block carries them. Nothing else changes.
+ */
+export function withAskRef(text: string, ticket: number | null): string {
+  if (ticket == null || !text.includes('```ask')) return text
+  const re = /```ask\s*\n([\s\S]*?)```/g
+  let last: RegExpExecArray | null = null
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) last = m
+  if (!last) return text
+  let obj: Record<string, unknown>
+  try {
+    obj = JSON.parse(last[1])
+  } catch {
+    return text
+  }
+  if (!obj || !Array.isArray(obj.options)) return text
+  const spec = obj as unknown as ChoiceSpec
+  const tagged = { ...obj, agent: ticket, ask: askRef(ticket, spec) }
+  return (
+    text.slice(0, last.index) +
+    '```ask\n' +
+    JSON.stringify(tagged) +
+    '\n```' +
+    text.slice(last.index + last[0].length)
+  )
+}
+
 /**
  * The Conductor prefixes a relayed question with the agent's number and title
  * ("#123 WD-231 Recommendation score badge: Merge advertiser PR #132 …?"). The question without
@@ -34,13 +89,14 @@ export function askKey(chatId: string, spec: Pick<ChoiceSpec, 'question' | 'opti
  */
 export function stripRelayLead(question: string, title?: string): string {
   let q = question.trim()
-  const m = /^#(\d{1,5})\b\s*/.exec(q)
-  if (!m) return q
-  q = q.slice(m[0].length)
+  const start = q
+  // "#224 ", "WD-231 ", "#123 WD-231 " — the Conductor's id for the agent (number or ticket key).
+  q = q.replace(/^#\d{1,6}\b\s*/, '').replace(/^[A-Z][A-Z0-9]{1,9}-\d{1,6}\b\s*[:\-—–]?\s*/, '')
+  if (q === start) return q
   if (title) {
-    // The title itself (often with a tracker key before it), then ":" / "—" / "-".
-    const t = title.trim()
-    const at = q.toLowerCase().indexOf(t.toLowerCase())
+    // The title itself (its own key removed), then ":" / "—" / "-".
+    const t = title.trim().replace(/^[A-Z][A-Z0-9]{1,9}-\d{1,6}\b\s*[:\-—–]?\s*/, '')
+    const at = t ? q.toLowerCase().indexOf(t.toLowerCase()) : -1
     if (at >= 0 && at < 24) {
       const rest = q.slice(at + t.length).replace(/^\s*[:\-—–]\s*/, '')
       if (rest.length >= 8) return rest
@@ -48,6 +104,12 @@ export function stripRelayLead(question: string, title?: string): string {
   }
   const colon = /^[^:?]{1,90}:\s+/.exec(q)
   return colon && q.length - colon[0].length >= 8 ? q.slice(colon[0].length) : q
+}
+
+/** The ticket key a relayed question opens with ("WD-231 Title: …"), or null. */
+export function leadKey(question: string | undefined): string | null {
+  const m = /^\s*(?:#\d{1,6}\s+)?([A-Z][A-Z0-9]{1,9}-\d{1,6})\b/.exec(question ?? '')
+  return m ? m[1] : null
 }
 
 /** The agent numbers a relayed copy names at its start ("#123 …"), or in an explicit `agent`. */
@@ -88,6 +150,38 @@ export function sameOptions(a: ChoiceSpec, b: ChoiceSpec): boolean {
   return A.every((l, i) => l === B[i])
 }
 
+/** Two labels are the same option: equal, one trimmed from the other, or nearly the same words. */
+function labelAlike(a: string, b: string): boolean {
+  const x = norm(a).replace(/[.,;:!?]+$/, '')
+  const y = norm(b).replace(/[.,;:!?]+$/, '')
+  if (!x || !y) return false
+  if (x === y) return true
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
+  // Trimmed: most of the label kept ("Yes" is not "Yes, merge and deploy").
+  if (long.startsWith(short) && short.length >= 0.6 * long.length) return true
+  const A = words(x)
+  const B = words(y)
+  if (!A.size || !B.size) return false
+  let n = 0
+  for (const w of A) if (B.has(w)) n++
+  return n / Math.max(A.size, B.size) >= 0.75
+}
+
+/**
+ * The options of a relay that may have trimmed or lightly reworded a label: the same number, each
+ * of the copy's labels alike to one of the agent's (one to one).
+ */
+export function alikeOptions(copy: ChoiceSpec, own: ChoiceSpec): boolean {
+  if (copy.options.length !== own.options.length) return false
+  const left = own.options.map((o) => o.label)
+  for (const o of copy.options) {
+    const i = left.findIndex((l) => labelAlike(o.label, l))
+    if (i < 0) return false
+    left.splice(i, 1)
+  }
+  return true
+}
+
 /** An agent's question that a relayed copy may be (`at`: when the agent asked it). */
 export interface SourceAsk {
   chatId: string
@@ -105,18 +199,35 @@ export interface SourceAsk {
  * Newest ask first among one agent's (an agent may ask the same thing twice).
  */
 export function matchRelayed(copy: ChoiceSpec, sources: SourceAsk[]): SourceAsk | null {
-  const named = leadTicket(copy)
-  const pool = named != null ? sources.filter((s) => s.ticket === named) : sources
+  // 1. The hidden reference the agent's ask carried when Main saw it: exact, whatever the wording.
+  const ref = parseAskRef((copy as { ask?: unknown }).ask)
+  if (ref) {
+    const hit = sources
+      .filter((s) => s.ticket === ref.ticket && sigHash(askSig(s.spec)) === ref.hash)
+      .sort((a, b) => b.at - a.at)[0]
+    if (hit) return hit
+  }
+  const named = ref?.ticket ?? leadTicket(copy)
+  // Named by its ticket key instead ("WD-231 Title: …", the Conductor's id when it has one): the
+  // agents whose title carries that key, if any do.
+  const key = named == null ? leadKey(copy.question) : null
+  const keyed = key ? sources.filter((s) => s.title.includes(key)) : []
+  const pool =
+    named != null ? sources.filter((s) => s.ticket === named) : keyed.length ? keyed : sources
   const scored: { s: SourceAsk; score: number }[] = []
   for (const s of pool) {
-    if (!sameOptions(copy, s.spec)) continue
+    const exactOpts = sameOptions(copy, s.spec)
+    if (!exactOpts && !alikeOptions(copy, s.spec)) continue
     const q = norm(stripRelayLead(copy.question ?? '', s.title))
     const own = norm(s.spec.question)
     let score = 0
     if (!q && !own) score = 1
     else if (q && own && (q === own || q.includes(own) || own.includes(q))) score = 1
     else score = likeness(q, own)
-    if (score >= 0.6) scored.push({ s, score })
+    // An agent named by number, with the same (or alike) options: its words may be reworded.
+    const floor = named != null ? 0.45 : 0.6
+    if (score >= floor || (named != null && exactOpts && score >= 0.3))
+      scored.push({ s, score: score + (exactOpts ? 0.01 : 0) })
   }
   if (!scored.length) return null
   scored.sort((a, b) => b.score - a.score || b.s.at - a.s.at)

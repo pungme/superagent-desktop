@@ -7,6 +7,7 @@
 import { ACTIVE_MAX, WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
+import { askRef } from './ask-link'
 import { STATE_WORD, waitPhrase, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
 import { describeApproval, type ApprovalWords } from './approval-words'
@@ -463,7 +464,7 @@ export function buildManifest(input: {
         : '',
       s.summary,
       s.ask
-        ? `ASKS THE PERSON (its options are buttons on its card; relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ask)}`
+        ? `ASKS THE PERSON (its options are buttons on its card; relay it as your own ask block, naming this agent, and send the click back to it): ${JSON.stringify(s.ticket != null ? { ...s.ask, agent: s.ticket, ask: askRef(s.ticket, s.ask) } : s.ask)}`
         : '',
       s.check ? `may need the person, nothing to click on its card (${s.check}): check it` : '',
       s.images?.length
@@ -526,9 +527,10 @@ export const JUDGEMENT_PROMPT = [
     'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
     '(d) Relay an agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
     'same order, word for word, prefixed with its id (the ticket key, else #N) and title; never shorten, merge or reword ' +
-    'options, and never add your own. Add "agent": <its number> to the relayed block (e.g. "agent": 123): ' +
-    'that ties your copy to the agent\'s own question, so answering either one answers both and the ' +
-    'person\'s pick on your copy goes straight to the agent.',
+    'options, and never add your own. Keep the block\'s "agent" and "ask" fields exactly as you were shown ' +
+    'them (e.g. "agent": 224, "ask": "224/1a2b3c4d"); add "agent": <its number> if it has none. They tie ' +
+    'your copy to the agent\'s own question, so answering either one answers both and the person\'s ' +
+    'pick on your copy goes straight to the agent.',
   'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
     'Conductor state block of THIS message, not from memory: one line per open agent, "<its id> Title: what ' +
     'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +
@@ -591,7 +593,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
     // 1b2. Relaying a worker's question.
     'When a worker\'s message ends with an ```ask block (the state block lists it as "ASKS THE PERSON", and ' +
       'conductor_inspect_session shows it as "ASK BLOCK"), relay it: end your message with your own ```ask ' +
-      'block carrying the same options (same labels and hints, same "multiple"), the question prefixed with ' +
+      'block carrying the same options (same labels and hints, same "multiple", the same "agent" and "ask" ' +
+      'fields), the question prefixed with ' +
       'the agent\'s number and title ("#111 monitoring: Go ahead with the fix?"). Never paraphrase it into ' +
       'prose, never tell the person to open the agent to see the options, and never say you cannot see them: ' +
       'call conductor_inspect_session if the options are not in front of you. When the person picks one, ' +

@@ -19,6 +19,13 @@ const OUT = process.env.ASKSYNC_SHOTS
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 const PROJECT = process.env.ASKSYNC_PROJECT ?? 'wepush'
 const TICKET = Number(process.env.ASKSYNC_TICKET ?? 123)
+/** Words of the relayed question that pick out the copy (the screenshot's). */
+const COPY_TEXT = process.env.ASKSYNC_TEXT ?? 'Merge advertiser PR #132'
+/** The option the person chose on the card. */
+const CHOSEN = process.env.ASKSYNC_CHOSEN ?? 'Yes, merge and deploy'
+/** Shots of the copy only (before/after a fix), no live half. */
+const ONLY_COPY = !!process.env.ASKSYNC_ONLY_COPY
+const LABEL = process.env.ASKSYNC_LABEL ?? 'real'
 
 const FAKE = `#!${process.execPath}
 const args = process.argv.slice(2)
@@ -158,7 +165,7 @@ test('real data: the relayed copy of an answered question shows it answered', as
     const copy = page
       .locator('.easy-msg .easy-choices')
       .filter({ hasText: `#${TICKET} ` })
-      .filter({ hasText: 'Merge advertiser PR #132' })
+      .filter({ hasText: COPY_TEXT })
     // A long chat mounts only the rows near the screen: scroll Main's chat up until it is there.
     await page.waitForTimeout(2500)
     const box = await page.locator('textarea.easy-input:visible').first().boundingBox()
@@ -174,12 +181,27 @@ test('real data: the relayed copy of an answered question shows it answered', as
       await page.waitForTimeout(300)
     }
     await expect(copy.first()).toBeVisible({ timeout: 30_000 })
-    await copy.first().evaluate((e) => e.scrollIntoView({ block: 'center' }))
-    await page.waitForTimeout(800)
+    // Into view by wheel, like a person: a programmatic scroll is put back at the end while the
+    // chat is pinned to its newest message.
+    for (let i = 0; i < 60; i++) {
+      const b = await copy.first().boundingBox()
+      if (b && b.y > 140 && b.y + Math.min(b.height, 300) < 820) break
+      await page.mouse.move(box!.x + 100, box!.y - 200)
+      await page.mouse.wheel(0, !b || b.y < 140 ? -150 : 150)
+      await page.waitForTimeout(120)
+    }
+    await page.waitForTimeout(2500)
+    const state = await copy.first().getAttribute('data-testid')
+    console.log('copy state:', state ?? 'open (buttons)')
+    if (ONLY_COPY) {
+      await both(`${LABEL}-copy`)
+      expect(state).toBe('choices-answered')
+      return
+    }
     await expect(copy.first()).toHaveAttribute('data-testid', 'choices-answered', {
       timeout: 15_000
     })
-    await expect(copy.first().getByTestId('choice-chosen')).toHaveText(/Yes, merge and deploy/)
+    await expect(copy.first().getByTestId('choice-chosen')).toHaveText(CHOSEN)
     await expect(copy.first().getByRole('button')).toHaveCount(0)
     console.log('copy line:', await copy.first().getByTestId('choices-settled-line').innerText())
     // Every other relayed ask in view, and what each shows (the #143 / #145 merge questions).

@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  askRef,
   askSig,
   askView,
+  parseAskRef,
+  withAskRef,
   choiceIn,
+  leadKey,
   leadTicket,
   matchRelayed,
   mayAnswer,
@@ -184,5 +188,102 @@ describe('what a copy shows, and the no-double-answer rule (askView, mayAnswer)'
     expect(askSig({ question: "Ship  'it'?", options: [{ label: 'Yes' }] })).toBe(
       askSig({ question: 'ship it?', options: [{ label: 'yes' }] })
     )
+  })
+})
+
+// 2026-12-01: #224 "Simplify landing page", answered on its card; Main's copy stayed open.
+const OWN224: ChoiceSpec = {
+  question:
+    "Landing page: 6 full sections (Conductor, Worktrees, Browser, Simulator, Phone, Every agent), comparison table kept, 6 features moved into the bento, 'One window' and 6 weak bento tiles dropped. Build it?",
+  options: [
+    { label: 'Go with this cut list', hint: 'Includes dropping the 6 weak bento tiles' },
+    { label: 'Change the list', hint: 'Say what to move or keep' },
+    { label: 'Keep the page as it is' }
+  ]
+}
+const COPY224: ChoiceSpec = {
+  ...OWN224,
+  question: `#224 Simplify landing page: ${OWN224.question}`
+}
+const src224 = (over: Partial<SourceAsk> = {}): SourceAsk => ({
+  chatId: 'w224',
+  ticket: 224,
+  title: 'Simplify landing page',
+  spec: OWN224,
+  at: 1796114353251,
+  ...over
+})
+
+describe('#224: the relay is found however Main words it', () => {
+  it('the real copy (number + title prefix, no agent field) links to #224', () => {
+    expect(matchRelayed(COPY224, [src224(), src({ ticket: 223, chatId: 'w223' })])?.chatId).toBe(
+      'w224'
+    )
+  })
+
+  it('the hidden reference survives a reworded, trimmed relay', () => {
+    const shown = withAskRef('Cut list ready.\n\n```ask\n' + JSON.stringify(OWN224) + '\n```', 224)
+    const tagged = JSON.parse(/```ask\n([\s\S]*?)```/.exec(shown)![1])
+    expect(tagged.agent).toBe(224)
+    expect(parseAskRef(tagged.ask)).toEqual({ ticket: 224, hash: expect.any(String) })
+    expect(tagged.ask).toBe(askRef(224, OWN224))
+    const reworded: ChoiceSpec = {
+      question: '#224: Build the simpler landing page with this cut list?',
+      options: [
+        { label: 'Go with this cut list' },
+        { label: 'Change the list' },
+        { label: 'Keep the page' }
+      ],
+      ask: tagged.ask
+    } as ChoiceSpec
+    expect(matchRelayed(reworded, [src224()])?.chatId).toBe('w224')
+  })
+
+  it('without a reference: a lightly reworded question and trimmed labels still match #224', () => {
+    const c: ChoiceSpec = {
+      question:
+        '#224 Simplify landing page: 6 full sections, comparison table kept, 6 features into the bento, One window and 6 weak tiles dropped. Build it?',
+      options: [
+        { label: 'Go with this cut list.' },
+        { label: 'Change the list' },
+        { label: 'Keep the page as is' }
+      ]
+    }
+    expect(matchRelayed(c, [src224()])?.chatId).toBe('w224')
+  })
+
+  it('another agent with the same three labels but another question is not taken', () => {
+    const other = src224({
+      chatId: 'w225',
+      ticket: 225,
+      spec: { ...OWN224, question: 'Ship the pricing page?' }
+    })
+    expect(matchRelayed(COPY224, [other])).toBeNull()
+  })
+
+  it('answered on the card before a restart: the copy reads answered from #224 chat', () => {
+    const v = askView({
+      spec: COPY224,
+      at: 1796114365592,
+      source: {
+        agent: { chatId: 'w224', ticket: 224, title: 'Simplify landing page' },
+        at: 1796114353251,
+        open: false,
+        answerText: 'Go with this cut list'
+      }
+    })
+    expect(v).toMatchObject({ state: 'answered', choice: ['Go with this cut list'] })
+    expect(settledLine(v)).toBe('You chose: Go with this cut list, sent to #224')
+  })
+})
+
+describe('a relay named by its ticket key instead of #N (the prompt since 2026-12-01)', () => {
+  it('"WD-231 Recommendation score badge: …" finds #123 by the key in its title', () => {
+    const c: ChoiceSpec = { ...OWN, question: `WD-231 Recommendation score badge: ${OWN.question}` }
+    const a = src({ title: 'WD-231 Recommendation score badge' })
+    const b = src({ chatId: 'w145', ticket: 145, title: 'WD-240 Something else' })
+    expect(leadKey(c.question)).toBe('WD-231')
+    expect(stripRelayLead(c.question!, a.title)).toBe(OWN.question)
+    expect(matchRelayed(c, [b, a])?.chatId).toBe('w123')
   })
 })

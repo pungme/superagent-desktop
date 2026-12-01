@@ -37,7 +37,7 @@ export function ConductorCardAsk({
 }): React.JSX.Element | null {
   // The agent's open question, as one question across its copies (lib/ask-views.ts): answered or
   // set aside anywhere (its chat, the Conductor's relayed copy, a phone) shows here too.
-  const req = s.ask && s.status !== 'closed' ? { chatId: s.chatId, at: null, spec: s.ask } : null
+  const req = s.ask && s.status !== 'closed' ? { chatId: s.chatId, at: null, spec: s.ask, open: true } : null
   const view = useAskView(req)
   const folds = useAskFolds()
   if (s.status === 'closed') return null

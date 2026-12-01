@@ -117,7 +117,13 @@ export function forgetAsksOf(chatId: string): void {
 
 function spec(v: unknown): ChoiceSpec | null {
   if (!v || typeof v !== 'object') return null
-  const o = v as { question?: unknown; multiple?: unknown; options?: unknown; agent?: unknown }
+  const o = v as {
+    question?: unknown
+    multiple?: unknown
+    options?: unknown
+    agent?: unknown
+    ask?: unknown
+  }
   if (!Array.isArray(o.options) || !o.options.length) return null
   const options = o.options
     .filter(
@@ -134,18 +140,19 @@ function spec(v: unknown): ChoiceSpec | null {
     ...(typeof o.question === 'string' ? { question: o.question.slice(0, 2000) } : {}),
     multiple: o.multiple === true,
     options,
-    ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {})
+    ...(typeof o.agent === 'number' || typeof o.agent === 'string' ? { agent: o.agent } : {}),
+    ...(typeof o.ask === 'string' ? { ask: o.ask.slice(0, 40) } : {})
   } as ChoiceSpec
 }
 
 /** A request from a window or a phone, checked: an unknown shape is no request. */
 export function askRequest(v: unknown): AskRequest | null {
   if (!v || typeof v !== 'object') return null
-  const o = v as { chatId?: unknown; at?: unknown; spec?: unknown }
+  const o = v as { chatId?: unknown; at?: unknown; spec?: unknown; open?: unknown }
   const s = spec(o.spec)
   if (typeof o.chatId !== 'string' || !o.chatId || !s) return null
   const at = typeof o.at === 'number' && Number.isFinite(o.at) ? o.at : null
-  return { chatId: o.chatId, at, spec: s }
+  return { chatId: o.chatId, at, spec: s, ...(o.open === true ? { open: true } : {}) }
 }
 
 const VIA: AskVia[] = ['card', 'chat', 'conductor', 'phone']

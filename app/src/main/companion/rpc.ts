@@ -572,7 +572,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const open = pendingAskOf(p.data.chatId)
         if (open) {
           const { ledger } = await import('../asks')
-          const a = await ledger.answer({ chatId: p.data.chatId, at: null, spec: open }, p.data.text, {
+          const a = await ledger.answer({ chatId: p.data.chatId, at: null, spec: open, open: true }, p.data.text, {
             via: 'phone',
             deliver: true
           })
