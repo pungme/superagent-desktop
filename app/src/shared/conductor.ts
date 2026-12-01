@@ -110,6 +110,11 @@ export interface ConductorSession {
   keptGoingAt?: number
   /** Conductor keeping it going is switched off for this session. */
   keepOff?: boolean
+  /**
+   * Its CLI process is stopped to free memory (idle agents sleep, shared/agent-sleep.ts) and the
+   * next message resumes the same conversation. Not a state: the card shows a quiet hint only.
+   */
+  sleeping?: boolean
   /** Why Conductor stopped pushing it or left it to the person. */
   keepNote?: string
   /**

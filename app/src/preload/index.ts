@@ -1671,6 +1671,8 @@ export interface CoveApi {
   ) => Promise<{ mediaType: string; data: string } | null>
   agentInterrupt: (id: string) => void
   agentStop: (id: string, why?: string) => void
+  /** This chat came on screen or left it (main never puts an agent on screen to sleep). */
+  agentOnScreen: (chatId: string, shown: boolean) => void
   onAgentEvent: (id: string, cb: (event: Record<string, unknown>) => void) => () => void
   /** A prompt that reached this session from somewhere other than this window (the phone). */
   onAgentUser: (
@@ -2430,6 +2432,7 @@ const cove: CoveApi = {
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),
+  agentOnScreen: (chatId, shown) => ipcRenderer.send('agent:on-screen', chatId, shown),
   onAgentEvent: (id, cb) =>
     subscribe(`agent:event:${id}`, (event) => cb(event as Record<string, unknown>)),
   onAgentUser: (id, cb) =>

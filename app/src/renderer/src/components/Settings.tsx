@@ -1,4 +1,5 @@
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
+import { SLEEP_CHOICES_MIN, SLEEP_KEY, sleepLabel, sleepMinutes } from '../../../shared/agent-sleep'
 import { CLEANUP_KEY } from '../lib/dictation'
 import { cue, SOUNDS_KEY } from '../lib/dictation-sounds'
 import { visiblePoll } from '../lib/sight'
@@ -1055,6 +1056,45 @@ function ClaudeCodeUpdates(): React.JSX.Element {
           {checking ? 'Checking…' : 'Check now'}
         </button>
         <Toggle checked={on} onChange={toggle} />
+      </Row>
+    </>
+  )
+}
+
+/**
+ * Idle agents go to sleep (shared/agent-sleep.ts): the minutes, per Mac in localStorage (mirrored
+ * to main's kv, which the sleeper in companion/reaper.ts reads on every tick).
+ */
+function AgentSleep(): React.JSX.Element {
+  const [min, setMin] = useState(() => sleepMinutes(localStorage.getItem(SLEEP_KEY)))
+  const pick = (v: number): void => {
+    localStorage.setItem(SLEEP_KEY, String(v))
+    setMin(v)
+  }
+  return (
+    <>
+      <GroupLabel>Memory</GroupLabel>
+      <Row
+        title="Put idle agents to sleep"
+        desc={
+          min === 0
+            ? 'Every agent keeps its process running until it is closed. Each one holds about 300 MB of memory.'
+            : `An agent with nothing to do for ${sleepLabel(min)} stops its process to free about 300 MB of memory. It keeps its state, its conversation and its copy of the project, and the next message wakes it where it left off. Never while it works, runs something in the background, waits for a build slot or for you to allow something, or while you have it open.`
+        }
+      >
+        <select
+          className="settings-select"
+          aria-label="Put idle agents to sleep after"
+          data-testid="settings-agent-sleep"
+          value={min}
+          onChange={(e) => pick(Number(e.target.value))}
+        >
+          {SLEEP_CHOICES_MIN.map((m) => (
+            <option key={m} value={m}>
+              {m === 0 ? 'Never' : `After ${sleepLabel(m)}`}
+            </option>
+          ))}
+        </select>
       </Row>
     </>
   )
@@ -2315,6 +2355,7 @@ export function Settings({
             <section className="settings-section">
               <AgentsPanel env={env} envChecking={envChecking} onRecheck={checkAgents} />
               <ClaudeCodeUpdates />
+              <AgentSleep />
               <SimulatorCleanup />
               <GroupLabel>New chats</GroupLabel>
               <Row

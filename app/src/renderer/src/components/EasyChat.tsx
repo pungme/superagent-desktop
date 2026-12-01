@@ -110,6 +110,7 @@ import {
 } from './ConductorReceipt'
 import { agentIdOf, stateLabel, type ConductorSession } from '../../../shared/conductor'
 import { agentStatus } from '../../../shared/conductor-state'
+import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
   outcomeOfResult,
   receiptVerdicts,
@@ -763,7 +764,7 @@ interface EasyChatProps {
   hideNewChat?: boolean
   /** Whether this chat's workspace is the one on screen. Background chats stay
       mounted (so switching back is instant) but get their claude process reaped
-      once they've been idle a while — see IDLE_REAP_MS. */
+      once they've been idle a while — see idleReapMs. */
   visible?: boolean
   /**
    * The chat keys, paste, dictation and menu commands go to. The same as
@@ -1183,11 +1184,12 @@ const TOOL_COLLAPSE_MIN = 2
 // picks its map back up.
 const taskStores = new Map<string, Map<string, TodoItem>>()
 
-// How long a backgrounded chat may sit idle before its claude process is reaped.
-// Two minutes (was five: each resident agent is 400+ MB, and a busy day of Conductor
-// sessions filled the swap file). Long enough that flipping between two projects never restarts anything, short
-// enough that a day of clicking around doesn't leave a dozen idle agents resident.
-const IDLE_REAP_MS = 2 * 60 * 1000
+// How long a backgrounded chat may sit idle before its claude process is put to sleep.
+// Two minutes at most (was five: each resident agent is 400+ MB, and a busy day of Conductor
+// sessions filled the swap file). Long enough that flipping between two projects never restarts
+// anything, short enough that a day of clicking around doesn't leave a dozen idle agents resident.
+// Settings → Agents can make it sooner, or Never (shared/agent-sleep.ts `windowSleepMs`).
+const idleReapMs = (): number | null => windowSleepMs(localStorage.getItem(SLEEP_KEY))
 
 // One-liners for Claude's built-in slash commands, so the "/" menu explains each
 // like the terminal does. The session's init event only reports command *names*;
@@ -5098,10 +5100,12 @@ export const EasyChat = memo(function EasyChat({
     // ended its turn to wait for one was reaped five minutes later, the agent
     // died with it, and the report the chat was waiting on never came.
     if (visible || suspended || generating || thinking || bgTasks.length + bgAgents > 0) return
+    const after = idleReapMs()
+    if (after === null) return
     const timer = window.setTimeout(() => {
       const id = agentIdRef.current
       if (!id) return
-      window.cove.agentStop(id, 'chat off screen and idle for two minutes')
+      window.cove.agentStop(id, `chat off screen, asleep: idle ${Math.round(after / 60_000)} min`)
       agentIdRef.current = null
       setReady(false)
       suspendedRef.current = true
@@ -5111,9 +5115,17 @@ export const EasyChat = memo(function EasyChat({
       // — otherwise busy.background stays > 0, which pins this chat mounted for
       // the life of the app with a pill stuck on "running" forever.
       setBgTasks([])
-    }, IDLE_REAP_MS)
+    }, after)
     return () => window.clearTimeout(timer)
   }, [visible, suspended, generating, thinking, bgTasks.length, bgAgents])
+
+  // Tell main whether this chat is on screen: an agent the person has open never goes to sleep,
+  // even one no window owns (a Conductor agent docked beside Main; companion/reaper.ts).
+  useEffect(() => {
+    if (!chatId) return
+    window.cove.agentOnScreen?.(chatId, visible)
+    return () => window.cove.agentOnScreen?.(chatId, false)
+  }, [chatId, visible])
 
   // Actually stop a background job. The app has no direct handle to a job the
   // agent backgrounded (a `&` job has none at all; a run_in_background one is a

@@ -1,0 +1,16 @@
+/* The quiet moon on a sleeping agent's card (SleepHint.tsx). Muted in both themes, never a colour
+   of its own: it is a hint, not a state. */
+.sleep-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-inline-start: 2px;
+  color: var(--text-tertiary);
+  cursor: default;
+}
+.cr:hover .sleep-hint {
+  color: var(--text-secondary, var(--text-tertiary));
+}

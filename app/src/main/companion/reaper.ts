@@ -2,14 +2,20 @@ import { agentBus, listSessions, stopAgent } from '../agent'
 import { isGenerating, logBus } from './log'
 import { isActive } from '../../shared/conductor-state'
 import { type LiveTask } from '../../shared/bg-tasks'
+import {
+  SLEEP_KEY,
+  sleepAfterMs,
+  sleepReason,
+  sleepVerdict,
+  type SleepFacts
+} from '../../shared/agent-sleep'
 
 /**
- * Sessions the phone started have no window to close them. The renderer reaps
- * its own idle chats after five minutes; this does the same for ownerless
- * ones, a little later, so a quick follow-up from the train still lands on a
- * warm session.
+ * Idle agents go to sleep (shared/agent-sleep.ts has the rule). Agents no window owns (the
+ * Conductor's agents, the phone's chats, routines, the dot) are stopped here once idle for the
+ * Settings → Agents time (10 min by default); the window puts its own off-screen chats to sleep.
+ * The next send resumes the same conversation (`sendToChat` → `startAgent` with its session id).
  */
-const IDLE_MS = 10 * 60 * 1000
 const lastActivity = new Map<string, number>()
 /**
  * Background jobs (sub-agents included) each session has running, as its
@@ -63,6 +69,103 @@ export function trackBackground(): void {
   })
 }
 
+/** What the sleeper cannot see from here, handed in by index.ts (no imports: tests mock agent/log). */
+export interface SleepProbes {
+  /** Minutes setting, raw ('cove.agentSleepMin'). */
+  setting: () => string | null | undefined
+  approval: (chatId: string) => boolean
+  slot: (chatId: string) => boolean
+  waitsOnLoad: (chatId: string) => boolean
+  shown: (chatId: string) => boolean
+  resuming: (chatId: string) => boolean
+  /**
+   * The chats among these whose agent still runs a shell command of its own (one `ps`, only when
+   * some agent is about to sleep; shared/agent-sleep.ts `runsOwnShell`).
+   */
+  ownShells?: (chatIds: string[]) => Promise<Set<string>>
+  /** Test runs only (COVE_E2E_SLEEP_MS): the idle time in ms, over the setting's minutes. */
+  afterMs?: () => number | null
+  log?: (line: string) => void
+}
+let probes: SleepProbes = {
+  setting: () => null,
+  approval: () => false,
+  slot: () => false,
+  waitsOnLoad: () => false,
+  shown: () => false,
+  resuming: () => false
+}
+export function setSleepProbes(p: Partial<SleepProbes>): void {
+  probes = { ...probes, ...p }
+}
+export { SLEEP_KEY }
+
+/** Put every idle agent no window owns to sleep. Returns the chats put to sleep (tests, logs). */
+export async function sleepIdleAgents(now = Date.now()): Promise<string[]> {
+  const afterMs = probes.afterMs
+    ? safe(() => probes.afterMs!(), null)
+    : sleepAfterMs(safe(() => probes.setting(), null))
+  if (afterMs === null) return []
+  const due = (s: { id: string; owned: boolean; chatId?: string }, at: number): boolean => {
+    if (s.owned) return false // the window's own: it sleeps them when they leave the screen
+    if (sleptIds.has(s.id)) return false // stopped already, its exit on the way
+    const chat = s.chatId
+    const facts: SleepFacts = {
+      generating: chat ? isGenerating(chat) : false,
+      background: liveTasks.get(s.id)?.size ?? 0,
+      approval: chat ? safe(() => probes.approval(chat), true) : false,
+      slot: chat ? safe(() => probes.slot(chat), true) : false,
+      waitsOnLoad: chat ? safe(() => probes.waitsOnLoad(chat), true) : false,
+      shown: chat ? safe(() => probes.shown(chat), true) : false,
+      resuming: chat ? safe(() => probes.resuming(chat), true) : false,
+      lastActivity: lastActivity.get(s.id) ?? at
+    }
+    if (!lastActivity.has(s.id)) lastActivity.set(s.id, at)
+    return sleepVerdict(facts, at, afterMs).sleep
+  }
+  const candidates = listSessions().filter((s) => due(s, now))
+  if (!candidates.length) return []
+  // Its own shell commands still running (a background run the CLI did not list): stays awake.
+  let shells = new Set<string>()
+  if (probes.ownShells) {
+    try {
+      shells = await probes.ownShells(
+        candidates.map((s) => s.chatId).filter((c): c is string => !!c)
+      )
+    } catch {
+      return [] // could not look: never stop an agent on a guess
+    }
+  }
+  const slept: string[] = []
+  for (const s of candidates) {
+    if (s.chatId && shells.has(s.chatId)) continue
+    // Looked again after the wait: a message or a turn may have come in meanwhile.
+    const still = listSessions().find((x) => x.id === s.id)
+    if (!still || !due(still, now)) continue
+    sleptIds.add(s.id)
+    lastActivity.delete(s.id)
+    stopAgent(s.id, sleepReason(afterMs))
+    if (s.chatId) slept.push(s.chatId)
+  }
+  if (slept.length)
+    probes.log?.(
+      `sleep: ${slept.length} idle agent(s) asleep (${slept.map((c) => c.slice(0, 8)).join(' ')})`
+    )
+  return slept
+}
+
+/** Sessions put to sleep whose exit has not come yet (never stopped twice). */
+const sleptIds = new Set<string>()
+
+/** A probe that throws counts as "keep it awake": never stop an agent on a guess. */
+function safe<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn()
+  } catch {
+    return fallback
+  }
+}
+
 export function startReaper(): void {
   if (timer) return
   trackBackground()
@@ -74,25 +177,13 @@ export function startReaper(): void {
   agentBus.on('user', touch)
   agentBus.on('exit', ({ id }: { id: string }) => {
     lastActivity.delete(id)
+    sleptIds.delete(id)
   })
-  timer = setInterval(() => {
-    const now = Date.now()
-    for (const s of listSessions()) {
-      if (
-        s.owned ||
-        (liveTasks.get(s.id)?.size ?? 0) > 0 ||
-        // A turn in progress is not idle however quiet it is: a long deploy or build prints
-        // nothing for many minutes, and the session was stopped under it.
-        (s.chatId ? isGenerating(s.chatId) : false)
-      )
-        continue
-      const last = lastActivity.get(s.id) ?? now
-      if (now - last > IDLE_MS) {
-        stopAgent(s.id, 'started from the phone and idle for ten minutes')
-        lastActivity.delete(s.id)
-      }
-    }
-  }, 60_000)
+  // A test run looks more often (COVE_E2E_SLEEP_TICK_MS; stripped from a packaged build).
+  timer = setInterval(
+    () => void sleepIdleAgents(),
+    Number(process.env.COVE_E2E_SLEEP_TICK_MS) || 60_000
+  )
   timer.unref?.()
 }
 
@@ -134,6 +225,15 @@ export function _resetReaperForTests(): void {
   tracking = false
   agentBus.removeAllListeners()
   lastActivity.clear()
+  sleptIds.clear()
   liveTasks.clear()
+  probes = {
+    setting: () => null,
+    approval: () => false,
+    slot: () => false,
+    waitsOnLoad: () => false,
+    shown: () => false,
+    resuming: () => false
+  }
   taskAliases.clear()
 }

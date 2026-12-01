@@ -252,7 +252,8 @@ import {
   type WatchAgent,
   type Watcher
 } from './conductor-watches'
-import { describeCond, parseTime, promiseReminderDue, type WatchCond } from '../shared/conductor-watch'
+import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
+import { sleepingHint } from '../shared/agent-sleep'
 import { existsSync, readFileSync } from 'node:fs'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
 import { processLine, stopChoices, stoppedNote, type ListedProc } from '../shared/agent-processes'
@@ -347,6 +348,26 @@ export function setReclaimInfo(i: typeof reclaimInfo): void {
 /** An agent's approval is open (for the reclaimer: it waits on the person, so nothing is freed). */
 export function hasOpenApprovalFor(chatId: string): boolean {
   return approvals.has(chatId) || openApproval(chatId) !== undefined
+}
+
+/**
+ * A Conductor agent whose last word was that it waits for the load or a build slot: the sleeper
+ * keeps it awake, the slot queue sends it on (conductor-watches.ts).
+ */
+let liveAgent: (chatId: string) => boolean = () => true
+/** Whether a chat has a live agent process (agent.ts `findSessionByChat`), handed in by index.ts. */
+export function setLiveAgentProbe(fn: (chatId: string) => boolean): void {
+  liveAgent = fn
+}
+
+export function agentWaitsOnLoad(chatId: string): boolean {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  if (!info) return false
+  const r = listSessions(db, info.workspaceId).find((x) => x.chatId === chatId)
+  if (!r || r.closedAt != null) return false
+  const { state, why } = statusOfRow(r)
+  return waitsOnLoad(state, why)
 }
 
 /** The person is typing to this chat (a fresh draft); handed in by index.ts like the probes above. */
@@ -2180,7 +2201,8 @@ export async function detailsOf(chatId: string): Promise<AgentDetails | null> {
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
   const db = getDb()
   return listSessions(db, info.workspaceId, { includeClosed }).map((r) => {
-    const cwd = getChat(r.chatId)?.cwd ?? null
+    const chatRow = getChat(r.chatId)
+    const cwd = chatRow?.cwd ?? null
     // A closed session every half hour (a merge may land it), an idle one every 5 min, a working one
     // every minute; its agent's writes and turn ends mark it sooner (touchGit, in watchConductor).
     const git = cachedGit(
@@ -2229,6 +2251,13 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keptGoingAt: r.nudgedAt ?? undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
+      sleeping:
+        sleepingHint({
+          live: liveAgent(r.chatId),
+          resumable: !!chatRow?.claudeSessionId,
+          closed: r.closedAt != null,
+          state: state.state
+        }) || undefined,
       account: accountNameOf(r.chatId),
       ...limitStateOf(r.chatId),
       // A check of the combined result keeps its state on the reviewer's own row.

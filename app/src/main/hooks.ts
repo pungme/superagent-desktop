@@ -111,6 +111,13 @@ export function onPhoneAllowedMac(fn: () => void): void {
 }
 
 /** Whether this waiting request can only be allowed at the Mac. */
+/** Any approval of this chat's agent still waits for an answer (the sleeper never stops one then). */
+export function hasPendingGate(chatId: string): boolean {
+  for (const g of pendingGates.values())
+    if (g.sessionId === chatId || getChatIdBySession(g.sessionId) === chatId) return true
+  return false
+}
+
 export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }

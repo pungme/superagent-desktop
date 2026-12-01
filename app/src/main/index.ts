@@ -37,7 +37,7 @@ import {
   screen
 } from 'electron'
 import { setBatteryProbe } from './session-git'
-import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe } from './governor'
+import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
 import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
 import { copyRoot } from './live-data'
@@ -85,7 +85,7 @@ import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
-import { startHookServer, registerHookIpc, hookBus } from './hooks'
+import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { registerAutomationIpc } from './automation'
 import {
   registerAgentIpc,
@@ -117,6 +117,8 @@ import {
   setBulkDeleteProbe,
   setReclaimInfo,
   hasOpenApprovalFor,
+  agentWaitsOnLoad,
+  setLiveAgentProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -180,7 +182,8 @@ import {
   resumesOf,
   resumeFromSnapshot,
   restartTurnStarted,
-  recordInterrupted
+  recordInterrupted,
+  restartPending
 } from './restart-resume'
 import { restartMessage } from '../shared/restart-resume'
 import { agentLog } from './agent-log'
@@ -215,7 +218,16 @@ import {
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently } from './companion/rpc'
-import { backgroundOfChat, subAgentsOfChat, trackBackground } from './companion/reaper'
+import {
+  backgroundOfChat,
+  subAgentsOfChat,
+  trackBackground,
+  setSleepProbes,
+  SLEEP_KEY
+} from './companion/reaper'
+import { chatOnScreen, registerOnScreenIpc } from './on-screen'
+import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
+
 
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
@@ -501,6 +513,7 @@ app.whenReady().then(async () => {
     broadcastToWindows('browser:hands-off', { paneId, on, refused })
   )
   registerAgentIpc()
+  registerOnScreenIpc()
   startMemoryWatch()
   startHealthWatch()
   startCrashRelaunch()
@@ -554,6 +567,33 @@ app.whenReady().then(async () => {
   }
   trackBackground()
   setBackgroundProbe(backgroundOfChat, subAgentsOfChat)
+  // Idle agents sleep (shared/agent-sleep.ts): what the sleeper in companion/reaper.ts cannot see.
+  setSleepProbes({
+    setting: () => kvGet(SLEEP_KEY),
+    approval: (id) => hasOpenApprovalFor(id) || hasPendingGate(id),
+    slot: (id) => gate.stateOf(id) !== null,
+    waitsOnLoad: agentWaitsOnLoad,
+    shown: chatOnScreen,
+    resuming: (id) => restartPending(id),
+    ownShells: (chatIds) =>
+      new Promise((resolve, reject) =>
+        execFile(
+          '/bin/ps',
+          ['-axo', 'pid=,ppid=,args='],
+          { maxBuffer: 16 * 1024 * 1024, timeout: 8000, env: { ...process.env, LC_ALL: 'C' } },
+          (err, out) => {
+            if (err) return reject(err)
+            const rows = parsePsRows(String(out))
+            resolve(new Set(chatIds.filter((c) => runsOwnShell(rows, agentPidsOf(c)))))
+          }
+        )
+      ),
+    // Test-only: COVE_E2E_* is stripped from a packaged build (harden.ts).
+    ...(!app.isPackaged && process.env.COVE_E2E_SLEEP_MS
+      ? { afterMs: () => Number(process.env.COVE_E2E_SLEEP_MS) }
+      : {})
+  })
+  setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   watchConductor(logBus, hookBus)
   // Old finished agents: looked at once a day while the Mac is idle and calm (never at launch, never
   // in a test run).

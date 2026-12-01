@@ -14,6 +14,7 @@ import { AgentIcon } from './AgentIcon'
 import { AgentRef, refColumn } from './AgentRef'
 import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
+import { SleepHint } from './SleepHint'
 import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
 import {
   agentTopic,
@@ -1005,6 +1006,7 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={22} />
               <AgentRef s={s} />
               <span className="cr-title">{title}</span>
+              {s.sleeping && <SleepHint />}
               <span
                 className={`cd-pill cr-pill ${grp}`}
                 data-testid="conductor-pill"
@@ -1201,6 +1203,7 @@ export function ConductorPanel({
               <AgentRef s={s} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
               {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
+              {s.sleeping && <SleepHint />}
               {pillWords && (
                 <span
                   className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${slim && stateShown ? ' reason' : ''}`}
