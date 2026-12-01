@@ -1,0 +1,254 @@
+/* The Conductor, introduced (ConductorIntro.tsx): setting up, the start surface, the sidebar. */
+
+.ci-picture {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  /* The loop is the light app; a frame of its own keeps it a picture of the app in dark too. */
+  background: #fff;
+  box-shadow:
+    0 0 0 1px var(--border-strong),
+    0 12px 32px -12px rgba(0, 0, 0, 0.28);
+  aspect-ratio: 720 / 918;
+}
+/* The list runs on below the frame: it fades out rather than stopping at a cut card. */
+.ci-picture::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  height: 18%;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0), #fff);
+  pointer-events: none;
+}
+.ci-picture.compact {
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 6px 18px -10px rgba(0, 0, 0, 0.3);
+}
+.ci-picture video,
+.ci-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.ci-words {
+  text-align: left;
+}
+.ci-head {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.ci-words.small .ci-head {
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+.ci-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.ci-lines li {
+  position: relative;
+  padding-left: 16px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.ci-words.small .ci-lines {
+  gap: 3px;
+}
+.ci-words.small .ci-lines li {
+  font-size: 12.5px;
+}
+.ci-lines li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+/* Setting up: the Conductor's step. */
+.onboarding-card.conductor-card {
+  width: 780px;
+  text-align: left;
+}
+.conductor-card .cs-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 40px;
+  align-items: center;
+}
+.conductor-card .cs-text {
+  min-width: 0;
+}
+@media (max-width: 860px) {
+  .conductor-card .cs-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conductor-card .ci-picture {
+    max-height: 320px;
+  }
+}
+.conductor-card .onboarding-sub,
+.conductor-card h1 {
+  text-align: left;
+}
+.conductor-card .ci-head {
+  margin-top: 8px;
+  font-size: 30px;
+  line-height: 1.15;
+}
+.conductor-card .ci-lines li {
+  font-size: 14.5px;
+}
+.conductor-card .cs-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 22px;
+}
+.conductor-card .cs-later-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+.conductor-card .cs-later-note kbd,
+.ss-conductor kbd,
+.scs-empty kbd {
+  font-family: inherit;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--group-card);
+}
+.cs-quiet {
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 13px;
+  padding: 10px 14px;
+  border-radius: 9px;
+}
+.cs-quiet:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.cs-err {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #d1495b;
+}
+
+/* The sidebar's Conductor section before any Conductor exists (Sidebar.tsx ConductorEmpty). */
+.sidebar-chats-toggle.as-label {
+  cursor: default;
+}
+.scs-empty {
+  position: relative;
+  margin: 2px 6px 8px;
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--scc-face, var(--group-card));
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.scs-empty b {
+  padding-right: 18px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.scs-empty > span {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.scs-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-tertiary);
+}
+.scs-close:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.scs-start {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12px;
+  font-weight: 500;
+}
+.scs-start:hover {
+  opacity: 0.9;
+}
+.scs-line {
+  margin: 2px 6px 6px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-align: left;
+}
+.scs-line:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.scs-choose {
+  list-style: none;
+  margin: 0 6px 8px;
+  padding: 4px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg-content);
+}
+.scs-choose button {
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.scs-choose button:hover {
+  background: var(--hover);
+}

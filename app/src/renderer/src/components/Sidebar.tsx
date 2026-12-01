@@ -43,6 +43,14 @@ import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
 import { when } from '../lib/relative-time'
 import { openConductor } from '../lib/open-conductor'
+import {
+  addFolderProject,
+  askStartConductor,
+  conductorHintOpen,
+  dismissConductorHint,
+  folderProjects,
+  CONDUCTOR_HEADLINE
+} from '../lib/start-surface'
 import { applyOrder } from '../../../shared/conductor-order'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
@@ -2719,6 +2727,104 @@ function ConductorMark(): React.JSX.Element {
 }
 
 /**
+ * The Conductor section before any Conductor exists: what it is, and Start Conductor. For someone
+ * who has never started one this is a small card, shown until they dismiss it (×) or start one;
+ * after that a single quiet "Start Conductor" line, so the way in is still where it lives.
+ */
+function ConductorEmpty(): React.JSX.Element {
+  const tree = useStore((s) => s.tree)
+  const activeId = useStore((s) => s.activeWorkspaceId)
+  const projects = folderProjects(tree)
+  const [card, setCard] = useState(() => conductorHintOpen())
+  const [choosing, setChoosing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const start = async (): Promise<void> => {
+    const here = projects.find((p) => p.id === activeId)
+    const only = projects.length === 1 ? projects[0] : null
+    const target = here ?? only
+    if (target) return askStartConductor(target.id)
+    if (projects.length > 1) return setChoosing((v) => !v)
+    if (busy) return
+    setBusy(true)
+    try {
+      const p = await addFolderProject()
+      if (p) askStartConductor(p.id)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const startButton = (cls: string): React.JSX.Element => (
+    <button
+      className={cls}
+      onClick={() => void start()}
+      disabled={busy}
+      aria-expanded={
+        projects.length > 1 && !projects.some((p) => p.id === activeId) ? choosing : undefined
+      }
+      data-testid="sidebar-conductor-start"
+    >
+      {card ? 'Start Conductor' : '+ Start Conductor'}
+    </button>
+  )
+  return (
+    <div className="sidebar-chats sidebar-conductor" data-testid="sidebar-conductor-empty">
+      <div className="sidebar-group-head tabs-head sidebar-chats-head">
+        <span className="sidebar-chats-toggle as-label">
+          <ConductorMark />
+          <span className="sidebar-group-title">Conductor</span>
+        </span>
+      </div>
+      {card ? (
+        <div className="scs-empty" data-testid="sidebar-conductor-hint">
+          <button
+            className="scs-close"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => {
+              dismissConductorHint()
+              setCard(false)
+              setChoosing(false)
+            }}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path
+                d="M2 2l6 6M8 2 2 8"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              />
+            </svg>
+          </button>
+          <b>{CONDUCTOR_HEADLINE}</b>
+          <span>
+            Describe a goal. It starts agents that work in parallel and asks you only for decisions.
+          </span>
+          {startButton('scs-start')}
+        </div>
+      ) : (
+        startButton('scs-line')
+      )}
+      {choosing && (
+        <ul className="scs-choose" aria-label="Start a Conductor for">
+          {projects.slice(0, 8).map((p) => (
+            <li key={p.id}>
+              <button
+                onClick={() => {
+                  setChoosing(false)
+                  askStartConductor(p.id)
+                }}
+              >
+                {p.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/**
  * Under Today and Routines: the Conductors you have started, one row per project. Pick one to open
  * its Main chat with the Sessions beside it. Nothing shows until a Conductor exists.
  */
@@ -2741,6 +2847,8 @@ function ConductorSection(): React.JSX.Element | null {
     }[]
   >([])
   const [open, setOpen] = useState(true)
+  // No Conductor yet is only known once the overview has answered (no empty state flashing first).
+  const [loaded, setLoaded] = useState(false)
   const activeId = useStore((s) => s.activeWorkspaceId)
   const activeChat = useStore((s) => s.activeChatId)
   const tree = useStore((s) => s.tree)
@@ -2764,6 +2872,7 @@ function ConductorSection(): React.JSX.Element | null {
           // An order the person just set wins over an answer that left before it was saved.
           const mine = justSet()
           if (mine) r = applyOrder(r, mine, (x) => x.workspaceId)
+          if (alive) setLoaded(true)
           const json = JSON.stringify(r)
           if (!alive || json === last) return
           last = json
@@ -2789,7 +2898,7 @@ function ConductorSection(): React.JSX.Element | null {
     window.addEventListener('cove:conductor-order', on)
     return () => window.removeEventListener('cove:conductor-order', on)
   }, [slideTo])
-  if (rows.length === 0) return null
+  if (rows.length === 0) return loaded ? <ConductorEmpty /> : null
   const needs = rows.reduce((n, r) => n + r.needsYou, 0)
   return (
     <div

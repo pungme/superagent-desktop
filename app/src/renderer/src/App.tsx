@@ -35,6 +35,7 @@ import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
 import { StartConductorModal } from './components/StartConductorModal'
+import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
 import { askRemoveConductor } from './lib/remove-conductor'
 import { ShortcutSheet } from './components/ShortcutSheet'
@@ -145,6 +146,15 @@ function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
 function App(): React.JSX.Element {
   // The project a Conductor is being started for (the right-click menu's Start Conductor…).
   const [startConductorFor, setStartConductorFor] = useState<string | null>(null)
+  // Asked for elsewhere (the start surface, the sidebar's empty Conductor section, setting up).
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const id = (e as CustomEvent<{ workspaceId?: string }>).detail?.workspaceId
+      if (id) setStartConductorFor(id)
+    }
+    window.addEventListener('cove:start-conductor', on)
+    return () => window.removeEventListener('cove:start-conductor', on)
+  }, [])
   const tree = useStore((s) => s.tree)
   const activeId = useStore((s) => s.activeWorkspaceId)
   const startHookListener = useStore((s) => s.startHookListener)
@@ -823,6 +833,12 @@ function App(): React.JSX.Element {
               setConnectionsOffered(true)
               localStorage.setItem('cove.onboarded', '1')
               setOnboarded(true)
+              // "Start a Conductor for …" in setting up: its sheet, now the app is on screen.
+              const pending = localStorage.getItem(PENDING_CONDUCTOR_KEY)
+              if (pending) {
+                localStorage.removeItem(PENDING_CONDUCTOR_KEY)
+                setStartConductorFor(pending)
+              }
             }}
           />
         </Suspense>
@@ -887,51 +903,48 @@ function App(): React.JSX.Element {
         <HookConsent />
         {/* Where the windows of a split start: just below whatever sits above them. */}
         <div ref={sentinelRef} className="split-sentinel" />
-        {openedWorkspaces.length === 0 && !contentCovered ? (
+        {/* Nothing on screen (no project yet, or none open): the start surface. The opened
+            projects stay mounted beside it, hidden, so their agents keep running. */}
+        {!contentCovered && !splitOn && !openedWorkspaces.some((w) => w.id === activeId) && (
           <StartScreen
             onChat={(prompt) => {
               window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { prompt } }))
             }}
-            onProject={() => {
-              const group = tree[0]
-              if (group) void useStore.getState().addWorkspace(group.id)
-            }}
           />
-        ) : (
-          openedWorkspaces.map((ws) => {
-            // Split view: every project with a window in it is on screen, its
-            // desks placed on the shared canvas. Same element either way, so a
-            // project (and its chats' agents) never remounts entering or leaving it.
-            const tiles = splitOn ? (tilesByWs.get(ws.id) ?? []) : undefined
-            const isHome = ws.id === homeWs?.id
-            const shown = splitOn
-              ? tiles!.length > 0
-              : isHome
-                ? chatsOpen && !settingsOpen
-                : ws.id === activeId && !contentCovered
-            return (
-              <div
-                key={ws.id}
-                className={`workspace-host${splitOn ? ' in-split' : ''}${isHome ? ' chats-host' : ''}`}
-                style={
-                  splitOn
-                    ? {
-                        display: shown ? 'block' : 'none',
-                        left: canvas.x,
-                        top: canvas.y,
-                        width: canvas.w,
-                        height: canvas.h
-                      }
-                    : { display: shown ? 'flex' : 'none' }
-                }
-              >
-                {/* visible also detaches the native browser view — it would
-                    composite above the dashboard otherwise. */}
-                <WorkspaceView ws={ws} visible={shown} tiles={tiles} plain={isHome} />
-              </div>
-            )
-          })
         )}
+        {openedWorkspaces.map((ws) => {
+          // Split view: every project with a window in it is on screen, its
+          // desks placed on the shared canvas. Same element either way, so a
+          // project (and its chats' agents) never remounts entering or leaving it.
+          const tiles = splitOn ? (tilesByWs.get(ws.id) ?? []) : undefined
+          const isHome = ws.id === homeWs?.id
+          const shown = splitOn
+            ? tiles!.length > 0
+            : isHome
+              ? chatsOpen && !settingsOpen
+              : ws.id === activeId && !contentCovered
+          return (
+            <div
+              key={ws.id}
+              className={`workspace-host${splitOn ? ' in-split' : ''}${isHome ? ' chats-host' : ''}`}
+              style={
+                splitOn
+                  ? {
+                      display: shown ? 'block' : 'none',
+                      left: canvas.x,
+                      top: canvas.y,
+                      width: canvas.w,
+                      height: canvas.h
+                    }
+                  : { display: shown ? 'flex' : 'none' }
+              }
+            >
+              {/* visible also detaches the native browser view — it would
+                    composite above the dashboard otherwise. */}
+              <WorkspaceView ws={ws} visible={shown} tiles={tiles} plain={isHome} />
+            </div>
+          )
+        })}
         {!contentCovered && <SplitLayer canvas={canvas} />}
         {/* Mounted from the first time it is opened and hidden thereafter, the
             same as a workspace: unmounting it stopped the desktop chat's agent

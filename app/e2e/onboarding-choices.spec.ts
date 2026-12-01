@@ -101,7 +101,7 @@ test('after the tour it asks how to behave, with the careful answers already cho
   await expect(tour).toBeVisible({ timeout: 15000 })
   await tour.getByRole('button', { name: 'Skip', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'How should it behave?' })).toBeVisible()
-  await expect(page.getByText('Step 2 of 3')).toBeVisible()
+  await expect(page.getByText('Step 2 of 4')).toBeVisible()
   // No question about accounts running out: Superagent switches by itself (2026-11-30).
   await expect(page.getByRole('button', { name: 'Ask', exact: true })).toHaveCount(0)
   await expect(page.getByText('When an account runs out')).toHaveCount(0)
@@ -187,14 +187,25 @@ test('a refused password leaves the lid setting off and says why', async () => {
   }
 })
 
-test('Continue goes on to the connections, and it is not asked again', async () => {
+test('Continue goes on to the Conductor, then the connections, and neither is asked again', async () => {
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  const conductor = page.getByTestId('onboarding-conductor')
+  await expect(conductor).toBeVisible()
+  await expect(
+    conductor.getByRole('heading', { name: 'One conversation. A whole team.' })
+  ).toBeVisible()
+  await expect(page.getByText('Step 3 of 4')).toBeVisible()
+  // No project yet: it offers to pick a folder, and says where to find it later.
+  await expect(page.getByTestId('onboarding-conductor-pick')).toBeVisible()
+  await expect(conductor).toContainText('Start Conductor')
+  await page.getByTestId('onboarding-conductor-later').click()
   await expect(page.getByRole('heading', { name: 'Connect your apps' })).toBeVisible()
-  await expect(page.getByText('Step 3 of 3')).toBeVisible()
+  await expect(page.getByText('Step 4 of 4')).toBeVisible()
   expect(await page.evaluate(() => localStorage.getItem('cove.choicesAsked'))).toBe('1')
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Connect your apps' })).toBeVisible({
     timeout: 15000
   })
   await expect(page.getByRole('heading', { name: 'How should it behave?' })).toHaveCount(0)
+  await expect(page.getByTestId('onboarding-conductor')).toHaveCount(0)
 })

@@ -1,0 +1,352 @@
+/* The start surface (StartScreen.tsx): nothing open, one calm place to begin. */
+
+.empty-state.ss {
+  overflow-y: auto;
+  align-items: safe center;
+  padding: 40px 0 48px;
+}
+.ss-wrap {
+  width: min(720px, calc(100% - 64px));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  container: start / inline-size;
+}
+.ss-title {
+  margin: 0 0 20px;
+  text-align: center;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+/* Ask anything: the big box. */
+.ss-ask {
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-content);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 10px 30px -16px rgba(0, 0, 0, 0.22);
+  padding: 14px 14px 10px 18px;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+.ss-ask:focus-within {
+  border-color: color-mix(in srgb, var(--text-primary) 28%, transparent);
+  box-shadow:
+    0 0 0 4px var(--accent-soft),
+    0 10px 30px -16px rgba(0, 0, 0, 0.22);
+}
+.ss-box {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+  padding: 0;
+}
+.ss-box::placeholder {
+  color: var(--text-tertiary);
+}
+.ss-ask-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+.ss-ask-note {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.ss-send {
+  all: unset;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--accent-fg);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.ss-send:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.ss-send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Example starts. */
+.ss-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px 0 34px;
+}
+.ss-chip {
+  all: unset;
+  cursor: pointer;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--group-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    border-color 0.12s;
+}
+.ss-chip:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.ss-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The two ways into a project: a folder, a Conductor. */
+.ss-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: 14px;
+}
+/* Side by side while there is room for both, one above the other below that. */
+@container start (max-width: 600px) {
+  .ss-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.ss-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--group-card);
+}
+.ss-card h2 {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ss-card > p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.ss-card-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--bg-content);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+.ss-card-actions {
+  margin-top: auto;
+  padding-top: 16px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.ss-btn {
+  all: unset;
+  cursor: pointer;
+  flex: none;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background 0.12s,
+    opacity 0.12s;
+}
+.ss-btn:hover {
+  background: var(--hover);
+}
+.ss-btn.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.ss-btn.primary:hover {
+  opacity: 0.9;
+}
+.ss-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ss-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ss-err {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #d1495b;
+}
+
+.ss-added {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  min-width: 0;
+}
+.ss-added-name {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ss-check {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #34a853;
+  color: #fff;
+}
+.ss-link {
+  all: unset;
+  cursor: pointer;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.ss-link:hover {
+  text-decoration-color: currentColor;
+}
+
+.ss-recent {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.ss-recent button {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--text-primary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ss-recent button:hover {
+  background: var(--hover);
+}
+.ss-recent-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--text-tertiary);
+}
+
+/* The Conductor's card: words and its button, the loop beside them. */
+.ss-card.ss-conductor {
+  flex-direction: row;
+  gap: 18px;
+  align-items: stretch;
+}
+.ss-conductor-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ss-conductor .ci-picture {
+  flex: none;
+  width: 168px;
+  align-self: center;
+}
+@container start (max-width: 520px) {
+  .ss-conductor .ci-picture {
+    display: none;
+  }
+}
+.ss-conductor .ss-card-actions {
+  flex-wrap: wrap;
+}
+.ss-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.ss-for {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ss-for.muted {
+  color: var(--text-tertiary);
+}
+.ss-for select {
+  min-width: 0;
+  max-width: 180px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  background: var(--bg-content);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 3px 6px;
+}

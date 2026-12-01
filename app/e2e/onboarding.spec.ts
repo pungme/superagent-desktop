@@ -19,6 +19,10 @@ async function passTour(p: import('@playwright/test').Page): Promise<void> {
   await expect(choices.or(next)).toBeVisible({ timeout: 15000 })
   if (await choices.isVisible())
     await p.getByRole('button', { name: 'Continue', exact: true }).click()
+  // Then the Conductor, introduced: Later.
+  const conductor = p.getByTestId('onboarding-conductor')
+  await expect(conductor.or(next)).toBeVisible({ timeout: 15000 })
+  if (await conductor.isVisible()) await p.getByTestId('onboarding-conductor-later').click()
 }
 
 test('setup explains missing agents and asks separately before installing and signing in', async () => {

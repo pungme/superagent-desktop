@@ -1,4 +1,5 @@
 import { ConnectionsStep } from './MailConnection'
+import { CONDUCTOR_STEP_KEY, ConductorStep } from './OnboardingConductor'
 import { CHOICES_ASKED_KEY, ChoicesStep } from './OnboardingChoices'
 import { Tour } from '../tour/Tour'
 import { TOUR_SEEN_KEY } from '../tour/tour-keys'
@@ -12,10 +13,12 @@ import {
 } from '../../../shared/agent-provider'
 
 /** After the agents: the tour, unless it has been seen (setting up a second time). */
-/** After the tour, the choices; each shown once, then straight on. */
-const afterTour = (): 'choices' | 'connections' =>
-  localStorage.getItem(CHOICES_ASKED_KEY) ? 'connections' : 'choices'
-const afterAgents = (): 'tour' | 'choices' | 'connections' =>
+/** After the tour, the choices, then the Conductor; each shown once, then straight on. */
+const afterChoices = (): 'conductor' | 'connections' =>
+  localStorage.getItem(CONDUCTOR_STEP_KEY) ? 'connections' : 'conductor'
+const afterTour = (): 'choices' | 'conductor' | 'connections' =>
+  localStorage.getItem(CHOICES_ASKED_KEY) ? afterChoices() : 'choices'
+const afterAgents = (): 'tour' | 'choices' | 'conductor' | 'connections' =>
   localStorage.getItem(TOUR_SEEN_KEY) ? afterTour() : 'tour'
 
 interface OnboardingProps {
@@ -63,7 +66,9 @@ function isReady(env: EnvStatus | null): boolean {
 
 export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | null {
   // Connect an agent, see how the app works, then the optional connections.
-  const [step, setStep] = useState<'agents' | 'tour' | 'choices' | 'connections'>('agents')
+  const [step, setStep] = useState<'agents' | 'tour' | 'choices' | 'conductor' | 'connections'>(
+    'agents'
+  )
   const [checkError, setCheckError] = useState('')
   const [env, setEnv] = useState<EnvStatus | null>(null)
   const [checking, setChecking] = useState(true)
@@ -153,7 +158,8 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
   }, [setProvider])
 
   if (step === 'tour') return <Tour onDone={() => setStep(afterTour())} />
-  if (step === 'choices') return <ChoicesStep onDone={() => setStep('connections')} />
+  if (step === 'choices') return <ChoicesStep onDone={() => setStep(afterChoices())} />
+  if (step === 'conductor') return <ConductorStep onDone={() => setStep('connections')} />
   if (step === 'connections') return <ConnectionsStep onDone={onDone} />
 
   const ready = isReady(env)
@@ -283,48 +289,51 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                         : 'Install'}
                   </button>
                 )}
-        {approval === provider && (
-          <section
-            role="region"
-            aria-label="Approve agent setup"
-            className="onboarding-approval"
-          >
-            <h2>
-              {env?.[approval].installed
-                ? 'Allow sign-in?'
-                : `Install ${PROVIDER_PRODUCT[approval]}?`}
-            </h2>
-            <p>
-              {env?.[approval].installed
-                ? `Superagent will start ${PROVIDER_PRODUCT[approval]}'s sign-in flow. You will sign in yourself in the window that opens.`
-                : `Superagent will download and install ${PROVIDER_PRODUCT[approval]} on this Mac. Sign-in is a separate step.`}
-            </p>
-            <code>
-              {env?.[approval].installed
-                ? approval === 'codex'
-                  ? 'codex app-server → account/login/start'
-                  : approval === 'claude'
-                    ? 'claude auth login'
-                    : 'agy models'
-                : COPY[approval].manual}
-            </code>
-            <div className="onboarding-actions">
-              <button className="onboarding-agent-btn quiet" onClick={() => setApproval(null)}>
-                Cancel
-              </button>
-              <button
-                className="onboarding-agent-btn"
-                onClick={() => {
-                  const provider = approval
-                  setApproval(null)
-                  void connect(provider)
-                }}
-              >
-                {env?.[approval].installed ? 'Allow sign-in' : 'Allow install'}
-              </button>
-            </div>
-          </section>
-        )}
+                {approval === provider && (
+                  <section
+                    role="region"
+                    aria-label="Approve agent setup"
+                    className="onboarding-approval"
+                  >
+                    <h2>
+                      {env?.[approval].installed
+                        ? 'Allow sign-in?'
+                        : `Install ${PROVIDER_PRODUCT[approval]}?`}
+                    </h2>
+                    <p>
+                      {env?.[approval].installed
+                        ? `Superagent will start ${PROVIDER_PRODUCT[approval]}'s sign-in flow. You will sign in yourself in the window that opens.`
+                        : `Superagent will download and install ${PROVIDER_PRODUCT[approval]} on this Mac. Sign-in is a separate step.`}
+                    </p>
+                    <code>
+                      {env?.[approval].installed
+                        ? approval === 'codex'
+                          ? 'codex app-server → account/login/start'
+                          : approval === 'claude'
+                            ? 'claude auth login'
+                            : 'agy models'
+                        : COPY[approval].manual}
+                    </code>
+                    <div className="onboarding-actions">
+                      <button
+                        className="onboarding-agent-btn quiet"
+                        onClick={() => setApproval(null)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="onboarding-agent-btn"
+                        onClick={() => {
+                          const provider = approval
+                          setApproval(null)
+                          void connect(provider)
+                        }}
+                      >
+                        {env?.[approval].installed ? 'Allow sign-in' : 'Allow install'}
+                      </button>
+                    </div>
+                  </section>
+                )}
                 {error && (
                   <span role="alert" className="onboarding-agent-error">
                     {error}

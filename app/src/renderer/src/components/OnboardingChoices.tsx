@@ -49,7 +49,7 @@ export function ChoicesStep({ onDone }: { onDone: () => void }): React.JSX.Eleme
   return (
     <div className="onboarding">
       <div className="onboarding-card choices-card">
-        <p className="onboarding-sub">Step 2 of 3 · All of it can be changed in Settings</p>
+        <p className="onboarding-sub">Step 2 of 4 · All of it can be changed in Settings</p>
         <h1>How should it behave?</h1>
         <p className="onboarding-intro">
           A few things worth deciding now. Leave them as they are and nothing surprising happens.

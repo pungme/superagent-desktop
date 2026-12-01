@@ -7,6 +7,7 @@ import { agentMatch, agentRef } from '../../../shared/conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
 import { ProjectIcon } from './ProjectIcon'
 import { askRemoveConductor } from '../lib/remove-conductor'
+import { askStartConductor, folderProjects } from '../lib/start-surface'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import type { Workspace } from '../../../preload'
 import type { SplitTile } from '../lib/split'
@@ -286,7 +287,9 @@ export function CommandPalette({
     let alive = true
     void window.cove
       .conductorOverview()
-      .then((r) => alive && setConductors(r.map(({ workspaceId, name }) => ({ workspaceId, name }))))
+      .then(
+        (r) => alive && setConductors(r.map(({ workspaceId, name }) => ({ workspaceId, name })))
+      )
       .catch(() => undefined)
     return () => {
       alive = false
@@ -307,8 +310,25 @@ export function CommandPalette({
           keywords: `delete turn off stop end disable conductor ${c.name}`,
           workspace: workspaces.find((w) => w.id === c.workspaceId),
           run: () => askRemoveConductor(c.workspaceId)
-        })),
-    [conductors, currentWorkspace, workspaces]
+        }))
+        .concat(
+          // "Start Conductor", one per folder project without one (the project on screen first).
+          folderProjects(tree)
+            .filter((p) => !conductors.some((c) => c.workspaceId === p.id))
+            .sort(
+              (a, b) =>
+                Number(b.id === currentWorkspace?.id) - Number(a.id === currentWorkspace?.id)
+            )
+            .map((p) => ({
+              id: `cmd.start-conductor.${p.id}`,
+              label: 'Start Conductor',
+              subtitle: p.name,
+              keywords: `new begin team agents orchestrate conductor ${p.name}`,
+              workspace: workspaces.find((w) => w.id === p.id),
+              run: () => askStartConductor(p.id)
+            }))
+        ),
+    [conductors, currentWorkspace, workspaces, tree]
   )
 
   const navigateCommands = useMemo<PaletteItem[]>(() => {
