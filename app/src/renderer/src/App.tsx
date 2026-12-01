@@ -34,6 +34,8 @@ import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
 import { StartConductorModal } from './components/StartConductorModal'
+import { ShortcutSheet } from './components/ShortcutSheet'
+import { useAppShortcuts } from './lib/app-shortcuts'
 import { UpdateBanner } from './components/UpdateBanner'
 import { IntroSplash } from './components/IntroSplash'
 import { Tour } from './tour/Tour'
@@ -329,6 +331,13 @@ function App(): React.JSX.Element {
   if (homeWs && homeEverOpened) openedWorkspaces.push(homeWs)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // Keyboard Shortcuts (⌘/, ?, Help menu): the cheat sheet.
+  const [sheetOpen, setSheetOpen] = useState(false)
+  useAppShortcuts({
+    openPalette: () => setPaletteOpen(true),
+    openShortcuts: () => setSheetOpen((v) => !v),
+    startConductor: (id) => setStartConductorFor(id)
+  })
   // One source of truth: the sidebar highlights whichever of these is showing.
   const overlay = useStore((s) => s.overlay)
   const setOverlay = useStore((s) => s.setOverlay)
@@ -915,6 +924,7 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>
   )
 }

@@ -6,6 +6,7 @@ import { ExternalBrowserPane } from './ExternalBrowserPane'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import { SimulatorPane } from './SimulatorPane'
 import { BoardPanel } from './BoardPanel'
+import { AGENTS_HIDDEN } from '../lib/app-shortcuts'
 import { ConductorCompactColumn } from './ConductorCompactColumn'
 import { FileTree } from './FileTree'
 import { ConductorPanel } from './ConductorPanel'
@@ -202,8 +203,19 @@ export const ChatDesk = memo(function ChatDesk({
   // In Main the agents list is the right-hand surface. A page, To-dos, a file or the file tree
   // takes the desk like in any chat, and the agents move to a compact column right of the chat:
   // view | Conductor | agents (`cdCompact`). Closing them brings the full layout back.
-  const conductorView = isMain && !browserOpen && !boardOpen && !openFilePath && !filesOpen
-  const cdCompact = isMain && !conductorView
+  // ⌃⌘A (View → Toggle Agents Column) hides the agents for the whole app, remembered: Main then
+  // has the window to itself, like any chat. lib/app-shortcuts.ts flips the value and tells us.
+  const [agentsHidden, setAgentsHidden] = useState(
+    () => localStorage.getItem(AGENTS_HIDDEN) === '1'
+  )
+  useEffect(() => {
+    const on = (): void => setAgentsHidden(localStorage.getItem(AGENTS_HIDDEN) === '1')
+    window.addEventListener('cove:agents-column', on)
+    return () => window.removeEventListener('cove:agents-column', on)
+  }, [])
+  const conductorView =
+    isMain && !agentsHidden && !browserOpen && !boardOpen && !openFilePath && !filesOpen
+  const cdCompact = isMain && !agentsHidden && !conductorView
   const deskSideRef = useRef<HTMLDivElement>(null)
   // The full view's agents pane, measured: narrower than its full cards need (a small window) it
   // shows the compact cards, its slim mode, instead of squeezing full cards one word per line.

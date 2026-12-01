@@ -41,9 +41,26 @@ export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: s
   { id: 'snip', label: 'Snip the browser or simulator', accelerator: 'CmdOrCtrl+Shift+S' },
   { id: 'attach', label: 'Attach the latest screenshots', accelerator: 'CmdOrCtrl+Shift+A' },
   { id: 'stop', label: 'Stop the agent', accelerator: 'CmdOrCtrl+.' },
-  { id: 'tile', label: 'Go to window 1–8 in a split', accelerator: 'CmdOrCtrl+1' },
+  { id: 'tile', label: 'Go to project 1–9 (window 1–8 in a split)', accelerator: 'CmdOrCtrl+1' },
   { id: 'next-tile', label: 'Next window in a split', accelerator: 'CmdOrCtrl+Shift+]' },
-  { id: 'prev-tile', label: 'Previous window in a split', accelerator: 'CmdOrCtrl+Shift+[' }
+  { id: 'prev-tile', label: 'Previous window in a split', accelerator: 'CmdOrCtrl+Shift+[' },
+  { id: 'conductor', label: "Open this project's Conductor", accelerator: 'CmdOrCtrl+Shift+C' },
+  { id: 'prev-conductor', label: "Previous project's Conductor", accelerator: 'Alt+CmdOrCtrl+Up' },
+  { id: 'next-conductor', label: "Next project's Conductor", accelerator: 'Alt+CmdOrCtrl+Down' },
+  {
+    id: 'agents-column',
+    label: 'Show or hide the agents column',
+    accelerator: 'Control+Command+A'
+  },
+  { id: 'back-agents', label: 'Back to the agents list', accelerator: 'CmdOrCtrl+[' },
+  { id: 'next-agent', label: 'Next agent', accelerator: 'CmdOrCtrl+]' },
+  { id: 'question', label: 'Go to the newest question', accelerator: 'CmdOrCtrl+Shift+I' },
+  { id: 'focus-composer', label: 'Focus the message box', accelerator: 'CmdOrCtrl+L' },
+  { id: 'newest', label: 'Jump to the newest message', accelerator: 'CmdOrCtrl+Down' },
+  { id: 'new-chat-here', label: 'New chat in this project', accelerator: 'CmdOrCtrl+T' },
+  { id: 'find', label: 'Find', accelerator: 'CmdOrCtrl+F' },
+  { id: 'shortcuts', label: 'Keyboard shortcuts', accelerator: 'CmdOrCtrl+/' },
+  { id: 'dictate', label: 'Hold to dictate', accelerator: 'Alt+Space' }
 ]
 
 /** Chords macOS (or its standard menus) owns; refused rather than warned about. */

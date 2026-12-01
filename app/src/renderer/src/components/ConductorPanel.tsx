@@ -62,6 +62,18 @@ import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
 import { foldAsk, isFolded, pruneAskFolds, useAskFolds } from '../lib/ask-collapse'
+import { stepClamped } from '../../../shared/shortcut-sheet'
+import {
+  cmdOnly,
+  isComposer,
+  isConductorComposer,
+  isDockedComposer,
+  isEditable,
+  isEmptyComposer,
+  overlayOpen,
+  plain
+} from '../lib/keyboard'
+import './keyboard.css'
 import {
   answerDone,
   HOLD_MS,
@@ -214,6 +226,25 @@ export function ConductorPanel({
   const [connecting, setConnecting] = useState(false)
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
+  // The agent the keyboard is on in the list (↑/↓, ⌥↑/⌥↓), opened with Return; null = none.
+  const [sel, setSel] = useState<string | null>(null)
+  // The agent opened last, for ⌘] on the list ("forward").
+  const lastOpenRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (inspecting) lastOpenRef.current = inspecting
+  }, [inspecting])
+  // The agents in the order the list shows them right now (filter, search and groups applied).
+  const shownOrder = useCallback(
+    (): string[] =>
+      [
+        ...(rootRef.current?.querySelectorAll<HTMLElement>(
+          '.cd-view:not(.cd-out) [data-testid="conductor-session"]'
+        ) ?? [])
+      ]
+        .map((r) => r.dataset.chat ?? '')
+        .filter(Boolean),
+    []
+  )
   // The view that is sliding out while the next slides in (cards ↔ a session), ~220 ms.
   const [leaving, setLeaving] = useState<{
     id: string | null
@@ -420,50 +451,160 @@ export function ConductorPanel({
   useLayoutEffect(() => {
     orderRef.current = state ? fleetOrder(state.sessions).map((x) => x.chatId) : []
   }, [state])
-  // ⌘] (or Option + the arrows, when no text is being edited) moves to the next agent while one is
-  // open, Option + ← / ↑ to the previous; ⌘[ and Esc go back to the list.
+  // The keyboard (shared/shortcut-sheet.ts). In the list: ↑/↓ walk the agents while the message
+  // box is empty or not focused, ⌥↑/⌥↓ even while typing; Return opens the selected one; Esc lets
+  // go of the selection (and of an empty message box). In an opened agent: Esc (outside text, or in
+  // its empty message box) and ⌘[ go back to the list; ⌘] or ⌥ + the arrows go to the next agent.
+  // ⌘] on the list reopens the agent opened last. Esc never stops a turn here: stop is ⌘.
+  const selNow = useRef<string | null>(null)
   useEffect(() => {
-    if (!inspecting) return
-    const editable = (t: EventTarget | null): boolean => {
-      const el = t as HTMLElement | null
-      return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
-    }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.defaultPrevented || e.isComposing || shown) return
+    selNow.current = sel
+  }, [sel])
+  const back = useCallback((): void => {
+    setInspecting((id) => {
+      if (id) setSel(id)
+      return null
+    })
+  }, [])
+  const step = useCallback(
+    (d: 1 | -1, from: 'list' | 'agent'): boolean => {
+      if (from === 'agent') {
+        const order = orderRef.current
+        if (order.length < 2 || !inspecting) return false
+        const at = order.indexOf(inspecting)
+        const next = at < 0 ? (d > 0 ? 0 : order.length - 1) : at + d
+        if (next >= 0 && next < order.length) switchTo(order[next])
+        return true
+      }
+      const next = stepClamped(shownOrder(), selNow.current, d)
+      if (!next) return false
+      selNow.current = next
+      setSel(next)
+      return true
+    },
+    [inspecting, switchTo, shownOrder]
+  )
+  const forward = useCallback((): void => {
+    const id = lastOpenRef.current ?? selNow.current ?? shownOrder()[0] ?? null
+    if (id && shownOrder().includes(id)) switchTo(id)
+    else if (shownOrder()[0]) switchTo(shownOrder()[0])
+  }, [switchTo, shownOrder])
+  useEffect(() => {
+    const live = (): boolean => {
       const root = rootRef.current
-      if (!root || root.getClientRects().length === 0) return
-      // Back to all agents: Esc (not while text is being edited: there it belongs to the chat's
-      // own box and menus) and ⌘[, the same as the button.
-      if (
-        (e.key === 'Escape' && !e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && !editable(e.target)) ||
-        (e.key === '[' && e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey)
-      ) {
-        e.preventDefault()
-        setInspecting(null)
+      return !!root && shown === null && root.getClientRects().length > 0 && !overlayOpen()
+    }
+    // Arrows and Return are caught before the message box sees them (capture), so an empty box's
+    // Return opens the agent instead of sending nothing.
+    const onKeyCapture = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || !live()) return
+      const t = e.target
+      if ((t as Element | null)?.closest?.('.sidebar')) return
+      const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown'
+      const d: 1 | -1 = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
+      if (inspecting) {
+        // ⌥↑/⌥↓ even while typing; ⌥←/⌥→ only outside text (there they move by word).
+        if (
+          e.altKey &&
+          !e.metaKey &&
+          !e.ctrlKey &&
+          !e.shiftKey &&
+          (vertical || (/^Arrow(Left|Right)$/.test(e.key) && !isEditable(t)))
+        ) {
+          if (step(d, 'agent')) {
+            e.preventDefault()
+            e.stopPropagation()
+          }
+        }
         return
       }
-      let d = 0
-      if (e.metaKey && !e.altKey && !e.ctrlKey && !e.shiftKey && e.key === ']') d = 1
-      else if (
-        e.altKey &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.shiftKey &&
-        !editable(e.target) &&
-        /^Arrow(Left|Right|Up|Down)$/.test(e.key)
-      )
-        d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
-      if (!d) return
-      const order = orderRef.current
-      if (order.length < 2) return
-      const at = order.indexOf(inspecting)
-      const next = at < 0 ? (d > 0 ? 0 : order.length - 1) : at + d
-      e.preventDefault()
-      if (next >= 0 && next < order.length) switchTo(order[next])
+      if (vertical) {
+        const free = !isEditable(t) || isEmptyComposer(t)
+        const ok = (plain(e) && free) || (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey)
+        if (!ok) return
+        if (step(d, 'list')) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+        return
+      }
+      if (e.key === 'Enter' && plain(e) && selNow.current) {
+        // A focused button or link keeps its own Return; the message box only when empty.
+        const el = t as HTMLElement | null
+        const own = el && el !== document.body && !isEmptyComposer(el) && !el.matches('.cr-open')
+        if (own) return
+        if (!shownOrder().includes(selNow.current)) return
+        e.preventDefault()
+        e.stopPropagation()
+        switchTo(selNow.current)
+      }
     }
+    // Esc and the ⌘ brackets after everyone else (bubble): a menu, the @-picker or dictation in the
+    // message box take Esc first and mark it handled.
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || !live()) return
+      const t = e.target
+      if (inspecting) {
+        const escBack =
+          e.key === 'Escape' &&
+          plain(e) &&
+          (!isEditable(t) ||
+            ((isDockedComposer(t) || isConductorComposer(t)) && isEmptyComposer(t)))
+        if (escBack || (e.key === '[' && cmdOnly(e))) {
+          e.preventDefault()
+          if (isComposer(t)) t.blur()
+          back()
+          return
+        }
+        if (e.key === ']' && cmdOnly(e)) {
+          if (step(1, 'agent')) e.preventDefault()
+        }
+        return
+      }
+      if (e.key === ']' && cmdOnly(e)) {
+        e.preventDefault()
+        forward()
+        return
+      }
+      if (e.key === 'Escape' && plain(e)) {
+        // Never throws typed text away: a box with text in it keeps its Esc.
+        if (isEditable(t) && !(isConductorComposer(t) && isEmptyComposer(t))) return
+        if (!selNow.current && !isComposer(t)) return
+        e.preventDefault()
+        setSel(null)
+        if (isComposer(t)) t.blur()
+      }
+    }
+    // The Go menu's Back to Agents / Next Agent, for a click in the menu bar.
+    const onNav = (e: Event): void => {
+      if (!live()) return
+      const d = (e as CustomEvent<{ d: 1 | -1 }>).detail?.d
+      if (d === -1) {
+        if (inspecting) back()
+      } else if (inspecting) step(1, 'agent')
+      else forward()
+    }
+    window.addEventListener('keydown', onKeyCapture, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [inspecting, shown, switchTo])
+    window.addEventListener('cove:agents-nav', onNav)
+    return () => {
+      window.removeEventListener('keydown', onKeyCapture, true)
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('cove:agents-nav', onNav)
+    }
+  }, [inspecting, shown, switchTo, step, back, forward, shownOrder])
+  // The selected row stays in view as the arrows move it.
+  useEffect(() => {
+    if (!sel || inspecting) return
+    const row = rootRef.current?.querySelector<HTMLElement>(
+      `.cd-view:not(.cd-out) [data-testid="conductor-session"][data-chat="${CSS.escape(sel)}"]`
+    )
+    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    // A row button that had the keyboard hands it on, so Tab and Return follow the selection.
+    const a = document.activeElement
+    if (a instanceof HTMLElement && a.matches('.cr-open') && rootRef.current?.contains(a))
+      row?.querySelector<HTMLElement>('.cr-open')?.focus({ preventScroll: true })
+  }, [sel, inspecting])
 
   // A folded question is forgotten once it is answered or the agent asks something new, so a new
   // question opens out once (lib/ask-collapse.ts).
@@ -771,7 +912,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}`}
+        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}`}
         style={
           cued[s.chatId]
             ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
@@ -814,7 +955,9 @@ export function ConductorPanel({
               >
                 <i />
                 {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
-                <span className="cr-pill-t">{grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}</span>
+                <span className="cr-pill-t">
+                  {grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}
+                </span>
               </span>
             </span>
             {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
@@ -966,7 +1109,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}`}
         onMouseEnter={full ? undefined : () => peekOn(s.chatId)}
         onMouseLeave={full ? undefined : peekOff}
         style={

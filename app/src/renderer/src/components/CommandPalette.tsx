@@ -232,6 +232,7 @@ export function CommandPalette({
         id: 'cmd.new-chat',
         label: 'New chat',
         subtitle: currentWorkspace.name,
+        shortcut: '⌘T',
         thenType: true,
         run: () => void useStore.getState().newChat(currentWorkspace.id)
       }
@@ -241,7 +242,7 @@ export function CommandPalette({
         {
           id: 'cmd.focus-composer',
           label: 'Focus composer',
-          shortcut: '⌘J',
+          shortcut: '⌘L',
           run: () => dispatch('cove:command-focus-composer')
         },
         {
@@ -290,7 +291,18 @@ export function CommandPalette({
       )
     }
     items.push(
-      { id: 'nav.settings', label: 'Settings', run: () => dispatch('cove:open-settings') },
+      {
+        id: 'nav.settings',
+        label: 'Settings',
+        shortcut: '⌘,',
+        run: () => dispatch('cove:open-settings')
+      },
+      {
+        id: 'nav.shortcuts',
+        label: 'Keyboard shortcuts',
+        shortcut: '⌘/',
+        run: () => dispatch('cove:show-shortcuts')
+      },
       {
         id: 'cmd.diagnose',
         label: 'Diagnose Superagent',

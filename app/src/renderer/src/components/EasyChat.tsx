@@ -3694,6 +3694,15 @@ export const EasyChat = memo(function EasyChat({
     }
   }, [conductorShown, workspaceId])
 
+  // ⌘↓ / Chat → Jump to Newest Message: the same as the ↓ button, for the chat with the keys.
+  const scrollToBottomRef = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    if (!focused) return
+    const onNewest = (): void => scrollToBottomRef.current()
+    window.addEventListener('cove:jump-newest', onNewest)
+    return () => window.removeEventListener('cove:jump-newest', onNewest)
+  }, [focused])
+
   // The Conductor opened this agent because it needs the person: land on what it asks (its live
   // ask block, or its permission prompt), scrolled into view and highlighted for a moment.
   useEffect(() => {
@@ -5383,6 +5392,7 @@ export const EasyChat = memo(function EasyChat({
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
     setAtBottom(true)
   }
+  scrollToBottomRef.current = scrollToBottom
 
   // Cleared from the sidebar menu: drop everything and go dormant — the next
   // message starts a fresh session with no carried context.
@@ -7339,7 +7349,11 @@ export const EasyChat = memo(function EasyChat({
           cut the last line off hard); the fade keeps it off the text it sits over. */}
         {!atBottom && shownItems.length > 0 && (
           <div className="easy-scrolldown-bar">
-            <button className="easy-scrolldown" onClick={scrollToBottom} title="Scroll to bottom">
+            <button
+              className="easy-scrolldown"
+              onClick={scrollToBottom}
+              title="Jump to the newest message (⌘↓)"
+            >
               ↓
             </button>
           </div>
@@ -7903,8 +7917,16 @@ export const EasyChat = memo(function EasyChat({
                 return
               }
               // Esc stops the agent where it is — the terminal's Ctrl-C, and the
-              // only thing that reaches it inside a long tool call.
-              if (e.key === 'Escape' && (generating || thinking)) {
+              // only thing that reaches it inside a long tool call. Not in the
+              // Conductor or an agent opened in it: there Esc means "back" (to the
+              // list, or out of the box) and a stop must never happen by accident;
+              // ⌘. stops there.
+              if (
+                e.key === 'Escape' &&
+                (generating || thinking) &&
+                !conductorMain &&
+                !e.currentTarget.closest('[data-testid="agent-docked-chat"]')
+              ) {
                 e.preventDefault()
                 void interruptNow()
                 return
@@ -8055,7 +8077,7 @@ export const EasyChat = memo(function EasyChat({
             // and the button is gone a moment later.
             onMouseDown={(e) => e.preventDefault()}
             onClick={stop}
-            title="Stop generating"
+            title="Stop (⌘.)"
           >
             <span className="easy-stop-square" />
           </button>

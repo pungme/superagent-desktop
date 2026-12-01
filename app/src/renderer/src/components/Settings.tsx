@@ -931,6 +931,13 @@ function KeyboardSettings(): React.JSX.Element {
         </div>
       </Row>
       <GroupLabel>Other shortcuts</GroupLabel>
+      <button
+        className="settings-agent-btn ghost kbd-all"
+        data-testid="settings-all-shortcuts"
+        onClick={() => window.dispatchEvent(new CustomEvent('cove:show-shortcuts'))}
+      >
+        Show all shortcuts (⌘/)
+      </button>
       {APP_SHORTCUTS.filter((s) => s.id !== 'sidebar').map((s) => (
         <div key={s.id} className="kbd-line">
           <span>{s.label}</span>

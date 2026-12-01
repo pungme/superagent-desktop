@@ -1,0 +1,168 @@
+/**
+ * Every keyboard shortcut Superagent answers to, written for people: the cheat sheet (⌘/ or
+ * Help → Keyboard Shortcuts) draws this list, and `APP_SHORTCUTS` (shortcuts.ts) is checked
+ * against it so a rebindable key never lands on one of these.
+ *
+ * Rules the set follows (2026-12-01, "shortcut for a lot of things please"):
+ * - Mac-standard where macOS or Safari already has a meaning (⌘, ⌘N ⌘W ⌘F ⌘L ⌘T ⌘[ ⌘] ⌘/).
+ * - ⌘ chords are menu items (main/menu.ts), so they work while a page or the simulator holds the
+ *   keyboard and are listed with their key in the menu bar.
+ * - Bare keys (arrows, Return, Esc, digits, /, ?) never fire while text is being edited; the
+ *   agents list's arrows only when the message box is empty or not focused.
+ * - Esc never stops a running turn in the Conductor (it means "back" there); stop is ⌘.
+ */
+
+export interface SheetKey {
+  /** The keys as a person reads them, e.g. ['⌘', '⇧', 'C'] or ['↑', '↓']. One entry per alternative group. */
+  keys: string[][]
+  label: string
+  /** When it applies, in a few words ("in the agents list"). */
+  when?: string
+}
+
+export interface SheetSection {
+  title: string
+  items: SheetKey[]
+}
+
+export const SHORTCUT_SHEET: readonly SheetSection[] = [
+  {
+    title: 'Conductor',
+    items: [
+      { keys: [['⌘', '⇧', 'C']], label: "Open this project's Conductor" },
+      {
+        keys: [
+          ['⌥', '⌘', '↑'],
+          ['⌥', '⌘', '↓']
+        ],
+        label: "Previous / next project's Conductor"
+      },
+      {
+        keys: [
+          ['⌃', '⇥'],
+          ['⌃', '⇧', '⇥']
+        ],
+        label: "Next / previous project's Conductor",
+        when: 'outside a split'
+      },
+      { keys: [['⌘', '1–9']], label: 'Go to project 1–9', when: 'its Conductor if it has one' },
+      {
+        keys: [['↑'], ['↓']],
+        label: 'Move through the agents',
+        when: 'message box empty or not focused'
+      },
+      {
+        keys: [
+          ['⌥', '↑'],
+          ['⌥', '↓']
+        ],
+        label: 'Move through the agents',
+        when: 'even while typing'
+      },
+      { keys: [['↩']], label: 'Open the selected agent' },
+      { keys: [['Esc'], ['⌘', '[']], label: 'Back to the agents list', when: 'in an opened agent' },
+      { keys: [['⌘', ']']], label: 'Next agent / reopen the last one' },
+      { keys: [['⌃', '⌘', 'A']], label: 'Show or hide the agents column' }
+    ]
+  },
+  {
+    title: 'Questions waiting on you',
+    items: [
+      { keys: [['⌘', '⇧', 'I']], label: 'Go to the newest question' },
+      { keys: [['1–9']], label: 'Pick that option', when: 'on a question' },
+      { keys: [['Esc']], label: 'Not now', when: 'on a question' }
+    ]
+  },
+  {
+    title: 'Chat',
+    items: [
+      { keys: [['⌘', 'L'], ['/']], label: 'Focus the message box' },
+      { keys: [['⌘', '↓']], label: 'Jump to the newest message' },
+      { keys: [['⌘', '.']], label: 'Stop the agent' },
+      { keys: [['⌘', '↩']], label: 'Send now, interrupting the agent', when: 'while it works' },
+      { keys: [['⌘', 'S']], label: 'Set the message aside', when: 'in the message box' },
+      { keys: [['⌘', '⇧', 'A']], label: 'Attach the latest screenshots' },
+      { keys: [['⌘', '⇧', 'S']], label: 'Snip the browser or simulator' },
+      { keys: [['⌥', 'Space']], label: 'Hold to dictate' }
+    ]
+  },
+  {
+    title: 'Chats & projects',
+    items: [
+      { keys: [['⌘', 'T']], label: 'New chat in this project' },
+      { keys: [['⌘', 'N']], label: 'New project' },
+      { keys: [['⌘', '⇧', 'N']], label: 'New group' },
+      { keys: [['⌥', '⌘', '⇧', 'N']], label: 'New incognito chat' },
+      { keys: [['⌘', 'K']], label: 'Command palette: search chats and actions' },
+      { keys: [['⌘', 'F']], label: 'Find', when: 'agents in the Conductor, chats elsewhere' },
+      { keys: [['↑'], ['↓']], label: 'Walk the sessions', when: 'in the sidebar' }
+    ]
+  },
+  {
+    title: 'Window',
+    items: [
+      { keys: [['⌃', '⌘', 'S']], label: 'Show or hide the sidebar' },
+      { keys: [['⌘', 'B']], label: 'Toggle the preview' },
+      { keys: [['⌘', '⇧', 'B']], label: 'Browser first' },
+      { keys: [['⌘', 'J']], label: 'Ask Superagent' },
+      { keys: [['⌘', 'W']], label: 'Close the browser tab or split window' },
+      { keys: [['⌘', 'R']], label: 'Reload the page' },
+      {
+        keys: [
+          ['⌘', ','],
+          ['⌘', '/']
+        ],
+        label: 'Settings / these shortcuts'
+      },
+      {
+        keys: [
+          ['⌘', '0'],
+          ['⌘', '+'],
+          ['⌘', '−']
+        ],
+        label: 'Actual size / zoom in / zoom out'
+      }
+    ]
+  },
+  {
+    title: 'Split view',
+    items: [
+      { keys: [['⌘', '1–8']], label: 'Go to window 1–8' },
+      {
+        keys: [
+          ['⌘', '⇧', '['],
+          ['⌘', '⇧', ']']
+        ],
+        label: 'Previous / next window'
+      },
+      { keys: [['⌥', '⌘', '←↑→↓']], label: 'The window in that direction' },
+      { keys: [['⌘', '⇧', '↩']], label: 'Zoom the window' }
+    ]
+  }
+]
+
+/** Step through a list by `d`, wrapping round; a current that is not in it starts at the end `d` points from. */
+export function stepIn<T>(list: readonly T[], current: T | null | undefined, d: 1 | -1): T | null {
+  if (list.length === 0) return null
+  const at = current == null ? -1 : list.indexOf(current)
+  if (at < 0) return d > 0 ? list[0] : list[list.length - 1]
+  return list[(at + d + list.length) % list.length]
+}
+
+/** Step without wrapping (the agents list: ↓ on the last agent stays there). */
+export function stepClamped<T>(
+  list: readonly T[],
+  current: T | null | undefined,
+  d: 1 | -1
+): T | null {
+  if (list.length === 0) return null
+  const at = current == null ? -1 : list.indexOf(current)
+  if (at < 0) return d > 0 ? list[0] : list[list.length - 1]
+  return list[Math.max(0, Math.min(list.length - 1, at + d))]
+}
+
+/** A digit key 1–9 (top row or keypad) as its number, else 0. */
+export function digitOf(code: string): number {
+  const m = /^(?:Digit|Numpad)([1-9])$/.exec(code)
+  return m ? Number(m[1]) : 0
+}

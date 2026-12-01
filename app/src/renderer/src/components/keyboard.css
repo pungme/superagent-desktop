@@ -1,0 +1,223 @@
+/* ── Keyboard: the agents list's selection, numbered question options, the shortcuts sheet ── */
+
+/* The agent the arrows are on: a clear ring, in both row kinds (cards and the compact column). */
+.cd-tree .cr.kb-sel,
+.cd-tree.cards .cr.kb-sel {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: transparent;
+  scroll-margin: 12px;
+}
+.cd-tree .cr.kb-sel .cr-open:focus-visible {
+  outline: none;
+}
+
+/* A question with the keyboard on it shows each option's number key (1–9). */
+.easy-choices:has(.easy-choice:focus-visible) .easy-choices-opts {
+  counter-reset: kbd-opt;
+}
+.easy-choices:has(.easy-choice:focus-visible) .easy-choice:not(.easy-choice-other) {
+  counter-increment: kbd-opt;
+  position: relative;
+  padding-right: 34px;
+}
+/* On the option's right edge, centred: options lay out in a row (chat) or label over hint (card),
+   and a badge in the flow broke the card's onto a line of its own. */
+.easy-choices:has(.easy-choice:focus-visible) .easy-choice:not(.easy-choice-other)::before {
+  content: counter(kbd-opt);
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-content);
+  color: var(--text-secondary);
+  font:
+    600 10.5px/1 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+}
+.easy-choices:has(.easy-choice:focus-visible) .easy-choice:nth-child(n + 10)::before {
+  content: none;
+}
+/* Lit for a moment when ⌘⇧I lands on it. */
+.kbd-flash {
+  animation: kbd-flash 1.2s ease-out;
+}
+@keyframes kbd-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+/* ── The sheet ── */
+.kbd-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: rgba(20, 20, 22, 0.35);
+  backdrop-filter: blur(2px);
+  animation: kbd-sheet-fade 0.14s ease-out;
+}
+.kbd-sheet {
+  width: 920px;
+  max-width: 100%;
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  outline: none;
+  animation: kbd-sheet-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.kbd-sheet-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 16px 18px 12px 22px;
+  border-bottom: 1px solid var(--border);
+}
+.kbd-sheet-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.kbd-sheet-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.kbd-sheet-close {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.kbd-sheet-close:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.kbd-sheet-cols {
+  overflow-y: auto;
+  padding: 6px 22px 20px;
+  columns: 2 380px;
+  column-gap: 36px;
+}
+.kbd-sheet-sec {
+  break-inside: avoid;
+  padding-top: 14px;
+}
+.kbd-sheet-sec h3 {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.kbd-sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 30px;
+  padding: 3px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  font-size: 12.5px;
+}
+.kbd-sheet-row:last-child {
+  border-bottom: none;
+}
+.kbd-sheet-what {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text-primary);
+}
+.kbd-sheet-what em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.kbd-sheet-keys {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 6px;
+  flex-shrink: 0;
+  max-width: 55%;
+}
+.kbd-sheet-alt {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.kbd-sheet-or {
+  margin-right: 3px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.kbd-sheet kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font:
+    500 12px/1 -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    system-ui,
+    sans-serif;
+}
+@keyframes kbd-sheet-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes kbd-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kbd-sheet,
+  .kbd-sheet-backdrop,
+  .kbd-flash {
+    animation: none;
+  }
+}

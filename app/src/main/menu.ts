@@ -65,8 +65,14 @@ export function buildMenu(): void {
     {
       label: 'File',
       submenu: [
-        // A conversation that needs no project, in Chats. No accelerator:
-        // ⌘N is New Project, and people already have that in their hands.
+        // A new conversation in the project on screen: ⌘T, a new tab in every
+        // browser. ⌘N stays New Project, which people already have in their hands.
+        {
+          label: 'New Chat in Project',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => send('menu:new-chat-here')
+        },
+        // A conversation that needs no project, in Chats.
         {
           label: 'New Chat',
           click: () => send('menu:new-chat')
@@ -112,7 +118,10 @@ export function buildMenu(): void {
         { role: 'cut' },
         { role: 'copy' },
         { role: 'paste' },
-        { role: 'selectAll' }
+        { role: 'selectAll' },
+        { type: 'separator' },
+        // In the Conductor it searches the agents; anywhere else it searches the chats (⌘K's list).
+        { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => send('menu:find') }
       ]
     },
     {
@@ -160,6 +169,12 @@ export function buildMenu(): void {
                 click: () => send('menu:toggle-sidebar')
               }
             ]),
+        // The Conductor's agents column, beside the sidebar's chord.
+        {
+          label: 'Toggle Agents Column',
+          accelerator: 'Control+Command+A',
+          click: () => send('menu:toggle-agents')
+        },
         {
           label: 'Toggle Preview',
           accelerator: 'CmdOrCtrl+B',
@@ -194,6 +209,76 @@ export function buildMenu(): void {
       ]
     },
     {
+      // Moving between Conductors and agents. Items marked `registerAccelerator: false` are
+      // answered by the page (they mean something only where the agents list is), the menu only
+      // shows their key.
+      label: 'Go',
+      submenu: [
+        {
+          label: 'Conductor',
+          accelerator: 'CmdOrCtrl+Shift+C',
+          click: () => send('menu:conductor')
+        },
+        {
+          label: "Previous Project's Conductor",
+          accelerator: 'Alt+CmdOrCtrl+Up',
+          click: () => send('menu:conductor-prev')
+        },
+        {
+          label: "Next Project's Conductor",
+          accelerator: 'Alt+CmdOrCtrl+Down',
+          click: () => send('menu:conductor-next')
+        },
+        { type: 'separator' },
+        {
+          label: 'Back to Agents',
+          accelerator: 'CmdOrCtrl+[',
+          registerAccelerator: false,
+          click: () => send('menu:agents-back')
+        },
+        {
+          label: 'Next Agent',
+          accelerator: 'CmdOrCtrl+]',
+          registerAccelerator: false,
+          click: () => send('menu:agents-forward')
+        },
+        { type: 'separator' },
+        {
+          label: 'Newest Question for You',
+          accelerator: 'CmdOrCtrl+Shift+I',
+          click: () => send('menu:question')
+        },
+        // ⌘1–⌘9: the Nth project of the sidebar. Hidden (nine numbered lines say nothing); the
+        // cheat sheet lists them. In a split the page takes ⌘1–8 first, for its windows.
+        ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
+          label: `Project ${n}`,
+          accelerator: `CmdOrCtrl+${n}`,
+          visible: false,
+          acceleratorWorksWhenHidden: true,
+          click: () => send(`menu:project-${n}`)
+        }))
+      ]
+    },
+    {
+      label: 'Chat',
+      submenu: [
+        {
+          label: 'Focus Message Box',
+          accelerator: 'CmdOrCtrl+L',
+          click: () => send('menu:focus-composer')
+        },
+        // The page answers ⌘↓: in the message box it still moves the caret to the end until the
+        // caret is already there.
+        {
+          label: 'Jump to Newest Message',
+          accelerator: 'CmdOrCtrl+Down',
+          registerAccelerator: false,
+          click: () => send('menu:newest')
+        },
+        { label: 'Stop Agent', accelerator: 'CmdOrCtrl+.', click: () => send('menu:stop') }
+      ]
+    },
+    {
       label: 'Window',
       submenu: [
         { role: 'minimize' },
@@ -204,6 +289,12 @@ export function buildMenu(): void {
     {
       role: 'help',
       submenu: [
+        {
+          label: 'Keyboard Shortcuts',
+          accelerator: 'CmdOrCtrl+/',
+          click: () => send('menu:shortcuts')
+        },
+        { type: 'separator' },
         {
           label: 'Superagent on GitHub',
           click: () => shell.openExternal('https://github.com/pungme/superagent-desktop')

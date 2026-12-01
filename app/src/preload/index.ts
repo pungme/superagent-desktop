@@ -63,7 +63,10 @@ export interface ConductorAccountChoices {
     limitedUntil: number | null
     isDefault: boolean
     needsAuth: string | null
-    usage: { windows: { label: string; model?: string; percent: number; resetsAt: number | null }[]; at: number } | null
+    usage: {
+      windows: { label: string; model?: string; percent: number; resetsAt: number | null }[]
+      at: number
+    } | null
   }[]
 }
 
@@ -1108,7 +1111,9 @@ export interface CoveApi {
   accountsForChat: (provider: Account['provider'], chatId: string) => Promise<Account>
   onAccountsLimit: (cb: (n: LimitNotice) => void) => () => void
   /** An account reset after every one was out: send this again now. */
-  onAccountsResume: (cb: (n: { chatId: string; text: string; quiet?: boolean }) => void) => () => void
+  onAccountsResume: (
+    cb: (n: { chatId: string; text: string; quiet?: boolean }) => void
+  ) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
   /** An account this chat was moved off has allowance again: go back to it. */
@@ -1434,9 +1439,7 @@ export interface CoveApi {
     }[]
   >
   conductorPeek: (chatId: string) => Promise<string>
-  conductorMessages: (
-    chatId: string
-  ) => Promise<
+  conductorMessages: (chatId: string) => Promise<
     {
       role: 'user' | 'agent' | 'tool'
       text: string
@@ -1463,7 +1466,8 @@ export interface CoveApi {
     answer: string | { aside: boolean },
     opts: { via: AskVia; deliver?: boolean }
   ) => Promise<
-    { ok: true; route: 'agent' | 'self'; view: AskView } | { ok: false; view: AskView; error?: string }
+    | { ok: true; route: 'agent' | 'self'; view: AskView }
+    | { ok: false; view: AskView; error?: string }
   >
   onAsksChanged: (cb: (p: { chatIds: string[] }) => void) => () => void
   /** The accounts an agent can run on, which one it is on, and the best one now. */
@@ -1472,7 +1476,12 @@ export interface CoveApi {
   conductorSetAccount: (
     chatId: string,
     target: string
-  ) => Promise<{ ok: boolean; account?: { id: string; name: string }; resent?: boolean; error?: string }>
+  ) => Promise<{
+    ok: boolean
+    account?: { id: string; name: string }
+    resent?: boolean
+    error?: string
+  }>
   /** Every agent stuck on a usage limit goes to `target` and is sent its instruction again. */
   conductorMoveLimited: (
     workspaceId: string,
@@ -2054,7 +2063,21 @@ const cove: CoveApi = {
       'menu:toggle-preview',
       'menu:toggle-sidebar',
       'menu:browser-first',
-      'menu:close-tab'
+      'menu:close-tab',
+      'menu:new-chat-here',
+      'menu:find',
+      'menu:toggle-agents',
+      'menu:conductor',
+      'menu:conductor-prev',
+      'menu:conductor-next',
+      'menu:agents-back',
+      'menu:agents-forward',
+      'menu:question',
+      'menu:focus-composer',
+      'menu:newest',
+      'menu:stop',
+      'menu:shortcuts',
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `menu:project-${n}`)
     ]
     const listeners = actions.map((action) => {
       const l = (): void => cb(action.replace('menu:', ''))

@@ -195,9 +195,20 @@ for (const [label, count] of [
       await page.getByTestId('agent-docked-chat').locator('textarea.easy-input').click()
       await page.keyboard.press('Alt+ArrowLeft')
       await expect(pos).toHaveText(/^Agent 3 of /)
-      // Esc in the chat's own box is the chat's: it does not leave the agent.
+      // Esc with text in the agent's box keeps it and the agent (2026-12-01: Esc never discards
+      // typed text); in the EMPTY box Esc goes back to the list, and ⌘] comes back to the agent.
+      const box = page.getByTestId('agent-docked-chat').locator('textarea.easy-input')
+      await box.fill('a note')
       await page.keyboard.press('Escape')
-      await expect(page.getByTestId('conductor-inspector').last()).toBeVisible()
+      await expect(box).toHaveValue('a note')
+      await expect(pos).toHaveText(/^Agent 3 of /)
+      await box.fill('')
+      await page.keyboard.press('Escape')
+      await expect(
+        page.locator('.cd-view:not(.cd-out) [data-testid=conductor-inspector]')
+      ).toHaveCount(0)
+      await page.keyboard.press('Meta+]')
+      await expect(pos).toHaveText(/^Agent 3 of /)
       await page.mouse.click(5, 5)
 
       // The Conductor sends this agent something: the pulse arrives in its header.
