@@ -193,6 +193,16 @@ test('real data: remove a Conductor with running agents, then undo', async () =>
       )
       .toBeGreaterThanOrEqual(2)
 
+    // REMOVE_DUMP=<file>: the project's agents as the phone gets them, with these running
+    // ({"w-site": [...]}), for the iOS harness's CONDUCTOR_STATES (RemoveConductorUITests).
+    if (process.env.REMOVE_DUMP) {
+      const sessions = await page.evaluate(
+        async (ws) => (await window.cove.conductorGet(ws))!.sessions,
+        target.ws
+      )
+      writeFileSync(process.env.REMOVE_DUMP, JSON.stringify({ 'w-site': sessions }))
+    }
+
     // 1. The Conductor view's header menu.
     const crumb = page.locator('[data-testid="crumb-conductor"]:visible')
     await crumb.click()
