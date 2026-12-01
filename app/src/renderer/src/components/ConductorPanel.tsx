@@ -123,7 +123,7 @@ function slimReason(s: ConductorSession): string | null {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
   const g = groupOf(s)
-  const why = g === 'waiting' || g === 'done' ? s.stateWhy?.trim() : ''
+  const why = g === 'waiting' || g === 'done' || g === 'ready' ? s.stateWhy?.trim() : ''
   return why ? why[0].toUpperCase() + why.slice(1) : null
 }
 
@@ -953,7 +953,9 @@ export function ConductorPanel({
                 <i />
                 {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
                 <span className="cr-pill-t">
-                  {grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}
+                  {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
+                    ? stateLabel(s)
+                    : GROUP_LABEL[grp]}
                 </span>
               </span>
             </span>
@@ -965,7 +967,7 @@ export function ConductorPanel({
               data-testid="conductor-compact-state"
               title={slotPill(s) ?? stateLabel(s)}
             >
-              {grp === 'waiting' || grp === 'working' ? stateLabel(s) : GROUP_LABEL[grp]}
+              {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
             {(line || prog) && (
               <span className="cr-sub">

@@ -127,6 +127,52 @@ test('real data: Done only when the agent said DONE and left nothing open', asyn
     const row = rows.filter({ hasText: PROJECT }).first()
     console.log(`${TAG} SIDEBAR`, await row.getByTestId('sidebar-conductor-count').textContent())
     await row.screenshot({ path: join(OUT!, `${TAG}-sidebar-row.png`) })
+
+    // Auto-close (after only, COVE_E2E_AUTOCLOSE_GRACE=0): open a Done agent (the person saw its
+    // report), it closes with one quiet line in Main's chat; a follow-up brings it back.
+    if (TAG === 'after' && process.env.COVE_E2E_AUTOCLOSE_GRACE) {
+      const all = panel.getByTestId('conductor-filter-active')
+      if (await all.count()) await all.click()
+      const done = info.sessions.find((s) => s.state === 'done')
+      expect(done, 'a Done agent to open').toBeTruthy()
+      // The slim row's chevron sits over its open button: a DOM click, as the row's own handler.
+      await panel
+        .locator(`.cr[data-chat="${done!.id}"] .cr-open`)
+        .evaluate((b) => (b as HTMLButtonElement).click())
+      await expect(
+        page.locator(`[data-testid=conductor-inspector][data-chat="${done!.id}"]`)
+      ).toBeVisible()
+      await page.waitForTimeout(1500)
+      const closedNow = async (): Promise<boolean> =>
+        page.evaluate(
+          async ([name, id]) => {
+            const tree = await window.cove.storeTree()
+            const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!
+            const st = (await window.cove.conductorGet(w.id))!
+            return st.sessions.find((s) => s.chatId === id)?.status === 'closed'
+          },
+          [PROJECT, done!.id] as const
+        )
+      await expect.poll(closedNow, { timeout: 60_000, intervals: [2000] }).toBe(true)
+      console.log(`${TAG} AUTOCLOSED #${done!.ticket} ${done!.title}`)
+      // Back to the Conductor: the quiet line in Main's chat.
+      await page.getByRole('button', { name: 'Back to all agents' }).click()
+      await expect(page.getByText(new RegExp(`Closed #${done!.ticket} .*A follow-up reopens it`)).first()).toBeVisible({
+        timeout: 15_000
+      })
+      for (const dark of [false, true]) {
+        await theme(dark)
+        await page.waitForTimeout(400)
+        await page.screenshot({ path: join(OUT!, `${TAG}-autoclosed-${dark ? 'dark' : 'light'}.png`) })
+      }
+      // A follow-up reopens it.
+      await page.evaluate(
+        (id) => window.cove.conductorSend(id, 'One more thing: check the footer too.'),
+        done!.id
+      )
+      await expect.poll(async () => !(await closedNow()), { timeout: 20_000 }).toBe(true)
+      console.log(`${TAG} REOPENED #${done!.ticket}`)
+    }
   } finally {
     await app.close()
   }

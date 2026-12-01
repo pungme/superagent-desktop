@@ -62,6 +62,8 @@ export function finishKind(
         ? { report: true, kind: 'needs-you', why: j.why }
         : { report: true, kind: 'result', why: j.why }
     if (j.state === 'needs-you') return { report: true, kind: 'needs-you', why: j.why }
+    // Ready to check: its side is finished, the person should look; Main tells them what.
+    if (j.state === 'ready') return { report: true, kind: 'result', why: `ready to check: ${j.why}` }
     // "NEEDS YOU: …" without choices is saved as Waiting for the person's answer: still theirs.
     if (j.state === 'waiting' && waitsOnPerson(j.why))
       return { report: true, kind: 'needs-you', why: j.why }

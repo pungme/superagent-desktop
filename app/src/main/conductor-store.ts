@@ -283,7 +283,7 @@ export function setKeepNote(db: Db, chatId: string, note: string): void {
   db.prepare('UPDATE chats SET conductorKeepNote = ? WHERE id = ?').run(note.slice(0, 300), chatId)
 }
 
-const REPLY_STATES = ['needs-you', 'waiting', 'idle', 'done', 'later']
+const REPLY_STATES = ['needs-you', 'waiting', 'ready', 'idle', 'done', 'later']
 function parseSaved(r: {
   conductorState: string | null
   conductorStateWhy: string | null
@@ -559,7 +559,7 @@ export function finishedWorkers(db: Db): FinishedWorker[] {
       if (r.reviewOf || !r.saved || r.saved.by !== 'agent') continue
       const st = r.saved.state
       const kind =
-        st === 'done' || (st === 'waiting' && /^left open\b/.test(r.saved.why))
+        st === 'done' || st === 'ready' || (st === 'waiting' && /^left open\b/.test(r.saved.why))
           ? 'done'
           : st === 'needs-you' || (st === 'waiting' && /\b(?:you|your|access)\b/i.test(r.saved.why))
             ? 'needs-you'

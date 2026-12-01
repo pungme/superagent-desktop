@@ -1531,6 +1531,8 @@ export interface CoveApi {
   ) => Promise<boolean>
   /** What an expanded agent card adds: last report whole, recent steps, latest instruction, commits. */
   conductorDetails: (chatId: string) => Promise<AgentDetails | null>
+  /** The window read this chat (shown and focused): a done agent closes only once seen. */
+  conductorSeen?: (chatId: string) => void
   conductorReopen: (workspaceId: string, chatId: string) => Promise<void>
   /** Cleaning up old finished agents (main/conductor-cleanup.ts). */
   conductorCleanupView: (workspaceId: string) => Promise<ConductorCleanupView>
@@ -2368,6 +2370,7 @@ const cove: CoveApi = {
   conductorMark: (ws, chatId, state, note) =>
     ipcRenderer.invoke('conductor:mark', ws, chatId, state, note),
   conductorDetails: (chatId) => ipcRenderer.invoke('conductor:details', chatId),
+  conductorSeen: (chatId) => ipcRenderer.send('conductor:seen', chatId),
   conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),
   conductorCleanupSetDays: (d) => ipcRenderer.invoke('conductor:cleanup-set-days', d),
   conductorCleanupPreview: (d) => ipcRenderer.invoke('conductor:cleanup-preview', d),

@@ -32,15 +32,59 @@
     "label": "Waiting · asks you: Want me to do the iPad too?"
   },
   {
-    "name": "DONE with open items",
+    "name": "DONE with work left",
     "session": {
       "status": "idle",
       "state": "waiting",
-      "stateWhy": "left open: Not verified: the iPad",
+      "stateWhy": "left open: The footer is not fixed yet",
       "summary": "Fixed the header collapse on narrow windows."
     },
     "group": "waiting",
-    "label": "Waiting · left open: Not verified: the iPad"
+    "label": "Waiting · left open: The footer is not fixed yet"
+  },
+  {
+    "name": "DONE with a check for the person",
+    "session": {
+      "status": "idle",
+      "state": "ready",
+      "stateWhy": "Not verified: the iPad",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "ready",
+    "label": "Ready to check · Not verified: the iPad"
+  },
+  {
+    "name": "READY TO CHECK",
+    "session": {
+      "status": "idle",
+      "state": "ready",
+      "stateWhy": "try it in TestFlight 233",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "ready",
+    "label": "Ready to check · try it in TestFlight 233"
+  },
+  {
+    "name": "DONE, commits not on main",
+    "session": {
+      "status": "idle",
+      "state": "waiting",
+      "stateWhy": "not on main yet",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "waiting",
+    "label": "Waiting · not on main yet"
+  },
+  {
+    "name": "DONE, in a release",
+    "session": {
+      "status": "idle",
+      "state": "done",
+      "stateWhy": "in beta.87",
+      "summary": "Fixed the header collapse on narrow windows."
+    },
+    "group": "done",
+    "label": "Done · in beta.87"
   },
   {
     "name": "no DONE line",
@@ -57,12 +101,12 @@
     "name": "WAITING ON you",
     "session": {
       "status": "idle",
-      "state": "waiting",
-      "stateWhy": "you to install the build",
+      "state": "ready",
+      "stateWhy": "install the build",
       "summary": "Fixed the header collapse on narrow windows."
     },
-    "group": "waiting",
-    "label": "Waiting for you to install the build"
+    "group": "ready",
+    "label": "Ready to check · install the build"
   },
   {
     "name": "ask block",

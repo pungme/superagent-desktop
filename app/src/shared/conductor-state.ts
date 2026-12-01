@@ -13,8 +13,14 @@
  * - waiting:   its turn ended but its work is not finished: a
  *              build slot or the load, CI, a deploy, a review, a reply, Conductor about to send it
  *              on, or it simply stopped short. Always with a short reason ("build slot", "e2e run").
- * - done:      a finished report with no task still alive (or marked done); "not on main yet" when
- *              its commits are only on its branch.
+ * - ready:     "Ready to check" (2026-12-01): the agent's side is finished but it needs the person's
+ *              eyes (a UI to look at, a build to try on the phone, a device it could not verify).
+ *              From a READY TO CHECK line, "WAITING ON you to try/check…", or a DONE report whose
+ *              only open items are checks for the person.
+ * - done:      done-done: nothing left at all (rules v6/v7): its own report ends with DONE and leaves
+ *              nothing open, its commits are on main, nothing runs, nothing was sent to it since.
+ *              Its reason says where it shipped ("in beta.87", "in TestFlight 233", "ships next
+ *              beta", "live"). Commits only on its branch are "Waiting · not on main yet".
  * - later:     set BY HAND (the person's card menu, or Conductor's conductor_mark_session): work is
  *              left and nothing runs. It sticks until the agent starts a new turn or it is changed
  *              again (`handMark`); the automatic rules never move it.
@@ -26,10 +32,18 @@
  * and only then the text heuristics below. When the words are not clear, it is Waiting, never Done.
  */
 
-export type AgentState = 'working' | 'needs-you' | 'later' | 'waiting' | 'idle' | 'done' | 'closed'
+export type AgentState =
+  | 'working'
+  | 'needs-you'
+  | 'later'
+  | 'waiting'
+  | 'ready'
+  | 'idle'
+  | 'done'
+  | 'closed'
 
 /** What the last reply says, judged when the turn ends and saved with the agent. */
-export type ReplyState = 'needs-you' | 'waiting' | 'idle' | 'done' | 'later'
+export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | 'later'
 
 import { endsOnQuestion } from './ask-block'
 
@@ -45,7 +59,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 6
+export const STATE_RULES_VERSION = 7
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -57,7 +71,7 @@ export const ASK_RULE =
 
 /** The line every worker is asked to end its report with. */
 export const STATUS_LINE_RULE =
-  'End every report with one status line of its own, exactly one of: "DONE" (your task is finished and checked, and nothing is left open), "NEEDS YOU: <what you need>" (a decision, a go, an answer, access; always with an ```ask block of its choices above it), or "WAITING ON <what>" (CI, a build, a review, someone\'s reply). Never write DONE while something still runs, is unchecked or waits for a go.'
+  'Done means nothing is left to do at all, not just that you finished the latest instruction: the work is checked, its commits are on main (or released / live when that was the task), no question, offer, follow-up or open item remains, nothing of yours still runs, and nothing waits on the person. Only then start your report with the word "Done" and end it with the line "DONE". Otherwise start with what is left, and end with one status line of its own, exactly one of: "READY TO CHECK: <what the person should look at or try>" (your side is finished but it needs their eyes: a screen to look at, a build to try on the phone, a device or posture you could not verify), "WAITING ON <what>" (CI, a build, a review, a deploy, someone\'s reply), or "NEEDS YOU: <what you need>" (a decision, a go, an answer, access; always with an ```ask block of its choices above it). Never write DONE while something still runs, is unchecked, unmerged or waits for a go.'
 
 function plain(text: string): string {
   return (
@@ -91,18 +105,30 @@ export function statusLine(reply: string): ReplyJudgement | null {
     let m: RegExpExecArray | null
     if (/^DONE\b\.?\s*(?:[-:—–,(]|$)/.test(word))
       return { state: 'done', why: 'status line: DONE', marked: true }
+    if ((m = /^READY (?:TO|FOR) (?:CHECK|REVIEW|TESTING|TEST|YOU)\b\s*[:\-—–]?\s*(.*)$/.exec(word)))
+      return {
+        state: 'ready',
+        why: body.slice(body.length - m[1].length).trim() || 'your check',
+        marked: true
+      }
     if ((m = /^NEEDS YOU\b\s*[:\-—–]?\s*(.*)$/.exec(word)))
       return {
         state: 'needs-you',
         why: body.slice(body.length - m[1].length).trim() || 'status line: NEEDS YOU',
         marked: true
       }
-    if ((m = /^WAITING(?: ON| FOR)?\b\s*[:\-—–]?\s*(.*)$/.exec(word)))
+    if ((m = /^WAITING(?: ON| FOR)?\b\s*[:\-—–]?\s*(.*)$/.exec(word))) {
+      const rest = body.slice(body.length - m[1].length).trim()
+      // "WAITING ON you to install the build and confirm the pill": its side is done, it needs
+      // the person's eyes.
+      const check = /^(?:you|pung|the person)(?: to)? ((?:install|try|test|check|confirm|look at|look|open|review|verify|see)\b.*)$/i.exec(rest)
+      if (check) return { state: 'ready', why: check[1], marked: true }
       return {
         state: 'waiting',
-        why: body.slice(body.length - m[1].length).trim() || 'not finished',
+        why: rest || 'not finished',
         marked: true
       }
+    }
     if (/^(?:IDLE|STOPPED|BLOCKED)\b/.test(word))
       return { state: 'idle', why: `status line: ${word.split(/\s/)[0]}`, marked: true }
   }
@@ -325,19 +351,52 @@ function short(s: string, n = 70): string {
  * of the task ("not part of this task", "fails the same way on main") do not count.
  */
 export function doneContradiction(reply: string): string | null {
+  return doneVerdict(reply)?.why ?? null
+}
+
+/** A sentence about a check only the person can make: a device, a build to try, a screen to see. */
+const CHECK_ITEM =
+  /\b(?:verif(?:y|ied)|check(?:ed)?|test(?:ed|ing)?|seen|see|confirm(?:ed)?|tr(?:y|ied)|look(?:ed)? at|on screen|layouts?|devices?|postures?|simulators?|testflight|phone|ipad|iphone|duo|landscape|portrait|dark mode|light mode)\b/i
+/** …but not one that says work is left ("didn't get to", "what's left", "still to do"). */
+const WORK_LEFT =
+  /\b(?:did(?:n'?t| not) get to|what'?s left|left to do|work left|still (?:to do|failing|broken|missing|needs?|has to|have to)|not (?:yet )?(?:finished|fixed|pushed|merged|deployed|released)|(?:is|are|was|were)(?:n'?t| not) (?:yet )?(?:fixed|pushed|merged|deployed)|could(?:n'?t| not) (?:fix|finish))\b/i
+
+/**
+ * The strict verdict on a DONE report: null when it is done-done; else Waiting (it asks, offers, or
+ * work is left) or Ready to check (its only open items are checks for the person).
+ */
+export function doneVerdict(reply: string): { state: 'waiting' | 'ready'; why: string } | null {
   const { body, line } = splitReport(reply)
   const q = QUALIFIED_DONE.exec(line)
-  if (q) return `left open: ${short(q[1])}`
+  if (q) return { state: 'waiting', why: `left open: ${short(q[1])}` }
   const question = endsOnQuestion(body)
-  if (question) return asksWhy(question)
+  if (question) return { state: 'waiting', why: asksWhy(question) }
   const tail = plain(body).slice(-400)
   const lastPara = tail.split(/\n\s*\n/).pop() ?? tail
-  if (OFFERS.some((re) => re.test(lastPara))) return 'your next step'
-  for (const s of sentencesOf(body)) {
-    if (OUT_OF_SCOPE.test(s)) continue
-    if (OPEN_ITEM.some((re) => re.test(s))) return `left open: ${short(s)}`
+  if (OFFERS.some((re) => re.test(lastPara))) return { state: 'waiting', why: 'your next step' }
+  let check: string | null = null
+  const all = sentencesOf(body)
+  // A heading ("Not verified", "What I couldn't fully check") says more with its first item.
+  const withItem = (n: number): string => {
+    const s = all[n]
+    const next = all[n + 1]
+    return s.length < 40 && !/[.!?]$/.test(s) && next ? `${s.replace(/:$/, '')}: ${next}` : s
   }
-  return null
+  for (let n = 0; n < all.length; n++) {
+    const s = all[n]
+    if (OUT_OF_SCOPE.test(s)) continue
+    // A line that defines a state ("Needs you: an approval or a question waiting for your go") is
+    // a description of the product, not where this agent stands.
+    if (/^(?:needs you|waiting|working|done|later|ready to check|idle|closed)\s*:/i.test(s)) continue
+    // Something still waits on the person's go, decision or access: not done.
+    const needs = SOUNDS_NEEDED.slice(0, 3).find(([re]) => re.test(s))
+    if (needs) return { state: 'waiting', why: needs[1] }
+    if (!OPEN_ITEM.some((re) => re.test(s))) continue
+    if (WORK_LEFT.test(s) || !CHECK_ITEM.test(s))
+      return { state: 'waiting', why: `left open: ${short(withItem(n), 90)}` }
+    check ??= withItem(n)
+  }
+  return check ? { state: 'ready', why: short(check, 90) } : null
 }
 
 /**
@@ -366,8 +425,13 @@ export function judgeReply(reply: string): ReplyJudgement {
   // done"): a DONE line whose own report asks something, offers a next step or lists what is
   // still open is a wait, with that reason.
   if (line?.state === 'done') {
-    const c = doneContradiction(reply)
-    if (c) return { state: 'waiting', why: c, marked: true }
+    const c = doneVerdict(reply)
+    if (c) return { ...c, marked: true }
+  }
+  // READY TO CHECK that ends on a question is a wait for the answer.
+  if (line?.state === 'ready') {
+    const q = endsOnQuestion(splitReport(reply).body)
+    if (q) return { state: 'waiting', why: asksWhy(q), marked: true }
   }
   if (line) return line
   const text = plain(reply)
@@ -433,6 +497,8 @@ export interface StateInput {
   review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
   /** Commits on its branch not yet on main. */
   unmerged?: number
+  /** Where its work shipped, from git ("in beta.87", "in TestFlight 233", "ships next beta", "live"). */
+  shipped?: string
   /** Its last reply, for the reason of a wait that only a live task shows. */
   reply?: string
   /** Messages sent to it after its last words that it has not taken up (queued or unanswered). */
@@ -547,9 +613,11 @@ function agentStatusQuiet(
     if (i.review === 'needs-fixes') return { state: 'waiting', why: 'review fixes' }
     // A review that could not tell is not a verified finish.
     if (i.review === 'inconclusive') return { state: 'waiting', why: 'review unclear' }
-    if ((i.unmerged ?? 0) > 0) return { state: 'done', why: 'not on main yet' }
-    return { state: 'done' }
+    // Done-done means on main: commits only on its branch are not finished (rules v7).
+    if ((i.unmerged ?? 0) > 0) return { state: 'waiting', why: 'not on main yet' }
+    return i.shipped ? { state: 'done', why: i.shipped } : { state: 'done' }
   }
+  if (saved === 'ready') return { state: 'ready', why: savedWhy || 'your check' }
   if (saved === 'waiting')
     return { state: 'waiting', why: savedWhy === 'later' ? 'later' : savedWhy }
   // Saved as needs-you, but its question is gone (answered, or words only): not amber.
@@ -609,7 +677,7 @@ export function agentState(i: StateInput): AgentState {
 
 /** The legacy four-value status older phones decode: waiting and done read as idle there. */
 export function legacyStatus(s: AgentState): 'working' | 'needs-you' | 'idle' | 'closed' {
-  return s === 'waiting' || s === 'done' || s === 'later' ? 'idle' : s
+  return s === 'waiting' || s === 'done' || s === 'later' || s === 'ready' ? 'idle' : s
 }
 
 export const STATE_WORD: Record<AgentState, string> = {
@@ -617,6 +685,7 @@ export const STATE_WORD: Record<AgentState, string> = {
   working: 'Working',
   later: 'Later',
   waiting: 'Waiting',
+  ready: 'Ready to check',
   idle: 'Waiting',
   done: 'Done',
   closed: 'Closed'
@@ -639,6 +708,8 @@ export function honestDone(i: {
   background: number
   /** How its last turn ended. */
   lastTurn: 'ok' | 'error' | 'limit' | 'stopped'
+  /** Commits on its branch not on main (done-done means on main). */
+  unmerged?: number
 }): { done: true } | { done: false; why: string } {
   if (i.generating) return { done: false, why: 'it is working' }
   if (i.lastTurn === 'limit') return { done: false, why: 'its last turn stopped on a usage limit' }
@@ -658,7 +729,10 @@ export function honestDone(i: {
   if (j.state === 'needs-you') return { done: false, why: 'it asks the person to choose' }
   const line = statusLine(i.reply)
   if (line?.state !== 'done') return { done: false, why: 'its latest report has no DONE line' }
+  if (j.state === 'ready') return { done: false, why: `it is ready for the person to check: ${j.why}` }
   if (j.state !== 'done') return { done: false, why: `its report says DONE but ${j.why}` }
+  if ((i.unmerged ?? 0) > 0)
+    return { done: false, why: `${i.unmerged} commit${i.unmerged === 1 ? ' is' : 's are'} not on main yet` }
   return { done: true }
 }
 

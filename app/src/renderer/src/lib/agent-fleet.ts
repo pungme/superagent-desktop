@@ -12,6 +12,7 @@ export const PILL: Record<SessionGroupKey, string> = {
   working: 'Working',
   later: 'Later',
   waiting: 'Waiting',
+  ready: 'Ready to check',
   idle: 'Waiting',
   done: 'Done',
   closed: 'Closed'
@@ -33,6 +34,7 @@ export function fleetCounts(
     ['needs-you', 'needs you'],
     ['later', 'later'],
     ['waiting', 'waiting'],
+    ['ready', 'to check'],
     ['done', 'done']
   ]
   return words
@@ -46,7 +48,7 @@ export function fleetCounts(
 
 /** A state of the strip: its words, the list filter it opens, and its agents in list order. */
 export type FleetGroup = {
-  key: 'needs-you' | 'working' | 'later' | 'waiting' | 'done'
+  key: 'needs-you' | 'working' | 'later' | 'waiting' | 'ready' | 'done'
   word: string
   filter: AgentFilter
   items: ConductorSession[]
@@ -57,6 +59,7 @@ const GROUPS: Omit<FleetGroup, 'items'>[] = [
   { key: 'working', word: 'working', filter: 'working' },
   { key: 'later', word: 'later', filter: 'later' },
   { key: 'waiting', word: 'waiting', filter: 'waiting' },
+  { key: 'ready', word: 'to check', filter: 'ready' },
   { key: 'done', word: 'done', filter: 'done' }
 ]
 

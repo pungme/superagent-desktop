@@ -191,6 +191,12 @@ function seenNow(chatId: string): void {
   const seen = readSeen()
   seen[chatId] = Date.now()
   writeSeen(seen)
+  // Main closes a done-done Conductor agent only once its report was seen (conductor-autoclose.ts).
+  try {
+    window.cove?.conductorSeen?.(chatId)
+  } catch {
+    /* an older preload */
+  }
 }
 
 /**

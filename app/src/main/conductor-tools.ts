@@ -190,6 +190,8 @@ import { PendingApprovals } from './pending-approvals'
 import { accountForChat, limitFromEvent, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
+import { refreshShip, shipOf, shipStale } from './ship-facts'
+import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
 import {
   agentStatus,
   judgeReply,
@@ -353,11 +355,16 @@ let keeperPending: (chatId: string) => boolean = () => false
  */
 function statusOfRow(
   r: SessionRow,
-  unmerged?: number
+  _unmerged?: number
 ): { state: AgentState; why?: string; check?: string } {
   const closed = r.closedAt != null
   const generating = !closed && isGenerating(r.chatId)
   const background = closed ? 0 : backgroundOf(r.chatId)
+  // Done-done means on main (rules v7): every surface reads the same git facts (ship-facts.ts), so
+  // the list, the counts and the phone agree; the list's own unmerged count only names the reason.
+  const ship = !closed && r.saved?.state === 'done' ? shipOf(r.chatId) : undefined
+  if (!closed && r.saved?.state === 'done') refreshShipOf(r.chatId)
+  const unmerged = ship?.unmerged
   return agentStatus({
     closed,
     approval: approvals.has(r.chatId),
@@ -371,6 +378,7 @@ function statusOfRow(
     saved: r.saved,
     review: r.review?.state ?? null,
     unmerged,
+    ...(ship?.words ? { shipped: ship.words } : {}),
     reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined,
     unread: closed || generating ? 0 : unreadOf(r.chatId)
   })
@@ -405,6 +413,117 @@ export function unreadOf(chatId: string): number {
   const late = msg > (lastWordsAt.get(chatId) ?? 0) ? 1 : 0
   return queued + late
 }
+/** When the person last looked at a chat (the window's own "read" mark, or a message they wrote). */
+const seenAt = new Map<string, number>()
+/** When each agent's finish report reached Main's chat (the finish reporter's mark). */
+const reportedAt = new Map<string, number>()
+export function noteSeen(chatId: string, at = Date.now()): void {
+  seenAt.set(chatId, at)
+}
+
+/** When its last report was written (its newest assistant message). */
+function lastWordsTs(chatId: string): number | null {
+  for (const e of tailChatEvents(chatId, 80).reverse()) {
+    if (e.kind !== 'assistant') continue
+    try {
+      if ((JSON.parse(e.data) as { text?: string }).text?.trim()) return e.ts
+    } catch {
+      // skip
+    }
+  }
+  return null
+}
+
+/**
+ * Close every done-done agent whose report the person has seen (or that finished 24 h ago), with one
+ * quiet line in Main's chat (shared/conductor-autoclose.ts). Runs with the finish sweep.
+ */
+export function autoCloseSweep(now = Date.now()): string[] {
+  const closed: string[] = []
+  const db = getDb()
+  const projects = db
+    .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string }[]
+  for (const w of projects) {
+    const info = getConductor(db, w.id)
+    if (!info) continue
+    for (const r of listSessions(db, w.id)) {
+      if (r.saved?.state !== 'done') continue
+      const st = statusOfRow(r)
+      if (st.state !== 'done') continue
+      const ship = shipOf(r.chatId)
+      const doneAt = lastWordsTs(r.chatId)
+      if (doneAt == null) continue
+      const d = autoCloseDecision({
+        now,
+        state: st.state,
+        handMark: !!r.saved && r.saved.by !== 'agent',
+        reviewer: !!r.reviewOf,
+        shipKnown: !!ship,
+        unmerged: ship?.unmerged ?? 0,
+        doneAt,
+        reportedAt: reportedAt.get(r.chatId) ?? null,
+        agentSeenAt: seenAt.get(r.chatId) ?? null,
+        mainSeenAt: seenAt.get(info.chatId) ?? null,
+        // Test instances only (harden.ts strips COVE_* test variables from a packaged build).
+        ...(process.env.COVE_USER_DATA && process.env.COVE_E2E_AUTOCLOSE_GRACE
+          ? { grace: Number(process.env.COVE_E2E_AUTOCLOSE_GRACE) || 0 }
+          : {})
+      })
+      if (!d.close) continue
+      closeSession(db, r.chatId)
+      const auto = new Set<string>(JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[])
+      auto.add(r.chatId)
+      kvSet('conductor.autoClosed', JSON.stringify([...auto].slice(-500)))
+      const line = autoCloseNote({ ticket: r.ticket, title: r.title, shipped: ship?.words })
+      // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in
+      // its transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
+      broadcastToWindows('chat:notice', { chatId: info.chatId, text: line })
+      void import('./companion/log').then(({ record }) =>
+        record(info.chatId, { kind: 'notice', text: line })
+      )
+      broadcastToWindows('conductor:changed', { workspaceId: w.id })
+      closed.push(r.chatId)
+    }
+  }
+  return closed
+}
+
+/** Closed by autoCloseSweep (not by a person): a message to it brings it back. */
+function wasAutoClosed(chatId: string): boolean {
+  try {
+    return (JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[]).includes(chatId)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Read where a Done agent's work stands in git (ship-facts.ts), in the background; its card and the
+ * counts change once the answer is in. `force` after a turn end (its report or branch changed).
+ */
+function refreshShipOf(chatId: string, force = false): void {
+  try {
+    if (!force && !shipStale(chatId)) return
+    const info = conductorOfWorker(getDb(), chatId)
+    if (!info) return
+    const reply = afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''
+    refreshShip(
+      chatId,
+      {
+        cwd: getChat(chatId)?.cwd ?? null,
+        projectPath: getWorkspace(info.workspaceId)?.path ?? null,
+        reply,
+        unmergedOf: (repo) => cachedGit(repo, 60_000).unmerged
+      },
+      () => broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId }),
+      force
+    )
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+
 /** The one way a state is set by hand: the card's ⋯ menu (person) and conductor_mark_session. */
 export function setHandState(
   chatId: string,
@@ -1043,6 +1162,7 @@ function honestVerdictOf(
   const generating = activeNow(chatId)
   const latest = afterLastReply(tailChatEvents(chatId, 400))
   return honestDone({
+    unmerged: shipOf(chatId)?.unmerged,
     reply: latest.reply ?? '',
     unread: generating ? 0 : Math.max(unreadOf(chatId), latest.after === 'a new message' ? 1 : 0),
     generating,
@@ -1286,7 +1406,10 @@ export function watchConductor(
     typing: (id) => typingProbe(id),
     mainSaidSince: (mainChatId, at, opts) => mainSaidSince(mainChatId, at, opts),
     pending: unreportedFinishes,
-    markReported: (id, sig) => setReported(getDb(), id, sig),
+    markReported: (id, sig) => {
+      setReported(getDb(), id, sig)
+      reportedAt.set(id, Date.now())
+    },
     postPlain: (mainChatId, text) => {
       // dynamic: companion/log imports back into this module's graph (see CLAUDE.md, no static import)
       const id = `finish-${Date.now()}`
@@ -1309,7 +1432,14 @@ export function watchConductor(
   }
   const sweeper = finisher
   if (finishSweepTimer) clearInterval(finishSweepTimer)
-  finishSweepTimer = setInterval(() => sweeper?.sweep(), 30_000)
+  finishSweepTimer = setInterval(() => {
+    sweeper?.sweep()
+    try {
+      autoCloseSweep()
+    } catch {
+      // the store is gone (quitting)
+    }
+  }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
   keeperOnly = (id) => keeper.pending(id)
@@ -1347,6 +1477,20 @@ export function watchConductor(
     if (PROGRESS_KINDS.has(data.kind)) {
       const ws = workerWorkspace(chatId)
       if (ws) progress.onEvent(ws, chatId, data)
+    }
+    if (data.kind === 'user') {
+      const fromPerson =
+        (data as { source?: string }).source !== 'superagent' &&
+        !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? '')
+      try {
+        if (fromPerson && conductorOfMain(getDb(), chatId)) noteSeen(chatId)
+        if (conductorOfWorker(getDb(), chatId) && wasAutoClosed(chatId) && reopenSession(getDb(), chatId)) {
+          const info = conductorOfWorker(getDb(), chatId)
+          if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+        }
+      } catch {
+        // the store is gone (quitting)
+      }
     }
     if (data.kind === 'user') {
       // It works again: a mark and Conductor's "Needs you" note no longer hold, and a Done is
@@ -1443,6 +1587,7 @@ export function watchConductor(
             const j = judgeReply(text)
             if (j.state === 'done') piled.delete(chatId)
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
+            if (j.state === 'done') refreshShipOf(chatId, true)
           }
           recordSession(chatId)
           setTimeout(() => finisher?.sweep(), 61_000).unref?.()
@@ -3720,6 +3865,8 @@ export interface ConductorOverview {
    *  the list (shared/conductor-state.ts). Absent on older Macs; older phones ignore them. */
   waiting?: number
   later?: number
+  /** Ready for the person to check. */
+  ready?: number
   idle?: number
   done?: number
   /** Agents waiting on a question (an ```ask block): the phone shows the options and answers with
@@ -3795,6 +3942,7 @@ export function conductorOverview(): ConductorOverview[] {
       working: count('working'),
       waiting: count('waiting'),
       later: count('later'),
+      ready: count('ready'),
       idle: count('idle'),
       done: count('done'),
       reviewing: live.filter((r) => r.review?.state === 'reviewing').length,
@@ -3944,6 +4092,10 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle('conductor:peek', (_e, chatId: string) => digest(String(chatId), 3))
   ipcMain.handle('conductor:details', (_e, chatId: string) => detailsOf(String(chatId)))
+  // The window read a chat (shown and focused): for closing done agents only once they were seen.
+  ipcMain.on('conductor:seen', (_e, chatId: unknown) => {
+    if (typeof chatId === 'string' && chatId) noteSeen(chatId)
+  })
   ipcMain.handle(
     'conductor:answer',
     async (_e, ws: string, requestId: string, approve: unknown) => {

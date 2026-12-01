@@ -105,10 +105,11 @@ const CASES: [string, Partial<StateInput>, string, string | null][] = [
   ],
   ['finished with a DONE line', { saved: doneSaved }, 'done', 'Done'],
   [
+    // Done-done means on main (rules v7, 2026-12-01).
     'finished, commits not on main',
     { saved: doneSaved, unmerged: 2 },
-    'done',
-    'Done · not on main yet'
+    'waiting',
+    'Waiting · not on main yet'
   ],
   ['ask block open', { ask: true }, 'needs-you', 'Needs you'],
   ['approval open, turn running', { approval: true, generating: true }, 'needs-you', null],

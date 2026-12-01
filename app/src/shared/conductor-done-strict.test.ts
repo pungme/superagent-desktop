@@ -62,17 +62,46 @@ describe('a DONE line is Done only when the report agrees', () => {
   })
 
   it.each([
-    ['**Not verified:**\n- the iPad landscape layout', /Not verified/],
-    ["I couldn't check the unfolded Duo: its screen takes no input.", /couldn't check/],
-    ['Real data was not tested: only the fixture.', /not tested/],
     ["## What's left\n- the release notes", /What's left/],
-    ['It is still on the board in Testing as "Check the fix on the Duo".', /still on the board/],
-    ["I didn't get to the 17-agent check.", /didn't get to/]
-  ])('a report that lists open items, then DONE: Waiting · left open (%s)', (open, what) => {
+    ["I didn't get to the 17-agent check.", /didn't get to/],
+    ['The footer is not fixed yet.', /not fixed/]
+  ])('a report that lists work still left, then DONE: Waiting · left open (%s)', (open, what) => {
     const s = judged(`${REPORT}\n\n${open}\n\nDONE`)
     expect(s.state).toBe('waiting')
     expect(s.why).toMatch(/^left open: /)
     expect(s.why).toMatch(what)
+  })
+
+  it.each([
+    ['**Not verified:**\n- the iPad landscape layout', /Not verified/],
+    ["I couldn't check the unfolded Duo: its screen takes no input.", /couldn't check/],
+    ['Real data was not tested: only the fixture.', /not tested/],
+    ['It is still on the board in Testing as "Check the fix on the Duo".', /still on the board/]
+  ])('a DONE report whose only open items are checks for the person: Ready to check (%s)', (open, what) => {
+    const s = judged(`${REPORT}\n\n${open}\n\nDONE`)
+    expect(s.state).toBe('ready')
+    expect(s.why).toMatch(what)
+    expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toMatch(/^Ready to check · /)
+  })
+
+  it('READY TO CHECK and "WAITING ON you to try…" are Ready to check, with what to look at', () => {
+    expect(judged(`${REPORT}\n\nREADY TO CHECK: try it in TestFlight 233`)).toEqual({
+      state: 'ready',
+      why: 'try it in TestFlight 233'
+    })
+    expect(
+      stateLabel({ status: 'idle', state: 'ready', stateWhy: 'try it in TestFlight 233' })
+    ).toBe('Ready to check · try it in TestFlight 233')
+    expect(judged(`${REPORT}\n\nWAITING ON you to install the build and confirm the pill`)).toEqual({
+      state: 'ready',
+      why: 'install the build and confirm the pill'
+    })
+    // A question still makes it a wait for the answer.
+    expect(judged(`${REPORT}\n\nWhich one looks better?\n\nREADY TO CHECK: the two layouts`).state).toBe(
+      'waiting'
+    )
+    // New work outranks it.
+    expect(judged(`${REPORT}\n\nREADY TO CHECK: the pill`, { unread: 1 }).state).toBe('waiting')
   })
 
   it('items it keeps outside the task do not count', () => {
@@ -99,9 +128,9 @@ describe('a DONE line is Done only when the report agrees', () => {
   })
 
   it('a WAITING ON line is never Done, and NEEDS YOU without choices says what it asks', () => {
-    expect(judged(`${REPORT}\n\nWAITING ON you to install the build and confirm the pill`)).toEqual({
+    expect(judged(`${REPORT}\n\nWAITING ON CI for the release build`)).toEqual({
       state: 'waiting',
-      why: 'you to install the build and confirm the pill'
+      why: 'CI for the release build'
     })
     expect(judged(`${REPORT}\n\nNEEDS YOU: your go to release 2.1.4-beta.1`)).toEqual({
       state: 'waiting',
@@ -184,7 +213,9 @@ describe('Done never outlives new work', () => {
 
 describe('the rest of the Conductor reads the new reasons', () => {
   it('a contradicted DONE is still reported to Main, as a result or a question', () => {
-    expect(finishKind(`${REPORT}\n\nNot verified: the iPad.\n\nDONE`)).toMatchObject({ report: true, kind: 'result' })
+    expect(finishKind(`${REPORT}\n\nThe footer is not fixed yet.\n\nDONE`)).toMatchObject({ report: true, kind: 'result' })
+    expect(finishKind(`${REPORT}\n\nNot verified: the iPad.\n\nDONE`)).toMatchObject({ report: true })
+    expect(finishKind(`${REPORT}\n\nREADY TO CHECK: try TestFlight 233`)).toMatchObject({ report: true })
     expect(finishKind(`${REPORT}\n\nShall I cut a beta?\n\nDONE`)).toMatchObject({ report: true, kind: 'needs-you' })
   })
 
@@ -228,7 +259,11 @@ const CASES: [string, Partial<StateInput> & { replyText?: string }][] = [
   ['clean DONE', { replyText: `${REPORT}\n\nDONE` }],
   ['DONE with a question', { replyText: `${REPORT}\n\nShall I cut a beta?\n\nDONE` }],
   ['DONE with an offer', { replyText: `${REPORT}\n\nWant me to do the iPad too?\n\nDONE` }],
-  ['DONE with open items', { replyText: `${REPORT}\n\nNot verified: the iPad.\n\nDONE` }],
+  ['DONE with work left', { replyText: `${REPORT}\n\nThe footer is not fixed yet.\n\nDONE` }],
+  ['DONE with a check for the person', { replyText: `${REPORT}\n\nNot verified: the iPad.\n\nDONE` }],
+  ['READY TO CHECK', { replyText: `${REPORT}\n\nREADY TO CHECK: try it in TestFlight 233` }],
+  ['DONE, commits not on main', { replyText: `${REPORT}\n\nDONE`, unmerged: 2 }],
+  ['DONE, in a release', { replyText: `${REPORT}\n\nDONE`, shipped: 'in beta.87' }],
   ['no DONE line', { replyText: REPORT }],
   ['WAITING ON you', { replyText: `${REPORT}\n\nWAITING ON you to install the build` }],
   ['ask block', { replyText: `${REPORT}\n\n\`\`\`ask\n{"question":"Cut a beta?","options":[{"label":"Yes"},{"label":"No"}]}\n\`\`\``, ask: true }],
@@ -266,8 +301,16 @@ describe('desktop card, list counts, sidebar and iOS agree', () => {
   it('only the clean DONE and the person-marked one are Done', () => {
     expect(rows.filter((r) => r.group === 'done').map((r) => r.name)).toEqual([
       'clean DONE',
+      'DONE, in a release',
       'person marked done'
     ])
+    expect(rows.filter((r) => r.group === 'ready').map((r) => r.name)).toEqual([
+      'DONE with a check for the person',
+      'READY TO CHECK',
+      'WAITING ON you'
+    ])
+    expect(rows.find((r) => r.name === 'DONE, in a release')!.label).toBe('Done · in beta.87')
+    expect(rows.find((r) => r.name === 'DONE, commits not on main')!.label).toBe('Waiting · not on main yet')
     expect(rows.find((r) => r.name === 'ask block')!.group).toBe('needs-you')
     for (const r of rows.filter((x) => x.group === 'waiting')) expect(r.label).toMatch(/^Waiting/)
   })
@@ -281,6 +324,7 @@ describe('desktop card, list counts, sidebar and iOS agree', () => {
     expect(c.needs).toBe(by('needs-you'))
     expect(c.working).toBe(by('working'))
     expect(c.later).toBe(by('later'))
+    expect(c.ready).toBe(by('ready'))
     expect(c.active).toBe(rows.length)
   })
 

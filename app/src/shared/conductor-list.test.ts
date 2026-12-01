@@ -280,6 +280,7 @@ describe('agent filters', () => {
       working: 1,
       later: 1,
       waiting: 4,
+      ready: 0,
       needs: 1,
       done: 1,
       closed: 1
@@ -310,6 +311,7 @@ describe('agent filters', () => {
       'Working',
       'Later',
       'Waiting',
+      'Ready to check',
       'Needs you',
       'Done',
       'Closed'

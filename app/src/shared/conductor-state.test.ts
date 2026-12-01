@@ -94,15 +94,15 @@ describe('the second report: every one of them is Waiting, with its reason', () 
     expect(groupOf(c)).not.toBe('done')
   })
 
-  it('#136: committed on its branch, finished otherwise → Done · not on main yet', () => {
+  it('#136: committed on its branch, finished otherwise → Waiting · not on main yet (done-done is on main)', () => {
     const c = after(
       'Committed on fix/topic-icons (3 commits). Typecheck and vitest pass.\n\nDONE',
       {
         unmerged: 3
       }
     )
-    expect(c.state).toBe('done')
-    expect(stateLabel(c)).toBe('Done · not on main yet')
+    expect(c.state).toBe('waiting')
+    expect(stateLabel(c)).toBe('Waiting · not on main yet')
   })
 
   it('#136: committed on its branch but not finished → Waiting', () => {
@@ -329,12 +329,12 @@ describe('Needs you = a request with choices, only', () => {
   })
 
   it.each([
-    ['Foldable & iPad (iPad landscape not checked)', REAL.foldableSplitView, /iPad landscape/],
-    ['iPhone transcript (long transcripts not tested)', REAL.transcriptScrollJump, /weren't tested/]
-  ])('rules v6: %s with a DONE line is Waiting · left open', (_name, reply, what) => {
+    ['Foldable & iPad (iPad landscape not checked)', REAL.foldableSplitView, 'ready', /iPad landscape/],
+    // Its TestFlight build still "needs … your go": waits on the person.
+    ['iPhone transcript (TestFlight needs your go)', REAL.transcriptScrollJump, 'waiting', /your go/]
+  ])('rules v7: %s with a DONE line is not Done', (_name, reply, state, what) => {
     const s = after2(`${reply}\n\nDONE`)
-    expect(s.state).toBe('waiting')
-    expect(s.why).toMatch(/^left open: /)
+    expect(s.state).toBe(state)
     expect(s.why).toMatch(what)
   })
 

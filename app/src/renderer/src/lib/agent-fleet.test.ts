@@ -7,7 +7,7 @@ const s = (chatId: string, state: ConductorSession['state'], updatedAt = 1): Con
   title: chatId,
   ticket: null,
   summary: 'It said something.',
-  status: state === 'waiting' || state === 'done' || state === 'later' ? 'idle' : (state ?? 'idle'),
+  status: state === 'waiting' || state === 'done' || state === 'later' || state === 'ready' ? 'idle' : (state ?? 'idle'),
   state,
   updatedAt
 })

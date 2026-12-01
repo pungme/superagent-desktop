@@ -13,11 +13,13 @@ export interface OverviewCounts {
   waiting?: number
   /** Set aside by hand (Later). Absent on an older Mac. */
   later?: number
+  /** Ready for the person to check (its side is finished). Absent on an older Mac. */
+  ready?: number
   idle?: number
   done?: number
 }
 
-export type OverviewKind = 'ask' | 'busy' | 'later' | 'wait' | 'idle' | 'done'
+export type OverviewKind = 'ask' | 'busy' | 'later' | 'wait' | 'ready' | 'idle' | 'done'
 
 export interface OverviewPart {
   kind: OverviewKind
@@ -39,6 +41,7 @@ export function overviewParts(c: OverviewCounts): OverviewPart[] {
   const waiting = Math.max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
   const done = Math.max(0, c.done ?? 0)
   const later = Math.max(0, c.later ?? 0)
+  const ready = Math.max(0, c.ready ?? 0)
   const idle = honest ? 0 : Math.max(0, c.total - needs - working)
   const parts: OverviewPart[] = []
   if (needs)
@@ -46,6 +49,7 @@ export function overviewParts(c: OverviewCounts): OverviewPart[] {
   if (working) parts.push({ kind: 'busy', n: working, label: `${working} working` })
   if (later) parts.push({ kind: 'later', n: later, label: `${later} later` })
   if (waiting) parts.push({ kind: 'wait', n: waiting, label: `${waiting} waiting` })
+  if (ready) parts.push({ kind: 'ready', n: ready, label: `${ready} to check` })
   if (idle) parts.push({ kind: 'idle', n: idle, label: `${idle} idle` })
   if (done) parts.push({ kind: 'done', n: done, label: `${done} done` })
   return parts
@@ -130,7 +134,7 @@ export interface OverviewAgent {
   icon?: string
 }
 
-const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'idle', 'done']
+const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'idle', 'ready', 'done']
 /** At most this many agents travel with each project's overview. */
 export const STRIP_MAX = 24
 
@@ -162,6 +166,7 @@ export function stripKind(state: string): OverviewKind {
   if (state === 'working') return 'busy'
   if (state === 'later') return 'later'
   if (state === 'waiting') return 'wait'
+  if (state === 'ready') return 'ready'
   if (state === 'done') return 'done'
   return 'idle'
 }
@@ -169,6 +174,7 @@ export function stripKind(state: string): OverviewKind {
 /** "Needs you", "Working", "Waiting"… for a rectangle's hover. */
 export function stripStateWord(state: string): string {
   if (state === 'needs-you') return 'Needs you'
+  if (state === 'ready') return 'Ready to check'
   return state ? state[0].toUpperCase() + state.slice(1) : ''
 }
 
