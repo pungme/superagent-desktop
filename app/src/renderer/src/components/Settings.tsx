@@ -1861,9 +1861,10 @@ export function Settings({
               key={s.id}
               className={`settings-nav-item ${section === s.id ? 'on' : ''}`}
               onClick={() => goTo(s.id)}
+              title={s.label}
             >
               <NavIcon id={s.id} />
-              {s.label}
+              <span className="settings-nav-label">{s.label}</span>
             </button>
           ))}
           {shown.length === 0 && (

@@ -548,6 +548,11 @@
     align-items: flex-start;
     gap: 1px;
   }
+  /* In a column the row's basis would be a height. */
+  .cd-list .cd-tree.cards:not(.compact) .cr-question .easy-choice > span {
+    flex: none;
+    min-width: 0;
+  }
 }
 @container cdcol (max-width: 320px) {
   .cd-list .cd-tree.cards:not(.compact) .cr-row2 {

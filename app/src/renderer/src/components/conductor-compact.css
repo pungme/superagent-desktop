@@ -227,8 +227,9 @@
   margin: -2px 9px 8px 41px;
 }
 .cr-ask-btns.compact button {
-  padding: 2px 10px;
+  padding: 3px 12px;
   font-size: 11px;
+  justify-content: center;
 }
 
 .cd-tree.cards.compact .cr-bloom,
@@ -280,11 +281,13 @@
   margin: -2px 6px 7px 9px;
   gap: 4px;
 }
+/* Review #236: here they were stretched to share the row with no padding, so "Allow" touched its
+   pill's edge. They keep their own padding and size; a column too narrow for both wraps them. */
 .cd-compact-col.slim .cr-ask-btns.compact button {
-  flex: 1;
-  min-width: 0;
-  padding: 2px 0;
-  font-size: 10.5px;
+  flex: 0 0 auto;
+  min-width: 58px;
+  padding: 3px 12px;
+  font-size: 11px;
 }
 .cd-compact-col.slim .cd-connect-btn {
   display: none;
@@ -307,6 +310,10 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 1px;
+}
+.cd-tree.cards.compact .cr-question .easy-choice > span {
+  flex: none;
+  min-width: 0;
 }
 .cd-compact-col.slim .cd-tree.cards.compact .cr-question {
   margin-left: 9px;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { stripPlan, tileWidth, tilesThatFit } from '../lib/thumb-strip'
+import { fitStrip, stripPlan } from '../lib/thumb-strip'
 
 const WEB = /^(https?|data|blob):/i
 
@@ -143,6 +143,7 @@ export function AgentThumbs({
   const [fit, setFit] = useState<{ room: number; tile: number }>({ room: 0, tile: 0 })
   const alive = images.filter((s) => !gone.has(s))
   const any = alive.length > 0
+  const count = alive.length
   useLayoutEffect(() => {
     const el = strip.current
     if (!el) return
@@ -150,15 +151,14 @@ export function AgentThumbs({
       const w = el.clientWidth
       const min = cssPx(el, '--at-w', 64)
       const gap = cssPx(el, '--at-gap', 6)
-      const room = tilesThatFit(w, min, gap)
-      const tile = tileWidth(w, min, cssPx(el, '--at-max', 104), gap)
+      const { room, tile } = fitStrip(w, min, cssPx(el, '--at-max', 104), gap, count)
       setFit((f) => (f.room === room && f.tile === tile ? f : { room, tile }))
     }
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [any])
+  }, [any, count])
   if (!any) return null
   // Before the first measure (same frame, before paint) nothing is drawn but the strip's box.
   const { shown, more } = fit.room ? stripPlan(alive.length, fit.room) : { shown: 0, more: 0 }

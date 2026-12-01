@@ -16,9 +16,13 @@ import {
   AGENTS_MIN,
   CHAT_MIN,
   CHAT_WIDTH_KEY,
+  VIEW_MIN,
   agentsSlim,
   compactSlim,
-  readChatWidth
+  readChatWidth,
+  roomFit,
+  roomNeed,
+  type RoomFit
 } from '../../../shared/conductor-split'
 import { FileViewer } from './FileViewer'
 import { RoutineRunView } from './RoutineRunView'
@@ -279,17 +283,15 @@ export const ChatDesk = memo(function ChatDesk({
   const fileEl = openFilePath ? (
     <FileViewer path={openFilePath} cwd={filesRoot} onClose={() => closeFile(ws.id, chatId)} />
   ) : null
+  // One panel either way, only its wrapper changes: two trees remounted the panel whenever a
+  // window crossed the slim width, and an agent opened in it closed by itself.
   const surface = conductorView ? (
-    slimAgents ? (
-      <div
-        className={`cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}`}
-        data-testid="conductor-slim-pane"
-      >
-        <ConductorPanel workspaceId={ws.id} mini />
-      </div>
-    ) : (
-      <ConductorPanel workspaceId={ws.id} />
-    )
+    <div
+      className={slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : 'cd-full-pane'}
+      data-testid={slimAgents ? 'conductor-slim-pane' : 'conductor-full-pane'}
+    >
+      <ConductorPanel workspaceId={ws.id} mini={slimAgents} />
+    </div>
   ) : boardOpen ? (
     boardEl
   ) : openFilePath ? (
@@ -686,6 +688,68 @@ export const ChatDesk = memo(function ChatDesk({
     !miniWanted &&
     layout === 'side' &&
     !!activeChat
+  // A narrow window never squeezes the Conductor chat (review #236: 230px at the 800px window,
+  // "M e s s a g e" one letter per line). The agents narrow to their compact cards first (CSS
+  // minimums below), then the sidebar folds away for now (App, `cove:conductor-room`), and only
+  // then does an agents column step aside (`roomFit` in shared/conductor-split.ts).
+  const roomOn = isMain && !agentsHidden && visible && !inSplit && !miniWanted && !dock && !hidden
+  const [fit, setFit] = useState<RoomFit>({ collapseSidebar: false, hideAgents: false })
+  useEffect(() => {
+    const say = (fold: boolean): void => {
+      window.dispatchEvent(
+        new CustomEvent('cove:conductor-room', { detail: { key: deskKey, fold } })
+      )
+    }
+    // Off screen or not a Conductor: a stale fit is ignored (`agentsAside` needs `roomOn`).
+    if (!roomOn) {
+      say(false)
+      return
+    }
+    const row = containerRef.current
+    if (!row) return
+    let raf = 0
+    const measure = (): void => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        const app = document.querySelector('.app')
+        const auto = !!app?.classList.contains('sidebar-auto')
+        const byPerson = !!app?.classList.contains('sidebar-collapsed') && !auto
+        const sidebar = byPerson
+          ? 0
+          : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width')) || 244
+        // The row's width as if the sidebar were shown: what the content's left edge has now, minus
+        // what it has beside a shown sidebar (its width + 3px). Constant while the sidebar animates,
+        // so a fold half-way through never reads as "no room" and drops the agents for a frame
+        // (that closed an opened agent).
+        const left = document.querySelector('.content')?.getBoundingClientRect().left ?? 0
+        const room = byPerson
+          ? row.getBoundingClientRect().width
+          : row.getBoundingClientRect().width + left - (sidebar + 3)
+        const split = splitRef.current
+        const pad =
+          conductorView && split
+            ? parseFloat(getComputedStyle(split).paddingLeft) + parseFloat(getComputedStyle(split).paddingRight)
+            : 0
+        const next = roomFit(room, sidebar, roomNeed(conductorView ? 'full' : 'compact', pad), auto)
+        setFit((f) =>
+          f.collapseSidebar === next.collapseSidebar && f.hideAgents === next.hideAgents ? f : next
+        )
+        say(next.collapseSidebar)
+      })
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(row)
+    window.addEventListener('resize', measure)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+      say(false)
+    }
+  }, [roomOn, conductorView, deskKey])
+  const agentsAside = roomOn && fit.hideAgents
+
   // While the floating chat is open the page moves over to make room for it
   // (FloatChat sends how much); the floating chat itself stays where it is.
   const [floatInset, setFloatInset] = useState(0)
@@ -1243,7 +1307,7 @@ export const ChatDesk = memo(function ChatDesk({
           {/* A hidden desk (a busy or recent chat kept alive) shows no panes:
               its page stays in main, and its simulator is found again when it
               comes back on screen. */}
-          {paneOpen && !hidden && !mini && (
+          {paneOpen && !hidden && !mini && !(conductorView && agentsAside) && (
             <>
               {/* The desk. One card is the working surface — the page you're on or
                 the file you opened — and the simulator is a second card beside
@@ -1261,6 +1325,8 @@ export const ChatDesk = memo(function ChatDesk({
                       }
                     : {
                         flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
+                        // Beside the Conductor chat a page or To-dos keep a usable width too.
+                        ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
                         // The agents take what the chat leaves, never less than their minimum.
                         ...(conductorView
                           ? {
@@ -1344,12 +1410,18 @@ export const ChatDesk = memo(function ChatDesk({
                   { flexBasis: 0, width: 0, minWidth: 0, overflow: 'hidden' }
                 : {
                     flexBasis: conductorView
-                      ? chatPx !== null
-                        ? `${chatPx}px`
-                        : '42%'
+                      ? agentsAside
+                        ? '100%'
+                        : chatPx !== null
+                          ? `${chatPx}px`
+                          : '42%'
                       : paneOpen && !hidden && !mini
                         ? `${ratio * 100}%`
-                        : '100%'
+                        : '100%',
+                    // Never squeezed: the agents, the sidebar and the compact column give way
+                    // first (`roomFit`).
+                    ...(conductorView || cdCompact ? { minWidth: `min(${CHAT_MIN}px, 100%)` } : {}),
+                    ...(conductorView && agentsAside ? { maxWidth: 'none' } : {})
                   }
             }
           >
@@ -1392,7 +1464,9 @@ export const ChatDesk = memo(function ChatDesk({
             {activeRun && focused && <RoutineRunView routine={activeRun} />}
           </div>
         </div>
-        {cdCompact && !hidden && !dock && <ConductorCompactColumn workspaceId={ws.id} />}
+        {cdCompact && !hidden && !dock && !agentsAside && (
+          <ConductorCompactColumn workspaceId={ws.id} />
+        )}
       </div>
       {mini && tile && (
         <MiniPane

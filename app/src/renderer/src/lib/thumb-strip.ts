@@ -15,6 +15,9 @@ export function tilesThatFit(width: number, tile: number, gap: number): number {
  */
 export function stripPlan(count: number, room: number): { shown: number; more: number } {
   if (count <= room) return { shown: count, more: 0 }
+  // Room for one tile only: the picture, never a "+N" past the strip's edge (fitStrip pairs them
+  // whenever the strip can hold two small tiles).
+  if (room <= 1) return { shown: 1, more: 0 }
   const shown = Math.max(1, room - 1)
   return { shown, more: count - shown }
 }
@@ -27,4 +30,30 @@ export function tileWidth(width: number, min: number, max: number, gap: number):
   const n = tilesThatFit(width, min, gap)
   const share = (width - gap * (n - 1)) / n
   return Math.max(Math.min(min, width), Math.min(max, Math.floor(share)))
+}
+
+/** The narrowest a tile goes to make room for the "+N" tile beside a lone picture. */
+export const PAIR_MIN = 44
+
+/**
+ * Room and tile width for a strip `width` px wide holding `count` pictures. A strip with room for
+ * one tile only and more than one picture shares the row between that picture and its "+N" tile,
+ * each at least PAIR_MIN: one full-size tile and a "+N" beside it ran past the card's edge (review
+ * #236, an agents pane of 273px at a 1100px window).
+ */
+export function fitStrip(
+  width: number,
+  min: number,
+  max: number,
+  gap: number,
+  count: number
+): { room: number; tile: number } {
+  const room = tilesThatFit(width, min, gap)
+  const tile = tileWidth(width, min, max, gap)
+  if (room === 1 && count > 1) {
+    const half = Math.floor((width - gap) / 2)
+    if (half >= PAIR_MIN) return { room: 2, tile: Math.min(max, half) }
+    return { room: 1, tile: Math.min(tile, width) }
+  }
+  return { room, tile }
 }

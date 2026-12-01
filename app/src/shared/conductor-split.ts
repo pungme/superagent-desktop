@@ -1,5 +1,12 @@
-/** The Conductor view's two columns: the chat on the left, the agents on the right. */
-export const CHAT_MIN = 320
+/**
+ * The Conductor view's two columns: the chat on the left, the agents on the right.
+ * The chat never goes under CHAT_MIN (review #236, 2026-12-01: at the 800px window it was squeezed
+ * to ~230px and its message box read "M e s s a g e" one letter per line). Room runs out in this
+ * order instead: the agents narrow to their compact cards (AGENTS_FLOOR), then the sidebar folds
+ * away by itself (`roomFit`), and only then, in the layout with a page beside the chat, the
+ * compact agents column steps aside.
+ */
+export const CHAT_MIN = 440
 export const AGENTS_MIN = 360
 /**
  * A window too small for both minimums: the agents pane switches to the compact cards (its slim
@@ -45,7 +52,10 @@ export const COMPACT_MIN = 260
 export const COMPACT_FLOOR = 240
 export const COMPACT_MAX = 520
 export const COMPACT_WIDTH_KEY = 'cove.conductor.compactWidth'
-export const COMPACT_ROOM = 600
+/** What the chat and the view beside it keep before the compact column gets any. */
+export const COMPACT_ROOM = 760
+/** The page, To-dos or file beside the chat in the compact layout never goes under this. */
+export const VIEW_MIN = 320
 
 /** A wanted column width held between the floor and what the row `total` px wide can give. */
 export function clampCompact(px: number, total = Infinity): number {
@@ -66,4 +76,34 @@ export function readCompactWidth(raw: string | null): number {
 /** Too narrow for the summary line: tile and title only (never bare dots). */
 export function compactSlim(px: number): boolean {
   return px < COMPACT_MIN
+}
+
+/** Room the sidebar gives back has to beat the need by this much before it comes back (no flicker). */
+export const ROOM_SLACK = 24
+
+/** Width the Conductor's row needs: the full view (chat | agents), or a view beside the chat. */
+export function roomNeed(layout: 'full' | 'compact', padding = 0): number {
+  return layout === 'full'
+    ? CHAT_MIN + AGENTS_FLOOR + padding
+    : CHAT_MIN + VIEW_MIN + COMPACT_FLOOR + padding
+}
+
+export type RoomFit = {
+  /** Fold the sidebar away for now (not the person's own setting; it comes back with the room). */
+  collapseSidebar: boolean
+  /** Even without the sidebar there is no room: the agents column steps aside, never the chat. */
+  hideAgents: boolean
+}
+
+/**
+ * What a row `room` px wide (measured as if the sidebar were shown) does to hold `need`, with a
+ * sidebar `sidebar` px wide that could fold. `folded`: the sidebar is folded by this rule now, so it
+ * only comes back with ROOM_SLACK to spare. A sidebar the person hid themselves is passed as 0.
+ */
+export function roomFit(room: number, sidebar: number, need: number, folded: boolean): RoomFit {
+  if (!(room > 0)) return { collapseSidebar: false, hideAgents: false }
+  const short = room < need + (folded ? ROOM_SLACK : 0)
+  const collapseSidebar = short && sidebar > 0
+  const hideAgents = room + (collapseSidebar ? sidebar : 0) < need
+  return { collapseSidebar, hideAgents }
 }

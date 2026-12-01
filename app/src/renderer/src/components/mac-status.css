@@ -9,6 +9,9 @@
   min-width: 0;
   display: flex;
   overflow: hidden;
+  /* Room for the button's -2px nudge, so its hover face is not shaved off by the clip. */
+  padding-left: 2px;
+  margin-left: -2px;
 }
 .mac-status {
   max-width: 100%;

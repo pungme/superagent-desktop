@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { stripPlan, tileWidth, tilesThatFit } from './thumb-strip'
+import { PAIR_MIN, fitStrip, stripPlan, tileWidth, tilesThatFit } from './thumb-strip'
 
 describe('thumb strip', () => {
   it('fits whole tiles with gaps between them', () => {
@@ -17,7 +17,8 @@ describe('thumb strip', () => {
     expect(stripPlan(3, 3)).toEqual({ shown: 3, more: 0 })
     expect(stripPlan(8, 3)).toEqual({ shown: 2, more: 6 })
     expect(stripPlan(12, 6)).toEqual({ shown: 5, more: 7 })
-    expect(stripPlan(5, 1)).toEqual({ shown: 1, more: 4 })
+    // One tile of room: the picture alone, never a +N tile past the edge.
+    expect(stripPlan(5, 1)).toEqual({ shown: 1, more: 0 })
   })
   it('shares the row between the tiles that fit, up to the largest size', () => {
     expect(tileWidth(240, 76, 104, 6)).toBe(76) // 3 × 76 + 12 = 240
@@ -25,5 +26,13 @@ describe('thumb strip', () => {
     expect(tileWidth(560, 76, 104, 6)).toBe(88) // 6 tiles
     expect(tileWidth(1000, 76, 104, 6)).toBe(104)
     expect(tileWidth(50, 76, 104, 6)).toBe(50)
+  })
+  it('a strip with room for one tile pairs a picture with its +N (review #236)', () => {
+    // The agents pane at a 1100px window: a 125px strip, 104px tiles.
+    expect(fitStrip(125, 64, 104, 6, 3)).toEqual({ room: 2, tile: 59 })
+    expect(fitStrip(125, 64, 104, 6, 1)).toEqual({ room: 1, tile: 104 })
+    expect(fitStrip(90, 64, 104, 6, 3)).toEqual({ room: 1, tile: 90 })
+    expect(Math.floor((90 - 6) / 2)).toBeLessThan(PAIR_MIN)
+    expect(fitStrip(560, 76, 104, 6, 9)).toEqual({ room: 6, tile: 88 })
   })
 })

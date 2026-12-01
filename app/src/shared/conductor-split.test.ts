@@ -13,7 +13,11 @@ import {
   COMPACT_DEFAULT,
   COMPACT_FLOOR,
   COMPACT_MAX,
-  COMPACT_MIN
+  COMPACT_MIN,
+  ROOM_SLACK,
+  VIEW_MIN,
+  roomFit,
+  roomNeed
 } from './conductor-split'
 
 describe('conductor split', () => {
@@ -30,6 +34,7 @@ describe('conductor split', () => {
     expect(readChatWidth(null)).toBeNull()
     expect(readChatWidth('abc')).toBeNull()
     expect(readChatWidth('120')).toBeNull()
+    expect(readChatWidth('400')).toBeNull()
     expect(readChatWidth('555')).toBe(555)
   })
 })
@@ -39,7 +44,7 @@ describe('compact agents column', () => {
     expect(clampCompact(100)).toBe(COMPACT_FLOOR)
     expect(clampCompact(300)).toBe(300)
     expect(clampCompact(900)).toBe(COMPACT_MAX)
-    expect(clampCompact(400, 900)).toBe(300)
+    expect(clampCompact(400, 1060)).toBe(300)
     // A row too small for the room the chat and page want: the column holds its floor.
     expect(clampCompact(400, 800)).toBe(COMPACT_FLOOR)
     expect(clampCompact(300, 1200)).toBe(300)
@@ -68,5 +73,36 @@ describe('full view agents pane', () => {
     expect(agentsSlim(AGENTS_FLOOR)).toBe(true)
     // Not measured yet: the full cards.
     expect(agentsSlim(0)).toBe(false)
+  })
+})
+
+describe('room in a narrow window (review #236)', () => {
+  const full = roomNeed('full', 44)
+  const compact = roomNeed('compact')
+  it('keeps the chat at its minimum: never under 420-480px', () => {
+    expect(CHAT_MIN).toBeGreaterThanOrEqual(420)
+    expect(CHAT_MIN).toBeLessThanOrEqual(480)
+    expect(full).toBe(CHAT_MIN + AGENTS_FLOOR + 44)
+    expect(compact).toBe(CHAT_MIN + VIEW_MIN + COMPACT_FLOOR)
+  })
+  it('a wide window changes nothing', () => {
+    expect(roomFit(1180, 244, full, false)).toEqual({ collapseSidebar: false, hideAgents: false })
+  })
+  it('the 800px window folds the sidebar, and the chat and agents both fit', () => {
+    // 800 - 244 sidebar - ~15 of margins.
+    expect(roomFit(541, 244, full, false)).toEqual({ collapseSidebar: true, hideAgents: false })
+  })
+  it('the sidebar comes back only with room to spare (no flicker at the edge)', () => {
+    expect(roomFit(full + 2, 244, full, false).collapseSidebar).toBe(false)
+    expect(roomFit(full + 2, 244, full, true).collapseSidebar).toBe(true)
+    expect(roomFit(full + ROOM_SLACK, 244, full, true).collapseSidebar).toBe(false)
+  })
+  it('a page beside the chat: the compact agents step aside when even that is not enough', () => {
+    expect(roomFit(541, 244, compact, false)).toEqual({ collapseSidebar: true, hideAgents: true })
+    expect(roomFit(841, 244, compact, false)).toEqual({ collapseSidebar: true, hideAgents: false })
+  })
+  it('a sidebar the person hid gives nothing back', () => {
+    expect(roomFit(700, 0, full, false)).toEqual({ collapseSidebar: false, hideAgents: true })
+    expect(roomFit(0, 244, full, false)).toEqual({ collapseSidebar: false, hideAgents: false })
   })
 })

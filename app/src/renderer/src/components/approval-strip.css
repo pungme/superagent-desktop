@@ -75,9 +75,20 @@
 .aps-side {
   display: flex;
   align-items: center;
+  /* A narrow chat (review #236: "Deny ⌘…" cut off at 900–1100px): the side drops under the line,
+     and its links and buttons wrap onto another row rather than run past the strip's edge. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
   gap: 8px;
   margin-left: auto;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.aps-side .perm-btns {
+  justify-content: flex-end;
+  min-width: 0;
 }
 .aps-link,
 .aps-more {

@@ -1969,6 +1969,24 @@ button {
   margin-left: 8px;
 }
 
+/* Folded by a narrow Conductor (App `autoFold`) and shown anyway: laid over the content, so the
+   chat keeps its width; a click outside, Esc or opening a chat puts it away. */
+.app.sidebar-collapsed.sidebar-peek .sidebar {
+  position: fixed;
+  z-index: 60;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--sidebar-width);
+  padding: 0 10px;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  background: var(--bg-panel);
+  border-right: 0.5px solid var(--content-hairline);
+  box-shadow: 0 12px 40px var(--shadow);
+}
+
 .app.sidebar-collapsed .content-titlebar {
   height: 38px;
   display: flex;
@@ -8054,6 +8072,22 @@ button {
 .easy-choice-hint {
   color: var(--text-tertiary);
   font-size: 11px;
+}
+
+/* The label keeps its words on their lines and the hint takes what is left beside it; when that is
+   under ~14em the hint drops below the label (review #236: "Get the count first" was squeezed to
+   42px, one word per line, beside a long hint). */
+.easy-choice {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.easy-choice-label {
+  flex: 0 1 auto;
+  min-width: min(100%, 9em);
+}
+.easy-choice-hint {
+  flex: 1 1 14em;
+  min-width: 0;
 }
 
 .easy-choices-send {
@@ -20709,6 +20743,10 @@ html[data-win-hidden] .cd-tree *::after {
 .split-main.conductor .split-side.desk {
   position: relative;
 }
+/* The full agents list's wrapper (ChatDesk keeps one wrapper for full and slim): no box of its own. */
+.cd-full-pane {
+  display: contents;
+}
 .split-main.conductor > .split-side.split-side-chat.cd-wide {
   /* 320, but in a window too small for both the chat gives way before the agents go under their
      240px floor (shared/conductor-split.ts). */
@@ -21799,14 +21837,76 @@ body.cd-resizing * {
   border-radius: 12px;
   background: var(--bg-panel);
 }
-@media (max-width: 860px) {
+/* By the room Settings has, not the window's (review #236: at the 800px window beside the sidebar
+   the content was ~190px; the tiles cut "Turns t…", the 14-day values ran into one another and
+   the range switch ran off the edge). */
+.settings-page {
+  container: settings-page / inline-size;
+}
+.settings-content {
+  container: settings-content / inline-size;
+}
+@container settings-content (max-width: 620px) {
   .settings-stats-tiles {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .settings-stats-cols {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .settings-stats-totals {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container settings-content (max-width: 430px) {
+  .settings-stats-tiles,
+  .settings-stats-totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-stats-tile {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  /* The range switch goes under its label rather than past the edge. */
+  .settings-stats-label {
+    flex-wrap: wrap;
+  }
+  .settings-stats-card .dash-row-name {
+    width: auto;
+    flex: 0 1 40%;
+    min-width: 0;
+  }
+  .settings-stats-card .dash-row-n {
+    width: auto;
+  }
+}
+/* Each day's number over its bar only while there is room for it; the bar's tooltip keeps it. */
+@container settings-content (max-width: 560px) {
+  .settings-stats-card .dash-spark-val {
+    visibility: hidden;
+  }
+  .settings-stats-card .dash-spark.many .dash-spark-day {
+    visibility: hidden;
+  }
+}
+/* A narrow Settings keeps its sections as icons (their names as tooltips), and the content the room. */
+@container settings-page (max-width: 640px) {
+  .settings-nav {
+    width: 56px;
+    padding: 14px 8px;
+    align-items: center;
+  }
+  .settings-nav .settings-search,
+  .settings-nav .settings-search-none,
+  .settings-nav-label {
+    display: none;
+  }
+  .settings-nav-item {
+    justify-content: center;
+    padding: 8px;
+  }
+  .settings-content {
+    padding: 22px 20px 40px;
   }
 }

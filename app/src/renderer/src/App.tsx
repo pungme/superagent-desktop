@@ -44,7 +44,7 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
-import { useStore, keepChatChanges, keepErrorText, SHOT_TTL_MS } from './state'
+import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -109,6 +109,37 @@ function SidebarResizer({ onCollapse }: { onCollapse: () => void }): React.JSX.E
   )
 }
 
+/**
+ * The sidebar laid over a narrow Conductor (App `sidebarPeek`): a page view is native and above
+ * all HTML, so it holds the overlay lock; a click outside the sidebar, Esc, or opening a chat
+ * from it puts it away.
+ */
+function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
+  useOverlayLock(true)
+  const active = useStore((s) => s.activeChatId)
+  const first = useRef(active)
+  useEffect(() => {
+    if (active !== first.current) onClose()
+  }, [active, onClose])
+  useEffect(() => {
+    const down = (e: PointerEvent): void => {
+      const t = e.target as Element | null
+      if (t?.closest('.sidebar, .sidebar-show')) return
+      onClose()
+    }
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('keydown', key)
+    }
+  }, [onClose])
+  return null
+}
+
 function App(): React.JSX.Element {
   // The project a Conductor is being started for (the right-click menu's Start Conductor…).
   const [startConductorFor, setStartConductorFor] = useState<string | null>(null)
@@ -151,12 +182,39 @@ function App(): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem('cove.sidebarCollapsed') === '1'
   )
+  // A Conductor in a window too narrow for its chat and agents folds the sidebar away for now
+  // (ChatDesk sends `cove:conductor-room`; shared/conductor-split.ts `roomFit`). Not the person's
+  // setting: it comes back by itself with the room. Showing it meanwhile lays it over the content
+  // (`sidebarPeek`) rather than squeezing the chat again.
+  const [roomFolds, setRoomFolds] = useState<Record<string, boolean>>({})
+  const [sidebarPeek, setSidebarPeek] = useState(false)
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const { key, fold } = (e as CustomEvent<{ key: string; fold: boolean }>).detail
+      // Room came back somewhere: a sidebar laid over the content goes away with the fold.
+      if (!fold) setSidebarPeek(false)
+      setRoomFolds((m) => {
+        if (!!m[key] === fold) return m
+        const next = { ...m }
+        if (fold) next[key] = true
+        else delete next[key]
+        return next
+      })
+    }
+    window.addEventListener('cove:conductor-room', on)
+    return () => window.removeEventListener('cove:conductor-room', on)
+  }, [])
+  const autoFold = !sidebarCollapsed && Object.keys(roomFolds).length > 0
   const toggleSidebar = useCallback(() => {
+    if (autoFold) {
+      setSidebarPeek((v) => !v)
+      return
+    }
     setSidebarCollapsed((v) => {
       localStorage.setItem('cove.sidebarCollapsed', v ? '0' : '1')
       return !v
     })
-  }, [])
+  }, [autoFold])
   const collapseSidebar = useCallback(() => {
     localStorage.setItem('cove.sidebarCollapsed', '1')
     setSidebarCollapsed(true)
@@ -762,8 +820,9 @@ function App(): React.JSX.Element {
 
   return (
     <div
-      className={`app${sidebarCollapsed ? ' sidebar-collapsed' : ''}${splitOn ? ' split-on' : ''}`}
+      className={`app${sidebarCollapsed || autoFold ? ' sidebar-collapsed' : ''}${autoFold ? ' sidebar-auto' : ''}${autoFold && sidebarPeek ? ' sidebar-peek' : ''}${splitOn ? ' split-on' : ''}`}
     >
+      {autoFold && sidebarPeek && <SidebarPeekCloser onClose={() => setSidebarPeek(false)} />}
       {/* Kept mounted while collapsed so the width can animate (and so the tree
           doesn't rebuild its expansion state on every toggle). */}
       <Sidebar />
@@ -803,7 +862,7 @@ function App(): React.JSX.Element {
         {/* When the sidebar is hidden this strip grows to clear the traffic
             lights, which would otherwise sit on top of the content. */}
         <div className="content-titlebar">
-          {sidebarCollapsed && (
+          {(sidebarCollapsed || autoFold) && (
             <button
               className="sidebar-show"
               onClick={toggleSidebar}
