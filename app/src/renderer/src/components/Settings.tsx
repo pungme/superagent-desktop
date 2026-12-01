@@ -28,6 +28,7 @@ import { IconEditor } from './IconEditor'
 import type { IconPlace } from '../app-icon'
 import { PhoneSettings } from './PhoneSettings'
 import { CleanupPreview, DaysSelect, FolderSelect, FoldersLine } from './ConductorCleanup'
+import { ConductorRules } from './ConductorRules'
 import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
 import {
@@ -60,12 +61,20 @@ const AGENT_COPY: Record<AgentProvider, { signIn: string; terminal: string; inst
 }
 
 interface SettingsProps {
-  initialSection?: 'general' | 'connections' | 'skills' | 'agents' | 'advanced'
+  initialSection?: 'general' | 'connections' | 'skills' | 'agents' | 'conductor' | 'advanced'
   onClose: () => void
 }
 
 type SectionId =
-  'general' | 'agents' | 'skills' | 'connections' | 'phone' | 'keyboard' | 'advanced' | 'about'
+  | 'general'
+  | 'agents'
+  | 'conductor'
+  | 'skills'
+  | 'connections'
+  | 'phone'
+  | 'keyboard'
+  | 'advanced'
+  | 'about'
 
 /** Each section: its name in the list, and the line under its heading. */
 const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
@@ -74,6 +83,11 @@ const SECTIONS: { id: SectionId; label: string; blurb: string }[] = [
     id: 'agents',
     label: 'Agents',
     blurb: 'The coding agents on this Mac, the accounts they run on, and how new chats start.'
+  },
+  {
+    id: 'conductor',
+    label: 'Conductor',
+    blurb: 'Your rules for how the Conductor works, and when finished agents are cleaned up.'
   },
   {
     id: 'skills',
@@ -124,6 +138,14 @@ const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
     <>
       <rect x="6" y="2.5" width="8" height="15" rx="2" />
       <path d="M9 15h2" />
+    </>
+  ),
+  conductor: (
+    <>
+      <circle cx="10" cy="4.5" r="2" />
+      <circle cx="4.5" cy="15" r="2" />
+      <circle cx="15.5" cy="15" r="2" />
+      <path d="M10 6.5v3.5M10 10 5.6 13.3M10 10l4.4 3.3" />
     </>
   ),
   advanced: (
@@ -2233,6 +2255,15 @@ export function Settings({
             </section>
           )}
 
+          {section === 'conductor' && (
+            <section className="settings-section">
+              <GroupLabel>Rules</GroupLabel>
+              <ConductorRules activeWorkspaceId={skillsProject?.id} />
+              <GroupLabel>Finished agents</GroupLabel>
+              <ConductorCleanupSetting />
+            </section>
+          )}
+
           {section === 'skills' && (
             <section className="settings-section settings-skills">
               {skillsProject ? (
@@ -2446,8 +2477,6 @@ export function Settings({
                   )}
                 </div>
               </Row>
-              <GroupLabel>Conductor</GroupLabel>
-              <ConductorCleanupSetting />
               <GroupLabel>Developer</GroupLabel>
               <Row title="Developer mode" desc="Show DevTools and verbose details.">
                 <Toggle checked={devMode} onChange={toggleDev} />

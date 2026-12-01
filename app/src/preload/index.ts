@@ -1390,6 +1390,14 @@ export interface CoveApi {
   contactsRemoveField: (workspaceId: string, key: string) => Promise<boolean>
   onContactsChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   conductorGet: (workspaceId: string) => Promise<ConductorState | null>
+  /** The person's Conductor rules (shared/conductor-rules.ts): global + a project's, or all with none. */
+  conductorRules: (
+    workspaceId?: string
+  ) => Promise<import('../shared/conductor-rules').ConductorRule[]>
+  conductorRuleAction: (
+    a: import('../main/conductor-tools').RuleAction
+  ) => Promise<{ ok: boolean; rule?: import('../shared/conductor-rules').ConductorRule; error?: string }>
+  onConductorRulesChanged: (cb: (p: { scope: string }) => void) => () => void
   /** The Mac's load and the heavy-job slots, for the Conductor view's "Mac load" line. */
   governorLoad: () => Promise<import('../shared/heavy-jobs').MacLoad>
   governorSettings: () => Promise<import('../shared/heavy-jobs').GovernorSettings>
@@ -2295,6 +2303,10 @@ const cove: CoveApi = {
   contactsRemoveField: (ws, key) => ipcRenderer.invoke('contacts:remove-field', ws, key),
   onContactsChanged: (cb) => subscribe('contacts:changed', (p) => cb(p as { workspaceId: string })),
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
+  conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
+  conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
+  onConductorRulesChanged: (cb) =>
+    subscribe('conductor:rules-changed', (p) => cb(p as { scope: string })),
   governorLoad: () => ipcRenderer.invoke('governor:load'),
   governorSettings: () => ipcRenderer.invoke('governor:settings'),
   governorSet: (v) => ipcRenderer.invoke('governor:set', v),

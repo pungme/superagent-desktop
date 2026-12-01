@@ -981,6 +981,15 @@ function toolLabel(name: string): { icon: string; verb: string } {
     Task: { icon: '🤖', verb: 'Sub-agent' },
     ToolSearch: { icon: '🧰', verb: 'Finding tools' }
   }
+  // The Conductor's rules (shared/conductor-rules.ts): what it did, in words.
+  const rule = name.match(/^mcp__[a-z0-9-]+__conductor_rules_(list|add|update|remove)$/)
+  if (rule)
+    return {
+      icon: '§',
+      verb: { list: 'Read the rules', add: 'Saved a rule', update: 'Changed a rule', remove: 'Removed a rule' }[
+        rule[1] as 'list'
+      ]
+    }
   // Any other MCP tool: strip the mcp__server__ prefix so it reads as words, not
   // a raw internal id (mcp__cove-browser__sim_list_devices → "list devices").
   const mcp = name.match(/^mcp__[a-z0-9-]+__(.+)$/i)

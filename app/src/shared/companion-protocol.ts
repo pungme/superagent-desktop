@@ -334,6 +334,10 @@ export interface WireMachine {
    * phone). A relayed copy in Main's chat is the agent's own question: the Mac sends the answer to that
    * agent (`route: 'agent'`); otherwise the phone sends it into the chat itself (`route: 'self'`).
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
+   * 7 = the person's Conductor rules (2026-12-01, shared/conductor-rules.ts): `conductor.rules`
+   * {workspaceId, action?: 'add'|'update'|'remove'|'restore', scope?: 'global'|'project', id?, text?,
+   * enabled?} answers `{rules: [{id, scope: 'global'|'project', text, enabled, source}]}` (global first,
+   * then the project's, each in order) after the change, if any.
    */
   conductor?: number
 }
@@ -484,6 +488,7 @@ export type RpcMethod =
   | 'conductor.send'
   | 'conductor.session'
   | 'conductor.memory'
+  | 'conductor.rules'
   | 'conductor.merge'
   | 'conductor.overview'
   | 'conductor.image'

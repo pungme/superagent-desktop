@@ -52,6 +52,11 @@ export interface StateBlockInput {
   watches?: string
   /** Saved picture lines that still exist, newest last. */
   pictures?: string[]
+  /**
+   * The person's rules, only when they changed after this Main conversation started (its system
+   * prompt has the old ones). Whole when new or due, else one line.
+   */
+  rules?: string
   prev?: SentState | null
   session?: string
   now?: number
@@ -154,6 +159,16 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
 
   const parts: string[] = []
   const memory = input.memory ?? []
+
+  // Rules changed since this conversation began: they replace the system prompt's, so first.
+  if (input.rules)
+    parts.push(
+      maybe(
+        'rules',
+        input.rules,
+        "Your person's rules: changed since this conversation started, as in the full list an earlier block gave (unchanged since your last message; conductor_rules_list has them)."
+      )
+    )
 
   // Decisions first: always, they are what the person settled.
   const decided = memory.filter((r) => DECIDED_KINDS.has(r.kind)).slice(0, DECISIONS)

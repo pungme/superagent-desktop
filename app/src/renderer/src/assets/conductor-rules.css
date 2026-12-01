@@ -1,0 +1,270 @@
+/* Settings → Conductor → Rules (2026-12-01). The Agents redesign's language: one calm card per
+   list, rows separated by a hairline and space, quiet controls that firm up on hover. */
+.crules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.crules-loading {
+  min-height: 120px;
+}
+
+.crules-safety {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.crules-safety svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--text-primary);
+  opacity: 0.7;
+}
+
+.crules-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.crules-group-head .settings-group-label {
+  margin-bottom: 8px;
+}
+.crules-group-note {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.crules-card {
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 14px;
+  background: var(--bg-panel);
+  padding: 4px;
+}
+
+.crules-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 6px 6px 6px 4px;
+  border-radius: 10px;
+}
+.crules-row + .crules-row::before,
+.crules-row + .crules-add::before {
+  content: '';
+  position: absolute;
+  left: 30px;
+  right: 8px;
+  top: 0;
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.crules-row:hover {
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+}
+.crules-row.dragging {
+  opacity: 0.45;
+}
+.crules-row.over {
+  box-shadow: inset 0 2px 0 var(--text-primary);
+}
+
+.crules-grip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 26px;
+  color: var(--text-tertiary);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity 120ms ease;
+}
+.crules-row:hover .crules-grip {
+  opacity: 1;
+}
+
+.crules-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.crules-text {
+  display: block;
+  width: 100%;
+  padding: 3px 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+.crules-row.off .crules-text {
+  color: var(--text-tertiary);
+}
+.crules-edit {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: 6px;
+  background: var(--bg-input, var(--bg));
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text-primary);
+  outline: none;
+}
+.crules-edit:focus {
+  border-color: var(--text-secondary);
+}
+.crules-meta {
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+.crules-switch {
+  flex: none;
+  transform: scale(0.85);
+}
+
+.crules-add {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 6px 4px 4px;
+}
+.crules-add-plus {
+  flex: none;
+  width: 18px;
+  text-align: center;
+  font-size: 15px;
+  color: var(--text-tertiary);
+}
+.crules-add input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  outline: none;
+}
+.crules-add input::placeholder {
+  color: var(--text-tertiary);
+}
+.crules-add-btn {
+  flex: none;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--text-primary);
+  color: var(--bg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.crules-examples {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.crules-examples > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.crules-examples button {
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: 999px;
+  background: var(--bg-panel);
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.crules-examples button::before {
+  content: '+ ';
+  color: var(--text-tertiary);
+}
+.crules-examples button:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-panel));
+}
+
+.crules-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-primary) 3%, transparent);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.crules-more select {
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.crules-foot {
+  margin: 14px 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+
+.crules-undo {
+  position: sticky;
+  bottom: 12px;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 14px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 999px;
+  background: var(--text-primary);
+  color: var(--bg);
+  font-size: 12.5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+.crules-undo button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 18%, transparent);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

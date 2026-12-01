@@ -226,6 +226,15 @@ const conductorMemory = z.object({
   workspaceId: z.string().min(1),
   forget: z.string().min(1).max(200).optional()
 })
+// The person's Conductor rules (level 7): list, or one change and then the list.
+const conductorRules = z.object({
+  workspaceId: z.string().min(1),
+  action: z.enum(['add', 'update', 'remove', 'restore']).optional(),
+  scope: z.enum(['global', 'project']).optional(),
+  id: z.string().min(1).max(20).optional(),
+  text: z.string().min(1).max(300).optional(),
+  enabled: z.boolean().optional()
+})
 const conductorImage = z.object({
   workspaceId: z.string().min(1),
   chatId: z.string().min(1),
@@ -618,6 +627,32 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return entries
           ? { ok: true, result: { entries } }
           : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.rules': {
+        const p = conductorRules.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorRulesFor, conductorRuleAction } = await import('../conductor-tools')
+        const d = p.data
+        if (d.action) {
+          const r =
+            d.action === 'add'
+              ? conductorRuleAction(
+                  { action: 'add', scope: d.scope === 'global' ? '' : d.workspaceId, text: d.text ?? '' },
+                  'phone'
+                )
+              : d.action === 'update'
+                ? conductorRuleAction({ action: 'update', id: d.id ?? '', text: d.text, enabled: d.enabled }, 'phone')
+                : conductorRuleAction({ action: d.action, id: d.id ?? '' }, 'phone')
+          if (!r.ok) return fail('bad-params', r.error ?? 'could not change the rule')
+        }
+        const rules = conductorRulesFor(d.workspaceId).map((r) => ({
+          id: r.id,
+          scope: r.scope === '' ? 'global' : 'project',
+          text: r.text,
+          enabled: r.enabled,
+          source: r.source
+        }))
+        return { ok: true, result: { rules } }
       }
       // Every project's Conductor row for the sidebar: how many agents, how many need you. No git.
       case 'conductor.overview': {
