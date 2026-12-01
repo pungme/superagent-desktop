@@ -25,6 +25,7 @@ import {
   humanApproval,
   sameLine,
   orderAgents,
+  activityAt,
   filterCounts,
   waitingReasons,
   FILTER_EMPTY,
@@ -108,6 +109,8 @@ const STATUS_COLOR: Record<string, string> = {
 
 /** Cards drawn in the frame a filter is picked; the rest follow in the next. */
 const FIRST_CARDS = 40
+/** How long the list's order holds after the arrows last moved the selection. */
+const KEYS_HOLD_MS = 2500
 
 /** Each project's last Conductor answer, shared by the full list and the compact column. */
 const lastStates = new Map<string, { state: ConductorState | null; json: string }>()
@@ -400,6 +403,33 @@ export function ConductorPanel({
     const x = heldFrom.current.get(chatId)
     if (x) setHeld({ chatId, state: x.state, status: x.status })
   }, [])
+  // Latest activity first inside each group (shared/conductor.ts `byActivity`), but a row never
+  // moves under the person: while the pointer is on the list, or for a moment after the arrows
+  // moved the selection, the order keeps the activity times it had then. Let go, and the cards
+  // glide to their new places (useCardMotion). Selection is by agent id, so it stays on its agent.
+  const [frozen, setFrozen] = useState<Map<string, number> | null>(null)
+  const holds = useRef(new Set<'pointer' | 'keys'>())
+  const keysTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const holdOrder = useCallback((why: 'pointer' | 'keys', on: boolean): void => {
+    const was = holds.current.size > 0
+    if (on) holds.current.add(why)
+    else holds.current.delete(why)
+    const now = holds.current.size > 0
+    if (now && !was)
+      setFrozen(new Map([...heldFrom.current.values()].map((x) => [x.chatId, activityAt(x)])))
+    else if (!now && was) setFrozen(null)
+  }, [])
+  const holdForKeys = useCallback((): void => {
+    holdOrder('keys', true)
+    if (keysTimer.current) clearTimeout(keysTimer.current)
+    keysTimer.current = setTimeout(() => holdOrder('keys', false), KEYS_HOLD_MS)
+  }, [holdOrder])
+  useEffect(
+    () => () => {
+      if (keysTimer.current) clearTimeout(keysTimer.current)
+    },
+    []
+  )
   peekingRef.current = peeking
   const peek = (chatId: string): void => {
     if (peeking === chatId) return setPeeking(null)
@@ -481,9 +511,10 @@ export function ConductorPanel({
       if (!next) return false
       selNow.current = next
       setSel(next)
+      holdForKeys()
       return true
     },
-    [inspecting, switchTo, shownOrder]
+    [inspecting, switchTo, shownOrder, holdForKeys]
   )
   const forward = useCallback((): void => {
     const id = lastOpenRef.current ?? selNow.current ?? shownOrder()[0] ?? null
@@ -606,6 +637,15 @@ export function ConductorPanel({
     if (a instanceof HTMLElement && a.matches('.cr-open') && rootRef.current?.contains(a))
       row?.querySelector<HTMLElement>('.cr-open')?.focus({ preventScroll: true })
   }, [sel, inspecting])
+  // When a held order lets go, the selected agent may have moved: keep it in view.
+  useEffect(() => {
+    if (frozen || !selNow.current || inspecting) return
+    rootRef.current
+      ?.querySelector<HTMLElement>(
+        `.cd-view:not(.cd-out) [data-testid="conductor-session"][data-chat="${CSS.escape(selNow.current)}"]`
+      )
+      ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [frozen, inspecting])
 
   // A folded question is forgotten once it is answered or the agent asks something new, so a new
   // question opens out once (lib/ask-collapse.ts).
@@ -820,7 +860,7 @@ export function ConductorPanel({
   useMotionBudget(treeRef)
   // Cards fade in, glide to a new place and fade out instead of jumping (lib/card-motion.ts).
   useCardMotion(treeRef, {
-    deps: [state, filter, query, expanded, held],
+    deps: [state, filter, query, expanded, held, frozen],
     reset: workspaceId,
     isSpawn: (id) => seen.current !== null && !seen.current.has(id)
   })
@@ -861,7 +901,12 @@ export function ConductorPanel({
   heldFrom.current = new Map(sessions.map((x) => [x.chatId, x]))
   const placed = holdPlace(sessions, held)
   const real = new Map(sessions.map((x) => [x.chatId, x]))
-  const flat = orderAgents(placed, filter, mini ? '' : query).map((x) => real.get(x.chatId) ?? x)
+  const heldAt = frozen
+    ? (x: ConductorSession): number => frozen.get(x.chatId) ?? activityAt(x)
+    : activityAt
+  const flat = orderAgents(placed, filter, mini ? '' : query, heldAt).map(
+    (x) => real.get(x.chatId) ?? x
+  )
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
     placeOf.get(x.chatId) ?? groupOf(x)
@@ -1725,6 +1770,9 @@ export function ConductorPanel({
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
               style={refColumn(flat)}
               data-testid="conductor-tree"
+              data-held={frozen ? 'true' : undefined}
+              onPointerEnter={() => holdOrder('pointer', true)}
+              onPointerLeave={() => holdOrder('pointer', false)}
             >
               <span className="cd-root" title="Conductor" />
               <span className="cd-spine" aria-hidden="true">
@@ -1799,7 +1847,12 @@ export function ConductorPanel({
   )
 
   return (
-    <div className="cd" data-testid="conductor-panel" ref={rootRef}>
+    <div
+      className="cd"
+      data-testid="conductor-panel"
+      ref={rootRef}
+      onPointerLeave={() => holdOrder('pointer', false)}
+    >
       {shown && <Lightbox image={shown} gallery={gallery} onClose={() => setShown(null)} />}
       <div className="cd-views">
         {leaving && (

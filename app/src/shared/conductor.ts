@@ -852,7 +852,11 @@ export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'state
   return why ? `${GROUP_LABEL[g]} · ${why}` : GROUP_LABEL[g]
 }
 
-/** Sessions by status, newest first inside each group; empty groups left out. */
+/**
+ * Sessions by status, newest NUMBER first inside each group; empty groups left out. For the fleet
+ * strip and ⌥↑/↓ from an open agent, which have no pointer to hold them still, so they stay put
+ * while agents stream. The cards list orders by activity instead (`orderAgents`).
+ */
 export function groupSessions(
   sessions: ConductorSession[],
   query = ''
@@ -874,14 +878,39 @@ export function groupSessions(
 
 /**
  * Newest agent first, by what never changes while it lives: its number (#104), then its id.
- * Sorting by `updatedAt` re-shuffled the list, the strip and the cards on every message a
- * working agent streamed (the agents view "flashed"): an agent's place changes only when its
- * state does. Agents without a number (older Macs) follow, by `updatedAt` as before.
+ * Sorting the fleet strip by `updatedAt` re-shuffled it on every message a working agent streamed.
+ * Agents without a number (older Macs) follow, by `updatedAt`.
  */
 export function byNewest(a: ConductorSession, b: ConductorSession): number {
   if (a.ticket != null && b.ticket != null && a.ticket !== b.ticket) return b.ticket - a.ticket
   if ((a.ticket == null) !== (b.ticket == null)) return a.ticket == null ? 1 : -1
   if (a.ticket == null && a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
+  return a.chatId < b.chatId ? -1 : a.chatId > b.chatId ? 1 : 0
+}
+
+/**
+ * When the agent was last active (ms): the newest of its transcript's last write (a message from or
+ * to it, a turn end), its latest own sentence and a state set by hand. The list's order inside a
+ * group (2026-12-01, the person: "inside each section, order by the latest first").
+ */
+export function activityAt(s: Pick<ConductorSession, 'updatedAt' | 'latestAt' | 'hand'>): number {
+  return Math.max(s.updatedAt || 0, s.latestAt || 0, s.hand?.at || 0)
+}
+
+/**
+ * Most recently active first; equal times by number (#104 above #103), then id, so the order is
+ * total. `at` lets the panel hold the times it had while the pointer is on the list, so rows do
+ * not move under it (ConductorPanel `frozen`); when it lets go the cards glide (lib/card-motion).
+ */
+export function byActivity(
+  a: ConductorSession,
+  b: ConductorSession,
+  at: (s: ConductorSession) => number = activityAt
+): number {
+  const d = at(b) - at(a)
+  if (d) return d
+  if (a.ticket != null && b.ticket != null && a.ticket !== b.ticket) return b.ticket - a.ticket
+  if ((a.ticket == null) !== (b.ticket == null)) return a.ticket == null ? 1 : -1
   return a.chatId < b.chatId ? -1 : a.chatId > b.chatId ? 1 : 0
 }
 
@@ -976,14 +1005,16 @@ export function waitingReasons(
 }
 
 /**
- * The cards list: one flat order. Needs you first, then Working, then the rest newest first (by number, so a streaming agent never moves).
+ * The cards list: one flat order. Needs you, Working, Later, Waiting, Done, Closed; inside each the
+ * most recently active first (`byActivity`; `at` = held times while the pointer is on the list).
  * A search narrows the chosen segment; under All it also looks through Closed, so a finished
  * agent can be found without switching.
  */
 export function orderAgents(
   sessions: ConductorSession[],
   filter: AgentFilter,
-  query = ''
+  query = '',
+  at: (s: ConductorSession) => number = activityAt
 ): ConductorSession[] {
   const q = query.trim().toLowerCase()
   const RANK: Record<AgentState, number> = {
@@ -1007,7 +1038,9 @@ export function orderAgents(
     })
     .sort(
       (a, b) =>
-        (score.get(b.chatId) ?? 0) - (score.get(a.chatId) ?? 0) || rank(a) - rank(b) || byNewest(a, b)
+        (score.get(b.chatId) ?? 0) - (score.get(a.chatId) ?? 0) ||
+        rank(a) - rank(b) ||
+        byActivity(a, b, at)
     )
 }
 
