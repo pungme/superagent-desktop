@@ -174,6 +174,7 @@ function workerWorkspace(chatId: string): string | null {
   return ws
 }
 import { conductorPrompt } from '../shared/conductor'
+import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { withAskRef } from '../shared/ask-link'
@@ -3965,7 +3966,18 @@ export function conductorOverview(): ConductorOverview[] {
         : {})
     })
   }
-  return out
+  // The person's order (drag in the sidebar, ⌃⌥⌘↑/↓); a Conductor started since goes last.
+  return applyOrder(out, parseOrder(kvGet(ORDER_KEY)), (o) => o.workspaceId)
+}
+
+/** Saves the Conductors' order (project ids, first to last) and tells every surface. */
+export function setConductorOrder(ids: unknown): boolean {
+  if (!Array.isArray(ids)) return false
+  const order = parseOrder(JSON.stringify(ids))
+  kvSet(ORDER_KEY, JSON.stringify(order))
+  // One push is enough: every listener reloads the whole overview.
+  broadcastToWindows('conductor:changed', { workspaceId: order[0] ?? '' })
+  return true
 }
 
 /** A session's latest messages for the inspector: what was asked, what the agent said, its tools. */
@@ -4143,6 +4155,7 @@ export function registerConductorIpc(): void {
     return ok
   })
   ipcMain.handle('conductor:overview', () => conductorOverview())
+  ipcMain.handle('conductor:reorder', (_e, ids: unknown) => setConductorOrder(ids))
   // Which chat is a project's Main (a lookup, no git): what every desk asks.
   ipcMain.handle(
     'conductor:main-id',

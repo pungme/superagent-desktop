@@ -43,6 +43,9 @@ import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
 import { when } from '../lib/relative-time'
 import { openConductor } from '../lib/open-conductor'
+import { applyOrder } from '../../../shared/conductor-order'
+import { useConductorReorder } from './conductor-reorder'
+import '../assets/conductor-reorder.css'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
@@ -2567,6 +2570,7 @@ function ConductorRow({
       tabIndex={0}
       className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
+      data-ws={row.workspaceId}
       data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
@@ -2718,6 +2722,15 @@ function ConductorSection(): React.JSX.Element | null {
   const activeId = useStore((s) => s.activeWorkspaceId)
   const activeChat = useStore((s) => s.activeChatId)
   const tree = useStore((s) => s.tree)
+  // Drag a card to reorder (or ⌃⌥⌘↑/↓, which sends `cove:conductor-order`); main keeps the order.
+  const applyNewOrder = useCallback((order: string[]): void => {
+    setRows((rs) => applyOrder(rs, order, (x) => x.workspaceId))
+    void window.cove.conductorReorder(order).catch(() => false)
+  }, [])
+  const { listRef, onPointerDown, slideTo, justSet } = useConductorReorder(
+    rows.map((r) => r.workspaceId),
+    applyNewOrder
+  )
   useEffect(() => {
     let alive = true
     let last = ''
@@ -2726,6 +2739,9 @@ function ConductorSection(): React.JSX.Element | null {
       window.cove
         .conductorOverview()
         .then((r) => {
+          // An order the person just set wins over an answer that left before it was saved.
+          const mine = justSet()
+          if (mine) r = applyOrder(r, mine, (x) => x.workspaceId)
           const json = JSON.stringify(r)
           if (!alive || json === last) return
           last = json
@@ -2742,11 +2758,24 @@ function ConductorSection(): React.JSX.Element | null {
       off()
       stop()
     }
-  }, [tree])
+  }, [tree, justSet])
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const order = (e as CustomEvent<{ order?: string[] }>).detail?.order
+      if (Array.isArray(order)) slideTo(order)
+    }
+    window.addEventListener('cove:conductor-order', on)
+    return () => window.removeEventListener('cove:conductor-order', on)
+  }, [slideTo])
   if (rows.length === 0) return null
   const needs = rows.reduce((n, r) => n + r.needsYou, 0)
   return (
-    <div className="sidebar-chats sidebar-conductor" data-testid="sidebar-conductor">
+    <div
+      ref={listRef}
+      className="sidebar-chats sidebar-conductor"
+      data-testid="sidebar-conductor"
+      onPointerDown={open ? onPointerDown : undefined}
+    >
       {/* A section of its own, headed exactly like Chats and Projects. */}
       <div className="sidebar-group-head tabs-head sidebar-chats-head">
         <button

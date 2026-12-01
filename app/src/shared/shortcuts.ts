@@ -41,12 +41,26 @@ export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: s
   { id: 'snip', label: 'Snip the browser or simulator', accelerator: 'CmdOrCtrl+Shift+S' },
   { id: 'attach', label: 'Attach the latest screenshots', accelerator: 'CmdOrCtrl+Shift+A' },
   { id: 'stop', label: 'Stop the agent', accelerator: 'CmdOrCtrl+.' },
-  { id: 'tile', label: 'Go to project 1–9 (window 1–8 in a split)', accelerator: 'CmdOrCtrl+1' },
+  {
+    id: 'tile',
+    label: 'Go to Conductor / project 1–9 (window 1–8 in a split)',
+    accelerator: 'CmdOrCtrl+1'
+  },
   { id: 'next-tile', label: 'Next window in a split', accelerator: 'CmdOrCtrl+Shift+]' },
   { id: 'prev-tile', label: 'Previous window in a split', accelerator: 'CmdOrCtrl+Shift+[' },
   { id: 'conductor', label: "Open this project's Conductor", accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'prev-conductor', label: "Previous project's Conductor", accelerator: 'Alt+CmdOrCtrl+Up' },
   { id: 'next-conductor', label: "Next project's Conductor", accelerator: 'Alt+CmdOrCtrl+Down' },
+  {
+    id: 'move-conductor-up',
+    label: 'Move this Conductor up',
+    accelerator: 'Control+Alt+CmdOrCtrl+Up'
+  },
+  {
+    id: 'move-conductor-down',
+    label: 'Move this Conductor down',
+    accelerator: 'Control+Alt+CmdOrCtrl+Down'
+  },
   {
     id: 'agents-column',
     label: 'Show or hide the agents column',

@@ -1,0 +1,72 @@
+/* Drag to reorder the sidebar's Conductor cards (components/conductor-reorder.ts). */
+.sidebar-conductor {
+  position: relative;
+}
+.sidebar-conductor-row {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sidebar-conductor-row img {
+  -webkit-user-drag: none;
+}
+/* While a card is dragged the others slide out of its way. */
+.sc-dragging .sidebar-conductor-row {
+  z-index: 1;
+  transition:
+    background 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sc-dragging,
+.sc-dragging * {
+  cursor: grabbing !important;
+}
+/* The dragged card: lifted, under the pointer, no lag. */
+.sc-dragging .sidebar-conductor-row.sc-lifted {
+  z-index: 3;
+  transition:
+    background 0.14s ease,
+    box-shadow 0.14s ease;
+  --scc-face: #ffffff;
+  background: var(--scc-face);
+  box-shadow:
+    0 0 0 0.5px var(--scc-line),
+    0 10px 24px rgba(0, 0, 0, 0.16),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+}
+.sc-dragging .sidebar-conductor-row.sc-landing {
+  z-index: 3;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Where it lands: a dashed slot in the theme's accent. */
+.sc-drop-slot {
+  position: absolute;
+  top: 0;
+  z-index: 0;
+  box-sizing: border-box;
+  border-radius: 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 65%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  pointer-events: none;
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sc-dragging .sidebar-conductor-row,
+  .sc-drop-slot {
+    transition: none;
+  }
+}
+/* Opaque in dark too: the lifted card passes over the others. */
+[data-theme='dark'] .sc-dragging .sidebar-conductor-row.sc-lifted {
+  --scc-face: color-mix(in srgb, var(--bg-content) 100%, #ffffff 9%);
+  box-shadow:
+    0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 12px 28px rgba(0, 0, 0, 0.5),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+.sc-dragging .sidebar-conductor-row.sc-lifted[data-needs] {
+  background: linear-gradient(rgba(232, 163, 23, 0.06), rgba(232, 163, 23, 0.06)), var(--scc-face);
+}
+[data-theme='dark'] .sc-drop-slot {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}

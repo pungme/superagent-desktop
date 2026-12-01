@@ -45,7 +45,19 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
         label: "Next / previous project's Conductor",
         when: 'outside a split'
       },
-      { keys: [['⌘', '1–9']], label: 'Go to project 1–9', when: 'its Conductor if it has one' },
+      {
+        keys: [['⌘', '1–9']],
+        label: 'Go to Conductor 1–9',
+        when: "in the sidebar's order, then projects without one"
+      },
+      {
+        keys: [
+          ['⌃', '⌥', '⌘', '↑'],
+          ['⌃', '⌥', '⌘', '↓']
+        ],
+        label: 'Move this Conductor up / down',
+        when: 'or drag its card in the sidebar'
+      },
       {
         keys: [['↑'], ['↓']],
         label: 'Move through the agents',

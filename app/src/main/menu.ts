@@ -229,6 +229,16 @@ export function buildMenu(): void {
           accelerator: 'Alt+CmdOrCtrl+Down',
           click: () => send('menu:conductor-next')
         },
+        {
+          label: 'Move Conductor Up',
+          accelerator: 'Control+Alt+CmdOrCtrl+Up',
+          click: () => send('menu:conductor-move-up')
+        },
+        {
+          label: 'Move Conductor Down',
+          accelerator: 'Control+Alt+CmdOrCtrl+Down',
+          click: () => send('menu:conductor-move-down')
+        },
         { type: 'separator' },
         {
           label: 'Back to Agents',
@@ -248,7 +258,7 @@ export function buildMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+I',
           click: () => send('menu:question')
         },
-        // ⌘1–⌘9: the Nth project of the sidebar. Hidden (nine numbered lines say nothing); the
+        // ⌘1–⌘9: the Nth Conductor in the sidebar's order, then the projects without one. Hidden (nine numbered lines say nothing); the
         // cheat sheet lists them. In a split the page takes ⌘1–8 first, for its windows.
         ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => ({
           label: `Project ${n}`,

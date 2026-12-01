@@ -1563,6 +1563,8 @@ export interface CoveApi {
   conductorBulkUndo: (batchId: string) => Promise<boolean>
   onConductorBulkAsk: (cb: (p: BulkAsk) => void) => () => void
   onConductorBulkEvent: (cb: (e: BulkEvent) => void) => () => void
+  /** Saves the Conductors' order (project ids, first to last): sidebar, ⌥⌘↑/↓, ⌘1–9, the phone. */
+  conductorReorder: (ids: string[]) => Promise<boolean>
   onConductorChanged: (cb: (p: { workspaceId: string }) => void) => () => void
   /** The Conductor sent to an agent or started one: the panel runs a pulse down the wire. */
   onConductorCue: (
@@ -2100,6 +2102,8 @@ const cove: CoveApi = {
       'menu:conductor',
       'menu:conductor-prev',
       'menu:conductor-next',
+      'menu:conductor-move-up',
+      'menu:conductor-move-down',
       'menu:agents-back',
       'menu:agents-forward',
       'menu:question',
@@ -2346,6 +2350,7 @@ const cove: CoveApi = {
   conductorStartHeld: (chatId) => ipcRenderer.invoke('conductor:start-held', chatId),
   conductorMainId: (ws) => ipcRenderer.invoke('conductor:main-id', ws),
   conductorOverview: () => ipcRenderer.invoke('conductor:overview'),
+  conductorReorder: (ids) => ipcRenderer.invoke('conductor:reorder', ids),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),
   conductorSend: (chatId, text, images) =>

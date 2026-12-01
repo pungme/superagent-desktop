@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useStore } from '../state'
 import { openConductor } from './open-conductor'
 import { digitOf, stepIn } from '../../../shared/shortcut-sheet'
+import { moveBy, numberedTargets } from '../../../shared/conductor-order'
 import { caretAtEnd, cmdOnly, isComposer, isEditable, overlayOpen, plain, shown } from './keyboard'
 
 /**
@@ -36,13 +37,30 @@ export async function stepConductor(d: 1 | -1): Promise<void> {
   if (next) await openConductor(next)
 }
 
-/** ⌘N-th project: its Conductor when it has one, otherwise the project where you left it. */
+/** ⌘N: the N-th Conductor in the sidebar's order, then the projects without one (where you left them). */
 export async function goToProject(n: number): Promise<void> {
-  const id = projectIds()[n - 1]
-  if (!id) return
   const ids = await conductorIds()
+  const id = numberedTargets(ids, projectIds())[n - 1]
+  if (!id) return
   if (ids.includes(id)) await openConductor(id)
   else useStore.getState().setActive(id)
+}
+
+/**
+ * ⌃⌥⌘↑/↓: moves a Conductor one place up or down. The card that has the keyboard focus, else the
+ * project on screen. The sidebar animates it (`cove:conductor-order`) and main keeps the order.
+ */
+export async function moveConductor(d: 1 | -1): Promise<void> {
+  const ids = await conductorIds()
+  const focused = (document.activeElement as HTMLElement | null)
+    ?.closest<HTMLElement>('[data-testid="sidebar-conductor-row"]')
+    ?.getAttribute('data-ws')
+  const id = focused && ids.includes(focused) ? focused : useStore.getState().activeWorkspaceId
+  if (!id || !ids.includes(id)) return
+  const order = moveBy(ids, id, d)
+  if (order.join() === ids.join()) return
+  window.dispatchEvent(new CustomEvent('cove:conductor-order', { detail: { order } }))
+  await window.cove.conductorReorder(order).catch(() => false)
 }
 
 /** ⌘⇧C: this project's Conductor; one without asks to start it (no dead end). */
@@ -179,6 +197,10 @@ export function useAppShortcuts(opts: {
             return void stepConductor(-1)
           case 'conductor-next':
             return void stepConductor(1)
+          case 'conductor-move-up':
+            return void moveConductor(-1)
+          case 'conductor-move-down':
+            return void moveConductor(1)
           case 'agents-back':
             return void window.dispatchEvent(
               new CustomEvent('cove:agents-nav', { detail: { d: -1 } })
