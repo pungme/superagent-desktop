@@ -63,13 +63,29 @@ describe('a done-done agent closes only after the person saw it, or after 24 h',
     [{ state: 'needs-you' as const }, 'not done (needs-you)'],
     [{ unmerged: 2 }, 'commits not on main'],
     [{ shipKnown: false }, 'git not read yet'],
-    [{ handMark: true }, 'state set by hand'],
-    [{ reviewer: true }, 'a reviewer']
+    [{ handMark: true }, 'state set by hand']
   ])('never: %o', (f, why) => {
     expect(d({ ...f, now: doneAt + 2 * AUTO_CLOSE_AFTER_MS, agentSeenAt: doneAt + 1 })).toEqual({
       close: false,
       why
     })
+  })
+
+  it('a reviewer closes once its verdict was seen, at once when what it reviewed is gone, else after a day', () => {
+    const r = { reviewer: true, unmerged: 5, shipKnown: false }
+    expect(d({ ...r, now: doneAt + 60_000 })).toEqual({ close: false, why: 'just finished' })
+    expect(d({ ...r, now: doneAt + 10 * 60_000 })).toEqual({ close: false, why: 'verdict not seen yet' })
+    expect(d({ ...r, now: doneAt + 10 * 60_000, agentSeenAt: doneAt + 1 })).toEqual({
+      close: true,
+      why: 'its verdict was seen'
+    })
+    expect(d({ ...r, now: doneAt + 5_000, reviewedGone: 'it landed' })).toEqual({
+      close: true,
+      why: 'it landed'
+    })
+    expect(d({ ...r, now: doneAt + 2 * AUTO_CLOSE_AFTER_MS })).toMatchObject({ close: true })
+    // A reviewer that is not Done (no verdict) is never closed here.
+    expect(d({ ...r, state: 'idle' as const, reviewedGone: 'it landed' })).toMatchObject({ close: false })
   })
 
   it('says it in one quiet line', () => {

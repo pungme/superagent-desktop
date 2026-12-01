@@ -64,13 +64,13 @@ describe('the first report: not Done', () => {
     // Only the proposal, nothing asked and no status line: not finished, never Done, never amber,
     // and never "your go" from words in the body (rules v9, 2026-12-01 #253).
     expect(judgeReply(BADGE_SUMMARY)).toMatchObject({ state: 'idle', why: 'not finished' })
-    // Conductor's "Needs you" note alone has no action for the card: Waiting, with a check link.
+    // Conductor's "Needs you" note alone has no action for the card, and nothing is pending: Stopped (rules v10).
     const c = agentStatus({
       ...base,
       keepNote: 'Needs you: it needs a decision from you',
       saved: { state: 'idle', why: 'not finished', by: 'agent' }
     })
-    expect(c).toMatchObject({ state: 'waiting', check: 'it needs a decision from you' })
+    expect(c).toMatchObject({ state: 'idle' })
   })
 
   it('monitoring text is a wait; a live task is Working', () => {
@@ -106,9 +106,9 @@ describe('the second report: every one of them is Waiting, with its reason', () 
     expect(stateLabel(c)).toBe('Waiting · not on main yet')
   })
 
-  it('#136: committed on its branch but not finished → Waiting', () => {
+  it('#136: committed on its branch but not finished → Stopped (it waits on nothing)', () => {
     expect(after('Committed on its branch. Running the e2e next:', { unmerged: 3 }).state).toBe(
-      'waiting'
+      'idle'
     )
   })
 })
@@ -150,13 +150,13 @@ describe('each Waiting signal on its own', () => {
     expect(card('x', { saved: finished, review: 'reviewing' }).state).toBe('waiting')
     expect(card('x', { saved: finished, review: 'needs-fixes' }).state).toBe('waiting')
   })
-  it('stopped short, or never judged: Waiting · not finished, never Done', () => {
+  it('stopped short, or never judged: Stopped · no report, never Done, never Waiting', () => {
     expect(stateLabel(card('x', { saved: { state: 'idle', by: 'agent' } }))).toBe(
-      'Waiting · stopped before finishing'
+      'Stopped · no report'
     )
-    expect(card('x', { saved: null }).state).toBe('waiting')
-    // From an older Mac (status only): its "idle" is Waiting too.
-    expect(groupOf({ status: 'idle' })).toBe('waiting')
+    expect(card('x', { saved: null }).state).toBe('idle')
+    // From an older Mac (status only): its "idle" is Stopped too.
+    expect(groupOf({ status: 'idle' })).toBe('idle')
   })
 })
 
@@ -167,9 +167,9 @@ describe('truly done: only its own DONE line (rules v5)', () => {
     '**Removed:** the bars under every card. PR #118 is merged and deployed.',
     'Committed and pushed to `marketing`.'
   ]
-  it.each(sounds)('%s → Waiting · no DONE line', (reply) => {
+  it.each(sounds)('%s → Stopped · no DONE line', (reply) => {
     expect(judgeReply(reply)).toEqual({ state: 'idle', why: 'no DONE line' })
-    expect(stateLabel(after(reply, { unmerged: 0 }))).toBe("Waiting · it hasn't said it is done")
+    expect(stateLabel(after(reply, { unmerged: 0 }))).toBe('Stopped · no DONE line')
   })
   it.each([
     ...sounds.map((r) => `${r}\n\nDONE`),
@@ -208,8 +208,8 @@ describe('not done, though it sounds close', () => {
     ['', 'idle']
   ])('%s → %s', (reply, want) => {
     expect(judgeReply(reply).state).toBe(want)
-    // A reply judged idle shows as Waiting, never Done.
-    if (want === 'idle') expect(after(reply).state).toBe('waiting')
+    // A reply judged idle shows as Stopped, never Done and never Waiting.
+    if (want === 'idle') expect(after(reply).state).toBe('idle')
   })
 
   it('an ask block is Needs you', () => {
@@ -265,8 +265,9 @@ describe('every surface reads the same states', () => {
     expect(groupSessions(cards).map((g) => [g.key, g.items.map((s) => s.chatId).sort()])).toEqual([
       ['needs-you', ['c']],
       ['working', ['a']],
-      ['waiting', ['b', 'e']],
-      ['done', ['d']]
+      ['waiting', ['b']],
+      ['done', ['d']],
+      ['idle', ['e']]
     ])
     expect(
       orderAgents(cards, 'active')
@@ -426,7 +427,7 @@ describe('hand-set states', () => {
     expect(agentState({ ...base, ...hand('later'), approval: true })).toBe('needs-you')
     expect(agentState({ ...base, ...hand('later'), closed: true })).toBe('closed')
     // The new turn cleared the mark (by agent, idle): the words decide again.
-    expect(agentState({ ...base, saved: { state: 'idle', why: '', by: 'agent' } })).toBe('waiting')
+    expect(agentState({ ...base, saved: { state: 'idle', why: '', by: 'agent' } })).toBe('idle')
     expect(agentState({ ...base, saved: { state: 'done', why: '', by: 'agent' } })).toBe('done')
   })
 
@@ -460,14 +461,14 @@ describe('hand-set states', () => {
       'n',
       'wk',
       'l',
-      'w',
-      'd'
+      'd',
+      'w'
     ])
     expect(orderAgents([d, w, l, wk, n], 'later').map((x) => x.title)).toEqual(['l'])
     expect(groupOf(l)).toBe('later')
     expect(stateLabel(l)).toBe('Later')
     expect(l.status).toBe('idle')
-    expect(groupSessions([w, l]).map((g) => g.key)).toEqual(['later', 'waiting'])
+    expect(groupSessions([w, l]).map((g) => g.key)).toEqual(['later', 'idle'])
   })
 })
 
@@ -490,10 +491,8 @@ describe('honest Done', () => {
 
   it('#182: a short reply to a side remark is not a finished report', () => {
     const reply = 'Yes, the chain-link button is gone on main too.'
-    expect(after(reply).state).toBe('waiting')
-    expect(stateLabel(after('Removed it, pushed to main.'))).toBe(
-      "Waiting · it hasn't said it is done"
-    )
+    expect(after(reply).state).toBe('idle')
+    expect(stateLabel(after('Removed it, pushed to main.'))).toBe('Stopped · no DONE line')
     expect(
       honestDone({ reply, unread: 0, generating: false, background: 0, lastTurn: 'ok' })
     ).toEqual({
@@ -526,10 +525,12 @@ describe('honest Done', () => {
   })
 
   it('a turn that stopped on an error or a limit is not Done (the saved state says why)', () => {
-    for (const why of ['stopped on an error', 'stopped on a usage limit'])
-      expect(stateLabel(card('x', { saved: { state: 'waiting', why, by: 'agent' } }))).toBe(
-        `Waiting · ${why}`
-      )
+    expect(stateLabel(card('x', { saved: { state: 'waiting', why: 'stopped on an error', by: 'agent' } }))).toBe(
+      'Stopped · stopped on an error'
+    )
+    expect(stateLabel(card('x', { saved: { state: 'waiting', why: 'stopped on a usage limit', by: 'agent' } }))).toBe(
+      'Waiting · stopped on a usage limit'
+    )
     expect(
       honestDone({ reply: R179, unread: 0, generating: false, background: 0, lastTurn: 'limit' })
     ).toMatchObject({

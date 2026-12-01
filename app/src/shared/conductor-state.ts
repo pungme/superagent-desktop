@@ -21,12 +21,16 @@
  *              nothing open, its commits are on main, nothing runs, nothing was sent to it since.
  *              Its reason says where it shipped ("in beta.87", "in TestFlight 233", "ships next
  *              beta", "live"). Commits only on its branch are "Waiting · not on main yet".
+ * - idle:      "Stopped" (rules v10, 2026-12-01, the person: "why so many in waiting man?"): its turn ended
+ *              with no status and nothing it waits on that anyone can check ("Not finished", "No DONE
+ *              line", "Access" with no ask block, a stop on an error). Its own quiet section below
+ *              Done, collapsed by default, with "Ask for a report" and "Close". Waiting is only for a
+ *              real wait: a structured wait, a WAITING ON line, a build slot, CI, a reply.
  * - later:     set BY HAND (the person's card menu, or Conductor's conductor_mark_session): work is
  *              left and nothing runs. It sticks until the agent starts a new turn or it is changed
  *              again (`handMark`); the automatic rules never move it.
  * - closed:    closed in the Conductor.
- * (`idle` is kept only as a saved judgement and for older Macs; it shows as Waiting.)
- *
+ *  *
  * Structured signals win over words: approvals, ask blocks, the turn, background tasks and the
  * keeper, then the status line agents are told to end with (DONE / NEEDS YOU / WAITING ON <x>),
  * and only then the text heuristics below. When the words are not clear, it is Waiting, never Done.
@@ -40,6 +44,7 @@ export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | '
 
 import { endsOnQuestion } from './ask-block'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
+import { parseVerdict } from './conductor-review'
 
 export interface ReplyJudgement {
   state: ReplyState
@@ -53,7 +58,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 9
+export const STATE_RULES_VERSION = 10
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -135,6 +140,38 @@ export function statusLine(reply: string): ReplyJudgement | null {
 
 /** Reasons that say the person may be needed: an agent waiting with one of them gets the "Check this agent" link. */
 export const CHECK_WHYS = new Set(['access', 'your go', 'your decision', 'your check'])
+
+/**
+ * Reasons that are not a wait on anything: the turn ended and nothing is pending that anyone could
+ * check. An agent with one of these is Stopped, not Waiting (rules v10).
+ */
+const STOPPED_WHYS = new Set([
+  'not finished',
+  'no done line',
+  'no report',
+  'no report yet',
+  'no verdict',
+  'stopped',
+  'stopped on an error',
+  'later',
+  'access',
+  'your go',
+  'your decision',
+  'status line: idle',
+  'status line: stopped',
+  'status line: blocked'
+])
+
+export function isStoppedWhy(why: string | undefined): boolean {
+  const w = (why ?? '').trim().replace(/[.\s]+$/, '').toLowerCase()
+  return !w || STOPPED_WHYS.has(w)
+}
+
+/** A reviewer's reply that carries its VERDICT: its job is done (rules v10). */
+export function judgeReviewer(reply: string): ReplyJudgement | null {
+  const v = parseVerdict(reply)
+  return v ? { state: 'done', why: `verdict: ${v.verdict.replace(/-/g, ' ')}`, marked: true } : null
+}
 
 /** Its turn ended but its work goes on somewhere, or it will pick it up later. */
 const WAITING: RegExp[] = [
@@ -482,6 +519,8 @@ export interface StateInput {
    * main/conductor-waits.ts checks it. Its card says so instead of the stale wait.
    */
   waitOver?: string
+  /** A reviewer's row (started by conductor_review, or titled "Review: …"). With a verdict saved it is Done. */
+  reviewer?: boolean
   /** Its review: one running is a wait, a failed one is not done. */
   review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
   /** Commits on its branch not yet on main. */
@@ -548,7 +587,13 @@ export function agentStatus(i: StateInput): AgentStatus {
           ? `${i.subAgents} sub-agent${i.subAgents === 1 ? '' : 's'} running`
           : `${i.background} background task${i.background === 1 ? '' : 's'} running`
     }
-  const s = agentStatusQuiet(i, saved, savedWhy)
+  const s0 = agentStatusQuiet(i, saved, savedWhy)
+  // Waiting is for a real wait. A turn that ended with nothing pending (no status, "Access" with no
+  // ask block, a stop) is Stopped, with its reason (rules v10).
+  const s: AgentStatus =
+    s0.state === 'waiting' && isStoppedWhy(s0.why)
+      ? { state: 'idle', why: s0.why && s0.why.trim() ? s0.why : 'not finished' }
+      : s0
   // Nothing on the card to act on: never Needs you. Say "check it" quietly instead.
   const note =
     i.keepNote && /^needs you\b/i.test(i.keepNote)
@@ -583,7 +628,7 @@ function handStatus(i: StateInput): AgentStatus | null {
   if (sv.state === 'later') return { state: 'later' }
   // New work outranks a Done mark: a message waiting for it, or Conductor about to send it on.
   if (sv.state === 'done') return (i.unread ?? 0) > 0 || i.keeperPending ? null : { state: 'done' }
-  if (sv.state === 'idle') return { state: 'waiting', why: 'not finished' }
+  if (sv.state === 'idle') return { state: 'waiting', why: 'not finished' } // the person's own "Not finished" mark
   // Conductor's "waiting on CI": its words are the reason.
   if (sv.state === 'waiting') return { state: 'waiting', why: sv.why?.trim() || 'not finished' }
   return null
@@ -594,6 +639,8 @@ function agentStatusQuiet(
   saved: ReplyState | undefined,
   savedWhy: string | undefined
 ): AgentStatus {
+  // A reviewer's job is its verdict: once it has reported one it is Done, whatever its branch holds.
+  if (i.reviewer && saved === 'done') return { state: 'done', why: savedWhy || 'verdict' }
   // It picked an option of its own question without the person (2026-12-01, #124): the row says
   // so until the next message, whatever its report claims.
   if (i.keepNote && /^answered its own question\b/i.test(i.keepNote))
@@ -617,14 +664,15 @@ function agentStatusQuiet(
   // hours after beta.89 and beta.90 shipped). Superagent told the agent; the card says so.
   if ((saved === 'waiting' || saved === 'needs-you' || saved === 'idle') && i.waitOver)
     return { state: 'waiting', why: `already happened: ${i.waitOver}` }
+  if (saved === 'idle') return { state: 'idle', why: savedWhy || 'not finished' }
   if (saved === 'waiting')
     return { state: 'waiting', why: savedWhy === 'later' ? 'later' : savedWhy }
   // Saved as needs-you, but its question is gone (answered, or words only): not amber.
   if (saved === 'needs-you')
     return { state: 'waiting', why: savedWhy && savedWhy.length <= 40 ? savedWhy : 'your answer' }
-  if (i.keepNote && /^stopped\b/i.test(i.keepNote)) return { state: 'waiting', why: 'stopped' }
+  if (i.keepNote && /^stopped\b/i.test(i.keepNote)) return { state: 'idle', why: 'stopped' }
   // Stopped without a finished report (or never judged): its work is not over.
-  return { state: 'waiting', why: saved === 'idle' ? savedWhy || 'not finished' : 'not finished' }
+  return { state: 'idle', why: 'not finished' }
 }
 
 /**
@@ -662,6 +710,7 @@ export function waitPhrase(why?: string): string {
   const key = w.toLowerCase()
   if (!w || key === 'not finished' || key === 'later' || key === 'stopped' || key === 'no report')
     return 'stopped before finishing'
+  if (key === 'access') return 'it stopped on an access problem'
   if (WAIT_PHRASES[key]) return WAIT_PHRASES[key]
   // Already a sentence ("stopped on an error"): not a thing to wait for.
   if (/^already happened\b/i.test(w)) return `on something that ${w.replace(/^already happened:?\s*/i, 'already happened: ')}`
@@ -687,7 +736,7 @@ export const STATE_WORD: Record<AgentState, string> = {
   later: 'Later',
   waiting: 'Waiting',
   ready: 'Ready to check',
-  idle: 'Waiting',
+  idle: 'Stopped',
   done: 'Done',
   closed: 'Closed'
 }

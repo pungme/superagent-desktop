@@ -842,7 +842,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       '(c) for any change people can SEE, always, with real screenshots of the built production app in light and dark. ' +
       "Skip trivial changes (copy, comments, tests only) and say in one line that you skipped it. You write the brief: the person's own words (conductor_recall or conductor_inspect_session for the original ask), what the author claims, concrete acceptance criteria and how to verify (typecheck and tests, build the real production app, open it and look at the screens, exercise the flows, read the risky parts of the diff, conflicts with what other agents pushed). The reviewer never trusts the author's summary and never edits its code; it ends with VERDICT pass, pass with notes or fail, with findings (evidence, severity, suggested fix). Limits: one reviewer per change, at most one re-review after fixes, never a reviewer of a reviewer. " +
       "Routing the verdict: PASS: carry on; the landing proposal includes the verdict summary and the reviewer's screenshots inline as markdown images above the ask block. FAIL: send the findings to the author agent (same topic, conductor_send_to_session) to fix, then ONE re-review; if the author is gone, start a fixer agent. NEVER propose landing on a fail and never hide a fail from the person: say in two lines that it failed and what is wrong. A pending review is a promise (already written for you): follow it up when its verdict arrives, without being asked. Each agent's row shows a chip (reviewing, verified, needs fixes).",
-      "Agent states in the list are honest: Working (its turn, sub-agents or background tasks run), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Later (the person or you set it aside: work is left, nothing runs; its note says what), Waiting (its turn ended but the work is not finished: a build slot, the load, CI, a deploy, a review, a reply, a question or offer to the person, something left open, or it stopped short; the card says why in plain words), Ready to check (its side is finished but it needs the person's eyes: a screen to look at, a build to try, a device it could not verify; the card says what), Done (done-done: nothing left at all; its report starts with 'Done' and ends with DONE, leaves nothing open, its commits are on main, nothing runs; the card says where it shipped: 'in beta.87', 'in TestFlight 233', 'ships next beta', 'live'). Finishing the latest instruction alone is not Done. A Done agent closes by itself once the person has seen its report (or after 24 h), and a follow-up reopens it. Workers say where they stand at the end of each turn with their agent_status tool (else a status line: DONE / READY TO CHECK: … / WAITING ON … / NEEDS YOU: …), which Superagent reads; their standing rules are in their own system prompt, so never paste status-line or ask-block rules into a brief or a follow-up. Superagent re-checks what a waiting agent waits on (another agent, a release, the installed version, a CI run, a time) and tells the agent when it happened; the state block lists STALE WAITS: never tell the person an agent waits on one of those, check where it stands and move it on. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done (it is refused unless the agent's own report is done-done, or you pass person_confirmed because the person said so); never mark done while something runs, is unchecked, unmerged or waits for a go. A state the person set by hand (a Later or Not finished with a note, shown in the list) holds until the agent starts a new turn: respect it, and do not re-mark it.",
+      "Agent states in the list are honest: Working (its turn, sub-agents or background tasks run), Needs you (only a request with choices: an approval or an ask block; a plain-text question is Waiting), Later (the person or you set it aside: work is left, nothing runs; its note says what), Waiting (a REAL, checkable wait: its agent_status wait or WAITING ON line names something not yet true: a build slot, the load, CI, a deploy, a review, a reply, a question or offer to the person, something left open; the card says why in plain words), Stopped (its turn ended with no status and nothing it waits on: no DONE line, no report, an access problem; its own quiet section below Done, collapsed; it is NOT waiting),  Ready to check (its side is finished but it needs the person's eyes: a screen to look at, a build to try, a device it could not verify; the card says what), Done (done-done: nothing left at all; its report starts with 'Done' and ends with DONE, leaves nothing open, its commits are on main, nothing runs; the card says where it shipped: 'in beta.87', 'in TestFlight 233', 'ships next beta', 'live'). Finishing the latest instruction alone is not Done. A Done agent closes by itself once the person has seen its report (or after 24 h), and a follow-up reopens it. Workers say where they stand at the end of each turn with their agent_status tool (else a status line: DONE / READY TO CHECK: … / WAITING ON … / NEEDS YOU: …), which Superagent reads; their standing rules are in their own system prompt, so never paste status-line or ask-block rules into a brief or a follow-up. Superagent re-checks what a waiting agent waits on (another agent, a release, the installed version, a CI run, a time) and tells the agent when it happened; the state block lists STALE WAITS: never tell the person an agent waits on one of those, check where it stands and move it on. Never tell the person an agent is done because it went quiet: check its state and last report. When you have verified one is finished but its own line did not say so (or the person says it is done), call conductor_mark_session with state done (it is refused unless the agent's own report is done-done, or you pass person_confirmed because the person said so); never mark done while something runs, is unchecked, unmerged or waits for a go. Clutter is yours to clear, never to explain: finished reviewers (they delivered a VERDICT) are Done and Superagent closes them once their verdict was shown to the person or the change landed or was replaced; if the person asks about clutter (\"why so many waiting\", \"clean up\", \"too many agents\") you call conductor_tidy at once (their asking is the permission for the close gate), which closes finished reviewers and finished-and-landed agents and asks every stopped agent for a report, and you answer in ONE line saying what it did. Explaining why the list looks that way without acting is wrong. On a heartbeat Superagent has already moved finished reviewers along; you only add what it says is left. A state the person set by hand (a Later or Not finished with a note, shown in the list) holds until the agent starts a new turn: respect it, and do not re-mark it.",
     how
   ].join('\n\n')
 }
@@ -884,9 +884,8 @@ export function stateOf(s: Pick<ConductorSession, 'status' | 'state'>): AgentSta
  * marked done; an agent that merely stopped is Idle (shared/conductor-state.ts).
  */
 export function groupOf(s: Pick<ConductorSession, 'status' | 'state'>): SessionGroupKey {
-  const st = stateOf(s)
-  // Stopped but not finished is Waiting (an older Mac's "idle" too): never Done, never a group of its own.
-  return st === 'idle' ? 'waiting' : st
+  // Stopped with nothing to wait on is Idle ("Stopped"): its own quiet section below Done (rules v10).
+  return stateOf(s)
 }
 
 /** "Waiting for a build slot", "Done · not on main yet", "Needs you": the pill's words. */
@@ -895,6 +894,11 @@ export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'state
   if (g === 'waiting') {
     const p = waitPhrase(s.stateWhy)
     return p.startsWith('for ') ? `Waiting ${p}` : `Waiting · ${p}`
+  }
+  if (g === 'idle') {
+    const w = (s.stateWhy ?? '').trim().replace(/[.\s]+$/, '')
+    const word = !w || /^(?:not finished|no report(?: yet)?)$/i.test(w) ? 'no report' : w
+    return `Stopped · ${word}`
   }
   const why = g === 'done' || g === 'working' || g === 'ready' ? s.stateWhy : undefined
   return why ? `${GROUP_LABEL[g]} · ${why}` : GROUP_LABEL[g]
@@ -912,7 +916,7 @@ export function groupSessions(
   const q = query.trim().toLowerCase()
   const match = (s: ConductorSession): boolean =>
     !q || `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
-  const order: SessionGroupKey[] = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'closed']
+  const order: SessionGroupKey[] = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'idle', 'closed']
   return order
     .map((key) => ({
       key,
@@ -975,6 +979,7 @@ export type AgentFilter =
   | 'ready'
   | 'needs'
   | 'done'
+  | 'stopped'
   | 'closed'
 
 export const AGENT_FILTERS: AgentFilter[] = [
@@ -985,6 +990,7 @@ export const AGENT_FILTERS: AgentFilter[] = [
   'ready',
   'needs',
   'done',
+  'stopped',
   'closed'
 ]
 
@@ -996,6 +1002,7 @@ export const FILTER_LABEL: Record<AgentFilter, string> = {
   ready: GROUP_LABEL.ready,
   needs: GROUP_LABEL['needs-you'],
   done: GROUP_LABEL.done,
+  stopped: GROUP_LABEL.idle,
   closed: GROUP_LABEL.closed
 }
 
@@ -1008,6 +1015,7 @@ export const FILTER_EMPTY: Record<AgentFilter, string> = {
   ready: 'Nothing waiting for you to check.',
   needs: 'Nothing needs you right now.',
   done: 'Nothing done yet.',
+  stopped: 'Nothing stopped.',
   closed: 'No closed agents.'
 }
 
@@ -1024,14 +1032,14 @@ export function inFilter(s: Pick<ConductorSession, 'status' | 'state'>, f: Agent
   if (isClosed(s)) return false
   if (f === 'active') return true
   const g = groupOf(s)
-  return f === 'needs' ? g === 'needs-you' : g === f
+  return f === 'needs' ? g === 'needs-you' : f === 'stopped' ? g === 'idle' : g === f
 }
 
 /** How many agents each segment holds (before any search). */
 export function filterCounts(
   sessions: Pick<ConductorSession, 'status' | 'state'>[]
 ): Record<AgentFilter, number> {
-  const out = { active: 0, working: 0, later: 0, waiting: 0, ready: 0, needs: 0, done: 0, closed: 0 }
+  const out = { active: 0, working: 0, later: 0, waiting: 0, ready: 0, needs: 0, done: 0, stopped: 0, closed: 0 }
   for (const s of sessions) for (const f of AGENT_FILTERS) if (inFilter(s, f)) out[f]++
   return out
 }
@@ -1071,10 +1079,10 @@ export function orderAgents(
     working: 1,
     later: 2,
     waiting: 3,
-    idle: 3,
     ready: 4,
     done: 5,
-    closed: 6
+    idle: 6,
+    closed: 7
   }
   // Custom groups (shared/agent-groups.ts): Needs you first, then each group, then the states;
   // inside a group the state order, then the newest activity.

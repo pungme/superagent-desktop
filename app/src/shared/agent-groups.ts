@@ -205,10 +205,10 @@ const STATE_RANK: Record<AgentState, number> = {
   working: 1,
   later: 2,
   waiting: 3,
-  idle: 3,
   ready: 4,
   done: 5,
-  closed: 6
+  idle: 6,
+  closed: 7
 }
 
 /**

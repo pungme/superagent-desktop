@@ -230,6 +230,8 @@ export interface HeartbeatInput {
   typing: boolean
   /** The signature of the last heartbeat sent, if any. */
   lastSig: string | null
+  /** What Superagent tidied by itself just before (finished reviewers closed…), said in one line. */
+  tidied?: string
 }
 
 /** What the heartbeat is about; one is sent again only when this changed. Load is left out on purpose. */
@@ -262,6 +264,8 @@ export function heartbeatDecision(
     sig,
     text:
       `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${promises} ` +
+      (i.tidied ? `Superagent already tidied: ${i.tidied} ` : '') +
+      'Waiting means a real wait; an agent that only stopped sits in Stopped, and if the person asks about clutter you call conductor_tidy and act, never just explain. ' +
       'Check whether what they wait on is true now and send them on if it is; if it is not, set a conductor_watch for it. ' +
       'If nothing changed for the person, reply with exactly [quiet] and nothing else (the app hides it).'
   }

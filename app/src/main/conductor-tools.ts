@@ -241,6 +241,7 @@ import {
 import {
   agentStatus,
   judgeReply,
+  judgeReviewer,
   honestDone,
   afterLastReply,
   statusLine,
@@ -428,6 +429,11 @@ let keeperPending: (chatId: string) => boolean = () => false
  * `unmerged` comes from the git cache when the caller has it (the list); the counts skip it, which
  * only changes the reason ("not on main yet"), never the state.
  */
+/** A reviewer's row: started by conductor_review, or titled "Review: …" (rules v10: its job is the verdict). */
+function isReviewerRow(r: Pick<SessionRow, 'reviewOf' | 'title'>): boolean {
+  return !!r.reviewOf || /^review\s*:/i.test(r.title ?? '')
+}
+
 function statusOfRow(
   r: SessionRow,
   _unmerged?: number
@@ -452,6 +458,7 @@ function statusOfRow(
     keepNote: r.keepNote,
     saved: r.saved,
     waitOver: closed ? undefined : waitOver(r.chatId),
+    reviewer: isReviewerRow(r),
     review: r.review?.state ?? null,
     unmerged,
     ...(ship?.words ? { shipped: ship.words } : {}),
@@ -594,6 +601,29 @@ export function agentSeenAt(
   return best || null
 }
 
+/**
+ * Why a reviewer is no longer needed: what it reviewed landed (its author's agent is Done on main) or
+ * is closed, or a newer reviewer of the same change reported after it. Only once its own verdict
+ * is in (`r` is Done). Null when the review still matters.
+ */
+function reviewedGone(r: SessionRow, rows: SessionRow[]): string | undefined {
+  const newer = rows.find(
+    (x) =>
+      x.chatId !== r.chatId &&
+      x.reviewOf === r.reviewOf &&
+      !!x.reviewOf &&
+      (x.ticket ?? 0) > (r.ticket ?? 0) &&
+      x.saved?.state === 'done'
+  )
+  if (newer) return 'a newer review replaced it'
+  if (!r.reviewOf || r.reviewOf === 'main') return undefined
+  const author = rows.find((x) => x.chatId === r.reviewOf)
+  if (!author) return 'its author is gone'
+  if (author.closedAt != null) return 'its author is closed'
+  if (author.saved?.state === 'done' && statusOfRow(author).state === 'done') return 'it landed'
+  return undefined
+}
+
 /** When its last report was written (its newest assistant message). */
 function lastWordsTs(chatId: string): number | null {
   for (const e of tailChatEvents(chatId, 80).reverse()) {
@@ -620,7 +650,9 @@ export function autoCloseSweep(now = Date.now()): string[] {
   for (const w of projects) {
     const info = getConductor(db, w.id)
     if (!info) continue
-    for (const r of listSessions(db, w.id)) {
+    const rowsOfProject = listSessions(db, w.id, { includeClosed: true })
+    for (const r of rowsOfProject) {
+      if (r.closedAt != null) continue
       if (r.saved?.state !== 'done') continue
       const st = statusOfRow(r)
       if (st.state !== 'done') continue
@@ -631,7 +663,8 @@ export function autoCloseSweep(now = Date.now()): string[] {
         now,
         state: st.state,
         handMark: !!r.saved && r.saved.by !== 'agent',
-        reviewer: !!r.reviewOf,
+        reviewer: isReviewerRow(r),
+        reviewedGone: isReviewerRow(r) ? reviewedGone(r, rowsOfProject) : undefined,
         shipKnown: !!ship,
         unmerged: ship?.unmerged ?? 0,
         doneAt,
@@ -661,6 +694,102 @@ export function autoCloseSweep(now = Date.now()): string[] {
     }
   }
   return closed
+}
+
+
+/** Agents already asked for a report by the tidy-up, and when (a stalled agent is asked once per 6 h). */
+const askedForReport = new Map<string, number>()
+const REPORT_ASK_COOLDOWN_MS = 6 * 60 * 60_000
+export const REPORT_REQUEST =
+  '[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work.'
+export const VERDICT_REQUEST =
+  '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work.'
+
+export interface TidyResult {
+  /** One line on what was done, or null when there was nothing. */
+  line: string | null
+  closedReviewers: number
+  closedAgents: number
+  /** Stopped agents to ask for a report (only when the person asked; the caller sends). */
+  toAsk: { chatId: string; reviewer: boolean }[]
+}
+
+/**
+ * The clutter rules (rules v10): finished reviewers and finished-and-landed agents close, stalled ones
+ * are asked for a report. `personAsked` = the person asked about clutter ("why so many waiting",
+ * "clean up"): that counts as permission for the close gate and for the asks. Without it only what
+ * needs no permission happens: a reviewer whose change landed, was replaced or whose author is gone.
+ */
+export function tidyProject(workspaceId: string, opts: { personAsked: boolean }): TidyResult {
+  const db = getDb()
+  const out: TidyResult = { line: null, closedReviewers: 0, closedAgents: 0, toAsk: [] }
+  const info = getConductor(db, workspaceId)
+  if (!info) return out
+  const rows = listSessions(db, workspaceId, { includeClosed: true })
+  const now = Date.now()
+  const close = (r: SessionRow): void => {
+    closeSession(db, r.chatId)
+    void shutDownSimulatorsOf(r.chatId).catch(() => undefined)
+    forgetHeld(r.chatId)
+    try {
+      recordSession(r.chatId)
+    } catch {
+      // the store is gone (quitting)
+    }
+  }
+  for (const r of rows) {
+    if (r.closedAt != null || activeNow(r.chatId)) continue
+    const st = statusOfRow(r)
+    const hand = !!r.saved && r.saved.by !== 'agent'
+    if (isReviewerRow(r)) {
+      const gone = reviewedGone(r, rows)
+      const verdict = st.state === 'done'
+      if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
+        close(r)
+        out.closedReviewers++
+      } else if (opts.personAsked && st.state === 'idle' && !gone) {
+        if (now - (askedForReport.get(r.chatId) ?? 0) > REPORT_ASK_COOLDOWN_MS)
+          out.toAsk.push({ chatId: r.chatId, reviewer: true })
+      }
+      continue
+    }
+    if (!opts.personAsked || hand) continue
+    if (st.state === 'done') {
+      const ship = shipOf(r.chatId)
+      if (ship && (ship.unmerged ?? 0) === 0) {
+        close(r)
+        out.closedAgents++
+      }
+    } else if (st.state === 'idle' && unreadOf(r.chatId) === 0) {
+      if (now - (askedForReport.get(r.chatId) ?? 0) > REPORT_ASK_COOLDOWN_MS)
+        out.toAsk.push({ chatId: r.chatId, reviewer: false })
+    }
+  }
+  const bits: string[] = []
+  if (out.closedReviewers)
+    bits.push(`closed ${out.closedReviewers} finished reviewer${out.closedReviewers === 1 ? '' : 's'}`)
+  if (out.closedAgents)
+    bits.push(`closed ${out.closedAgents} finished agent${out.closedAgents === 1 ? '' : 's'}`)
+  if (out.toAsk.length)
+    bits.push(`asked ${out.toAsk.length} stopped agent${out.toAsk.length === 1 ? '' : 's'} for a report`)
+  out.line = bits.length ? bits.join(', ') + '.' : null
+  if (out.closedReviewers || out.closedAgents) {
+    try {
+      broadcastToWindows('conductor:changed', { workspaceId })
+    } catch {
+      // the store is gone (quitting)
+    }
+  }
+  return out
+}
+
+/** Ask one stopped agent for its report (the person's "Ask for a report" button, or the tidy-up). */
+export async function askForReport(chatId: string): Promise<{ ok: boolean; error?: string }> {
+  const reviewer = isReviewerChat(chatId)
+  const { askFromDot } = await import('./companion/rpc')
+  noteConductorSend(chatId, reviewer ? VERDICT_REQUEST : REPORT_REQUEST)
+  askedForReport.set(chatId, Date.now())
+  return askFromDot(chatId, reviewer ? VERDICT_REQUEST : REPORT_REQUEST, [], 'superagent')
 }
 
 /** Closed by autoCloseSweep (not by a person): a message to it brings it back. */
@@ -1185,6 +1314,8 @@ export async function handleReviewTurn(
     : `[Superagent] The reviewer of "${title}" ended twice without a verdict, so the work is NOT verified. Tell the person so; do not propose landing it. Look at the reviewer's last reply (conductor_inspect_session) and decide whether to ask for the verdict yourself.`
   const sent = await send(info.chatId, message)
   // The follow-up is delivered: the promise has done its job unless the work still has to be fixed.
+  // The verdict is in Main's chat now: the seen gate (agentSeenAt) can count a look at Main from here.
+  if (sent.ok) reportedAt.set(chatId, Date.now())
   if (sent.ok && review.promise && done.state !== 'needs-fixes')
     forget(db, info.workspaceId, review.promise)
   broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
@@ -1308,6 +1439,7 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         .then(({ agentLog }) => agentLog('conductor-stale', ws.slice(0, 8), what))
         .catch(() => undefined)
     },
+    tidy: (workspaceId) => tidyProject(workspaceId, { personAsked: false }).line,
     send,
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
   })
@@ -1990,7 +2122,7 @@ export function watchConductor(
           // Where it stands now, from what it said: done only when it reported the task finished.
           // A hand mark set during this turn holds: only a new turn (a user event) clears it.
           if (!getHandMark(getDb(), chatId)) {
-            const j = judgeReply(text)
+            const j = (isReviewerChat(chatId) ? judgeReviewer(text) : null) ?? judgeReply(text)
             if (j.state === 'done') piled.delete(chatId)
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
             if (j.state === 'done') refreshShipOf(chatId, true)
@@ -2094,7 +2226,20 @@ function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?:
   if (!reply) return { state: 'idle', why: 'no report yet' }
   if (isLimitReply(reply))
     return { state: 'waiting', why: 'usage limit' }
+  // A reviewer's job is its verdict: once it reported one it is Done (rules v10).
+  try {
+    if (isReviewerChat(chatId)) {
+      const v = judgeReviewer(reply)
+      if (v) return v
+    }
+  } catch {
+    // the store is gone (quitting)
+  }
   return judgeReply(reply)
+}
+
+function isReviewerChat(chatId: string): boolean {
+  return reviewOfChat(getDb(), chatId) != null || /^review\s*:/i.test(getChat(chatId)?.title ?? '')
 }
 
 /**
@@ -3698,6 +3843,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_tidy',
+    {
+      description:
+        "Tidy this project's agents list in one call. Use it WHENEVER the person asks about clutter (\"why so many waiting\", \"clean up\", \"why are there so many agents\") and on a heartbeat that mentions it: explaining without acting is wrong. It closes finished reviewers (they delivered their verdict) and finished agents whose work is on main, and asks every stopped agent (the Stopped section: no status, no report) to end with its status or verdict. The person asking about clutter counts as permission for the close gate. Then say in ONE line what it did; do not list the agents.",
+      inputSchema: {
+        person_asked: z
+          .boolean()
+          .optional()
+          .describe('true when the person asked about clutter or to clean up (the usual case); false on a heartbeat')
+      }
+    },
+    async ({ person_asked }) => {
+      const r = tidyProject(ws, { personAsked: person_asked !== false })
+      for (const a of r.toAsk) void askForReport(a.chatId).catch(() => undefined)
+      refresh()
+      return said(r.line ? `Tidied: ${r.line}` : 'Nothing to tidy: no finished reviewers or stopped agents.')
+    }
+  )
+
+  server.registerTool(
     'conductor_close_session',
     {
       description:
@@ -5225,6 +5390,13 @@ export function registerConductorIpc(): void {
     void shutDownSimulatorsOf(String(chatId)).catch(() => undefined)
     forgetHeld(String(chatId))
     changed(String(ws))
+  })
+  // A stopped agent's "Ask for a report" (the card's button in the Stopped section).
+  ipcMain.handle('conductor:ask-report', async (_e, ws: string, chatId: string) => {
+    if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not an agent' }
+    const r = await askForReport(String(chatId))
+    changed(String(ws))
+    return r
   })
   ipcMain.handle('conductor:reopen', (_e, ws: string, chatId: string) => {
     reopenSession(getDb(), String(chatId))

@@ -58,6 +58,7 @@ import { removesIn } from '../../../shared/conductor-cleanup'
 import './agent-limit.css'
 import './agent-cards.css'
 import './agent-state-menu.css'
+import './agent-stopped.css'
 import './agent-groups.css'
 import { AgentGroupMenu, type GroupMenuTarget } from './AgentGroupMenu'
 import {
@@ -146,9 +147,20 @@ function slimReason(s: ConductorSession): string | null {
   if (s.queued) return 'Queued'
   if (s.slot?.state === 'waiting') return 'Build slot'
   const g = groupOf(s)
+  if (g === 'idle') {
+    const w = s.stateWhy?.trim()
+    return !w || /^(?:not finished|no report(?: yet)?)$/i.test(w) ? 'No report' : w[0].toUpperCase() + w.slice(1)
+  }
   const why = g === 'waiting' || g === 'done' || g === 'ready' ? s.stateWhy?.trim() : ''
   return why ? why[0].toUpperCase() + why.slice(1) : null
 }
+
+/** The row as placed (a held card keeps its place), for the Stopped section. */
+function placeOfEarly(placed: ConductorSession[], x: ConductorSession): ConductorSession {
+  return placed.find((p) => p.chatId === x.chatId) ?? x
+}
+
+const STOPPED_KEY = 'cove.stoppedOpen'
 
 export function ConductorPanel({
   workspaceId,
@@ -168,6 +180,21 @@ export function ConductorPanel({
   // Custom groups (shared/agent-groups.ts): the open menu (a card's right-click, a header's ⋯) and
   // the card being dragged onto a header.
   const [groupMenu, setGroupMenu] = useState<GroupMenuTarget | null>(null)
+  const [stoppedOpen, setStoppedOpenState] = useState(() => {
+    try {
+      return localStorage.getItem(STOPPED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const setStoppedOpen = (v: boolean): void => {
+    setStoppedOpenState(v)
+    try {
+      localStorage.setItem(STOPPED_KEY, v ? '1' : '0')
+    } catch {
+      // storage is off
+    }
+  }
   const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropOver, setDropOver] = useState<string | null>(null)
@@ -1017,9 +1044,15 @@ export function ConductorPanel({
     ? (x: ConductorSession): number => frozen.get(x.chatId) ?? activityAt(x)
     : activityAt
   const groups: AgentGroup[] = state.groups ?? []
-  const flat = orderAgents(placed, filter, mini ? '' : query, heldAt, groups).map(
+  const flatAll = orderAgents(placed, filter, mini ? '' : query, heldAt, groups).map(
     (x) => real.get(x.chatId) ?? x
   )
+  // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
+  // unless the person opens it, picks the Stopped segment or searches (rules v10).
+  const stoppedAll = flatAll.filter((x) => groupOf(placeOfEarly(placed, x)) === 'idle')
+  const stoppedCollapsed =
+    !stoppedOpen && filter === 'active' && !query.trim() && stoppedAll.length > 0
+  const flat = stoppedCollapsed ? flatAll.filter((x) => !stoppedAll.includes(x)) : flatAll
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
     placeOf.get(x.chatId) ?? groupOf(x)
@@ -1742,6 +1775,26 @@ export function ConductorPanel({
           </div>
         )}
         <span className="cr-actions" onClick={(e) => e.stopPropagation()}>
+          {groupOf(s) === 'idle' && !mini && (
+            <>
+              <button
+                className="cr-act txt"
+                data-testid="stopped-ask-report"
+                data-tip="Send it a short note: end with your status"
+                onClick={() => void window.cove.conductorAskReport(workspaceId, s.chatId)}
+              >
+                Ask for a report
+              </button>
+              <button
+                className="cr-act txt"
+                data-testid="stopped-close"
+                data-tip="Close this agent (a follow-up reopens it)"
+                onClick={() => void window.cove.conductorClose(workspaceId, s.chatId)}
+              >
+                Close
+              </button>
+            </>
+          )}
           <button
             className="cr-act"
             data-tip={askFolded ? 'Show the question (→)' : full ? 'Hide details' : 'Show details'}
@@ -2027,7 +2080,7 @@ export function ConductorPanel({
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}
-          {flat.length === 0 && (
+          {flat.length === 0 && !stoppedCollapsed && (
             <p className="cd-hint" data-testid="conductor-empty">
               {searching && !mini
                 ? filter === 'active'
@@ -2038,7 +2091,7 @@ export function ConductorPanel({
                   : FILTER_EMPTY[filter]}
             </p>
           )}
-          {flat.length > 0 && (
+          {(flat.length > 0 || stoppedCollapsed) && (
             <div
               ref={treeRef}
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
@@ -2156,17 +2209,36 @@ export function ConductorPanel({
                 return [
                   <div
                     key={`grp-${g}`}
-                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}`}
+                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}${st === 'idle' && filter === 'active' ? ' foldable' : ''}`}
                     data-motion={`grp-${g}`}
                     data-testid="conductor-group-label"
+                    {...(st === 'idle' && filter === 'active'
+                      ? { role: 'button', tabIndex: 0, onClick: () => setStoppedOpen(false) }
+                      : {})}
                     {...(mini ? {} : dropProps(g))}
                   >
+                    {st === 'idle' && filter === 'active' && <span className="cr-fold open" aria-hidden="true">▾</span>}
                     {GROUP_LABEL[st]}
                     <em>{n}</em>
                   </div>,
                   row(s)
                 ]
               })}
+              {stoppedCollapsed && (
+                <button
+                  type="button"
+                  key="stopped-toggle"
+                  className="cr-grp-label idle foldable"
+                  data-testid="conductor-stopped-toggle"
+                  aria-expanded="false"
+                  title="Agents that stopped without a report and wait on nothing. Open the list to ask for a report or close them."
+                  onClick={() => setStoppedOpen(true)}
+                >
+                  <span className="cr-fold" aria-hidden="true">▸</span>
+                  {GROUP_LABEL.idle}
+                  <em>{stoppedAll.length}</em>
+                </button>
+              )}
             </div>
           )}
         </div>

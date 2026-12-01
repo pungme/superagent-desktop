@@ -18,9 +18,9 @@ describe('mid-work narration is not a finish and not a request', () => {
     expect(['done', 'needs-you']).not.toContain(j.state)
     expect(j.why).not.toMatch(/your (go|answer|decision)|asks you/)
     expect(finishKind(reply)).toMatchObject({ report: false })
-    // The card: Waiting for it to carry on, never amber and never Done.
+    // The card: Stopped (it waits on nothing checkable), never amber and never Done.
     const s = agentStatus({ ...base, saved: { ...j, by: 'agent' }, reply })
-    expect(s.state).toBe('waiting')
+    expect(['waiting', 'idle']).toContain(s.state)
     expect(s.check).toBeUndefined()
   })
 

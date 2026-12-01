@@ -13,7 +13,7 @@ export const PILL: Record<SessionGroupKey, string> = {
   later: 'Later',
   waiting: 'Waiting',
   ready: 'Ready to check',
-  idle: 'Waiting',
+  idle: 'Stopped',
   done: 'Done',
   closed: 'Closed'
 }
@@ -35,7 +35,8 @@ export function fleetCounts(
     ['later', 'later'],
     ['waiting', 'waiting'],
     ['ready', 'to check'],
-    ['done', 'done']
+    ['done', 'done'],
+    ['idle', 'stopped']
   ]
   return words
     .map(([key, word]) => ({
@@ -48,7 +49,7 @@ export function fleetCounts(
 
 /** A state of the strip: its words, the list filter it opens, and its agents in list order. */
 export type FleetGroup = {
-  key: 'needs-you' | 'working' | 'later' | 'waiting' | 'ready' | 'done'
+  key: 'needs-you' | 'working' | 'later' | 'waiting' | 'ready' | 'done' | 'idle'
   word: string
   filter: AgentFilter
   items: ConductorSession[]
@@ -60,7 +61,8 @@ const GROUPS: Omit<FleetGroup, 'items'>[] = [
   { key: 'later', word: 'later', filter: 'later' },
   { key: 'waiting', word: 'waiting', filter: 'waiting' },
   { key: 'ready', word: 'to check', filter: 'ready' },
-  { key: 'done', word: 'done', filter: 'done' }
+  { key: 'done', word: 'done', filter: 'done' },
+  { key: 'idle', word: 'stopped', filter: 'stopped' }
 ]
 
 /** The strip's groups in the list's order (Needs you, Working, Waiting, Done), empty ones left out. */

@@ -38,7 +38,8 @@ export function overviewParts(c: OverviewCounts): OverviewPart[] {
   // A Mac with the honest states counts stopped-but-unfinished agents as waiting; an older one sends
   // only needs you and working, and the rest is shown as idle, as before.
   const honest = c.waiting !== undefined || c.done !== undefined
-  const waiting = Math.max(0, (c.waiting ?? 0) + (honest ? (c.idle ?? 0) : 0))
+  const waiting = Math.max(0, c.waiting ?? 0)
+  const stopped = honest ? Math.max(0, c.idle ?? 0) : 0
   const done = Math.max(0, c.done ?? 0)
   const later = Math.max(0, c.later ?? 0)
   const ready = Math.max(0, c.ready ?? 0)
@@ -52,6 +53,7 @@ export function overviewParts(c: OverviewCounts): OverviewPart[] {
   if (ready) parts.push({ kind: 'ready', n: ready, label: `${ready} to check` })
   if (idle) parts.push({ kind: 'idle', n: idle, label: `${idle} idle` })
   if (done) parts.push({ kind: 'done', n: done, label: `${done} done` })
+  if (stopped) parts.push({ kind: 'idle', n: stopped, label: `${stopped} stopped` })
   return parts
 }
 
@@ -137,7 +139,7 @@ export interface OverviewAgent {
   icon?: string
 }
 
-const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'idle', 'ready', 'done']
+const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'idle']
 /** At most this many agents travel with each project's overview. */
 export const STRIP_MAX = 24
 
@@ -178,6 +180,7 @@ export function stripKind(state: string): OverviewKind {
 export function stripStateWord(state: string): string {
   if (state === 'needs-you') return 'Needs you'
   if (state === 'ready') return 'Ready to check'
+  if (state === 'idle') return 'Stopped'
   return state ? state[0].toUpperCase() + state.slice(1) : ''
 }
 

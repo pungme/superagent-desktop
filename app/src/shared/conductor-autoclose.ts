@@ -5,7 +5,7 @@
  * Only an agent that is Done by the strict rule (its own clean DONE report, nothing running, nothing
  * sent to it since, no question open) AND whose work is known to be on main. Never instantly: only
  * after the person has seen its report (opened the agent, or saw the Conductor's report in Main's
- * chat), or 24 h after it finished at the latest. Never a state set by hand, never a reviewer. A
+ * chat), or 24 h after it finished at the latest. Never a state set by hand. A reviewer (rules v10) closes once its verdict was seen, at once when the change it reviewed landed or a newer review replaced it. A
  * closed agent comes back with any follow-up (conductor_send reopens it; so does the person writing
  * to it).
  */
@@ -22,8 +22,13 @@ export interface AutoCloseFacts {
   state: AgentState
   /** Set by the person or the Conductor by hand. */
   handMark: boolean
-  /** A reviewer's row (its verdict is routed, not closed here). */
+  /** A reviewer's row: its job is the verdict, so it closes once that is seen, landed or superseded. */
   reviewer: boolean
+  /**
+   * For a reviewer: why what it reviewed no longer needs it ("it landed", "its author is closed",
+   * "a newer review replaced it"). Closes it at once, with no wait for a look.
+   */
+  reviewedGone?: string
   /** Its git facts are known (ship-facts.ts) and how many commits are not on main. */
   shipKnown: boolean
   unmerged: number
@@ -44,7 +49,16 @@ export type AutoClose = { close: true; why: string } | { close: false; why: stri
 export function autoCloseDecision(f: AutoCloseFacts): AutoClose {
   if (f.state !== 'done') return { close: false, why: `not done (${f.state})` }
   if (f.handMark) return { close: false, why: 'state set by hand' }
-  if (f.reviewer) return { close: false, why: 'a reviewer' }
+  if (f.reviewer) {
+    // Its branch is a scratch copy: nothing of it has to be on main (rules v10).
+    if (f.reviewedGone) return { close: true, why: f.reviewedGone }
+    const g = f.grace ?? AUTO_CLOSE_GRACE_MS
+    if (f.now - f.doneAt < g) return { close: false, why: 'just finished' }
+    const seen = (at: number | null): boolean => at != null && at >= f.doneAt && f.now - at >= g
+    if (seen(f.agentSeenAt)) return { close: true, why: 'its verdict was seen' }
+    if (f.now - f.doneAt >= AUTO_CLOSE_AFTER_MS) return { close: true, why: 'verdict is a day old' }
+    return { close: false, why: 'verdict not seen yet' }
+  }
   if (!f.shipKnown) return { close: false, why: 'git not read yet' }
   if (f.unmerged > 0) return { close: false, why: 'commits not on main' }
   const grace = f.grace ?? AUTO_CLOSE_GRACE_MS

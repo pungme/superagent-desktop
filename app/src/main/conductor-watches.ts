@@ -67,6 +67,11 @@ export interface WatchDeps {
   openPromises?: (workspaceId: string) => { key: string; what: string; waitingOn: string; doneWhen: string }[]
   /** Close a promise silently (superseded); the store records it as closed. */
   closePromise?: (workspaceId: string, key: string, why: string) => void
+  /**
+   * Superagent tidies by itself (rules v10): closes the finished reviewers and agents whose change
+   * landed or was replaced. Returns one line on what it did, or null.
+   */
+  tidy?: (workspaceId: string) => string | null
   /** Log what was closed and why (agent-log). */
   log?: (workspaceId: string, what: string) => void
 }
@@ -336,8 +341,15 @@ export function createWatcher(deps: WatchDeps): Watcher {
     }
 
     // 3. The heartbeat: something waits, nothing happened for 10 minutes, once per state of things.
+    let tidied: string | null = null
+    try {
+      tidied = deps.tidy?.(c.workspaceId) ?? null
+    } catch {
+      // the store is gone (quitting)
+    }
+    // Waiting means a real wait: an agent that only stopped (Stopped) is not listed.
     const waiting = agents
-      .filter((a) => !a.closed && !a.working && (a.state === 'waiting' || a.state === 'idle'))
+      .filter((a) => !a.closed && !a.working && a.state === 'waiting')
       .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'not finished' }))
     // Only a project that has been at work since launch: a dormant one is never woken.
     const last = activity.get(c.chatId)
@@ -350,7 +362,8 @@ export function createWatcher(deps: WatchDeps): Watcher {
       load1,
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),
-      lastSig: lastBeat.get(c.chatId) ?? null
+      lastSig: lastBeat.get(c.chatId) ?? null,
+      ...(tidied ? { tidied } : {})
     })
     if (beat.send) {
       lastBeat.set(c.chatId, beat.sig)

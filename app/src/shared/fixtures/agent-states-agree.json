@@ -90,12 +90,12 @@
     "name": "no DONE line",
     "session": {
       "status": "idle",
-      "state": "waiting",
+      "state": "idle",
       "stateWhy": "no DONE line",
       "summary": "Fixed the header collapse on narrow windows."
     },
-    "group": "waiting",
-    "label": "Waiting · it hasn't said it is done"
+    "group": "idle",
+    "label": "Stopped · no DONE line"
   },
   {
     "name": "WAITING ON you",
@@ -134,12 +134,12 @@
     "name": "stopped on an error",
     "session": {
       "status": "idle",
-      "state": "waiting",
+      "state": "idle",
       "stateWhy": "stopped on an error",
       "summary": "Fixed the header collapse on narrow windows."
     },
-    "group": "waiting",
-    "label": "Waiting · stopped on an error"
+    "group": "idle",
+    "label": "Stopped · stopped on an error"
   },
   {
     "name": "usage limit",

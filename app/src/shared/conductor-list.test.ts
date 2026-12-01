@@ -58,11 +58,12 @@ describe('groupSessions', () => {
       'working',
       'waiting',
       'done',
+      'idle',
       'closed'
     ])
     expect(groupSessions(list, 'c').map((g) => g.key)).toEqual(['done'])
-    // Stopped without a finished report: Waiting, never Done.
-    expect(groupSessions(list, 'd').map((g) => g.key)).toEqual(['waiting'])
+    // Stopped without a finished report: Stopped, never Done and never Waiting.
+    expect(groupSessions(list, 'd').map((g) => g.key)).toEqual(['idle'])
   })
 })
 
@@ -253,12 +254,12 @@ describe('orderAgents', () => {
     expect(orderAgents(list, 'active', 'gon').map((x) => x.title)).toEqual(['gone'])
   })
   it('a search inside a segment stays inside it', () => {
-    expect(orderAgents(list, 'waiting', 'idle').map((x) => x.title)).toEqual([
+    expect(orderAgents(list, 'stopped', 'idle').map((x) => x.title)).toEqual([
       'idle new',
       'idle old'
     ])
     expect(orderAgents(list, 'working', 'gon')).toEqual([])
-    expect(orderAgents(list, 'waiting', 'new').map((x) => x.title)).toEqual(['idle new'])
+    expect(orderAgents(list, 'stopped', 'new').map((x) => x.title)).toEqual(['idle new'])
   })
 })
 
@@ -279,10 +280,11 @@ describe('agent filters', () => {
       active: 8,
       working: 1,
       later: 1,
-      waiting: 4,
+      waiting: 3,
       ready: 0,
       needs: 1,
       done: 1,
+      stopped: 1,
       closed: 1
     })
   })
@@ -293,7 +295,8 @@ describe('agent filters', () => {
     expect(t('later')).toEqual(['soon'])
     expect(t('done')).toEqual(['fin'])
     expect(t('closed')).toEqual(['gone'])
-    expect(t('waiting').sort()).toEqual(['ci', 'old idle', 'slot', 'slot2'])
+    expect(t('waiting').sort()).toEqual(['ci', 'slot', 'slot2'])
+    expect(t('stopped')).toEqual(['old idle'])
     expect(t('active')).not.toContain('gone')
   })
   it('a closed row never counts as another state', () => {
@@ -303,7 +306,7 @@ describe('agent filters', () => {
     expect(inFilter(c, 'active')).toBe(false)
   })
   it('sums what Waiting waits on, most first', () => {
-    expect(waitingReasons(list)).toBe('2 build slot · 1 CI · 1 not finished')
+    expect(waitingReasons(list)).toBe('2 build slot · 1 CI')
   })
   it('knows its own keys', () => {
     expect(AGENT_FILTERS.map((f) => FILTER_LABEL[f])).toEqual([
@@ -314,6 +317,7 @@ describe('agent filters', () => {
       'Ready to check',
       'Needs you',
       'Done',
+      'Stopped',
       'Closed'
     ])
     expect(isAgentFilter('waiting')).toBe(true)

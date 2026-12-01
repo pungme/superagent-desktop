@@ -1576,6 +1576,7 @@ export interface CoveApi {
   conductorSetRouting: (workspaceId: string, mode: 'confirm' | 'auto') => Promise<void>
   conductorConnect: (workspaceId: string, chatId: string) => Promise<number | null>
   conductorClose: (workspaceId: string, chatId: string) => Promise<void>
+  conductorAskReport: (workspaceId: string, chatId: string) => Promise<{ ok: boolean; error?: string }>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
@@ -2442,6 +2443,7 @@ const cove: CoveApi = {
   conductorSetRouting: (ws, mode) => ipcRenderer.invoke('conductor:set-routing', ws, mode),
   conductorConnect: (ws, chatId) => ipcRenderer.invoke('conductor:connect', ws, chatId),
   conductorClose: (ws, chatId) => ipcRenderer.invoke('conductor:close', ws, chatId),
+  conductorAskReport: (ws, chatId) => ipcRenderer.invoke('conductor:ask-report', ws, chatId),
   conductorSetKeepGoing: (ws, chatId, on) =>
     ipcRenderer.invoke('conductor:set-keepgoing', ws, chatId, on),
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),

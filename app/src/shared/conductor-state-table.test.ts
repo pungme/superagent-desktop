@@ -96,7 +96,7 @@ const CASES: [string, Partial<StateInput>, string, string | null][] = [
     'waiting',
     'Waiting for it to pick up a new message'
   ],
-  ['stopped short, no saved reason', {}, 'waiting', 'Waiting · stopped before finishing'],
+  ['stopped short, no saved reason', {}, 'idle', 'Stopped · no report'],
   [
     'asked in text',
     { saved: { state: 'waiting', why: 'your answer', by: 'agent' } },

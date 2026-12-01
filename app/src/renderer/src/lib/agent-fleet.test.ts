@@ -13,7 +13,7 @@ const s = (chatId: string, state: ConductorSession['state'], updatedAt = 1): Con
 })
 
 describe('the fleet strip reads the honest states', () => {
-  it('counts waiting (stopped short included) and done, and never calls a summary Done', () => {
+  it('counts waiting, done and stopped (a stop is not a wait), and never calls a summary Done', () => {
     const all = [
       s('a', 'working'),
       s('b', 'needs-you'),
@@ -24,13 +24,14 @@ describe('the fleet strip reads the honest states', () => {
     expect(fleetCounts(all).map((c) => `${c.n} ${c.word}`)).toEqual([
       '1 working',
       '1 needs you',
-      '2 waiting',
-      '1 done'
+      '1 waiting',
+      '1 done',
+      '1 stopped'
     ])
-    expect(fleetOrder(all).map((x) => x.chatId)).toEqual(['b', 'a', 'c', 'd', 'e'])
-    // An older Mac sends no state: an idle agent with a summary is Waiting, not Done.
+    expect(fleetOrder(all).map((x) => x.chatId)).toEqual(['b', 'a', 'c', 'e', 'd'])
+    // An older Mac sends no state: an idle agent with a summary is Stopped, not Done.
     expect(fleetCounts([{ ...s('f', undefined), status: 'idle' }]).map((c) => c.word)).toEqual([
-      'waiting'
+      'stopped'
     ])
   })
 })

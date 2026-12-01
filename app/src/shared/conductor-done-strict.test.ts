@@ -44,9 +44,9 @@ describe('a DONE line is Done only when the report agrees', () => {
 
   it('no DONE line: never Done, even when it sounds finished', () => {
     const s = judged(REPORT)
-    expect(s.state).toBe('waiting')
+    expect(s.state).toBe('idle')
     expect(stateLabel({ status: 'idle', state: s.state, stateWhy: s.why })).toBe(
-      "Waiting · it hasn't said it is done"
+      'Stopped · no DONE line'
     )
   })
 

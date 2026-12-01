@@ -1409,6 +1409,7 @@ const RECEIPTS: Record<string, { mark: string; word: string; kind: string }> = {
   conductor_send_to_session: { mark: '↳', word: 'Sent to', kind: 'sent' },
   conductor_merge_session: { mark: '⇡', word: 'Merged', kind: 'merged' },
   conductor_close_session: { mark: '✕', word: 'Closed', kind: 'closed' },
+  conductor_tidy: { mark: '✕', word: 'Tidied', kind: 'closed' },
   conductor_adopt_session: { mark: '↪', word: 'Connected', kind: 'sent' },
   conductor_rename_session: { mark: '✎', word: 'Renamed', kind: 'renamed' },
   conductor_reopen_session: { mark: '↺', word: 'Reopened', kind: 'new' }
