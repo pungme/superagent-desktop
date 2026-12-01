@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  countFromWhy,
   fromWhat,
   miniFit,
   orderRunning,
@@ -77,5 +78,15 @@ describe('running-mini', () => {
       { id: 'what-0', kind: 'task', label: 'npm run dev', startedAt: 0 }
     ])
     expect(fromWhat(undefined)).toEqual([])
+  })
+})
+
+describe('countFromWhy', () => {
+  it('reads the count the pill used to carry', () => {
+    expect(countFromWhy('2 background tasks running')).toBe(2)
+    expect(countFromWhy('1 background task running')).toBe(1)
+    expect(countFromWhy('3 sub-agents running')).toBe(3)
+    expect(countFromWhy('build slot')).toBe(0)
+    expect(countFromWhy(undefined)).toBe(0)
   })
 })

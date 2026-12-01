@@ -2,7 +2,7 @@
    Two rows at rest, about 60px a card:
      row 1  tile (20px) · title · ~60% · status pill
      row 2  one line of what it says or does · #157 · 16 msgs · now · two tiny pictures
-   and the progress as one short bar with its number on row 1 (ProgressInline), nowhere else. Expanding a card (its chevron) shows the whole
+   and the progress as the status pill itself (ProgressPill, `.cr-meter` at the end of this file), nowhere else. Expanding a card (its chevron) shows the whole
    summary, the chips and the bigger picture strip. The card's dot sits on its left edge at row 1's
    middle (CARD_DOT_Y in ConductorPanel.tsx), the spine's wire bends into it. The compact column
    (.cd-tree.compact, conductor-compact.css) has its own rows and is not touched here.
@@ -38,24 +38,10 @@
   letter-spacing: -0.05px;
 }
 /* Row 1 ends on the same edge as row 2's meta (2026-12-01: "you can align right here"): the pill
-   is last and flush right, and the progress bar takes the room the title leaves (never less than
-   its own width; the title is the one cut). */
-.cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline {
-  flex: 1 0 auto;
-  margin-left: 0;
-  font-size: 11.5px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr:not(.slim) .cr-top:has(.ap-inline) .cr-title {
-  flex: 0 1 auto;
-}
+   is last and flush right; the title takes the rest. */
 .cd-list .cd-tree.cards:not(.compact) .cr-top > .cr-pill {
   margin-left: auto;
   margin-right: 0;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
-  flex: 1 1 34px;
-  width: auto;
-  min-width: 34px;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-pill {
   display: inline-block;
@@ -246,21 +232,9 @@
   --cr-veil: 0;
   padding-right: calc(var(--bar-w) - 4px);
 }
-/* With its room kept for the toolbar, an expanded card's title comes first: the bar keeps its
-   short size and, in a narrow column, only its number. */
+/* With its room kept for the toolbar, an expanded card's title comes first. */
 .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .cr-title {
   flex: 1 1 0;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline {
-  flex: none;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline-bar {
-  flex: 0 0 34px;
-}
-@container cdcol (max-width: 460px) {
-  .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-top .ap-inline-bar {
-    display: none;
-  }
 }
 /* A narrow column has no room to keep for it (the title went down to one letter beside the ticket
    pill): an expanded card there is like the others, its whole title at rest and the toolbar fading
@@ -291,23 +265,15 @@
   border-radius: 11px;
 }
 
-/* A narrow agents column: the title keeps its room. The progress bar gets shorter (at least 22px
-   below 460px, 16px below 400px; its number stays), below 400px the status pill keeps only its coloured
-   dot (its words are its tooltip) and the meta keeps less. */
+/* A narrow agents column: the title keeps its room. Below 400px the status pill keeps only its
+   coloured dot (its words are its tooltip; the progress meter keeps its number) and the meta keeps
+   less. */
 @container cdcol (max-width: 460px) {
-  .cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
-    flex-basis: 22px;
-    min-width: 22px;
-  }
   .cd-list .cd-tree.cards:not(.compact) .cr-when {
     max-width: 40%;
   }
 }
 @container cdcol (max-width: 400px) {
-  .cd-list .cd-tree.cards:not(.compact) .cr-top .ap-inline-bar {
-    flex-basis: 16px;
-    min-width: 16px;
-  }
   .cd-list .cd-tree.cards:not(.compact) .cr-row2 {
     gap: 6px;
   }
@@ -391,9 +357,6 @@
   .cd-tree.cards:not(.compact)
   .cr.slim
   > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow):not(.asm-btn):not(.cr-qfold) {
-  display: none;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline {
   display: none;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill {
@@ -600,5 +563,72 @@
   }
   .cd-list .cd-tree.cards:not(.compact) .cr-top {
     gap: 6px;
+  }
+}
+
+/* The status pill as the progress meter (ProgressPill, 2026-12-01: "the progress bar should show in
+   the same width for every list"). Every open card's pill has one width, flush right, so its
+   progress sits at the same place on every card whatever the title and the state's words: the
+   word on the left, the number on the right, and the pill's own colour filling from the left up
+   to the number. It took the place of the short bar between the title and the pill. */
+.cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  box-sizing: border-box;
+  width: 112px;
+  max-width: none;
+  padding: 1px 8px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+.cr-meter-fill {
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  max-width: 100%;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  transition: width 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.cr-meter.approx .cr-meter-fill {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.cr-meter-w {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-meter-n {
+  flex: none;
+  font-weight: 600;
+}
+.cr-meter.approx .cr-meter-n {
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cr-meter-fill {
+    transition: none;
+  }
+}
+/* A narrow column (where other pills are only their dot): the meter keeps its number only, one
+   width on every card still. */
+@container cdcol (max-width: 400px) {
+  .cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter {
+    justify-content: flex-end;
+    width: 46px;
+    height: 17px;
+    padding: 0 6px;
+    font-size: 11px;
+    line-height: 17px;
+  }
+  .cr-meter-w {
+    display: none;
   }
 }

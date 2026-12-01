@@ -91,6 +91,49 @@ export function ProgressRing({
  * meta line (2026-11-29: "just show a bar with a percentage there"). A guess is fainter; that it
  * is a guess, and what it is based on, is the tooltip.
  */
+/**
+ * A card's status pill that is also its progress meter (2026-12-01, "the progress bar should show
+ * in the same width for every list"): one width on every card, the state's word on the left, the
+ * number on the right, and its tint filling from the left up to the number. It replaces the short
+ * bar between the title and the pill, whose length followed the room the title and the pill's
+ * words left. The full state ("Working · 2 background tasks running") and how the number was
+ * reached are its tooltip. Spans only: `.cr-pill i` is the pulsing state dot (agent-cards.css).
+ */
+export function ProgressPill({
+  progress,
+  word,
+  group,
+  title
+}: {
+  progress: AgentProgress
+  /** The state's one word: Working, Needs you, Waiting. */
+  word: string
+  /** The card's group key, for the pill's colour (`.cd-pill.<group>`). */
+  group: string
+  /** The full state line, before the progress words in the tooltip. */
+  title: string
+}): React.JSX.Element {
+  return (
+    <span
+      className={`cd-pill cr-pill cr-meter ${group} ${tone(progress)}`}
+      data-testid="conductor-pill"
+      title={[title, progressTitle(progress)].filter(Boolean).join('\n')}
+    >
+      <span
+        className="cr-meter-fill"
+        aria-hidden="true"
+        data-testid="agent-progress-bar"
+        data-pct={progress.pct}
+        style={{ width: `${progress.pct}%` }}
+      />
+      <span className="cr-meter-w">{word}</span>
+      <span className="cr-meter-n" data-testid="agent-progress">
+        {progress.pct}%
+      </span>
+    </span>
+  )
+}
+
 export function ProgressInline({
   progress
 }: {

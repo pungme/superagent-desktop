@@ -2,7 +2,7 @@ import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
-import { ProgressInline } from './AgentProgress'
+import { ProgressInline, ProgressPill } from './AgentProgress'
 import { AgentStateMenu } from './AgentStateMenu'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
@@ -40,7 +40,7 @@ import {
 } from '../../../shared/conductor'
 import { useStore, useOverlayLock } from '../state'
 import { RunningMini, RunningCount } from './RunningMini'
-import { fromWhat, type RunningItem } from '../../../shared/running-mini'
+import { countFromWhy, fromWhat, type RunningItem } from '../../../shared/running-mini'
 import { when } from '../lib/relative-time'
 import { SessionInspector } from './SessionInspector'
 import { MacStatus } from './MacStatus'
@@ -1273,6 +1273,17 @@ export function ConductorPanel({
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
     const pillWords =
       groupWord ?? (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabel(s)))
+    // An open card's pill is its progress meter (2026-12-01): one width on every card, so every
+    // card's progress sits at the same place, whatever the title or the state's words. It says the
+    // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
+    // in the background moves to the green count after the title (or the chips under the summary).
+    const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
+    const meterWord = s.queued
+      ? 'Queued'
+      : s.slot?.state === 'waiting'
+        ? 'Build slot'
+        : GROUP_LABEL[groupOf(s)]
+    const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
     const hasChips =
       !!nudge ||
       keepOff ||
@@ -1329,10 +1340,22 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={20} />
               <AgentRef s={s} />
               <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
-              {s.progress && s.status !== 'closed' && <ProgressInline progress={s.progress} />}
               {s.sleeping && <SleepHint />}
               {slim && <RunningCount items={running} />}
-              {pillWords && (
+              {runN > 0 && (
+                <span className="rm-count" data-testid="running-mini-count" title={s.stateWhy}>
+                  <i aria-hidden="true" />
+                  {runN}
+                </span>
+              )}
+              {meter ? (
+                <ProgressPill
+                  progress={meter}
+                  word={meterWord}
+                  group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
+                  title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                />
+              ) : pillWords && (
                 <span
                   className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
                   data-testid="conductor-pill"

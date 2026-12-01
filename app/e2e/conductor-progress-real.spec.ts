@@ -131,9 +131,22 @@ test('real data: every agent shows an honest estimated progress', async () => {
     const runCard = panel.locator(`.cr[data-chat="${running}"]`)
     await expect(runCard.getByTestId('agent-progress')).toHaveText('63%', { timeout: 30_000 })
     await expect(runCard.getByTestId('agent-progress-bar')).toHaveAttribute('data-pct', '63')
-    // The needs-you one keeps its number (if it has one) and says so.
+    // The needs-you one keeps its number (if it has one) in its amber pill; the number never
+    // repeats "needs you".
     const askText = panel.locator(`.cr[data-chat="${asking}"]`).getByTestId('agent-progress')
-    if (await askText.count()) await expect(askText).toContainText('needs you')
+    if (await askText.count()) await expect(askText).toHaveText(/^\d+%$/)
+    // The pill is the meter: one width on every open card, so every card's number ends at one x
+    // (2026-12-01, "the progress bar should show in the same width for every list").
+    const meters = await panel.locator('.cr-pill.cr-meter').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return { w: Math.round(r.width), right: Math.round(r.right) }
+      })
+    )
+    console.log('PROGRESS meters', JSON.stringify(meters))
+    expect(meters.length).toBeGreaterThan(0)
+    expect(new Set(meters.map((m) => m.w)).size).toBe(1)
+    expect(new Set(meters.map((m) => m.right)).size).toBe(1)
     // Done agents read 100%; no card shows a number above 100 or a guess without "~".
     const after = await page.evaluate(async (ws) => {
       const st = (await window.cove.conductorGet(ws))!
@@ -174,6 +187,30 @@ test('real data: every agent shows an honest estimated progress', async () => {
     await theme(true)
     await page.waitForTimeout(300)
     await shot('cards-dark')
+    // A wide window, where the agents column has room for the meter's words: every pill one
+    // width, ending at one x, in light and dark.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setSize(2400, 1000)
+    })
+    await page.waitForTimeout(800)
+    const wide = await panel.locator('.cr-pill.cr-meter').evaluateAll((els) =>
+      els.map((e) => {
+        const r = e.getBoundingClientRect()
+        return { w: Math.round(r.width), right: Math.round(r.right) }
+      })
+    )
+    console.log('PROGRESS meters wide', JSON.stringify(wide))
+    expect(new Set(wide.map((m) => m.w)).size).toBe(1)
+    expect(new Set(wide.map((m) => m.right)).size).toBe(1)
+    const list = panel.locator('.cd-list')
+    await list.screenshot({ path: join(OUT!, 'progress-list-wide-dark.png') })
+    await theme(false)
+    await page.waitForTimeout(300)
+    await list.screenshot({ path: join(OUT!, 'progress-list-wide-light.png') })
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setSize(1440, 900)
+    })
+    await page.waitForTimeout(500)
 
     // The opened agent: the bar under its header, "63% done" in its line and in the strip's hover.
     await theme(false)

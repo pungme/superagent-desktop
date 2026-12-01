@@ -68,6 +68,16 @@ export function fromWhat(what: string[] | undefined): RunningItem[] {
     .map((label, i) => ({ id: `what-${i}`, kind: 'task' as const, label, startedAt: 0 }))
 }
 
+/**
+ * How many run, from the state's reason ("2 background tasks running", "1 sub-agent running"),
+ * for a card whose pill is the progress meter and so no longer says it (agent-cards.css
+ * `.cr-meter`). 0 when the reason says nothing of the kind.
+ */
+export function countFromWhy(why: string | undefined): number {
+  const m = /\b(\d+) (?:sub-agents?|background tasks?) running\b/i.exec(why ?? '')
+  return m ? Number(m[1]) : 0
+}
+
 /** How many chips a card shows before "+N": three, or two when that leaves only one hidden. */
 export const MINI_MAX = 3
 
