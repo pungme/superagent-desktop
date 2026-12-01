@@ -236,6 +236,13 @@ test('real data: custom groups by the Conductor and by hand', async () => {
     await page.waitForTimeout(600)
     await page.locator('[data-testid=conductor-tree]').first().evaluate((el) => el.closest('.cd-list')?.scrollTo(0, 0))
     await shoot('5-three-groups-wide')
+    // GROUPS_DUMP=<folder>: the real agents and groups for the phone's harness (CONDUCTOR_STATES /
+    // CONDUCTOR_GROUPS, as its project "w-site").
+    if (process.env.GROUPS_DUMP) {
+      mkdirSync(process.env.GROUPS_DUMP, { recursive: true })
+      writeFileSync(join(process.env.GROUPS_DUMP, 'states.json'), JSON.stringify({ 'w-site': await sessions() }))
+      writeFileSync(join(process.env.GROUPS_DUMP, 'groups.json'), JSON.stringify({ 'w-site': await groupsNow() }))
+    }
 
     // 4. Search, a state filter, narrow, compact.
     const search = panel.locator('input[type=search], [data-testid=conductor-search]').first()
