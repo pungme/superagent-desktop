@@ -27,3 +27,21 @@ export function noteLazyCut(chatId: string): void {
 export function clearLazyCopy(chatId: string): void {
   kvDel(key(chatId))
 }
+
+/**
+ * Before a read-only chat's first run in the project folder: note which files there are already
+ * uncommitted (path + mtime), so deleting the agent later judges only what IT changed, never edits
+ * that were there before it (conductor-cleanup-core `sharedEditsOfAgent`). Taken once per chat;
+ * never throws, never changes a file.
+ */
+export async function snapshotSharedFolder(chatId: string, projectPath: string): Promise<void> {
+  const k = `sharedSnap:${chatId}`
+  if (kvGet(k)) return
+  try {
+    const { takeSharedSnapshot } = await import('./shared-folder')
+    const snap = await takeSharedSnapshot(projectPath)
+    if (snap) kvSet(k, JSON.stringify(snap))
+  } catch {
+    // best effort: without it, the agent's transcript decides
+  }
+}

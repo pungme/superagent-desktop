@@ -270,10 +270,17 @@ const REBUILDABLE = new Set([
   '.worktrees'
 ])
 
+/**
+ * A second build output kept beside the usual one for a before/after comparison: `out-before`,
+ * `out-after`, `dist-old`, `.p83-before-out` (the repo's own instructions say to build an old version
+ * with `--outDir out-before`). Rebuilt from the source like `out`.
+ */
+const OUTPUT_VARIANT = /^(?:(?:out|dist|build)[-_][\w.-]+|\.[\w.-]+-out)$/
+
 /** Is an ignored path (as git lists it, dirs end in /) rebuildable? */
 export function isRebuildable(path: string): boolean {
   const parts = path.replace(/\/+$/, '').split('/').filter(Boolean)
-  if (parts.some((p) => REBUILDABLE.has(p))) return true
+  if (parts.some((p) => REBUILDABLE.has(p) || OUTPUT_VARIANT.test(p))) return true
   const base = parts[parts.length - 1] ?? ''
   return /\.(log|tsbuildinfo|pyc)$/.test(base)
 }
@@ -299,12 +306,13 @@ export function commentSaysRebuildable(lines: string[], lineNo: number): boolean
   return !!text && MAKES.test(text) && !PRECIOUS.test(text)
 }
 
-/** The ignored paths that are NOT safe to lose (`.superagent` is handled apart: it is moved). */
+/**
+ * The ignored paths that are NOT safe to lose. A `.superagent` folder at any depth (`app/.superagent/`
+ * as well as the top one) is handled apart: it is moved into the project before a copy goes
+ * (`rescueSuperagent`), never deleted.
+ */
 export function unsavedIgnored(paths: string[]): string[] {
-  return paths.filter((p) => {
-    const top = p.split('/')[0]
-    return top !== '.superagent' && !isRebuildable(p)
-  })
+  return paths.filter((p) => !p.split('/').includes('.superagent') && !isRebuildable(p))
 }
 
 // --- The safety decision -----------------------------------------------------------------------
@@ -328,6 +336,8 @@ export interface WorktreeFacts {
   running: boolean | null
   /** Uncommitted or untracked changes (or loose files, for a set of repos). */
   dirty: boolean | null
+  /** What makes it dirty, relative to the folder ("app/e2e/zz-check.spec.ts"), when known. */
+  unsaved?: string[]
   /** Every commit of the branch is in main / its base. */
   merged: boolean | null
   /** Another chat that stays uses the same folder. */
@@ -340,6 +350,7 @@ export type RefuseReason =
   | 'link'
   | 'running'
   | 'dirty'
+  | 'edited-shared'
   | 'unmerged'
   | 'shared'
   | 'unknown'
@@ -358,6 +369,7 @@ export const REFUSE_LABEL: Record<RefuseReason, string> = {
   link: 'its folder is a link',
   running: 'still in use',
   dirty: 'unsaved work',
+  'edited-shared': 'changed files in your project folder',
   unmerged: 'unmerged work',
   shared: 'its folder is shared with another chat',
   unknown: 'could not check its folder',

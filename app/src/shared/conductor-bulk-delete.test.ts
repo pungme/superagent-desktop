@@ -89,3 +89,103 @@ describe('words', () => {
     expect(parseBefore('last tuesday', now)).toBeNull()
   })
 })
+
+import {
+  fileList,
+  flagWords,
+  projectEditsLine,
+  sharedEditsOf,
+  type DirtyFile
+} from './conductor-bulk-delete'
+import { isRebuildable, unsavedIgnored } from './conductor-cleanup'
+
+describe('whose edits are they (an agent with no folder of its own)', () => {
+  const W = { from: 1000_000, to: 2000_000 }
+  const old: DirtyFile = { path: '/p/desk/Sidebar.tsx', mtime: 10 }
+  const mine: DirtyFile = { path: '/p/desk/new.ts', mtime: 1500_000 }
+  const later: DirtyFile = { path: '/p/desk/later.ts', mtime: 9000_000 }
+
+  it('snapshot: only files new or changed since, and while it was around', () => {
+    const snapshot = { at: W.from, files: { [old.path]: 10 } }
+    expect(sharedEditsOf({ dirty: [old, mine, later], snapshot, edited: null, window: W })).toEqual(
+      [mine.path]
+    )
+  })
+  it('snapshot: a file already dirty then and changed again while it ran is its', () => {
+    const snapshot = { at: W.from, files: { [old.path]: 10 } }
+    const again = { ...old, mtime: 1200_000 }
+    expect(sharedEditsOf({ dirty: [again], snapshot, edited: null, window: W })).toEqual([old.path])
+  })
+  it('no snapshot: full paths from its transcript decide, any time', () => {
+    expect(
+      sharedEditsOf({
+        dirty: [old, mine],
+        snapshot: null,
+        edited: { full: [old.path], names: [] },
+        window: W
+      })
+    ).toEqual([old.path])
+  })
+  it('no snapshot: a file inside an untracked folder it wrote into', () => {
+    const dir: DirtyFile = { path: '/p/desk/drafts', mtime: 10 }
+    expect(
+      sharedEditsOf({
+        dirty: [dir],
+        snapshot: null,
+        edited: { full: ['/p/desk/drafts/a.md'], names: [] },
+        window: W
+      })
+    ).toEqual([dir.path])
+  })
+  it('no snapshot: a bare name counts only for a file changed while it was around', () => {
+    expect(
+      sharedEditsOf({
+        dirty: [old, mine],
+        snapshot: null,
+        edited: { full: [], names: ['Sidebar.tsx', 'new.ts'] },
+        window: W
+      })
+    ).toEqual([mine.path])
+  })
+  it('nothing known: none are its', () => {
+    expect(sharedEditsOf({ dirty: [old, mine], snapshot: null, edited: null, window: W })).toEqual(
+      []
+    )
+  })
+})
+
+describe('words', () => {
+  it('names the files', () => {
+    expect(fileList(['a/b.ts'])).toBe('b.ts')
+    expect(fileList(['a.ts', 'b.ts', 'c.ts'])).toBe('a.ts, b.ts and c.ts')
+    expect(fileList(['a', 'b', 'c', 'd', 'e'])).toBe('a, b and 3 more')
+    expect(flagWords('dirty', undefined, ['app/e2e/zz.spec.ts'])).toBe(
+      'unsaved in its folder: zz.spec.ts'
+    )
+    expect(flagWords('dirty')).toBe('unsaved changes in its folder')
+    expect(flagWords('edited-shared', undefined, ['x/Sidebar.tsx'])).toBe(
+      'changed Sidebar.tsx in your project folder (they stay)'
+    )
+  })
+  it('the project folder line is calm and says they stay', () => {
+    expect(projectEditsLine({ files: Array(9).fill('f'), beforeAgents: true }, 9)).toBe(
+      'The main folder has 9 uncommitted edits from before these agents; they stay.'
+    )
+    expect(projectEditsLine({ files: ['f'], beforeAgents: false }, 1)).toBe(
+      'The main folder has 1 uncommitted edit; it stays.'
+    )
+  })
+})
+
+describe('what an agent copy may lose', () => {
+  it('before/after builds are rebuildable', () => {
+    for (const p of ['app/out-before/', 'app/out-after/', 'dist-old/', '.p83-before-out/'])
+      expect(isRebuildable(p)).toBe(true)
+    expect(isRebuildable('app/outline.md')).toBe(false)
+    expect(isRebuildable('notes/out.md')).toBe(false)
+    expect(isRebuildable('check-out')).toBe(false)
+  })
+  it('a .superagent at any depth is moved, not lost', () => {
+    expect(unsavedIgnored(['app/.superagent/', '.superagent/', 'app/.env'])).toEqual(['app/.env'])
+  })
+})

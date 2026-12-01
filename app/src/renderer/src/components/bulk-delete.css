@@ -165,6 +165,50 @@
   font-size: 12px;
   color: var(--text-tertiary);
 }
+.bd-project {
+  padding: 8px 24px 10px;
+  border-top: 1px solid var(--border);
+}
+.bd-project p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+.bd-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent, #4a7dff);
+  cursor: pointer;
+}
+.bd-link:hover {
+  text-decoration: underline;
+}
+.bd-link:focus-visible {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.bd-files {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.bd-files li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bd-foot {
   display: flex;
   align-items: center;

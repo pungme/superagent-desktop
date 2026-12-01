@@ -4,9 +4,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
@@ -28,7 +31,8 @@ vi.mock('./store', () => ({
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 
 import { removeCopy } from './chat-copy'
-import { applyBulk, planBulk, type Deps } from './conductor-cleanup-core'
+import { applyBulk, looseUnsaved, planBulk, type Deps } from './conductor-cleanup-core'
+import { takeSharedSnapshot } from './shared-folder'
 import { recall } from './conductor-store'
 import type { BulkFilter } from '../shared/conductor-bulk-delete'
 
@@ -113,7 +117,10 @@ beforeEach(() => {
     CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, path TEXT, conductorChatId TEXT);
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
-      conductorClosedAt INTEGER, conductorSummary TEXT, cwd TEXT, pinned INTEGER DEFAULT 0);
+      conductorClosedAt INTEGER, conductorSummary TEXT, cwd TEXT, pinned INTEGER DEFAULT 0,
+      claudeSessionId TEXT);
+    CREATE TABLE chat_events (chatId TEXT, seq INTEGER, ts INTEGER, kind TEXT, data TEXT);
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT);
   `)
   db.prepare("INSERT INTO workspaces VALUES ('w1', 'Proj', ?, 'main')").run(proj)
   db.prepare("INSERT INTO workspaces VALUES ('w2', 'Other', ?, 'main2')").run(proj)
@@ -194,13 +201,9 @@ describe('refusal rules', () => {
     expect((await outcomes({ kind: 'numbers', tickets: [101] }))[id]).toBe('refuse')
   })
 
-  it('the project folder itself needs a tick', async () => {
+  it('the project folder itself, with nothing of the agent in it, goes without a tick (the folder stays)', async () => {
     const id = agent(proj)
-    expect((await plan()).items[0]).toMatchObject({
-      chatId: id,
-      outcome: 'tick',
-      reason: 'project-folder'
-    })
+    expect((await plan()).items[0]).toMatchObject({ chatId: id, outcome: 'go', hasFolder: false })
   })
 
   it('a folder a process works in is refused', async () => {
@@ -321,5 +324,187 @@ describe('deleting', () => {
     expect(r.removed).toHaveLength(2)
     expect(existsSync(wt)).toBe(true)
     expect(removed).toEqual([])
+  })
+})
+
+// --- Agents with no folder of their own (they read in the project's checkout) ---------------------
+
+/** The project checkout's state, to prove nothing of it changed. */
+const checkout = (): string =>
+  git(proj, 'status', '--porcelain') +
+  readdirSync(proj).sort().join(',') +
+  readFileSync(join(proj, 'a.txt'), 'utf8')
+
+/** A chat's own record: its first and last events (its time around), and optional edits by name. */
+function events(id: string, from: number, to: number, edits: string[] = []): void {
+  const ins = db.prepare('INSERT INTO chat_events VALUES (?, ?, ?, ?, ?)')
+  ins.run(id, 1, from, 'user', '{"kind":"user"}')
+  edits.forEach((f, i) =>
+    ins.run(id, 2 + i, from + 1000, 'diff', JSON.stringify({ kind: 'diff', file: f }))
+  )
+  ins.run(id, 99, to, 'turn_end', '{"kind":"turn_end"}')
+}
+const touch = (p: string, t: number): void => utimesSync(p, t / 1000, t / 1000)
+const T0 = Date.UTC(2026, 9, 1) // the old edits: two months before
+const START = NOW - 4 * DAY
+const END = NOW - 3 * DAY
+
+describe('an agent in the project checkout (no folder of its own)', () => {
+  beforeEach(() => {
+    // Edits that were there long before any agent: one changed file, one new file.
+    writeFileSync(join(proj, 'a.txt'), 'the person’s own edit')
+    writeFileSync(join(proj, 'old-notes.md'), 'x')
+    touch(join(proj, 'a.txt'), T0)
+    touch(join(proj, 'old-notes.md'), T0)
+  })
+
+  it('with only old edits in the folder: deletable without a tick, and the folder is untouched', async () => {
+    const none = agent(null)
+    const inProj = agent(proj)
+    events(none, START, END)
+    events(inProj, START, END)
+    const before = checkout()
+    const p = await plan()
+    expect(Object.fromEntries(p.items.map((i) => [i.chatId, i.outcome]))).toEqual({
+      [none]: 'go',
+      [inProj]: 'go'
+    })
+    // The card mentions the old edits once, calmly, as older than these agents.
+    expect(p.projectEdits).toEqual({ files: ['a.txt', 'old-notes.md'], beforeAgents: true })
+    const r = await applyBulk(db, 'w1', [none, inProj], new Set(), deps())
+    expect(r.removed.map((x) => x.chatId).sort()).toEqual([none, inProj].sort())
+    expect(removed).toEqual([])
+    expect(checkout()).toBe(before)
+  })
+
+  it('a snapshot from its start: old edits are not its, even with the same names in its record', async () => {
+    const id = agent(null)
+    const snap = await takeSharedSnapshot(proj, START)
+    db.prepare('INSERT INTO kv VALUES (?, ?)').run(`sharedSnap:${id}`, JSON.stringify(snap))
+    events(id, START, END, ['a.txt'])
+    expect((await plan()).items[0]).toMatchObject({ chatId: id, outcome: 'go' })
+  })
+
+  it('a snapshot from its start: a file it changed after it started is held, and stays', async () => {
+    const id = agent(null)
+    const snap = await takeSharedSnapshot(proj, START)
+    db.prepare('INSERT INTO kv VALUES (?, ?)').run(`sharedSnap:${id}`, JSON.stringify(snap))
+    events(id, START, END)
+    writeFileSync(join(proj, 'made-by-agent.ts'), 'export {}')
+    touch(join(proj, 'made-by-agent.ts'), START + 60_000)
+    const item = (await plan()).items[0]
+    expect(item).toMatchObject({
+      outcome: 'tick',
+      reason: 'edited-shared',
+      files: ['made-by-agent.ts']
+    })
+    expect(item.flag).toBe('changed made-by-agent.ts in your project folder (they stay)')
+    // Not ticked: kept. Ticked: the chat goes, the file and the folder stay.
+    expect((await applyBulk(db, 'w1', [id], new Set(), deps())).kept[0].reason).toBe(
+      'edited-shared'
+    )
+    const before = checkout()
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(removed).toEqual([])
+    expect(checkout()).toBe(before)
+    expect(existsSync(join(proj, 'made-by-agent.ts'))).toBe(true)
+  })
+
+  it('no snapshot (an older agent): its transcript’s Edit/Write paths decide', async () => {
+    const editor = agent(null)
+    const reader = agent(null)
+    events(editor, START, END)
+    events(reader, START, END)
+    const d = deps({
+      editedPaths: async (c) => (c.chatId === editor ? [join(proj, 'a.txt')] : [join(root, 'x.ts')])
+    })
+    const p = await planBulk(db, 'w1', closed, d)
+    const by = Object.fromEntries(p.items.map((i) => [i.chatId, i]))
+    expect(by[editor]).toMatchObject({ outcome: 'tick', reason: 'edited-shared', files: ['a.txt'] })
+    expect(by[reader].outcome).toBe('go')
+  })
+
+  it('no snapshot and no session log: a name in its own record counts only for a file changed while it was around', async () => {
+    const id = agent(null)
+    events(id, START, END, ['a.txt', 'fresh.ts'])
+    writeFileSync(join(proj, 'fresh.ts'), 'x')
+    touch(join(proj, 'fresh.ts'), START + 5000)
+    const d = deps({ editedPaths: async () => null })
+    // a.txt is two months old: the person's, not this agent's.
+    expect((await planBulk(db, 'w1', closed, d)).items[0]).toMatchObject({
+      reason: 'edited-shared',
+      files: ['fresh.ts']
+    })
+  })
+
+  it('nothing known about it at all: the old edits are not its', async () => {
+    const id = agent(null)
+    const d = deps({ editedPaths: async () => null })
+    expect((await planBulk(db, 'w1', closed, d)).items[0]).toMatchObject({
+      chatId: id,
+      outcome: 'go'
+    })
+  })
+})
+
+describe('an agent with its own worktree', () => {
+  it('unsaved work is held as before, and the card names the file', async () => {
+    const wt = worktree('own-dirty')
+    writeFileSync(join(wt, 'draft.md'), 'x')
+    const id = agent(wt)
+    const item = (await plan()).items[0]
+    expect(item).toMatchObject({
+      chatId: id,
+      outcome: 'tick',
+      reason: 'dirty',
+      files: ['draft.md']
+    })
+    expect(item.flag).toBe('unsaved in its folder: draft.md')
+    expect((await applyBulk(db, 'w1', [id], new Set(), deps())).kept[0].reason).toBe('dirty')
+    expect(existsSync(join(wt, 'draft.md'))).toBe(true)
+  })
+
+  it('pre-existing edits in the project checkout never hold an agent with its own clean copy', async () => {
+    writeFileSync(join(proj, 'a.txt'), 'the person’s own edit')
+    const id = agent(worktree('own-clean'))
+    expect((await plan()).items[0]).toMatchObject({ chatId: id, outcome: 'go' })
+  })
+
+  it('a nested .superagent and a before/after build are not unsaved work; the .superagent is moved to the project', async () => {
+    writeFileSync(join(proj, '.gitignore'), '.superagent/\napp/out-before/\n')
+    mkdirSync(join(proj, 'app'))
+    writeFileSync(join(proj, 'app', 'index.ts'), 'export {}')
+    git(proj, 'add', '.')
+    git(proj, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'ignore')
+    const wt = worktree('shots')
+    mkdirSync(join(wt, 'app', '.superagent'), { recursive: true })
+    writeFileSync(join(wt, 'app', '.superagent', 'after.png'), 'png')
+    mkdirSync(join(wt, 'app', 'out-before'), { recursive: true })
+    writeFileSync(join(wt, 'app', 'out-before', 'index.js'), 'x')
+    const id = agent(wt)
+    expect((await plan()).items[0]).toMatchObject({ chatId: id, outcome: 'go' })
+    await applyBulk(db, 'w1', [id], new Set(), deps())
+    expect(existsSync(wt)).toBe(false)
+    expect(
+      readFileSync(join(proj, '.superagent', 'from-agents', 'shots', 'app', 'after.png'), 'utf8')
+    ).toBe('png')
+  })
+})
+
+describe('loose things at the top of a copy of several repos', () => {
+  it('only real files count: not links, empty files, empty folders, test output or .superagent', () => {
+    const set = join(root, 'multi', '.worktrees', 'wt-a')
+    mkdirSync(set, { recursive: true })
+    writeFileSync(join(set, 'cove.db'), '')
+    mkdirSync(join(set, 'test-results'))
+    writeFileSync(join(set, 'test-results', '.last-run.json'), '{}')
+    mkdirSync(join(set, 'empty'))
+    mkdirSync(join(set, '.superagent'))
+    writeFileSync(join(set, '.superagent', 'x.png'), 'x')
+    symlinkSync(proj, join(set, 'linked-repo'))
+    expect(looseUnsaved(set)).toEqual([])
+    writeFileSync(join(set, 'notes.md'), 'mine')
+    expect(looseUnsaved(set)).toEqual(['notes.md'])
   })
 })

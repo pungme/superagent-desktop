@@ -934,6 +934,11 @@ const bulkAsks = new Map<string, (ticked: string[] | null) => void>()
 
 function bulkDeps(): Deps {
   const d = deps()
+  // A real-data check of the delete card (COVE_E2E_BULK_READ, never in a packaged build): the plan
+  // reads the agents' folders and the project's checkout as they are (git with GIT_OPTIONAL_LOCKS=0,
+  // nothing written), so the card shows what the person's would. Removing stays refused: removeCopy
+  // says no to every folder in this mode.
+  if (off() && !override && process.env.COVE_E2E_BULK_READ && !app.isPackaged) return d
   return off() && !override ? { ...d, allowPath: () => false } : d
 }
 

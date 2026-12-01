@@ -10,8 +10,9 @@ import {
   realpathSync,
   renameSync
 } from 'fs'
-import { basename, dirname, join, resolve, sep } from 'path'
+import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
+import { checkoutDirt, claudeEditedPaths } from './shared-folder'
 import { trackChild } from './cleanup-children'
 import { recall, remember } from './conductor-store'
 import {
@@ -23,6 +24,7 @@ import {
   judgeWorktree,
   summaryLine,
   commentSaysRebuildable,
+  isRebuildable,
   unsavedIgnored,
   type RefuseReason,
   type Verdict,
@@ -33,9 +35,13 @@ import {
   flagWords,
   outcomeOf,
   selectRows,
+  sharedEditsOf,
   type BulkFilter,
   type BulkItem,
-  type BulkPlan
+  type BulkPlan,
+  type DirtyFile,
+  type EditedPaths,
+  type SharedSnapshot
 } from '../shared/conductor-bulk-delete'
 
 /**
@@ -85,6 +91,11 @@ export interface Deps {
    * looked at; any other is refused before git runs or anything is measured.
    */
   allowPath?: (path: string) => boolean
+  /**
+   * The absolute paths the agent's Edit / Write calls named (Claude Code's session log); null when
+   * unknown. Default: read from ~/.claude/projects.
+   */
+  editedPaths?: (c: Candidate & { sessionId: string | null }) => Promise<string[] | null>
 }
 
 /** The sandbox guard: every path the agent names must pass. */
@@ -114,7 +125,13 @@ function git(cwd: string, args: string[]): Promise<{ code: number | null; out: s
       execFile(
         'git',
         ['-C', cwd, ...args],
-        { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer: 8 * 1024 * 1024 },
+        {
+          encoding: 'utf8',
+          timeout: GIT_TIMEOUT,
+          maxBuffer: 8 * 1024 * 1024,
+          // Reading only: `git status` must not rewrite the index of a folder that is not ours.
+          env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+        },
         (err, out) => {
           const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
           res({ code, out: out ?? '' })
@@ -147,12 +164,26 @@ async function recordedBase(wt: string): Promise<string | null> {
 
 /** Dirty: anything uncommitted or untracked. null when git cannot say (or it is no worktree of its own). */
 export async function isDirty(wt: string): Promise<boolean | null> {
+  const files = await unsavedFiles(wt)
+  return files === null ? null : files.length > 0
+}
+
+/**
+ * What would be lost with this worktree: uncommitted and untracked paths, and ignored ones that are
+ * not rebuildable (relative to it). Empty when nothing; null when git cannot say (or it is no
+ * worktree of its own).
+ */
+export async function unsavedFiles(wt: string): Promise<string[] | null> {
   // git looks upward: a plain folder inside the project would otherwise be judged by the PROJECT's state.
   const top = await git(wt, ['rev-parse', '--show-toplevel'])
   if (top.code !== 0 || real(top.out.trim()) !== real(wt)) return null
   const r = await git(wt, ['status', '--porcelain'])
   if (r.code !== 0) return null
-  if (r.out.trim().length > 0) return true
+  const changed = r.out
+    .split('\n')
+    .filter((l) => l.length > 3)
+    .map((l) => l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop() as string)
+  if (changed.length > 0) return changed
   // `git status` does not show ignored files, and `worktree remove --force` deletes them: a .env or
   // local notes would go without a word. Only rebuildable ones (node_modules, build output) may.
   const ign = await git(wt, [
@@ -164,9 +195,28 @@ export async function isDirty(wt: string): Promise<boolean | null> {
   ])
   if (ign.code !== 0) return null
   const left = unsavedIgnored(ign.out.split('\n').filter(Boolean))
-  if (!left.length) return false
+  if (!left.length) return []
   // What the repo's own .gitignore says each is ("# compiled by build.sh"): made things may go.
-  return (await undocumented(wt, left)).length > 0
+  return undocumented(wt, left)
+}
+
+/**
+ * Loose things at the top of a copy of several repos that would be lost with it. Not: links, the
+ * `.superagent` (moved, not lost), rebuildable output (`test-results`), and empty files or folders
+ * (a 0-byte `cove.db` a tool touched by mistake holds nothing).
+ */
+export function looseUnsaved(setPath: string): string[] {
+  return looseEntries(setPath).filter((n) => {
+    if (n === '.superagent' || isRebuildable(n)) return false
+    try {
+      const p = join(setPath, n)
+      const st = lstatSync(p)
+      if (st.isDirectory()) return readdirSync(p).some((x) => x !== '.DS_Store')
+      return st.size > 0
+    } catch {
+      return true
+    }
+  })
 }
 
 /** The ignored paths whose ignore rule is not documented as generated / compiled / fetched. */
@@ -309,14 +359,22 @@ export async function readFacts(
   base.running = agentRunning ? true : inUse(resolved ?? path, ctx.cwds)
   if (isRepoSet(path)) {
     const members = setMembers(path)
-    const dirty = await Promise.all(members.map((m) => isDirty(m.path)))
+    const unsaved = await Promise.all(members.map((m) => unsavedFiles(m.path)))
     const merged = await Promise.all(members.map((m) => isMerged(m.path)))
-    // A real .superagent beside the repos is moved to the project, not lost: it does not count.
-    const loose = looseEntries(path).filter((n) => n !== '.superagent')
-    base.dirty = dirty.includes(null) ? null : dirty.some(Boolean) || loose.length > 0
+    // Only what would really be lost: not a .superagent (moved to the project), build output or an
+    // empty file. Links into the project's own checkout are never the copy's: they stay.
+    const loose = looseUnsaved(path)
+    const files = [
+      ...unsaved.flatMap((u, i) => (u ?? []).map((f) => `${members[i].name}/${f}`)),
+      ...loose
+    ]
+    base.dirty = unsaved.includes(null) ? null : files.length > 0
+    if (files.length) base.unsaved = files
     base.merged = merged.includes(null) ? null : merged.every(Boolean)
   } else {
-    base.dirty = await isDirty(path)
+    const files = await unsavedFiles(path)
+    base.dirty = files === null ? null : files.length > 0
+    if (files?.length) base.unsaved = files
     base.merged = await isMerged(path)
   }
   return base
@@ -613,6 +671,7 @@ export async function discardAgent(
 
 interface BulkCandidate extends Candidate {
   pinned: boolean
+  sessionId: string | null
 }
 
 /** Every numbered agent of a project, whatever its state (Main never). */
@@ -620,12 +679,12 @@ function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
   const rows = db
     .prepare(
       `SELECT c.id, c.workspaceId, c.title, c.ticketNumber, c.conductorSummary, c.conductorClosedAt,
-              c.updatedAt, c.cwd, c.pinned, w.name, w.path, w.conductorChatId
+              c.updatedAt, c.cwd, c.pinned, c.claudeSessionId, w.name, w.path, w.conductorChatId
        FROM chats c JOIN workspaces w ON w.id = c.workspaceId
        WHERE c.workspaceId = ? AND c.conductorParentId IS NOT NULL
          AND c.conductorParentId = w.conductorChatId AND c.id <> w.conductorChatId`
     )
-    .all(workspaceId) as Row[]
+    .all(workspaceId) as (Row & { claudeSessionId: string | null })[]
   return rows.map((r) => ({
     chatId: r.id,
     workspaceId: r.workspaceId,
@@ -639,7 +698,8 @@ function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
     updatedAt: r.updatedAt,
     cwd: r.cwd,
     state: r.conductorClosedAt != null ? ('closed' as const) : ('done' as const),
-    pinned: !!r.pinned
+    pinned: !!r.pinned,
+    sessionId: r.claudeSessionId
   }))
 }
 
@@ -649,34 +709,149 @@ interface BulkLook {
   verdict: Verdict
   /** The facts the verdict came from; null when no folder was read. */
   facts: WorktreeFacts | null
+  /** The files behind a dirty / edited-shared verdict. */
+  files?: string[]
+}
+
+interface BulkCtx {
+  projects: string[]
+  cwds: string[] | null
+  stays: Set<string>
+  /** The project folder's own uncommitted files (null: none known / not looked at). */
+  dirt: DirtyFile[] | null
 }
 
 /** One look at the machine for a batch: every process's folder, once, and only if some folder is there. */
-async function bulkContext(
-  db: Db,
-  list: Candidate[],
-  deps: Deps
-): Promise<{ projects: string[]; cwds: string[] | null; stays: Set<string> }> {
+async function bulkContext(db: Db, list: Candidate[], deps: Deps): Promise<BulkCtx> {
+  const project = list[0]?.projectPath
+  // The project's own checkout is read (never changed) only where the sandbox allows it.
+  const dirt =
+    project && (!deps.allowPath || deps.allowPath(project)) ? await checkoutDirt(project) : null
   return {
     projects: projectPaths(db),
     cwds: list.some(hasFolder) ? await deps.cwdsInUse() : [],
-    stays: stayingCwds(db, new Set(list.map((c) => c.chatId)))
+    stays: stayingCwds(db, new Set(list.map((c) => c.chatId))),
+    dirt
   }
 }
 
-async function lookBulk(
-  c: Candidate,
-  ctx: { projects: string[]; cwds: string[] | null; stays: Set<string> },
+/**
+ * Does this agent have no folder of its own: it never got one (a read-only agent works in the
+ * project's checkout until it writes), or its folder IS the project folder? Then deleting it never
+ * removes, resets or cleans any folder: only the chat goes.
+ */
+function sharesProjectFolder(c: Candidate, projects: string[]): boolean {
+  if (!hasFolder(c)) return true
+  const p = resolve(c.cwd!.trim())
+  const here = real(p) ?? p
+  return projects.some((x) => x === p || x === here)
+}
+
+const SHARED_EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/** What Superagent's own record says the agent edited, by file name, and when it was around. */
+function recordedEdits(db: Db, chatId: string): { names: string[]; from: number; to: number } {
+  try {
+    return readRecordedEdits(db, chatId)
+  } catch {
+    return { names: [], from: 0, to: 0 }
+  }
+}
+function readRecordedEdits(db: Db, chatId: string): { names: string[]; from: number; to: number } {
+  const span = db
+    .prepare('SELECT MIN(ts) AS a, MAX(ts) AS b FROM chat_events WHERE chatId = ?')
+    .get(chatId) as { a: number | null; b: number | null } | undefined
+  const rows = db
+    .prepare(
+      `SELECT kind, data FROM chat_events WHERE chatId = ? AND (kind = 'diff' OR (kind = 'tool' AND
+        (data LIKE '%"name":"Edit"%' OR data LIKE '%"name":"Write"%' OR data LIKE '%"name":"MultiEdit"%'
+         OR data LIKE '%"name":"NotebookEdit"%')))`
+    )
+    .all(chatId) as { kind: string; data: string }[]
+  const names = new Set<string>()
+  for (const r of rows) {
+    try {
+      const d = JSON.parse(r.data)
+      const f = r.kind === 'diff' ? d.file : SHARED_EDIT_TOOLS.has(d.name) ? d.detail : null
+      if (typeof f === 'string' && f.trim()) names.add(f.trim().split('/').pop()!)
+    } catch {
+      // a broken row
+    }
+  }
+  return { names: [...names], from: span?.a ?? 0, to: span?.b ?? 0 }
+}
+
+/** The snapshot of the project folder's uncommitted files taken when the agent started there. */
+export function sharedSnapshotOf(db: Db, chatId: string): SharedSnapshot | null {
+  try {
+    const row = db.prepare('SELECT value FROM kv WHERE key = ?').get(`sharedSnap:${chatId}`) as
+      { value: string } | undefined
+    const v = row ? JSON.parse(row.value) : null
+    return v && typeof v.at === 'number' && v.files && typeof v.files === 'object' ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** Which of the project folder's uncommitted files this agent (with no folder of its own) changed. */
+async function sharedEditsOfAgent(
+  db: Db,
+  c: BulkCandidate,
+  dirt: DirtyFile[],
   deps: Deps
-): Promise<BulkLook> {
+): Promise<string[]> {
+  if (!dirt.length) return []
+  const snapshot = sharedSnapshotOf(db, c.chatId)
+  const rec = recordedEdits(db, c.chatId)
+  const window = { from: snapshot?.at ?? rec.from, to: Math.max(rec.to, c.closedAt ?? 0) }
+  let edited: EditedPaths | null = null
+  if (!snapshot) {
+    const full = await (deps.editedPaths
+      ? deps.editedPaths(c)
+      : claudeEditedPaths(c.sessionId ? [c.sessionId] : []))
+    edited = full || rec.names.length ? { full: full ?? [], names: rec.names } : null
+  }
+  return sharedEditsOf({ dirty: dirt, snapshot, edited, window })
+}
+
+async function lookBulk(db: Db, c: BulkCandidate, ctx: BulkCtx, deps: Deps): Promise<BulkLook> {
   // Running beats everything, a folder or not.
   if (deps.isRunning(c.chatId)) return { verdict: { safe: false, reason: 'running' }, facts: null }
-  // Nothing on disk to lose.
-  if (!hasFolder(c)) return { verdict: { safe: true, remove: false }, facts: null }
+  // No folder of its own: nothing of a folder goes, whatever is in it. Only edits the agent itself
+  // made to the shared checkout ask for a tick (and they stay either way).
+  if (sharesProjectFolder(c, ctx.projects)) {
+    const mine = ctx.dirt ? await sharedEditsOfAgent(db, c, ctx.dirt, deps) : []
+    if (mine.length)
+      return {
+        verdict: { safe: false, reason: 'edited-shared' },
+        facts: null,
+        files: mine.map((f) => relative(c.projectPath, f) || f)
+      }
+    return { verdict: { safe: true, remove: false }, facts: null }
+  }
   if (!allowed(c, deps))
     return { verdict: { safe: false, reason: 'outside-worktrees' }, facts: null }
   const facts = await readFacts(c, { ...ctx, isRunning: deps.isRunning })
-  return { verdict: judgeWorktree(facts), facts }
+  const verdict = judgeWorktree(facts)
+  return {
+    verdict,
+    facts,
+    files: !verdict.safe && verdict.reason === 'dirty' ? facts.unsaved : undefined
+  }
+}
+
+/** The project folder's uncommitted edits, for the card's one calm line. */
+function projectEditsOf(db: Db, picked: BulkCandidate[], ctx: BulkCtx): BulkPlan['projectEdits'] {
+  if (!ctx.dirt?.length || !picked.length) return undefined
+  const starts = picked
+    .map((c) => sharedSnapshotOf(db, c.chatId)?.at ?? recordedEdits(db, c.chatId).from)
+    .filter((t) => t > 0)
+  const oldest = starts.length ? Math.min(...starts) : 0
+  const root = picked[0].projectPath
+  return {
+    files: ctx.dirt.map((f) => relative(root, f.path) || f.path),
+    beforeAgents: oldest > 0 && ctx.dirt.every((f) => f.mtime != null && f.mtime < oldest)
+  }
 }
 
 /**
@@ -698,7 +873,7 @@ export async function planBulk(
   const ctx = await bulkContext(db, picked, deps)
   const items: BulkItem[] = []
   for (const c of picked) {
-    const { verdict } = await lookBulk(c, ctx, deps)
+    const { verdict, files } = await lookBulk(db, c, ctx, deps)
     items.push({
       chatId: c.chatId,
       workspaceId: c.workspaceId,
@@ -707,14 +882,16 @@ export async function planBulk(
       closedAt: c.closedAt,
       outcome: outcomeOf(verdict),
       reason: verdict.safe ? undefined : verdict.reason,
-      flag: verdict.safe ? undefined : flagWords(verdict.reason),
-      hasFolder: hasFolder(c)
+      flag: verdict.safe ? undefined : flagWords(verdict.reason, undefined, files),
+      hasFolder: hasFolder(c) && !sharesProjectFolder(c, ctx.projects),
+      ...(files?.length ? { files } : {})
     })
   }
   // The ones to delete safely first, then the ones that ask for a tick, then the refused.
   const order = { go: 0, tick: 1, refuse: 2 } as const
   items.sort((a, b) => order[a.outcome] - order[b.outcome] || (b.closedAt ?? 0) - (a.closedAt ?? 0))
-  return { items, missing }
+  const projectEdits = projectEditsOf(db, picked, ctx)
+  return { items, missing, ...(projectEdits ? { projectEdits } : {}) }
 }
 
 export interface BulkResult {
@@ -762,7 +939,7 @@ export async function applyBulk(
     out.kept.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title, reason })
   }
   for (const c of list) {
-    const { verdict, facts } = await lookBulk(c, ctx, deps)
+    const { verdict, facts } = await lookBulk(db, c, ctx, deps)
     if (!verdict.safe && verdict.reason === 'running') {
       keep(c, 'running')
       continue
@@ -779,19 +956,30 @@ export async function applyBulk(
         ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
         : verdict
       if (v.safe) folder = v.remove
-      else if (['project-folder', 'outside-worktrees', 'link'].includes(v.reason)) folder = false
+      else if (['project-folder', 'outside-worktrees', 'link', 'edited-shared'].includes(v.reason))
+        folder = false
       else {
         keep(c, v.reason)
         continue
       }
     }
+    // A folder that is not the agent's own (the project's checkout, shared by every read-only agent)
+    // is never removed, reset or cleaned, whatever the verdict said.
+    if (sharesProjectFolder(c, ctx.projects)) folder = false
     if (folder) {
-      if (!(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))) {
+      if (
+        !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
+      ) {
         keep(c, 'failed')
         continue
       }
     } else writeHistory(db, c, null, now)
     deps.deleteChat(c.chatId)
+    try {
+      db.prepare('DELETE FROM kv WHERE key = ?').run(`sharedSnap:${c.chatId}`)
+    } catch {
+      // no kv table (a bare test database)
+    }
     out.removed.push({ chatId: c.chatId, workspaceId: c.workspaceId, title: c.title })
   }
   return out
@@ -823,7 +1011,15 @@ export function rescueSuperagent(
     }
   }
   look(wt, '')
-  if (isRepoSet(wt)) for (const m of setMembers(wt)) look(m.path, m.name)
+  const roots = isRepoSet(wt) ? setMembers(wt).map((m) => ({ dir: m.path, label: m.name })) : []
+  for (const r of roots) look(r.dir, r.label)
+  // Deeper ones too (`app/.superagent/` beside an app's own package.json): screenshots an agent
+  // saved where it was working.
+  for (const r of [{ dir: wt, label: '' }, ...roots]) {
+    for (const rel of nestedSuperagents(r.dir)) {
+      look(join(r.dir, rel), [r.label, rel.split('/').join('-')].filter(Boolean).join('-'))
+    }
+  }
   if (!found.length) return { ok: true, moved: null }
   const holder = join(projectPath, '.superagent', 'from-agents')
   try {
@@ -838,6 +1034,37 @@ export function rescueSuperagent(
     console.error('[conductor-cleanup] could not move .superagent out of', wt, e)
     return { ok: false, moved: null }
   }
+}
+
+/**
+ * Folders (relative, at most 3 deep) below `root` that hold a `.superagent` of their own. Never
+ * follows a link, a repo's `.git`, or rebuildable trees (node_modules, build output).
+ */
+function nestedSuperagents(root: string, depth = 3): string[] {
+  const out: string[] = []
+  const walk = (rel: string, left: number): void => {
+    if (left === 0) return
+    let entries: import('fs').Dirent[]
+    try {
+      entries = readdirSync(join(root, rel), { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name === '.git' || e.name === '.superagent') continue
+      if (e.name === '.worktrees' || isRebuildable(e.name)) continue
+      const sub = rel ? join(rel, e.name) : e.name
+      try {
+        const st = lstatSync(join(root, sub, '.superagent'))
+        if (!st.isSymbolicLink() && st.isDirectory()) out.push(sub)
+      } catch {
+        // none here
+      }
+      walk(sub, left - 1)
+    }
+  }
+  walk('', depth)
+  return out
 }
 
 /** The project's `.superagent` stays out of git, the way the app's own folders do. */

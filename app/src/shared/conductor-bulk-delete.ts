@@ -51,13 +51,38 @@ export function outcomeOf(v: { safe: true } | { safe: false; reason: RefuseReaso
   return v.reason === 'running' ? 'refuse' : 'tick'
 }
 
-/** What a flagged agent says on its row: "2 commits not on main" / "unsaved changes"… */
-export function flagWords(reason: RefuseReason, unmerged?: number): string {
+/** "zz-check.spec.ts", "a.ts and b.ts", "a.ts, b.ts and 3 more": the files, by name. */
+export function fileList(paths: readonly string[], show = 2): string {
+  const names = paths.map((p) => p.replace(/\/+$/, '').split('/').pop() || p)
+  if (names.length <= show + 1)
+    return names.length > 1
+      ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+      : (names[0] ?? '')
+  return `${names.slice(0, show).join(', ')} and ${names.length - show} more`
+}
+
+/**
+ * What a flagged agent says on its row: "2 commits not on main" / "unsaved: zz-check.spec.ts"…
+ * `files` names what makes it so, when known (its folder's unsaved files, or the project files it
+ * changed).
+ */
+export function flagWords(
+  reason: RefuseReason,
+  unmerged?: number,
+  files?: readonly string[]
+): string {
   if (reason === 'unmerged')
     return unmerged && unmerged > 0
       ? `${unmerged} commit${unmerged === 1 ? '' : 's'} not on main`
       : 'commits not on main'
-  if (reason === 'dirty') return 'unsaved changes in its folder'
+  if (reason === 'dirty')
+    return files?.length
+      ? `unsaved in its folder: ${fileList(files)}`
+      : 'unsaved changes in its folder'
+  if (reason === 'edited-shared')
+    return files?.length
+      ? `changed ${fileList(files)} in your project folder (they stay)`
+      : 'changed files in your project folder (they stay)'
   if (reason === 'running') return 'still running'
   if (reason === 'unknown') return 'its folder could not be checked'
   if (reason === 'shared') return 'its folder is shared with another chat'
@@ -81,12 +106,98 @@ export interface BulkItem {
   flag?: string
   /** Its folder goes too (a copy of its own exists and may be removed). */
   hasFolder: boolean
+  /** The files behind its flag, when known (relative to its folder, or to the project folder). */
+  files?: string[]
 }
 
 export interface BulkPlan {
   items: BulkItem[]
   /** Numbers asked for that no agent of the project has. */
   missing: number[]
+  /**
+   * The project's own checkout has uncommitted edits that no agent being deleted made. Deleting
+   * never touches that folder; the card says so once, calmly, and can list them.
+   */
+  projectEdits?: ProjectEdits
+}
+
+/** Uncommitted edits in the project's own folder (its checkout, or each repo of a folder of repos). */
+export interface ProjectEdits {
+  /** Paths relative to the project folder ("superagent-desktop/app/src/…/Sidebar.tsx"). */
+  files: string[]
+  /** Every one of them is older than the oldest agent in the plan. */
+  beforeAgents: boolean
+}
+
+/** "The main folder has 9 uncommitted edits from before these agents; they stay." */
+export function projectEditsLine(e: ProjectEdits, agents: number): string {
+  const n = e.files.length
+  const what = `${n} uncommitted edit${n === 1 ? '' : 's'}`
+  const when = e.beforeAgents ? ` from before ${agents === 1 ? 'this agent' : 'these agents'}` : ''
+  return `The main folder has ${what}${when}; ${n === 1 ? 'it stays' : 'they stay'}.`
+}
+
+/** A file in a shared folder: where, and when it last changed (null: it is gone, i.e. deleted). */
+export interface DirtyFile {
+  path: string
+  mtime: number | null
+}
+
+/** The shared folder's uncommitted files when an agent started there (`sharedSnap:<chatId>` in kv). */
+export interface SharedSnapshot {
+  at: number
+  /** Absolute path → mtime then (null: deleted then). */
+  files: Record<string, number | null>
+}
+
+/** What an agent's own transcript says it edited (Edit / Write / MultiEdit / NotebookEdit). */
+export interface EditedPaths {
+  /** Absolute paths, from Claude Code's own session log. */
+  full: string[]
+  /** File names only, from Superagent's record (`diff` events, the tool's short detail). */
+  names: string[]
+}
+
+/**
+ * Which of a shared folder's uncommitted files THIS agent changed: an agent that ran in the
+ * project's own checkout (it had no folder of its own) owns none of the edits that were there
+ * before it, or that somebody else made.
+ *
+ * - With a snapshot from its start: the files that are new or changed since then, and changed while
+ *   it was around (`window`).
+ * - Without one (every agent from before the snapshot existed): only files its transcript shows it
+ *   editing. A full path must match; a bare file name only counts when the file changed while it
+ *   was around. No transcript at all: none are its.
+ */
+export function sharedEditsOf(i: {
+  dirty: readonly DirtyFile[]
+  snapshot: SharedSnapshot | null
+  edited: EditedPaths | null
+  window: { from: number; to: number }
+}): string[] {
+  const during = (f: DirtyFile): boolean =>
+    f.mtime == null || (f.mtime >= i.window.from - 1000 && f.mtime <= i.window.to + 60_000)
+  if (i.snapshot) {
+    const snap = i.snapshot
+    return i.dirty
+      .filter((f) => {
+        if (!(f.path in snap.files)) return during(f)
+        const before = snap.files[f.path]
+        return before !== f.mtime && during(f)
+      })
+      .map((f) => f.path)
+  }
+  if (!i.edited) return []
+  const full = new Set(i.edited.full.map((p) => p.replace(/\/+$/, '')))
+  const names = new Set(i.edited.names)
+  const base = (p: string): string => p.replace(/\/+$/, '').split('/').pop() ?? p
+  return i.dirty
+    .filter((f) => {
+      const p = f.path.replace(/\/+$/, '')
+      if (full.has(p) || [...full].some((x) => x.startsWith(p + '/'))) return true
+      return names.has(base(p)) && during(f)
+    })
+    .map((f) => f.path)
 }
 
 /** Which of the plan's agents go, given the person's ticks: `go` ones always, `tick` ones only when ticked, `refuse` never. */

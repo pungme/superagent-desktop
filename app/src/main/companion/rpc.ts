@@ -88,7 +88,7 @@ import { browserInputParams, deliverBrowserInput } from './browser-input'
 import { openSimulators, simStill, deviceLabel, sendSimInput } from '../simulator'
 import { listWorktrees } from '../files'
 import { copyKind, cutChatBranch, removeCopy } from '../chat-copy'
-import { clearLazyCopy, lazyState } from '../lazy-copy'
+import { clearLazyCopy, lazyState, snapshotSharedFolder } from '../lazy-copy'
 import { refreshKeptCopy } from '../warm-copy'
 import { nativeImage, BrowserWindow } from 'electron'
 import { statSync } from 'fs'
@@ -1730,6 +1730,10 @@ async function sendToChatOnce(
   const lazyWait =
     !chat.cwd && lazyState(chat.id) === 'wait' && ['claude', 'antigravity'].includes(getChatProvider(chat.id))
   if (!chat.cwd && !lazyWait && lazyState(chat.id) === 'wait') clearLazyCopy(chat.id)
+  if (lazyWait) {
+    const ws = getWorkspace(chat.workspaceId)
+    if (ws?.path) await snapshotSharedFolder(chat.id, ws.path)
+  }
   if (!chat.cwd && !lazyWait && takePendingBranch(chat.id)) {
     const ws = getWorkspace(chat.workspaceId)
     if (ws && ws.kind !== 'browser' && copyKind(ws.path) !== null) {

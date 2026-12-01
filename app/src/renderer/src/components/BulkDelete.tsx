@@ -3,9 +3,11 @@ import { useStore } from '../state'
 import { hideAgents, showAgents } from '../lib/bulk-delete'
 import {
   bulkTitle,
+  projectEditsLine,
   willGo,
   type BulkAsk,
-  type BulkItem
+  type BulkItem,
+  type ProjectEdits
 } from '../../../shared/conductor-bulk-delete'
 import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
 import type { BulkEvent } from '../../../main/conductor-bulk-flow'
@@ -53,10 +55,52 @@ function Row({
           {key && <b>{key}</b>} {label(item)}
           {item.ticket != null && <i>#{item.ticket}</i>}
         </span>
-        {item.flag && <span className={`bd-flag ${item.outcome}`}>{item.flag}</span>}
+        {item.flag && (
+          <span className={`bd-flag ${item.outcome}`} title={item.files?.join('\n')}>
+            {item.flag}
+          </span>
+        )}
       </span>
       <span className="bd-when">{item.outcome === 'refuse' ? 'skipped' : day(item.closedAt)}</span>
     </li>
+  )
+}
+
+/**
+ * The project folder's own uncommitted edits, said once and calmly: deleting agents never touches
+ * that folder, so they are not a reason to hold anything back. "View" lists them in place.
+ */
+function ProjectEditsNote({
+  edits,
+  agents
+}: {
+  edits: ProjectEdits
+  agents: number
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="bd-project" data-testid="bulk-project-edits">
+      <p>
+        {projectEditsLine(edits, agents)}{' '}
+        <button
+          className="bd-link"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          data-testid="bulk-project-edits-view"
+        >
+          {open ? 'Hide' : 'View'}
+        </button>
+      </p>
+      {open && (
+        <ul className="bd-files">
+          {edits.files.map((f) => (
+            <li key={f} title={f}>
+              {f}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
@@ -140,7 +184,12 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
           )}
           {groups.tick.length > 0 && (
             <>
-              <div className="bd-group warn">Work that may be lost · {groups.tick.length}</div>
+              <div className="bd-group warn">
+                {groups.tick.every((i) => i.reason === 'edited-shared')
+                  ? 'Changed your project folder'
+                  : 'Work that may be lost'}{' '}
+                · {groups.tick.length}
+              </div>
               <ul className="bd-list">
                 {groups.tick.map((i) => (
                   <Row
@@ -164,6 +213,9 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
             </>
           )}
         </div>
+        {ask.plan.projectEdits && (
+          <ProjectEditsNote edits={ask.plan.projectEdits} agents={ask.plan.items.length} />
+        )}
         {ask.plan.missing.length > 0 && (
           <p className="bd-note">No agent #{ask.plan.missing.join(', #')}.</p>
         )}
