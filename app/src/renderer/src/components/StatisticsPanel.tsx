@@ -3,13 +3,50 @@ import type { Account } from '../../../preload'
 import { fmtTokens } from '../lib/format-tokens'
 import { AccountUsage } from './AccountUsage'
 import { finishBreakdown, type FinishTally } from '../../../shared/finished-work'
+import { fmtSpan } from '../../../shared/stats-extra'
 import { PROVIDER_LABEL, type AgentProvider } from '../../../shared/agent-provider'
+
+interface Conductor {
+  needed: {
+    count: number
+    answered: number
+    medianWaitMs: number
+    longestWaitMs: number
+    within15: number
+    byProject: { name: string; n: number }[]
+  }
+  agentTime: {
+    hours: number
+    n: number
+    medianToDoneMs: number
+    longestToDoneMs: number
+    byProject: { name: string; hours: number }[]
+  }
+  perFinished: { n: number; tokensPer: number; medianTurns: number }
+  finishedPerDay: { day: string; n: number }[]
+  summary: string
+}
+
+/** A row of figures in the "All time" style: a number over its words. */
+function Figures({ items }: { items: (readonly [string, string])[] }): React.JSX.Element {
+  return (
+    <div className="settings-stats-totals">
+      {items.map(([n, l]) => (
+        <div key={l}>
+          <b>{n}</b>
+          <span>{l}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 interface Dash {
   turnsToday: number
   tasksToday: number
   finished: { today: FinishTally; week: FinishTally; best: { date: string; total: number } | null }
   finishedByProject: { name: string; n: number }[]
+  conductor: Conductor | null
   streak: number
   longestStreak: number
   spark: { day: string; date: string; turns: number; tokens: number }[]
@@ -109,6 +146,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             best: d?.finished?.best ?? null
           },
           finishedByProject: d?.finishedByProject ?? [],
+          conductor: d?.conductor ?? null,
           streak: d?.streak ?? 0,
           longestStreak: d?.longestStreak ?? 0,
           spark: Array.isArray(d?.spark)
@@ -260,6 +298,15 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         ))}
       </div>
 
+      {dash.conductor?.summary && (
+        <>
+          <div className="settings-group-label">This week</div>
+          <div className="settings-stats-card">
+            <p className="settings-stats-summary">{dash.conductor.summary}</p>
+          </div>
+        </>
+      )}
+
       <div className="settings-group-label settings-stats-label">
         <span>Tokens processed{!hasTokens && <span className="dash-note"> · counting from today</span>}</span>
         <div className="mode-switch">
@@ -356,6 +403,107 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
           <div className="settings-group-label">Finished by project · 7 days</div>
           <div className="settings-stats-card">
             <Bars items={dash.finishedByProject} tone="dash-bar-site" />
+          </div>
+        </>
+      )}
+
+      {dash.conductor && dash.conductor.needed.count > 0 && (
+        <>
+          <div className="settings-group-label">You were needed · 7 days</div>
+          <div className="settings-stats-card">
+            <Figures
+              items={[
+                [String(dash.conductor.needed.count), 'questions and permissions'],
+                [
+                  dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.medianWaitMs) : '—',
+                  'typical wait for you'
+                ],
+                [
+                  dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.longestWaitMs) : '—',
+                  'longest wait'
+                ],
+                [
+                  dash.conductor.needed.answered ? `${dash.conductor.needed.within15}%` : '—',
+                  'answered within 15 min'
+                ]
+              ]}
+            />
+            <Bars
+              items={dash.conductor.needed.byProject}
+              fmt={(n) => `${n}×`}
+              tone="dash-bar-alt"
+            />
+            <div className="dash-since">
+              An ask block or a permission you answered. A wait runs to your next message or answer.
+            </div>
+          </div>
+        </>
+      )}
+
+      {dash.conductor && dash.conductor.agentTime.hours > 0 && (
+        <>
+          <div className="settings-group-label">Agent time · 7 days</div>
+          <div className="settings-stats-card">
+            <Figures
+              items={[
+                [`${Math.round(dash.conductor.agentTime.hours).toLocaleString()} h`, 'of agent work'],
+                [
+                  dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.medianToDoneMs) : '—',
+                  'typical time to Done'
+                ],
+                [
+                  dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.longestToDoneMs) : '—',
+                  'longest to Done'
+                ]
+              ]}
+            />
+            <Bars
+              items={dash.conductor.agentTime.byProject.map((p) => ({ name: p.name, n: p.hours }))}
+              fmt={(n) => `${n < 10 ? n.toFixed(1) : Math.round(n)} h`}
+              tone="dash-bar-site"
+            />
+            <div className="dash-since">
+              Time from a message to the end of its turn, in every chat; agents run side by side, so
+              it can exceed a day. To Done runs from the agent&rsquo;s last message to its finish.
+            </div>
+          </div>
+        </>
+      )}
+
+      {dash.conductor && dash.conductor.perFinished.n > 0 && (
+        <>
+          <div className="settings-group-label">Per finished agent · 7 days</div>
+          <div className="settings-stats-card">
+            <Figures
+              items={[
+                [fmtTokens(dash.conductor.perFinished.tokensPer), 'tokens processed'],
+                [
+                  dash.conductor.perFinished.medianTurns
+                    ? String(dash.conductor.perFinished.medianTurns)
+                    : '—',
+                  'turns to Done (typical)'
+                ],
+                [String(dash.conductor.perFinished.n), 'agents finished']
+              ]}
+            />
+            <div className="dash-spark">
+              {dash.conductor.finishedPerDay.map((d, i) => {
+                const max = Math.max(1, ...dash.conductor!.finishedPerDay.map((x) => x.n))
+                return (
+                  <div key={i} className="dash-spark-col">
+                    <span className="dash-spark-val">{d.n || ''}</span>
+                    <div className="dash-spark-track">
+                      <div
+                        className="dash-spark-bar"
+                        style={{ height: `${Math.max(3, (d.n / max) * 100)}%` }}
+                      />
+                    </div>
+                    <span className="dash-spark-day">{d.day}</span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="dash-since">Finished each day, agents and board items.</div>
           </div>
         </>
       )}

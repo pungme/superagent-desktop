@@ -32,6 +32,7 @@ import { readThumbnail } from './companion/attachments'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
+import { extraStats, weeklySummary, type StatRow } from '../shared/stats-extra'
 import { withTurnEndTokens, type TokenRow } from '../shared/token-sources'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
@@ -1832,6 +1833,83 @@ export function getDashboard(rangeDays = 14): unknown {
     .map((f) => ({ name: wsNames.get(f.ws) ?? '', n: f.total }))
     .filter((f) => f.name)
     .slice(0, 8)
+  // The Conductor cards: asks that needed the person, agent time, per finished agent, the week in a line.
+  const dNow = new Date()
+  const winFrom = new Date(dNow.getFullYear(), dNow.getMonth(), dNow.getDate() - 6).getTime()
+  const statRows = db
+    .prepare(
+      `SELECT e.chatId id, c.workspaceId ws, e.ts ts,
+              CASE e.kind
+                WHEN 'assistant' THEN 'ask'
+                WHEN 'user' THEN CASE WHEN json_extract(e.data, '$.text') LIKE '[Superagent]%'
+                                        OR json_extract(e.data, '$.text') LIKE '[Conductor]%'
+                                      THEN 'notice' ELSE 'person' END
+                ELSE e.kind END k,
+              CASE WHEN e.kind IN ('approval', 'approval_end') THEN json_extract(e.data, '$.id') END ref,
+              CASE WHEN e.kind = 'approval_end' THEN json_extract(e.data, '$.outcome') END outcome,
+              CASE WHEN e.kind = 'turn_end' THEN json_extract(e.data, '$.tokens') END tokens
+         FROM chat_events e JOIN chats c ON c.id = e.chatId
+        WHERE e.ts >= ?
+          AND (e.kind IN ('user', 'turn_end', 'approval', 'approval_end')
+               OR (e.kind = 'assistant' AND instr(e.data, '\`\`\`ask') > 0))
+        ORDER BY e.chatId, e.seq`
+    )
+    .all(winFrom - 14 * dayMs) as StatRow[]
+  const mainIds = new Set(
+    (
+      db
+        .prepare('SELECT conductorChatId id FROM workspaces WHERE conductorChatId IS NOT NULL')
+        .all() as { id: string }[]
+    ).map((r) => r.id)
+  )
+  const weekAgentFinishes = allFinishes.filter(
+    (f) => f.kind === 'agent' && dayOf(f.at) > today - 7 && dayOf(f.at) <= today
+  )
+  const extra = extraStats(statRows, winFrom, mainIds, weekAgentFinishes)
+  const named = <T extends { ws: string }>(l: T[]): (Omit<T, 'ws'> & { name: string })[] =>
+    l
+      .filter((x) => wsNames.has(x.ws))
+      .map(({ ws, ...rest }) => ({ ...rest, name: wsNames.get(ws) as string }))
+  const finishedPerDay: { day: string; n: number }[] = []
+  for (let i = 6; i >= 0; i--) {
+    const d = today - i
+    finishedPerDay.push({
+      day: new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
+        weekday: 'narrow'
+      }),
+      n: allFinishes.filter((f) => dayOf(f.at) === d).length
+    })
+  }
+  const prevWeekFinished = allFinishes.filter(
+    (f) => dayOf(f.at) >= today - 13 && dayOf(f.at) <= today - 7
+  ).length
+  const turnsByDay = new Map<number, number>()
+  for (const e of turns) if (inDays(e, today - 6)) turnsByDay.set(dOf(e), (turnsByDay.get(dOf(e)) ?? 0) + 1)
+  let busiestWeekDay: string | null = null
+  let busiestN = 0
+  for (const [d, n] of turnsByDay)
+    if (n > busiestN) {
+      busiestN = n
+      busiestWeekDay = new Date(d * dayMs + dayMs / 2).toLocaleDateString(undefined, {
+        weekday: 'long',
+        timeZone: 'UTC'
+      })
+    }
+  const conductor = {
+    needed: { ...extra.needed, byProject: named(extra.needed.byProject).slice(0, 5) },
+    agentTime: { ...extra.agentTime, byProject: named(extra.agentTime.byProject).slice(0, 5) },
+    perFinished: extra.perFinished,
+    finishedPerDay,
+    summary: weeklySummary({
+      finishedWeek: done.week.total,
+      finishedPrevWeek: prevWeekFinished,
+      topProject: finishedByProject[0] ? { name: finishedByProject[0].name, n: finishedByProject[0].n } : null,
+      asks: extra.needed.count,
+      within15: extra.needed.within15,
+      answered: extra.needed.answered,
+      busiestDay: busiestWeekDay
+    })
+  }
   const tally = (list: Entry[]): { name: string; turns: number }[] => {
     const m = new Map<string, number>()
     for (const e of list) {
@@ -1917,6 +1995,7 @@ export function getDashboard(rangeDays = 14): unknown {
     tasksToday,
     finished,
     finishedByProject,
+    conductor,
     streak,
     longestStreak,
     spark,

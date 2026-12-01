@@ -476,6 +476,26 @@ export interface CoveApi {
       best: { date: string; total: number } | null
     }
     finishedByProject?: { name: string; n: number }[]
+    conductor?: {
+      needed: {
+        count: number
+        answered: number
+        medianWaitMs: number
+        longestWaitMs: number
+        within15: number
+        byProject: { name: string; n: number }[]
+      }
+      agentTime: {
+        hours: number
+        n: number
+        medianToDoneMs: number
+        longestToDoneMs: number
+        byProject: { name: string; hours: number }[]
+      }
+      perFinished: { n: number; tokensPer: number; medianTurns: number }
+      finishedPerDay: { day: string; n: number }[]
+      summary: string
+    }
     streak: number
     longestStreak: number
     spark: { day: string; date: string; turns: number; tokens: number }[]

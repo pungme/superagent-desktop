@@ -30,7 +30,7 @@ test('real data: Statistics page, light and dark', async () => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 2600))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 3500))
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     const facts: Record<string, unknown> = {}
@@ -50,7 +50,7 @@ test('real data: Statistics page, light and dark', async () => {
         continue
       }
       facts[`tiles-${theme}`] = await page.locator('.settings-stats-tile').allInnerTexts()
-      facts[`totals-${theme}`] = await page.locator('.settings-stats-totals').innerText()
+      facts[`totals-${theme}`] = await page.locator('.settings-stats-totals').last().innerText()
       facts[`labels-${theme}`] = await page
         .locator('.settings-group-label, .settings-stats-card-title')
         .allInnerTexts()

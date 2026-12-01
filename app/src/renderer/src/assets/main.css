@@ -9313,6 +9313,17 @@ button {
   font-size: 11px;
   color: var(--text-tertiary);
 }
+/* The Conductor cards: figures, then bars or a chart under them. */
+.settings-stats-totals + .dash-row,
+.settings-stats-totals + .dash-spark {
+  margin-top: 14px;
+}
+.settings-stats-summary {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text);
+}
 
 .easy-ctx {
   align-self: center;
