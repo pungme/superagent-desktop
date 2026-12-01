@@ -365,6 +365,8 @@ export interface ConductorState {
   /** What the Conductor waits for, checked by Superagent itself ("load < 30"). */
   watches?: { id: string; label: string; then: string }[]
   load?: import('../shared/conductor-load').ConductorLoad
+  /** Custom groups in the agents list (shared/agent-groups.ts). */
+  groups?: import('../shared/agent-groups').AgentGroup[]
 }
 
 export interface CoveApi {
@@ -1534,6 +1536,11 @@ export interface CoveApi {
     state: 'done' | 'idle' | 'later',
     note?: string
   ) => Promise<boolean>
+  /** The person's change to the list's custom groups (shared/agent-groups.ts). */
+  conductorGroup: (
+    workspaceId: string,
+    action: import('../shared/agent-groups').GroupAction
+  ) => Promise<import('../shared/agent-groups').GroupResult>
   /** What an expanded agent card adds: last report whole, recent steps, latest instruction, commits. */
   conductorDetails: (chatId: string) => Promise<AgentDetails | null>
   /** The window read this chat (shown and focused): a done agent closes only once seen. */
@@ -2382,6 +2389,7 @@ const cove: CoveApi = {
   conductorReopen: (ws, chatId) => ipcRenderer.invoke('conductor:reopen', ws, chatId),
   conductorMark: (ws, chatId, state, note) =>
     ipcRenderer.invoke('conductor:mark', ws, chatId, state, note),
+  conductorGroup: (ws, action) => ipcRenderer.invoke('conductor:group', ws, action),
   conductorDetails: (chatId) => ipcRenderer.invoke('conductor:details', chatId),
   conductorSeen: (chatId) => ipcRenderer.send('conductor:seen', chatId),
   conductorCleanupView: (ws) => ipcRenderer.invoke('conductor:cleanup-view', ws),

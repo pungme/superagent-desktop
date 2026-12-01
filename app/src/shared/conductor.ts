@@ -12,6 +12,13 @@ import { STATE_WORD, waitPhrase, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
 import type { RunningItem } from './running-mini'
 import { describeApproval, type ApprovalWords } from './approval-words'
+import {
+  orderedGroups,
+  sectionOf,
+  sectionRank,
+  stateRank,
+  type AgentGroup
+} from './agent-groups'
 
 export type ConductorRouting = 'confirm' | 'auto'
 
@@ -165,6 +172,11 @@ export interface ConductorSession {
    * is no honest number; older phones ignore it.
    */
   progress?: AgentProgress
+  /**
+   * The custom group it is in (an `AgentGroup` id from `ConductorState.groups`;
+   * shared/agent-groups.ts). Absent when it is in none; older phones ignore it.
+   */
+  group?: string
 }
 
 /** The person's local main is this far behind its remote (shown quietly, with a Pull they ask for). */
@@ -576,7 +588,14 @@ export const JUDGEMENT_PROMPT = [
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +
     'inline (copy the image lines), its ask block relayed word for word. Never answer it with silence, ' +
-    'and never wait for the person to ask "status?". You do not need a promise for this.'
+    'and never wait for the person to ask "status?". You do not need a promise for this.',
+  'Groups. The agents list groups agents by state. When 3 or more open agents share something the ' +
+    'states do not show (one release such as "Beta.89 follow-ups", a blocker outside such as "Waiting ' +
+    'on Apple", a device, an epic or ticket), you may put them in a custom group with conductor_group ' +
+    '(a short name, 2-4 words). Use it sparingly: never for one or two agents, never one group per ' +
+    'agent, and never a group that repeats a state ("Done", "Working"). Dissolve your group as soon as it ' +
+    'no longer applies. A group the person made is theirs: add to it if it fits, never rename, empty or ' +
+    'delete it. Do it quietly, without asking or announcing.'
 ].join(' ')
 
 /** Requests on one agent since its last finished report before Main is told to split. */
@@ -1043,7 +1062,8 @@ export function orderAgents(
   sessions: ConductorSession[],
   filter: AgentFilter,
   query = '',
-  at: (s: ConductorSession) => number = activityAt
+  at: (s: ConductorSession) => number = activityAt,
+  groups: AgentGroup[] = []
 ): ConductorSession[] {
   const q = query.trim().toLowerCase()
   const RANK: Record<AgentState, number> = {
@@ -1056,7 +1076,16 @@ export function orderAgents(
     done: 5,
     closed: 6
   }
-  const rank = (s: ConductorSession): number => RANK[groupOf(s)]
+  // Custom groups (shared/agent-groups.ts): Needs you first, then each group, then the states;
+  // inside a group the state order, then the newest activity.
+  const order = new Map(orderedGroups(groups).map((g, i) => [g.id, i]))
+  const member = new Map<string, string>()
+  for (const g of groups) for (const m of g.members) member.set(m, g.id)
+  const rank = (s: ConductorSession): number =>
+    groups.length
+      ? sectionRank(sectionOf(s.chatId, groupOf(s), (id) => member.get(id)), order) * 10 +
+        (member.has(s.chatId) ? stateRank(groupOf(s)) : 0)
+      : RANK[groupOf(s)]
   const score = new Map<string, number>()
   if (q) for (const s of sessions) score.set(s.chatId, agentMatch(s, q))
   return sessions

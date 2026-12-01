@@ -1,0 +1,120 @@
+/* Custom groups in the agents list (shared/agent-groups.ts, AgentGroupMenu.tsx). */
+
+/* The menu opens at the click, its left edge there (the state menu hangs off a button's right). */
+.asm-pop.agm-pop {
+  transform: none;
+  min-width: 220px;
+}
+.agm-head {
+  padding: 5px 8px 3px 28px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim, #888);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asm-item.agm-danger .asm-word {
+  color: #d64545;
+}
+.agm-why {
+  display: block;
+  padding: 2px 8px 6px;
+  font-size: 11.5px;
+  color: #d64545;
+}
+
+/* A custom group's header: the same thin label as the states, with its icon, a count and a ⋯
+   that shows on hover or focus. It blends in; only the icon and the plain-case name set it apart. */
+.cd-list .cd-tree.cards .cr-grp-label.custom {
+  align-items: center;
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 11.5px;
+  color: var(--text-secondary, var(--text-dim));
+  border-radius: 6px;
+  min-height: 20px;
+  padding-right: 2px;
+}
+.cd-list .cd-tree.cards .cr-grp-label.custom .cr-icon {
+  flex: none;
+}
+.cd-list .cd-tree.cards .cr-grp-label.custom .cgl-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cd-list .cd-tree.cards .cr-grp-label .cgl-more {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 18px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.cd-list .cd-tree.cards .cr-grp-label:hover .cgl-more,
+.cd-list .cd-tree.cards .cr-grp-label .cgl-more:focus-visible,
+.cd-list .cd-tree.cards .cr-grp-label .cgl-more.open {
+  opacity: 1;
+}
+.cd-list .cd-tree.cards .cr-grp-label .cgl-more:hover {
+  background: rgba(127, 127, 127, 0.16);
+}
+
+/* While a card is dragged, every header it can land on shows a soft target. */
+.cd-list .cd-tree.cards .cr-grp-label.drop-ok {
+  outline: 1px dashed color-mix(in srgb, var(--accent, #4a8cff) 55%, transparent);
+  outline-offset: 2px;
+}
+.cd-list .cd-tree.cards .cr-grp-label.drop-over {
+  background: color-mix(in srgb, var(--accent, #4a8cff) 14%, transparent);
+  outline-style: solid;
+  color: var(--text);
+}
+.cd-tree.cards .cr.dragging {
+  opacity: 0.45;
+}
+
+/* The compact column shows only the custom groups' labels, smaller. */
+.cd-list .cd-tree.cards.compact .cr-grp-label.custom {
+  display: flex;
+  gap: 5px;
+  margin: 8px 0 3px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.cd-list .cd-tree.cards.compact .cr-grp-label.custom:first-of-type {
+  margin-top: 0;
+}
+.cd-list .cd-tree.cards.compact .cr-grp-label.custom em {
+  font-style: normal;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+/* The group of an agent shown under Needs you: one quiet line under its summary. */
+.cr-gtag {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  margin-top: 3px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--text-dim, #888);
+}
+.cr-gtag .cr-icon {
+  flex: none;
+}

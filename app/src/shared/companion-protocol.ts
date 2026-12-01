@@ -347,6 +347,13 @@ export interface WireMachine {
    * the phone looked at this Conductor chat (opened an agent, kept its card open a few seconds, or
    * Main), so a finished agent can close once seen. Answers `{}`; a Mac from before answers
    * not-found and the phone ignores it.
+   * 10 = custom groups in the agents list (2026-12-01, shared/agent-groups.ts): `conductor.get` carries
+   * `groups` ([{id, name, icon?, by: 'person'|'conductor', at, members: [chatId]}]) and each session its
+   * `group` id. List order: Needs you (always, grouped or not), then the groups oldest first (inside each
+   * the state order, then the newest activity), then the state groups. `conductor.group` {workspaceId,
+   * action: {kind: 'create', name, icon?, members} | {kind: 'add', id, members} | {kind: 'remove',
+   * members} | {kind: 'rename', id, name?, icon?} | {kind: 'delete', id}} changes them as the person
+   * and answers `{groups}`.
    */
   conductor?: number
 }
@@ -496,6 +503,7 @@ export type RpcMethod =
   | 'conductor.messages'
   | 'conductor.send'
   | 'conductor.seen'
+  | 'conductor.group'
   | 'conductor.session'
   | 'conductor.memory'
   | 'conductor.rules'

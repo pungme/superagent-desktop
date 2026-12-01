@@ -1,3 +1,14 @@
+import { randomUUID } from 'node:crypto'
+import {
+  applyGroupAction,
+  describeGroups,
+  findGroup,
+  parseGroups,
+  pruneGroups,
+  type AgentGroup,
+  type GroupAction,
+  type GroupResult
+} from '../shared/agent-groups'
 import { spawnCopyPlan } from '../shared/copy-plan'
 import { type RunningItem } from '../shared/running-mini'
 import {
@@ -2281,6 +2292,8 @@ export async function detailsOf(chatId: string): Promise<AgentDetails | null> {
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
   const db = getDb()
+  const inGroup = new Map<string, string>()
+  for (const g of groupsOf(info.workspaceId)) for (const m of g.members) inGroup.set(m, g.id)
   return listSessions(db, info.workspaceId, { includeClosed }).map((r) => {
     const chatRow = getChat(r.chatId)
     const cwd = chatRow?.cwd ?? null
@@ -2346,9 +2359,80 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       // A check of the combined result keeps its state on the reviewer's own row.
       review: r.review ?? undefined,
       // A closed card says when the cleanup removes it, or why it was kept.
-      ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd)
+      ...cardInfo(r.chatId, r.closedAt, r.updatedAt, cwd),
+      group: inGroup.get(r.chatId)
     }
   })
+}
+
+// --- Custom groups in the agents list (shared/agent-groups.ts) ---------------------------------
+
+/** A group change from the window or the phone, checked field by field. */
+export function parseGroupAction(v: unknown): GroupAction | null {
+  if (!v || typeof v !== 'object') return null
+  const o = v as Record<string, unknown>
+  const str = (x: unknown): string | undefined => (typeof x === 'string' ? x.slice(0, 200) : undefined)
+  const list = (x: unknown): string[] =>
+    Array.isArray(x) ? x.filter((m): m is string => typeof m === 'string').slice(0, 100) : []
+  const icon = o.icon === null ? null : str(o.icon)
+  switch (o.kind) {
+    case 'create':
+      return str(o.name) ? { kind: 'create', name: str(o.name)!, icon, members: list(o.members) } : null
+    case 'rename':
+      return str(o.id) ? { kind: 'rename', id: str(o.id)!, name: str(o.name), icon } : null
+    case 'delete':
+      return str(o.id) ? { kind: 'delete', id: str(o.id)! } : null
+    case 'add':
+      return str(o.id) ? { kind: 'add', id: str(o.id)!, members: list(o.members) } : null
+    case 'remove':
+      return { kind: 'remove', members: list(o.members) }
+    default:
+      return null
+  }
+}
+
+const GROUPS_KEY = 'conductor.groups:'
+
+/**
+ * The project's custom groups, pruned: agents that are gone leave, empty groups go, and a
+ * Conductor group whose agents are all closed is dissolved. Saved back when that changed anything.
+ */
+export function groupsOf(workspaceId: string): AgentGroup[] {
+  const raw = kvGet(GROUPS_KEY + workspaceId)
+  if (!raw) return []
+  const saved = parseGroups(raw)
+  const rows = listSessions(getDb(), workspaceId, { includeClosed: true })
+  const out = pruneGroups(
+    saved,
+    new Set(rows.map((r) => r.chatId)),
+    new Set(rows.filter((r) => r.closedAt != null).map((r) => r.chatId))
+  )
+  if (JSON.stringify(out) !== JSON.stringify(saved)) saveGroups(workspaceId, out)
+  return out
+}
+
+function saveGroups(workspaceId: string, groups: AgentGroup[]): void {
+  if (groups.length) kvSet(GROUPS_KEY + workspaceId, JSON.stringify(groups))
+  else kvDel(GROUPS_KEY + workspaceId)
+}
+
+/** One change to the project's groups, by the person (window, phone) or the Conductor. */
+export function changeGroups(
+  workspaceId: string,
+  action: GroupAction,
+  by: 'person' | 'conductor'
+): GroupResult {
+  const known = new Set(listSessions(getDb(), workspaceId, { includeClosed: true }).map((r) => r.chatId))
+  const clean: GroupAction =
+    'members' in action && action.members
+      ? ({ ...action, members: action.members.filter((m) => known.has(m)) } as GroupAction)
+      : action
+  const r = applyGroupAction(groupsOf(workspaceId), clean, by, () => randomUUID().slice(0, 8))
+  if (!r.ok) return r
+  const out = pruneGroups(r.groups, known)
+  saveGroups(workspaceId, out)
+  broadcastToWindows('conductor:changed', { workspaceId })
+  return { ...r, groups: out, group: r.group && out.find((g) => g.id === r.group!.id) }
 }
 
 function stateFields(
@@ -2824,8 +2908,26 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   } catch {
     // unknown: the block just goes whole more often
   }
+  let groupLines: string[] = []
+  try {
+    const byId = new Map(sessions.map((x) => [x.chatId, x]))
+    groupLines = describeGroups(
+      groupsOf(info.workspaceId),
+      (id) => {
+        const x = byId.get(id)
+        return x ? nameOf(x) || x.title : null
+      },
+      (id) => {
+        const x = byId.get(id)
+        return x ? groupOf(x) : 'closed'
+      }
+    )
+  } catch {
+    // groups are a help, never a blocker
+  }
   const { text, sent } = buildStateBlock({
     manifest,
+    groups: groupLines,
     load,
     git,
     todos,
@@ -3833,6 +3935,77 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_group',
+    {
+      description:
+        "Custom groups in the person's agents list, shown above the state groups (Needs you always stays on top). Use them sparingly: only when 3 or more agents share something the states do not show, such as a release (\"Beta.89 follow-ups\"), a blocker outside (\"Waiting on Apple\"), a device (\"iPhone\") or an epic/ticket. Keep names short (2-4 words). action 'create' (name, optional icon, agents: the agents to put in), 'add' / 'remove' agents, 'rename' (group, name, icon), 'delete' (group; its agents go back to their state groups), 'list'. Dissolve a group of yours as soon as it no longer applies (its agents done or the blocker gone). A group the person made is theirs: you may add agents to it, never rename, delete or take agents out of it. Do it quietly, no need to ask or announce.",
+      inputSchema: {
+        action: z.enum(['create', 'add', 'remove', 'rename', 'delete', 'list']),
+        group: z.string().max(60).optional().describe('The group, by its name (or id)'),
+        name: z.string().max(60).optional().describe("The group's name (create) or its new name (rename)"),
+        icon: z.enum([...PICKABLE_TOPICS, 'none']).optional(),
+        agents: z
+          .array(z.string().max(40))
+          .max(40)
+          .optional()
+          .describe('Agents by number or key: ["#142", "WD-299", "143"]')
+      }
+    },
+    async ({ action, group, name, icon, agents }) => {
+      const listText = (): string => {
+        const byId = new Map(sessionsOf(now(), true).map((x) => [x.chatId, x]))
+        const lines = describeGroups(
+          groupsOf(ws),
+          (id) => {
+            const x = byId.get(id)
+            return x ? nameOf(x) || x.title : null
+          },
+          (id) => {
+            const x = byId.get(id)
+            return x ? groupOf(x) : undefined
+          }
+        )
+        return lines.length ? lines.join('\n') : 'No groups.'
+      }
+      if (action === 'list') return said(listText())
+      const ids: string[] = []
+      for (const a of agents ?? []) {
+        const s = find({ key: a })
+        if (!s) return said(`No agent "${a}" in this project. conductor_list_sessions shows them.`, true)
+        ids.push(s.chatId)
+      }
+      const existing = group ? findGroup(groupsOf(ws), group) : undefined
+      let act: GroupAction
+      if (action === 'create') {
+        const nm = name ?? group
+        if (!nm) return said('Give the group a name.', true)
+        if (!ids.length) return said('Name the agents to put in it (agents).', true)
+        act = { kind: 'create', name: nm, icon: icon === 'none' ? null : icon, members: ids }
+      } else if (action === 'remove') {
+        if (!ids.length) return said('Name the agents to take out (agents).', true)
+        act = { kind: 'remove', members: ids }
+      } else {
+        if (!existing) return said(`No group "${group ?? ''}". ${listText()}`, true)
+        if (action === 'add') {
+          if (!ids.length) return said('Name the agents to add (agents).', true)
+          act = { kind: 'add', id: existing.id, members: ids }
+        } else if (action === 'rename')
+          act = { kind: 'rename', id: existing.id, name, icon: icon === 'none' ? null : icon }
+        else act = { kind: 'delete', id: existing.id }
+      }
+      const r = changeGroups(ws, act, 'conductor')
+      if (!r.ok) return said(r.why, true)
+      return said(
+        action === 'delete'
+          ? `Dissolved "${existing!.name}". ${listText()}`
+          : r.group
+            ? `"${r.group.name}" now holds ${r.group.members.length} agent${r.group.members.length === 1 ? '' : 's'}. ${listText()}`
+            : listText()
+      )
+    }
+  )
+
+  server.registerTool(
     'conductor_set_session_icon',
     {
       description:
@@ -4027,6 +4200,8 @@ export interface ConductorState {
   watches?: { id: string; label: string; then: string }[]
   /** The Mac is busy, or agents wait for a build slot / to start (older phones ignore it). */
   load?: ConductorLoad
+  /** Custom groups (shared/agent-groups.ts), in no particular order; older phones ignore it. */
+  groups?: AgentGroup[]
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -4034,6 +4209,7 @@ function stateOf(workspaceId: string): ConductorState | null {
   if (!info) return null
   return {
     chatId: info.chatId,
+    groups: groupsOf(workspaceId),
     routing: info.routing,
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
@@ -4543,6 +4719,12 @@ export function registerConductorIpc(): void {
       return true
     }
   )
+  // Custom groups made by hand: Move to group…, New group…, a drag onto a header, Rename, Delete.
+  ipcMain.handle('conductor:group', (_e, ws: string, action: unknown) => {
+    const a = parseGroupAction(action)
+    if (!a) return { ok: false, why: 'bad request', groups: [] }
+    return changeGroups(String(ws), a, 'person')
+  })
   // "Start now" on a card held for the load.
   ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
   ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {

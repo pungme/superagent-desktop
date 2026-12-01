@@ -39,6 +39,8 @@ export interface StateBlockInput {
   manifest: string
   /** Mac load / heavy-job lines. */
   load?: string[]
+  /** One line per custom group (describeGroups in shared/agent-groups.ts). */
+  groups?: string[]
   /** The project's git line. */
   git?: string
   todos?: string[]
@@ -261,6 +263,9 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   if (input.git) parts.push(input.git)
   // What changes from message to message comes last, nearest the message itself.
   parts.push(input.manifest)
+  // Custom groups in the agents list (shared/agent-groups.ts): small, so always whole.
+  if (input.groups?.length)
+    parts.push(`Groups in the agents list (conductor_group):\n${input.groups.map((l) => `- ${l}`).join('\n')}`)
   parts.push(...(input.load ?? []))
   if (input.promises) parts.push(input.promises)
   if (input.watches) parts.push(input.watches)

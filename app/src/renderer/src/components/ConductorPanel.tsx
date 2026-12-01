@@ -18,6 +18,7 @@ import { SleepHint } from './SleepHint'
 import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
 import {
   agentTopic,
+  isAgentTopic,
   groupSessions,
   groupOf,
   GROUP_LABEL,
@@ -57,6 +58,14 @@ import { removesIn } from '../../../shared/conductor-cleanup'
 import './agent-limit.css'
 import './agent-cards.css'
 import './agent-state-menu.css'
+import './agent-groups.css'
+import { AgentGroupMenu, type GroupMenuTarget } from './AgentGroupMenu'
+import {
+  orderedGroups,
+  sectionOf,
+  type AgentGroup,
+  type ListSection
+} from '../../../shared/agent-groups'
 import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import { AgentFilters } from './AgentFilters'
@@ -152,6 +161,12 @@ export function ConductorPanel({
   )
   // Agents waiting out the Undo window of "Delete" are hidden at once (lib/bulk-delete.ts).
   const hiddenIds = useHiddenAgents()
+  // Custom groups (shared/agent-groups.ts): the open menu (a card's right-click, a header's ⋯) and
+  // the card being dragged onto a header.
+  const [groupMenu, setGroupMenu] = useState<GroupMenuTarget | null>(null)
+  const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [dropOver, setDropOver] = useState<string | null>(null)
   const state = useMemo(
     () =>
       loaded && hiddenIds.size
@@ -952,12 +967,76 @@ export function ConductorPanel({
   const heldAt = frozen
     ? (x: ConductorSession): number => frozen.get(x.chatId) ?? activityAt(x)
     : activityAt
-  const flat = orderAgents(placed, filter, mini ? '' : query, heldAt).map(
+  const groups: AgentGroup[] = state.groups ?? []
+  const flat = orderAgents(placed, filter, mini ? '' : query, heldAt, groups).map(
     (x) => real.get(x.chatId) ?? x
   )
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
     placeOf.get(x.chatId) ?? groupOf(x)
+  const groupById = new Map(groups.map((g) => [g.id, g]))
+  const memberOf = new Map<string, AgentGroup>()
+  for (const g of groups) for (const m of g.members) memberOf.set(m, g)
+  // Where a card is listed: Needs you, its custom group, or its state (shared/agent-groups.ts).
+  const sectionAt = (x: ConductorSession): ListSection =>
+    sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id)
+  const inCustom = (x: ConductorSession): boolean => sectionAt(x).startsWith('group:')
+  // Right-click on a card: Move to group… / New group… (never on a closed agent).
+  const cardMenu = (s: ConductorSession) => (e: React.MouseEvent): void => {
+    if (s.status === 'closed') return
+    e.preventDefault()
+    e.stopPropagation()
+    setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY })
+  }
+  // A card's row is a drag source onto a group header (or a state header: out of its group).
+  const dragProps = (s: ConductorSession): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } =>
+    s.status === 'closed'
+      ? {}
+      : {
+          draggable: true,
+          onDragStart: (e) => {
+            e.dataTransfer.setData('application/x-superagent-agent', s.chatId)
+            e.dataTransfer.effectAllowed = 'move'
+            setDragging(s.chatId)
+          },
+          onDragEnd: () => {
+            setDragging(null)
+            setDropOver(null)
+          }
+        }
+  // Where a dragged card may land: any other custom group, or a state header when it is in one.
+  const dropFor = (sec: ListSection): ((chatId: string) => boolean) => (chatId) => {
+    if (sec === 'needs-you' || sec === 'closed') return false
+    const now = memberOf.get(chatId)?.id
+    return sec.startsWith('group:') ? sec.slice(6) !== now : !!now
+  }
+  const dropProps = (sec: ListSection): React.HTMLAttributes<HTMLElement> => {
+    const ok = dropFor(sec)
+    return {
+      onDragOver: (e) => {
+        if (!dragging || !ok(dragging)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        if (dropOver !== sec) setDropOver(sec)
+      },
+      onDragLeave: () => {
+        if (dropOver === sec) setDropOver(null)
+      },
+      onDrop: (e) => {
+        const id = e.dataTransfer.getData('application/x-superagent-agent') || dragging
+        setDragging(null)
+        setDropOver(null)
+        if (!id || !ok(id)) return
+        e.preventDefault()
+        void window.cove.conductorGroup(
+          workspaceId,
+          sec.startsWith('group:')
+            ? { kind: 'add', id: sec.slice(6), members: [id] }
+            : { kind: 'remove', members: [id] }
+        )
+      }
+    }
+  }
   // The list shows thin group labels (Needs you, Working, Waiting, Done) or is filtered to one state:
   // then a slim row's chip carries only what the label does not say (the reason), never the state
   // word again.
@@ -1004,7 +1083,9 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}`}
+        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}${dragging === s.chatId ? ' dragging' : ''}`}
+        onContextMenu={cardMenu(s)}
+        data-group={memberOf.get(s.chatId)?.id}
         style={
           cued[s.chatId]
             ? ({ '--cue-delay': `${cued[s.chatId].delay}ms` } as React.CSSProperties)
@@ -1019,6 +1100,7 @@ export function ConductorPanel({
         {grp === 'working' && <i className="cr-flow" aria-hidden="true" />}
         <button
           className="cr-open"
+          {...dragProps(s)}
           onClick={inspect}
           title={`${label ? label + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
         >
@@ -1164,6 +1246,8 @@ export function ConductorPanel({
         (s.status === 'closed' && s.removesInDays != null ? removesIn(s.removesInDays) : ''),
       s.folderGone ? 'folder cleaned up' : ''
     ].filter(Boolean)
+    // Shown under Needs you (or Closed), it still says which group it belongs to.
+    const outsideGroup = !inCustom(s) && s.status !== 'closed' ? memberOf.get(s.chatId) : undefined
     // Working agents are the hero cards; every other agent is a slim one-line row until it is
     // expanded. An ask or an approval keeps its buttons in view.
     const hero = working && !slotPill(s) && !s.queued
@@ -1183,7 +1267,12 @@ export function ConductorPanel({
     const showPics = pics.length > 0 && !slim
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
-    const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
+    // In a custom group the label is not the state: the row keeps its whole pill.
+    // A slim row in a custom group says its state in a word ("Waiting", "Done"): the label above
+    // is the group's, so the word is what tells its state (the reason is the tooltip).
+    const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
+    const pillWords =
+      groupWord ?? (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabel(s)))
     const hasChips =
       !!nudge ||
       keepOff ||
@@ -1193,7 +1282,9 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}${barOn === s.chatId ? ' bar-on' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}${barOn === s.chatId ? ' bar-on' : ''}${dragging === s.chatId ? ' dragging' : ''}`}
+        onContextMenu={cardMenu(s)}
+        data-group={memberOf.get(s.chatId)?.id}
         // pointermove too: a card that slides under a still pointer (the list reorders live) gets
         // no enter event until the pointer moves.
         onPointerEnter={() => hover.enter(s.chatId)}
@@ -1214,6 +1305,7 @@ export function ConductorPanel({
         {working && <i className="cr-flow" aria-hidden="true" />}
         <button
           className="cr-open"
+          {...dragProps(s)}
           onClick={() => {
             setPicked(s.chatId)
             setInspecting(s.chatId)
@@ -1242,7 +1334,7 @@ export function ConductorPanel({
               {slim && <RunningCount items={running} />}
               {pillWords && (
                 <span
-                  className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${slim && stateShown ? ' reason' : ''}`}
+                  className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
                   data-testid="conductor-pill"
                   // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
                   title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
@@ -1284,6 +1376,16 @@ export function ConductorPanel({
                     ))}
                   </span>
                 </span>
+                {outsideGroup && (
+                  <span className="cr-gtag" data-testid="conductor-group-tag">
+                    <AgentIcon
+                      topic={isAgentTopic(outsideGroup.icon) ? outsideGroup.icon : 'default'}
+                      size={14}
+                      named={false}
+                    />
+                    In {outsideGroup.name}
+                  </span>
+                )}
                 {/* What runs in the background, by name: the opened strip, mini. */}
                 <RunningMini items={running} onOpen={(it) => openRunning(s.chatId, it)} />
                 {s.hand?.note && (
@@ -1850,19 +1952,73 @@ export function ConductorPanel({
                 // One flat keyed list (flatMap): a card returned inside a nested array when first
                 // of its group and bare otherwise was remounted whenever that changed (an agent
                 // going from Waiting to Working), which replayed its entrance and dropped its input.
-                const g = groupAt(s)
-                const first = i === 0 || groupAt(flat[i - 1]) !== g
-                if (mini || !first || query.trim() || new Set(flat.map(groupAt)).size < 2)
+                const g = sectionAt(s)
+                const first = i === 0 || sectionAt(flat[i - 1]) !== g
+                const custom = g.startsWith('group:') ? groupById.get(g.slice(6)) : undefined
+                // The compact column shows only the custom groups' labels.
+                if (
+                  !first ||
+                  query.trim() ||
+                  (mini ? !custom : new Set(flat.map(sectionAt)).size < 2)
+                )
                   return [row(s)]
-                const n = flat.filter((x) => groupAt(x) === g).length
+                const n = flat.filter((x) => sectionAt(x) === g).length
+                const drop = !mini && dragging && dropFor(g)(dragging)
+                if (custom)
+                  return [
+                    <div
+                      key={`grp-${g}`}
+                      className={`cr-grp-label custom${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}`}
+                      data-motion={`grp-${g}`}
+                      data-testid="conductor-group-label"
+                      data-group={custom.id}
+                      data-by={custom.by}
+                      title={`${custom.name} · made by ${custom.by === 'person' ? 'you' : 'the Conductor'}`}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setGroupMenu({ kind: 'group', g: custom, x: e.clientX, y: e.clientY })
+                      }}
+                      onDoubleClick={() => {
+                        const r = (document.querySelector(`[data-group="${custom.id}"].cr-grp-label`) as HTMLElement | null)?.getBoundingClientRect()
+                        setGroupMenu({ kind: 'group', g: custom, x: r?.left ?? 0, y: r?.bottom ?? 0, rename: true })
+                      }}
+                      {...(mini ? {} : dropProps(g))}
+                    >
+                      <AgentIcon topic={isAgentTopic(custom.icon) ? custom.icon : 'default'} size={mini ? 14 : 16} named={false} />
+                      <span className="cgl-name">{custom.name}</span>
+                      <em>{n}</em>
+                      {!mini && (
+                        <button
+                          type="button"
+                          className={`cgl-more${groupMenu?.kind === 'group' && groupMenu.g.id === custom.id ? ' open' : ''}`}
+                          aria-label={`${custom.name}: rename or delete`}
+                          data-testid="conductor-group-more"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const r = e.currentTarget.getBoundingClientRect()
+                            setGroupMenu({ kind: 'group', g: custom, x: r.right - 220, y: r.bottom + 4 })
+                          }}
+                        >
+                          <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                            <circle cx="3.5" cy="8" r="1.2" />
+                            <circle cx="8" cy="8" r="1.2" />
+                            <circle cx="12.5" cy="8" r="1.2" />
+                          </svg>
+                        </button>
+                      )}
+                    </div>,
+                    row(s)
+                  ]
+                const st = g as ReturnType<typeof groupOf>
                 return [
                   <div
                     key={`grp-${g}`}
-                    className={`cr-grp-label ${g}`}
+                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}`}
                     data-motion={`grp-${g}`}
                     data-testid="conductor-group-label"
+                    {...(mini ? {} : dropProps(g))}
                   >
-                    {GROUP_LABEL[g]}
+                    {GROUP_LABEL[st]}
                     <em>{n}</em>
                   </div>,
                   row(s)
@@ -1883,6 +2039,14 @@ export function ConductorPanel({
       onPointerLeave={() => holdOrder('pointer', false)}
     >
       {shown && <Lightbox image={shown} gallery={gallery} onClose={() => setShown(null)} />}
+      {groupMenu && (
+        <AgentGroupMenu
+          workspaceId={workspaceId}
+          groups={orderedGroups(state?.groups ?? [])}
+          target={groupMenu}
+          onClose={closeGroupMenu}
+        />
+      )}
       <div className="cd-views">
         {leaving && (
           <div

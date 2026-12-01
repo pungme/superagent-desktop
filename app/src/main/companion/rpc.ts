@@ -223,6 +223,7 @@ const conductorEnable = z.object({
 })
 const conductorMessages = z.object({ chatId: z.string().min(1) })
 const conductorSeen = z.object({ chatId: z.string().min(1) })
+const conductorGroup = z.object({ workspaceId: z.string().min(1), action: z.record(z.string(), z.unknown()) })
 const conductorSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
 const conductorSession = z.object({
   workspaceId: z.string().min(1),
@@ -574,6 +575,17 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const { noteSeen } = await import('../conductor-tools')
         noteSeen(p.data.chatId)
         return { ok: true, result: {} }
+      }
+      case 'conductor.group': {
+        const p = conductorGroup.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        // The person's own change from the phone (Move to group, New group, Rename, Delete).
+        const { changeGroups, parseGroupAction, conductorStateFor } = await import('../conductor-tools')
+        const a = parseGroupAction(p.data.action)
+        if (!a) return fail('bad-params', 'unknown group action')
+        if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
+        const r = changeGroups(p.data.workspaceId, a, 'person')
+        return r.ok ? { ok: true, result: { groups: r.groups } } : fail('bad-params', r.why)
       }
       case 'conductor.send': {
         const p = conductorSend.safeParse(params)
