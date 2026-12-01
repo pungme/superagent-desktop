@@ -559,7 +559,7 @@ export function finishedWorkers(db: Db): FinishedWorker[] {
       if (r.reviewOf || !r.saved || r.saved.by !== 'agent') continue
       const st = r.saved.state
       const kind =
-        st === 'done'
+        st === 'done' || (st === 'waiting' && /^left open\b/.test(r.saved.why))
           ? 'done'
           : st === 'needs-you' || (st === 'waiting' && /\b(?:you|your|access)\b/i.test(r.saved.why))
             ? 'needs-you'

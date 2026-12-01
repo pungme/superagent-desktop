@@ -1,4 +1,4 @@
-import { judgeReply, endsMidWork } from './conductor-state'
+import { judgeReply, endsMidWork, statusLine, waitsOnPerson } from './conductor-state'
 import { judgeIdle } from './conductor-keepgoing'
 import { imagesInText } from './agent-images'
 import { withAskRef } from './ask-link'
@@ -55,9 +55,15 @@ export function finishKind(
   // The agent's own status line is the strongest word there is.
   if (j.marked) {
     if (j.state === 'done') return { report: true, kind: 'done', why: j.why }
+    // It wrote DONE but its report says otherwise (asks, offers, left something open): still a
+    // result Main should see, not a finish it may call done.
+    if (statusLine(reply)?.state === 'done')
+      return waitsOnPerson(j.why)
+        ? { report: true, kind: 'needs-you', why: j.why }
+        : { report: true, kind: 'result', why: j.why }
     if (j.state === 'needs-you') return { report: true, kind: 'needs-you', why: j.why }
     // "NEEDS YOU: …" without choices is saved as Waiting for the person's answer: still theirs.
-    if (j.state === 'waiting' && j.why === 'your answer')
+    if (j.state === 'waiting' && waitsOnPerson(j.why))
       return { report: true, kind: 'needs-you', why: j.why }
     if (j.state === 'waiting' && /\b(?:you|your|pung)\b/i.test(j.why))
       return { report: true, kind: 'needs-you', why: j.why }
@@ -67,7 +73,7 @@ export function finishKind(
   const idle = judgeIdle(reply, { hasOpenApproval: opts.hasOpenApproval })
   // The keeper sends it on by itself: a report now would be a step, not a result.
   if (idle.kind === 'continue') return { report: false, why: 'the keeper sends it on' }
-  if (j.state === 'waiting' && (j.why === 'your answer' || /^(?:your|access)/.test(j.why)))
+  if (j.state === 'waiting' && (waitsOnPerson(j.why) || /^(?:your|access)/.test(j.why)))
     return { report: true, kind: 'needs-you', why: j.why }
   // Only the open approval of needs-person is certain; its word guesses ("involves a payment")
   // fired on 2000 mid-work notes in the replay of real data.

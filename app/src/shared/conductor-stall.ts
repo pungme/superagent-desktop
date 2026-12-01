@@ -18,7 +18,7 @@
  * `checkMovedOffLimit`): it moves the chat and sends the instruction again. This only steps in
  * once that window has passed and nothing started, so it never sends a second message on top.
  */
-import { endsMidWork, statusLine } from './conductor-state'
+import { endsMidWork, statusLine, waitsOnPerson } from './conductor-state'
 
 /** A turn ended this long ago with nothing happening since: look at it. */
 export const STALL_AFTER_MS = 60_000
@@ -229,7 +229,11 @@ export function stallDecision(f: StallFacts, run: StallRun): StallDecision {
   } else {
     if (f.state !== 'waiting' && f.state !== 'idle') return { act: 'none', why: `state ${f.state}` }
     // "deploy" is also what "waiting for the release app build" reads as: its own build is ours.
-    if (f.why && NOT_OURS.has(f.why) && !(f.why === 'deploy' && ownWorkWait(f.reply)))
+    if (
+      f.why &&
+      (NOT_OURS.has(f.why) || waitsOnPerson(f.why)) &&
+      !(f.why === 'deploy' && ownWorkWait(f.reply))
+    )
       return { act: 'none', why: `waits on ${f.why}` }
   }
 

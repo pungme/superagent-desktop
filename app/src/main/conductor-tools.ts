@@ -194,6 +194,8 @@ import {
   agentStatus,
   judgeReply,
   honestDone,
+  afterLastReply,
+  type ReplyState,
   legacyStatus,
   isActive,
   STATE_RULES_VERSION,
@@ -1033,22 +1035,37 @@ export function closePromiseQuietly(workspaceId: string, key: string): boolean {
   return true
 }
 
+/** The honest-Done check for one agent now (its card, conductor_verify and the mark tool). */
+function honestVerdictOf(
+  chatId: string,
+  saved: SessionRow['saved']
+): ReturnType<typeof honestDone> {
+  const generating = activeNow(chatId)
+  const latest = afterLastReply(tailChatEvents(chatId, 400))
+  return honestDone({
+    reply: latest.reply ?? '',
+    unread: generating ? 0 : Math.max(unreadOf(chatId), latest.after === 'a new message' ? 1 : 0),
+    generating,
+    background: backgroundOf(chatId),
+    lastTurn:
+      lastTurnEnd.get(chatId) ??
+      (latest.after === 'stopped on an error'
+        ? 'error'
+        : saved?.why === 'usage limit'
+          ? 'limit'
+          : saved?.why === 'stopped on an error'
+            ? 'error'
+            : 'ok')
+  })
+}
+
 /**
  * What conductor_verify answers for one agent: the same honest-Done check its card uses, and
  * whether its latest commit is on the up-to-date main (fresh git, not the cache).
  */
 export async function verifyAgent(r: SessionRow): Promise<string> {
   const name = `${r.ticket != null ? ticketLabel(r.ticket) + ' ' : ''}${r.title || 'Untitled'}`
-  const generating = activeNow(r.chatId)
-  const verdict = honestDone({
-    reply: lastReplyOf(r.chatId) ?? '',
-    unread: generating ? 0 : unreadOf(r.chatId),
-    generating,
-    background: backgroundOf(r.chatId),
-    lastTurn:
-      lastTurnEnd.get(r.chatId) ??
-      (r.saved?.why === 'usage limit' ? 'limit' : r.saved?.why === 'stopped on an error' ? 'error' : 'ok')
-  })
+  const verdict = honestVerdictOf(r.chatId, r.saved)
   const cwd = getChat(r.chatId)?.cwd ?? null
   let gitLine = 'Git: no folder of its own (works in the project folder).'
   if (cwd) {
@@ -1503,17 +1520,17 @@ function mainSaidSince(
   return out
 }
 
-/** The last thing a chat's agent said (its whole last reply), for judging where it stands. */
-function lastReplyOf(chatId: string): string | null {
-  for (const e of tailChatEvents(chatId, 60).reverse()) {
-    try {
-      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
-      if (d.kind === 'assistant' && d.text?.trim()) return d.text
-    } catch {
-      // skip
-    }
-  }
-  return null
+/**
+ * Where an agent stands by its latest turn, from its chat: its last reply judged, unless a message
+ * came after it (not taken up) or a later turn failed or hit a usage limit.
+ */
+function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?: boolean } {
+  const { reply, after } = afterLastReply(tailChatEvents(chatId, 400))
+  if (after !== 'nothing') return { state: 'waiting', why: after }
+  if (!reply) return { state: 'idle', why: 'no report yet' }
+  if (limitFromEvent({ type: 'result', is_error: true, result: reply }) !== null)
+    return { state: 'waiting', why: 'usage limit' }
+  return judgeReply(reply)
 }
 
 /**
@@ -1529,9 +1546,13 @@ export function recomputeStates(): number {
   let n = 0
   for (const w of projects)
     for (const r of listSessions(db, w.id)) {
-      if (r.saved && (r.saved.by !== 'agent' || r.saved.version >= STATE_RULES_VERSION)) continue
-      const text = lastReplyOf(r.chatId)
-      const j = text ? judgeReply(text) : { state: 'idle' as const, why: 'no report yet' }
+      if (r.saved && r.saved.version >= STATE_RULES_VERSION) continue
+      // The person's own marks are theirs. Conductor's other marks hold; its Done is judged again
+      // (#200 was marked done while its own report ended "WAITING ON you to install a build").
+      if (r.saved && r.saved.by === 'person') continue
+      if (r.saved && r.saved.by === 'conductor' && (r.saved.state !== 'done' || /^the person confirmed/.test(r.saved.why)))
+        continue
+      const j = judgeLatest(r.chatId)
       setState(db, r.chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
       n++
     }
@@ -3409,18 +3430,40 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_mark_session',
     {
       description:
-        "Set where a session stands when its own report does not say it: 'done' (the person confirmed it is finished, or you checked it is pushed/merged/released/answered and nothing is open), 'later' (work is left but nothing runs: set aside; give a short note), 'waiting' (on CI, a deploy, someone's reply), 'needs-you' (a decision or go from the person), or 'idle' (not finished). This is the same mechanism as the person's ⋯ menu on a card. Never mark done while something is running, unverified or waiting for a go. The mark holds until the agent starts a new turn or someone changes it; a state the person set by hand is theirs, so do not override it unless they ask. Optional note: one line shown on the card.",
+        "Set where a session stands when its own report does not say it: 'done' (only when the person said it is finished: pass person_confirmed; or when its own latest report ends with DONE and leaves nothing open, which its card already shows), 'later' (work is left but nothing runs: set aside; give a short note), 'waiting' (on CI, a deploy, someone's reply), 'needs-you' (a decision or go from the person), or 'idle' (not finished). This is the same mechanism as the person's ⋯ menu on a card. Never mark done while something is running, unverified or waiting for a go. The mark holds until the agent starts a new turn or someone changes it; a state the person set by hand is theirs, so do not override it unless they ask. Optional note: one line shown on the card.",
       inputSchema: {
         ...sessionRef,
         state: z.enum(['done', 'later', 'waiting', 'needs-you', 'idle']),
         why: z.string().max(200).optional(),
-        note: z.string().max(140).optional()
+        note: z.string().max(140).optional(),
+        person_confirmed: z
+          .boolean()
+          .optional()
+          .describe(
+            "Only with state 'done': true when the person said in their own words that it is finished. Without it, 'done' is refused unless the agent's own latest report ends with DONE and leaves nothing open."
+          )
       }
     },
-    async ({ ticket, key, chatId, state, why, note }) => {
+    async ({ ticket, key, chatId, state, why, note, person_confirmed }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      setHandState(s.chatId, state, 'conductor', note, why)
+      // Done is strict (rules v6): the agent's own report must say so, unless the person did.
+      if (state === 'done' && !person_confirmed) {
+        const v = honestVerdictOf(s.chatId, s.saved)
+        if (!v.done)
+          return said(
+            `Not marked done: ${v.why}. Its card stays as it is. If the person told you it is finished, call again with person_confirmed: true; otherwise send the agent what is missing.`,
+            true,
+            s.chatId
+          )
+      }
+      setHandState(
+        s.chatId,
+        state,
+        'conductor',
+        note,
+        state === 'done' && person_confirmed ? `the person confirmed it is finished${why ? ` (${why})` : ''}` : why
+      )
       refresh()
       return said(`Marked ${(nameOf(s) || '')} "${s.title}" ${state}.`, false, s.chatId)
     }

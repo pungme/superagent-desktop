@@ -59,7 +59,8 @@ describe('the first report: not Done', () => {
   it('Recommendation score badge (WD-231): a proposal awaiting a go is not Done', () => {
     // It ends on "Tell me if you want…" in plain words: nothing to click, so Waiting for your
     // answer, never amber (2026-11-30).
-    expect(judgeReply(BADGE_REPLY)).toMatchObject({ state: 'waiting', why: 'your answer' })
+    expect(judgeReply(BADGE_REPLY)).toMatchObject({ state: 'waiting' })
+    expect(judgeReply(BADGE_REPLY).why).toMatch(/^asks you: Tell me if you want/)
     // Only the proposal, nothing asked: Waiting for your go, never amber with nothing to click.
     expect(judgeReply(BADGE_SUMMARY)).toMatchObject({ state: 'waiting', why: 'your go' })
     // Conductor's "Needs you" note alone has no action for the card: Waiting, with a check link.
@@ -316,17 +317,30 @@ describe('Needs you = a request with choices, only', () => {
       'Agent status: stop marking unfinished as Done (quotes "waiting for your go")',
       REAL.agentStatusDone
     ]
-  ])('%s: finished, never amber; Done only with its DONE line', (_name, reply) => {
+  ])('%s: never amber', (_name, reply) => {
     expect(pendingAsk(reply)).toBeNull()
     expect(after2(reply).state).not.toBe('needs-you')
-    const done = /\n\s*DONE\s*$/.test(reply) ? reply : `${reply}\n\nDONE`
+  })
+
+  it('a finished real report with a DONE line is Done', () => {
+    const done = `${REAL.agentStatusDone}\n\nDONE`
     expect(judgeReply(done).state).toBe('done')
     expect(after2(done)).toEqual({ state: 'done' })
   })
 
+  it.each([
+    ['Foldable & iPad (iPad landscape not checked)', REAL.foldableSplitView, /iPad landscape/],
+    ['iPhone transcript (long transcripts not tested)', REAL.transcriptScrollJump, /weren't tested/]
+  ])('rules v6: %s with a DONE line is Waiting · left open', (_name, reply, what) => {
+    const s = after2(`${reply}\n\nDONE`)
+    expect(s.state).toBe('waiting')
+    expect(s.why).toMatch(/^left open: /)
+    expect(s.why).toMatch(what)
+  })
+
   it('a stale "Needs you" note from an earlier turn does not hang on a finished agent', () => {
     expect(
-      after2(`${REAL.foldableSplitView}\n\nDONE`, {
+      after2(`${REAL.agentStatusDone}\n\nDONE`, {
         keepNote: 'Needs you: it needs a decision from you'
       })
     ).toEqual({ state: 'done' })
@@ -353,16 +367,16 @@ describe('Needs you = a request with choices, only', () => {
     ['I checked the thresholds.\n\nShall I start building it?'],
     ['The draft is ready.\n\nTell me if you want it shorter.'],
     ['Ready on the branch.\n\nNEEDS YOU: your go to release 2.1.4-beta.1']
-  ])('a question in plain text only is NOT amber: Waiting · your answer (%s)', (reply) => {
+  ])('a question in plain text only is NOT amber: Waiting · asks you (%s)', (reply) => {
     const s = after2(reply)
     expect(s.state).toBe('waiting')
-    expect(s.why).toBe('your answer')
+    expect(s.why).toMatch(/^asks you\b/)
   })
 
   it('a plain question after a finished report waits for the answer (no DONE line)', () => {
     expect(after2('Merged and pushed to main as 1a2b3c.\n\nShall I cut a beta with it?')).toEqual({
       state: 'waiting',
-      why: 'your answer'
+      why: 'asks you: Shall I cut a beta with it?'
     })
   })
 

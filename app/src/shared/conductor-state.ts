@@ -45,7 +45,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 5
+export const STATE_RULES_VERSION = 6
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -89,7 +89,7 @@ export function statusLine(reply: string): ReplyJudgement | null {
     const body = prefixed ? prefixed[1].trim() : raw
     const word = prefixed ? body.toUpperCase() : body
     let m: RegExpExecArray | null
-    if (/^DONE\b\.?\s*(?:[-:—–]|$)/.test(word))
+    if (/^DONE\b\.?\s*(?:[-:—–,(]|$)/.test(word))
       return { state: 'done', why: 'status line: DONE', marked: true }
     if ((m = /^NEEDS YOU\b\s*[:\-—–]?\s*(.*)$/.exec(word)))
       return {
@@ -218,6 +218,128 @@ export function endsMidWork(text: string): boolean {
   )
 }
 
+/** "asks you: Shall I cut a beta?": a wait for the person's answer, with the question itself. */
+export function asksWhy(question: string): string {
+  const q = question.replace(/\s+/g, ' ').trim()
+  if (!q) return 'your answer'
+  return `asks you: ${q.length > 90 ? q.slice(0, 89).trimEnd() + '…' : q}`
+}
+
+/**
+ * Waits on the person (an answer, a go, a decision, a next step, access): the stall watcher never
+ * pushes these and the finish reporter tells Main about them.
+ */
+export function waitsOnPerson(why: string | undefined): boolean {
+  const w = (why ?? '').trim()
+  return (
+    w === 'your answer' ||
+    w === 'your next step' ||
+    /^asks you\b/i.test(w) ||
+    CHECK_WHYS.has(w)
+  )
+}
+
+/** The report above its closing status line (and a "Progress: n/m" line), plus that line. */
+function splitReport(reply: string): { body: string; line: string } {
+  const lines = reply.replace(/\s+$/, '').split('\n')
+  let line = ''
+  for (let n = 0; n < 4 && lines.length; n++) {
+    const raw = lines[lines.length - 1]
+    const t = raw.replace(/[*_`>#]+/g, '').trim()
+    if (!t) {
+      lines.pop()
+      continue
+    }
+    if (/^progress\s*:/i.test(t)) {
+      lines.pop()
+      continue
+    }
+    if (!line && statusLine(raw)) {
+      line = t
+      lines.pop()
+      continue
+    }
+    break
+  }
+  return { body: lines.join('\n'), line }
+}
+
+/** Words after "DONE" that take it back: "DONE, except the iPad check", "DONE — pending deploy". */
+const QUALIFIED_DONE =
+  /^(?:status\s*[:-]\s*)?done\b[^a-z0-9]*(.*\b(?:except|but|pending|apart from|other than|once|after|until|waiting|not yet|left|to ?do|remaining|partly|partial(?:ly)?|mostly|unverified|untested)\b.*)$/i
+
+/** It offers or announces a next step, which is the person's to give ("Want me to …?", "Next I'll …"). */
+const OFFERS: RegExp[] = [
+  /\b(?:want|would you like|do you want|shall|should) (?:me|i|us|we) to\b/i,
+  /\b(?:want|would you like|do you want) me\b/i,
+  /\bif you (?:want|like|'d like|would like|prefer)\b[^.?!]{0,100}\b(?:i(?:'ll| will| can| could)|i'd)\b/i,
+  /\bi (?:can|could) (?:also |then )?[a-z]+\b[^.?!]{0,100}\bif you\b/i,
+  /\b(?:next|then|after that),? i(?:'ll| will| would|'d| am going to|'m going to)\b/i,
+  /\bi(?:'ll| will) (?:next|then)\b/i,
+  /\blet me know (?:if|whether|when|which|what|how)\b/i,
+  /\bsay (?:the word|go|yes)\b/i
+]
+
+/** A sentence that says part of the task is still open: unchecked, unfinished, left for later. */
+const OPEN_ITEM: RegExp[] = [
+  /^(?:what(?:'s| is) (?:left|open|still open|not (?:done|verified|checked|tested))|still open|open (?:items?|questions?|points?|issues?)|left to do|remaining|to ?do|not (?:yet )?(?:verified|tested|checked|seen|done|fixed)(?: on screen)?|what i (?:could(?:n'?t| not)|did(?:n'?t| not)) (?:fully )?(?:check|verify|test|do|finish))\b/i,
+  /\bnot (?:yet )?(?:been )?(?:verified|tested|checked|seen on screen|confirmed|reproduced|finished|fixed|pushed|merged|deployed|released)\b/i,
+  // Not "isn't finished / done": reports describe states in those words ("Waiting: the work isn't finished").
+  /\b(?:is|are|was|were)(?:n'?t| not) (?:yet )?(?:verified|tested|checked|fixed|pushed|merged|deployed)\b/i,
+  /\b(?:could(?:n'?t| not)|was(?:n'?t| not) able to|were(?:n'?t| not) able to|unable to)\b[^.?!;]{0,30}?\b(?:check|verify|test|see|confirm|run|reproduce|finish|fix|get)\b/i,
+  /\bdid(?:n'?t| not) get to\b/i,
+  /\b(?:untested|unverified)\b/i,
+  /\bstill (?:open|to do|failing|broken|missing|needs?|has to|have to|on the board|unchecked|unverified)\b/i,
+  /\b(?:left to do|work left|what'?s left|still left)\b/i
+]
+
+/** A sentence that keeps an item outside this task, or explains it was there before. */
+const OUT_OF_SCOPE =
+  /\b(?:not part of (?:this|the|my|your) (?:task|brief|change)|(?:were|was)(?:n'?t| not) part of|out of scope|(?:already|was|were) (?:broken|failing|red) before|(?:fails?|failed|broken) the same way|same way (?:on|with) (?:the )?(?:unchanged |old |current )?main|pre-?existing|before (?:this|my) (?:work|change)|not (?:from|caused by|related to) (?:this|my) change|as you asked|nothing (?:is )?(?:left|open)|no (?:visible|screen|ui) change|has no (?:dark mode|app data|screen|ui)|not needed|no need)\b/i
+
+/** The sentences of a report, as plain text (headings and list items each their own). */
+function sentencesOf(text: string): string[] {
+  return text
+    .replace(/```[\s\S]*?```/g, '\n')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    // Quoted words and code are labels or someone else's ("Waiting · not finished"), not its own.
+    .replace(/`[^`\n]*`|"[^"\n]{0,300}"|“[^”\n]{0,300}”/g, ' ')
+    .replace(/\|/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[`*_>#]+/g, '').replace(/^\s*(?:[-•]|\d+[.)])\s+/, '').trim())
+    .filter(Boolean)
+    .flatMap((l) => l.split(/(?<=[.!?])\s+(?=[A-Z"“(])/))
+    .map((l) => l.trim())
+    .filter(Boolean)
+}
+
+function short(s: string, n = 70): string {
+  const t = s.replace(/\s+/g, ' ').replace(/[.:;,\s]+$/, '').trim()
+  return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t
+}
+
+/**
+ * Why a reply that ends with DONE is not done after all, or null when it is (rules v6): DONE with
+ * a "but"; the report ends on a question to the person; it offers or announces a next step; it
+ * lists something of the task still open (unchecked, unfinished, on the board). Items it keeps out
+ * of the task ("not part of this task", "fails the same way on main") do not count.
+ */
+export function doneContradiction(reply: string): string | null {
+  const { body, line } = splitReport(reply)
+  const q = QUALIFIED_DONE.exec(line)
+  if (q) return `left open: ${short(q[1])}`
+  const question = endsOnQuestion(body)
+  if (question) return asksWhy(question)
+  const tail = plain(body).slice(-400)
+  const lastPara = tail.split(/\n\s*\n/).pop() ?? tail
+  if (OFFERS.some((re) => re.test(lastPara))) return 'your next step'
+  for (const s of sentencesOf(body)) {
+    if (OUT_OF_SCOPE.test(s)) continue
+    if (OPEN_ITEM.some((re) => re.test(s))) return `left open: ${short(s)}`
+  }
+  return null
+}
+
 /**
  * Judge an agent's last reply. Order: its own status line; then needs-you (a question or proposal
  * at the end outranks the work report above it); then waiting; then done only on a clear
@@ -228,9 +350,26 @@ export function judgeReply(reply: string): ReplyJudgement {
   const line = statusLine(reply)
   // "NEEDS YOU: …" with no choices to click is a wait for the person's answer, not Needs you.
   if (line?.state === 'needs-you' && !asks)
-    return { state: 'waiting', why: 'your answer', marked: true }
+    return {
+      state: 'waiting',
+      why:
+        line.why === 'status line: NEEDS YOU'
+          ? 'your answer'
+          : /^(?:your|a|an|the)\b/i.test(line.why)
+            ? `asks you for ${short(line.why, 90)}`
+            : asksWhy(line.why),
+      marked: true
+    }
+  // An ask block is a question with choices, whatever line follows it: never Done (rules v6).
+  if (asks && line?.state !== 'needs-you') return { state: 'needs-you', why: 'asks you to choose' }
+  // DONE is strict (rules v6, 2026-12-01: "a lot of things say Done but they're actually not
+  // done"): a DONE line whose own report asks something, offers a next step or lists what is
+  // still open is a wait, with that reason.
+  if (line?.state === 'done') {
+    const c = doneContradiction(reply)
+    if (c) return { state: 'waiting', why: c, marked: true }
+  }
   if (line) return line
-  if (asks) return { state: 'needs-you', why: 'asks you to choose' }
   const text = plain(reply)
   if (!text) return { state: 'idle', why: 'no report' }
   // A question in plain words it ended on: not Needs you (nothing to click). Done if the report
@@ -250,7 +389,7 @@ export function judgeReply(reply: string): ReplyJudgement {
     (DONE_WORDS.test(tail) || ON_MAIN.test(text.slice(0, 500))) &&
     !NOT_DONE.test(tail) &&
     !endsMidWork(text)
-  if (question) return { state: 'waiting', why: 'your answer' }
+  if (question) return { state: 'waiting', why: asksWhy(question) }
   if (sounds) return { state: 'waiting', why: sounds[1] }
   if (soundsDone) return { state: 'idle', why: 'no DONE line' }
   if (waits) return { state: 'waiting', why: waitReason(text, 'later') }
@@ -385,7 +524,8 @@ function handStatus(i: StateInput): AgentStatus | null {
   if (!sv || !handMark(sv)) return null
   // The note is its own line on the card (`ConductorSession.hand.note`), never part of the pill.
   if (sv.state === 'later') return { state: 'later' }
-  if (sv.state === 'done') return { state: 'done' }
+  // New work outranks a Done mark: a message waiting for it, or Conductor about to send it on.
+  if (sv.state === 'done') return (i.unread ?? 0) > 0 || i.keeperPending ? null : { state: 'done' }
   if (sv.state === 'idle') return { state: 'waiting', why: 'not finished' }
   // Conductor's "waiting on CI": its words are the reason.
   if (sv.state === 'waiting') return { state: 'waiting', why: sv.why?.trim() || 'not finished' }
@@ -405,6 +545,8 @@ function agentStatusQuiet(
   if (i.review === 'reviewing') return { state: 'waiting', why: 'review' }
   if (saved === 'done') {
     if (i.review === 'needs-fixes') return { state: 'waiting', why: 'review fixes' }
+    // A review that could not tell is not a verified finish.
+    if (i.review === 'inconclusive') return { state: 'waiting', why: 'review unclear' }
     if ((i.unmerged ?? 0) > 0) return { state: 'done', why: 'not on main yet' }
     return { state: 'done' }
   }
@@ -443,7 +585,10 @@ const WAIT_PHRASES: Record<string, string> = {
   'conductor nudge': 'for Conductor to send it on',
   'a new message': 'for it to pick up a new message',
   'usage limit': 'for the usage limit to reset',
-  'no done line': "it hasn't said it is done"
+  'no done line': "it hasn't said it is done",
+  'your next step': 'for your next step',
+  'review unclear': 'for a clear review',
+  'review fixes': 'for its review fixes'
 }
 export function waitPhrase(why?: string): string {
   const w = (why ?? '').trim().replace(/[.\s]+$/, '')
@@ -452,7 +597,7 @@ export function waitPhrase(why?: string): string {
     return 'stopped before finishing'
   if (WAIT_PHRASES[key]) return WAIT_PHRASES[key]
   // Already a sentence ("stopped on an error"): not a thing to wait for.
-  if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its)\b/i.test(w)) return w
+  if (/^(?:stopped|paused|ended|failed|held|blocked|no|not|it|its|asks|left|offers)\b/i.test(w)) return w
   if (/^\d+ new messages$/.test(key)) return 'for it to pick up the new messages'
   if (/^(?:for|on|until)\s/i.test(w)) return 'for ' + w.replace(/^(?:for|on|until)\s+/i, '')
   return `for ${w}`
@@ -509,7 +654,48 @@ export function honestDone(i: {
       done: false,
       why: `${i.unread} message${i.unread === 1 ? '' : 's'} sent to it after its report ${i.unread === 1 ? 'is' : 'are'} not taken up yet`
     }
+  const j = judgeReply(i.reply)
+  if (j.state === 'needs-you') return { done: false, why: 'it asks the person to choose' }
   const line = statusLine(i.reply)
   if (line?.state !== 'done') return { done: false, why: 'its latest report has no DONE line' }
+  if (j.state !== 'done') return { done: false, why: `its report says DONE but ${j.why}` }
   return { done: true }
+}
+
+/**
+ * What came after an agent's last words, from its newest chat events (oldest first): a message it
+ * has not answered, or a turn that failed. Used when a saved state is judged again (after a
+ * restart, or new rules), so a DONE from an earlier turn never outlives the turn that followed it.
+ */
+export function afterLastReply(
+  events: { kind: string; data: string }[]
+): { reply: string | null; after: 'nothing' | 'a new message' | 'stopped on an error' } {
+  let reply: string | null = null
+  let at = -1
+  for (let n = events.length - 1; n >= 0; n--) {
+    if (events[n].kind !== 'assistant') continue
+    try {
+      const t = (JSON.parse(events[n].data) as { text?: string }).text
+      if (t?.trim()) {
+        reply = t
+        at = n
+        break
+      }
+    } catch {
+      // skip
+    }
+  }
+  let after: 'nothing' | 'a new message' | 'stopped on an error' = 'nothing'
+  for (let n = at + 1; n < events.length; n++) {
+    const e = events[n]
+    if (e.kind === 'user') return { reply, after: 'a new message' }
+    if (e.kind === 'turn_end') {
+      try {
+        if ((JSON.parse(e.data) as { ok?: boolean }).ok === false) after = 'stopped on an error'
+      } catch {
+        // skip
+      }
+    }
+  }
+  return { reply, after }
 }
