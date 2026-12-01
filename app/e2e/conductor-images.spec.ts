@@ -5,7 +5,8 @@ import { tmpdir } from 'os'
 import { deflateSync } from 'zlib'
 
 /**
- * An agent that sent screenshots: its row shows a thumbnail strip (up to 3 and "+N"), the summary
+ * An agent that sent screenshots: its open card shows a strip of thumbnails under the summary (as
+ * many as fit and "+N"; none on a slim row), the summary
  * line has no image syntax ("sent 2 screenshots" when nothing else is left), a click opens the
  * lightbox, a missing file hides its thumbnail, and the narrow list shows a dot and a card on hover.
  * SHOT=<folder> saves pictures in light and dark.
@@ -140,12 +141,29 @@ test('an agent that sent screenshots shows them in its row', async () => {
     await expect(row('Revert the dashboard').locator('.cr-line')).toHaveText('Reverted it.')
     await expect(row('Landing shots').locator('.cr-line')).toHaveText('sent 2 screenshots')
     await expect(page.locator('.cr-line', { hasText: '![' })).toHaveCount(0)
-    // Thumbnails: one, two, three + "+N" (the missing file is hidden), none for plain words.
+    // A slim (one-line) row shows no pictures at all.
+    await expect(page.getByTestId('agent-thumb')).toHaveCount(0)
+    // Opened, each card has its own strip row under the summary, never in the meta line.
+    for (const t of ['Revert the dashboard', 'Landing shots', 'Gone file', 'Plain'])
+      await row(t).getByRole('button', { name: 'Show details' }).click()
+    await expect(page.locator('.cr-when .at-thumb')).toHaveCount(0)
     await expect(row('Revert the dashboard').getByTestId('agent-thumb')).toHaveCount(1)
     await expect(row('Landing shots').getByTestId('agent-thumb')).toHaveCount(2)
-    await expect(row('Gone file').getByTestId('agent-thumb')).toHaveCount(3)
-    await expect(row('Gone file').locator('.at-more')).toHaveText('+2')
+    // Five named, one file deleted: the strip settles on the four that exist (tiles + "+N").
+    await expect
+      .poll(async () => {
+        const n = await row('Gone file').getByTestId('agent-thumb').count()
+        const more = row('Gone file').getByTestId('agent-thumbs-more')
+        const m = (await more.count()) ? Number((await more.innerText()).slice(1)) : 0
+        return n + m
+      })
+      .toBe(4)
     await expect(row('Plain').getByTestId('agent-thumbs')).toHaveCount(0)
+    // Every tile is the same size and the strip is one row.
+    const sizes = await row('Gone file')
+      .locator('.at-thumb, .at-more')
+      .evaluateAll((els) => els.map((e) => `${e.clientWidth}x${e.clientHeight}@${e.getBoundingClientRect().top}`))
+    expect(new Set(sizes).size).toBe(1)
     await expect(row('Revert the dashboard').locator('.at-thumb img')).toBeVisible()
     // Hover shows a bigger one.
     await row('Revert the dashboard').getByTestId('agent-thumb').hover()
@@ -177,7 +195,8 @@ test('an agent that sent screenshots shows them in its row', async () => {
     const lb = page.getByTestId('lightbox')
     const count = lb.getByTestId('lightbox-count')
     const name = lb.getByTestId('lightbox-name')
-    await expect(count).toHaveText('1 / 5')
+    // 5 while the deleted one is not yet read; 4 once its tile found it gone.
+    await expect(count).toHaveText(/^1 \/ [45]$/)
     await expect(name).toHaveText(firstName!)
     const seen = [firstName]
     for (const n of [2, 3, 4]) {

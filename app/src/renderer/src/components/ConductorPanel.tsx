@@ -1088,8 +1088,12 @@ export function ConductorPanel({
     // A hand-set note keeps its row open: the note is the point of it. So does "Out of usage
     // until …", the one account line a card ever shows.
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
-    const slim =
-      !hero && !actionable && !full && resting !== s.chatId && !s.hand?.note && !outOfUsage
+    // Slim unless something keeps it open; the pointer resting on it opens it for a peek.
+    const slimByNature = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
+    const slim = slimByNature && resting !== s.chatId
+    // The pictures get their own row under the summary on an open card only: never on a slim row,
+    // and not on a hover peek (that would grow the row by a strip).
+    const showPics = pics.length > 0 && !slimByNature
     // A slim row under its group label says only the reason ("Build slot", "Not on main yet"), or
     // nothing when there is none: the label and the dot on the wire already say Waiting / Done.
     const pillWords = slim && stateShown ? slimReason(s) : (slotPill(s) ?? stateLabel(s))
@@ -1187,7 +1191,6 @@ export function ConductorPanel({
                       </span>
                     ))}
                   </span>
-                  {pics.length > 0 && <span className="cr-pics-room" aria-hidden="true" />}
                 </span>
                 {s.hand?.note && (
                   <span
@@ -1322,14 +1325,10 @@ export function ConductorPanel({
             </span>
           </span>
         </button>
-        {pics.length > 0 && (
-          // Resting: two small ones at the end of row 2. Expanded: the full strip below.
-          <div className={full ? 'cr-pics' : 'cr-pics inline'}>
-            <AgentThumbs
-              images={pics}
-              max={full ? 3 : pics.length > 2 ? 1 : 2}
-              onOpen={openImage}
-            />
+        {showPics && (
+          // Its own row under the summary: as many as the card's width holds, newest first, "+N".
+          <div className="cr-pics" data-testid="conductor-pics">
+            <AgentThumbs images={pics} onOpen={openImage} />
           </div>
         )}
         {s.approval && (

@@ -127,36 +127,7 @@
   flex: none;
   white-space: pre;
 }
-/* Room at row 2's end for the two tiny pictures, which sit over the card (they are buttons of
-   their own, so they cannot be inside the card's button). */
-.cd-list .cd-tree.cards:not(.compact) .cr-pics-room {
-  flex: none;
-  width: 62px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline {
-  position: absolute;
-  right: 12px;
-  top: 31px;
-  padding: 0;
-  z-index: 2;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-strip {
-  gap: 4px;
-  height: 22px;
-  margin: 0;
-  flex-wrap: nowrap;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-thumb {
-  width: 27px;
-  height: 22px;
-  border-radius: 5px;
-}
-.cd-list .cd-tree.cards:not(.compact) .cr-pics.inline .at-more {
-  padding: 0 5px;
-  font-size: 10.5px;
-}
-
-/* Expanded: the whole summary, the chips, the bigger strip. */
+/* Expanded: the whole summary and the chips. */
 .cd-list .cd-tree.cards:not(.compact) .cr.full .cr-row2 {
   flex-wrap: wrap;
 }
@@ -164,15 +135,52 @@
   flex-basis: 100%;
   white-space: normal;
 }
-.cd-list .cd-tree.cards:not(.compact) .cr.full .cr-pics-room {
-  display: none;
-}
 .cd-list .cd-tree.cards:not(.compact) .cr-chips {
   gap: 5px;
   margin-top: 2px;
 }
+/* The pictures it made: their own row under the summary on an open card (never on a slim row),
+   one line of same-size tiles, cover-cropped, as many as fit (AgentThumbs measures the
+   width and reads --at-w / --at-gap) and a "+N" tile. The row's height is fixed, so nothing moves
+   while pictures load. */
 .cd-list .cd-tree.cards:not(.compact) .cr-pics {
-  padding: 0 12px 9px 42px;
+  padding: 0 12px 10px 42px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics .at-strip {
+  /* The narrowest a tile may get; the tiles that fit share the row up to --at-max each
+     (AgentThumbs sets --at-tile, the same for every card of the column). */
+  --at-w: 64px;
+  --at-max: 104px;
+  --at-gap: 6px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: var(--at-gap);
+  width: 100%;
+  height: 62px;
+  margin: 0;
+  overflow: hidden;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics .at-thumb,
+.cd-list .cd-tree.cards:not(.compact) .cr-pics .at-more.tile {
+  flex: none;
+  width: var(--at-tile, var(--at-w));
+  height: 62px;
+  border: 1px solid var(--border, rgba(128, 128, 128, 0.22));
+  border-radius: 8px;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics .at-more.tile {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: var(--hover);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: zoom-in;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr-pics .at-more.tile:hover {
+  color: var(--text-primary, var(--text));
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-ask {
   margin: 0 12px 10px 42px;
@@ -302,8 +310,7 @@
   > :not(.cr-open):not(.cr-actions):not(.cr-bloom):not(.cr-flow):not(.asm-btn):not(.cr-qfold) {
   display: none;
 }
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline,
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pics.inline {
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-top .ap-inline {
   display: none;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill {
@@ -445,10 +452,6 @@
     justify-content: flex-start;
     max-width: 100%;
     margin-left: 0;
-  }
-  .cd-list .cd-tree.cards:not(.compact) .cr-pics.inline,
-  .cd-list .cd-tree.cards:not(.compact) .cr-pics-room {
-    display: none;
   }
   .cd-list .cd-tree.cards:not(.compact) .cr-ask,
   .cd-list .cd-tree.cards:not(.compact) .cr-question {

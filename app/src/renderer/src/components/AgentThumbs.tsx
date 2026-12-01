@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { stripPlan, tileWidth, tilesThatFit } from '../lib/thumb-strip'
 
 const WEB = /^(https?|data|blob):/i
 
@@ -112,31 +113,80 @@ function Thumb({
   )
 }
 
+function cssPx(el: Element, name: string, fallback: number): number {
+  const v = parseFloat(getComputedStyle(el).getPropertyValue(name))
+  return Number.isFinite(v) && v > 0 ? v : fallback
+}
+
 /**
- * A small strip of the pictures an agent sent: up to `max` thumbnails and a "+N" chip. Loads when
- * scrolled near, keeps its height while loading, and drops any picture whose file is gone.
+ * A strip of the pictures an agent sent, newest first: as many tiles as the strip's width holds
+ * (at least `--at-w` wide, sharing the row up to `--at-max`, `--at-gap` apart; the width it
+ * picks is `--at-tile`) and a "+N" tile for the rest, which
+ * opens the first hidden one. Loads when scrolled near, keeps its height while
+ * loading, and drops any picture whose file is gone.
  */
 export function AgentThumbs({
   images,
-  max = 3,
   onOpen
 }: {
   images: string[]
-  max?: number
   /** The picture clicked, and every picture of the strip (the hidden "+N" too), for the lightbox to step through. */
   onOpen: (src: string, all: string[]) => void
 }): React.JSX.Element | null {
   const [gone, setGone] = useState<Set<string>>(new Set())
-  const onGone = (src: string): void => setGone((g) => (g.has(src) ? g : new Set(g).add(src)))
+  // Stable, so a re-render does not make every Thumb read its picture again.
+  const onGone = useCallback(
+    (src: string): void => setGone((g) => (g.has(src) ? g : new Set(g).add(src))),
+    []
+  )
+  const strip = useRef<HTMLSpanElement>(null)
+  const [fit, setFit] = useState<{ room: number; tile: number }>({ room: 0, tile: 0 })
   const alive = images.filter((s) => !gone.has(s))
-  if (alive.length === 0) return null
-  const shown = alive.slice(0, max)
+  const any = alive.length > 0
+  useLayoutEffect(() => {
+    const el = strip.current
+    if (!el) return
+    const measure = (): void => {
+      const w = el.clientWidth
+      const min = cssPx(el, '--at-w', 64)
+      const gap = cssPx(el, '--at-gap', 6)
+      const room = tilesThatFit(w, min, gap)
+      const tile = tileWidth(w, min, cssPx(el, '--at-max', 104), gap)
+      setFit((f) => (f.room === room && f.tile === tile ? f : { room, tile }))
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [any])
+  if (!any) return null
+  // Before the first measure (same frame, before paint) nothing is drawn but the strip's box.
+  const { shown, more } = fit.room ? stripPlan(alive.length, fit.room) : { shown: 0, more: 0 }
+  const rest = alive.slice(shown)
   return (
-    <span className="at-strip" data-testid="agent-thumbs">
-      {shown.map((s) => (
+    <span
+      ref={strip}
+      className="at-strip"
+      data-testid="agent-thumbs"
+      style={fit.tile ? ({ '--at-tile': `${fit.tile}px` } as React.CSSProperties) : undefined}
+    >
+      {alive.slice(0, shown).map((s) => (
         <Thumb key={s} src={s} onOpen={(src) => onOpen(src, alive)} onGone={onGone} />
       ))}
-      {alive.length > max && <span className="at-more">+{alive.length - max}</span>}
+      {more > 0 && (
+        <button
+          type="button"
+          className="at-more tile"
+          data-testid="agent-thumbs-more"
+          title={`${more} more picture${more === 1 ? '' : 's'}`}
+          onClick={(e) => {
+            e.stopPropagation()
+            onOpen(rest[0], alive)
+          }}
+        >
+          +{more}
+        </button>
+      )}
     </span>
   )
 }

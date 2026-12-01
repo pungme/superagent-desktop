@@ -157,9 +157,8 @@
 }
 /* With the note beside it, the agent's own line keeps room in a narrow column: the meta gives first,
    down to its first characters; the note keeps its words. */
-/* With the note, row 2 is two lines at every width (it used to be one that ran under the tiny
-   pictures, which sit over the card at its right end): the agent's line first, stopping short of the
-   pictures, then the note and the meta from the same left edge. Nothing shares a line it cannot
+/* With the note, row 2 is two lines at every width: the agent's line first, then the note and
+   the meta from the same left edge. Nothing shares a line it cannot
    fit on: the line and the meta give way with an ellipsis, the note keeps its words. */
 .cd-list .cd-tree.cards:not(.compact) .cr:not(.full) .cr-row2:has(.cr-new-instr) {
   flex-wrap: wrap;
@@ -168,19 +167,6 @@
 .cd-list .cd-tree.cards:not(.compact) .cr:not(.full) .cr-row2:has(.cr-new-instr) .cr-line {
   flex: 1 1 100%;
   min-width: 0;
-}
-/* The pictures' room comes out of the first line only (the strip is 62px wide, 12px from the edge). */
-.cd-list
-  .cd-tree.cards:not(.compact)
-  .cr:not(.full)
-  .cr-row2:has(.cr-new-instr):has(.cr-pics-room)
-  .cr-line {
-  flex-basis: calc(100% - 72px);
-  /* It grows with the line, never into the pictures' room. */
-  max-width: calc(100% - 72px);
-}
-.cd-list .cd-tree.cards:not(.compact) .cr:not(.full) .cr-row2:has(.cr-new-instr) .cr-pics-room {
-  display: none;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr:not(.full) .cr-row2:has(.cr-new-instr) .cr-when {
   flex: 1 1 0;
