@@ -15,6 +15,7 @@ import {
   type OverviewLead
 } from '../../../shared/conductor-overview'
 import './agent-state.css'
+import './conductor-card-menu.css'
 import { branchLabel, cleanUpQuestion, otherBranchesLabel } from '../../../shared/other-branches'
 import { createPortal } from 'react-dom'
 import {
@@ -2573,6 +2574,11 @@ function ConductorRow({
       data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
+      onContextMenu={(e) => {
+        // Open Conductor · Remove Conductor… (drawn by ContextMenu, built in main).
+        e.preventDefault()
+        window.cove.conductorCardMenu(row.workspaceId)
+      }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
@@ -2588,6 +2594,28 @@ function ConductorRow({
           <span className="sidebar-conductor-total" data-testid="sidebar-conductor-total">
             {row.total}
           </span>
+          <button
+            type="button"
+            className="sidebar-conductor-more"
+            data-testid="sidebar-conductor-more"
+            aria-label={`More for ${row.name}'s Conductor`}
+            title="More"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              const r = e.currentTarget.getBoundingClientRect()
+              window.cove.conductorCardMenu(row.workspaceId, 'sidebar', {
+                x: r.left,
+                y: r.bottom + 4
+              })
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="3.5" cy="8" r="1.3" fill="currentColor" />
+              <circle cx="8" cy="8" r="1.3" fill="currentColor" />
+              <circle cx="12.5" cy="8" r="1.3" fill="currentColor" />
+            </svg>
+          </button>
         </span>
         <span
           className={`sidebar-conductor-count ${line.kind}`}

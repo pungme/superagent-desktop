@@ -22,6 +22,8 @@ import {
   markSeen,
   nextTicket,
   reopenSession,
+  removeConductor,
+  restoreConductor,
   seenAtOf,
   setRouting,
   setSessionIcon,
@@ -252,5 +254,91 @@ describe('seen: when the person last looked at a chat', () => {
     expect(seenAtOf(db, x)).toBe(1000)
     markSeen(db, x, 2000)
     expect(seenAtOf(db, x)).toBe(2000)
+  })
+})
+
+describe('removing a Conductor', () => {
+  const title = (id: string): string | null =>
+    (db.prepare('SELECT title FROM chats WHERE id = ?').get(id) as { title: string | null }).title
+  const setup = (): { main: string; a: string; b: string; plain: string } => {
+    const main = enableConductor(db, 'w1', { makeMain: () => addChat('w1') }).chatId
+    const a = addChat('w1', 'Fix the header')
+    const b = addChat('w1', 'Old work')
+    const plain = addChat('w1', 'My own chat')
+    connectChat(db, 'w1', a)
+    connectChat(db, 'w1', b)
+    closeSession(db, b, 5)
+    return { main, a, b, plain }
+  }
+
+  it('ends it: no Main, agents let go with their tickets, chats and titles kept apart from Main', () => {
+    const { main, a, b, plain } = setup()
+    const snap = removeConductor(db, 'w1', { now: 9, renameMainTo: 'Earlier Conductor (Dec 1)' })
+    expect(snap).toEqual({
+      workspaceId: 'w1',
+      mainChatId: main,
+      mainTitle: 'Main',
+      agentIds: [a, b],
+      at: 9
+    })
+    expect(getConductor(db, 'w1')).toBeNull()
+    expect(conductorOfMain(db, main)).toBeNull()
+    expect(conductorOfWorker(db, a)).toBeNull()
+    // Every chat is still there; nothing is deleted.
+    expect((db.prepare('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n).toBe(4)
+    expect(title(main)).toBe('Earlier Conductor (Dec 1)')
+    expect(title(plain)).toBe('My own chat')
+    // Tickets and the closed mark stay with them, as a disconnect does.
+    const rows = db
+      .prepare('SELECT id, ticketNumber, conductorClosedAt, conductorParentId FROM chats WHERE id IN (?, ?)')
+      .all(a, b) as { id: string; ticketNumber: number; conductorClosedAt: number | null; conductorParentId: string | null }[]
+    expect(rows.map((r) => [r.ticketNumber, r.conductorClosedAt, r.conductorParentId])).toEqual([
+      [101, null, null],
+      [102, 5, null]
+    ])
+    // The phone's marks: nothing is a Main or an agent any more.
+    expect(conductorMarks(db).size).toBe(0)
+    // Another project's Conductor is untouched.
+    expect(removeConductor(db, 'w2')).toBeNull()
+  })
+
+  it('Undo puts back the same Main, its title and its agents', () => {
+    const { main, a, b } = setup()
+    const snap = removeConductor(db, 'w1', { renameMainTo: 'Earlier Conductor (Dec 1)' })!
+    expect(restoreConductor(db, snap)).toBe(true)
+    expect(getConductor(db, 'w1')?.chatId).toBe(main)
+    expect(title(main)).toBe('Main')
+    expect(listSessions(db, 'w1', { includeClosed: true }).map((r) => [r.chatId, r.ticket])).toEqual([
+      [a, 101],
+      [b, 102]
+    ])
+    expect(listSessions(db, 'w1').map((r) => r.chatId)).toEqual([a])
+  })
+
+  it('a fresh Conductor started since wins over a late Undo; a deleted Main cannot come back', () => {
+    const { a } = setup()
+    const snap = removeConductor(db, 'w1')!
+    const fresh = enableConductor(db, 'w1', { makeMain: () => addChat('w1') })
+    expect(fresh.chatId).not.toBe(snap.mainChatId)
+    expect(restoreConductor(db, snap)).toBe(false)
+    expect(getConductor(db, 'w1')?.chatId).toBe(fresh.chatId)
+    // The old agents are free to be connected to the new one.
+    expect(listUnlinked(db, 'w1').map((c) => c.chatId)).toContain(a)
+
+    const snap2 = removeConductor(db, 'w1')!
+    db.prepare('DELETE FROM chats WHERE id = ?').run(snap2.mainChatId)
+    expect(restoreConductor(db, snap2)).toBe(false)
+    expect(getConductor(db, 'w1')).toBeNull()
+  })
+
+  it('an agent connected elsewhere meanwhile is left where it is', () => {
+    const { a, b } = setup()
+    const snap = removeConductor(db, 'w1')!
+    db.prepare('UPDATE chats SET conductorParentId = ? WHERE id = ?').run('other', b)
+    expect(restoreConductor(db, snap)).toBe(true)
+    expect(conductorOfWorker(db, a)?.workspaceId).toBe('w1')
+    expect(
+      (db.prepare('SELECT conductorParentId AS p FROM chats WHERE id = ?').get(b) as { p: string }).p
+    ).toBe('other')
   })
 })

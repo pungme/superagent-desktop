@@ -6,7 +6,7 @@
  * second answer. Pure rules: the key of a question, which agent's ask a relayed copy is, what a copy
  * shows, and whether a click may still answer. main/ask-ledger.ts keeps the records.
  */
-import type { ChoiceSpec } from './ask-block'
+import { extractAsk, type ChoiceSpec } from './ask-block'
 
 /** Lowercase, plain spaces, no quotes or markdown: how two copies of one sentence compare. */
 export function norm(s: string | undefined): string {
@@ -271,6 +271,81 @@ export function choiceIn(text: string, spec: ChoiceSpec): string[] {
   return []
 }
 
+/**
+ * The options a message PICKS: the whole message is one label, or several joined by ", " (how a
+ * multi-select is sent). Anything else (a follow-up, a question back, a quote with words) picks
+ * nothing (2026-12-01 #109: "what are the 27 columns?" settled the copy as answered).
+ */
+export function optionPick(text: string, spec: ChoiceSpec): string[] {
+  const picked = choiceIn(text, spec)
+  return picked.length && norm(text) === norm(picked.join(', ')) ? picked : []
+}
+
+/**
+ * The agent itself closed its question: its status line says DONE, or it says the question no
+ * longer stands ("no need to choose", "I went with B", "ignore my question").
+ */
+export function resolvesAsk(agentText: string): boolean {
+  const t = agentText.replace(/```[\s\S]*?```/g, ' ')
+  if (/^\s*\**DONE\**\s*\.?\s*$/m.test(t)) return true
+  return /\b(no need (for you )?to (choose|pick|decide|answer)|(the|my) question (is )?(moot|no longer (applies|stands|matters))|ignore (the|my) (earlier |last )?question|never ?mind (the|my) question|i (went|'ll go|will go) with (option )?[a-z0-9])\b/i.test(
+    t
+  )
+}
+
+/** A chat message as the rule reads it, oldest first. */
+export interface ThreadRow {
+  kind: 'user' | 'assistant'
+  text: string
+  at: number
+  /** One of Superagent's own notices (`[Superagent] …`): never the person. */
+  notice?: boolean
+}
+
+/** One ask in a chat and what became of it. */
+export interface ThreadAsk {
+  spec: ChoiceSpec
+  at: number
+  /** The message that holds it. */
+  text: string
+  /** The person's message that PICKED its options, when there is one. */
+  answerText?: string
+  /** Why it is no longer open: an option was picked, the agent asked something new, or the agent
+   *  said it is done / the question no longer stands. Absent = still open. */
+  closed?: 'answer' | 'superseded' | 'resolved'
+}
+
+/**
+ * Every ask block in a chat and whether it is still open. Only a pick, a newer ask, or the agent
+ * closing it closes it: the person's follow-ups and questions back leave it open (they are talk
+ * around the question, not its answer).
+ */
+export function askThread(rows: ThreadRow[]): ThreadAsk[] {
+  const out: ThreadAsk[] = []
+  let open: ThreadAsk | null = null
+  for (const r of rows) {
+    if (r.kind === 'assistant') {
+      const spec = r.text.includes('```ask') ? extractAsk(r.text) : null
+      if (spec) {
+        if (open) open.closed = 'superseded'
+        open = { spec, at: r.at, text: r.text }
+        out.push(open)
+      } else if (open && resolvesAsk(r.text)) {
+        open.closed = 'resolved'
+        open = null
+      }
+    } else if (open && !r.notice) {
+      const picked = optionPick(r.text, open.spec)
+      if (picked.length) {
+        open.answerText = r.text.trim()
+        open.closed = 'answer'
+        open = null
+      }
+    }
+  }
+  return out
+}
+
 /** What happened to a question. `set aside` is "Not now": nothing was sent, it may still be answered. */
 export interface AskRecord {
   /** The labels picked, or the person's own words. */
@@ -345,8 +420,9 @@ export function askView(args: {
   if (answered) return told(answered)
   if (source) {
     if (!source.open) {
-      if (source.answerText != null)
-        return { state: 'answered', choice: choiceIn(source.answerText, spec), via: 'agent', agent }
+      // Answered only by a message that PICKED its options; anything else closed it otherwise.
+      const picked = source.answerText != null ? choiceIn(source.answerText, spec) : []
+      if (picked.length) return { state: 'answered', choice: picked, via: 'agent', agent }
       return { state: 'gone', agent }
     }
     if (recs.length) return told(recs[0])

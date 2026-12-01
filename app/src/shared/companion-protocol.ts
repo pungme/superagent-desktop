@@ -347,7 +347,13 @@ export interface WireMachine {
    * the phone looked at this Conductor chat (opened an agent, kept its card open a few seconds, or
    * Main), so a finished agent can close once seen. Answers `{}`; a Mac from before answers
    * not-found and the phone ignores it.
-   * 10 = custom groups in the agents list (2026-12-01, shared/agent-groups.ts): `conductor.get` carries
+   * 10 = removing a project's Conductor (2026-12-01, shared/conductor-remove.ts):
+   * `conductor.removePreview` {workspaceId} answers `{name, agents, running: [{chatId, title, ref}]}`
+   * for the confirm sheet; `conductor.remove` {workspaceId} answers `{running}` (Main stops, its agents
+   * become ordinary chats and keep running, nothing is deleted); `conductor.restore` {workspaceId} is
+   * the Undo, for a few minutes after (`{restored: false}` once it can no longer be). The phone offers
+   * Remove only from a Mac at 10 or later.
+   * 11 = custom groups in the agents list (2026-12-01, shared/agent-groups.ts): `conductor.get` carries
    * `groups` ([{id, name, icon?, by: 'person'|'conductor', at, members: [chatId]}]) and each session its
    * `group` id. List order: Needs you (always, grouped or not), then the groups oldest first (inside each
    * the state order, then the newest activity), then the state groups. `conductor.group` {workspaceId,
@@ -500,6 +506,9 @@ export type RpcMethod =
   | 'conductor.get'
   | 'conductor.routing'
   | 'conductor.enable'
+  | 'conductor.removePreview'
+  | 'conductor.remove'
+  | 'conductor.restore'
   | 'conductor.messages'
   | 'conductor.send'
   | 'conductor.seen'

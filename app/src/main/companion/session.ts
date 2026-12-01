@@ -11,6 +11,7 @@ import { eventsAfter, logDiverged, tailStart } from './log'
 import { PhoneQuiet } from '../../shared/quiet-turns'
 import { draftOf, saveDraft } from '../drafts'
 import { savePhoneDiagnostic } from './phone-diagnostics'
+import { connLog } from './conn-log'
 import { handleRpc, listTree, listChats } from './rpc'
 import { openPanes } from '../browser'
 import { wireBrowser } from './index'
@@ -75,6 +76,8 @@ export class ClientConn {
   private pairing = false
   /** `hello` came with this device's token: the key probe alone is not enough for remote control. */
   helloDone = false
+  /** Any frame at all has arrived on this connection. */
+  heard = false
   readonly subs = new Set<string>()
   presenceActive = false
   private closed = false
@@ -88,7 +91,9 @@ export class ClientConn {
     readonly id: string,
     private relay: RelayClient,
     private onAuthed: (conn: ClientConn) => void,
-    private onClosed: (conn: ClientConn) => void
+    private onClosed: (conn: ClientConn) => void,
+    /** Announced right after our link came back: possibly a phone of our previous link. */
+    readonly resumed = false
   ) {}
 
   get authenticated(): boolean {
@@ -191,6 +196,8 @@ export class ClientConn {
 
   async receive(data: string): Promise<void> {
     if (this.closed) return
+    const first = !this.heard
+    this.heard = true
     if (!this.keys) {
       if (!this.identify(data)) {
         // Nobody's key opens this — not our phone. Drop the connection.
@@ -199,6 +206,7 @@ export class ClientConn {
         console.log(
           `[companion] conn ${this.id}: first frame (${data.length} chars) opened by no key; pairing=${!!pend} secretFp=${fp} m=${machineId().slice(0, 8)} frame=${data.slice(0, 24)} devices=${allDeviceKeys().length}`
         )
+        connLog(`conn ${this.id}: first frame opened by no key (pairing=${!!pend}); closed`)
         this.close()
         return
       }
@@ -211,6 +219,7 @@ export class ClientConn {
       console.log(
         `[companion] conn ${this.id}: frame from ${this.deviceId ?? 'pairing'} did not open (${data.length} chars) — closing`
       )
+      connLog(`conn ${this.id}: frame from ${this.deviceId ?? 'pairing'} did not open; closed`)
       this.close()
       return
     }
@@ -218,6 +227,20 @@ export class ClientConn {
     try {
       frame = JSON.parse(plain)
     } catch {
+      return
+    }
+    // A phone the relay kept from our previous link (it stays attached when a newer link of ours
+    // replaces one it never saw close: wake, unlock, a network change) is announced to us as if
+    // new. It pinned that link's salt, so it can read nothing this connection sends: it sat on
+    // "Live" with every reply dropped until its ping gave up a minute later, while what it sent
+    // meanwhile still ran here. A phone that really arrives says hello (a presence `req` can come
+    // just before it on a fresh socket, so this is only for the kept ones). Close it: it
+    // reconnects at once and says hello. Its frame is not acted on.
+    if (first && this.resumed && !this.pairing && frame.t !== 'hello') {
+      connLog(
+        `conn ${this.id}: ${this.deviceId} kept from our previous link spoke with '${frame.t}': asked to reconnect`
+      )
+      this.close()
       return
     }
     // Anything at all from the phone, a ping included, is it still being there.
@@ -279,6 +302,9 @@ export class ClientConn {
 
     if (frame.t === 'hello') {
       if (frame.v !== PROTOCOL_VERSION) {
+        connLog(
+          `conn ${this.id}: ${this.deviceId} hello with protocol ${frame.v} (${frame.app ?? '?'}): bye version`
+        )
         this.send({ t: 'bye', reason: 'version' })
         this.close()
         return
@@ -288,10 +314,14 @@ export class ClientConn {
         frame.device !== this.deviceId ||
         !tokenMatches(this.deviceId, frame.token)
       ) {
+        connLog(
+          `conn ${this.id}: hello from ${frame.device} (${frame.app ?? '?'}) refused: unauthorized`
+        )
         this.send({ t: 'bye', reason: 'unauthorized' })
         this.close()
         return
       }
+      connLog(`conn ${this.id}: ${this.deviceId} welcomed (${frame.app ?? '?'})`)
       this.helloDone = true
       touchDevice(this.deviceId)
       this.send({ t: 'welcome', machine: machineInfo(), tree: listTree(), chats: listChats() })
@@ -449,6 +479,6 @@ export function machineInfo(): WireMachine {
     // "Control this Mac" from this and from nothing else.
     ...(remoteControlOn() ? { remoteControl: true } : {}),
     // The Conductor methods this build answers (see WireMachine.conductor).
-    conductor: 10
+    conductor: 11
   }
 }

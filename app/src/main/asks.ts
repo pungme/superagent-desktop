@@ -5,8 +5,8 @@
  * only way a click answers: claimed first, so a stale copy never sends a second answer).
  */
 import { ipcMain } from 'electron'
-import { extractAsk, type ChoiceSpec } from '../shared/ask-block'
-import type { AskVia } from '../shared/ask-link'
+import { type ChoiceSpec } from '../shared/ask-block'
+import { askThread, type AskVia, type ThreadRow } from '../shared/ask-link'
 import { createAskLedger, type AskInChat, type AskRequest, type LedgerData } from './ask-ledger'
 import { conductorOfMain, conductorOfWorker, listSessions } from './conductor-store'
 import { getDb, kvGet, kvSet, tailChatTexts } from './store'
@@ -29,35 +29,46 @@ export function setAskChangedProbe(fn: (workspaceId: string) => void): void {
 
 const asksCache = new Map<string, { at: number; asks: AskInChat[] }>()
 
-/** The ask blocks in a chat's last messages, each with the first real message after it. */
+/** A chat's message rows as the ask rule reads them (user / assistant, Superagent's notices marked). */
+export function threadRows(rows: { ts: number; kind: string; data: string }[]): ThreadRow[] {
+  const out: ThreadRow[] = []
+  for (const row of rows) {
+    if (row.kind !== 'user' && row.kind !== 'assistant') continue
+    let d: { kind?: string; text?: string; source?: string }
+    try {
+      d = JSON.parse(row.data)
+    } catch {
+      continue
+    }
+    const text = d.text ?? ''
+    if (!text.trim()) continue
+    out.push({
+      kind: row.kind,
+      text,
+      at: row.ts,
+      ...(row.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(text))
+        ? { notice: true }
+        : {})
+    })
+  }
+  return out
+}
+
+/** The ask blocks in a chat's last messages and what became of each. */
 export function asksInChat(chatId: string): AskInChat[] {
   const hit = asksCache.get(chatId)
   const now = Date.now()
   if (hit && now - hit.at < 3_000) return hit.asks
-  const out: AskInChat[] = []
+  let out: AskInChat[] = []
   try {
-    let open: AskInChat | null = null
-    for (const row of tailChatTexts(chatId, TAIL)) {
-      let d: { kind?: string; text?: string; source?: string }
-      try {
-        d = JSON.parse(row.data)
-      } catch {
-        continue
-      }
-      const text = d.text ?? ''
-      if (d.kind === 'assistant') {
-        const spec = text.includes('```ask') ? extractAsk(text) : null
-        if (spec) {
-          open = { spec, at: row.ts }
-          out.push(open)
-        } else if (text.trim()) open = null
-      } else if (d.kind === 'user' && open && open.nextText == null) {
-        // Superagent's own notices are not an answer.
-        if (d.source === 'superagent' || /^\s*\[Superagent\]/.test(text)) continue
-        open.nextText = text.trim()
-        open = null
-      }
-    }
+    // One rule for every copy (shared/ask-link.ts `askThread`): only a pick, a newer ask or the
+    // agent closing it closes a question; follow-ups and questions back leave it open.
+    out = askThread(threadRows(tailChatTexts(chatId, TAIL))).map((a) => ({
+      spec: a.spec,
+      at: a.at,
+      ...(a.answerText != null ? { nextText: a.answerText } : {}),
+      ...(a.closed ? { closed: a.closed } : {})
+    }))
   } catch {
     // the store is gone (quitting)
   }

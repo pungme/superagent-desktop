@@ -232,3 +232,23 @@ describe('a copy with no time (newer assistant ids carry none, 2026-12-01 #224)'
     expect((await l.answer(req, 'Yes, merge and deploy', { via: 'chat' })).ok).toBe(false)
   })
 })
+
+describe('#109: follow-ups leave the question open in the ledger too', () => {
+  it('no pick in the agent chat: the copy stays open and a click still answers it once', async () => {
+    const w = world()
+    // The agent's chat as main reads it: asked, then two follow-ups (no pick); still its open ask.
+    w.chats.w[0].nextText = undefined
+    const l = w.make()
+    expect(l.viewOf(copy).state).toBe('open')
+    expect(l.viewOf(card).state).toBe('open')
+    expect((await l.answer(copy, 'Not yet', { via: 'chat' })).ok).toBe(true)
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'Not yet' }])
+  })
+
+  it('the agent moved on with a newer ask: the old copy is "No longer open", never "Answered"', () => {
+    const w = world()
+    w.chats.w[0].closed = 'superseded'
+    w.setOpen(undefined)
+    expect(w.make().viewOf(copy).state).toBe('gone')
+  })
+})

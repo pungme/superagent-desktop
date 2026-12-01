@@ -1028,6 +1028,26 @@ app.whenReady().then(async () => {
     }
   )
 
+  // Right-click (or ⋯) a card in the sidebar's Conductor section.
+  // Also the Conductor view's header menu (`where` 'view': it is open already).
+  ipcMain.on('conductor:card-menu', (e, wsId: unknown, where: unknown, rawAt: unknown) => {
+    const a = rawAt as { x?: unknown; y?: unknown } | null | undefined
+    const at =
+      a && Number.isFinite(a.x) && Number.isFinite(a.y)
+        ? { x: Number(a.x), y: Number(a.y) }
+        : undefined
+    const win = BrowserWindow.fromWebContents(e.sender)
+    if (!win || typeof wsId !== 'string' || !getConductor(getDb(), wsId)) return
+    const send = (action: string): void =>
+      win.webContents.send('workspace:menu-action', { action, id: wsId, path: '' })
+    popupMenu(win, [
+      { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
+      { label: 'Conductor Settings…', click: () => send('conductor-settings') },
+      { type: 'separator' },
+      { label: 'Remove Conductor…', click: () => send('remove-conductor') }
+    ], at)
+  })
+
   // Right-click a project row in the sidebar. Worktree chats are the point —
   // a sibling conversation on a fresh git worktree of the project, so two lines
   // of work don't step on each other's files. Only offered for a real repo.
@@ -1056,6 +1076,8 @@ app.whenReady().then(async () => {
               // The app's own one-step modal (StartConductorModal), not a system alert.
               click: () => send('start-conductor')
             },
+        // The app's own confirm sheet (RemoveConductorSheet) says what stays and what stops.
+        { label: 'Remove Conductor…', visible: !!conductor, click: () => send('remove-conductor') },
         { label: 'Rename…', click: () => send('rename') }
       ]
       // This row IS the conversation that works in the folder — it has no row of

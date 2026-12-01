@@ -142,6 +142,7 @@ import {
 import { broadcastToWindows } from './util'
 import {
   forgetAsksOf,
+  threadRows,
   ledger as askLedger,
   registerAskIpc,
   setAskChangedProbe,
@@ -192,7 +193,7 @@ import { conductorPrompt } from '../shared/conductor'
 import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { withAskRef } from '../shared/ask-link'
+import { askThread, withAskRef } from '../shared/ask-link'
 import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
@@ -2049,20 +2050,15 @@ function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskIma
   let images: AskImage[] | undefined
   try {
     let asking = ''
-    for (const e of tailChatEvents(chatId, 40).reverse()) {
-      let d: { kind?: string; text?: string }
-      try {
-        d = JSON.parse(e.data)
-      } catch {
-        continue
-      }
-      if (d.kind === 'user') break
-      if (d.kind === 'assistant' && d.text) {
-        // Only an ask block asks the person: a plain-text question is not Needs you (2026-11-30).
-        ask = pendingAsk(d.text) ?? undefined
-        if (ask) asking = d.text
-        break
-      }
+    // The agent's open question by the one rule (shared/ask-link.ts `askThread`): a follow-up or a
+    // question back from the person leaves it open (2026-12-01 #109: "what are the 27 columns?"
+    // was taken as its answer). A newer ask, a pick, a recorded click / "Other…" or the agent
+    // saying it is done closes it.
+    const thread = askThread(threadRows(tailChatTexts(chatId, 120)))
+    const last = thread[thread.length - 1]
+    if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
+      ask = pendingAsk(last.text) ?? undefined
+      if (ask) asking = last.text
     }
     if (ask) {
       // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
@@ -4184,10 +4180,20 @@ import {
   disconnectChat,
   enableConductor,
   getConductor,
+  removeConductor,
+  restoreConductor,
   setKeepOff,
-  setRouting
+  setRouting,
+  type RemovedConductor
 } from './conductor-store'
-import type { ConductorRouting, MainBehind } from '../shared/conductor'
+import { agentRef, type ConductorRouting, type MainBehind } from '../shared/conductor'
+import {
+  FORMER_MAINS_KEY,
+  REMOVE_KEEP_MS,
+  endedTitle,
+  parseFormerMains,
+  type RemovePreview
+} from '../shared/conductor-remove'
 
 export interface ConductorState {
   chatId: string
@@ -4238,13 +4244,135 @@ export function setConductorRouting(workspaceId: string, mode: 'auto' | 'confirm
   return true
 }
 
+/** Chats that were a Main of this project once: never adopted as agents of a new Conductor. */
+function formerMainsOf(workspaceId: string): string[] {
+  try {
+    return parseFormerMains(kvGet(FORMER_MAINS_KEY))[workspaceId] ?? []
+  } catch {
+    return []
+  }
+}
+function setFormerMain(workspaceId: string, chatId: string, on: boolean): void {
+  try {
+    const all = parseFormerMains(kvGet(FORMER_MAINS_KEY))
+    const ids = new Set(all[workspaceId] ?? [])
+    if (on) ids.add(chatId)
+    else ids.delete(chatId)
+    if (ids.size) all[workspaceId] = [...ids]
+    else delete all[workspaceId]
+    kvSet(FORMER_MAINS_KEY, JSON.stringify(all))
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+
+/**
+ * A Conductor is started (Mac or phone): a fresh Main, always. A Main from an earlier Conductor of
+ * the project stays an ordinary chat with its history and is never adopted as an agent.
+ */
+function enableFresh(workspaceId: string, adopt: string[]): void {
+  const former = new Set(formerMainsOf(workspaceId))
+  enableConductor(getDb(), workspaceId, {
+    adoptChatIds: adopt.filter((id) => !former.has(id)),
+    makeMain: () => createChat(workspaceId)
+  })
+}
+
+/** Removals Undo can still put back, by project. */
+const removed = new Map<string, RemovedConductor>()
+
+/** What the confirm sheet says: the project, its open agents, and which of them run now. */
+export function conductorRemovePreview(workspaceId: string): RemovePreview | null {
+  const db = getDb()
+  const w = getWorkspace(workspaceId)
+  if (!w || !getConductor(db, workspaceId)) return null
+  const live = listSessions(db, workspaceId, { includeClosed: false })
+  const running = live
+    .filter((r) => isGenerating(r.chatId) || stateOfRow(r) === 'working')
+    .map((r) => ({
+      chatId: r.chatId,
+      title: r.title || 'Untitled',
+      ref: agentRef({ title: r.title, ticket: r.ticket, key: keyOf(r.chatId, r.title) })
+    }))
+  return { workspaceId, name: w.name, agents: live.length, running }
+}
+
+/**
+ * Remove a project's Conductor (the sidebar card, the Conductor view, Settings, ⌘K, the phone):
+ * stop Main's agent (with it go the Conductor's tools and every watcher, which all look the
+ * Conductor up), let its agents go as ordinary chats of the project, and keep the rest. Running
+ * agents are not touched: their processes go on and finish their turn as plain chats. Nothing is
+ * deleted: chats, worktrees and branches stay. `conductorRestore` undoes it.
+ */
+export async function conductorRemove(
+  workspaceId: string
+): Promise<{ ok: boolean; running: number; error?: string }> {
+  const db = getDb()
+  const preview = conductorRemovePreview(workspaceId)
+  if (!preview) return { ok: false, running: 0, error: 'no Conductor in this project' }
+  const agents = listSessions(db, workspaceId, { includeClosed: true }).map((r) => r.chatId)
+  const snap = removeConductor(db, workspaceId, { renameMainTo: endedTitle() })
+  if (!snap) return { ok: false, running: 0, error: 'no Conductor in this project' }
+  removed.set(workspaceId, snap)
+  setTimeout(() => {
+    if (removed.get(workspaceId) === snap) removed.delete(workspaceId)
+  }, REMOVE_KEEP_MS).unref?.()
+  setFormerMain(workspaceId, snap.mainChatId, true)
+  // Held spawns never started: out of the queue (their brief stays kept for an Undo).
+  for (const id of agents) spawnQueue.drop(id)
+  // Main stops; its tools are registered per process, so they go with it. A later message to the
+  // old chat starts a plain agent (conductorOfMain is null now).
+  try {
+    // Ended, not interrupted: an interrupt can leave the process alive once it is forgotten.
+    const { findSessionByChat, stopAgent } = await import('./agent')
+    for (let s = findSessionByChat(snap.mainChatId), n = 0; s && n < 4; s = findSessionByChat(snap.mainChatId), n++)
+      stopAgent(s.id, 'conductor removed', { quiet: true })
+  } catch {
+    // no agent module (a unit test): nothing runs
+  }
+  void import('./agent-log')
+    .then(({ agentLog }) =>
+      agentLog(
+        'conductor-remove',
+        workspaceId.slice(0, 8),
+        `main=${snap.mainChatId.slice(0, 8)} agents=${snap.agentIds.length} running=${preview.running.length}`
+      )
+    )
+    .catch(() => undefined)
+  sentState.delete(snap.mainChatId)
+  changed(workspaceId)
+  void import('./companion')
+    .then(({ pushChats }) => pushChats())
+    .catch(() => undefined)
+  return { ok: true, running: preview.running.length }
+}
+
+/** Undo a removal: the same Main and agents, as they were. False when it can no longer be. */
+export function conductorRestore(workspaceId: string): boolean {
+  const snap = removed.get(workspaceId)
+  if (!snap) return false
+  const ok = restoreConductor(getDb(), snap)
+  removed.delete(workspaceId)
+  if (!ok) return false
+  setFormerMain(workspaceId, snap.mainChatId, false)
+  // Held spawns of its agents wait again.
+  restoreHeldSpawns()
+  void import('./agent-log')
+    .then(({ agentLog }) =>
+      agentLog('conductor-remove', workspaceId.slice(0, 8), 'undone: Conductor restored')
+    )
+    .catch(() => undefined)
+  changed(workspaceId)
+  void import('./companion')
+    .then(({ pushChats }) => pushChats())
+    .catch(() => undefined)
+  return true
+}
+
 /** Start a Conductor in a project from the phone (a clean Main, or connecting its chats). */
 export function conductorEnableFor(workspaceId: string, adopt: string[]): ConductorState | null {
   if (!getWorkspace(workspaceId)) return null
-  enableConductor(getDb(), workspaceId, {
-    adoptChatIds: adopt,
-    makeMain: () => createChat(workspaceId)
-  })
+  enableFresh(workspaceId, adopt)
   backfillSessionRecords(workspaceId)
   changed(workspaceId)
   return stateOf(workspaceId)
@@ -4684,14 +4812,19 @@ export function registerConductorIpc(): void {
   ipcMain.handle('conductor:enable', (_e, ws: string, adopt: unknown) => {
     const workspaceId = String(ws)
     if (!getWorkspace(workspaceId)) return null
-    enableConductor(getDb(), workspaceId, {
-      adoptChatIds: Array.isArray(adopt) ? adopt.map(String) : [],
-      makeMain: () => createChat(workspaceId)
-    })
+    enableFresh(workspaceId, Array.isArray(adopt) ? adopt.map(String) : [])
     backfillSessionRecords(workspaceId)
     changed(workspaceId)
     return stateOf(workspaceId)
   })
+  // Remove a project's Conductor (one confirm sheet in the window), and its Undo.
+  ipcMain.handle('conductor:remove-preview', (_e, ws: string) =>
+    conductorRemovePreview(String(ws))
+  )
+  ipcMain.handle('conductor:remove', (_e, ws: string) => conductorRemove(String(ws)))
+  ipcMain.handle('conductor:restore', (_e, ws: string) => conductorRestore(String(ws)))
+  // Chats that were an earlier Conductor's Main: the start sheet does not offer them as agents.
+  ipcMain.handle('conductor:former-mains', (_e, ws: string) => formerMainsOf(String(ws)))
   ipcMain.handle('conductor:set-routing', (_e, ws: string, mode: unknown) => {
     setRouting(getDb(), String(ws), mode === 'auto' ? 'auto' : 'confirm')
     changed(String(ws))

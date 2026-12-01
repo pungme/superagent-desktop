@@ -1406,6 +1406,10 @@ export function stopAllSimStreams(): void {
  * its own that outlives the app; one already shut down only makes simctl say so.
  */
 export function shutDownSimulatorsOnQuit(): void {
+  // A test instance (COVE_USER_DATA, e.g. COVE_PERF_DATA on a copy of the real stores) carries the
+  // real app's list of who owns which simulator, and on its quit shut down the simulators live
+  // agents were using (2026-12-01: every quit of a real-data spec took the running agents' devices).
+  if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return
   const udids = simulatorsToShutDown(
     simOwners.entries().map(([udid]) => udid),
     simByChat.values()

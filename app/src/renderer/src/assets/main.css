@@ -19466,6 +19466,22 @@ button.easy-run-agent {
   border-radius: 50%;
   background: #3ecf8e;
 }
+/* The crumb is the Conductor view's header menu (Conductor Settings… · Remove Conductor…). */
+.workspace-conductor-menu {
+  -webkit-app-region: no-drag;
+  background: transparent;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.workspace-conductor-menu:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--text-primary);
+}
+.workspace-conductor-caret {
+  flex: none;
+  opacity: 0.65;
+}
 /* Cards white on a quieter column, as the mockup has them. */
 .split-main.conductor .split-side.desk .desk-card {
   background: var(--bg-panel);

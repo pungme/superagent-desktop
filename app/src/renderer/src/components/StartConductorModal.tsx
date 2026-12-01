@@ -26,9 +26,15 @@ export function StartConductorModal({
     return () => exit()
   }, [enter, exit])
   useEffect(() => {
-    void window.cove
-      .chatList(workspaceId)
-      .then((cs) => setExisting(cs.filter((c) => !c.incognito && c.title).map((c) => c.id)))
+    // An earlier Conductor's own chat (kept, with its history) is never one of the new one's agents.
+    void Promise.all([
+      window.cove.chatList(workspaceId),
+      window.cove.conductorFormerMains(workspaceId).catch(() => [] as string[])
+    ]).then(([cs, former]) =>
+      setExisting(
+        cs.filter((c) => !c.incognito && c.title && !former.includes(c.id)).map((c) => c.id)
+      )
+    )
   }, [workspaceId])
   useEffect(() => {
     const k = (e: KeyboardEvent): void => {

@@ -1524,6 +1524,23 @@ export interface CoveApi {
   ) => Promise<{ moved: { chatId: string; account: string }[]; error?: string }>
   conductorAnswer: (workspaceId: string, requestId: string, approve: boolean) => Promise<boolean>
   conductorEnable: (workspaceId: string, adoptChatIds: string[]) => Promise<ConductorState | null>
+  /** Removing a project's Conductor (shared/conductor-remove.ts): what the confirm sheet says. */
+  conductorRemovePreview: (
+    workspaceId: string
+  ) => Promise<import('../shared/conductor-remove').RemovePreview | null>
+  conductorRemove: (
+    workspaceId: string
+  ) => Promise<{ ok: boolean; running: number; error?: string }>
+  /** Undo a removal (for a few minutes after it). */
+  conductorRestore: (workspaceId: string) => Promise<boolean>
+  /** Chats that were a Main of an earlier Conductor of this project. */
+  conductorFormerMains: (workspaceId: string) => Promise<string[]>
+  /** The sidebar Conductor card's menu (right-click or ⋯), drawn by ContextMenu. */
+  conductorCardMenu: (
+    workspaceId: string,
+    where?: 'sidebar' | 'view',
+    at?: { x: number; y: number }
+  ) => void
   conductorSetRouting: (workspaceId: string, mode: 'confirm' | 'auto') => Promise<void>
   conductorConnect: (workspaceId: string, chatId: string) => Promise<number | null>
   conductorClose: (workspaceId: string, chatId: string) => Promise<void>
@@ -2381,6 +2398,12 @@ const cove: CoveApi = {
   conductorAnswer: (ws, requestId, approve) =>
     ipcRenderer.invoke('conductor:answer', ws, requestId, approve),
   conductorEnable: (ws, adopt) => ipcRenderer.invoke('conductor:enable', ws, adopt),
+  conductorRemovePreview: (ws) => ipcRenderer.invoke('conductor:remove-preview', ws),
+  conductorRemove: (ws) => ipcRenderer.invoke('conductor:remove', ws),
+  conductorRestore: (ws) => ipcRenderer.invoke('conductor:restore', ws),
+  conductorFormerMains: (ws) => ipcRenderer.invoke('conductor:former-mains', ws),
+  conductorCardMenu: (ws, where, at) =>
+    ipcRenderer.send('conductor:card-menu', ws, where ?? 'sidebar', at ?? null),
   conductorSetRouting: (ws, mode) => ipcRenderer.invoke('conductor:set-routing', ws, mode),
   conductorConnect: (ws, chatId) => ipcRenderer.invoke('conductor:connect', ws, chatId),
   conductorClose: (ws, chatId) => ipcRenderer.invoke('conductor:close', ws, chatId),

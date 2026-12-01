@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   askRef,
   askSig,
+  askThread,
   askView,
+  optionPick,
   parseAskRef,
   withAskRef,
   choiceIn,
@@ -12,7 +14,8 @@ import {
   mayAnswer,
   settledLine,
   stripRelayLead,
-  type SourceAsk
+  type SourceAsk,
+  type ThreadRow
 } from './ask-link'
 import type { ChoiceSpec } from './ask-block'
 
@@ -285,5 +288,104 @@ describe('a relay named by its ticket key instead of #N (the prompt since 2026-1
     expect(leadKey(c.question)).toBe('WD-231')
     expect(stripRelayLead(c.question!, a.title)).toBe(OWN.question)
     expect(matchRelayed(c, [b, a])?.chatId).toBe('w123')
+  })
+})
+
+// 2026-12-01, WePush #109 "WD-79 Creators discovery": the person never picked, only wrote two other
+// messages to #109; the Conductor's copy read "Answered in #109's chat".
+const ASK109: ChoiceSpec = {
+  question: 'Which database plan with every feature kept?',
+  options: [
+    {
+      label: 'A: 23 columns',
+      hint: 'sender, decline reason, counters, answer time as events in the activity log'
+    },
+    { label: 'B: 27 columns', hint: 'those four stay as columns; simplest code' }
+  ]
+}
+const askMsg = (q: ChoiceSpec): string =>
+  'Still open:\n- The database plan.\n\nNEEDS YOU: pick the database plan.\n\n```ask\n' +
+  JSON.stringify(q) +
+  '\n```'
+
+describe('#109: only a pick answers a question (askThread)', () => {
+  const rows = (...more: ThreadRow[]): ThreadRow[] => [
+    { kind: 'assistant', text: askMsg(ASK109), at: 1000 },
+    ...more
+  ]
+  const followUps: ThreadRow[] = [
+    { kind: 'user', text: 'will we spam advertiser with this or we bundle it', at: 2000 },
+    {
+      kind: 'assistant',
+      text: 'The mail\'s own text says "only once until read". Checking that against the code:',
+      at: 2100
+    },
+    { kind: 'user', text: 'what are the 27 columns?', at: 3000 },
+    { kind: 'assistant', text: 'The 27 columns are: id, sender, …', at: 3100 }
+  ]
+
+  it('ask → two unrelated messages from the person → still open, on both copies', () => {
+    const t = askThread(rows(...followUps))
+    expect(t).toHaveLength(1)
+    expect(t[0].closed).toBeUndefined()
+    expect(t[0].answerText).toBeUndefined()
+    // The Conductor's relayed copy, from the agent's chat as main reads it:
+    const agent = { chatId: 'w109', ticket: 109, title: 'WD-79 Creators discovery' }
+    const copy = { ...ASK109, question: `WD-79 Creators discovery: ${ASK109.question}` }
+    expect(askView({ spec: copy, at: 1500, source: { agent, at: 1000, open: true } }).state).toBe(
+      'open'
+    )
+    // The agent's own copy in its chat:
+    expect(askView({ spec: ASK109, at: 1000 }).state).toBe('open')
+  })
+
+  it('a quoted reply or a question naming an option is not a pick', () => {
+    expect(optionPick('what are the 27 columns?', ASK109)).toEqual([])
+    expect(optionPick('B: 27 columns?', ASK109)).toEqual([])
+    expect(optionPick('B: 27 columns', ASK109)).toEqual(['B: 27 columns'])
+  })
+
+  it('the person picking later, after the follow-ups, answers it', () => {
+    const t = askThread(rows(...followUps, { kind: 'user', text: 'B: 27 columns', at: 4000 }))
+    expect(t[0]).toMatchObject({ closed: 'answer', answerText: 'B: 27 columns' })
+  })
+
+  it('a new ask from the agent closes the old one; its DONE or "no need to choose" does too', () => {
+    const newer = askThread(
+      rows(...followUps, {
+        kind: 'assistant',
+        text: askMsg({ ...ASK109, question: 'Plan B then?' }),
+        at: 4000
+      })
+    )
+    expect(newer[0].closed).toBe('superseded')
+    expect(newer[1].closed).toBeUndefined()
+    expect(
+      askThread(rows({ kind: 'assistant', text: 'Shipped with B.\n\nDONE', at: 4000 }))[0].closed
+    ).toBe('resolved')
+    expect(
+      askThread(
+        rows({
+          kind: 'assistant',
+          text: 'No need to choose: the old table already has them.',
+          at: 4000
+        })
+      )[0].closed
+    ).toBe('resolved')
+  })
+
+  it("Superagent's own notices never answer it", () => {
+    const t = askThread(rows({ kind: 'user', text: 'A: 23 columns', at: 2000, notice: true }))
+    expect(t[0].closed).toBeUndefined()
+  })
+
+  it('an agent that is no longer asking but was never answered reads "No longer open", never "Answered"', () => {
+    const agent = { chatId: 'w109', ticket: 109, title: 'WD-79 Creators discovery' }
+    const v = askView({
+      spec: ASK109,
+      at: 1500,
+      source: { agent, at: 1000, open: false, answerText: 'what are the 27 columns?' }
+    })
+    expect(v.state).toBe('gone')
   })
 })

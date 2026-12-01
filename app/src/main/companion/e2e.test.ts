@@ -391,7 +391,7 @@ import {
   type ServerFrame,
   type PairPayload
 } from '../../shared/companion-protocol'
-import { machineId } from './identity'
+import { machineId, signNonce } from './identity'
 import { startCompanionLog } from './log'
 import { startCompanion, stopCompanion, companionState } from './index'
 import { startPairing, decidePairing, pairingBus } from './pairing'
@@ -405,6 +405,9 @@ class FakePhone {
   sealer!: Sealer
   opener!: Opener
   inbox: ServerFrame[] = []
+  /** false: count frames that do not open, as the iOS app drops them, instead of failing. */
+  strict = true
+  unreadable = 0
   waiters: ((f: ServerFrame) => void)[] = []
   constructor(secret: Buffer) {
     const m = machineId()
@@ -418,7 +421,11 @@ class FakePhone {
       const text = d.toString()
       if (text.startsWith('{')) return // relay's own {"t":"offline"} etc.
       const plain = this.opener.open(text)
-      if (plain === null) throw new Error('phone could not decrypt a frame')
+      if (plain === null) {
+        // What a real phone does with a frame it cannot open: drop it.
+        if (!this.strict) return void this.unreadable++
+        throw new Error('phone could not decrypt a frame')
+      }
       const frame = JSON.parse(plain) as ServerFrame
       const w = this.waiters.shift()
       if (w) w(frame)
@@ -861,7 +868,12 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     await phone.until((f) => f.t === 'welcome')
     const before = h.sent.length
     for (const id of ['x1', 'x2'])
-      phone.send({ t: 'req', id, method: 'chat.send', params: { chatId: 'c1', text: 'twice?', localId: 'L-race' } })
+      phone.send({
+        t: 'req',
+        id,
+        method: 'chat.send',
+        params: { chatId: 'c1', text: 'twice?', localId: 'L-race' }
+      })
     await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x1')
     await phone.until((f) => f.t === 'res' && (f as { id?: string }).id === 'x2')
     expect(h.sent.filter((s) => s.localId === 'L-race')).toHaveLength(1)
@@ -1139,6 +1151,78 @@ describe.skipIf(!hasRelay)('desktop ⇄ relay ⇄ phone', () => {
     ).toMatchObject({ ok: false, error: { code: 'bad-params' } })
     expect(h.paneEvents.length).toBe(before)
     h.paneUrl = ''
+    phone.ws.close()
+  })
+
+  it('phones kept by the relay when our link is replaced are asked to reconnect, then welcomed', async () => {
+    // Sleep, a network change, or `kick` on wake / unlock: the Mac dials again
+    // while the relay still holds the old link. The relay keeps the phones and
+    // announces them to the new link, which cannot speak to them (their keys
+    // are pinned to the old link's salt). They used to sit on "Live", every
+    // reply dropped, until their ping gave up a minute later.
+    const hello = { t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/1.0.3' }
+    const silent = new FakePhone(secret)
+    const chatty = new FakePhone(secret)
+    for (const p of [silent, chatty]) {
+      p.strict = false
+      await p.connect()
+      p.send(hello)
+      expect((await p.until((f) => f.t === 'welcome')).t).toBe('welcome')
+    }
+    const closed = (p: FakePhone): Promise<{ code: number; at: number }> =>
+      new Promise((r) => p.ws.once('close', (code) => r({ code, at: Date.now() })))
+    const silentClosed = closed(silent)
+    const chattyClosed = closed(chatty)
+
+    // Another link with this Mac's identity takes the room: the relay keeps the phones.
+    const other = new WebSocket(`ws://127.0.0.1:${port()}/m/${machineId()}`)
+    other.on('message', (d) => {
+      const f = JSON.parse(d.toString()) as { t: string; nonce?: string }
+      if (f.t === 'challenge')
+        other.send(JSON.stringify({ t: 'auth', sig: signNonce(Buffer.from(f.nonce!, 'base64')) }))
+    })
+    for (let i = 0; i < 100 && companionState().relay.state === 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+    // Ours redials (backoff ~1 s) and takes it back: the phones are announced to it.
+    for (let i = 0; i < 200 && companionState().relay.state !== 'connected'; i++)
+      await new Promise((r) => setTimeout(r, 20))
+    expect(companionState().relay.state).toBe('connected')
+    const back = Date.now()
+    other.close()
+
+    // One phone's ping goes out before it hears anything: closed at once, the
+    // ping not answered with a frame it could not open.
+    chatty.send({ t: 'ping' })
+    const c = await chattyClosed
+    expect(c.code).toBe(1000)
+    expect(c.at - back).toBeLessThan(2000)
+    expect(chatty.unreadable).toBe(0)
+    // The other says nothing: asked to reconnect within a few seconds, not a minute.
+    const s = await silentClosed
+    expect(s.code).toBe(1000)
+    expect(s.at - back).toBeLessThan(5000)
+
+    // Reconnecting, as the app does on that close: welcomed straight away.
+    const again = new FakePhone(secret)
+    await again.connect()
+    again.send(hello)
+    expect((await again.until((f) => f.t === 'welcome')).t).toBe('welcome')
+    again.send({ t: 'ping' })
+    expect((await again.until((f) => f.t === 'pong')).t).toBe('pong')
+    again.ws.close()
+  }, 20_000)
+
+  it('a fresh phone may send its presence before hello and is still welcomed', async () => {
+    // The app reports presence as it comes to the front, and that frame can leave a new socket
+    // just ahead of hello. Only a phone kept from our previous link is asked to reconnect.
+    const phone = new FakePhone(secret)
+    await phone.connect()
+    let closed = false
+    phone.ws.once('close', () => (closed = true))
+    phone.send({ t: 'req', id: 'p1', method: 'device.presence', params: { active: true } })
+    phone.send({ t: 'hello', v: 1, device: 'iphone-1', token, app: 'ios/1.0.4' })
+    expect((await phone.until((f) => f.t === 'welcome')).t).toBe('welcome')
+    expect(closed).toBe(false)
     phone.ws.close()
   })
 

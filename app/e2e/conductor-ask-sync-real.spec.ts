@@ -25,6 +25,8 @@ const COPY_TEXT = process.env.ASKSYNC_TEXT ?? 'Merge advertiser PR #132'
 const CHOSEN = process.env.ASKSYNC_CHOSEN ?? 'Yes, merge and deploy'
 /** Shots of the copy only (before/after a fix), no live half. */
 const ONLY_COPY = !!process.env.ASKSYNC_ONLY_COPY
+/** The option labels an open copy must offer as buttons (ASKSYNC_EXPECT=open), "|" between. */
+const OPEN_LABELS = (process.env.ASKSYNC_OPTIONS ?? '').split('|').filter(Boolean)
 const LABEL = process.env.ASKSYNC_LABEL ?? 'real'
 
 const FAKE = `#!${process.execPath}
@@ -162,10 +164,16 @@ test('real data: the relayed copy of an answered question shows it answered', as
       timeout: 30_000
     })
     // The screenshot's copy: "#123 WD-231 … Merge advertiser PR #132 …".
-    const copy = page
+    // Relays name the agent by its ticket key when it has one ("WD-79 Creators discovery: …"), so
+    // ASKSYNC_ANY=1 matches the question's words alone; ASKSYNC_NTH=last takes the newest copy.
+    const copies = page
       .locator('.easy-msg .easy-choices')
-      .filter({ hasText: `#${TICKET} ` })
+      .filter(process.env.ASKSYNC_ANY ? {} : { hasText: `#${TICKET} ` })
       .filter({ hasText: COPY_TEXT })
+    const copy = {
+      first: () => (process.env.ASKSYNC_NTH === 'last' ? copies.last() : copies.first()),
+      count: () => copies.count()
+    }
     // A long chat mounts only the rows near the screen: scroll Main's chat up until it is there.
     await page.waitForTimeout(2500)
     const box = await page.locator('textarea.easy-input:visible').first().boundingBox()
@@ -191,11 +199,28 @@ test('real data: the relayed copy of an answered question shows it answered', as
       await page.waitForTimeout(120)
     }
     await page.waitForTimeout(2500)
+    for (const [i, c] of (await copies.all()).entries())
+      console.log(
+        `copy ${i}:`,
+        (await c.getAttribute('data-testid')) ?? 'open (buttons)',
+        (await c
+          .locator('[data-testid=choices-settled-line]')
+          .textContent()
+          .catch(() => '')) ?? ''
+      )
     const state = await copy.first().getAttribute('data-testid')
     console.log('copy state:', state ?? 'open (buttons)')
     if (ONLY_COPY) {
       await both(`${LABEL}-copy`)
-      expect(state).toBe('choices-answered')
+      // ASKSYNC_EXPECT=open: a question the person never picked must still offer its options.
+      if (process.env.ASKSYNC_EXPECT === 'open') {
+        expect(state).toBeNull()
+        // Its options are buttons again (a picture lifted into the question has a button of its own).
+        for (const label of OPEN_LABELS)
+          await expect(copy.first().getByRole('button', { name: label })).toBeEnabled({
+            timeout: 5000
+          })
+      } else expect(state).toBe('choices-answered')
       return
     }
     await expect(copy.first()).toHaveAttribute('data-testid', 'choices-answered', {

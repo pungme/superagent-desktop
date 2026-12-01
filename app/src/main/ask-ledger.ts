@@ -28,8 +28,10 @@ import {
 export interface AskInChat {
   spec: ChoiceSpec
   at: number
-  /** The first user message after it (the person's, or a Conductor relay), when there is one. */
+  /** The person's message that PICKED its options (shared/ask-link.ts `askThread`). */
   nextText?: string
+  /** Closed: picked, superseded by a newer ask, or closed by the agent. Absent = still open. */
+  closed?: 'answer' | 'superseded' | 'resolved'
 }
 
 export interface LedgerDeps {
@@ -83,6 +85,8 @@ export function createAskLedger(deps: LedgerDeps): {
     answer: string | { aside: boolean },
     opts: { via: AskVia; deliver?: boolean }
   ): Promise<AnswerResult>
+  /** The answer recorded for a chat's own question since `since` (a click, "Other…"), or none. */
+  answeredRecord(chatId: string, spec: ChoiceSpec, since: number): AskRecord | undefined
   /** Records whose question lives in one of these chats, answered since `since`. */
   answeredIn(chatIds: string[], since: number): (AskRecord & { chatId: string })[]
   /** The agent's question a relayed copy is, or null (for tests and the phone). */
@@ -171,6 +175,7 @@ export function createAskLedger(deps: LedgerDeps): {
     const newest = last === asks[asks.length - 1]
     const open =
       newest &&
+      !last.closed &&
       !agent.closed &&
       (() => {
         const o = deps.openAsk(agent.chatId)
@@ -301,6 +306,10 @@ export function createAskLedger(deps: LedgerDeps): {
         return { ok: false, view: resolve(req).view, error: sent.error }
       }
       return { ok: true, route: 'agent', view: resolve(req).view }
+    },
+    answeredRecord(chatId, spec, since) {
+      const r = get().records[askKey(chatId, spec)]
+      return r && !r.aside && r.at >= since - 2_000 ? r : undefined
     },
     answeredIn(chatIds, since) {
       const want = new Set(chatIds)
