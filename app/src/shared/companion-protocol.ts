@@ -338,6 +338,11 @@ export interface WireMachine {
    * {workspaceId, action?: 'add'|'update'|'remove'|'restore', scope?: 'global'|'project', id?, text?,
    * enabled?} answers `{rules: [{id, scope: 'global'|'project', text, enabled, source}]}` (global first,
    * then the project's, each in order) after the change, if any.
+   * 8 = `dictation.cleanup` (2026-12-01, shared/dictation-cleanup.ts): {raw, words?, before?, context?}
+   * answers `{text, cleaned}`: what the phone heard, tidied by Claude Haiku on the Mac's Claude account
+   * (fillers out, self-corrections applied, punctuation, lists, the vocabulary's spellings). `cleaned: false`
+   * means the raw words came back (no account with room, no answer in 4 s): use them as heard. Text only,
+   * never audio.
    */
   conductor?: number
 }
@@ -493,6 +498,7 @@ export type RpcMethod =
   | 'conductor.overview'
   | 'conductor.image'
   | 'asks.views'
+  | 'dictation.cleanup'
   | 'asks.answer'
   | 'today.get'
   | 'today.hand'

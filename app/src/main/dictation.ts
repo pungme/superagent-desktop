@@ -151,7 +151,7 @@ async function* cleanupTokens(): AsyncGenerator<string> {
   }
 }
 
-async function cleanup(input: CleanupInput): Promise<CleanupResult> {
+export async function cleanup(input: CleanupInput): Promise<CleanupResult> {
   let last: CleanupResult = { text: input.raw.trim(), cleaned: false, ms: 0, why: 'no account' }
   const t0 = Date.now()
   for await (const token of cleanupTokens()) {

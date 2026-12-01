@@ -584,6 +584,17 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const r = await askFromDot(p.data.chatId, p.data.text)
         return r.ok ? { ok: true, result: {} } : fail('unavailable', r.error ?? 'could not send')
       }
+      case 'dictation.cleanup': {
+        // The phone's dictation, tidied like the Mac's (shared/dictation-cleanup.ts): the Mac holds
+        // the Claude accounts, the phone sends text, never audio. See ./dictation-rpc.ts.
+        const { dictationCleanupRpc } = await import('./dictation-rpc')
+        const { cleanup } = await import('../dictation')
+        const r = await dictationCleanupRpc(params, {
+          setting: () => kvGet('cove.dictation.cleanup'),
+          cleanup
+        })
+        return r.ok ? r : fail(r.code, r.message)
+      }
       case 'asks.views': {
         const list = (params as { asks?: unknown })?.asks
         if (!Array.isArray(list)) return fail('bad-params', 'asks: a list')
