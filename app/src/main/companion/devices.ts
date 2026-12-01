@@ -1,3 +1,4 @@
+import { connLog } from './conn-log'
 import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, DeviceKeys } from './crypto'
@@ -71,8 +72,26 @@ export function allDeviceKeys(): { id: string; keys: DeviceKeys }[] {
     id: string
     secret: Buffer
   }[]
-  return rows.map((r) => ({ id: r.id, keys: keysFor(r.id, r.secret) }))
+  // One row that will not open (its keychain item denied or gone, written by another build) used
+  // to throw out of here, so no phone at all could connect: every hello went unanswered and the
+  // phone sat on "Connecting". Skip it; the phone it belongs to cannot connect, the others can.
+  const out: { id: string; keys: DeviceKeys }[] = []
+  for (const r of rows) {
+    try {
+      out.push({ id: r.id, keys: keysFor(r.id, r.secret) })
+    } catch (e) {
+      if (!unreadable.has(r.id)) {
+        unreadable.add(r.id)
+        connLog(
+          `device ${r.id.slice(0, 8)}: its key would not open (${(e as Error).name}); skipped`
+        )
+      }
+    }
+  }
+  return out
 }
+/** Devices already reported as unreadable, so the log says it once. */
+const unreadable = new Set<string>()
 
 function keysFor(id: string, stored: Buffer): DeviceKeys {
   let k = keyCache.get(id)

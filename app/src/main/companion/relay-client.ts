@@ -8,7 +8,8 @@ import { machineId, signNonce } from './identity'
  * every phone that attaches as a numbered client connection.
  *
  *  'state'   { state }                  connected | reconnecting | offline
- *  'open'    { conn }                   a phone attached
+ *  'open'    { conn, resumed }          a phone attached (resumed: it was
+ *                                       attached to an earlier link of ours)
  *  'msg'     { conn, data }             opaque frame from that phone
  *  'close'   { conn }                   the phone went away
  */
@@ -22,6 +23,18 @@ export type RelayState = 'connected' | 'reconnecting' | 'offline'
  */
 export const MAX_BUFFERED = 64 * 1024 * 1024
 
+/**
+ * The relay announces, right after our 'ok', every phone still attached to the
+ * room (it keeps them when a newer link of ours replaces one it never saw close:
+ * after sleep, a network change, `kick` on wake or unlock). Those phones hold a
+ * session with our previous link: keys pinned to its salt, a welcome already
+ * had. A new ClientConn cannot speak to them, so they are told to reconnect.
+ */
+// The relay sends them in one go, in the same turn as the 'ok', so they arrive together; a phone
+// that is really arriving needs a round trip of its own first. Kept short so such a phone is not
+// mistaken for one of them.
+export const RESUMED_WINDOW_MS = 300
+
 export class RelayClient extends EventEmitter {
   private ws: WebSocket | null = null
   private url = ''
@@ -32,6 +45,11 @@ export class RelayClient extends EventEmitter {
   private authed = false
   /** When the relay last answered a ping; a silent relay is a dead socket. */
   private lastPong = 0
+  /**
+   * Until when an 'open' is the relay re-announcing a phone that was attached
+   * to our previous link, not a phone arriving. See RESUMED_WINDOW_MS.
+   */
+  private resumedUntil = 0
   state: RelayState = 'offline'
   /** Today's traffic against the relay's daily ceiling, as the relay counts it. */
   usage: { day: string; bytes: number; limit: number } | null = null
@@ -154,6 +172,7 @@ export class RelayClient extends EventEmitter {
           this.lastError = ''
           this.setState('connected')
           this.lastPong = Date.now()
+          this.resumedUntil = Date.now() + RESUMED_WINDOW_MS
           this.pingTimer = setInterval(() => {
             if (ws.readyState !== WebSocket.OPEN) return
             // Two unanswered pings (relay restarted, network changed under us)
@@ -167,7 +186,7 @@ export class RelayClient extends EventEmitter {
           }, 25_000)
           return
         case 'open':
-          if (frame.c) this.emit('open', { conn: frame.c })
+          if (frame.c) this.emit('open', { conn: frame.c, resumed: Date.now() < this.resumedUntil })
           return
         case 'msg':
           if (frame.c && typeof frame.d === 'string')

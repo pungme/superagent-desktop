@@ -1,6 +1,7 @@
 import { Notification, ipcMain, powerMonitor, powerSaveBlocker } from 'electron'
 import { onPhoneAllowedMac } from '../hooks'
 import { RelayClient } from './relay-client'
+import { connLog } from './conn-log'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
 import { logBus, record, eventsAfter } from './log'
@@ -59,6 +60,8 @@ export const companionBus = new EventEmitter()
 const RELAY_KEY = 'companion.relay'
 
 const relay = new RelayClient()
+/** How long a phone kept from our previous link has to say hello before it is asked to reconnect. */
+const RESUMED_HELLO_MS = 3000
 const conns = new Map<string, ClientConn>()
 let blockerId: number | null = null
 
@@ -108,7 +111,22 @@ export function startCompanion(): void {
     }
   )
 
-  relay.on('open', ({ conn }: { conn: string }) => {
+  relay.on('open', ({ conn, resumed }: { conn: string; resumed?: boolean }) => {
+    connLog(`conn ${conn}: phone attached${resumed ? ' (kept from our previous link)' : ''}`)
+    // A phone kept from our previous link (see RESUMED_WINDOW_MS) waits for
+    // replies that will never open for it, and sends nothing until its next
+    // ping, up to 25 s away. If it has not said hello by now it is one of
+    // those: ask it to reconnect. A phone that is really arriving says hello
+    // in a round trip; one of ours that speaks first with anything else is
+    // closed by ClientConn itself.
+    if (resumed)
+      setTimeout(() => {
+        const c = conns.get(conn)
+        if (c && !c.heard) {
+          connLog(`conn ${conn}: silent since our link came back: asked to reconnect`)
+          c.close()
+        }
+      }, RESUMED_HELLO_MS)
     conns.set(
       conn,
       new ClientConn(
@@ -122,22 +140,36 @@ export function startCompanion(): void {
           conns.delete(c.id)
           updateKeepAwake()
           broadcastState()
-        }
+        },
+        resumed === true
       )
     )
   })
   relay.on('msg', ({ conn, data }: { conn: string; data: string }) => {
-    void conns.get(conn)?.receive(data)
+    const c = conns.get(conn)
+    // A throw in here (the keychain, the store) left the phone waiting for an answer that never
+    // came. Say so and let it go: it reconnects.
+    c?.receive(data).catch((e: Error) => {
+      connLog(`conn ${conn}: ${e.name}: ${e.message}; closed`)
+      c.close()
+    })
   })
   relay.on('close', ({ conn }: { conn: string }) => {
+    if (conns.has(conn)) connLog(`conn ${conn}: phone left`)
     conns.get(conn)?.dispose()
     conns.delete(conn)
   })
   relay.on('disconnected', () => {
+    connLog(`relay link lost (${relay.lastError || 'closed'}); ${conns.size} phone(s) dropped`)
     for (const c of conns.values()) c.dispose()
     conns.clear()
     updateKeepAwake()
   })
+  relay.on('state', ({ state }: { state: string }) =>
+    connLog(
+      `relay ${state}${state !== 'connected' && relay.lastError ? `: ${relay.lastError}` : ''}`
+    )
+  )
   relay.on('state', broadcastState)
   // Once a megabyte, so this is not a busy event.
   relay.on('usage', broadcastState)
@@ -292,8 +324,14 @@ export function startCompanion(): void {
   })
 
   // Sleep/wake and network changes: reconnect promptly instead of waiting out a backoff.
-  powerMonitor.on('resume', () => relay.kick())
-  powerMonitor.on('unlock-screen', () => relay.kick())
+  powerMonitor.on('resume', () => {
+    connLog('mac woke: redialling the relay')
+    relay.kick()
+  })
+  powerMonitor.on('unlock-screen', () => {
+    connLog('screen unlocked: redialling the relay')
+    relay.kick()
+  })
 
   // The relay is only dialled when there is a phone to talk to. Pairing
   // starting, finishing, expiring, and a phone being revoked all pass through
