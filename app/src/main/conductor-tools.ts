@@ -131,6 +131,7 @@ import {
 import { broadcastToWindows } from './util'
 import {
   forgetAsksOf,
+  threadRows,
   ledger as askLedger,
   registerAskIpc,
   setAskChangedProbe,
@@ -181,7 +182,7 @@ import { conductorPrompt } from '../shared/conductor'
 import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { withAskRef } from '../shared/ask-link'
+import { askThread, withAskRef } from '../shared/ask-link'
 import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
@@ -2038,20 +2039,15 @@ function askEntry(chatId: string): { ask: ChoiceSpec | undefined; images: AskIma
   let images: AskImage[] | undefined
   try {
     let asking = ''
-    for (const e of tailChatEvents(chatId, 40).reverse()) {
-      let d: { kind?: string; text?: string }
-      try {
-        d = JSON.parse(e.data)
-      } catch {
-        continue
-      }
-      if (d.kind === 'user') break
-      if (d.kind === 'assistant' && d.text) {
-        // Only an ask block asks the person: a plain-text question is not Needs you (2026-11-30).
-        ask = pendingAsk(d.text) ?? undefined
-        if (ask) asking = d.text
-        break
-      }
+    // The agent's open question by the one rule (shared/ask-link.ts `askThread`): a follow-up or a
+    // question back from the person leaves it open (2026-12-01 #109: "what are the 27 columns?"
+    // was taken as its answer). A newer ask, a pick, a recorded click / "Other…" or the agent
+    // saying it is done closes it.
+    const thread = askThread(threadRows(tailChatTexts(chatId, 120)))
+    const last = thread[thread.length - 1]
+    if (last && !last.closed && !askLedger.answeredRecord(chatId, last.spec, last.at)) {
+      ask = pendingAsk(last.text) ?? undefined
+      if (ask) asking = last.text
     }
     if (ask) {
       // Only the pictures of the message that asks: never the agent's older ones (2026-12-01, #233).
