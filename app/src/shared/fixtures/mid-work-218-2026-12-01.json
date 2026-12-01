@@ -1,0 +1,9 @@
+{
+  "note": "2026-12-01, #218 'Wispr Flow-style dictation': four turn ends where the agent narrated what comes next and the Conductor still sent \"[Superagent] Finished: … needs the person\". The first two are real replies from a copy of the store; the last two are the lines the person quoted.",
+  "replies": [
+    "Reproduced on the old code: `\"hello\"` became `\"hello   \"` — exactly one space per key repeat. Now the fixed build:",
+    "Every cleanup call got HTTP 429. Checking the reason:",
+    "The unit tests are in: all 8 pass. Now the UI tests…",
+    "The simulator had been shut down by another conversation. Rebooting and retrying:"
+  ]
+}

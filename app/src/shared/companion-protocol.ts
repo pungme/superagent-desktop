@@ -343,6 +343,10 @@ export interface WireMachine {
    * (fillers out, self-corrections applied, punctuation, lists, the vocabulary's spellings). `cleaned: false`
    * means the raw words came back (no account with room, no answer in 4 s): use them as heard. Text only,
    * never audio.
+   * 9 = `conductor.seen` (2026-12-01, shared/conductor-close.ts): {chatId} tells the Mac the person on
+   * the phone looked at this Conductor chat (opened an agent, kept its card open a few seconds, or
+   * Main), so a finished agent can close once seen. Answers `{}`; a Mac from before answers
+   * not-found and the phone ignores it.
    */
   conductor?: number
 }
@@ -491,6 +495,7 @@ export type RpcMethod =
   | 'conductor.enable'
   | 'conductor.messages'
   | 'conductor.send'
+  | 'conductor.seen'
   | 'conductor.session'
   | 'conductor.memory'
   | 'conductor.rules'

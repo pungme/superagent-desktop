@@ -58,6 +58,7 @@ import { formatReset } from '../../../shared/account-limits'
 import './agent-state.css'
 import { AgentFilters } from './AgentFilters'
 import { CardDetails } from './ConductorCardDetails'
+import { useSeenWhileExpanded } from '../lib/use-seen-expanded'
 import { useCardDetails } from '../lib/card-details'
 import { createHoverIntent, type HoverIntent } from '../lib/hover-intent'
 import { CardComposer, type CardSent } from './CardComposer'
@@ -183,6 +184,8 @@ export function ConductorPanel({
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // What an expanded card adds (its last report whole, steps, instruction, commits), read on open.
   const details = useCardDetails(state?.sessions ?? [], expanded)
+  // Kept open for a few seconds = read: a finished agent may close once seen (shared/conductor-close.ts).
+  useSeenWhileExpanded(expanded)
   // Which card shows its toolbar (lib/hover-intent.ts): after the pointer rests ~100 ms, kept
   // ~250 ms after it leaves, handed straight to the next card once one is up. A slim row stays
   // one line under the pointer: it used to open to the full card after 350 ms, which moved every

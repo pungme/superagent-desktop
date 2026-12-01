@@ -52,7 +52,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 7
+export const STATE_RULES_VERSION = 8
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -234,9 +234,14 @@ export function endsMidWork(text: string): boolean {
       .filter(Boolean)
       .pop() ?? ''
   return (
-    /^(?:now,? |next,? |then,? )?(?:checking|running|building|adding|fixing|looking|writing|testing|re-?running|re-?rendering|re-?building|reading|trying|updating|waiting|starting|moving|doing|making|switching|wiring|measuring|capturing|taking)\b/i.test(
+    /^(?:now,? |next,? |then,? )?(?:checking|running|building|adding|fixing|looking|writing|testing|re-?running|re-?rendering|re-?building|re-?booting|rebooting|retrying|reading|trying|updating|waiting|starting|moving|doing|making|switching|wiring|measuring|capturing|taking)\b/i.test(
       last
-    ) || /\b(?:then|next|after that),? i(?:'d| would|'ll| will)\b/i.test(last)
+    ) ||
+    /\b(?:then|next|after that),? i(?:'d| would|'ll| will)\b/i.test(last) ||
+    // "Now the UI tests." / "Next, the iPad layout." / "Then let me…": it says what comes next.
+    /^(?:and |so |ok(?:ay)?,? )?(?:now|next|then)\b,?\s+(?:the|i(?:'ll| will|'m)?|let(?:'s| me)|to|on|for|a|an|re\w+|\w+ing)\b/i.test(
+      last
+    )
   )
 }
 
@@ -445,6 +450,13 @@ export function judgeReply(reply: string): ReplyJudgement {
   const question = endsOnQuestion(reply)
   const tail = text.slice(-600)
   const wide = text.slice(-1500)
+  // Narration of what comes next ("…Now the UI tests…", "Rebooting and retrying:") with no status
+  // line: the agent is mid-work, not finished and not asking (2026-12-01, #218 was reported as
+  // needing the person four times). Never "your go" from a sentence earlier in the text.
+  if (!question && endsMidWork(text))
+    return WAITING.some((re) => re.test(tail))
+      ? { state: 'waiting', why: waitReason(text, 'later') }
+      : { state: 'idle', why: 'not finished' }
   // Sounds like it needs the person, but there is nothing to click: never Needs you. A finished
   // report is Done; otherwise Waiting with that reason (its card gets a "Check this agent" link).
   const sounds = SOUNDS_NEEDED.find(([re]) => re.test(wide))

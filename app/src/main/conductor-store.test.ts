@@ -19,8 +19,10 @@ import {
   getConductor,
   listSessions,
   listUnlinked,
+  markSeen,
   nextTicket,
   reopenSession,
+  seenAtOf,
   setRouting,
   setSessionIcon,
   setSummary
@@ -45,7 +47,7 @@ beforeEach(() => {
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER NOT NULL DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
       conductorClosedAt INTEGER, conductorSummary TEXT,
-      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT);
+      conductorKeepOff INTEGER NOT NULL DEFAULT 0, conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT, conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER, conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, conductorSeenAt INTEGER);
     INSERT INTO workspaces (id) VALUES ('w1'), ('w2');
   `)
 })
@@ -236,5 +238,19 @@ describe('hand-set states (sticky until a new turn)', () => {
     setState(db, x, { state: 'done', why: 'status line: DONE', by: 'agent', version: 3 })
     clearMarks(db, x)
     expect(listSessions(db, 'w1')[0].saved?.state).toBe('done')
+  })
+})
+
+describe('seen: when the person last looked at a chat', () => {
+  it('is empty until they look, then only moves forward', () => {
+    enableConductor(db, 'w1', { makeMain: () => addChat('w1') })
+    const x = addChat('w1')
+    expect(seenAtOf(db, x)).toBeNull()
+    markSeen(db, x, 1000)
+    expect(seenAtOf(db, x)).toBe(1000)
+    markSeen(db, x, 500)
+    expect(seenAtOf(db, x)).toBe(1000)
+    markSeen(db, x, 2000)
+    expect(seenAtOf(db, x)).toBe(2000)
   })
 })

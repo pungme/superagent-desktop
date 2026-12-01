@@ -382,7 +382,10 @@ export function initStore(): void {
     ['conductorIcon', 'TEXT'],
     // The finish (shared/conductor-finish.ts finishSig) whose report is in the Conductor chat: set only
     // once it really is there, so a finished agent nobody reported is found again by the sweep.
-    ['conductorReported', 'TEXT']
+    ['conductorReported', 'TEXT'],
+    // When the person last looked at this chat (an agent they opened or kept expanded, or Main):
+    // a finished agent is closed (by Superagent or by Main) only after it, shared/conductor-close.ts.
+    ['conductorSeenAt', 'INTEGER']
   ] as const)
     if (conductorChatCols.length > 0 && !conductorChatCols.some((c) => c.name === col))
       db.exec(`ALTER TABLE chats ADD COLUMN ${col} ${def}`)

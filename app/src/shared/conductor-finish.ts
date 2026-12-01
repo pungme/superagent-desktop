@@ -72,6 +72,8 @@ export function finishKind(
     return { report: false, why: `status line: ${j.state} (${j.why})` }
   }
   if (j.state === 'needs-you') return { report: true, kind: 'needs-you', why: j.why }
+  // Mid-work narration is never a finish, whatever words an earlier sentence held.
+  if (endsMidWork(text)) return { report: false, why: 'ends mid-work' }
   const idle = judgeIdle(reply, { hasOpenApproval: opts.hasOpenApproval })
   // The keeper sends it on by itself: a report now would be a step, not a result.
   if (idle.kind === 'continue') return { report: false, why: 'the keeper sends it on' }
@@ -89,6 +91,16 @@ export function finishKind(
     return { report: true, kind: 'result', why: j.why }
   // A long reply that neither says it finished nor what it waits on: a progress note.
   return { report: false, why: 'progress note' }
+}
+
+/**
+ * May the sweep report this agent's last reply as a finish right now? Not while it runs again (a
+ * nudge, a resume, the person's message: the saved state is the turn before), not while a message
+ * waits for it, and never a reply that only narrates what comes next (finishKind).
+ */
+export function reportableNow(i: { active: boolean; unread: number; reply: string }): boolean {
+  if (i.active || i.unread > 0) return false
+  return finishKind(i.reply).report
 }
 
 export interface FinishItem {

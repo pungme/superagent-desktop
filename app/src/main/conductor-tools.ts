@@ -97,6 +97,8 @@ import {
   listSessions,
   listUnlinked,
   reopenSession,
+  markSeen,
+  seenAtOf,
   setSessionIcon,
   setSummary,
   setState,
@@ -187,13 +189,19 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
-import { finishKind, finishSig, type FinishItem } from '../shared/conductor-finish'
+import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
 import { PendingApprovals } from './pending-approvals'
 import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './accounts'
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { refreshShip, shipOf, shipStale } from './ship-facts'
 import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
+import {
+  CLOSE_ASK_WINDOW_MS,
+  mainSeenCounts,
+  mayCloseNow,
+  personAsksToClose
+} from '../shared/conductor-close'
 import {
   agentStatus,
   judgeReply,
@@ -419,8 +427,105 @@ export function unreadOf(chatId: string): number {
 const seenAt = new Map<string, number>()
 /** When each agent's finish report reached Main's chat (the finish reporter's mark). */
 const reportedAt = new Map<string, number>()
+/** The times the person looked at each Main chat in this run (newest last). */
+const mainSeenLog = new Map<string, number[]>()
+/** The last write to the store per chat, so a stream of focus events is one UPDATE every few seconds. */
+const seenWritten = new Map<string, number>()
+/**
+ * The person looked at this chat (the window read it, kept its card expanded, the phone opened it, or
+ * they wrote to it). Kept in the store (`chats.conductorSeenAt`) so a restart does not forget it; only
+ * Conductor chats are kept (a plain chat's read mark is none of the Conductor's business).
+ */
 export function noteSeen(chatId: string, at = Date.now()): void {
-  seenAt.set(chatId, at)
+  try {
+    if (!conductorOfWorker(getDb(), chatId) && !conductorOfMain(getDb(), chatId)) return
+  } catch {
+    return
+  }
+  if (at > (seenAt.get(chatId) ?? 0)) seenAt.set(chatId, at)
+  // When Main was looked at, not only the last time: "seen shortly after its report" needs the past.
+  try {
+    if (conductorOfMain(getDb(), chatId)) {
+      const log = mainSeenLog.get(chatId) ?? []
+      if (!log.length || at - log[log.length - 1] >= 2_000) log.push(at)
+      mainSeenLog.set(chatId, log.slice(-60))
+    }
+  } catch {
+    // the store is gone (quitting)
+  }
+  if (at - (seenWritten.get(chatId) ?? 0) < 5_000) return
+  seenWritten.set(chatId, at)
+  try {
+    markSeen(getDb(), chatId, at)
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+
+/** When the person last looked at a chat: this run's mark, else the stored one. */
+function seenOf(chatId: string): number | null {
+  const m = seenAt.get(chatId)
+  if (m) return m
+  try {
+    const v = seenAtOf(getDb(), chatId)
+    if (v) seenAt.set(chatId, v)
+    return v
+  } catch {
+    return null
+  }
+}
+
+/** The person's own messages in Main's chat, newest last (never a [Superagent] / [Conductor] notice). */
+function personMessages(mainChatId: string): { text: string; ts: number }[] {
+  const out: { text: string; ts: number }[] = []
+  for (const e of tailChatEvents(mainChatId, 400)) {
+    try {
+      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
+      if (
+        d.kind === 'user' &&
+        d.text &&
+        d.source !== 'superagent' &&
+        !/^\s*\[(?:Superagent|Conductor)\]/.test(d.text)
+      )
+        out.push({ text: d.text, ts: e.ts })
+    } catch {
+      // skip
+    }
+  }
+  return out
+}
+
+/** Does the person's LATEST message in Main ask to close or clean up, and is it recent? */
+export function personAskedCloseNow(mainChatId: string, now = Date.now()): boolean {
+  const last = personMessages(mainChatId).pop()
+  return !!last && now - last.ts <= CLOSE_ASK_WINDOW_MS && personAsksToClose(last.text)
+}
+
+/**
+ * When the person last saw this agent's report, or null: they opened the agent / kept its card open /
+ * wrote to it (its own mark), wrote to Main about it after it finished (its #number or key), or looked
+ * at Main after the Conductor's report of it was there.
+ */
+export function agentSeenAt(
+  chatId: string,
+  mainChatId: string,
+  ref: { ticket: number | null; key?: string | null },
+  finishedAt: number | null
+): number | null {
+  let best = seenOf(chatId) ?? 0
+  if (finishedAt != null) {
+    // The report lands in Main about a minute after the agent finished (the sweep waits 60 s); a look
+    // at Main within ten minutes of it is the report on screen, a look hours later is not.
+    const looked = mainSeenCounts(mainSeenLog.get(mainChatId) ?? [], finishedAt, reportedAt.get(chatId) ?? null)
+    if (looked != null) best = Math.max(best, looked)
+    const refs = [
+      ref.ticket != null ? new RegExp(`#${ref.ticket}(?!\\d)`) : null,
+      ref.key ? new RegExp(`\\b${ref.key.replace(/[^\w-]/g, '')}\\b`, 'i') : null
+    ].filter((x): x is RegExp => !!x)
+    for (const m of personMessages(mainChatId))
+      if (m.ts >= finishedAt && refs.some((re) => re.test(m.text))) best = Math.max(best, m.ts)
+  }
+  return best || null
 }
 
 /** When its last report was written (its newest assistant message). */
@@ -465,8 +570,9 @@ export function autoCloseSweep(now = Date.now()): string[] {
         unmerged: ship?.unmerged ?? 0,
         doneAt,
         reportedAt: reportedAt.get(r.chatId) ?? null,
-        agentSeenAt: seenAt.get(r.chatId) ?? null,
-        mainSeenAt: seenAt.get(info.chatId) ?? null,
+        // The same "seen" the close gate reads (agentSeenAt above).
+        agentSeenAt: agentSeenAt(r.chatId, info.chatId, { ticket: r.ticket }, doneAt),
+        mainSeenAt: null,
         // Test instances only (harden.ts strips COVE_* test variables from a packaged build).
         ...(process.env.COVE_USER_DATA && process.env.COVE_E2E_AUTOCLOSE_GRACE
           ? { grace: Number(process.env.COVE_E2E_AUTOCLOSE_GRACE) || 0 }
@@ -700,6 +806,10 @@ function unreportedFinishes(): FinishItem[] {
     }
     if (!reply || at < from) continue
     if (w.reported === finishSig(w.chatId, reply)) continue
+    // Running again (a nudge, a resume, the person's message): its saved state is the turn before,
+    // not a finish. And a reply that only narrates what comes next is not a result (re-judged with
+    // today's rules, so a state saved by an older build cannot report it).
+    if (!reportableNow({ active: activeNow(w.chatId), unread: unreadOf(w.chatId), reply })) continue
     out.push(finishItemOf(w.chatId, w.title || 'A session', w.ticket, w.kind, reply, texts, at))
   }
   return out.sort((a, b) => a.at - b.at)
@@ -1485,7 +1595,8 @@ export function watchConductor(
         (data as { source?: string }).source !== 'superagent' &&
         !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? '')
       try {
-        if (fromPerson && conductorOfMain(getDb(), chatId)) noteSeen(chatId)
+        // The person wrote to Main, or to / answered an agent: they are looking at it.
+        if (fromPerson) noteSeen(chatId)
         if (conductorOfWorker(getDb(), chatId) && wasAutoClosed(chatId) && reopenSession(getDb(), chatId)) {
           const info = conductorOfWorker(getDb(), chatId)
           if (info) broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
@@ -3025,12 +3136,27 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working.",
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. NEVER close a finished (Done / Ready to check) agent just because you reported it: Superagent closes it by itself once the person has seen its report (or after 24 h), and this call is refused until then unless the person's latest message asks to close or clean up. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working.",
       inputSchema: { ...sessionRef, how: z.enum(['merge', 'keep', 'discard']).optional() }
     },
     async ({ ticket, key, chatId, how }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
+      // A finished agent the person has not seen is not closed by Main (the #228 incident).
+      const mainId = getConductor(getDb(), ws)?.chatId
+      const finishedAt = lastWordsTs(s.chatId)
+      const seen = mayCloseNow(
+        {
+          state: statusOfRow(s).state,
+          finishedAt,
+          seenAt: mainId
+            ? agentSeenAt(s.chatId, mainId, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, finishedAt)
+            : seenOf(s.chatId),
+          personAskedClose: !!mainId && personAskedCloseNow(mainId)
+        },
+        nameOf(s) || s.title
+      )
+      if (!seen.ok) return said(seen.why, true, s.chatId)
       const chat = getChat(s.chatId)
       const git = chat?.cwd ? await freshGit(chat.cwd) : {}
       const label = (nameOf(s) || s.title)

@@ -234,6 +234,21 @@ export function closeSession(db: Db, chatId: string, now = Date.now()): boolean 
   )
 }
 
+/** The person looked at this chat (ms). Only ever moves forward. */
+export function markSeen(db: Db, chatId: string, at = Date.now()): void {
+  db.prepare(
+    'UPDATE chats SET conductorSeenAt = ? WHERE id = ? AND (conductorSeenAt IS NULL OR conductorSeenAt < ?)'
+  ).run(at, chatId, at)
+}
+
+/** When the person last looked at this chat, or null. */
+export function seenAtOf(db: Db, chatId: string): number | null {
+  const r = db.prepare('SELECT conductorSeenAt AS t FROM chats WHERE id = ?').get(chatId) as
+    | { t: number | null }
+    | undefined
+  return r?.t ?? null
+}
+
 export function reopenSession(db: Db, chatId: string): boolean {
   return (
     db

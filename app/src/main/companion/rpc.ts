@@ -218,6 +218,7 @@ const conductorEnable = z.object({
   adopt: z.array(z.string()).max(200).optional()
 })
 const conductorMessages = z.object({ chatId: z.string().min(1) })
+const conductorSeen = z.object({ chatId: z.string().min(1) })
 const conductorSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
 const conductorSession = z.object({
   workspaceId: z.string().min(1),
@@ -561,6 +562,14 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return messages
           ? { ok: true, result: { messages } }
           : fail('not-found', 'not a Conductor session')
+      }
+      case 'conductor.seen': {
+        const p = conductorSeen.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        // The phone read this chat: the same mark the Mac window leaves (only Conductor chats are kept).
+        const { noteSeen } = await import('../conductor-tools')
+        noteSeen(p.data.chatId)
+        return { ok: true, result: {} }
       }
       case 'conductor.send': {
         const p = conductorSend.safeParse(params)
