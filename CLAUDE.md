@@ -601,6 +601,16 @@ an Undo back to the raw words.
   one low note on a failure), about -26 dB; silent when macOS's interface sounds are off
   (`dictation:system-sounds`) or Settings' "Dictation sounds" (`cove.dictation.sounds`) is off.
   Every cue fires `cove:dictation-cue`; the mic shows a ring at the same moment (`cue-*` classes).
+- **The phone** (superagent-ios, same day): the same cleanup through the Mac. `dictation.cleanup`
+  {raw, words?, before?, context?} → {text, cleaned} (companion `conductor: 8`,
+  `main/companion/dictation-rpc.ts` + its unit test; the Mac's "Clean up what I say" switch, kv
+  `cove.dictation.cleanup`, applies; text only). The phone has no Claude token. Its engine is
+  SpeechTranscriber too (`SpeechRun.swift`, checked on a Mac against the recordings by
+  `scripts/dictation-bench/speechrun-check.swift`: a simulator has no speech model, so its UI tests
+  script the words). Pieces: iOS `Dictation.swift`, `DictationCues.swift`, `DictationWords.swift`,
+  PARITY.md's Voice dictation row. The companion e2e (`companion/e2e.test.ts`) was already flaky
+  here (a different handful of tests fail each run with "ikm undefined"), so the RPC is covered by
+  `dictation-rpc.test.ts`, not there.
 - **Measure**: `src/shared/dictation-bench-real.test.ts` (DICTATION_BENCH=<samples>,
   DICTATION_BENCH_TOKEN_FILE, DICTATION_BENCH_OUT: helper at real-time pace + cleanup, WER vs said
   and meant), `scripts/dictation-bench/whisper.mjs` (the old engine's accuracy), and
