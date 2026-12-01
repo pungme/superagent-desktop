@@ -129,6 +129,84 @@ export function enableConductor(
   return getConductor(db, workspaceId)!
 }
 
+/**
+ * What removing a project's Conductor changed, so Undo can put it back exactly: its Main chat (and
+ * that chat's title, renamed so its history reads as an earlier Conductor in the project's list),
+ * and every agent that was connected to it.
+ */
+export interface RemovedConductor {
+  workspaceId: string
+  mainChatId: string
+  mainTitle: string | null
+  /** Every chat that was connected to Main, open and closed. */
+  agentIds: string[]
+  at: number
+}
+
+/**
+ * Remove a project's Conductor: the project no longer has a Main, and its agents are let go (each
+ * stays a chat of the project and keeps its ticket and its closed mark, exactly as a disconnect).
+ * The Main chat itself stays, renamed (`mainTitle`), so its history is one click away in the
+ * project's chat list. Nothing is deleted. Returns what Undo needs, or null when there is none.
+ */
+export function removeConductor(
+  db: Db,
+  workspaceId: string,
+  opts: { now?: number; renameMainTo?: string } = {}
+): RemovedConductor | null {
+  const c = getConductor(db, workspaceId)
+  if (!c) return null
+  const agentIds = (
+    db
+      .prepare('SELECT id FROM chats WHERE workspaceId = ? AND conductorParentId = ?')
+      .all(workspaceId, c.chatId) as { id: string }[]
+  ).map((r) => r.id)
+  const mainTitle =
+    (db.prepare('SELECT title FROM chats WHERE id = ?').get(c.chatId) as
+      | { title: string | null }
+      | undefined)?.title ?? null
+  db.transaction(() => {
+    db.prepare('UPDATE workspaces SET conductorChatId = NULL WHERE id = ?').run(workspaceId)
+    db.prepare(
+      'UPDATE chats SET conductorParentId = NULL WHERE workspaceId = ? AND conductorParentId = ?'
+    ).run(workspaceId, c.chatId)
+    if (opts.renameMainTo)
+      db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(opts.renameMainTo, c.chatId)
+  })()
+  return {
+    workspaceId,
+    mainChatId: c.chatId,
+    mainTitle,
+    agentIds,
+    at: opts.now ?? Date.now()
+  }
+}
+
+/**
+ * Undo a removal: the same Main, its title, and its agents connected again. Refused (false) when the
+ * project has a Conductor again by now or the Main chat is gone. An agent connected elsewhere since,
+ * or deleted, is skipped.
+ */
+export function restoreConductor(db: Db, r: RemovedConductor): boolean {
+  if (getConductor(db, r.workspaceId)) return false
+  const main = db.prepare('SELECT workspaceId FROM chats WHERE id = ?').get(r.mainChatId) as
+    | { workspaceId: string }
+    | undefined
+  if (!main || main.workspaceId !== r.workspaceId) return false
+  db.transaction(() => {
+    db.prepare('UPDATE workspaces SET conductorChatId = ? WHERE id = ?').run(
+      r.mainChatId,
+      r.workspaceId
+    )
+    db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(r.mainTitle, r.mainChatId)
+    const back = db.prepare(
+      'UPDATE chats SET conductorParentId = ? WHERE id = ? AND workspaceId = ? AND conductorParentId IS NULL'
+    )
+    for (const id of r.agentIds) back.run(r.mainChatId, id, r.workspaceId)
+  })()
+  return true
+}
+
 export function listSessions(
   db: Db,
   workspaceId: string,

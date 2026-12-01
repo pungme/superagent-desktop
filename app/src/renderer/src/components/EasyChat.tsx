@@ -5112,6 +5112,15 @@ export const EasyChat = memo(function EasyChat({
             setGenerating(false)
             setThinking(false)
             setRunningAgents([])
+            // Stopped on purpose by the app (a removed Conductor's Main): asleep, like the idle
+            // reaper's stop. No notice, no restart, no "carry on"; the next message wakes it.
+            if (reason === 'stopped') {
+              agentIdRef.current = null
+              suspendedRef.current = true
+              setSuspended(true)
+              setRestarting(false)
+              return
+            }
             // A session that was up and then went away is started again here,
             // not left under a banner for someone to find and press Retry on.
             if (

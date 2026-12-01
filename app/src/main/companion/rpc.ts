@@ -558,6 +558,30 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const state = conductorEnableFor(p.data.workspaceId, p.data.adopt ?? [])
         return state ? { ok: true, result: state } : fail('not-found', 'no such project')
       }
+      case 'conductor.removePreview': {
+        const p = conductorGet.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorRemovePreview } = await import('../conductor-tools')
+        const preview = conductorRemovePreview(p.data.workspaceId)
+        return preview
+          ? { ok: true, result: preview }
+          : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.remove': {
+        const p = conductorGet.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorRemove } = await import('../conductor-tools')
+        const r = await conductorRemove(p.data.workspaceId)
+        return r.ok
+          ? { ok: true, result: { running: r.running } }
+          : fail('not-found', r.error ?? 'no Conductor in this project')
+      }
+      case 'conductor.restore': {
+        const p = conductorGet.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorRestore } = await import('../conductor-tools')
+        return { ok: true, result: { restored: conductorRestore(p.data.workspaceId) } }
+      }
       case 'conductor.messages': {
         const p = conductorMessages.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)

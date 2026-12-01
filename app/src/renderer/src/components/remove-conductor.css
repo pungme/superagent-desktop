@@ -1,0 +1,162 @@
+/* Remove Conductor: the confirm sheet (RemoveConductor.tsx). Shares the start sheet's frame
+   (.sc-scrim / .sc-modal in main.css) and the bulk-delete Undo toast (bulk-delete.css). */
+
+.rc-modal {
+  width: min(480px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+.rc-mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--text-secondary);
+}
+.rc-modal h2 {
+  margin: 14px 0 12px;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.rc-group {
+  margin: 0 0 10px;
+}
+.rc-label {
+  margin: 0 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.rc-group ul,
+.rc-running ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rc-group li {
+  position: relative;
+  padding: 2px 0 2px 20px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+/* A small stop square, and a check for what stays: shapes, not colours, carry the meaning. */
+.rc-group li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+}
+.rc-stop::before {
+  border-radius: 2px;
+  background: var(--text-tertiary);
+}
+.rc-stay::before {
+  width: 5px !important;
+  height: 9px !important;
+  left: 5px !important;
+  top: 4px !important;
+  border: solid #2fb47a;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(40deg);
+}
+.rc-running {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-content, transparent);
+}
+.rc-running-head {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.rc-running li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  padding: 3px 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.rc-running .rc-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rc-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4f8ff7;
+  animation: rc-breathe 1.8s ease-in-out infinite;
+}
+@keyframes rc-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
+.rc-more {
+  padding-left: 14px !important;
+  color: var(--text-tertiary) !important;
+}
+.rc-error {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: #d9534f;
+}
+.rc-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.rc-btn {
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.rc-btn:hover:not(:disabled) {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.1));
+}
+.rc-btn:focus-visible {
+  outline: 2px solid var(--accent, #4f8ff7);
+  outline-offset: 2px;
+}
+.rc-danger {
+  border-color: transparent;
+  background: #d9534f;
+  color: #fff;
+}
+.rc-danger:hover:not(:disabled) {
+  background: #c9433f;
+}
+.rc-danger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rc-dot {
+    animation: none;
+  }
+}

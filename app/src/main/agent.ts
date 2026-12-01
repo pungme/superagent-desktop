@@ -632,7 +632,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         `chat=${meta.chatId ?? '-'} code=${code} reason=${reason ?? '-'} asked=${stoppedOnPurpose.has(id) || !!session?.killed}`
       )
       if (session?.killed) return
-      markDead(id, code, reason)
+      // A quiet stop (stopAgent's `quiet`): the window lets the chat sleep, never restarts it.
+      markDead(id, code, quietStops.delete(id) ? 'stopped' : reason)
       // stopAgent has already taken the session out of the map, so `killed`
       // above never sees it: say here that this exit was asked for.
       agentBus.emit('exit', { ...meta, code, deliberate: stoppedOnPurpose.delete(id) })
@@ -1191,13 +1192,16 @@ export async function hardInterruptAgent(id: string): Promise<boolean> {
 
 /** Sessions stopAgent ended, until their process reports its exit. */
 const stoppedOnPurpose = new Set<string>()
+/** Stops the owning window takes as "asleep" (reason `stopped`): no notice, no restart, no carry-on. */
+const quietStops = new Set<string>()
 
-export function stopAgent(id: string, why = 'unspecified'): void {
+export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boolean } = {}): void {
   const session = sessions.get(id)
   if (session) {
     agentLog('stop', id, `chat=${session.chatId ?? '-'} why=${why}`)
     session.killed = true // don't trigger the resume→fresh fallback on a deliberate stop
     stoppedOnPurpose.add(id)
+    if (opts.quiet) quietStops.add(id)
     sessions.delete(id)
     forgetStuckSamples(id)
     session.backend.kill()

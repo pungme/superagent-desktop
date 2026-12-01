@@ -34,6 +34,7 @@ import type { IconPlace } from '../app-icon'
 import { PhoneSettings } from './PhoneSettings'
 import { CleanupPreview, DaysSelect, FolderSelect, FoldersLine } from './ConductorCleanup'
 import { ConductorRules } from './ConductorRules'
+import { ConductorProjects } from './ConductorProjects'
 import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
 import {
@@ -108,7 +109,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'conductor',
     label: 'Conductor',
-    blurb: 'Your rules for how the Conductor works, and when finished agents are cleaned up.',
+    blurb: 'Your Conductors, your rules for how they work, and when finished agents are cleaned up.',
     keywords: 'rules cleanup finished agents done memory'
   },
   {
@@ -2403,6 +2404,8 @@ export function Settings({
 
           {section === 'conductor' && (
             <section className="settings-section">
+              <GroupLabel>Conductors</GroupLabel>
+              <ConductorProjects onOpen={onClose} />
               <GroupLabel>Rules</GroupLabel>
               <ConductorRules activeWorkspaceId={skillsProject?.id} />
               <GroupLabel>Finished agents</GroupLabel>

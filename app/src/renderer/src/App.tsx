@@ -35,6 +35,8 @@ import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
 import { StartConductorModal } from './components/StartConductorModal'
+import { RemoveConductorLayer } from './components/RemoveConductor'
+import { askRemoveConductor } from './lib/remove-conductor'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import { useAppShortcuts } from './lib/app-shortcuts'
 import { UpdateBanner } from './components/UpdateBanner'
@@ -334,6 +336,11 @@ function App(): React.JSX.Element {
       // Conductor: show the project, then its Sessions tab (main has started or found the Main chat).
       if (action === 'open-sessions') void openConductor(id)
       if (action === 'start-conductor') setStartConductorFor(id)
+      if (action === 'remove-conductor') askRemoveConductor(id)
+      if (action === 'conductor-settings')
+        window.dispatchEvent(
+          new CustomEvent('cove:open-settings', { detail: { section: 'conductor' } })
+        )
       if (action === 'remove') s.removeWorkspace(id)
       if (action === 'rename')
         window.dispatchEvent(new CustomEvent('cove:rename-project', { detail: { id } }))
@@ -716,7 +723,12 @@ function App(): React.JSX.Element {
     // anything that opened the old Dashboard to Statistics).
     const openSettings = (e: Event): void => {
       const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
-      if (section === 'agents' || section === 'advanced' || section === 'statistics')
+      if (
+        section === 'agents' ||
+        section === 'advanced' ||
+        section === 'statistics' ||
+        section === 'conductor'
+      )
         setSettingsInitialSection(section)
       setSettingsOpen(true)
     }
@@ -971,6 +983,7 @@ function App(): React.JSX.Element {
       </main>
       <PreviewToast />
       <BulkDeleteLayer />
+      <RemoveConductorLayer />
       <UpdateBanner />
       <ContextMenu />
       {startConductorFor && (

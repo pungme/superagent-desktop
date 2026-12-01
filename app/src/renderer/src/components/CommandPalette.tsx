@@ -6,6 +6,7 @@ import { fuzzyFilter } from '../lib/fuzzy'
 import { agentMatch, agentRef } from '../../../shared/conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
 import { ProjectIcon } from './ProjectIcon'
+import { askRemoveConductor } from '../lib/remove-conductor'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import type { Workspace } from '../../../preload'
 import type { SplitTile } from '../lib/split'
@@ -277,6 +278,39 @@ export function CommandPalette({
     return items
   }, [currentWorkspace, currentChatId])
 
+  // "Remove Conductor", one per project that has one (the project on screen first): found by a
+  // search, not listed while the box is empty.
+  const [conductors, setConductors] = useState<{ workspaceId: string; name: string }[]>([])
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    void window.cove
+      .conductorOverview()
+      .then((r) => alive && setConductors(r.map(({ workspaceId, name }) => ({ workspaceId, name }))))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [open])
+  const conductorCommands = useMemo<PaletteItem[]>(
+    () =>
+      [...conductors]
+        .sort(
+          (a, b) =>
+            Number(b.workspaceId === currentWorkspace?.id) -
+            Number(a.workspaceId === currentWorkspace?.id)
+        )
+        .map((c) => ({
+          id: `cmd.remove-conductor.${c.workspaceId}`,
+          label: 'Remove Conductor',
+          subtitle: c.name,
+          keywords: `delete turn off stop end disable conductor ${c.name}`,
+          workspace: workspaces.find((w) => w.id === c.workspaceId),
+          run: () => askRemoveConductor(c.workspaceId)
+        })),
+    [conductors, currentWorkspace, workspaces]
+  )
+
   const navigateCommands = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = []
     if (currentWorkspace) {
@@ -442,11 +476,19 @@ export function CommandPalette({
         : undefined,
       tile: projectNames.has(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
     }))
-    return [...currentChatCommands, ...navigateCommands, ...projects, ...chatItems, ...savedItems]
+    return [
+      ...currentChatCommands,
+      ...navigateCommands,
+      ...conductorCommands,
+      ...projects,
+      ...chatItems,
+      ...savedItems
+    ]
   }, [
     savedItems,
     currentChatCommands,
     navigateCommands,
+    conductorCommands,
     workspaces,
     allChats,
     projectNames,

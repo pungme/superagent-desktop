@@ -1,0 +1,38 @@
+/* The ⋯ on a sidebar Conductor card (Open Conductor · Remove Conductor…). Takes the total's place
+   while the card is hovered or has the keyboard, so the row's layout never moves. */
+.sidebar-conductor-row .sidebar-conductor-top {
+  position: relative;
+}
+.sidebar-conductor-more {
+  position: absolute;
+  right: -4px;
+  top: 50%;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.sidebar-conductor-row:hover .sidebar-conductor-more,
+.sidebar-conductor-row:focus-within .sidebar-conductor-more,
+.sidebar-conductor-more:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.sidebar-conductor-row:hover .sidebar-conductor-total,
+.sidebar-conductor-row:focus-within .sidebar-conductor-total {
+  visibility: hidden;
+}
+.sidebar-conductor-more:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.16));
+  color: var(--text-primary);
+}

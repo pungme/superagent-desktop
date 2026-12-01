@@ -53,8 +53,12 @@ export function describe(
   return out
 }
 
-/** Show a menu at the pointer, in `win`. */
-export function popupMenu(win: BrowserWindow, template: MenuItemConstructorOptions[]): void {
+/** Show a menu at the pointer, in `win`, or at `at` (window coordinates: under a button). */
+export function popupMenu(
+  win: BrowserWindow,
+  template: MenuItemConstructorOptions[],
+  at?: { x: number; y: number }
+): void {
   const handlers = new Map<number, Click>()
   const items = describe(template, handlers)
   if (!items.length || win.isDestroyed()) return
@@ -63,7 +67,12 @@ export function popupMenu(win: BrowserWindow, template: MenuItemConstructorOptio
   open.set(token, handlers)
   const p = screen.getCursorScreenPoint()
   const b = win.getContentBounds()
-  win.webContents.send('ctxmenu:show', { token, items, x: p.x - b.x, y: p.y - b.y })
+  win.webContents.send('ctxmenu:show', {
+    token,
+    items,
+    x: at ? at.x : p.x - b.x,
+    y: at ? at.y : p.y - b.y
+  })
 }
 
 export function registerCtxMenuIpc(): void {

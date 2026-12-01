@@ -1138,10 +1138,36 @@ export const ChatDesk = memo(function ChatDesk({
                 </>
               )}
               {activeChat && isMain && (
-                <span className="workspace-conductor" data-testid="crumb-conductor">
+                <button
+                  type="button"
+                  className="workspace-conductor workspace-conductor-menu"
+                  data-testid="crumb-conductor"
+                  title="Conductor: settings, remove"
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect()
+                    window.cove.conductorCardMenu(ws.id, 'view', { x: r.left, y: r.bottom + 4 })
+                  }}
+                >
                   <i />
                   Conductor
-                </span>
+                  <svg
+                    className="workspace-conductor-caret"
+                    width="8"
+                    height="8"
+                    viewBox="0 0 8 8"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M1.5 3l2.5 2.5L6.5 3"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
               )}
               <span className="workspace-path" title={ws.path}>
                 {ws.path}
