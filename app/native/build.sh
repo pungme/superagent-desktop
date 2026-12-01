@@ -42,3 +42,14 @@ if [ -n "$NODE_INC" ] && [ -f "$NODE_INC/node_api.h" ]; then
 else
   echo "simview: no Node-API headers, skipping"
 fi
+
+# Dictation's on-device engine (dictate.swift): Apple's SpeechTranscriber,
+# macOS 26+. Needs the macOS 26 SDK to build; without it (or on an older Mac
+# at run time) dictation falls back to Whisper in the page.
+if command -v swiftc >/dev/null 2>&1; then
+  swiftc -O -parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
+    -o dictate dictate.swift 2>/dev/null && echo "dictate: built" \
+    || echo "dictate: not built (needs the macOS 26 SDK), dictation uses Whisper"
+else
+  echo "dictate: no swiftc, skipping"
+fi

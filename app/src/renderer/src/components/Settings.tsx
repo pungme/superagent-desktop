@@ -1,4 +1,6 @@
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
+import { CLEANUP_KEY } from '../lib/dictation'
+import { cue, SOUNDS_KEY } from '../lib/dictation-sounds'
 import { visiblePoll } from '../lib/sight'
 import type { ComputerStatus } from '../../../preload'
 import {
@@ -1044,6 +1046,49 @@ function ClaudeCodeUpdates(): React.JSX.Element {
   )
 }
 
+/**
+ * Dictation (lib/dictation.ts): the cleanup pass and the start/stop sounds,
+ * both per Mac in localStorage, both on unless turned off.
+ */
+function DictationSettings(): React.JSX.Element {
+  const [cleanup, setCleanup] = useState(() => localStorage.getItem(CLEANUP_KEY) !== '0')
+  const [sounds, setSounds] = useState(() => localStorage.getItem(SOUNDS_KEY) !== '0')
+  return (
+    <>
+      <GroupLabel>Dictation</GroupLabel>
+      <Row
+        title="Clean up what I say"
+        desc={
+          cleanup
+            ? 'Hold ⌥Space or the microphone and speak; your voice is turned into text on this Mac. Then Claude Haiku tidies the text on your Claude account: no "um", your corrections applied, punctuation, lists, and your project and agent names spelled right. Only the text goes, with the names and the last lines of the chat, never the audio. Undo puts back what was heard.'
+            : 'Off: your voice is turned into text on this Mac and nothing leaves it. The words go in as they were heard.'
+        }
+      >
+        <Toggle
+          checked={cleanup}
+          onChange={(v) => {
+            localStorage.setItem(CLEANUP_KEY, v ? '1' : '0')
+            setCleanup(v)
+          }}
+        />
+      </Row>
+      <Row
+        title="Dictation sounds"
+        desc="A soft tone when listening starts and another when it stops. Silent when macOS has interface sound effects off. The microphone button shows the same moment either way."
+      >
+        <Toggle
+          checked={sounds}
+          onChange={(v) => {
+            localStorage.setItem(SOUNDS_KEY, v ? '1' : '0')
+            setSounds(v)
+            if (v) void cue('start')
+          }}
+        />
+      </Row>
+    </>
+  )
+}
+
 /** Old finished Conductor agents: how long they stay (per Mac), and a preview before a manual clean-up. */
 function ConductorCleanupSetting(): React.JSX.Element {
   const [days, setDays] = useState<number | null>(null)
@@ -1914,7 +1959,7 @@ export function Settings({
                   title="Talk to it"
                   desc={
                     talkKey.ok
-                      ? 'From anywhere: press once and speak, press again to send what you said. Transcribed on this Mac.'
+                      ? 'From anywhere: press once and speak, press again to send what you said.'
                       : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
                   }
                 >
@@ -1935,6 +1980,7 @@ export function Settings({
                   </select>
                 </Row>
               )}
+              <DictationSettings />
               <GroupLabel>Computer use</GroupLabel>
               <Row
                 title="Let agents use this Mac"

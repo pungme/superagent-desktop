@@ -43,6 +43,15 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # The newest Xcode on the runner: dictation's engine (native/dictate.swift)
+      # needs the macOS 26 SDK. Without one it is skipped and dictation falls
+      # back to Whisper, so this never fails the release.
+      - name: Use the newest Xcode
+        run: |
+          x=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$x" ]; then sudo xcode-select -s "$x"; fi
+          xcodebuild -version || true
+
       - run: npm ci
 
       # Nothing ships that doesn't typecheck and pass its tests.

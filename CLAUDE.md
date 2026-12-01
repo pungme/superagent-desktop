@@ -537,6 +537,49 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
 - **Finish reports** (2026-11-30, WD-231: the Conductor said "#123 is still making the mockups, I'll show them here", saved no promise; #123 ended with DONE + 3 screenshots and nothing woke Main, so the person had to ask "status?"). The only wake-up for a finished agent was `remindOfPromises`, which needs a promise the model may not have saved. Now every worker turn end with a real result or a question for the person wakes that project's Main (`shared/conductor-finish.ts` the rules: `finishKind` = a DONE / NEEDS YOU / WAITING-ON-you status line, an ask block, or a finished report of substance; never failed/limit turns, acks, mid-work notes, "I'll check back", waits on builds; `main/conductor-finish.ts` the timers: one batch per project, 5 s debounce / 20 s max, held while Main's turn runs or the person types, one report per agent per finish (`finishSig`), dropped when Main already named the agent (`alreadyReported`, ticket keys included) or the person gave the agent new work). The `[Superagent] Finished: ...` message carries each agent's report and its screenshots as image lines; `JUDGEMENT_PROMPT` tells Main to answer it on its own, relay ask blocks word for word and call `conductor_verify` before saying done. A due promise reminder is folded into the same message; reviewer verdicts keep their own route. **Delivery is owned by the app** (2026-11-30, #195 and #194 finished and Main said nothing: the user was still on beta.84, which predates this feature, but the design also trusted one in-memory send): `chats.conductorReported` holds the finish (`finishSig`) whose report is in Main's chat, set ONLY when Main's own reply names the agent or the app posted the plain line itself (`plainFinishLine`, a `record()`ed assistant message, used when Main stays silent after one reminder, its turn failed, or the send failed 3 sweeps running). `finishedWorkers` (store) lists every open agent at Done / needs-you by its own judgement; `unreportedFinishes` (conductor-tools) adds its last reply and pictures and skips finishes older than kv `conductor.reportFrom` (first run: 6 h back, so old Done agents never flood Main). `FinishReporter.sweep` runs 10 s after start, every 30 s and 61 s after each finish: an unreported agent is sent after 60 s, verified after 90 s, re-asked once, then posted plainly. A held batch goes out anyway after 10 min. Notice kind `finished`. Tests: `main/conductor-finish-sweep.test.ts` (first attempt killed, send failing, silent Main, Main busy), `shared/conductor-finish.test.ts` (the real WD-231 reply, `fixtures/finish-wd231-2026-11-30.json`), `main/conductor-finish.test.ts` (batching, holding, 17 agents), opt-in `shared/conductor-finish-real.test.ts` (COVE_PERF_DATA, FINISH_REPORT).
 - **Estimated progress** ("56% done"; `shared/agent-progress.ts` the rules, `main/agent-progress.ts` the in-memory tracker, `components/AgentProgress.tsx` + own `agent-progress.css`). Fed by watchConductor's events only (no polling; one throttled `conductor:changed` per project when the number moves). Trust order: the agent's task list (TodoWrite / TaskCreate+TaskUpdate, counted only after the tool result succeeded: real agents had TaskCreate disabled), its own `Progress: 3/5 steps` line (`PROGRESS_BRIEF` on spawn, `PROGRESS_ASK` added to nudges while it gives nothing), else phases (reading → editing → testing → pushing) plus time vs the project's median run (kv `conductor.runMs:<ws>`), shown as `~N%`, capped at 85. No evidence → no number. Done (the agent state, not "has a summary") = 100; needs-you keeps the number + "needs you"; smoothing never moves a guess back and lets a real list drop at most 8 per change. After a restart a track is rebuilt once from the saved events. Shown as a bar on the card's bottom edge + the meta line, under the opened agent's header, as a ring round fleet chips, in the sidebar Conductor row's hover, and as optional `ConductorSession.progress` / overview `progress` for the phone. Tests: `shared/agent-progress.test.ts`, `main/agent-progress.test.ts`; opt-in real data `e2e/conductor-progress-real.spec.ts` (COVE_PERF_DATA, PROGRESS_SHOTS).
 
+## Dictation (2026-12-01, Wispr Flow-style)
+
+Hold ⌥Space or the composer's mic (tap = hands-free), speak, let go. Words show while speaking,
+the raw text is in ~0.2 s after letting go, and a cleaned version replaces it ~1–2 s later with
+an Undo back to the raw words.
+
+- **Engine**: Apple's on-device SpeechTranscriber in `native/dictate.swift` (built by
+  `native/build.sh`, shipped as `Resources/dictate`; needs the macOS 26 SDK to build and macOS 26
+  to run). One long-lived helper process (`main/dictation.ts`), model kept loaded
+  (`modelRetention: .processLifetime`). Framed stdin (`shared/dictation-frames.ts`: S start JSON,
+  A Float32 16 kHz audio, E end, X cancel), JSON lines out (ready / partial / final with `ms` /
+  error / unavailable). The page still records the mic (permission and the level meter stay as
+  they were, and it works from the dot) and streams 64 ms pieces over `dictation:audio`.
+  `DICTATE_ENGINE=dictation` tries DictationTranscriber instead (it honours `contextualStrings`,
+  SpeechTranscriber ignores them, but it was less accurate and dropped phrases: kept off).
+- **Fallback**: no helper or older macOS → Whisper base.en in the page worker (`asr.worker.ts`),
+  as before. The page decides per dictation from `dictation:start`'s answer.
+- **Cleanup** (`shared/dictation-cleanup.ts`, no Electron): Claude Haiku (`claude-haiku-5-5`,
+  thinking off, 4 s timeout) gets the transcript, a vocabulary (`lib/dictation-words.ts`: projects,
+  chats, `#N title` agents), the text before the caret and the last 4 messages; returns only the
+  text. `cleanedText` refuses an answer that is not a rewrite. Tokens: the default Claude account
+  first, then the others, skipping limited / signed-out ones and moving on after 401/403/429; a
+  `token` account via `accountEnv`, login/config via the Keychain (never refreshed here). The
+  AUDIO never leaves the Mac; the TEXT does when "Clean up what I say" is on (Settings → General
+  → Dictation, `cove.dictation.cleanup`, default on). Speculative: a cleanup starts 250 ms after
+  the words settle while still speaking, and is used at the end when `sameWords` matches.
+  Typing during polishing takes the raw words at once (`skipPolish`).
+- **⌥Space** is swallowed whole in the capture phase (press, key repeats, release, beforeinput;
+  `lib/dictation-key.ts`): on a Mac it types a no-break space and the repeats of a held press used
+  to push the text over. `e2e/dictation-hotkey.spec.ts` sends keys like macOS does (key down +
+  the NBSP char, repeats) through webContents input events; Playwright's keyboard types no text
+  while ⌥ is held and cannot show the bug.
+- **Cues** (`lib/dictation-sounds.ts`): Web Audio tones (rising pair start, falling pair stop,
+  one low note on a failure), about -26 dB; silent when macOS's interface sounds are off
+  (`dictation:system-sounds`) or Settings' "Dictation sounds" (`cove.dictation.sounds`) is off.
+  Every cue fires `cove:dictation-cue`; the mic shows a ring at the same moment (`cue-*` classes).
+- **Measure**: `src/shared/dictation-bench-real.test.ts` (DICTATION_BENCH=<samples>,
+  DICTATION_BENCH_TOKEN_FILE, DICTATION_BENCH_OUT: helper at real-time pace + cleanup, WER vs said
+  and meant), `scripts/dictation-bench/whisper.mjs` (the old engine's accuracy), and
+  `e2e/dictation-flow-real.spec.ts` (DICTATION_FLOW, COVE_PERF_DATA, COVE_E2E_CLEANUP_TOKEN_FILE,
+  DICTATION_FLOW_DATA, COVE_APP_OUT for an old build: stop → raw and stop → final in the app).
+  Samples and results: `.superagent/dictation/`.
+
 ## Chat scrolling: opens at the newest message
 
 `EasyChat` (every chat, the Conductor's Main and docked agents included) opens at its newest message

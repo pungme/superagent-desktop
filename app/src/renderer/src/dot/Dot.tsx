@@ -12,7 +12,8 @@ import { useArrivingText } from '../lib/use-arriving-text'
 import { splitAssistant, type ChoiceSpec } from '../components/assistantSegments'
 import { ProjectIcon } from '../components/ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
-import { useDictation } from '../lib/dictation'
+import { dictationBusy, useDictation } from '../lib/dictation'
+import { dictationWords } from '../lib/dictation-words'
 import { when } from '../lib/relative-time'
 import {
   applyDelta,
@@ -159,7 +160,14 @@ export function Dot(): React.JSX.Element {
       offStopped?.()
     }
   }, [])
-  const dictation = useDictation()
+  // The project names are the vocabulary the cleanup spells right.
+  const namesRef = useRef<string[]>([])
+  useEffect(() => {
+    namesRef.current = projects.map((p) => p.name)
+  }, [projects])
+  const dictation = useDictation({
+    context: () => ({ words: dictationWords({ projects: namesRef.current, chats: [] }) })
+  })
   const openRef = useRef(open)
   useEffect(() => {
     openRef.current = open
@@ -612,12 +620,10 @@ export function Dot(): React.JSX.Element {
                   className={`dot-mic ${listening ? 'on' : ''}`}
                   title={listening ? 'Stop and use what I said' : 'Speak instead of typing'}
                   aria-label="Dictate"
-                  disabled={
-                    dictation.state === 'transcribing' || dictation.state === 'loading-model'
-                  }
+                  disabled={dictationBusy(dictation.state)}
                   onClick={() => void toggleMic()}
                 >
-                  {dictation.state === 'transcribing' || dictation.state === 'loading-model' ? (
+                  {dictationBusy(dictation.state) ? (
                     <span className="dot-spin" />
                   ) : (
                     <span

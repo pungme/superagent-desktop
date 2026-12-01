@@ -87,7 +87,8 @@ import { fmtTokens } from '../lib/format-tokens'
 import { newTokens, processedTokens } from '../lib/token-usage'
 import { useAnimatedNumber } from '../lib/animated-number'
 import { seenRows, settleSeen } from '../lib/seen-rows'
-import { dictatingInto, useDictation } from '../lib/dictation'
+import { dictatingInto, dictationBusy, useDictation } from '../lib/dictation'
+import { dictationWords } from '../lib/dictation-words'
 import { isDictationKey, NBSP, withoutStraySpace } from '../lib/dictation-key'
 import { redirectTarget } from '../lib/background'
 import {
@@ -3857,7 +3858,45 @@ export const EasyChat = memo(function EasyChat({
     inputRef.current?.focus()
   }
 
-  const dictation = useDictation()
+  // The cleanup pass is told the names it should spell right (projects,
+  // chats, agents with their #numbers), the text before the caret and the last
+  // lines of this chat. Read when it runs, never on render.
+  const dictation = useDictation({
+    context: () => {
+      const st = useStore.getState()
+      const value = inputRef.current?.value ?? ''
+      const caret = Math.min(dictateAtRef.current, value.length)
+      const recent = itemsRef.current
+        .filter((it): it is Extract<Item, { kind: 'msg' }> => it.kind === 'msg')
+        .slice(-4)
+        .map((it) => `${it.msg.role === 'user' ? 'Person' : 'Agent'}: ${it.msg.text.slice(0, 400)}`)
+        .join('\n')
+      return {
+        words: dictationWords({
+          projects: st.tree.flatMap((g) => g.workspaces.map((w) => w.name)),
+          chats: st.chats[workspaceId] ?? []
+        }),
+        before: value.slice(0, caret),
+        context: recent
+      }
+    }
+  })
+  /** A brief ring on the mic at each cue, so a muted Mac sees what the sound says. */
+  const [micCue, setMicCue] = useState<'start' | 'stop' | 'error' | null>(null)
+  useEffect(() => {
+    if (!focused) return
+    let t: ReturnType<typeof setTimeout> | null = null
+    const on = (e: Event): void => {
+      setMicCue((e as CustomEvent<{ kind: 'start' | 'stop' | 'error' }>).detail.kind)
+      if (t) clearTimeout(t)
+      t = setTimeout(() => setMicCue(null), 450)
+    }
+    window.addEventListener('cove:dictation-cue', on)
+    return () => {
+      window.removeEventListener('cove:dictation-cue', on)
+      if (t) clearTimeout(t)
+    }
+  }, [focused])
   const micTitle =
     dictation.state === 'recording'
       ? 'Listening — release (or click) to transcribe, Esc to discard'
@@ -3867,7 +3906,9 @@ export const EasyChat = memo(function EasyChat({
           }`
         : dictation.state === 'transcribing'
           ? 'Turning your speech into text…'
-          : 'Hold to dictate (⌥Space)'
+          : dictation.state === 'polishing'
+            ? 'Cleaning up what you said…'
+            : 'Hold to dictate (⌥Space), or click to keep listening'
 
   // Latest transcript for callbacks that must not re-subscribe on every message.
   // Assigned during render, not in an effect: the periodic save reads it from an
@@ -6389,6 +6430,8 @@ export const EasyChat = memo(function EasyChat({
     if (dictation.state !== 'idle') return
     const el = inputRef.current
     dictateAtRef.current = el ? (el.selectionStart ?? el.value.length) : input.length
+    // A new dictation: the last one's Undo is no longer what the person is looking at.
+    setDictationUndo(null)
     void dictation.start()
   }, [dictation, input.length])
 
@@ -6400,15 +6443,47 @@ export const EasyChat = memo(function EasyChat({
       if (!text) return
       const el = inputRef.current
       const at = Math.min(dictateAtRef.current, input.length)
+      let start = at
       setInput((prev) => {
         const before = prev.slice(0, at)
         const after = prev.slice(at)
         const spacer = before && !/\s$/.test(before) ? ' ' : ''
+        start = at + spacer.length
         return before + spacer + text + after
       })
-      el?.focus()
+      // The cleaned text went in: offer the words as they were heard.
+      const last = dictation.lastResult()
+      if (last && last.text === text) setDictationUndo({ ...last, at: start })
+      requestAnimationFrame(() => {
+        el?.focus()
+        const end = start + text.length
+        el?.setSelectionRange(end, end)
+      })
     })
   }, [dictation, input.length])
+
+  /** The cleaned dictation that just went in, and where, so Undo can put back the raw words. */
+  const [dictationUndo, setDictationUndo] = useState<{
+    raw: string
+    text: string
+    at: number
+  } | null>(null)
+  useEffect(() => {
+    if (!dictationUndo) return
+    const t = setTimeout(() => setDictationUndo(null), 10_000)
+    return () => clearTimeout(t)
+  }, [dictationUndo])
+  const undoCleanup = useCallback((): void => {
+    const u = dictationUndo
+    setDictationUndo(null)
+    if (!u) return
+    setInput((prev) =>
+      prev.slice(u.at, u.at + u.text.length) === u.text
+        ? prev.slice(0, u.at) + u.raw + prev.slice(u.at + u.text.length)
+        : prev
+    )
+    inputRef.current?.focus()
+  }, [dictationUndo])
 
   // The window going away mid-hold means no keyup and no pointerup is ever
   // coming: transcribe what we have rather than recording into the void.
@@ -7374,6 +7449,27 @@ export const EasyChat = memo(function EasyChat({
           </div>
         )}
       </div>
+      {dictationUndo && (
+        <div className="easy-dictation-undo" role="status">
+          <span className="easy-dictation-undo-what">Cleaned up what you said</span>
+          <button
+            className="easy-link-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={undoCleanup}
+            title={`Put back: ${dictationUndo.raw}`}
+          >
+            Undo
+          </button>
+          <button
+            className="easy-link-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => setDictationUndo(null)}
+            aria-label="Keep it"
+          >
+            Keep
+          </button>
+        </div>
+      )}
       {dictation.error && (
         <div className="easy-dictation-error" role="status">
           Dictation failed: {dictation.error}
@@ -7859,7 +7955,9 @@ export const EasyChat = memo(function EasyChat({
           </button>
           <textarea
             ref={inputRef}
-            className={`easy-input${pillRuns.some((r) => r.pill) ? ' has-pills' : ''}`}
+            className={`easy-input${pillRuns.some((r) => r.pill) ? ' has-pills' : ''}${
+              dictation.state === 'polishing' ? ' dictation-polishing' : ''
+            }`}
             value={dictatingInto(input, dictateAtRef.current, dictation.partial)}
             readOnly={!!dictation.partial}
             placeholder={
@@ -7920,6 +8018,15 @@ export const EasyChat = memo(function EasyChat({
                 if (e.key === 'Escape') {
                   e.preventDefault()
                   setMentionQuery(null)
+                  return
+                }
+              }
+              // Typing while dictated words are being polished: take them as
+              // heard, now, rather than make the person wait for the cleanup.
+              if (dictation.state === 'polishing' && !e.metaKey && !e.altKey) {
+                dictation.skipPolish()
+                if (e.key === 'Escape') {
+                  e.preventDefault()
                   return
                 }
               }
@@ -8037,7 +8144,10 @@ export const EasyChat = memo(function EasyChat({
             </svg>
           </button>
           <button
-            className={`easy-mic ${dictation.state === 'recording' ? 'recording' : ''}`}
+            className={`easy-mic ${dictation.state === 'recording' ? 'recording' : ''}${
+              micCue ? ` cue-${micCue}` : ''
+            }`}
+            onPointerEnter={dictation.prepare}
             // Hold to talk, or tap for hands-free — the shape Wispr Flow settled
             // on, and the reason a stuck mic used to have no way out.
             onPointerDown={() => {
@@ -8057,7 +8167,7 @@ export const EasyChat = memo(function EasyChat({
               }
               finishDictation()
             }}
-            disabled={dictation.state === 'transcribing' || dictation.state === 'loading-model'}
+            disabled={dictationBusy(dictation.state)}
             title={micTitle}
             aria-label={micTitle}
           >
@@ -8078,7 +8188,7 @@ export const EasyChat = memo(function EasyChat({
                   />
                 ))}
               </span>
-            ) : dictation.state === 'loading-model' || dictation.state === 'transcribing' ? (
+            ) : dictationBusy(dictation.state) ? (
               <span className="easy-mic-spin" />
             ) : (
               <MicIcon />

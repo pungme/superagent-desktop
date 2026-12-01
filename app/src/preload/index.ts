@@ -1232,6 +1232,24 @@ export interface CoveApi {
   micAccess: () => Promise<'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown'>
   /** System Settings, at the Microphone switch. */
   micOpenSettings: () => Promise<void>
+  /** Dictation's on-device engine (main/dictation.ts): warm it, run one, clean the text up. */
+  dictationPrepare: () => Promise<{ ok: boolean; why: string | null }>
+  dictationStart: (
+    id: number,
+    opts: { words?: string[]; locale?: string }
+  ) => Promise<{ ok: boolean; why?: string }>
+  dictationAudio: (id: number, samples: Float32Array) => void
+  dictationEnd: (id: number) => Promise<{ text: string; ms: number } | null>
+  dictationCancel: (id: number) => void
+  dictationCleanup: (input: {
+    raw: string
+    words?: string[]
+    before?: string
+    context?: string
+  }) => Promise<{ text: string; cleaned: boolean; ms: number; why?: string }>
+  dictationSystemSounds: () => Promise<boolean>
+  onDictationPartial: (cb: (p: { id: number; text: string }) => void) => () => void
+  onDictationAssets: (cb: (p: { progress: number }) => void) => () => void
   dotProjects: () => Promise<
     { id: string; name: string; kind: string; path: string; usedAt: number; pinned: boolean }[]
   >
@@ -2224,6 +2242,16 @@ const cove: CoveApi = {
   onDotTalk: (cb) => subscribe('dot:talk', () => cb()),
   micAccess: () => ipcRenderer.invoke('mic:access'),
   micOpenSettings: () => ipcRenderer.invoke('mic:open-settings'),
+  dictationPrepare: () => ipcRenderer.invoke('dictation:prepare'),
+  dictationStart: (id, opts) => ipcRenderer.invoke('dictation:start', id, opts),
+  dictationAudio: (id, samples) => ipcRenderer.send('dictation:audio', id, samples),
+  dictationEnd: (id) => ipcRenderer.invoke('dictation:end', id),
+  dictationCancel: (id) => ipcRenderer.send('dictation:cancel', id),
+  dictationCleanup: (input) => ipcRenderer.invoke('dictation:cleanup', input),
+  dictationSystemSounds: () => ipcRenderer.invoke('dictation:system-sounds'),
+  onDictationPartial: (cb) =>
+    subscribe('dictation:partial', (p) => cb(p as { id: number; text: string })),
+  onDictationAssets: (cb) => subscribe('dictation:assets', (p) => cb(p as { progress: number })),
   floatPlace: (place) => ipcRenderer.send('float:place', place),
   floatState: (state) => ipcRenderer.send('float:state', state),
   floatSize: (size) => ipcRenderer.send('float:size', size),

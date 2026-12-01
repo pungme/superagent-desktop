@@ -36,6 +36,10 @@ extraResources:
     to: cuse
   - from: native/ring
     to: ring
+  # Dictation's on-device speech engine (Apple's SpeechTranscriber). Optional:
+  # without it dictation uses Whisper in the page.
+  - from: native/dictate
+    to: dictate
   # The fold helper for foldable simulators, as SOURCE: it is a simulator
   # binary, compiled on first use against the user's own Xcode (simulator.ts).
   - from: native/simfold.c
@@ -65,6 +69,7 @@ mac:
     NSAppleEventsUsageDescription: SuperAgent accesses Apple Mail only when you connect it, so your agent can search and read messages and save unsent drafts.
     NSCameraUsageDescription: SuperAgent does not use the camera.
     NSMicrophoneUsageDescription: SuperAgent records your voice only while you hold the dictation key, and transcribes it on this Mac.
+    NSSpeechRecognitionUsageDescription: SuperAgent turns your dictation into text with the speech recognition built into macOS, on this Mac.
   notarize: true
   # BOTH targets, deliberately: the DMG is what people download; the ZIP is what
   # electron-updater's MacUpdater actually installs from — with no zip in

@@ -6,7 +6,7 @@
  * taken back out.
  */
 
-export const NBSP = ' '
+export const NBSP = String.fromCharCode(0xa0)
 
 /** ⌥Space and nothing else held with it (⌃⌥Space and ⌘⌥Space belong to others). */
 export function isDictationKey(

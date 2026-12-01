@@ -63,7 +63,7 @@ export function talkHotkeyLabel(accelerator: string): string {
  * worked out, or the model is loading, a press is ignored rather than queued.
  */
 export function talkAction(
-  state: 'idle' | 'loading-model' | 'recording' | 'transcribing'
+  state: 'idle' | 'loading-model' | 'recording' | 'transcribing' | 'polishing'
 ): 'listen' | 'send' | 'wait' {
   return state === 'idle' ? 'listen' : state === 'recording' ? 'send' : 'wait'
 }

@@ -100,7 +100,7 @@ async function keys(
   }, events)
 }
 
-const NBSP = ' '
+const NBSP = String.fromCharCode(0xa0)
 const press = [
   { type: 'keyDown', keyCode: 'Space', modifiers: ['alt'] },
   { type: 'char', keyCode: NBSP, modifiers: ['alt'] }
@@ -153,4 +153,61 @@ test('⌥Space with the box not focused starts dictation and the text stays', as
   await input.evaluate((el: HTMLTextAreaElement) => el.blur())
   expect(await window.evaluate(() => document.activeElement?.tagName)).not.toBe('TEXTAREA')
   await holdAndCheck(window, 'hello')
+})
+
+test('a dictation starts and stops with a cue; with the sounds off the cue is silent but still shown', async () => {
+  const input = window.locator('textarea.easy-input:visible')
+  const mic = window.locator('.easy-mic:visible')
+  await window.evaluate(() => {
+    localStorage.removeItem('cove.dictation.sounds')
+    const w = window as unknown as { __cues: Array<{ kind: string; audible: boolean }> }
+    w.__cues = []
+    window.addEventListener('cove:dictation-cue', (e) => w.__cues.push((e as CustomEvent).detail))
+  })
+  const cues = (): Promise<Array<{ kind: string; audible: boolean }>> =>
+    window.evaluate(
+      () => (window as unknown as { __cues: Array<{ kind: string; audible: boolean }> }).__cues
+    )
+  await input.focus()
+  await keys(press)
+  await expect(mic).toHaveClass(/recording/)
+  await expect(mic).toHaveClass(/cue-start/)
+  await window.keyboard.press('Escape')
+  await keys([{ type: 'keyUp', keyCode: 'Space', modifiers: ['alt'] }])
+  await expect.poll(async () => (await cues()).map((c) => c.kind)).toEqual(['start', 'stop'])
+  // Settings → Dictation sounds off: the same cues, silent, and the mic still shows them.
+  await window.evaluate(() => localStorage.setItem('cove.dictation.sounds', '0'))
+  await keys(press)
+  await expect(mic).toHaveClass(/cue-start/)
+  await window.keyboard.press('Escape')
+  await keys([{ type: 'keyUp', keyCode: 'Space', modifiers: ['alt'] }])
+  await expect
+    .poll(async () => (await cues()).slice(2))
+    .toEqual([
+      { kind: 'start', audible: false },
+      { kind: 'stop', audible: false }
+    ])
+})
+
+test('Settings → General has the two dictation switches, on by default', async () => {
+  await window.evaluate(() => {
+    localStorage.removeItem('cove.dictation.sounds')
+    localStorage.removeItem('cove.dictation.cleanup')
+    window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'general' } }))
+  })
+  const row = (t: string): ReturnType<Page['locator']> =>
+    window.locator('.settings-row', { hasText: t }).first()
+  await expect(row('Clean up what I say')).toBeVisible({ timeout: 10_000 })
+  await expect(row('Dictation sounds')).toBeVisible()
+  await row('Clean up what I say').scrollIntoViewIfNeeded()
+  const shots = process.env.DICTATION_SETTINGS_SHOTS
+  for (const theme of ['light', 'dark'])
+    if (shots) {
+      await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await window.waitForTimeout(200)
+      await window.screenshot({ path: join(shots, `settings-dictation-${theme}.png`) })
+    }
+  await row('Clean up what I say').locator('label.switch').click()
+  expect(await window.evaluate(() => localStorage.getItem('cove.dictation.cleanup'))).toBe('0')
+  await expect(row('Clean up what I say')).toContainText('nothing leaves it')
 })

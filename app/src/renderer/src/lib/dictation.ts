@@ -1,28 +1,55 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { cue } from './dictation-sounds'
 
 /**
- * Push-to-talk dictation, transcribed locally by Whisper (transformers.js), in
- * a worker (asr.worker.ts) so the window never freezes while it works.
+ * Push-to-talk dictation, Wispr Flow-style: the words appear while you speak,
+ * the moment you let go they are all there, and about a second later a cleaned
+ * version (no "um", self-corrections applied, punctuation, names spelled the
+ * project's way) takes their place. The raw transcript can be had back.
  *
- * The words appear while you speak: the audio so far is transcribed again
- * about once a second and shown as a guess (`partial`). When you stop, the
- * whole recording is transcribed once more, which is what lands in the
- * composer: a guess made mid-word is often wrong at its end.
+ * Two engines, both on the Mac:
+ * - Apple's SpeechTranscriber (macOS 26+), in our helper `native/dictate`
+ *   behind main/dictation.ts. The page records the microphone and streams the
+ *   samples there; words come back as they are heard, and the final text tens
+ *   of milliseconds after the key is let go.
+ * - Whisper (transformers.js) in a worker (asr.worker.ts), when the helper is
+ *   not there (older macOS). It guesses about once a second while you speak
+ *   and transcribes the whole clip again when you stop.
  *
- * Nothing leaves the machine except the one-time model download. The Web
- * Speech API is not an option here: Electron ships Chromium without Google's
+ * The cleanup (shared/dictation-cleanup.ts, through main) sends the TEXT, never
+ * the audio, to Claude Haiku on the person's own account, with the project's
+ * names and the last lines of the chat. It is started speculatively at pauses
+ * while the person is still talking, so it is usually back by the time they
+ * let go. Off in Settings → Dictation (`cove.dictation.cleanup` = '0').
+ *
+ * The Web Speech API is not an option: Electron ships Chromium without Google's
  * speech service keys, so SpeechRecognition fails with `network`.
  */
 
-export type DictationState = 'idle' | 'loading-model' | 'recording' | 'transcribing'
+export type DictationState = 'idle' | 'loading-model' | 'recording' | 'transcribing' | 'polishing'
+
+/** Working out the words: the mic button waits. */
+export function dictationBusy(state: DictationState): boolean {
+  return state === 'transcribing' || state === 'loading-model' || state === 'polishing'
+}
+
+export const CLEANUP_KEY = 'cove.dictation.cleanup'
+export function cleanupSettingOn(): boolean {
+  return localStorage.getItem(CLEANUP_KEY) !== '0'
+}
 
 const SAMPLE_RATE = 16_000
-/** How often a fresh guess is made while speaking. */
+/** How often a fresh guess is made while speaking (Whisper only). */
 const GUESS_EVERY_MS = 700
 /** A guess covers at most this much audio; past it, what was heard is kept and a new window starts. */
 const GUESS_WINDOW_S = 24
+/** Recording goes on this long after the key is let go: people let go on the last syllable. */
+const TAIL_MS = 140
+/** A pause this long while speaking starts a cleanup of what was said so far. */
+const SPECULATE_AFTER_MS = 250
+const SPECULATE_MAX = 8
 
-// --- the worker ------------------------------------------------------------------
+// --- the Whisper worker (fallback) ---------------------------------------------
 
 let worker: Worker | null = null
 let ready = false
@@ -118,33 +145,79 @@ function joined(pieces: Float32Array[], total: number, from = 0): Float32Array {
 export const MIC_OFF =
   'Superagent is not allowed to use the microphone. Allow it in System Settings → Privacy & Security → Microphone.'
 
+/** What the cleanup is told about where the words go; asked for when it runs. */
+export interface DictationContext {
+  /** Project, agent and file names to spell right. */
+  words: string[]
+  /** The text already before the caret. */
+  before?: string
+  /** The last lines of the conversation. */
+  context?: string
+}
+
+export interface DictationOptions {
+  context?: () => DictationContext
+}
+
+/** The last dictation's two versions, so the cleaned text can be undone. */
+export interface DictationResult {
+  raw: string
+  text: string
+}
+
 interface Dictation {
   state: DictationState
+  /** Which engine the last dictation used. */
+  engine: 'apple' | 'whisper' | null
   /** macOS has the microphone off for Superagent: System Settings is the fix. */
   micDenied: boolean
-  /** 0–1 while the model downloads the first time. */
+  /** 0–1 (Whisper: 0–100) while a speech model downloads the first time. */
   progress: number
   /** Live input level, 0–1, while recording — so the button can show it's hearing you. */
   level: number
-  /** What has been heard so far, while recording and until the final text is in. A guess. */
+  /** What has been heard so far, while recording and until the final text is in. */
   partial: string
   error: string | null
+  /** Start the engine before the first press (hover on the mic). */
+  prepare: () => void
   start: () => Promise<void>
-  /** Stops recording and resolves with the transcript ('' if nothing was said). */
+  /** Stops recording and resolves with the text to insert ('' if nothing was said). */
   stop: () => Promise<string>
+  /** The raw and cleaned text of the dictation that just finished, when they differ. */
+  lastResult: () => DictationResult | null
+  /** Use the words as heard now, without waiting for the cleanup (the person started typing). */
+  skipPolish: () => void
   /** Throw the recording away and close the mic — the way out of a stuck hold. */
   cancel: () => void
   /** Take the error line down. It also goes by itself on the next attempt. */
   dismiss: () => void
 }
 
-export function useDictation(): Dictation {
+/** Two transcripts that differ only in case, punctuation or spacing are the same words. */
+export function sameWords(a: string, b: string): boolean {
+  const n = (t: string): string =>
+    t
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim()
+  return n(a) === n(b)
+}
+
+let nextSession = 1
+let prepared = false
+
+export function useDictation(opts: DictationOptions = {}): Dictation {
   const [state, setState] = useState<DictationState>('idle')
+  const [engine, setEngine] = useState<'apple' | 'whisper' | null>(null)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [micDenied, setMicDenied] = useState(false)
   const [level, setLevel] = useState(0)
   const [partial, setPartial] = useState('')
+  const optsRef = useRef(opts)
+  useEffect(() => {
+    optsRef.current = opts
+  })
   const ctxRef = useRef<AudioContext | null>(null)
   const rafRef = useRef<number | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
@@ -152,11 +225,24 @@ export function useDictation(): Dictation {
   /** The recording so far, as 16 kHz mono pieces. */
   const piecesRef = useRef<Float32Array[]>([])
   const totalRef = useRef(0)
+  /** This dictation's number with the helper, and whether the helper took it. */
+  const sessionRef = useRef(0)
+  const appleRef = useRef<'pending' | 'yes' | 'no'>('no')
+  const sentRef = useRef(0)
   /** The guess in flight, so the final pass waits for it (one at a time in the worker). */
   const guessRef = useRef<Promise<void> | null>(null)
   const guessTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   /** Where the current guess window starts, what was heard before it, and what it last said. */
   const windowRef = useRef({ start: 0, kept: '', said: '', saidUpTo: 0 })
+  /** A cleanup started at a pause, and for which words. */
+  const specRef = useRef<{
+    raw: string
+    result: Promise<{ text: string; cleaned: boolean }>
+  } | null>(null)
+  const specTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const specCountRef = useRef(0)
+  const lastRef = useRef<DictationResult | null>(null)
+  const skipRef = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     progressListeners.add(setProgress)
@@ -165,11 +251,58 @@ export function useDictation(): Dictation {
     }
   }, [])
 
+  const runCleanup = useCallback((raw: string): Promise<{ text: string; cleaned: boolean }> => {
+    const c = optsRef.current.context?.() ?? { words: [] }
+    const call = window.cove.dictationCleanup?.({
+      raw,
+      words: c.words,
+      before: c.before ?? '',
+      context: c.context ?? ''
+    })
+    if (!call) return Promise.resolve({ text: raw, cleaned: false })
+    return call.catch(() => ({ text: raw, cleaned: false }))
+  }, [])
+
+  /** At a pause in speech, clean up what was said so far; usually it is the whole thing. */
+  const speculate = useCallback(
+    (text: string): void => {
+      if (specTimerRef.current) clearTimeout(specTimerRef.current)
+      if (!optsRef.current.context || !cleanupSettingOn()) return
+      specTimerRef.current = setTimeout(() => {
+        const raw = text.trim()
+        if (!recordingRef.current || raw.split(/\s+/).length < 3) return
+        if (specRef.current && sameWords(specRef.current.raw, raw)) return
+        if (specCountRef.current >= SPECULATE_MAX) return
+        specCountRef.current++
+        specRef.current = { raw, result: runCleanup(raw) }
+      }, SPECULATE_AFTER_MS)
+    },
+    [runCleanup]
+  )
+
+  // The helper's words as they come.
+  useEffect(() => {
+    const offPartial = window.cove.onDictationPartial?.((p) => {
+      if (p.id !== sessionRef.current || !recordingRef.current) return
+      setPartial(p.text)
+      speculate(p.text)
+    })
+    const offAssets = window.cove.onDictationAssets?.((p) => {
+      setProgress(Math.round(p.progress * 100))
+    })
+    return () => {
+      offPartial?.()
+      offAssets?.()
+    }
+  }, [speculate])
+
   /** Close the microphone and everything listening to it. */
   const closeMic = useCallback((): void => {
     recordingRef.current = false
     if (guessTimerRef.current) clearInterval(guessTimerRef.current)
     guessTimerRef.current = null
+    if (specTimerRef.current) clearTimeout(specTimerRef.current)
+    specTimerRef.current = null
     if (rafRef.current !== null) cancelAnimationFrame(rafRef.current)
     rafRef.current = null
     void ctxRef.current?.close().catch(() => {})
@@ -179,8 +312,9 @@ export function useDictation(): Dictation {
     setLevel(0)
   }, [])
 
-  /** One guess at what has been said so far, if the model is ready and there is new audio. */
+  /** One Whisper guess at what has been said so far, if the model is ready and there is new audio. */
   const guess = useCallback((): void => {
+    if (appleRef.current !== 'no') return
     if (!ready || guessRef.current || !recordingRef.current) return
     const w = windowRef.current
     const total = totalRef.current
@@ -198,7 +332,9 @@ export function useDictation(): Dictation {
         if (!recordingRef.current) return
         w.said = cleanTranscript(text)
         w.saidUpTo = upTo
-        setPartial([w.kept, w.said].filter(Boolean).join(' '))
+        const now = [w.kept, w.said].filter(Boolean).join(' ')
+        setPartial(now)
+        speculate(now)
       })
       .catch(() => {
         /* a failed guess is only a missing preview; the final pass decides */
@@ -206,39 +342,94 @@ export function useDictation(): Dictation {
       .finally(() => {
         guessRef.current = null
       })
+  }, [speculate])
+
+  /** Send the helper what it has not had yet. */
+  const flushToHelper = useCallback((): void => {
+    if (appleRef.current !== 'yes') return
+    const pieces = piecesRef.current
+    while (sentRef.current < pieces.length) {
+      window.cove.dictationAudio?.(sessionRef.current, pieces[sentRef.current])
+      sentRef.current++
+    }
+  }, [])
+
+  const prepare = useCallback((): void => {
+    if (prepared) return
+    prepared = true
+    void window.cove.dictationPrepare?.().catch(() => {})
   }, [])
 
   const stop = useCallback(async (): Promise<string> => {
     if (!recordingRef.current) return ''
+    // Keep listening a moment: the key comes up on the last syllable.
+    await new Promise((r) => setTimeout(r, TAIL_MS))
+    if (!recordingRef.current) return '' // cancelled during the tail
+    flushToHelper()
     closeMic()
+    void cue('stop')
     const total = totalRef.current
     const pieces = piecesRef.current
     piecesRef.current = []
     totalRef.current = 0
+    const usedApple = appleRef.current === 'yes'
+    const session = sessionRef.current
+    lastRef.current = null
     try {
-      // Whisper hallucinates filler on near-silence; a very short clip is a
-      // mis-press, not speech.
-      if (total < SAMPLE_RATE * 0.3) return ''
-      if (!ready) setState('loading-model')
-      await loadModel()
+      // A very short clip is a mis-press, not speech.
+      if (total < SAMPLE_RATE * 0.3) {
+        if (usedApple) window.cove.dictationCancel?.(session)
+        return ''
+      }
       setState('transcribing')
-      await guessRef.current
-      return cleanTranscript(await transcribe(joined(pieces, total), true))
+      let raw: string | null = null
+      if (usedApple) {
+        const fin = await window.cove.dictationEnd?.(session).catch(() => null)
+        raw = fin ? fin.text.trim() : null
+      }
+      if (raw === null) {
+        // Whisper: the fallback engine, or the helper went away mid-dictation.
+        if (!ready) setState('loading-model')
+        await loadModel()
+        setState('transcribing')
+        await guessRef.current
+        raw = cleanTranscript(await transcribe(joined(pieces, total), true))
+      }
+      if (!raw) return ''
+      if (!optsRef.current.context || !cleanupSettingOn()) return raw
+      setPartial(raw)
+      setState('polishing')
+      const spec = specRef.current
+      const cleaning = spec && sameWords(spec.raw, raw) ? spec.result : runCleanup(raw)
+      // Typing while it is polished takes the words as they are, at once.
+      const skipped = new Promise<{ text: string; cleaned: boolean }>((resolve) => {
+        skipRef.current = () => resolve({ text: raw, cleaned: false })
+      })
+      const result = await Promise.race([cleaning, skipped])
+      skipRef.current = null
+      const text = result.cleaned && result.text ? result.text : raw
+      if (text !== raw) lastRef.current = { raw, text }
+      return text
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Transcription failed')
+      void cue('error')
       return ''
     } finally {
+      appleRef.current = 'no'
+      specRef.current = null
       setState('idle')
       setProgress(0)
       setPartial('')
     }
-  }, [closeMic])
+  }, [closeMic, flushToHelper, runCleanup])
 
   const start = useCallback(async (): Promise<void> => {
     if (recordingRef.current) return
     setError(null)
     setMicDenied(false)
     setPartial('')
+    specRef.current = null
+    specCountRef.current = 0
     // The app asks macOS for the microphone first: from the dot, a panel that
     // is never the active app, Chromium's own asking shows nothing and fails.
     try {
@@ -246,19 +437,40 @@ export function useDictation(): Dictation {
       if (access === 'denied' || access === 'restricted') {
         setMicDenied(true)
         setError(MIC_OFF)
+        void cue('error')
         return
       }
     } catch {
       /* no answer is not a no: the page's own request below still decides */
     }
+    const session = nextSession++
+    sessionRef.current = session
+    sentRef.current = 0
+    appleRef.current = 'pending'
+    // The engine starts while the microphone opens; audio waits for its answer.
+    const words = optsRef.current.context?.().words ?? []
+    const helper: Promise<{ ok: boolean }> = Promise.resolve()
+      .then(() => window.cove.dictationStart(session, { words }))
+      .catch(() => ({ ok: false }))
+    void helper.then((r) => {
+      if (sessionRef.current !== session) return
+      appleRef.current = r.ok ? 'yes' : 'no'
+      setEngine(r.ok ? 'apple' : 'whisper')
+      if (r.ok) flushToHelper()
+      // Whisper: warm the model while the person speaks, so a first-run
+      // download overlaps with the recording instead of stalling after it.
+      else void loadModel().catch(() => {})
+    })
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       streamRef.current = stream
-      // The samples Whisper wants, straight from the mic: 16 kHz, mono.
+      // The samples both engines want, straight from the mic: 16 kHz, mono.
       const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
       ctxRef.current = ctx
       const source = ctx.createMediaStreamSource(stream)
-      const tap = ctx.createScriptProcessor(4096, 1, 1)
+      // Small pieces (64 ms): the helper hears the words sooner, and the last
+      // piece before the key comes up is short.
+      const tap = ctx.createScriptProcessor(1024, 1, 1)
       piecesRef.current = []
       totalRef.current = 0
       windowRef.current = { start: 0, kept: '', said: '', saidUpTo: 0 }
@@ -267,6 +479,7 @@ export function useDictation(): Dictation {
         const piece = new Float32Array(e.inputBuffer.getChannelData(0))
         piecesRef.current.push(piece)
         totalRef.current += piece.length
+        if (appleRef.current === 'yes') flushToHelper()
       }
       // A processor only runs when connected through to the output; silenced.
       const mute = ctx.createGain()
@@ -289,20 +502,21 @@ export function useDictation(): Dictation {
       tick()
       recordingRef.current = true
       setState('recording')
+      void cue('start')
       guessTimerRef.current = setInterval(guess, GUESS_EVERY_MS)
-      // Warm the model while the user is still speaking, so a first-run download
-      // overlaps with the recording instead of stalling after it.
-      void loadModel().catch(() => {})
     } catch (e) {
       closeMic()
+      if ((appleRef.current as string) !== 'no') window.cove.dictationCancel?.(session)
+      appleRef.current = 'no'
       setState('idle')
+      void cue('error')
       const name = e instanceof Error ? e.name : ''
       if (name === 'NotAllowedError' || name === 'SecurityError') {
         setMicDenied(true)
         setError(MIC_OFF)
       } else setError(e instanceof Error ? e.message : 'Could not access the microphone')
     }
-  }, [closeMic, guess])
+  }, [closeMic, guess, flushToHelper])
 
   /**
    * Abandon a recording without transcribing it. Hold-to-talk has no exit if the
@@ -311,12 +525,18 @@ export function useDictation(): Dictation {
    * it is not something the user should have to restart the app over.
    */
   const cancel = useCallback((): void => {
+    const wasRecording = recordingRef.current
     closeMic()
+    if (appleRef.current !== 'no') window.cove.dictationCancel?.(sessionRef.current)
+    appleRef.current = 'no'
+    sessionRef.current = 0
     piecesRef.current = []
     totalRef.current = 0
+    specRef.current = null
     setPartial('')
     setState('idle')
     setProgress(0)
+    if (wasRecording) void cue('stop')
   }, [closeMic])
 
   const dismiss = useCallback((): void => {
@@ -324,7 +544,25 @@ export function useDictation(): Dictation {
     setMicDenied(false)
   }, [])
 
-  return { state, progress, level, partial, error, micDenied, start, stop, cancel, dismiss }
+  const lastResult = useCallback((): DictationResult | null => lastRef.current, [])
+  const skipPolish = useCallback((): void => skipRef.current?.(), [])
+
+  return {
+    state,
+    engine,
+    progress,
+    level,
+    partial,
+    error,
+    micDenied,
+    prepare,
+    start,
+    stop,
+    lastResult,
+    skipPolish,
+    cancel,
+    dismiss
+  }
 }
 
 /**

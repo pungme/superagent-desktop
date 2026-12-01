@@ -18,6 +18,7 @@ import { registerSimCleanupIpc, setSimAgentProbe, startSimCleanup } from './sim-
 import { registerSimWatchIpc, startSimWatch } from './sim-watch'
 import './harden'
 import { registerMicIpc } from './mic'
+import { registerDictationIpc } from './dictation'
 import { afterLastWindow } from '../shared/last-window'
 import { registerMailIpc } from './mail'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
@@ -535,6 +536,7 @@ app.whenReady().then(async () => {
   registerOpenRequests()
   registerDot()
   registerMicIpc()
+  registerDictationIpc()
   registerAppHotkey({
     window: () => (appWindow && !appWindow.isDestroyed() ? appWindow : null),
     create: () => void createWindow(),
