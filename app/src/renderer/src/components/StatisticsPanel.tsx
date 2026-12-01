@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import type { Account } from '../../../preload'
 import { fmtTokens } from '../lib/format-tokens'
 import { AccountUsage } from './AccountUsage'
+import { finishBreakdown, type FinishTally } from '../../../shared/finished-work'
 import { PROVIDER_LABEL, type AgentProvider } from '../../../shared/agent-provider'
 
 interface Dash {
   turnsToday: number
   tasksToday: number
+  finished: { today: FinishTally; week: FinishTally; best: { date: string; total: number } | null }
   streak: number
   longestStreak: number
   spark: { day: string; date: string; turns: number; tokens: number }[]
@@ -100,6 +102,11 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         setDash({
           turnsToday: d?.turnsToday ?? 0,
           tasksToday: d?.tasksToday ?? 0,
+          finished: {
+            today: d?.finished?.today ?? { total: d?.tasksToday ?? 0, agents: 0, board: 0 },
+            week: d?.finished?.week ?? { total: 0, agents: 0, board: 0 },
+            best: d?.finished?.best ?? null
+          },
           streak: d?.streak ?? 0,
           longestStreak: d?.longestStreak ?? 0,
           spark: Array.isArray(d?.spark)
@@ -200,7 +207,8 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
   const maxSpark = Math.max(1, ...dash.spark.map((s) => s.tokens))
   const maxHour = Math.max(1, ...dash.hours)
   const maxWeekday = Math.max(0.1, ...dash.weekdayAvg)
-  const tiles: { n: React.ReactNode; l: string }[] = [
+  const fin = dash.finished
+  const tiles: { n: React.ReactNode; l: string; tip?: string }[] = [
     { n: dash.turnsToday.toLocaleString(), l: 'Turns today' },
     {
       n: (
@@ -211,7 +219,14 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
       ),
       l: 'Turns in 7 days'
     },
-    { n: dash.tasksToday.toLocaleString(), l: 'Tasks done today' },
+    {
+      n: fin.today.total.toLocaleString(),
+      l: `Finished today · ${fin.week.total.toLocaleString()} in 7 days`,
+      tip:
+        `Today: ${finishBreakdown(fin.today)}\n7 days: ${finishBreakdown(fin.week)}` +
+        (fin.best ? `\nBest day: ${fin.best.total} on ${fin.best.date}` : '') +
+        '\nAgents that reached Done or closed after finishing, and board items moved to Done.'
+    },
     {
       n: `${dash.streak} ${dash.streak === 1 ? 'day' : 'days'}`,
       l: `Streak · best ${dash.longestStreak}`
@@ -235,7 +250,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
     <section className="settings-section settings-stats">
       <div className="settings-stats-tiles">
         {tiles.map((t) => (
-          <div key={t.l} className="settings-stats-tile">
+          <div key={t.l} className="settings-stats-tile" title={t.tip}>
             <span className="settings-stats-n">{t.n}</span>
             <span className="settings-stats-l">{t.l}</span>
           </div>
@@ -411,7 +426,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             [
               [dash.totals.turns.toLocaleString(), 'turns'],
               [dash.totals.messages.toLocaleString(), 'messages'],
-              [dash.totals.tasks.toLocaleString(), 'tasks done'],
+              [dash.totals.tasks.toLocaleString(), 'finished'],
               [dash.totals.chats.toLocaleString(), 'chats'],
               [dash.totals.projects.toLocaleString(), 'projects'],
               [fmtTokens(dash.totals.tokens), 'tokens'],

@@ -31,6 +31,7 @@ import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
+import { finishes, tallyFinishes } from '../shared/finished-work'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
 
@@ -1669,7 +1670,10 @@ export function getDashboard(rangeDays = 14): unknown {
         WHERE e.kind IN ('user', 'assistant', 'turn_end')`
     )
     .all() as { id: string; ws: string; ts: number; kind: string }[]
+  /** Each chat's last turn end — when an agent finished (shared/finished-work.ts). */
+  const lastTurnEnd = new Map<string, number>()
   for (const r of evRows) {
+    if (r.kind === 'turn_end' && r.ts > (lastTurnEnd.get(r.id) ?? 0)) lastTurnEnd.set(r.id, r.ts)
     if (inTranscript.has(r.id)) continue
     if (r.kind === 'turn_end') msgEntries.push({ ts: r.ts, ws: r.ws })
     else totalMessages += 1
@@ -1697,14 +1701,54 @@ export function getDashboard(rangeDays = 14): unknown {
 
   const today = dayOf(now)
   const turnsToday = turns.filter((e) => dayOf(e.ts) === today).length
-  const tasksToday = (
-    db
-      .prepare("SELECT COUNT(*) n FROM events WHERE kind='task-done' AND ts >= ?")
-      .get(startOfToday) as { n: number }
-  ).n
-  const tasksTotal = (
-    db.prepare("SELECT COUNT(*) n FROM events WHERE kind='task-done'").get() as { n: number }
-  ).n
+  // Finished work: agents that reached Done or closed after finishing, plus board cards moved to
+  // Done that no counted agent covers (shared/finished-work.ts). It used to be `task-done` events
+  // only (board cards), which read 2 on a day 30 agents shipped.
+  const agentRows = db
+    .prepare(
+      `SELECT id, conductorState state, conductorStateBy stateBy, conductorStateAt stateAt,
+              conductorClosedAt closedAt, conductorReviewOf reviewOf
+         FROM chats WHERE conductorParentId IS NOT NULL`
+    )
+    .all() as {
+    id: string
+    state: string | null
+    stateBy: string | null
+    stateAt: number | null
+    closedAt: number | null
+    reviewOf: string | null
+  }[]
+  const doneCards = db
+    .prepare("SELECT chatId, updatedAt FROM cards WHERE status = 'done'")
+    .all() as { chatId: string | null; updatedAt: number }[]
+  const done = tallyFinishes(
+    finishes(
+      agentRows.map((r) => ({
+        id: r.id,
+        state: r.state,
+        stateAt: r.stateBy === 'agent' ? null : r.stateAt,
+        closedAt: r.closedAt,
+        lastTurnAt: lastTurnEnd.get(r.id) ?? null,
+        reviewer: !!r.reviewOf
+      })),
+      doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt })),
+      dayOf
+    ),
+    today,
+    dayOf
+  )
+  const dayLabel = (d: number): string =>
+    new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric'
+    })
+  const tasksToday = done.today.total
+  const tasksTotal = done.all.total
+  const finished = {
+    today: done.today,
+    week: done.week,
+    best: done.best ? { date: dayLabel(done.best.day), total: done.best.total } : null
+  }
 
   // Streaks over the merged turn days: current (ending today/yesterday) + longest ever.
   const days = new Set(turns.map((e) => dayOf(e.ts)))
@@ -1852,6 +1896,7 @@ export function getDashboard(rangeDays = 14): unknown {
   return {
     turnsToday,
     tasksToday,
+    finished,
     streak,
     longestStreak,
     spark,

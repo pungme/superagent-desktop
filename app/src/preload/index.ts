@@ -464,6 +464,11 @@ export interface CoveApi {
   eventsDashboard: (rangeDays?: number) => Promise<{
     turnsToday: number
     tasksToday: number
+    finished?: {
+      today: { total: number; agents: number; board: number }
+      week: { total: number; agents: number; board: number }
+      best: { date: string; total: number } | null
+    }
     streak: number
     longestStreak: number
     spark: { day: string; date: string; turns: number; tokens: number }[]

@@ -4452,7 +4452,7 @@ export const EasyChat = memo(function EasyChat({
                 if (inp.status === 'deleted') tasks.current.delete(inp.taskId)
                 else if (inp.status) {
                   if (inp.status === 'completed' && t.status !== 'completed') {
-                    window.cove.eventsRecord?.('task-done', workspaceId)
+                    window.cove.eventsRecord?.('step-done', workspaceId)
                   }
                   t.status = inp.status
                 }
