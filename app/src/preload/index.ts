@@ -469,6 +469,7 @@ export interface CoveApi {
       week: { total: number; agents: number; board: number }
       best: { date: string; total: number } | null
     }
+    finishedByProject?: { name: string; n: number }[]
     streak: number
     longestStreak: number
     spark: { day: string; date: string; turns: number; tokens: number }[]

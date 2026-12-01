@@ -9,6 +9,7 @@ interface Dash {
   turnsToday: number
   tasksToday: number
   finished: { today: FinishTally; week: FinishTally; best: { date: string; total: number } | null }
+  finishedByProject: { name: string; n: number }[]
   streak: number
   longestStreak: number
   spark: { day: string; date: string; turns: number; tokens: number }[]
@@ -107,6 +108,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             week: d?.finished?.week ?? { total: 0, agents: 0, board: 0 },
             best: d?.finished?.best ?? null
           },
+          finishedByProject: d?.finishedByProject ?? [],
           streak: d?.streak ?? 0,
           longestStreak: d?.longestStreak ?? 0,
           spark: Array.isArray(d?.spark)
@@ -217,7 +219,8 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
           <Trend cur={dash.trends.turnsWeek} prev={dash.trends.turnsPrevWeek} />
         </>
       ),
-      l: 'Turns in 7 days'
+      l: 'Turns in 7 days',
+      tip: 'A turn is one finished reply from an agent, in any chat (Main, agents and plain chats). Seven days = today and the six before.'
     },
     {
       n: fin.today.total.toLocaleString(),
@@ -238,11 +241,11 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
           <span className="dash-stat-sub">/30</span>
         </>
       ),
-      l: 'Active days'
+      l: 'Active days · last 30'
     },
     {
       n: (dash.busiestDay?.turns ?? 0).toLocaleString(),
-      l: dash.busiestDay ? `Best day · ${dash.busiestDay.date}` : 'Best day'
+      l: dash.busiestDay ? `Most turns in a day · ${dash.busiestDay.date}` : 'Most turns in a day'
     }
   ]
 
@@ -258,7 +261,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
       </div>
 
       <div className="settings-group-label settings-stats-label">
-        <span>Tokens{!hasTokens && <span className="dash-note"> · counting from today</span>}</span>
+        <span>Tokens processed{!hasTokens && <span className="dash-note"> · counting from today</span>}</span>
         <div className="mode-switch">
           {[7, 14, 30, 90].map((r) => (
             <button
@@ -337,7 +340,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.tokensByProject.length > 0 && (
         <>
-          <div className="settings-group-label">Tokens by project · 30 days</div>
+          <div className="settings-group-label">Tokens processed by project · 30 days</div>
           <div className="settings-stats-card">
             <Bars
               items={dash.tokensByProject.map((p) => ({ name: p.name, n: p.tokens }))}
@@ -348,7 +351,16 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         </>
       )}
 
-      <div className="settings-group-label">Where your attention went · 7 days</div>
+      {dash.finishedByProject.length > 0 && (
+        <>
+          <div className="settings-group-label">Finished by project · 7 days</div>
+          <div className="settings-stats-card">
+            <Bars items={dash.finishedByProject} tone="dash-bar-site" />
+          </div>
+        </>
+      )}
+
+      <div className="settings-group-label">Turns by project · 7 days</div>
       <div className="settings-stats-card">
         {dash.attention.length === 0 ? (
           <div className="settings-stats-empty">Nothing this week yet.</div>
@@ -357,7 +369,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         )}
       </div>
 
-      <div className="settings-group-label">Most turns of all time</div>
+      <div className="settings-group-label">Turns by project · all time</div>
       <div className="settings-stats-card">
         {dash.attentionAll.length === 0 ? (
           <div className="settings-stats-empty">No activity recorded yet.</div>
@@ -429,8 +441,8 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
               [dash.totals.tasks.toLocaleString(), 'finished'],
               [dash.totals.chats.toLocaleString(), 'chats'],
               [dash.totals.projects.toLocaleString(), 'projects'],
-              [fmtTokens(dash.totals.tokens), 'tokens'],
-              [String(dash.avgTurns30), 'turns / active day'],
+              [fmtTokens(dash.totals.tokens), 'tokens processed'],
+              [String(dash.avgTurns30), 'turns / active day · 30 d'],
               [String(dash.avgMsgsPerChat), 'messages / chat']
             ] as const
           ).map(([n, l]) => (

@@ -31,7 +31,8 @@ import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
-import { finishes, tallyFinishes } from '../shared/finished-work'
+import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
+import { withTurnEndTokens, type TokenRow } from '../shared/token-sources'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
 
@@ -1616,9 +1617,11 @@ export function getDashboard(rangeDays = 14): unknown {
   const range = Math.min(365, Math.max(7, Math.floor(rangeDays) || 14))
   const dayMs = 86_400_000
   const now = Date.now()
-  const startOfToday = new Date().setHours(0, 0, 0, 0)
   const tzOffMs = new Date().getTimezoneOffset() * 60_000
-  const dayOf = (ts: number): number => Math.floor((ts - tzOffMs) / dayMs)
+  // The local calendar day a moment fell on, with the offset of THAT moment (a day before the clocks
+  // changed was an hour off with today's offset).
+  const dayOf = (ts: number): number =>
+    Math.floor((ts - new Date(ts).getTimezoneOffset() * 60_000) / dayMs)
 
   type Entry = { ts: number; ws: string | null }
   const evEntries: Entry[] = (
@@ -1700,14 +1703,18 @@ export function getDashboard(rangeDays = 14): unknown {
   }
 
   const today = dayOf(now)
-  const turnsToday = turns.filter((e) => dayOf(e.ts) === today).length
+  const turnDay = new Map<Entry, number>()
+  for (const e of turns) turnDay.set(e, dayOf(e.ts))
+  const dOf = (e: Entry): number => turnDay.get(e) as number
+  const inDays = (e: Entry, from: number, to = today): boolean => dOf(e) >= from && dOf(e) <= to
+  const turnsToday = turns.filter((e) => dOf(e) === today).length
   // Finished work: agents that reached Done or closed after finishing, plus board cards moved to
   // Done that no counted agent covers (shared/finished-work.ts). It used to be `task-done` events
   // only (board cards), which read 2 on a day 30 agents shipped.
   const agentRows = db
     .prepare(
       `SELECT id, conductorState state, conductorStateBy stateBy, conductorStateAt stateAt,
-              conductorClosedAt closedAt, conductorReviewOf reviewOf
+              conductorClosedAt closedAt, conductorReviewOf reviewOf, workspaceId ws
          FROM chats WHERE conductorParentId IS NOT NULL`
     )
     .all() as {
@@ -1717,26 +1724,25 @@ export function getDashboard(rangeDays = 14): unknown {
     stateAt: number | null
     closedAt: number | null
     reviewOf: string | null
+    ws: string | null
   }[]
   const doneCards = db
-    .prepare("SELECT chatId, updatedAt FROM cards WHERE status = 'done'")
-    .all() as { chatId: string | null; updatedAt: number }[]
-  const done = tallyFinishes(
-    finishes(
+    .prepare("SELECT chatId, updatedAt, workspaceId ws FROM cards WHERE status = 'done'")
+    .all() as { chatId: string | null; updatedAt: number; ws: string | null }[]
+  const allFinishes = finishes(
       agentRows.map((r) => ({
         id: r.id,
         state: r.state,
         stateAt: r.stateBy === 'agent' ? null : r.stateAt,
         closedAt: r.closedAt,
         lastTurnAt: lastTurnEnd.get(r.id) ?? null,
-        reviewer: !!r.reviewOf
+        reviewer: !!r.reviewOf,
+        ws: r.ws
       })),
-      doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt })),
+      doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt, ws: c.ws })),
       dayOf
-    ),
-    today,
-    dayOf
-  )
+    )
+  const done = tallyFinishes(allFinishes, today, dayOf)
   const dayLabel = (d: number): string =>
     new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
       month: 'short',
@@ -1751,7 +1757,7 @@ export function getDashboard(rangeDays = 14): unknown {
   }
 
   // Streaks over the merged turn days: current (ending today/yesterday) + longest ever.
-  const days = new Set(turns.map((e) => dayOf(e.ts)))
+  const days = new Set(turns.map((e) => dOf(e)))
   let streak = 0
   let cursor = today
   if (!days.has(cursor)) cursor -= 1
@@ -1770,9 +1776,28 @@ export function getDashboard(rangeDays = 14): unknown {
   // Token chart over the selected range — kind='tokens' events carry the
   // per-turn context+output total in n. Short ranges label weekdays; longer
   // ones label the first bar of each week with the date.
-  const tokRows = db
-    .prepare("SELECT ts, n FROM events WHERE kind='tokens' AND ts >= ?")
-    .all(startOfToday - range * dayMs) as { ts: number; n: number }[]
+  const tokRows = withTurnEndTokens(
+    (
+      db.prepare("SELECT ts, workspaceId ws, n FROM events WHERE kind='tokens'").all() as TokenRow[]
+    ).filter((r) => r.n > 0),
+    (
+      db
+        .prepare(
+          `SELECT e.ts ts, c.workspaceId ws, json_extract(e.data, '$.tokens') n
+             FROM chat_events e JOIN chats c ON c.id = e.chatId WHERE e.kind = 'turn_end'`
+        )
+        .all() as { ts: number; ws: string | null; n: number | null }[]
+    ).map((r) => ({ ts: r.ts, ws: r.ws, n: Number(r.n) || 0 }))
+  ).map((r) => ({ ...r, d: dayOf(r.ts) }))
+  const tokDays = new Map<number, number>()
+  for (const r of tokRows) tokDays.set(r.d, (tokDays.get(r.d) ?? 0) + r.n)
+  const tokIn = (from: number, to = today): number => {
+    let t = 0
+    for (const [d, n] of tokDays) if (d >= from && d <= to) t += n
+    return t
+  }
+  const turnsPerDay = new Map<number, number>()
+  for (const e of turns) turnsPerDay.set(dOf(e), (turnsPerDay.get(dOf(e)) ?? 0) + 1)
   const spark: { day: string; date: string; turns: number; tokens: number }[] = []
   for (let i = range - 1; i >= 0; i--) {
     const d = today - i
@@ -1792,8 +1817,8 @@ export function getDashboard(rangeDays = 14): unknown {
         day: 'numeric',
         month: 'short'
       }),
-      turns: turns.filter((e) => dayOf(e.ts) === d).length,
-      tokens: tokRows.filter((r) => dayOf(r.ts) === d).reduce((s, r) => s + r.n, 0)
+      turns: turnsPerDay.get(d) ?? 0,
+      tokens: tokDays.get(d) ?? 0
     })
   }
 
@@ -1803,6 +1828,10 @@ export function getDashboard(rangeDays = 14): unknown {
       (w) => [w.id, w.name]
     )
   )
+  const finishedByProject = finishesByProject(allFinishes, today, 7, dayOf)
+    .map((f) => ({ name: wsNames.get(f.ws) ?? '', n: f.total }))
+    .filter((f) => f.name)
+    .slice(0, 8)
   const tally = (list: Entry[]): { name: string; turns: number }[] => {
     const m = new Map<string, number>()
     for (const e of list) {
@@ -1813,19 +1842,19 @@ export function getDashboard(rangeDays = 14): unknown {
       .map(([name, n]) => ({ name, turns: n }))
       .sort((a, b) => b.turns - a.turns)
   }
-  const attention = tally(turns.filter((e) => now - e.ts <= 7 * dayMs)).slice(0, 8)
+  const attention = tally(turns.filter((e) => inDays(e, today - 6))).slice(0, 8)
   const attentionAll = tally(turns).slice(0, 5)
 
   // Busiest hours (turns by hour-of-day, last 30 days).
   const hours = new Array<number>(24).fill(0)
   for (const e of turns) {
-    if (now - e.ts <= 30 * dayMs) hours[new Date(e.ts).getHours()] += 1
+    if (inDays(e, today - 29)) hours[new Date(e.ts).getHours()] += 1
   }
 
   // Busiest single day ever.
   let busiestDay: { date: string; turns: number } | null = null
   for (const d of days) {
-    const n = turns.filter((e) => dayOf(e.ts) === d).length
+    const n = turnsPerDay.get(d) ?? 0
     if (!busiestDay || n > busiestDay.turns)
       busiestDay = {
         date: new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
@@ -1836,57 +1865,47 @@ export function getDashboard(rangeDays = 14): unknown {
       }
   }
 
-  const tokSince = (a: number, b = Infinity): number =>
-    (
-      db
-        .prepare(
-          "SELECT COALESCE(SUM(n),0) t FROM events WHERE kind='tokens' AND ts >= ? AND ts < ?"
-        )
-        .get(a, b === Infinity ? Number.MAX_SAFE_INTEGER : b) as { t: number }
-    ).t
-  const tokensTotal = tokSince(0)
+  const tokensTotal = tokIn(-Infinity, Infinity)
   const tokens = {
-    today: tokSince(startOfToday),
-    week: tokSince(now - 7 * dayMs),
-    month: tokSince(now - 30 * dayMs)
+    today: tokIn(today, today),
+    week: tokIn(today - 6),
+    month: tokIn(today - 29)
   }
 
   // Week-over-week momentum: this 7 days vs the 7 before.
-  const turnsWeek = turns.filter((e) => now - e.ts <= 7 * dayMs).length
-  const turnsPrevWeek = turns.filter(
-    (e) => now - e.ts > 7 * dayMs && now - e.ts <= 14 * dayMs
-  ).length
+  // Whole calendar days like "Finished · N in 7 days": today and the six before, against the seven before.
+  const turnsWeek = turns.filter((e) => inDays(e, today - 6)).length
+  const turnsPrevWeek = turns.filter((e) => inDays(e, today - 13, today - 7)).length
   const trends = {
     turnsWeek,
     turnsPrevWeek,
     tokensWeek: tokens.week,
-    tokensPrevWeek: tokSince(now - 14 * dayMs, now - 7 * dayMs)
+    tokensPrevWeek: tokIn(today - 13, today - 7)
   }
 
   // Weekly rhythm: average turns per weekday over the last 8 weeks (Mon-first).
   const weekday = new Array<number>(7).fill(0)
   for (const e of turns) {
-    if (now - e.ts <= 56 * dayMs) weekday[(new Date(e.ts).getDay() + 6) % 7] += 1
+    if (inDays(e, today - 55)) weekday[(new Date(e.ts).getDay() + 6) % 7] += 1
   }
   const weekdayAvg = weekday.map((n) => Math.round((n / 8) * 10) / 10)
 
   // Where the tokens went: per project, last 30 days.
-  const tokensByProject = (
-    db
-      .prepare(
-        `SELECT w.name AS name, SUM(e.n) AS tokens
-         FROM events e JOIN workspaces w ON w.id = e.workspaceId
-         WHERE e.kind='tokens' AND e.ts >= ?
-         GROUP BY e.workspaceId ORDER BY tokens DESC LIMIT 6`
-      )
-      .all(now - 30 * dayMs) as { name: string; tokens: number }[]
-  ).filter((r) => r.tokens > 0)
+  const tokByWs = new Map<string, number>()
+  for (const r of tokRows)
+    if (r.ws && r.d >= today - 29 && wsNames.has(r.ws))
+      tokByWs.set(r.ws, (tokByWs.get(r.ws) ?? 0) + r.n)
+  const tokensByProject = [...tokByWs.entries()]
+    .map(([id, tokens]) => ({ name: wsNames.get(id) as string, tokens }))
+    .filter((r) => r.tokens > 0)
+    .sort((a, b) => b.tokens - a.tokens)
+    .slice(0, 6)
   const chatCount = (db.prepare('SELECT COUNT(*) n FROM chats').get() as { n: number }).n
   const projectCount = (db.prepare('SELECT COUNT(*) n FROM workspaces').get() as { n: number }).n
 
   // Average turns per active day over the last 30.
   const recentDays = sortedDays.filter((d) => d > today - 30)
-  const recentTurns = turns.filter((e) => now - e.ts <= 30 * dayMs).length
+  const recentTurns = turns.filter((e) => inDays(e, today - 29)).length
   const avgTurns30 = recentDays.length ? Math.round((recentTurns / recentDays.length) * 10) / 10 : 0
 
   // reduce, not Math.min(...spread) — a years-deep transcript history can
@@ -1897,6 +1916,7 @@ export function getDashboard(rangeDays = 14): unknown {
     turnsToday,
     tasksToday,
     finished,
+    finishedByProject,
     streak,
     longestStreak,
     spark,

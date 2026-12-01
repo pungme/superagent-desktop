@@ -29,11 +29,13 @@ export type FinishAgent = {
   lastTurnAt: number | null
   /** A reviewer row (conductorReviewOf set). */
   reviewer: boolean
+  /** The project it belongs to (for the per-project list). */
+  ws?: string | null
 }
 
-export type FinishCard = { chatId: string | null; doneAt: number }
+export type FinishCard = { chatId: string | null; doneAt: number; ws?: string | null }
 
-export type Finish = { kind: 'agent' | 'board'; at: number; id: string }
+export type Finish = { kind: 'agent' | 'board'; at: number; id: string; ws?: string | null }
 
 /** When this agent finished its task, or null when it has not (or we cannot tell). */
 export function agentFinishedAt(a: FinishAgent): number | null {
@@ -56,12 +58,12 @@ export function finishes(
   for (const a of agents) {
     const at = agentFinishedAt(a)
     if (at == null) continue
-    out.push({ kind: 'agent', at, id: a.id })
+    out.push({ kind: 'agent', at, id: a.id, ws: a.ws })
     agentDay.set(a.id, dayOf(at))
   }
   cards.forEach((c, i) => {
     if (c.chatId && agentDay.get(c.chatId) === dayOf(c.doneAt)) return
-    out.push({ kind: 'board', at: c.doneAt, id: c.chatId ?? `card${i}` })
+    out.push({ kind: 'board', at: c.doneAt, id: c.chatId ?? `card${i}`, ws: c.ws })
   })
   return out
 }
@@ -110,4 +112,22 @@ export function finishBreakdown(t: FinishTally): string {
   const parts = [`${t.agents} ${t.agents === 1 ? 'agent' : 'agents'}`]
   if (t.board) parts.push(`${t.board} board ${t.board === 1 ? 'item' : 'items'}`)
   return parts.join(' · ')
+}
+
+/** Finished work per project over the last `days` days (today included), most first. */
+export function finishesByProject(
+  list: Finish[],
+  today: number,
+  days: number,
+  dayOf: (ts: number) => number
+): { ws: string; total: number }[] {
+  const m = new Map<string, number>()
+  for (const f of list) {
+    const d = dayOf(f.at)
+    if (!f.ws || d > today || d <= today - days) continue
+    m.set(f.ws, (m.get(f.ws) ?? 0) + 1)
+  }
+  return [...m.entries()]
+    .map(([ws, total]) => ({ ws, total }))
+    .sort((a, b) => b.total - a.total || a.ws.localeCompare(b.ws))
 }
