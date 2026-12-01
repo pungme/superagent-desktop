@@ -19504,6 +19504,12 @@ button.easy-run-agent {
 .storage-compact-done {
   color: #1f9d4b;
 }
+.storage-copies {
+  margin: 0 0 10px;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
 .storage-compact-btn {
   flex: none;
   align-self: center;

@@ -584,9 +584,13 @@ export function startHookServer(): Promise<string> {
     // `curl -s -X POST "$COVE_HOOK_URL/DataCopy"`: the folder of a consistent copy of the live stores,
     // for an agent's real-data test (live-data.ts). `?fresh=1` takes a new one.
     if (event === 'DataCopy') {
-      const fresh = new URL(req.url, 'http://127.0.0.1').searchParams.get('fresh') === '1'
+      const q = new URL(req.url, 'http://127.0.0.1').searchParams
+      const fresh = q.get('fresh') === '1'
+      const who = q.get('chat')
       try {
-        res.writeHead(200, { 'content-type': 'text/plain' }).end((await dataCopyText(fresh)) + '\n')
+        res.writeHead(200, { 'content-type': 'text/plain' }).end(
+          (await dataCopyText(fresh, who && /^[\w-]{8,64}$/.test(who) ? who : undefined)) + '\n'
+        )
       } catch (e) {
         res.writeHead(500, { 'content-type': 'text/plain' }).end(`Could not copy: ${(e as Error)?.message ?? e}\n`)
       }

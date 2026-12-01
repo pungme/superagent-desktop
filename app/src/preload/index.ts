@@ -958,6 +958,11 @@ export interface CoveApi {
   storageSpace: () => Promise<{ file: string; bytes: number; freeBytes: number }[]>
   /** Asks (native dialog), then restarts the app to compact. False when cancelled. */
   storageCompact: () => Promise<boolean>
+  /** What the automatic cleanup of agents' copies of the stores last freed, and in total. */
+  storageStoreCopies: () => Promise<{
+    last: { at: number; copies: number; bytes: number; derivedFolders: number; derivedBytes: number } | null
+    total: number
+  }>
   storageCompactResult: () => Promise<{
     at: number
     before: number
@@ -2063,6 +2068,7 @@ const cove: CoveApi = {
   storageSpace: () => ipcRenderer.invoke('storage:space'),
   storageCompact: () => ipcRenderer.invoke('storage:compact'),
   storageCompactResult: () => ipcRenderer.invoke('storage:compact-result'),
+  storageStoreCopies: () => ipcRenderer.invoke('storage:store-copies'),
   clearLogs: () => ipcRenderer.invoke('app:clear-logs'),
   diagnostics: () => ipcRenderer.invoke('app:diagnostics'),
   storageByProject: () => ipcRenderer.invoke('app:storage-by-project'),

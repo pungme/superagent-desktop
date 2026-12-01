@@ -34,6 +34,8 @@ export interface DataCopy {
 
 interface Manifest {
   takenAt: number
+  /** The chats that asked for this copy (the cleanup of store copies removes it once all are closed). */
+  owners?: string[]
   files: Record<string, { size: number; mtimeMs: number }>
 }
 
@@ -106,19 +108,35 @@ let inFlight: Promise<DataCopy> | null = null
 export function copyStores(
   dataDir: string,
   root: string,
-  opts: { fresh?: boolean; now?: () => number } = {}
+  opts: { fresh?: boolean; now?: () => number; owner?: string } = {}
 ): Promise<DataCopy> {
-  if (inFlight) return inFlight
+  if (inFlight) return inFlight.then((c) => noteOwner(c, opts.owner))
   inFlight = takeCopy(dataDir, root, opts).finally(() => {
     inFlight = null
   })
-  return inFlight
+  return inFlight.then((c) => noteOwner(c, opts.owner))
+}
+
+/** Records who asked, in the copy's note, so the cleanup knows when nobody needs it any more. */
+async function noteOwner(c: DataCopy, owner?: string): Promise<DataCopy> {
+  if (!owner) return c
+  try {
+    const m = await readManifest(c.folder)
+    if (!m) return c
+    const owners = new Set(m.owners ?? [])
+    if (owners.has(owner)) return c
+    owners.add(owner)
+    await writeFile(join(c.folder, MANIFEST), JSON.stringify({ ...m, owners: [...owners] }))
+  } catch {
+    // the copy is still good; it just falls back to the age rule
+  }
+  return c
 }
 
 async function takeCopy(
   dataDir: string,
   root: string,
-  { fresh = false, now = Date.now }: { fresh?: boolean; now?: () => number }
+  { fresh = false, now = Date.now }: { fresh?: boolean; now?: () => number; owner?: string }
 ): Promise<DataCopy> {
   await mkdir(root, { recursive: true })
   const names = (await readdir(root)).sort().reverse()

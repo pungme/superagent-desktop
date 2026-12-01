@@ -1631,6 +1631,21 @@ export function Settings({
     void window.cove.storageSpace?.().then((s) => setSpace(s ?? []))
     void window.cove.storageCompactResult?.().then((r) => r && setCompactDone(r))
   }, [section, space])
+  // What the automatic cleanup of agents' copies of the stores freed (main/store-copy-cleanup.ts).
+  const [copiesFreed, setCopiesFreed] = useState<{
+    last: {
+      at: number
+      copies: number
+      bytes: number
+      derivedFolders: number
+      derivedBytes: number
+    } | null
+    total: number
+  } | null>(null)
+  useEffect(() => {
+    if (section !== 'advanced') return
+    void window.cove.storageStoreCopies?.().then((r) => r && setCopiesFreed(r))
+  }, [section])
   const reclaimable = (space ?? []).reduce((n, s) => n + s.freeBytes, 0)
   const [clearing, setClearing] = useState(false)
   const clearCaches = async (): Promise<void> => {
@@ -2554,6 +2569,23 @@ export function Settings({
                           Compact…
                         </button>
                       </div>
+                      {copiesFreed?.last && (
+                        <div className="storage-copies" data-testid="storage-copies">
+                          Superagent cleared {copiesFreed.last.copies} unused data{' '}
+                          {copiesFreed.last.copies === 1 ? 'copy' : 'copies'} agents had left
+                          {copiesFreed.last.derivedFolders
+                            ? ` and ${copiesFreed.last.derivedFolders} old Xcode build ${copiesFreed.last.derivedFolders === 1 ? 'folder' : 'folders'}`
+                            : ''}
+                          , freeing up to{' '}
+                          {fmtBytes(copiesFreed.last.bytes + copiesFreed.last.derivedBytes)} on{' '}
+                          {new Date(copiesFreed.last.at).toLocaleDateString()}.{' '}
+                          {copiesFreed.total >
+                          copiesFreed.last.bytes + copiesFreed.last.derivedBytes
+                            ? `${fmtBytes(copiesFreed.total)} so far. `
+                            : ''}
+                          It looks again every few hours.
+                        </div>
+                      )}
                       <button
                         className="storage-clear"
                         disabled={clearing}

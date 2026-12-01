@@ -17,8 +17,8 @@ export function copyRoot(): string {
 }
 
 /** A fresh (or < 1 h old, shared) copy of the live stores; the text the agent gets. */
-export async function dataCopyText(fresh = false): Promise<string> {
-  const copy = await copyStores(app.getPath('userData'), copyRoot(), { fresh })
+export async function dataCopyText(fresh = false, owner?: string): Promise<string> {
+  const copy = await copyStores(app.getPath('userData'), copyRoot(), { fresh, owner })
   return describeCopy(copy)
 }
 

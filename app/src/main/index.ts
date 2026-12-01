@@ -40,6 +40,8 @@ import { setBatteryProbe } from './session-git'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe } from './governor'
 import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
+import { copyRoot } from './live-data'
+import { lastStoreCopies, ownerLookup, startStoreCopyCleanup, type ScheduleDeps } from './store-copy-schedule'
 import { loadSample } from './conductor-load'
 import { simBootCap } from '../shared/load-policy'
 import { registerPerfIpc } from './perf-watch'
@@ -665,6 +667,34 @@ app.whenReady().then(async () => {
     busy: () => loadSample().busy === true,
     log: healthLog
   })
+  // Copies of the stores that agents leave under .superagent/ (and Xcode builds of agent folders that are
+  // gone): removed when the agent is closed or after a day unused (store-copy-cleanup.ts). Never the live stores.
+  {
+    const copyDeps: ScheduleDeps = {
+      projects: () => {
+        try {
+          return (getDb().prepare('SELECT path FROM workspaces').all() as { path: string }[]).map((r) => r.path)
+        } catch {
+          return []
+        }
+      },
+      liveDirs: [app.getPath('userData')],
+      extraRoots: [copyRoot()],
+      ownerOf: ownerLookup({
+        byId: (id) =>
+          (getDb().prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE id = ?').all(id) as { closedAt: number | null }[]),
+        byCopy: (name) =>
+          (getDb()
+            .prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE cwd LIKE ?')
+            .all(`%/.worktrees/${name}%`) as { closedAt: number | null }[])
+      }),
+      busy: () => loadSample().busy === true,
+      kv: { get: kvGet, set: kvSet },
+      log: healthLog
+    }
+    startStoreCopyCleanup(copyDeps)
+    ipcMain.handle('storage:store-copies', () => lastStoreCopies(copyDeps.kv))
+  }
   {
     // Superagent frees what an agent leaves (processes it started, its simulators) when the agent is
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.

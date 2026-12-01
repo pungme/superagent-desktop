@@ -1194,7 +1194,7 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
     },
     async ({ fresh }) => {
       try {
-        return { content: [{ type: 'text', text: await dataCopyText(fresh === true) }] }
+        return { content: [{ type: 'text', text: await dataCopyText(fresh === true, CHAT_ID ?? undefined) }] }
       } catch (e) {
         return {
           content: [{ type: 'text', text: `Could not copy the data: ${(e as Error)?.message ?? e}` }],
