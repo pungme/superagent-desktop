@@ -162,6 +162,12 @@ test('real data: Waiting means waiting, and the Conductor tidies itself', async 
     for (const s of open.sort((a, b) => a.ticket - b.ticket))
       console.log(`${TAG}   #${s.ticket} ${s.state} · ${s.why} · ${s.title.slice(0, 40)}`)
     await shoot('list')
+    // CLUTTER_DUMP=<file>: the project's agents as the phone gets them ({"w-site": [...]}), for the iOS
+    // harness's CONDUCTOR_STATES real-data check (superagent-ios StoppedUITests).
+    if (process.env.CLUTTER_DUMP) {
+      const sessions = await page.evaluate(async (w) => (await window.cove.conductorGet(w))!.sessions, wsId)
+      writeFileSync(process.env.CLUTTER_DUMP, JSON.stringify({ 'w-site': sessions }))
+    }
     const waiting = open.filter((s) => s.state === 'waiting').map((s) => s.ticket).sort()
     console.log(`${TAG} WAITING`, waiting.join(','))
 
