@@ -117,8 +117,10 @@ import {
   type AgentProvider
 } from '../../../shared/agent-provider'
 import { bgLabel } from '../lib/bg-label'
+import { routedImages, withoutImagePaths } from '../../../shared/routed-images'
 import {
   AgentName,
+  ReceiptPictures,
   ReceiptPreview,
   findAgent,
   useAgents,
@@ -266,7 +268,7 @@ interface ToolCall {
    *  same as a phone-sent message's pictures. */
   imageCount?: number
   /** A Conductor routing call: what Main sent and to which session, so the receipt can move it. */
-  route?: { text: string; ticket?: number; chatId?: string }
+  route?: { text: string; ticket?: number; chatId?: string; images?: string[] }
   /** The agent a Conductor routing call points at: from its input, then its result. */
   ref?: ReceiptRef
   /** A routing call's outcome, from its result (lib/conductor-receipts.ts): a refusal is no "Started". */
@@ -1439,14 +1441,29 @@ function receiptOf(name: string): { mark: string; word: string; kind: string } |
 function routeOf(name: string, input: unknown): ToolCall['route'] {
   if (!/conductor_(send_to|spawn)_session$/.test(name) || !input || typeof input !== 'object')
     return undefined
-  const o = input as { text?: unknown; task?: unknown; ticket?: unknown; chatId?: unknown }
-  const text = typeof o.text === 'string' ? o.text : typeof o.task === 'string' ? o.task : ''
-  if (!text) return undefined
-  return {
-    text,
+  const o = input as { text?: unknown; task?: unknown; ticket?: unknown; chatId?: unknown; images?: unknown }
+  const raw = typeof o.text === 'string' ? o.text : typeof o.task === 'string' ? o.task : ''
+  if (!raw) return undefined
+  // The pictures it passed along (its `images`, or pasted ones its text names): shown as
+  // thumbnails, their paths out of the preview (shared/routed-images.ts).
+  return withRouteImages({
+    text: raw,
+    images: Array.isArray(o.images) ? o.images.filter((x): x is string => typeof x === 'string') : [],
     ticket: typeof o.ticket === 'number' ? o.ticket : undefined,
     chatId: typeof o.chatId === 'string' ? o.chatId : undefined
-  }
+  })
+}
+
+/**
+ * A route with the pictures it carries (its `images`, or pasted ones its text names) and their
+ * paths out of its text. Also for routes saved in a transcript before pictures were passed along.
+ */
+function withRouteImages(r: NonNullable<ToolCall['route']>): NonNullable<ToolCall['route']> {
+  const images = routedImages(r.text, r.images ?? [])
+  const { images: _drop, ...rest } = r
+  void _drop
+  if (!images.length) return rest
+  return { ...rest, text: withoutImagePaths(r.text, images) || 'See the picture.', images }
 }
 
 /**
@@ -1486,7 +1503,7 @@ function MoveMenu({
     )
   const move = async (to: { chatId: string; title: string }): Promise<void> => {
     setOpen(false)
-    const r = await window.cove.conductorSend(to.chatId, route.text)
+    const r = await window.cove.conductorSend(to.chatId, route.text, undefined, route.images)
     if (!r.ok) return
     setMoved(to.title || 'another session')
     const st = await window.cove.conductorGet(workspaceId)
@@ -1547,8 +1564,9 @@ function mergedReceipt(
   verdict: ToolCall['verdict'],
   merge: ReceiptMerge | undefined
 ): ToolCall {
-  const route = t.route
-    ? { ...t.route, text: merge?.text ?? receiptBrief(t.route.text) }
+  const pics = t.route ? withRouteImages(t.route) : undefined
+  const route = pics
+    ? { ...pics, text: merge?.text ? withRouteImages({ ...pics, text: merge.text }).text : receiptBrief(pics.text) }
     : undefined
   return {
     ...t,
@@ -1562,11 +1580,13 @@ function mergedReceipt(
 function Receipt({
   tool: t,
   receipt,
-  workspaceId
+  workspaceId,
+  onLightbox
 }: {
   tool: ToolCall
   receipt: { mark: string; word: string; kind: string }
   workspaceId?: string
+  onLightbox?: (src: string, origin?: string, key?: string) => void
 }): React.JSX.Element {
   const agents = useAgents(workspaceId ?? '')
   const ref = t.ref ?? {}
@@ -1600,6 +1620,7 @@ function Receipt({
         )}
       </span>
       {text && <ReceiptPreview text={text} />}
+      {!!t.route?.images?.length && <ReceiptPictures paths={t.route.images} onOpen={onLightbox} />}
     </span>
   )
 }
@@ -1630,11 +1651,17 @@ function FailedReceipt({ tool: t }: { tool: ToolCall }): React.JSX.Element {
   )
 }
 
-function toolChip(t: ToolCall, cls: string, key: string, workspaceId?: string): React.JSX.Element {
+function toolChip(
+  t: ToolCall,
+  cls: string,
+  key: string,
+  workspaceId?: string,
+  onLightbox?: (src: string, origin?: string, key?: string) => void
+): React.JSX.Element {
   const receipt = receiptOf(t.name)
   if (receipt && t.verdict === 'failed') return <FailedReceipt key={key} tool={t} />
   if (receipt && t.verdict !== 'hide')
-    return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} />
+    return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} onLightbox={onLightbox} />
   const { icon, verb } = toolLabel(t.name)
   return (
     <span key={key} className={cls} title={t.detail}>
@@ -1669,7 +1696,7 @@ const ActivityStrip = memo(function ActivityStrip({
       <FileHandoffCard path={e.file.path} workspaceId={workspaceId} onLightbox={onLightbox} />
     ) : (
       <div className="easy-tools">
-        {toolChip(e.tool, 'easy-tool', e.tool.id, workspaceId)}
+        {toolChip(e.tool, 'easy-tool', e.tool.id, workspaceId, onLightbox)}
         {!!e.tool.imageCount && (
           <RemoteImages id={e.tool.id} count={e.tool.imageCount} onLightbox={onLightbox} />
         )}
@@ -1689,7 +1716,7 @@ const ActivityStrip = memo(function ActivityStrip({
     <div className="easy-toolgroup">
       {receipts.length > 0 && (
         <div className="easy-receipts">
-          {receipts.map((t) => toolChip(t, 'easy-tool', `r-${t.id}`, workspaceId))}
+          {receipts.map((t) => toolChip(t, 'easy-tool', `r-${t.id}`, workspaceId, onLightbox))}
         </div>
       )}
       <button

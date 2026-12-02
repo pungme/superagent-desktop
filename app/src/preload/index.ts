@@ -1527,7 +1527,9 @@ export interface CoveApi {
   conductorSend: (
     chatId: string,
     text: string,
-    images?: { mediaType: string; data: string }[]
+    images?: { mediaType: string; data: string }[],
+    /** Saved pictures (the person's pasted ones) to attach, e.g. a receipt's Move. */
+    paths?: string[]
   ) => Promise<{ ok: boolean; error?: string }>
   /** What each copy of a question shows (main/asks.ts): open, answered (with what), set aside, gone. */
   asksViews: (reqs: { chatId: string; at: number | null; spec: ChoiceSpec }[]) => Promise<AskView[]>
@@ -2438,8 +2440,8 @@ const cove: CoveApi = {
   conductorReorder: (ids) => ipcRenderer.invoke('conductor:reorder', ids),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),
-  conductorSend: (chatId, text, images) =>
-    ipcRenderer.invoke('conductor:send', chatId, text, images ?? []),
+  conductorSend: (chatId, text, images, paths) =>
+    ipcRenderer.invoke('conductor:send', chatId, text, images ?? [], paths ?? []),
   asksViews: (reqs) => ipcRenderer.invoke('asks:views', reqs),
   asksAnswer: (req, answer, opts) => ipcRenderer.invoke('asks:answer', req, answer, opts),
   onAsksChanged: (cb) => subscribe('asks:changed', (p) => cb(p as { chatIds: string[] })),

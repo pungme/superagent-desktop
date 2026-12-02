@@ -21892,3 +21892,31 @@ body.cd-resizing * {
     padding: 22px 20px 40px;
   }
 }
+
+/* The pictures Main passed along with a send or a brief (ReceiptPictures). */
+.easy-receipt-pics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0 2px 20px;
+}
+.easy-receipt-pic {
+  width: 64px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border-subtle, rgba(127, 127, 127, 0.25));
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  cursor: zoom-in;
+  flex: none;
+}
+.easy-receipt-pic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.easy-receipt-pic:hover {
+  border-color: var(--accent, #4a7dff);
+}

@@ -785,7 +785,11 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'attachment, or quotes a message whose text is empty (a picture sent on its own), Read the ' +
       'saved image path before you answer (the message names it; the state block lists pictures sent ' +
       'earlier) and never say there is no attachment. If the picture is still too vague to act on, ' +
-      'ask one short question about it. (2) Save every decision, preference and design direction ' +
+      'ask one short question about it. When you route or brief work that came with the person\'s ' +
+      'picture(s), pass them along: put their saved paths in `images` of conductor_send_to_session / ' +
+      'conductor_spawn_session (every picture of theirs that the work is about, also ones sent ' +
+      'earlier), so the agent sees the picture itself; never just paste the path into the text. ' +
+      '(2) Save every decision, preference and design direction ' +
       'with conductor_remember the moment you hear it (kind decision, preference or plan), plus ' +
       'facts, data structures and schemas (field names and where they live) and what a session ' +
       'found out: one key per topic, updating that key instead of adding a copy; conductor_forget ' +

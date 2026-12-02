@@ -2,6 +2,8 @@ import { ReviewChip } from './ReviewChip'
 import { useEffect, useState } from 'react'
 import { AgentIcon } from './AgentIcon'
 import { AgentRef } from './AgentRef'
+import { openAgentImage } from './AgentThumbs'
+import { loadThumb } from '../lib/thumb-load'
 import {
   agentTopic,
   titleWithoutKey,
@@ -99,5 +101,51 @@ export function ReceiptPreview({ text }: { text: string }): React.JSX.Element {
     >
       {text}
     </button>
+  )
+}
+
+/**
+ * The pictures Main passed along with a send or a brief, under its receipt: small thumbnails, a
+ * click opens the picture large. A file that is gone drops out.
+ */
+export function ReceiptPictures({
+  paths,
+  onOpen
+}: {
+  paths: string[]
+  onOpen?: (src: string, origin?: string) => void
+}): React.JSX.Element | null {
+  const [urls, setUrls] = useState<Record<string, string | null>>({})
+  useEffect(() => {
+    let live = true
+    for (const p of paths)
+      void loadThumb(p, 240).then((u) => {
+        if (live) setUrls((m) => ({ ...m, [p]: u }))
+      })
+    return () => {
+      live = false
+    }
+  }, [paths])
+  const shown = paths.filter((p) => urls[p] !== null)
+  if (!shown.length) return null
+  return (
+    <span className="easy-receipt-pics" data-testid="receipt-pics">
+      {shown.map((p) => (
+        <button
+          key={p}
+          type="button"
+          className={`easy-receipt-pic${urls[p] ? ' ready' : ''}`}
+          data-testid="receipt-pic"
+          data-src={p}
+          title={p.split('/').pop() || 'Picture'}
+          onClick={(e) => {
+            e.stopPropagation()
+            if (onOpen) void openAgentImage(p, (im) => onOpen(im.src, im.origin))
+          }}
+        >
+          {urls[p] && <img src={urls[p]!} alt="" draggable={false} />}
+        </button>
+      ))}
+    </span>
   )
 }

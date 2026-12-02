@@ -299,6 +299,8 @@ import {
 import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
 import { existsSync, readFileSync } from 'node:fs'
+import { loadRouted } from './routed-images'
+import { isPastedImagePath } from '../shared/routed-images'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
 import { processLine, stopChoices, stoppedNote, type ListedProc } from '../shared/agent-processes'
 import { execFile } from 'node:child_process'
@@ -2940,10 +2942,40 @@ function slotOf(chatId: string): ConductorSession['slot'] {
 /** A held spawn's brief, kept in the store so a restart does not lose it. */
 const HELD_KEY = 'conductor.held:'
 
+/**
+ * A brief or follow-up from Main, with the pictures it passes along (its `images`, and pasted
+ * pictures its text names) as real attachments: the agent's chat shows the thumbnails, the model
+ * sees them, and their paths leave the shown text (shared/routed-images.ts).
+ */
+async function deliverRouted(
+  chatId: string,
+  text: string,
+  explicit: readonly string[] = []
+): Promise<{ ok: true; images: number; missing: string[] } | { ok: false; error: string }> {
+  const { askFromDot, sendFromCard } = await import('./companion/rpc')
+  const load = await loadRouted(text, explicit)
+  noteConductorSend(chatId, load.text)
+  const r = load.images.length
+    ? await sendFromCard(chatId, load.text, load.images)
+    : await askFromDot(chatId, text)
+  return r.ok ? { ok: true, images: load.images.length, missing: load.missing } : r
+}
+
+/** What a send's answer adds about its pictures. */
+function picturesNote(r: { images: number; missing: string[] }): string {
+  const parts: string[] = []
+  if (r.images) parts.push(`with ${r.images === 1 ? 'the picture' : `${r.images} pictures`} attached`)
+  if (r.missing.length) parts.push(`not attached (gone or too big): ${r.missing.join(', ')}`)
+  return parts.length ? ` (${parts.join('; ')})` : ''
+}
+
 async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   let task = ''
+  let images: string[] = []
   try {
-    task = (JSON.parse(kvGet(HELD_KEY + chatId) ?? '{}') as { task?: string }).task ?? ''
+    const h = JSON.parse(kvGet(HELD_KEY + chatId) ?? '{}') as { task?: string; images?: string[] }
+    task = h.task ?? ''
+    images = Array.isArray(h.images) ? h.images.map(String) : []
     kvDel(HELD_KEY + chatId)
   } catch {
     // the store is gone (quitting)
@@ -2954,8 +2986,7 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   changed(workspaceId)
   cue(workspaceId, chatId, 'spawn')
   const { askFromDot } = await import('./companion/rpc')
-  noteConductorSend(chatId, task)
-  const sent = await askFromDot(chatId, task)
+  const sent = await deliverRouted(chatId, task, images)
   const main = getConductor(getDb(), workspaceId)?.chatId
   const t = listSessions(getDb(), workspaceId).find((r) => r.chatId === chatId)?.ticket
   if (!sent.ok && main) {
@@ -3787,6 +3818,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .min(1)
           .max(8000)
           .describe('The first message the worker receives: the whole brief'),
+        images: z
+          .array(z.string().max(1000))
+          .max(6)
+          .optional()
+          .describe(
+            "Absolute paths of pictures to attach (the person's screenshots from their message: the paths in its [The user attached …] note). The agent sees them as images in its chat; do not also write the paths in the task."
+          ),
         title: z
           .string()
           .max(80)
@@ -3806,7 +3844,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ task: rawTask, title, now: startNow, icon }) => {
+    async ({ task: rawTask, title, now: startNow, icon, images }) => {
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
@@ -3872,6 +3910,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             HELD_KEY + chatId,
             JSON.stringify({
               task,
+              ...(images?.length ? { images } : {}),
               since: Date.now(),
               ...(room.ok
                 ? { why: `${ahead} held agent${ahead === 1 ? '' : 's'} go first`, short: 'in line' }
@@ -3901,9 +3940,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         }
       }
       cue(c.workspaceId, chatId, 'spawn')
-      const { askFromDot } = await import('./companion/rpc')
-      noteConductorSend(chatId, task)
-      const sent = await askFromDot(chatId, task)
+      const sent = await deliverRouted(chatId, task, images)
       if (!sent.ok)
         return said(
           `Session ${spawnName} was created (id ${chatId}) but the brief was not sent: ${sent.error}`,
@@ -3911,7 +3948,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId}). Its agent is on it.`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.`,
         false,
         chatId
       )
@@ -3928,8 +3965,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     // A fuller brief given again replaces the held one (it is what Main means now).
     if (opts.brief && !sameBrief(agent.brief, opts.brief)) {
       try {
-        const prev = JSON.parse(kvGet(HELD_KEY + agent.chatId) ?? '{}') as { since?: number }
-        kvSet(HELD_KEY + agent.chatId, JSON.stringify({ task: opts.brief, since: prev.since ?? Date.now() }))
+        const prev = JSON.parse(kvGet(HELD_KEY + agent.chatId) ?? '{}') as { since?: number; images?: string[] }
+        kvSet(HELD_KEY + agent.chatId, JSON.stringify({ task: opts.brief, ...(prev.images?.length ? { images: prev.images } : {}), since: prev.since ?? Date.now() }))
       } catch {
         // keep the held brief
       }
@@ -3977,13 +4014,20 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       inputSchema: {
         ...sessionRef,
         text: z.string().min(1).max(8000),
+        images: z
+          .array(z.string().max(1000))
+          .max(6)
+          .optional()
+          .describe(
+            "Absolute paths of pictures to attach (the person's screenshots from their message: the paths in its [The user attached …] note). The agent sees them as images in its chat; do not also write the paths in the text."
+          ),
         now: z
           .boolean()
           .optional()
           .describe('Send even though the Mac is busy or the most agents are working (only when the person wants it now)')
       }
     },
-    async ({ ticket, key, chatId, text: rawText, now: sendNow }) => {
+    async ({ ticket, key, chatId, text: rawText, now: sendNow, images }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const guarded = guardDelegation(now().chatId, rawText, s.chatId)
@@ -3995,11 +4039,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const room = roomNow(activeAgents(ws), sendNow)
       if (!room.ok && !activeNow(s.chatId)) {
         try {
-          const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number })
+          const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number; images?: string[] })
           const task = prev.task ? `${prev.task}\n\n${text}` : text
+          const pics = [...(prev.images ?? []), ...(images ?? [])]
           kvSet(
             HELD_KEY + s.chatId,
-            JSON.stringify({ task, since: prev.since ?? Date.now(), why: room.why, short: room.short })
+            JSON.stringify({ task, ...(pics.length ? { images: pics } : {}), since: prev.since ?? Date.now(), why: room.why, short: room.short })
           )
           spawnQueue.hold({ chatId: s.chatId, workspaceId: ws, since: prev.since })
           if (s.closedAt != null) {
@@ -4024,12 +4069,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         reopenSession(getDb(), s.chatId)
         refresh()
       }
-      const { askFromDot } = await import('./companion/rpc')
-      noteConductorSend(s.chatId, text)
-      const sent = await askFromDot(s.chatId, text)
+      const sent = await deliverRouted(s.chatId, text, images)
       if (sent.ok) cue(ws, s.chatId, 'send')
       return sent.ok
-        ? said(`Sent to ${(nameOf(s) || s.title)}.`, false, s.chatId)
+        ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.`, false, s.chatId)
         : said(`Not sent: ${sent.error}`, true, s.chatId)
     }
   )
@@ -5564,10 +5607,17 @@ export function registerConductorIpc(): void {
     broadcastToWindows('conductor:changed', { workspaceId })
     return r
   })
-  ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown) => {
+  ipcMain.handle('conductor:send', async (_e, chatId: string, text: string, pics?: unknown, saved?: unknown) => {
     if (!conductorOfWorker(getDb(), String(chatId))) return { ok: false, error: 'not a session' }
-    const t = String(text ?? '').trim()
+    let t = String(text ?? '').trim()
     const images = cardImages(pics)
+    // A receipt's Move sends the pictures Main passed along again: only the person's pasted ones.
+    const paths = Array.isArray(saved) ? saved.map(String).filter(isPastedImagePath).slice(0, 6) : []
+    if (paths.length) {
+      const load = await loadRouted(t, paths)
+      images.push(...load.images.slice(0, Math.max(0, 6 - images.length)))
+      t = load.text
+    }
     if (!t && !images.length) return { ok: false, error: 'empty' }
     const { askFromDot, sendFromCard } = await import('./companion/rpc')
     // Pictures come only from the card's composer (pasted or dropped by the person).
