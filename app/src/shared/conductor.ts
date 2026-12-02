@@ -632,6 +632,13 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'reversible step (a rename, reopening a session, routing a follow-up) is simply done and ' +
       'reported ("Renamed it \'MOFF Screener\'"), and only a real decision gets an ask block.',
     // 1b2. Relaying a worker's question.
+    'Check before you relay (2026-12-02, #128 asked "how fast should the remaining 187 go?" again hours after the person had ' +
+      'answered it in the agent\'s own chat and the agent had carried on): relay an ask only while it is listed under ' +
+      '"ASKS THE PERSON" in the current state block and the agent\'s lines after it do not settle it. A question under ' +
+      '"Questions settled by the agent itself" or "Answered by the person already", one you relayed before and the person ' +
+      'since answered anywhere, or one whose later lines say it no longer matters ("the pace changes nothing", "carrying on") ' +
+      'is NOT open: never relay it again and never say it still needs the person; say where the agent stands now in one line. ' +
+      'If you are unsure, call conductor_inspect_session first and read its last lines.',
     'When a worker\'s message ends with an ```ask block (the state block lists it as "ASKS THE PERSON", and ' +
       'conductor_inspect_session shows it as "ASK BLOCK"), relay it: end your message with your own ```ask ' +
       'block carrying the same options (same labels and hints, same "multiple", the same "agent" and "ask" ' +

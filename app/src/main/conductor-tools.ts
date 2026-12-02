@@ -3541,7 +3541,8 @@ function answeredLine(workspaceId: string): string {
   const rows = listSessions(getDb(), workspaceId, { includeClosed: true })
   const byChat = new Map(rows.map((r) => [r.chatId, r]))
   const got = askLedger.answeredIn([...byChat.keys()], Date.now() - 2 * 3600_000).slice(0, 6)
-  if (!got.length) return ''
+  const settled = settledLines(rows)
+  if (!got.length) return settled
   const where = { card: 'on its card', chat: "in the agent's chat", conductor: 'on your relayed copy', phone: 'on the phone' }
   return `Answered by the person already (sent to the agent; never call these open or ask them again):\n${got
     .map((a) => {
@@ -3549,7 +3550,50 @@ function answeredLine(workspaceId: string): string {
       const who = r ? `${r.ticket != null ? `#${r.ticket} ` : ''}${r.title}` : 'an agent'
       return `- ${who}: "${a.q ?? ''}" → ${(a.choice ?? []).join(', ')}${a.via ? ` (${where[a.via]})` : ''}`
     })
-    .join('\n')}`
+    .join('\n')}${settled ? `\n${settled}` : ''}`
+}
+
+/**
+ * Questions an agent asked and has since settled itself (the person answered in words in its own
+ * chat, its next report went on without it, or it withdrew it): the card and "ASKS THE PERSON" no
+ * longer show them, but a copy Main relayed earlier is still in Main's own context, and MOFF #128's
+ * pace question was relayed again two hours after the agent moved on (2026-12-02). One line each.
+ */
+function settledLines(rows: ReturnType<typeof listSessions>): string {
+  const out: string[] = []
+  const since = Date.now() - 6 * 3600_000
+  for (const r of rows) {
+    if (r.closedAt != null) continue
+    const a = settledAskOf(r.chatId)
+    if (!a || a.at < since) continue
+    out.push(
+      `- ${r.ticket != null ? `#${r.ticket} ` : ''}${r.title}: "${(a.spec.question ?? '').slice(0, 120)}" (the agent has moved on: ${a.now})`
+    )
+    if (out.length >= 6) break
+  }
+  return out.length
+    ? `Questions settled by the agent itself (NOT open: never relay, never call them open; if the person asks, say where the agent stands now in one line):\n${out.join('\n')}`
+    : ''
+}
+function settledAskOf(chatId: string): { spec: ChoiceSpec; at: number; now: string } | null {
+  try {
+    const texts = threadRows(tailChatTexts(chatId, 150))
+    const thread = askThread(texts)
+    const last = thread[thread.length - 1]
+    if (!last || last.closed !== 'resolved') return null
+    const line =
+      texts
+        .filter((x) => x.kind === 'assistant')
+        .pop()
+        ?.text.replace(/```[\s\S]*?```/g, ' ')
+        .split('\n')
+        .map((l) => l.replace(/[*_`>#]+/g, '').trim())
+        .filter(Boolean)
+        .pop() ?? ''
+    return { spec: last.spec, at: last.at, now: line.slice(0, 160) || 'it carried on' }
+  } catch {
+    return null
+  }
 }
 
 /** manifestFor, after git has answered for every session (what an agent's tool call gets). */
@@ -3625,7 +3669,7 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
     AGENT_STATUS_TOOL,
     {
       description:
-        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = your side is finished but the person should look or try something; waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat.",
+        "Say where your work stands, once, as the last step of every turn (after your report). Superagent reads your state from this call, not from your narration: done = nothing left at all (checked, on main, nothing running, nothing waits on the person); needs_you = you need a decision, a go or an answer (give the ask); ready_to_check = your side is finished but the person should look or try something; waiting_on = something outside you (CI, a build slot, a deploy, a review, someone's reply); working = your turn ends while your own work still runs. Put the same ask block in your final message so the person sees it in your chat. When a question you asked stops mattering, call again with withdraw_ask: true.",
       inputSchema: {
         state: z.enum(STATUS_STATES as [string, ...string[]]).describe('Where the work stands now'),
         summary: z.string().min(1).max(300).describe('One line for the person: what is done, or what is left'),
@@ -3646,7 +3690,13 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
             next: z.string().max(200).optional().describe('What you will do once they choose, one line')
           })
           .optional()
-          .describe('For needs_you: the question the person answers with one click')
+          .describe('For needs_you: the question the person answers with one click'),
+        withdraw_ask: z
+          .boolean()
+          .optional()
+          .describe(
+            'An earlier question of yours no longer matters (answered in words, settled by what you found, or you carried on): true closes it everywhere so nobody relays it again'
+          )
       }
     },
     async (input) => {

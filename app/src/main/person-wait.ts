@@ -61,7 +61,8 @@ function parseRows(rows: { kind: string; data: string }[]): TailRow[] {
 
 function realDeps(): PersonWaitDeps {
   return {
-    tail: (chatId) => parseRows(tailChatTexts(chatId, 40)),
+    // Deep enough to still hold the agent's ask when it has worked on for a while (#128: 90 rows).
+    tail: (chatId) => parseRows(tailChatTexts(chatId, 150)),
     openApproval: (chatId) => approvalProbe(chatId),
     conductorOf: (chatId) => {
       const db = getDb()

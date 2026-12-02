@@ -44,7 +44,15 @@ export interface AgentStatusCall {
   waiting_on?: string
   /** The same wait in a form Superagent checks itself (shared/agent-wait.ts). */
   wait?: WaitSpec
+  /**
+   * An earlier question of its own no longer matters (answered in words, decided by what it found,
+   * or the work went on): Superagent closes it everywhere, so it is never relayed or shown again.
+   */
+  withdraw_ask?: boolean
 }
+
+/** The line the folded text carries for a withdrawn ask (shared/ask-link.ts `resolvesAsk` reads it). */
+export const ASK_WITHDRAWN = 'ASK WITHDRAWN'
 
 /** The tool's short name; Claude sees it as `mcp__cove-browser__agent_status`. */
 export const AGENT_STATUS_TOOL = 'agent_status'
@@ -69,6 +77,7 @@ export function parseStatusCall(input: unknown): AgentStatusCall | null {
   if (waiting) out.waiting_on = waiting
   const wait = parseWait(o.wait)
   if (wait) out.wait = wait
+  if (o.withdraw_ask === true) out.withdraw_ask = true
   const a = o.ask as Record<string, unknown> | undefined
   if (a && typeof a === 'object' && Array.isArray(a.options)) {
     const options = (a.options as unknown[])
@@ -167,6 +176,8 @@ export function withStatus(text: string, call: AgentStatusCall | null | undefine
       .trim()
   const parts = [body.trim()]
   if (call.ask && !hasAsk) parts.push(askBlockOf(call.ask))
+  // A withdrawn ask (and not replaced by a new one) closes the earlier question for every reader.
+  if (call.withdraw_ask && !call.ask) parts.push(ASK_WITHDRAWN)
   parts.push(statusLineOf(call))
   return parts.filter(Boolean).join('\n\n')
 }
@@ -267,7 +278,7 @@ export function foldStatusRows<R extends EventRow>(rows: R[]): R[] {
  * started before it had the tool) still ends with the line.
  */
 export const STATUS_TOOL_RULE =
-  'At the end of every turn, as your last step, call the agent_status tool: state done | needs_you | ready_to_check | waiting_on | working, a one-line summary, waiting_on for what you wait on, and for needs_you the ask (question, 2-4 options with a short hint each, the one you recommend first, multiple, next). Superagent reads where you stand from that call, never from your narration, so call it once per turn after your report, not in the middle of your work. Put the same ask block in your final message too, so the person sees the question in your chat. If you have no agent_status tool, end your report with the status line instead.'
+  'At the end of every turn, as your last step, call the agent_status tool: state done | needs_you | ready_to_check | waiting_on | working, a one-line summary, waiting_on for what you wait on, and for needs_you the ask (question, 2-4 options with a short hint each, the one you recommend first, multiple, next). Superagent reads where you stand from that call, never from your narration, so call it once per turn after your report, not in the middle of your work. Put the same ask block in your final message too, so the person sees the question in your chat. When a question you asked stops mattering (the person answered in words, what you found settles it, or you carried on without it), call agent_status with withdraw_ask: true (or a new ask, which replaces it) so Superagent closes it everywhere and nobody relays it again. If you have no agent_status tool, end your report with the status line instead.'
 
 /**
  * Paragraphs Superagent adds for an agent (protocol, never the person's words), by how they open.

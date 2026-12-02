@@ -288,6 +288,16 @@ export function optionPick(text: string, spec: ChoiceSpec): string[] {
 export function resolvesAsk(agentText: string): boolean {
   const t = agentText.replace(/```[\s\S]*?```/g, ' ')
   if (/^\s*\**DONE\**\s*\.?\s*$/m.test(t)) return true
+  // The agent_status tool's withdrawal (shared/agent-status.ts `ASK_WITHDRAWN`).
+  if (/^\s*ASK WITHDRAWN\b/m.test(t)) return true
+  // The work the question blocked carries on, or the choice changes nothing (2026-12-02, #128:
+  // "iCloud's pace is the same either way, so the pace choice changes nothing").
+  if (
+    /\b(?:(?:the|that|this|my) (?:question|choice|pace|pick|decision) (?:doesn'?t|does not|no longer|won'?t|will not) (?:matter|change anything)|(?:it|that) (?:doesn'?t|does not) matter (?:any more|anymore)|(?:choosing|picking|deciding) [^.\n]{0,60}(?:wouldn'?t|would not|won'?t|doesn'?t) change anything|(?:carrying|carries|carry) on (?:at|with|anyway)|(?:continuing|continues|continue) (?:at|with) (?:its|the|iCloud'?s|my) own)\b/i.test(
+      t
+    )
+  )
+    return true
   return /\b(no need (for you )?to (choose|pick|decide|answer)|(the|my) question (is )?(moot|no longer (applies|stands|matters))|ignore (the|my) (earlier |last )?question|never ?mind (the|my) question|i (went|'ll go|will go) with (option )?[a-z0-9])\b/i.test(
     t
   )

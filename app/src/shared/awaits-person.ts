@@ -15,7 +15,7 @@
  * (its own carry-ons) and tests.
  */
 import { extractAsk, type ChoiceSpec } from './ask-block'
-import { leadTicket, parseAskRef } from './ask-link'
+import { askThread, leadTicket, parseAskRef, type ThreadRow } from './ask-link'
 
 /** Said in every nudge that does go out. */
 export const NO_SELF_ANSWER =
@@ -123,6 +123,31 @@ export function relayedFor(mainRows: TailRow[], ticket: number | null | undefine
 }
 
 /**
+ * The agent has settled its own question since it asked: its last ask in these rows was answered,
+ * replaced, withdrawn, or the agent moved on (shared/ask-link.ts `askThread`, the one rule). Main's
+ * relayed copy of that question is then obsolete, whatever Main's chat still shows (2026-12-02, MOFF
+ * #128: the person answered "1-2 mins" in the agent's own chat, the agent switched pace and went on
+ * "WAITING ON the reminder send", and the keeper kept saying "it waits on you" because Main's copy
+ * of the old question had no click on it).
+ */
+export function askSettledInRows(rows: TailRow[]): boolean {
+  const thread: ThreadRow[] = []
+  rows.forEach((r, i) => {
+    const text = r.text ?? ''
+    if ((r.kind !== 'user' && r.kind !== 'assistant') || !text.trim()) return
+    thread.push({
+      kind: r.kind,
+      text,
+      at: i,
+      ...(r.kind === 'user' && isNoticeText(text, r.source, r.system) ? { notice: true } : {})
+    })
+  })
+  const asks = askThread(thread)
+  const last = asks[asks.length - 1]
+  return !!last && !!last.closed
+}
+
+/**
  * Everything at once: an open permission request, the agent's own open ask / NEEDS YOU, or its
  * question relayed by the Conductor and still unanswered. The reason, or null when nothing waits.
  */
@@ -138,7 +163,8 @@ export function awaitsPerson(f: {
   if (last?.answered) return null
   const own = last ? openRequestIn(last.text) : null
   if (own) return own
-  if (f.mainRows && relayedFor(f.mainRows, f.ticket)) return 'a question relayed to the person'
+  if (f.mainRows && relayedFor(f.mainRows, f.ticket) && !askSettledInRows(f.rows))
+    return 'a question relayed to the person'
   return null
 }
 

@@ -186,7 +186,8 @@ export function finishReportText(items: FinishItem[]): string {
     'Tell the person now, on your own, in one short message (they did not ask and should not have to): ' +
     'per agent one or two plain sentences with what it delivered, or exactly what it needs from them. ' +
     'Show its screenshots inline by copying the image lines below as they are. If its report ends with an ' +
-    'ask block, relay that block word for word as your own ask block. Before you say done or on main, ' +
+    'ask block AND nothing after it in the report settles it, relay that block word for word as your own ask block; ' +
+    'a question the report or the state block shows as answered, withdrawn or no longer mattering is never relayed: say where the agent stands in one line. Before you say done or on main, ' +
     'call conductor_verify for it. Leave out Superagent internals and anything the person already knows.'
   const blocks = items.map((i) => {
     // Its ask block carries the hidden reference Main copies into its relay (shared/ask-link.ts).

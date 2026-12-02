@@ -176,7 +176,7 @@ export function createKeeper(deps: KeeperDeps): {
           .tellMain(
             info.chatId,
             `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
-              `If its last message ends with an ask block, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise tell the person in one or two plain sentences what it is waiting for. Do not start or message anything for it until they answer.`
+              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise tell the person in one or two plain sentences what it is waiting for. Do not start or message anything for it until they answer.`
           )
           .catch(() => ({ ok: false }))
         if (said?.ok !== false) told.set(chatId, note)
