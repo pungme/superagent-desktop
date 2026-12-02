@@ -1,6 +1,5 @@
 import { Notification, ipcMain, powerMonitor, powerSaveBlocker } from 'electron'
 import { onPhoneAllowedMac } from '../hooks'
-import { QUIET } from '../quiet'
 import { RelayClient } from './relay-client'
 import { connLog } from './conn-log'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
@@ -358,7 +357,7 @@ function syncRelay(): void {
   // Mac's identity. The relay takes one connection per identity, and a second
   // one kicks the first (4409): every test launch knocked the installed app
   // off the relay for the length of the test. Tests never need a phone.
-  if (QUIET && process.env.COVE_E2E_RELAY !== '1') return
+  if (process.env.COVE_E2E_QUIET === '1' && process.env.COVE_E2E_RELAY !== '1') return
   const want = relayWanted()
   if (want && !relayUp) {
     relayUp = true
