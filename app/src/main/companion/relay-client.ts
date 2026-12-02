@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events'
 import WebSocket from 'ws'
 import { machineId, signNonce } from './identity'
+import { watchForSuspend } from './suspend-watch'
 
 /**
  * The Mac's one outbound connection to the relay (SPEC §1). Stays up for the
@@ -42,6 +43,7 @@ export class RelayClient extends EventEmitter {
   private attempt = 0
   private pingTimer: ReturnType<typeof setInterval> | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private stopWatch: (() => void) | null = null
   private authed = false
   /** When the relay last answered a ping; a silent relay is a dead socket. */
   private lastPong = 0
@@ -59,11 +61,16 @@ export class RelayClient extends EventEmitter {
     this.url = relayUrl.replace(/\/+$/, '')
     this.stopped = false
     this.attempt = 0
+    // A Mac that slept (even a silent dark wake) has a dead socket: redial now.
+    this.stopWatch?.()
+    this.stopWatch = watchForSuspend(() => this.kick())
     this.connect()
   }
 
   stop(): void {
     this.stopped = true
+    this.stopWatch?.()
+    this.stopWatch = null
     this.clearTimers()
     this.ws?.close(1000, 'stopping')
     this.ws = null
