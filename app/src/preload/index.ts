@@ -138,7 +138,7 @@ export interface Routine {
   enabled: number
   nextRunAt: number
   lastRunAt: number | null
-  lastRunStatus: 'ok' | 'error' | 'running' | null
+  lastRunStatus: 'ok' | 'error' | 'running' | 'skipped' | null
   lastRunSummary: string | null
   lastRunTranscript: string | null
   runCount: number
@@ -158,7 +158,7 @@ export interface RoutineRun {
   routineId: string
   startedAt: number
   endedAt: number | null
-  status: 'ok' | 'error' | 'running'
+  status: 'ok' | 'error' | 'running' | 'skipped'
   tokens: number
   summary: string | null
 }

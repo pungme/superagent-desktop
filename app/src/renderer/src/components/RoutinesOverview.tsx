@@ -348,7 +348,7 @@ function RoutineCard({
         </span>
         <span className={`rov-last rov-last-${status ?? 'none'}`}>
           {r.lastRunAt
-            ? `last ${ago(r.lastRunAt, now)}: ${status === 'error' ? 'failed' : status === 'running' ? 'running' : 'ok'}`
+            ? `last ${ago(r.lastRunAt, now)}: ${status === 'error' ? 'failed' : status === 'running' ? 'running' : status === 'skipped' ? 'skipped' : 'ok'}`
             : 'not run yet'}
         </span>
         <span className="rov-cost" data-testid="routine-cost">
@@ -365,6 +365,11 @@ function RoutineCard({
       {saved && <div className="rov-saved">{saved}</div>}
       {status === 'error' && r.lastRunSummary && (
         <div className="rov-error">{r.lastRunSummary}</div>
+      )}
+      {status === 'skipped' && r.lastRunSummary && (
+        <div className="rov-note" data-testid="routine-skipped">
+          {r.lastRunSummary}
+        </div>
       )}
       {open && (
         <div className="rov-runs">

@@ -286,6 +286,8 @@ function RoutineRow({ routine }: { routine: Routine }): React.JSX.Element {
       ? 'Running now…'
       : status === 'error'
         ? 'Last run failed'
+        : status === 'skipped'
+          ? 'Last run skipped: all accounts out'
         : status === 'ok'
           ? 'Last run ok'
           : 'Not run yet'

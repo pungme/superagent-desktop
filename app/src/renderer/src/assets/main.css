@@ -984,6 +984,10 @@ button {
   background: #3fb950;
 }
 
+.routine-dot-skipped {
+  background: var(--text-tertiary);
+}
+
 .routine-dot-error {
   background: #f97583;
 }
@@ -17306,6 +17310,14 @@ button.today-ag:hover {
 }
 .rov-last-error {
   color: #f97583;
+}
+.rov-last-skipped {
+  color: var(--text-secondary);
+}
+.rov-note {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  padding-left: 18px;
 }
 .rov-last-ok {
   color: #3fb950;

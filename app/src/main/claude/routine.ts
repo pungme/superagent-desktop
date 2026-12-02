@@ -1,4 +1,5 @@
 import { spawn } from 'child_process'
+import { limitFromEvent, LimitGate, withAccountEnv } from '../accounts'
 import { DATA_COPY_HINT } from '../../shared/live-data-guard'
 import { getHookUrl } from '../hooks'
 import { findClaude } from '../claude-cli'
@@ -85,6 +86,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         '--output-format',
         'stream-json',
         '--verbose',
+        ...(opts.resume ? ['--resume', opts.resume.sessionId] : []),
         '--append-system-prompt',
         opts.systemPrompt,
         '--mcp-config',
@@ -99,7 +101,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
       {
         cwd: opts.cwd,
         env: {
-          ...process.env,
+          ...withAccountEnv(process.env, opts.accountEnv ?? {}),
           COVE_HOOK_URL: getHookUrl(),
           COVE_DATA_COPY_HINT: DATA_COPY_HINT,
           // Errors of apps it launches go to the log, never a dialog (boot.ts).
@@ -115,13 +117,16 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
     // The routine's own prompt goes in on stdin, which `-p` reads when it is
     // given no prompt argument.
     proc.stdin?.on('error', () => {})
-    proc.stdin?.end(opts.prompt)
+    proc.stdin?.end(opts.resume ? opts.resume.carryOn : opts.prompt)
 
     const steps: RoutineStep[] = []
     let summary = '(no summary)'
     let isError = false
     let tokens = 0
     let buffer = ''
+    let sessionId: string | null = null
+    let limit: ReturnType<LimitGate['result']> = null
+    const gate = new LimitGate()
 
     const consume = (chunk: string): void => {
       buffer += chunk
@@ -132,6 +137,13 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         if (!line) continue
         try {
           const event = JSON.parse(line)
+          if (typeof event?.session_id === 'string') sessionId = event.session_id
+          // A usage limit is held until the turn's result says it ended the run.
+          const said = event && typeof event === 'object' ? limitFromEvent(event) : null
+          if (said) {
+            gate.hold(said)
+            if (event.type === 'assistant') gate.limitSaid()
+          } else if (event?.type === 'assistant') gate.said()
           if (event?.type === 'assistant') {
             const added = stepsFromAssistant(event)
             if (added.length) {
@@ -143,6 +155,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
               summary = event.result.slice(0, 500)
             }
             isError = event.is_error === true
+            limit = gate.result(event)
             const u = event.usage
             if (u && typeof u === 'object') {
               tokens =
@@ -164,7 +177,8 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
         ok: false,
         summary: `Timed out after ${Math.round(opts.timeoutMs / 60000)} minutes.`,
         steps,
-        tokens
+        tokens,
+        sessionId
       })
     }, opts.timeoutMs)
 
@@ -176,7 +190,7 @@ export function runClaudeRoutine(opts: RoutineRunOptions): Promise<RoutineOutcom
     })
     proc.on('exit', () => {
       clearTimeout(timer)
-      resolve({ ok: !isError, summary, steps, tokens })
+      resolve({ ok: !isError && !limit, summary, steps, tokens, limit, sessionId })
     })
   })
 }

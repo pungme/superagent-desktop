@@ -137,6 +137,13 @@ export interface RoutineRunOptions {
   timeoutMs: number
   /** Called as steps arrive, so the run viewer updates live rather than at the end. */
   onSteps: (steps: RoutineStep[]) => void
+  /** The account this run is on: env additions (config dir, token, Codex home). */
+  accountEnv?: Record<string, string>
+  /**
+   * Continue a run a usage limit cut off: the agent's own conversation to resume, and the
+   * short carry-on sent in place of the prompt.
+   */
+  resume?: { sessionId: string; carryOn: string }
 }
 
 /** One entry in a routine run's transcript. */
@@ -150,4 +157,8 @@ export interface RoutineOutcome {
   summary: string
   steps: RoutineStep[]
   tokens: number
+  /** The usage limit that ended the run, when one did (the scheduler switches account). */
+  limit?: { until: number | null; window?: string; model?: string } | null
+  /** The agent's own conversation id, so the run can be resumed on another account. */
+  sessionId?: string | null
 }

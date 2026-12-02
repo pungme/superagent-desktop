@@ -24,6 +24,8 @@ export interface CodexExecOptions {
   /** Don't record this run as a resumable session. */
   ephemeral?: boolean
   timeoutMs?: number
+  /** The account's own CODEX_HOME and the like. */
+  env?: Record<string, string>
 }
 
 export interface CodexExecResult {
@@ -59,7 +61,7 @@ export function codexExec(prompt: string, opts: CodexExecOptions = {}): Promise<
     const bin = findCodex()
     const proc = spawn(bin, args, {
       cwd: opts.cwd || os.homedir(),
-      env: agentEnv(bin),
+      env: { ...agentEnv(bin), ...(opts.env ?? {}) },
       shell: false,
       // Own process group: see trackOneShot — quitting the app stops it.
       detached: DETACH_FOR_TREE_KILL

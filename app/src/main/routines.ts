@@ -10,7 +10,9 @@ import { runCodexRoutine } from './codex/routine'
 import { runAntigravityRoutine } from './antigravity/routine'
 import { broadcastToWindows, SHARED_BROWSER_PARTITION, routinePaneId } from './util'
 import { DEFAULT_PROVIDER, toProvider, type AgentProvider } from '../shared/agent-provider'
-import type { RoutineOutcome } from './agent-backend'
+import type { RoutineStep } from './agent-backend'
+import { accountEnv, listAccounts, markLimited } from './accounts'
+import { nextRunAt, runOnBestAccount, type AccountRunResult } from './routine-accounts'
 
 /**
  * Routines — scheduled natural-language browser tasks.
@@ -54,7 +56,7 @@ export interface Routine {
   enabled: number
   nextRunAt: number
   lastRunAt: number | null
-  lastRunStatus: 'ok' | 'error' | 'running' | null
+  lastRunStatus: 'ok' | 'error' | 'running' | 'skipped' | null
   lastRunSummary: string | null
   lastRunTranscript: string | null
   runCount: number
@@ -138,7 +140,7 @@ export interface RoutineRun {
   routineId: string
   startedAt: number
   endedAt: number | null
-  status: 'ok' | 'error' | 'running'
+  status: 'ok' | 'error' | 'running' | 'skipped'
   tokens: number
   summary: string | null
 }
@@ -318,7 +320,7 @@ export async function runRoutine(routine: Routine): Promise<void> {
 
   // Offscreen pane sharing the workspace's cookies, scoped MCP config for it.
   const paneId = routinePaneId(routine.workspaceId)
-  let result: RoutineOutcome = {
+  let result: AccountRunResult = {
     ok: false,
     summary: 'Run failed to start.',
     steps: [],
@@ -356,7 +358,20 @@ export async function runRoutine(routine: Routine): Promise<void> {
         : provider === 'antigravity'
           ? runAntigravityRoutine
           : runClaudeRoutine
-    result = await run({
+    // Streams steps to the DB as they arrive so the run viewer updates live —
+    // otherwise a headless run looks like nothing is happening for minutes.
+    const stream = (steps: RoutineStep[]): void => {
+      try {
+        db.prepare('UPDATE routines SET lastRunTranscript = ? WHERE id = ?').run(
+          JSON.stringify(steps),
+          routine.id
+        )
+        broadcast()
+      } catch {
+        // a transient DB error mustn't kill the run
+      }
+    }
+    const base = {
       prompt: routine.prompt,
       systemPrompt: ROUTINE_SYSTEM_PROMPT,
       cwd: routine.workspacePath,
@@ -364,21 +379,30 @@ export async function runRoutine(routine: Routine): Promise<void> {
       mcpConfigPath: mcpConfig,
       mcpUrl: workspaceMcpUrl(paneId),
       maxTurns: MAX_TURNS,
-      timeoutMs: RUN_TIMEOUT_MS,
-      // Stream steps to the DB as they arrive so the run viewer updates live —
-      // otherwise a headless run looks like nothing is happening for minutes.
-      onSteps: (steps) => {
-        try {
-          db.prepare('UPDATE routines SET lastRunTranscript = ? WHERE id = ?').run(
-            JSON.stringify(steps),
-            routine.id
-          )
-          broadcast()
-        } catch {
-          // a transient DB error mustn't kill the run
-        }
-      }
-    })
+      timeoutMs: RUN_TIMEOUT_MS
+    }
+    if (provider === 'antigravity') {
+      // No account of its own to pick (it signs in as the Mac does).
+      result = await run({ ...base, onSteps: stream })
+    } else {
+      // The best account first, and another one when this one runs out, as an agent does.
+      result = await runOnBestAccount({
+        accounts: () => listAccounts(provider),
+        now: nowMs,
+        markLimited,
+        attempt: (account, resume, earlier) =>
+          run({
+            ...base,
+            accountEnv: accountEnv(account.id),
+            // Codex has no conversation to resume here: it runs the prompt again.
+            resume:
+              provider === 'claude' && resume?.sessionId
+                ? { sessionId: resume.sessionId, carryOn: resume.carryOn }
+                : undefined,
+            onSteps: (steps) => stream([...earlier, ...steps])
+          })
+      })
+    }
   } catch (e) {
     result = {
       ok: false,
@@ -390,21 +414,23 @@ export async function runRoutine(routine: Routine): Promise<void> {
     // Release the lock first so the routine can never wedge in "running" and stop
     // rescheduling, even if a later cleanup step throws.
     running.delete(routine.id)
+    const status = result.skipped ? 'skipped' : result.ok ? 'ok' : 'error'
+    const nextAt = nextRunAt(result, nowMs(), routine.intervalMs)
     db.prepare(
       'UPDATE routines SET lastRunStatus = ?, lastRunSummary = ?, lastRunTranscript = ?, lastRunAt = ?, nextRunAt = ?, runCount = runCount + 1, lastRunTokens = ? WHERE id = ?'
     ).run(
-      result.ok ? 'ok' : 'error',
+      status,
       result.summary,
       JSON.stringify(result.steps),
       nowMs(),
-      nowMs() + routine.intervalMs,
+      nextAt,
       result.tokens,
       routine.id
     )
     try {
       db.prepare(
         'UPDATE routine_runs SET endedAt = ?, status = ?, tokens = ?, summary = ? WHERE id = ?'
-      ).run(nowMs(), result.ok ? 'ok' : 'error', result.tokens, result.summary, runId)
+      ).run(nowMs(), status, result.tokens, result.summary, runId)
       db.prepare(
         `DELETE FROM routine_runs WHERE routineId = ? AND id NOT IN
            (SELECT id FROM routine_runs WHERE routineId = ? ORDER BY startedAt DESC LIMIT ?)`
@@ -418,7 +444,7 @@ export async function runRoutine(routine: Routine): Promise<void> {
     broadcast()
   }
 
-  if (!result.ok) {
+  if (!result.ok && !result.skipped) {
     notify('Superagent routine failed', result.summary.slice(0, 120))
   }
 }

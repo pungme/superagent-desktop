@@ -22,6 +22,7 @@ function statusLabel(r: Routine): string {
   const toks = r.lastRunTokens > 0 ? ` · ${Math.round(r.lastRunTokens / 1000)}k tokens` : ''
   if (r.lastRunStatus === 'running') return `Running now… · ${runs}`
   if (r.lastRunStatus === 'ok') return `Last run: ok · ${runs}${toks}`
+  if (r.lastRunStatus === 'skipped') return `Last run: skipped · ${runs}`
   if (r.lastRunStatus === 'error') return `Last run: failed · ${runs}${toks}`
   return 'Not run yet'
 }

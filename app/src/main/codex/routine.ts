@@ -1,4 +1,5 @@
 import { codexExec, lastAgentMessage } from './exec'
+import { limitFromEvent } from '../accounts'
 import { unwrapShellCommand } from './translate'
 import type { RoutineOutcome, RoutineRunOptions, RoutineStep } from '../agent-backend'
 
@@ -92,7 +93,8 @@ export async function runCodexRoutine(opts: RoutineRunOptions): Promise<RoutineO
       'features.computer_use': 'false',
       ...(opts.mcpUrl ? { 'mcp_servers.cove-browser.url': `"${opts.mcpUrl}"` } : {})
     },
-    timeoutMs: opts.timeoutMs
+    timeoutMs: opts.timeoutMs,
+    env: opts.accountEnv
   })
 
   const steps = res.events.flatMap(stepsFromExecEvent)
@@ -100,10 +102,14 @@ export async function runCodexRoutine(opts: RoutineRunOptions): Promise<RoutineO
   if (steps.length) opts.onSteps(steps)
 
   const summary = (res.text || lastAgentMessage(res.events)).slice(0, 500)
+  const failure = res.ok ? '' : res.error || 'The run failed.'
+  // A Codex run has no conversation to resume here: another account runs the prompt again.
+  const limit = res.ok ? null : limitFromEvent({ type: 'result', is_error: true, result: failure })
   return {
     ok: res.ok,
-    summary: res.ok ? summary || '(no summary)' : res.error || 'The run failed.',
+    summary: res.ok ? summary || '(no summary)' : failure,
     steps,
-    tokens: tokensFromExecEvents(res.events)
+    tokens: tokensFromExecEvents(res.events),
+    limit
   }
 }
