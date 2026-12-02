@@ -76,8 +76,10 @@ test('⌘K opens a centered overlay with Navigate and Current chat sections', as
 test('typing filters to a matching project, and Enter jumps to it', async () => {
   await openPalette()
   await window.keyboard.type('e2e-proj')
-  const hit = window.locator('.cmdk-item', { hasText: 'e2e-project' })
+  // The project row (its "Start Conductor" command matches too, below it).
+  const hit = window.locator('.cmdk-item', { hasText: 'e2e-project' }).first()
   await expect(hit).toBeVisible()
+  await expect(hit).toContainText('Project')
   // The project's own icon, as the sidebar shows it.
   await expect(hit.locator('.cmdk-item-icon')).toBeVisible()
   await window.keyboard.press('Enter')

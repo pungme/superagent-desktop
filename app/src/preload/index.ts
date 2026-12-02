@@ -1520,6 +1520,8 @@ export interface CoveApi {
       }[]
     }[]
   >
+  /** Every Conductor with all its agents, closed ones too, for ⌘K (no git). */
+  conductorDirectory: () => Promise<import('../shared/palette-conductor').PaletteConductor[]>
   conductorPeek: (chatId: string) => Promise<string>
   conductorMessages: (chatId: string) => Promise<
     {
@@ -2447,6 +2449,7 @@ const cove: CoveApi = {
   conductorStartHeld: (chatId) => ipcRenderer.invoke('conductor:start-held', chatId),
   conductorMainId: (ws) => ipcRenderer.invoke('conductor:main-id', ws),
   conductorOverview: () => ipcRenderer.invoke('conductor:overview'),
+  conductorDirectory: () => ipcRenderer.invoke('conductor:directory'),
   conductorReorder: (ids) => ipcRenderer.invoke('conductor:reorder', ids),
   conductorPeek: (chatId) => ipcRenderer.invoke('conductor:peek', chatId),
   conductorMessages: (chatId) => ipcRenderer.invoke('conductor:messages', chatId),

@@ -202,6 +202,7 @@ function workerWorkspace(chatId: string): string | null {
 }
 import { conductorPrompt } from '../shared/conductor'
 import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
+import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askThread, withAskRef } from '../shared/ask-link'
@@ -5384,6 +5385,46 @@ export function conductorOverview(): ConductorOverview[] {
   return applyOrder(out, parseOrder(kvGet(ORDER_KEY)), (o) => o.workspaceId)
 }
 
+/**
+ * Every Conductor with ALL its agents (closed ones too) for ⌘K (shared/palette-conductor.ts). No git
+ * and no transcript reads for closed agents (their key and icon come from the title and the saved
+ * icon), so it stays cheap with 17 projects and hundreds of agents. In the person's order.
+ */
+export function conductorDirectory(): PaletteConductor[] {
+  const db = getDb()
+  const rows = db
+    .prepare('SELECT id, name FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string; name: string }[]
+  const out: PaletteConductor[] = []
+  for (const w of rows) {
+    const info = getConductor(db, w.id)
+    if (!info) continue
+    const counts: PaletteConductor['counts'] = {}
+    const agents: PaletteAgent[] = listSessions(db, w.id, { includeClosed: true }).map((r) => {
+      const closed = r.closedAt != null
+      const st = closed ? { state: 'closed' as AgentState, why: undefined } : statusOfRow(r)
+      if (!closed) counts[st.state] = (counts[st.state] ?? 0) + 1
+      const key = closed ? (agentKey(r.title, '') ?? undefined) : keyOf(r.chatId, r.title)
+      return {
+        chatId: r.chatId,
+        title: r.title,
+        ticket: r.ticket,
+        ...(key ? { key } : {}),
+        state: st.state,
+        ...(st.why ? { why: st.why } : {}),
+        icon: closed
+          ? isAgentTopic(r.icon)
+            ? r.icon
+            : guessTopic(r.title, '')
+          : topicOf(r.chatId, r.title, r.icon),
+        updatedAt: r.updatedAt
+      }
+    })
+    out.push({ workspaceId: w.id, name: w.name, mainChatId: info.chatId, counts, agents })
+  }
+  return applyOrder(out, parseOrder(kvGet(ORDER_KEY)), (o) => o.workspaceId)
+}
+
 /** Saves the Conductors' order (project ids, first to last) and tells every surface. */
 export function setConductorOrder(ids: unknown): boolean {
   if (!Array.isArray(ids)) return false
@@ -5571,6 +5612,7 @@ export function registerConductorIpc(): void {
     return ok
   })
   ipcMain.handle('conductor:overview', () => conductorOverview())
+  ipcMain.handle('conductor:directory', () => conductorDirectory())
   ipcMain.handle('conductor:reorder', (_e, ids: unknown) => setConductorOrder(ids))
   // Which chat is a project's Main (a lookup, no git): what every desk asks.
   ipcMain.handle(

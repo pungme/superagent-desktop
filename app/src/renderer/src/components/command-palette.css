@@ -1,0 +1,227 @@
+/* ⌘K with Conductors and agents as themselves (CommandPalette.tsx). The base panel, list and plain
+   rows are in main.css (`.cmdk-*`); this adds the kinds, the ask mode and the action footer. */
+
+.cmdk-panel {
+  width: 640px;
+}
+
+/* The field: an optional Conductor chip, then the input. */
+.cmdk-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-left: 12px;
+}
+.cmdk-field .cmdk-input {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none;
+  padding-left: 4px;
+}
+.cmdk-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  max-width: 45%;
+  padding: 3px 9px 3px 8px;
+  border: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2f80ed) 14%, transparent);
+  color: var(--accent, #2f80ed);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cmdk-scope span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmdk-mark {
+  flex: none;
+}
+
+/* Every kind's row keeps the plain row's height: 22px of lead, never taller. */
+.cmdk-item {
+  min-height: 38px;
+}
+
+/* A Conductor: the project's tile, the name, the badge, how its agents stand. */
+.cmdk-ptile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.cmdk-ptile > svg {
+  width: 13px;
+  height: 13px;
+}
+.cmdk-conductor .cmdk-item-label {
+  flex: 0 1 auto;
+  font-weight: 600;
+}
+.cmdk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: rgba(127, 127, 127, 0.13);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.cmdk-cstate {
+  margin-left: auto;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.cmdk-cstate.needs-you {
+  color: #c98a00;
+  font-weight: 600;
+}
+.cmdk-cstate.working {
+  color: #2f80ed;
+}
+[data-theme='dark'] .cmdk-cstate.needs-you {
+  color: #f0b429;
+}
+[data-theme='dark'] .cmdk-cstate.working {
+  color: #6aa8ff;
+}
+
+/* An agent: topic icon (with the list's working / needs-you dot), id, title, where, state. */
+.cmdk-agent-icon {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.cmdk-dot {
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--bg-panel);
+}
+.cmdk-dot.working {
+  background: #2f80ed;
+  animation: cd-blink 1.2s ease-in-out infinite;
+}
+.cmdk-dot.needs-you {
+  background: #f0b429;
+}
+.cmdk-ref {
+  flex: none;
+}
+.cmdk-where {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 34%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.cmdk-sep {
+  opacity: 0.7;
+}
+.cmdk-item .cmdk-state {
+  flex: none;
+  padding: 1px 8px;
+  font-size: 11px;
+}
+.cmdk-item.is-closed .cmdk-item-label,
+.cmdk-item.is-closed .cr-icon {
+  opacity: 0.6;
+}
+.cmdk-item.is-closed .cmdk-state {
+  background: rgba(127, 127, 127, 0.1);
+}
+.cmdk-agent .cmdk-state.done {
+  opacity: 0.85;
+}
+
+/* The ask mode's send row. */
+.cmdk-send .cmdk-item-label {
+  flex: 0 1 auto;
+  font-weight: 600;
+}
+.cmdk-send-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+/* The footer: what ↩ and its siblings do on the selected row. */
+.cmdk-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 8px 0 14px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 92%, rgba(127, 127, 127, 0.5));
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+.cmdk-foot-what {
+  margin-right: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-tertiary);
+}
+.cmdk-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.cmdk-act:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.cmdk-act:first-of-type {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.cmdk-act kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  min-width: 18px;
+  text-align: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmdk-dot.working {
+    animation: none;
+  }
+}

@@ -3864,6 +3864,20 @@ export const EasyChat = memo(function EasyChat({
     return () => window.removeEventListener('cove:work-on', onWorkOn)
   }, [workspaceId, visible])
 
+  // ⌘K's "Ask the Conductor": a message for this chat, sent as if typed here. The sender asks
+  // again until one mounted chat takes it (`taken`), so a chat still mounting is not missed.
+  useEffect(() => {
+    const onSend = (e: Event): void => {
+      const d = (e as CustomEvent<{ chatId: string; text: string; taken?: boolean }>).detail
+      if (!d || d.taken || d.chatId !== chatId || !submitRef.current) return
+      d.taken = true
+      setAtBottom(true)
+      submitRef.current(d.text, [], { files: [], reply: null, keepComposer: true })
+    }
+    window.addEventListener('cove:send-to-chat', onSend)
+    return () => window.removeEventListener('cove:send-to-chat', onSend)
+  }, [chatId])
+
   // Command palette / ⌘J: jump into the composer of whichever chat is on
   // screen. No workspace/chat check needed beyond `visible` — it is already
   // true for exactly the one mounted <EasyChat> the user is looking at.

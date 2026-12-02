@@ -612,8 +612,17 @@ export function ConductorPanel({
     // Opened from the sidebar's agent rectangle before this list was on screen.
     const first = takePendingInspect(workspaceId)
     if (first) show(first)
+    // ⌘K's ⌥↩ "its Conductor": back to the list, nothing open over Main.
+    const toList = (e: Event): void => {
+      const d = (e as CustomEvent<{ workspaceId: string }>).detail
+      if (d?.workspaceId === workspaceId) setInspecting(null)
+    }
     window.addEventListener('cove:conductor-inspect', on)
-    return () => window.removeEventListener('cove:conductor-inspect', on)
+    window.addEventListener('cove:conductor-list', toList)
+    return () => {
+      window.removeEventListener('cove:conductor-inspect', on)
+      window.removeEventListener('cove:conductor-list', toList)
+    }
   }, [workspaceId])
 
   useLayoutEffect(() => {

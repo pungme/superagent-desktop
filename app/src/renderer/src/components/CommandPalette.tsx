@@ -2,19 +2,40 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, useOverlayLock } from '../state'
 import { useEscapeClose } from '../hooks/useEscapeClose'
-import { fuzzyFilter } from '../lib/fuzzy'
-import { agentMatch, agentRef } from '../../../shared/conductor'
+import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
+import { titleWithoutKey } from '../../../shared/conductor'
+import { STATE_WORD } from '../../../shared/conductor-state'
+import {
+  agentScore,
+  conductorLine,
+  conductorScore,
+  needsYouAgents,
+  searchAgents,
+  type AgentHit,
+  type PaletteConductor
+} from '../../../shared/palette-conductor'
 import { allSaved, readSaved } from '../lib/saved-prompts'
-import { ProjectIcon } from './ProjectIcon'
+import { ProjectIcon, ProjectTile } from './ProjectIcon'
+import { AgentIcon } from './AgentIcon'
+import { AgentRef, refColumn } from './AgentRef'
 import { askRemoveConductor } from '../lib/remove-conductor'
 import { askStartConductor, folderProjects } from '../lib/start-surface'
+import { openConductor } from '../lib/open-conductor'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import type { Workspace } from '../../../preload'
 import type { SplitTile } from '../lib/split'
 import { cancelChatDrag, finishChatDrag, moveChatDrag } from '../lib/split-drag'
+import './agent-state.css'
+import './agent-stopped.css'
+import './agent-state-menu.css'
+import './command-palette.css'
 
 /** The most results drawn for a query. */
 const MAX_RESULTS = 50
+/** Agents shown per section: the best few, the rest are a more exact query away. */
+const MAX_AGENTS = 8
+const MAX_CLOSED = 5
+const MAX_CONDUCTORS = 8
 
 interface PaletteItem {
   id: string
@@ -23,8 +44,6 @@ interface PaletteItem {
   shortcut?: string
   /** Extra text a query can match beyond the visible label. */
   keywords?: string
-  /** A Conductor agent: found by its number or ticket key too ("142", "#142", "WD-299"). */
-  agent?: { title: string; ticket: number | null }
   /** A project, or a chat's project: shown with that project's icon, the
    *  same one the sidebar shows, so you can tell results apart at a glance. */
   workspace?: Workspace
@@ -36,6 +55,39 @@ interface PaletteItem {
   beside?: () => void
   /** A chat, or a project's chat, can be dragged out onto the windows: a split. */
   tile?: SplitTile
+  /** A Conductor row (its project's tile, a "Conductor" badge and its agents' state). */
+  conductor?: PaletteConductor
+  /** An agent row (topic icon, id pill, state pill, "Conductor › project"). */
+  hit?: AgentHit
+  /** ⌥↩ on an agent: its Conductor, with nothing opened over it. */
+  toConductor?: () => void
+  /** ⇥: ask this project's Conductor (the box then sends to it). */
+  askScope?: string
+  /** The "Send to the Conductor" row of the ask mode. */
+  send?: { conductor: PaletteConductor; text: string }
+}
+
+/**
+ * Send a message to a project's Conductor as if typed in its message box: open it, then hand the
+ * text to its chat once that chat is mounted (EasyChat's `cove:send-to-chat`; it marks it taken).
+ */
+async function sendToConductor(c: PaletteConductor, text: string): Promise<void> {
+  await openConductor(c.workspaceId)
+  const started = Date.now()
+  const attempt = (): void => {
+    const detail = { chatId: c.mainChatId, text, taken: false }
+    window.dispatchEvent(new CustomEvent('cove:send-to-chat', { detail }))
+    if (!detail.taken && Date.now() - started < 10_000) window.setTimeout(attempt, 120)
+  }
+  attempt()
+}
+
+/** How well a plain result fits, on the agents' scale, so sections can be ordered by their best. */
+function plainScore(item: PaletteItem, query: string): number {
+  const q = query.trim().toLowerCase()
+  const label = item.label.toLowerCase()
+  if (label.includes(q)) return 500 - label.indexOf(q)
+  return fuzzyScore(query, `${item.label} ${item.keywords ?? ''}`) ?? 0
 }
 
 /** Is this element actually on screen (not inside a hidden chat or page)? */
@@ -126,6 +178,12 @@ const dispatch = (name: string): void => {
  * result shows the direct shortcut it already has (or could have), and typing
  * a name jumps straight to a project or a conversation — so the palette is
  * both a fast path AND how you learn the fast paths that don't need it.
+ *
+ * Conductors and their agents are first-class here (2026-12-02): their own sections (Needs you
+ * first while the box is empty), each kind drawn as itself (a Conductor with its project tile and
+ * state, an agent with its topic icon, id, state pill and "Conductor › project"), actions in the
+ * footer (↩ open in the Conductor, ⌘↩ beside, ⌥↩ its Conductor) and ⇥ to ask a project's
+ * Conductor: the box then sends what you type to it.
  */
 export function CommandPalette({
   open,
@@ -136,6 +194,8 @@ export function CommandPalette({
 }): React.JSX.Element | null {
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(0)
+  /** Ask mode: the project whose Conductor gets what is typed (⇥ on a Conductor or agent). */
+  const [scope, setScope] = useState<string | null>(null)
   // The pointer is a vote only once it has moved. A palette opens under
   // wherever the pointer happens to rest, and the row under it was taken for
   // a hover: the first result lost its highlight before a key was pressed.
@@ -166,7 +226,13 @@ export function CommandPalette({
   const activeChatId = useStore((s) => s.activeChatId)
 
   useOverlayLock(open)
-  useEscapeClose(onClose, open)
+  // Esc leaves the ask mode first, then closes.
+  useEscapeClose(() => {
+    if (scope) {
+      setScope(null)
+      setSelected(0)
+    } else onClose()
+  }, open)
 
   // Reset when the palette opens — during render, not an effect: an effect's
   // setState runs a beat after the render that flipped `open`, so the very
@@ -177,6 +243,7 @@ export function CommandPalette({
     if (open) {
       setQuery('')
       setSelected(0)
+      setScope(null)
       setPointerLive(false)
     }
   }
@@ -188,8 +255,43 @@ export function CommandPalette({
   }, [open])
 
   const workspaces = useMemo(() => tree.flatMap((g) => g.workspaces), [tree])
-  const currentWorkspace = workspaces.find((w) => w.id === activeWorkspaceId)
+  const wsById = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
+  const currentWorkspace = activeWorkspaceId ? wsById.get(activeWorkspaceId) : undefined
   const currentChatId = activeWorkspaceId ? activeChatId[activeWorkspaceId] : undefined
+
+  // Every Conductor and all its agents (closed too), read when the palette opens and kept
+  // current while it is open: states move under you (one IPC, no git).
+  const [directory, setDirectory] = useState<PaletteConductor[]>([])
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    let timer = 0
+    const load = (): void => {
+      void window.cove
+        .conductorDirectory()
+        .then((d) => alive && setDirectory(d))
+        .catch(() => undefined)
+    }
+    load()
+    const off = window.cove.onConductorChanged(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(load, 250)
+    })
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+      off()
+    }
+  }, [open])
+  const conductorOf = useMemo(() => new Map(directory.map((c) => [c.workspaceId, c])), [directory])
+  // Agents and Mains are drawn as themselves, never again as plain chats.
+  const agentByChat = useMemo(() => {
+    const m = new Map<string, AgentHit>()
+    for (const conductor of directory)
+      for (const agent of conductor.agents) m.set(agent.chatId, { agent, conductor })
+    return m
+  }, [directory])
+  const mainChats = useMemo(() => new Map(directory.map((c) => [c.mainChatId, c])), [directory])
 
   const allChats = useMemo(
     () =>
@@ -228,6 +330,66 @@ export function CommandPalette({
       if (!projectNames.has(workspaceId)) dispatch('cove:open-chats')
     },
     [projectNames]
+  )
+
+  /** An agent as a row: opens in its Conductor's view, like a click on its card. */
+  const agentItem = useCallback(
+    (h: AgentHit, prefix: string): PaletteItem => {
+      const ws = h.conductor.workspaceId
+      const chatId = h.agent.chatId
+      const inTree = projectNames.has(ws)
+      return {
+        id: `${prefix}.agent.${chatId}`,
+        label: titleWithoutKey(h.agent.title) || h.agent.title || 'Agent',
+        hit: h,
+        workspace: wsById.get(ws),
+        run: () => void openConductor(ws, chatId),
+        beside: inTree ? () => void useStore.getState().openBeside(ws, chatId) : undefined,
+        toConductor: () => {
+          window.dispatchEvent(
+            new CustomEvent('cove:conductor-list', { detail: { workspaceId: ws } })
+          )
+          void openConductor(ws)
+        },
+        askScope: ws,
+        tile: inTree ? { ws, chat: chatId } : undefined
+      }
+    },
+    [projectNames, wsById]
+  )
+
+  /** A project's Conductor as a row. */
+  const conductorItem = useCallback(
+    (c: PaletteConductor, prefix: string): PaletteItem => {
+      const inTree = projectNames.has(c.workspaceId)
+      return {
+        id: `${prefix}.conductor.${c.workspaceId}`,
+        label: c.name,
+        conductor: c,
+        workspace: wsById.get(c.workspaceId),
+        run: () => void openConductor(c.workspaceId),
+        beside: inTree
+          ? () => void useStore.getState().openBeside(c.workspaceId, c.mainChatId)
+          : undefined,
+        askScope: c.workspaceId,
+        tile: inTree ? { ws: c.workspaceId, chat: c.mainChatId } : undefined
+      }
+    },
+    [projectNames, wsById]
+  )
+
+  const sendItem = useCallback(
+    (c: PaletteConductor, text: string): PaletteItem => ({
+      id: `send.${c.workspaceId}`,
+      label: `Ask the ${c.name} Conductor`,
+      send: { conductor: c, text },
+      workspace: wsById.get(c.workspaceId),
+      askScope: c.workspaceId,
+      run: () => {
+        if (text.trim()) void sendToConductor(c, text.trim())
+      }
+    }),
+    [wsById]
   )
 
   const currentChatCommands = useMemo<PaletteItem[]>(() => {
@@ -281,23 +443,9 @@ export function CommandPalette({
 
   // "Remove Conductor", one per project that has one (the project on screen first): found by a
   // search, not listed while the box is empty.
-  const [conductors, setConductors] = useState<{ workspaceId: string; name: string }[]>([])
-  useEffect(() => {
-    if (!open) return
-    let alive = true
-    void window.cove
-      .conductorOverview()
-      .then(
-        (r) => alive && setConductors(r.map(({ workspaceId, name }) => ({ workspaceId, name })))
-      )
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [open])
   const conductorCommands = useMemo<PaletteItem[]>(
     () =>
-      [...conductors]
+      [...directory]
         .sort(
           (a, b) =>
             Number(b.workspaceId === currentWorkspace?.id) -
@@ -308,13 +456,13 @@ export function CommandPalette({
           label: 'Remove Conductor',
           subtitle: c.name,
           keywords: `delete turn off stop end disable conductor ${c.name}`,
-          workspace: workspaces.find((w) => w.id === c.workspaceId),
+          workspace: wsById.get(c.workspaceId),
           run: () => askRemoveConductor(c.workspaceId)
         }))
         .concat(
           // "Start Conductor", one per folder project without one (the project on screen first).
           folderProjects(tree)
-            .filter((p) => !conductors.some((c) => c.workspaceId === p.id))
+            .filter((p) => !conductorOf.has(p.id))
             .sort(
               (a, b) =>
                 Number(b.id === currentWorkspace?.id) - Number(a.id === currentWorkspace?.id)
@@ -324,11 +472,11 @@ export function CommandPalette({
               label: 'Start Conductor',
               subtitle: p.name,
               keywords: `new begin team agents orchestrate conductor ${p.name}`,
-              workspace: workspaces.find((w) => w.id === p.id),
+              workspace: wsById.get(p.id),
               run: () => askStartConductor(p.id)
             }))
         ),
-    [conductors, currentWorkspace, workspaces, tree]
+    [directory, conductorOf, currentWorkspace, wsById, tree]
   )
 
   const navigateCommands = useMemo<PaletteItem[]>(() => {
@@ -395,22 +543,38 @@ export function CommandPalette({
     return m
   }, [allChats])
 
+  const needsYou = useMemo(() => needsYouAgents(directory).slice(0, 6), [directory])
+
   const recentItems = useMemo<PaletteItem[]>(() => {
-    const chatEntries = allChats.map((c) => ({
-      updatedAt: c.updatedAt,
-      item: {
-        id: `recent.chat.${c.id}`,
-        label: c.title || 'New chat',
-        subtitle: projectNames.get(c.workspaceId) ?? 'Chat',
-        workspace: workspaces.find((w) => w.id === c.workspaceId),
-        thenType: true,
-        run: () => openChat(c.workspaceId, c.id),
-        beside: projectNames.has(c.workspaceId)
-          ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
-          : undefined,
-        tile: projectNames.has(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
-      } as PaletteItem
-    }))
+    const leading = new Set(needsYou.map((h) => h.agent.chatId))
+    // A Conductor the Conductors section lists anyway is not repeated here.
+    const listed = directory.length <= MAX_CONDUCTORS
+    const chatEntries = allChats
+      .filter((c) => !leading.has(c.id) && !(listed && mainChats.has(c.id)))
+      .map((c) => {
+        // An agent or a Conductor you were just in comes back as itself.
+        const hit = agentByChat.get(c.id)
+        const main = mainChats.get(c.id)
+        const item: PaletteItem = hit
+          ? agentItem(hit, 'recent')
+          : main
+            ? conductorItem(main, 'recent')
+            : {
+                id: `recent.chat.${c.id}`,
+                label: c.title || 'New chat',
+                subtitle: projectNames.get(c.workspaceId) ?? 'Chat',
+                workspace: wsById.get(c.workspaceId),
+                thenType: true,
+                run: () => openChat(c.workspaceId, c.id),
+                beside: projectNames.has(c.workspaceId)
+                  ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
+                  : undefined,
+                tile: projectNames.has(c.workspaceId)
+                  ? { ws: c.workspaceId, chat: c.id }
+                  : undefined
+              }
+        return { updatedAt: c.updatedAt, item }
+      })
     const projectEntries = workspaces
       .filter((w) => projectRecency.has(w.id))
       .map((w) => ({
@@ -429,7 +593,21 @@ export function CommandPalette({
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 6)
       .map((e) => e.item)
-  }, [allChats, workspaces, projectRecency, projectNames, openChat, projectTile])
+  }, [
+    allChats,
+    workspaces,
+    projectRecency,
+    projectNames,
+    openChat,
+    projectTile,
+    agentByChat,
+    mainChats,
+    agentItem,
+    conductorItem,
+    needsYou,
+    directory,
+    wsById
+  ])
 
   // Prompts set aside with ⌘S, in every chat: picking one opens its chat with
   // the prompt back in the box. Read when the palette opens (they live in storage).
@@ -445,7 +623,7 @@ export function CommandPalette({
           label: prompt.text.length > 90 ? prompt.text.slice(0, 89) + '…' : prompt.text,
           subtitle: `Saved · ${c.title || 'New chat'}`,
           keywords: `saved for later ${prompt.text}`,
-          workspace: workspaces.find((w) => w.id === c.workspaceId),
+          workspace: wsById.get(c.workspaceId),
           thenType: true,
           run: () => {
             openChat(c.workspaceId, c.id)
@@ -463,10 +641,10 @@ export function CommandPalette({
         } as PaletteItem
       ]
     })
-  }, [open, allChats, workspaces, openChat])
+  }, [open, allChats, wsById, openChat])
 
-  // Everything, for search — a project or chat you haven't touched recently
-  // still has to be reachable by typing its name.
+  // Everything else, for search — a project or chat you haven't touched recently
+  // still has to be reachable by typing its name. Agents and Conductors have their own sections.
   const searchableItems = useMemo<PaletteItem[]>(() => {
     const projects = workspaces.map((w) => ({
       id: `project.${w.id}`,
@@ -477,25 +655,20 @@ export function CommandPalette({
       run: () => useStore.getState().setActive(w.id),
       tile: projectTile(w.id)
     }))
-    const chatItems = allChats.map((c) => ({
-      id: `chat.${c.id}`,
-      label: c.title || 'New chat',
-      subtitle:
-        c.conductorParentId && c.ticketNumber != null
-          ? `${agentRef({ title: c.title ?? '', ticket: c.ticketNumber })} · ${projectNames.get(c.workspaceId) ?? 'Agent'}`
-          : (projectNames.get(c.workspaceId) ?? 'Chat'),
-      agent:
-        c.conductorParentId && c.ticketNumber != null
-          ? { title: c.title ?? '', ticket: c.ticketNumber }
+    const chatItems = allChats
+      .filter((c) => !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
+      .map((c) => ({
+        id: `chat.${c.id}`,
+        label: c.title || 'New chat',
+        subtitle: projectNames.get(c.workspaceId) ?? 'Chat',
+        workspace: wsById.get(c.workspaceId),
+        thenType: true,
+        run: () => openChat(c.workspaceId, c.id),
+        beside: projectNames.has(c.workspaceId)
+          ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
           : undefined,
-      workspace: workspaces.find((w) => w.id === c.workspaceId),
-      thenType: true,
-      run: () => openChat(c.workspaceId, c.id),
-      beside: projectNames.has(c.workspaceId)
-        ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
-        : undefined,
-      tile: projectNames.has(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
-    }))
+        tile: projectNames.has(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
+      }))
     return [
       ...currentChatCommands,
       ...navigateCommands,
@@ -513,30 +686,106 @@ export function CommandPalette({
     allChats,
     projectNames,
     openChat,
-    projectTile
+    projectTile,
+    agentByChat,
+    mainChats,
+    wsById
   ])
 
   const groups = useMemo<Group[]>(() => {
-    if (!query.trim()) {
+    const q = query.trim()
+    // Ask mode: the first row sends to that Conductor; its agents follow, to jump to instead.
+    const scoped = scope ? conductorOf.get(scope) : undefined
+    if (scoped) {
+      const { open: live, closed } = searchAgents([scoped], q)
+      const agents = q ? live : [...live].sort((a, b) => b.agent.updatedAt - a.agent.updatedAt)
       return [
+        { title: 'Ask', items: [sendItem(scoped, q)] },
+        { title: 'Agents', items: agents.slice(0, MAX_AGENTS).map((h) => agentItem(h, 'scope')) },
+        {
+          title: 'Closed agents',
+          items: q ? closed.slice(0, MAX_CLOSED).map((h) => agentItem(h, 'scope-closed')) : []
+        }
+      ].filter((g) => g.items.length > 0)
+    }
+    if (!q) {
+      return [
+        { title: 'Needs you', items: needsYou.map((h) => agentItem(h, 'needs')) },
         { title: 'Recent', items: recentItems },
+        {
+          title: 'Conductors',
+          items: directory.slice(0, MAX_CONDUCTORS).map((c) => conductorItem(c, 'conductors'))
+        },
         { title: 'Saved for later', items: savedItems.slice(0, 5) },
         { title: 'Current chat', items: currentChatCommands },
         { title: 'Navigate', items: navigateCommands }
       ].filter((g) => g.items.length > 0)
     }
-    // An agent's number or ticket key ("142", "#142", "WD-299", "299") ranks first, best first.
-    const byId = searchableItems
-      .map((i) => ({ i, n: i.agent ? agentMatch({ ...i.agent, summary: '' }, query) : 0 }))
-      .filter((x) => x.n >= 2)
-      .sort((a, b) => b.n - a.n)
-      .map((x) => x.i)
-    const fuzzy = fuzzyFilter(searchableItems, query, (i) => `${i.label} ${i.keywords ?? ''}`)
-    const ranked = [...byId, ...fuzzy.filter((i) => !byId.includes(i))]
-    // The best matches only: a one-letter query matches hundreds of chats, and
-    // drawing every one of them is what you waited for.
-    return ranked.length ? [{ title: 'Results', items: ranked.slice(0, MAX_RESULTS) }] : []
-  }, [query, recentItems, savedItems, currentChatCommands, navigateCommands, searchableItems])
+    const conductors = directory
+      .map((c) => ({ c, s: conductorScore(c, q) }))
+      .filter((x): x is { c: PaletteConductor; s: number } => x.s != null)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 4)
+    const { open: live, closed } = searchAgents(directory, q)
+    const agents = live.slice(0, MAX_AGENTS)
+    const rest = fuzzyFilter(searchableItems, q, (i) => `${i.label} ${i.keywords ?? ''}`).slice(
+      0,
+      MAX_RESULTS
+    )
+    // The three main sections go in the order of their best match, so "settings" still leads
+    // with Settings and "discve" with the agent.
+    const best = (s: number | undefined): number => s ?? -Infinity
+    const ranked = [
+      {
+        g: { title: 'Conductors', items: conductors.map((x) => conductorItem(x.c, 'conductors')) },
+        s: best(conductors[0]?.s)
+      },
+      {
+        g: { title: 'Agents', items: agents.map((h) => agentItem(h, 'agents')) },
+        s: best(
+          agents[0]
+            ? (agentScore(agents[0].agent, agents[0].conductor.name, q) ?? undefined)
+            : undefined
+        )
+      },
+      {
+        g: { title: 'Results', items: rest },
+        s: best(rest[0] ? plainScore(rest[0], q) : undefined)
+      }
+    ]
+      .filter((x) => x.g.items.length > 0)
+      .sort((a, b) => b.s - a.s)
+      .map((x) => x.g)
+    // Asking a Conductor is always one row away: the project on screen's, else the best match's.
+    const askTarget =
+      (currentWorkspace && conductorOf.get(currentWorkspace.id)) ??
+      conductors[0]?.c ??
+      agents[0]?.conductor ??
+      (directory.length === 1 ? directory[0] : undefined)
+    return [
+      ...ranked,
+      {
+        title: 'Closed agents',
+        items: closed.slice(0, MAX_CLOSED).map((h) => agentItem(h, 'closed'))
+      },
+      { title: 'Ask', items: askTarget ? [sendItem(askTarget, q)] : [] }
+    ].filter((g) => g.items.length > 0)
+  }, [
+    query,
+    scope,
+    conductorOf,
+    directory,
+    needsYou,
+    recentItems,
+    savedItems,
+    currentChatCommands,
+    navigateCommands,
+    searchableItems,
+    agentItem,
+    conductorItem,
+    sendItem,
+    currentWorkspace
+  ])
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
   // Each row's place in the keyboard order, without searching the list per row.
@@ -546,6 +795,12 @@ export function CommandPalette({
   // that chases a derived value one render behind is exactly what a plain
   // derivation avoids.
   const activeIndex = flat.length === 0 ? 0 : Math.min(selected, flat.length - 1)
+  const active = flat[activeIndex]
+  // Every id pill in the list one width, so the titles after them line up.
+  const refWidth = useMemo(
+    () => refColumn(flat.flatMap((i) => (i.hit ? [i.hit.agent] : []))),
+    [flat]
+  )
 
   useEffect(() => {
     listRef.current
@@ -555,12 +810,26 @@ export function CommandPalette({
 
   if (!open) return null
 
-  const run = (item: PaletteItem, beside = false): void => {
-    if (beside && item.beside) item.beside()
+  const run = (item: PaletteItem, how: 'open' | 'beside' | 'conductor' = 'open'): void => {
+    if (item.send && !item.send.text.trim()) {
+      inputRef.current?.focus()
+      return
+    }
+    if (how === 'beside' && item.beside) item.beside()
+    else if (how === 'conductor' && item.toConductor) item.toConductor()
     else item.run()
     onClose()
     if (item.thenType) focusComposerSoon()
   }
+  const askIn = (item: PaletteItem | undefined): boolean => {
+    if (!item?.askScope || !conductorOf.has(item.askScope) || item.send) return false
+    setScope(item.askScope)
+    setQuery('')
+    setSelected(0)
+    inputRef.current?.focus()
+    return true
+  }
+  const scoped = scope ? conductorOf.get(scope) : undefined
 
   return createPortal(
     <div
@@ -569,46 +838,80 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="cmdk-panel">
-        <input
-          ref={inputRef}
-          // Focused as it mounts, so a key typed straight after ⌘K lands here;
-          // the effect's frame-late focus alone lost the first keystroke.
-          autoFocus
-          className="cmdk-input"
-          placeholder="Search projects, chats, and commands…"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value)
-            setSelected(0)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              setSelected(Math.min(activeIndex + 1, flat.length - 1))
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault()
-              setSelected(Math.max(activeIndex - 1, 0))
-            } else if (e.key === 'Enter') {
-              e.preventDefault()
-              const item = flat[activeIndex]
-              if (item) run(item, e.metaKey)
+      <div className="cmdk-panel" data-mode={scoped ? 'ask' : undefined}>
+        <div className="cmdk-field">
+          {scoped && (
+            <button
+              type="button"
+              className="cmdk-scope"
+              data-testid="cmdk-scope"
+              title="Leave: ⌫ on an empty box, or Esc"
+              onClick={() => {
+                setScope(null)
+                inputRef.current?.focus()
+              }}
+            >
+              <ConductorMark />
+              <span>{scoped.name}</span>
+            </button>
+          )}
+          <input
+            ref={inputRef}
+            // Focused as it mounts, so a key typed straight after ⌘K lands here;
+            // the effect's frame-late focus alone lost the first keystroke.
+            autoFocus
+            className="cmdk-input"
+            placeholder={
+              scoped
+                ? `Ask the ${scoped.name} Conductor…`
+                : 'Search projects, Conductors, agents and commands…'
             }
-          }}
-        />
-        <div className="cmdk-list" ref={listRef}>
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setSelected(0)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setSelected(Math.min(activeIndex + 1, flat.length - 1))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setSelected(Math.max(activeIndex - 1, 0))
+              } else if (e.key === 'Tab' && !e.shiftKey) {
+                if (askIn(active)) e.preventDefault()
+              } else if (e.key === 'Backspace' && scoped && !query) {
+                e.preventDefault()
+                setScope(null)
+                setSelected(0)
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                if (active) run(active, e.metaKey ? 'beside' : e.altKey ? 'conductor' : 'open')
+              }
+            }}
+          />
+        </div>
+        <div className="cmdk-list" ref={listRef} style={refWidth}>
           {flat.length === 0 && <div className="cmdk-empty">No matches</div>}
           {groups.map((g) => (
-            <div className="cmdk-section" key={g.title}>
+            <div className="cmdk-section" key={g.title} data-section={g.title}>
               <div className="cmdk-section-label">{g.title}</div>
               {g.items.map((item) => {
                 const idx = indexOf.get(item) ?? -1
+                const kind = item.send
+                  ? 'send'
+                  : item.hit
+                    ? 'agent'
+                    : item.conductor
+                      ? 'conductor'
+                      : undefined
                 return (
                   <button
                     key={item.id}
                     type="button"
                     data-idx={idx}
-                    className={`cmdk-item${idx === activeIndex ? ' active' : ''}`}
+                    data-kind={kind}
+                    className={`cmdk-item${idx === activeIndex ? ' active' : ''}${kind ? ` cmdk-${kind}` : ''}${item.hit?.agent.state === 'closed' ? ' is-closed' : ''}`}
                     onMouseEnter={(e) => {
                       if (pointerLive) setSelected(idx)
                       else pointerAt.current = { x: e.clientX, y: e.clientY }
@@ -616,7 +919,18 @@ export function CommandPalette({
                     onMouseMove={(e) => {
                       if (pointerSeen(e) || pointerLive) setSelected(idx)
                     }}
-                    onClick={(e) => run(item, e.metaKey || e.altKey)}
+                    onClick={(e) =>
+                      run(
+                        item,
+                        e.metaKey
+                          ? 'beside'
+                          : e.altKey
+                            ? item.toConductor
+                              ? 'conductor'
+                              : 'beside'
+                            : 'open'
+                      )
+                    }
                     onPointerDown={(e) => {
                       if (item.tile) dragOut(e, item.tile, onClose)
                     }}
@@ -628,12 +942,23 @@ export function CommandPalette({
                           : undefined
                     }
                   >
-                    {item.workspace && <PaletteIcon ws={item.workspace} />}
-                    <span className="cmdk-item-label">{item.label}</span>
-                    {item.subtitle && <span className="cmdk-item-subtitle">{item.subtitle}</span>}
-                    {item.shortcut && <span className="cmdk-item-shortcut">{item.shortcut}</span>}
-                    {item.beside && idx === activeIndex && !item.shortcut && (
-                      <span className="cmdk-item-shortcut">⌘↩ beside</span>
+                    {kind === 'agent' && item.hit ? (
+                      <AgentRow hit={item.hit} label={item.label} />
+                    ) : kind === 'conductor' && item.conductor ? (
+                      <ConductorRow c={item.conductor} ws={item.workspace} />
+                    ) : kind === 'send' && item.send ? (
+                      <SendRow label={item.label} text={item.send.text} ws={item.workspace} />
+                    ) : (
+                      <>
+                        {item.workspace && <PaletteIcon ws={item.workspace} />}
+                        <span className="cmdk-item-label">{item.label}</span>
+                        {item.subtitle && (
+                          <span className="cmdk-item-subtitle">{item.subtitle}</span>
+                        )}
+                        {item.shortcut && (
+                          <span className="cmdk-item-shortcut">{item.shortcut}</span>
+                        )}
+                      </>
                     )}
                   </button>
                 )
@@ -641,9 +966,170 @@ export function CommandPalette({
             </div>
           ))}
         </div>
+        <Footer item={active} run={run} ask={askIn} />
       </div>
     </div>,
     document.body
+  )
+}
+
+/** What ↩ and its siblings do on the selected row, said once at the bottom (and clickable). */
+function Footer({
+  item,
+  run,
+  ask
+}: {
+  item: PaletteItem | undefined
+  run: (item: PaletteItem, how?: 'open' | 'beside' | 'conductor') => void
+  ask: (item: PaletteItem | undefined) => boolean
+}): React.JSX.Element {
+  const acts: { label: string; keys: string; on: () => void; testid: string }[] = []
+  if (item) {
+    if (item.send)
+      acts.push({ label: 'Send', keys: '↩', on: () => run(item), testid: 'cmdk-act-send' })
+    else {
+      acts.push({
+        label: 'Open',
+        keys: '↩',
+        on: () => run(item),
+        testid: 'cmdk-act-open'
+      })
+      if (item.beside)
+        acts.push({
+          label: 'Beside',
+          keys: '⌘↩',
+          on: () => run(item, 'beside'),
+          testid: 'cmdk-act-beside'
+        })
+      if (item.toConductor)
+        acts.push({
+          label: 'Conductor',
+          keys: '⌥↩',
+          on: () => run(item, 'conductor'),
+          testid: 'cmdk-act-conductor'
+        })
+      if (item.askScope)
+        acts.push({
+          label: 'Ask Conductor',
+          keys: '⇥',
+          on: () => void ask(item),
+          testid: 'cmdk-act-ask'
+        })
+    }
+  }
+  return (
+    <div className="cmdk-foot">
+      <span className="cmdk-foot-what">
+        {item?.send
+          ? 'Sends it to the Conductor, as if typed in its chat'
+          : item?.hit
+            ? 'Agent'
+            : item?.conductor
+              ? 'Conductor'
+              : ''}
+      </span>
+      {acts.map((a) => (
+        <button
+          key={a.label}
+          type="button"
+          className="cmdk-act"
+          data-testid={a.testid}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={a.on}
+        >
+          {a.label}
+          <kbd>{a.keys}</kbd>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/** An agent: topic icon, id pill, title, "Conductor › project", and its state as the list shows it. */
+function AgentRow({ hit, label }: { hit: AgentHit; label: string }): React.JSX.Element {
+  const a = hit.agent
+  return (
+    <>
+      <span className="cmdk-agent-icon">
+        <AgentIcon topic={a.icon} size={20} named={false} />
+        {(a.state === 'working' || a.state === 'needs-you') && (
+          <i className={`cmdk-dot ${a.state}`} aria-hidden="true" />
+        )}
+      </span>
+      <AgentRef s={{ ...a, summary: '', status: 'idle' }} className="cmdk-ref" />
+      <span className="cmdk-item-label">{label}</span>
+      <span className="cmdk-where">
+        <ConductorMark />
+        Conductor<span className="cmdk-sep">›</span>
+        {hit.conductor.name}
+      </span>
+      <span
+        className={`cd-pill cmdk-state ${a.state}`}
+        title={a.why ? `${STATE_WORD[a.state]} · ${a.why}` : undefined}
+      >
+        <i />
+        {STATE_WORD[a.state]}
+      </span>
+    </>
+  )
+}
+
+/** A Conductor: its project's tile, its name, a "Conductor" badge, and how its agents stand. */
+function ConductorRow({ c, ws }: { c: PaletteConductor; ws?: Workspace }): React.JSX.Element {
+  const line = conductorLine(c)
+  return (
+    <>
+      <ConductorTile ws={ws} />
+      <span className="cmdk-item-label">{c.name}</span>
+      <span className="cmdk-badge">
+        <ConductorMark />
+        Conductor
+      </span>
+      <span className={`cmdk-cstate ${line.tone}`}>{line.text}</span>
+    </>
+  )
+}
+
+/** The ask mode's first row: what goes to which Conductor. */
+function SendRow({
+  label,
+  text,
+  ws
+}: {
+  label: string
+  text: string
+  ws?: Workspace
+}): React.JSX.Element {
+  return (
+    <>
+      <ConductorTile ws={ws} />
+      <span className="cmdk-item-label">{label}</span>
+      <span className="cmdk-send-text">{text.trim() ? `“${text.trim()}”` : 'Type a message'}</span>
+    </>
+  )
+}
+
+function ConductorTile({ ws }: { ws?: Workspace }): React.JSX.Element {
+  const icon = useProjectIcon(ws?.id ?? '', ws?.path ?? '', ws?.kind ?? 'folder')
+  return <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="cmdk-ptile" />
+}
+
+/** The Conductor's mark, as the sidebar draws it: a root with three agents branching off it. */
+function ConductorMark(): React.JSX.Element {
+  return (
+    <svg className="cmdk-mark" width="11" height="11" viewBox="0 0 12 12" aria-hidden>
+      <circle cx="2.4" cy="6" r="1.7" fill="currentColor" />
+      <path
+        d="M4.1 6h1.4M5.5 6c0-2.6 1-3.4 3.2-3.4M5.5 6c0 2.6 1 3.4 3.2 3.4M5.5 6h3.2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
+      <circle cx="10.1" cy="2.6" r="1.1" fill="currentColor" />
+      <circle cx="10.1" cy="6" r="1.1" fill="currentColor" />
+      <circle cx="10.1" cy="9.4" r="1.1" fill="currentColor" />
+    </svg>
   )
 }
 
