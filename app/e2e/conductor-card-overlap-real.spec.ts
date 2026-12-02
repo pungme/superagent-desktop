@@ -105,7 +105,7 @@ test('real data: a working card with pictures and a new instruction overlaps not
         const add = (name: string, sel: string): void =>
           el.querySelectorAll(sel).forEach((e, i) => pieces.push([`${name}${i || ''}`, e]))
         add('title', '.cr-title')
-        add('progress', '.ap-inline')
+        add('progress', '.cr-meter')
         add('pill', '.cr-pill')
         add('menu', '.asm-btn')
         add('actions', '.cr-actions')

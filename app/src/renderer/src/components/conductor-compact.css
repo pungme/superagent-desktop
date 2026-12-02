@@ -153,6 +153,22 @@
   font-size: 10.5px;
   opacity: 1;
 }
+/* The pill that is the progress meter (ProgressPill): the same one width on every card. */
+.cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+  box-sizing: border-box;
+  width: 112px;
+  max-width: none;
+  padding: 1px 7px;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
 .cd-tree.cards.compact .cr-pill i {
   width: 5px;
   height: 5px;
@@ -211,15 +227,6 @@
   color: #d08a1c;
 }
 
-/* Progress: one short bar with its "56%" beside the number (ProgressInline), nowhere else. */
-.cr-sub .ap-inline {
-  font-size: 10.5px;
-  gap: 4px;
-}
-.cr-sub .ap-inline-bar {
-  width: 20px;
-}
-
 /* Needs you: compact Approve / Deny, still a real answer. */
 .cr-ask-btns.compact {
   display: flex;
@@ -243,6 +250,14 @@
     padding: 4px;
   }
   .cd-tree.cards.compact .cr-pill-t {
+    display: none;
+  }
+  .cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
+    justify-content: flex-end;
+    width: 44px;
+    padding: 1px 6px;
+  }
+  .cd-tree.cards.compact .cr-meter-w {
     display: none;
   }
 }

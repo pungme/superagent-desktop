@@ -548,8 +548,6 @@ test('real data: the card hover toolbar under a moving pointer, light and dark',
             const p = c.querySelector('.cr-top .cr-pill')
             const last = p?.lastChild
             if (t != null && last && last.nodeType === 3) last.textContent = t as string
-            const bar = c.querySelector<HTMLElement>('.cr-top .ap-inline')
-            if (bar) bar.style.display = noBar ? 'none' : ''
           },
           [t, noBar] as const
         )

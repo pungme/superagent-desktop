@@ -2,7 +2,7 @@ import { visiblePoll } from '../lib/sight'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
-import { ProgressInline, ProgressPill } from './AgentProgress'
+import { ProgressPill } from './AgentProgress'
 import { AgentStateMenu } from './AgentStateMenu'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
@@ -1204,19 +1204,28 @@ export function ConductorPanel({
               <span className="cr-title">{title}</span>
               {s.sleeping && <SleepHint />}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
-              <span
-                className={`cd-pill cr-pill ${grp}`}
-                data-testid="conductor-pill"
-                title={stateLabel(s)}
-              >
-                <i />
-                {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
-                <span className="cr-pill-t">
-                  {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
-                    ? stateLabel(s)
-                    : GROUP_LABEL[grp]}
+              {prog ? (
+                <ProgressPill
+                  progress={prog}
+                  word={s.queued ? 'Queued' : s.slot?.state === 'waiting' ? 'Build slot' : GROUP_LABEL[grp]}
+                  group={grp}
+                  title={stateLabel(s)}
+                />
+              ) : (
+                <span
+                  className={`cd-pill cr-pill ${grp}`}
+                  data-testid="conductor-pill"
+                  title={stateLabel(s)}
+                >
+                  <i />
+                  {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
+                  <span className="cr-pill-t">
+                    {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
+                      ? stateLabel(s)
+                      : GROUP_LABEL[grp]}
+                  </span>
                 </span>
-              </span>
+              )}
             </span>
             {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
                 (the reason is its tooltip), one quiet line under the title, so Waiting and Done
@@ -1228,7 +1237,7 @@ export function ConductorPanel({
             >
               {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
-            {(line || prog) && (
+            {line && (
               <span className="cr-sub">
                 {step && !ask && <i className="cr-live" />}
                 {s.approval ? (
@@ -1256,7 +1265,6 @@ export function ConductorPanel({
                     title={`${pics.length} picture${pics.length === 1 ? '' : 's'} in this agent's chat`}
                   />
                 )}
-                <ProgressInline progress={prog} />
               </span>
             )}
             {s.hand?.note && (
