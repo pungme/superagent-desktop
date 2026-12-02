@@ -264,16 +264,15 @@ export function BrowserPane({
   // miniature simulated desktop is the wrong frame for it, so it fills the pane
   // regardless of the saved viewport. Picking a viewport manually overrides.
   const docModeRef = useRef(false)
-  // In "Fit" (none) mode the page defaults to zoomed-out-to-width so a desktop site
-  // isn't cramped in a narrow pane; a manual zoom (⌘±/buttons) turns this off until
-  // the user re-picks Fit. Desktop/Mobile own their own zoom, so this only matters
-  // for Fit.
-  const autoFitRef = useRef(true)
+  // True while a device mode's fit-to-pane zoom is applied to the page. The
+  // responsive ("Fit") mode never scales the page — its viewport is the pane's real
+  // width — so on entering it (including a document forcing it) that sim zoom is
+  // dropped back to 100%. A manual ⌘± zoom is the user's own and is kept.
+  const simZoomedRef = useRef(false)
   const pickViewport = (v: 'none' | 'desktop' | 'mobile' | 'both'): void => {
     docModeRef.current = false // explicit choice wins over the document default
     localStorage.setItem(`viewport:${paneId}`, v)
     viewportRef.current = v
-    autoFitRef.current = true // re-fit whenever a mode is (re)selected
     setViewport(v)
   }
   // The agent's browser_set_viewport: the same switch as the buttons, so it
@@ -620,10 +619,13 @@ export function BrowserPane({
     }
     if (mode === 'none') {
       setSimFrame(null)
-      // "Fit": fill the pane, but default to zooming out so a 1280-wide desktop
-      // layout fits the pane width (not a cramped 1:1 render). A manual zoom
-      // (autoFit off) is respected instead.
-      if (autoFitRef.current && W > 0) window.cove.browserSetZoom?.(paneId, W / 1280)
+      // Responsive: the page's viewport IS the pane — it lays itself out for this
+      // width (media queries fire as the pane resizes) at its real text size. No
+      // zoom-to-width scaling; only the user's own ⌘± zoom applies.
+      if (simZoomedRef.current) {
+        simZoomedRef.current = false
+        void window.cove.browserZoom(paneId, 'reset').then((z) => setZoom(z))
+      }
       // The page fills the pane edge to edge: square (Electron can't reliably
       // round a WebContentsView's bottom) and to the full height — no radius, and
       // no bottom inset, which used to leave a strip of backdrop under the page.
@@ -648,6 +650,7 @@ export function BrowserPane({
       const left = Math.round((W - sw) / 2)
       const top = Math.round((H - sh) / 2)
       window.cove.browserSetZoom?.(paneId, scale)
+      simZoomedRef.current = true
       setSimFrame({ left, top, width: sw, height: sh })
       // The omnibar floats as a separate pill above; the page card starts below
       // it plus the gap, and is rounded on all four corners (no top masks).
@@ -681,6 +684,7 @@ export function BrowserPane({
       const ptop = Math.round((H - ph) / 2)
       const pleft = left + sw + GAP
       window.cove.browserSetZoom?.(paneId, scale)
+      simZoomedRef.current = true
       window.cove.browserSetRadius?.(paneId, PANE_RADIUS)
       setSimFrame({ left, top, width: sw, height: sh })
       setTwinFrame({ left: pleft, top: ptop, width: pw, height: ph })
@@ -708,6 +712,7 @@ export function BrowserPane({
     const left = Math.round((W - dw) / 2)
     const top = Math.round((H - dh) / 2)
     window.cove.browserSetZoom?.(paneId, scale)
+    simZoomedRef.current = true
     setSimFrame({ left, top, width: dw, height: dh })
     window.cove.browserSetRadius?.(paneId, PANE_RADIUS)
     // The omnibar floats above the phone card too (added when mobile got its own
@@ -841,10 +846,9 @@ export function BrowserPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneCovered, visible, paneId])
 
-  // Re-apply on mode change. Leaving simulation restores 100% first (the sim left
-  // a fit-to-pane zoom applied); then reposition/zoom for the newly selected mode.
+  // Re-apply on mode change: reposition/zoom for the newly selected mode (leaving
+  // a device mode drops its fit-to-pane zoom — see simZoomedRef in syncBounds).
   useEffect(() => {
-    if (viewport === 'none') window.cove.browserZoom(paneId, 'reset')
     syncBoundsSettled()
   }, [viewport, paneId, syncBoundsSettled])
 
@@ -1039,7 +1043,6 @@ export function BrowserPane({
   }, [state.url, paneId, closable, workspaceId])
 
   const doZoom = async (action: 'in' | 'out' | 'reset'): Promise<void> => {
-    autoFitRef.current = false // manual zoom wins over Fit's auto zoom-to-width
     setZoom(await window.cove.browserZoom(paneId, action))
   }
 
@@ -1270,7 +1273,7 @@ export function BrowserPane({
             <button
               className={`browser-vp-btn ${viewport === 'desktop' ? 'on' : ''}`}
               onClick={() => pickViewport('desktop')}
-              title="Desktop — simulate a 1280-wide screen"
+              title="Desktop — simulate a 1440-wide screen"
             >
               <DesktopIcon />
             </button>
@@ -1291,7 +1294,7 @@ export function BrowserPane({
             <button
               className={`browser-vp-btn ${viewport === 'none' ? 'on' : ''}`}
               onClick={() => pickViewport('none')}
-              title="None — fill the pane"
+              title="Responsive — the page lays out for the pane's own width"
             >
               <FitIcon />
             </button>
