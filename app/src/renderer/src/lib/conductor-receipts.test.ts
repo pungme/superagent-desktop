@@ -98,3 +98,44 @@ describe('receiptVerdicts', () => {
     expect(outcomeOf({ id: 'a', name: SPAWN, ref: { title: 'T', chatId: 'c' } })).toBe('ok')
   })
 })
+
+import moff from '../../../shared/fixtures/held-twin-moff-2026-12-02.json'
+import { collapseReceipts, receiptBrief, type ReceiptStep } from './conductor-receipts'
+
+describe('one task, one receipt (MOFF 2026-12-02)', () => {
+  const steps = moff.calls.map((c) => ({ ...c, turn: 1 }) as ReceiptStep)
+  const run = (s: ReceiptStep[]): ReturnType<typeof collapseReceipts> =>
+    collapseReceipts(s, receiptVerdicts(s))
+
+  it('the real four receipts read as one Started line naming the agent left, with the real brief', () => {
+    const { verdicts, merges } = run(steps)
+    const shownIds = [...verdicts].filter(([, v]) => v === 'show').map(([id]) => id)
+    expect(shownIds).toEqual([steps[0].id])
+    const m = merges.get(steps[0].id)!
+    expect(m.ref).toMatchObject({ chatId: steps[2].ref!.chatId, ticket: 167 })
+    expect(m.text).toMatch(/^Pung \(MOFF/)
+    expect(m.text).not.toMatch(/Start the held brief|Ignore the previous line/)
+    expect(m.queued).toBe(false)
+  })
+
+  it('never shows a stub as a brief, and drops a re-send preamble', () => {
+    expect(receiptBrief(steps[1].route!.text)).toBe('')
+    expect(receiptBrief(steps[2].route!.text)).toMatch(/^Pung \(MOFF/)
+    expect(receiptBrief('Fix the header.')).toBe('Fix the header.')
+  })
+
+  it('calls in different turns, or a send and a close without a spawn, stay apart', () => {
+    const apart = steps.map((s, i) => ({ ...s, turn: i }))
+    expect([...run(apart).verdicts].filter(([, v]) => v === 'show')).toHaveLength(4)
+    const noSpawn = steps.slice(2)
+    expect([...run(noSpawn).verdicts].filter(([, v]) => v === 'show')).toHaveLength(2)
+  })
+
+  it('two different new agents in one turn stay two lines', () => {
+    const two: ReceiptStep[] = [
+      { id: 'a', name: SPAWN, ref: { chatId: 'c1', title: 'Header' }, outcome: 'ok', turn: 1 },
+      { id: 'b', name: SPAWN, ref: { chatId: 'c2', title: 'Footer' }, outcome: 'ok', turn: 1 }
+    ]
+    expect([...run(two).verdicts].filter(([, v]) => v === 'show')).toHaveLength(2)
+  })
+})

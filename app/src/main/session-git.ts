@@ -578,3 +578,47 @@ export async function headOnBase(
   const onBase = (await git(cwd, ['merge-base', '--is-ancestor', 'HEAD', base])) !== null
   return { sha, at: Number(ct) * 1000, subject: rest.join('\t'), onBase }
 }
+
+/**
+ * What a session's own branch changed, commit by commit (merges left out), plus its uncommitted
+ * files. A commit is keyed by author time and subject, so the same commit in two branches (both
+ * merged origin/screener, a rebase, a cherry-pick) has one key: the combined check uses that to
+ * tell "both agents wrote it" from "both carry somebody else's commit" (MOFF 2026-12-02).
+ */
+export interface OwnEdits {
+  commits: { key: string; files: string[] }[]
+  dirty: string[]
+}
+
+export async function ownEdits(cwd: string): Promise<OwnEdits | null> {
+  const status = await git(cwd, ['status', '--porcelain=v2'])
+  if (status === null) return null
+  const dirty: string[] = []
+  for (const line of status.split('\n')) {
+    if (line.startsWith('1 ') || line.startsWith('2 ')) {
+      const parts = line.split(' ')
+      dirty.push(
+        parts
+          .slice(line.startsWith('2 ') ? 9 : 8)
+          .join(' ')
+          .split('\t')[0]
+      )
+    } else if (line.startsWith('? ')) dirty.push(line.slice(2))
+  }
+  const base = await findBase(cwd)
+  if (!base) return { commits: [], dirty }
+  const log = await git(cwd, [
+    'log',
+    '--no-merges',
+    '--format=%x01%at %ae %s',
+    '--name-only',
+    `${base.ref}..HEAD`
+  ])
+  const commits: OwnEdits['commits'] = []
+  for (const block of (log ?? '').split('\x01')) {
+    const [key, ...rest] = block.split('\n')
+    if (!key?.trim()) continue
+    commits.push({ key: key.trim(), files: rest.map((l) => l.trim()).filter(Boolean) })
+  }
+  return { commits, dirty }
+}

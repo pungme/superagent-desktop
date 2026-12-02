@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { cachedGit, forgetGit, freshGit, setGitUpdateHandler } from './session-git'
+import { cachedGit, forgetGit, freshGit, ownEdits, setGitUpdateHandler } from './session-git'
 
 let repo: string
 const git = (...a: string[]): string =>
@@ -66,5 +66,35 @@ describe('session git cache', () => {
     await Promise.all(Array.from({ length: 20 }, () => freshGit(repo)))
     // 20 asks for one folder share one read
     expect(Date.now() - t0).toBeLessThan(3000)
+  })
+})
+
+describe('ownEdits (the combined check, MOFF 2026-12-02)', () => {
+  const commit = (file: string, msg: string): void => {
+    writeFileSync(join(repo, file), msg + '\n')
+    git('add', '.')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg)
+  }
+  it('two branches that merged the same third branch carry one key for its commit', async () => {
+    git('checkout', '-q', '-b', 'screener', 'main')
+    commit('remote.html', 'Spots on the remote')
+    git('checkout', '-q', '-b', 'wheel', 'main')
+    commit('wheel.mjs', 'Wheel')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-edit', 'screener')
+    const wheel = (await ownEdits(repo))!
+    git('checkout', '-q', '-b', 'quiz', 'main')
+    commit('quiz.json', 'Quiz')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'merge', '-q', '--no-edit', 'screener')
+    writeFileSync(join(repo, 'notes.md'), 'x\n') // uncommitted
+    const quiz = (await ownEdits(repo))!
+    const keyOf = (e: typeof wheel, f: string): string | undefined =>
+      e.commits.find((c) => c.files.includes(f))?.key
+    expect(keyOf(wheel, 'remote.html')).toBeDefined()
+    expect(keyOf(wheel, 'remote.html')).toBe(keyOf(quiz, 'remote.html'))
+    expect(wheel.commits).toHaveLength(2) // merges left out
+    expect(quiz.dirty).toEqual(['notes.md'])
+  })
+  it('a branch with no commits and a clean tree has nothing', async () => {
+    expect(await ownEdits(repo)).toEqual({ commits: [], dirty: [] })
   })
 })

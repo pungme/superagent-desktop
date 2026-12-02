@@ -105,6 +105,32 @@ export type CombinedDecision =
   | { check: false; why: string }
   | { check: true; signature: string; shared: string[]; titles: string[] }
 
+/** One agent's edits for the combined check: each commit by its key, and its uncommitted files. */
+export interface AgentEdits {
+  title: string
+  ticket: number | null
+  commits: { key: string; files: string[] }[]
+  dirty: string[]
+}
+
+/**
+ * The files each agent changed ITSELF: a commit that sits in two or more agents' branches (both
+ * merged the same branch, or one merged the other's) is nobody's own work here, so it is left out.
+ * MOFF 2026-12-02: the wheel and the quiz agent "both changed" screener/README.md and remote.html
+ * only through one commit (57124b5) both had merged from origin/screener; a combined check was asked.
+ * An agent with no commits and no uncommitted files (a task that changes no code) has no files.
+ */
+export function ownFilesOf(agents: AgentEdits[]): CombinedInput['agents'] {
+  const holders = new Map<string, number>()
+  for (const a of agents)
+    for (const k of new Set(a.commits.map((c) => c.key))) holders.set(k, (holders.get(k) ?? 0) + 1)
+  return agents.map((a) => {
+    const files = new Set<string>(a.dirty)
+    for (const c of a.commits) if (holders.get(c.key) === 1) c.files.forEach((f) => files.add(f))
+    return { title: a.title, ticket: a.ticket, files: [...files].sort() }
+  })
+}
+
 /** Two or more agents changed the same files, or a shared stylesheet/schema: look at the combined result. */
 export function combinedDecision(i: CombinedInput): CombinedDecision {
   const no = (why: string): CombinedDecision => ({ check: false, why })

@@ -11,6 +11,8 @@
  *    review are for a release.
  */
 
+import { HELD_SPAWN_RULE } from './held-spawn'
+
 /** Agents working at once, at most. */
 export const ACTIVE_MAX = 4
 /** Warm agents per area, as a guide for the prompt. */
@@ -33,7 +35,7 @@ export function capacityReceipt(label: string, active: number, warm: string[]): 
     (warm.length
       ? `If this is the same area as a warm agent (${warm.slice(0, 5).join(', ')}), send it there with conductor_send_to_session and drop this one instead. `
       : '') +
-    'Tell the person in one short line; pass now: true only if they want it started anyway.'
+    'Tell the person in one short line; start it anyway only if they want it now.'
   )
 }
 
@@ -48,7 +50,9 @@ export const WORKING_RULES_PROMPT =
   `${WARM_DESKTOP - 1} to ${WARM_DESKTOP} desktop agents, and send new work to the agent already warm in that area ` +
   'with conductor_send_to_session; start a new agent only for truly separate work. About ' +
   `${ACTIVE_MAX} agents active at most: above that Superagent holds a spawn ("Queued") until one finishes, so route to a warm agent ` +
-  'instead whenever the work fits. Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full ' +
+  'instead whenever the work fits. ' +
+  HELD_SPAWN_RULE +
+  ' Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full ' +
   'review are for a release (Superagent adds this to every worker brief; do not ask for more unless it is a release). ' +
   'Superagent frees what agents leave (their simulators and leftover processes) when they finish, go idle or close, keeps one iPhone, ' +
   'one iPad Pro and one iPhone Duo simulator for all agents and boots at most one at a time, so never tell an agent to create a new ' +

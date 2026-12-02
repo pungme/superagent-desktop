@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   combinedDecision,
+  ownFilesOf,
   isTrivialChange,
   parseVerdict,
   reviewChip,
@@ -205,5 +206,57 @@ describe('landing never proposes on a fail or without a needed review', () => {
       reviewSkip: 'trivial change (copy, comments or tests only)'
     })
     expect(s.ask && s.text).toContain('No independent review was run')
+  })
+})
+
+describe('the combined check counts only what agents changed themselves (MOFF 2026-12-02)', () => {
+  // The wheel (#163) and quiz (#164) branches both carried 57124b5 from origin/screener; neither wrote it.
+  const shared = {
+    key: '1796180000 dev@example.com Screener: Spots / Ads section on the remote',
+    files: ['screener/README.md', 'screener/remote.html', 'screener/screen.html']
+  }
+  const wheel = {
+    title: 'Movie wheel of fortune game',
+    ticket: 163,
+    dirty: [],
+    commits: [
+      shared,
+      { key: '1 a Wheel', files: ['screener/games/wheel.mjs', 'screener/server.mjs'] }
+    ]
+  }
+  const quiz = {
+    title: 'Quiz questions for film trivia',
+    ticket: 164,
+    dirty: [],
+    commits: [shared, { key: '2 b Trivia', files: ['screener/games/trivia-questions-quiz.json'] }]
+  }
+  const tickets = { title: '2 Saturday tickets', ticket: 167, dirty: [], commits: [] }
+  const decide = (a: Parameters<typeof ownFilesOf>[0]): ReturnType<typeof combinedDecision> =>
+    combinedDecision({ agents: ownFilesOf(a), checkedBefore: null, running: false })
+
+  it("a commit both branches merged in is nobody's: no check", () => {
+    expect(decide([wheel, quiz, tickets]).check).toBe(false)
+  })
+  it('an agent with no commits and no diff has no files', () => {
+    expect(ownFilesOf([tickets])[0].files).toEqual([])
+  })
+  it('two agents that each changed the same file themselves: check', () => {
+    const quiz2 = {
+      ...quiz,
+      commits: [...quiz.commits, { key: '3 b Remote tab', files: ['screener/remote.html'] }]
+    }
+    const wheel2 = {
+      ...wheel,
+      commits: [...wheel.commits, { key: '4 a Remote wheel', files: ['screener/remote.html'] }]
+    }
+    const d = decide([wheel2, quiz2])
+    expect(d.check && d.shared).toEqual(['screener/remote.html'])
+  })
+  it("uncommitted edits count as the agent's own", () => {
+    const d = decide([
+      { ...wheel, dirty: ['screener/remote.html'] },
+      { ...quiz, dirty: ['screener/remote.html'] }
+    ])
+    expect(d.check).toBe(true)
   })
 })

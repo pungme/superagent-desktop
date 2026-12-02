@@ -130,6 +130,9 @@ import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
   outcomeOfResult,
   receiptVerdicts,
+  collapseReceipts,
+  receiptBrief,
+  type ReceiptMerge,
   routingTool,
   type ReceiptOutcome,
   type ReceiptVerdict
@@ -269,7 +272,7 @@ interface ToolCall {
   outcome?: ReceiptOutcome
   /** Why a routing call failed, in the tool's words. */
   why?: string
-  /** A spawn held because the Mac was busy: its receipt says "Queued: Mac busy", not "Started". */
+  /** A spawn held (Mac busy or the agent cap): its receipt says "Queued", not "Started". */
   queued?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
@@ -1537,6 +1540,24 @@ function MoveMenu({
 }
 
 /** A routing receipt: what Main did, to which agent (named, with its icon and number). */
+/** A receipt with what its task's group says it shows (collapseReceipts), and never a stub brief. */
+function mergedReceipt(
+  t: ToolCall,
+  verdict: ToolCall['verdict'],
+  merge: ReceiptMerge | undefined
+): ToolCall {
+  const route = t.route
+    ? { ...t.route, text: merge?.text ?? receiptBrief(t.route.text) }
+    : undefined
+  return {
+    ...t,
+    verdict,
+    route,
+    ...(merge?.ref ? { ref: { ...t.ref, ...merge.ref } } : {}),
+    ...(merge?.queued === false ? { queued: false } : {})
+  }
+}
+
 function Receipt({
   tool: t,
   receipt,
@@ -1551,7 +1572,7 @@ function Receipt({
   const agent = agents ? findAgent(agents, ref) : undefined
   const isClose = /close_session$/.test(t.name)
   const word =
-    isClose && ref.how === 'merge' ? 'Merged' : t.queued ? 'Queued: Mac busy ·' : receipt.word
+    isClose && ref.how === 'merge' ? 'Merged' : t.queued ? 'Queued ·' : receipt.word
   const isRename = /rename_session$/.test(t.name)
   const isSpawn = /spawn_session$/.test(t.name)
   const text = t.route?.text ?? ''
@@ -1856,7 +1877,14 @@ function toRows(items: Item[]): Row[] {
   const seenMsg = new Set<string>()
   // Conductor receipts are judged over the whole transcript: a refused spawn that was retried
   // shows nothing, one that was not shows a quiet "Not started" line.
-  const verdicts = receiptVerdicts(items.flatMap((it) => (it.kind === 'tool' ? [it.tool] : [])))
+  // One task's calls in one turn (a held spawn, its twin, the brief re-sent, the twin closed) read
+  // as one receipt with the real brief (collapseReceipts).
+  let turn = 0
+  const steps = items.flatMap((it) => {
+    if (it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system) turn++
+    return it.kind === 'tool' ? [{ ...it.tool, turn }] : []
+  })
+  const { verdicts, merges } = collapseReceipts(steps, receiptVerdicts(steps))
   const runTarget = (): Row | undefined => {
     let i = rows.length - 1
     while (i >= 0 && rows[i].kind === 'thinking') i--
@@ -1889,7 +1917,7 @@ function toRows(items: Item[]): Row[] {
           ? {
               kind: 'tool',
               tool: verdicts.has(it.tool.id)
-                ? { ...it.tool, verdict: verdicts.get(it.tool.id) }
+                ? mergedReceipt(it.tool, verdicts.get(it.tool.id), merges.get(it.tool.id))
                 : it.tool
             }
           : it.kind === 'diff'
@@ -4781,7 +4809,7 @@ export const EasyChat = memo(function EasyChat({
                     ...it.tool,
                     outcome,
                     why,
-                    queued: outcome === 'ok' && /^Queued: Mac busy\b/.test(text) ? true : undefined,
+                    queued: outcome === 'ok' && /^Queued: /.test(text) ? true : undefined,
                     ref: named ? { ...it.tool.ref, chatId: named, from: renamed?.[1] } : it.tool.ref
                   }
                 }

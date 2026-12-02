@@ -8,6 +8,7 @@
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
 import { routingTool, outcomeOfResult } from '../../../shared/routing-outcome'
+import { isStubBrief } from '../../../shared/held-spawn'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
 /** What a receipt row shows: the receipt, a quiet "Not started: why" line, or nothing. */
@@ -71,4 +72,103 @@ export function receiptVerdicts(calls: ReceiptCall[]): Map<string, ReceiptVerdic
     out.set(c.id, retried ? 'hide' : 'failed')
   })
   return out
+}
+
+// ---- one task, one receipt ---------------------------------------------------------------------
+
+/** A routing call as the collapse needs it: who it named, its brief, and which turn it was in. */
+export interface ReceiptStep extends ReceiptCall {
+  route?: { text?: string }
+  /** The number of person messages before it: calls of one turn share it. */
+  turn?: number
+}
+
+/** What the one receipt of a task shows instead of the call's own: the agent, the real brief. */
+export interface ReceiptMerge {
+  ref?: ReceiptCall['ref']
+  text?: string
+  queued?: false
+}
+
+/** A brief opener that only talks to the agent about the previous message. */
+const PREAMBLE =
+  /^(?:ignore (?:the|my) (?:previous|last|earlier) (?:line|lines|message)s?\.?\s*)?(?:here is your (?:full|whole|real) (?:task|brief)[.:]?\s*)?/i
+
+/** The brief a receipt shows: none for a stub ("Start the held brief for #166…"), no preamble. */
+export function receiptBrief(text: string | undefined): string {
+  if (!text || isStubBrief(text)) return ''
+  return text.replace(PREAMBLE, '').trim()
+}
+
+/**
+ * One task's routing calls in one turn become ONE receipt (MOFF 2026-12-02: "Started #166",
+ * "Started #167" with a stub brief, "Sent to #167: Ignore the previous line…", "Closed #166").
+ * A group is the shown calls of one turn that name the same agent, joined across agents by a
+ * spawn of the same title. Only a group with a spawn collapses (a send then a close of one agent
+ * stays two lines). It keeps its first spawn's line, naming the agent that is left at the end (not
+ * closed in the group), with the last real brief; every other call of the group is hidden.
+ */
+export function collapseReceipts(
+  steps: ReceiptStep[],
+  verdicts: Map<string, ReceiptVerdict>
+): { verdicts: Map<string, ReceiptVerdict>; merges: Map<string, ReceiptMerge> } {
+  const out = new Map(verdicts)
+  const merges = new Map<string, ReceiptMerge>()
+  const shown = steps.filter((s) => routingTool(s.name) && verdicts.get(s.id) === 'show')
+  // Union-find over the shown calls of each turn.
+  const parent = shown.map((_, i) => i)
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i])))
+  const join = (a: number, b: number): void => void (parent[root(a)] = root(b))
+  const keys = (s: ReceiptStep): string[] => {
+    const k: string[] = []
+    if (s.ref?.chatId) k.push('c:' + s.ref.chatId)
+    if (s.ref?.ticket != null) k.push('t:' + s.ref.ticket)
+    if (routingTool(s.name) === 'conductor_spawn_session' && norm(s.ref?.title))
+      k.push('n:' + norm(s.ref?.title))
+    return k
+  }
+  const seen = new Map<string, number>()
+  shown.forEach((s, i) => {
+    for (const k of keys(s)) {
+      const at = `${s.turn ?? 0}|${k}`
+      const j = seen.get(at)
+      if (j != null) join(i, j)
+      else seen.set(at, i)
+    }
+  })
+  const groups = new Map<number, ReceiptStep[]>()
+  shown.forEach((s, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), s]))
+  for (const g of groups.values()) {
+    const spawns = g.filter((s) => routingTool(s.name) === 'conductor_spawn_session')
+    if (g.length < 2 || !spawns.length) continue
+    const closed = new Set(
+      g
+        .filter((s) => routingTool(s.name) === 'conductor_close_session')
+        .flatMap((s) => [s.ref?.chatId, s.ref?.ticket != null ? `#${s.ref.ticket}` : undefined])
+        .filter(Boolean)
+    )
+    const isClosed = (s: ReceiptStep): boolean =>
+      (!!s.ref?.chatId && closed.has(s.ref.chatId)) ||
+      (s.ref?.ticket != null && closed.has(`#${s.ref.ticket}`))
+    const working = g.filter((s) => routingTool(s.name) !== 'conductor_close_session')
+    const left = [...working].reverse().find((s) => !isClosed(s)) ?? working[working.length - 1]
+    // The task itself: the last real spawn brief, else what was sent after a stub.
+    const briefOf = (list: ReceiptStep[]): string =>
+      [...list]
+        .reverse()
+        .map((s) => receiptBrief(s.route?.text))
+        .find(Boolean) ?? ''
+    const brief = briefOf(spawns) || briefOf(working)
+    const keep = spawns[0]
+    g.forEach((s) => out.set(s.id, s === keep ? 'show' : 'hide'))
+    merges.set(keep.id, {
+      ref: { ...keep.ref, ...left.ref, title: left.ref?.title ?? keep.ref?.title },
+      text: brief,
+      // Started in the end, held or not at first.
+      ...(left !== keep || g.some((s) => s !== keep && s.ref?.chatId === keep.ref?.chatId)
+        ? { queued: false as const }
+        : {})
+    })
+  }
+  return { verdicts: out, merges }
 }

@@ -199,7 +199,7 @@ export function nextFromQueue<T extends { since: number }>(input: {
 export function queuedReceipt(label: string, sample: LoadSample, ahead: number): string {
   return (
     `Queued: Mac busy. ${label} is created and its brief is held (load ${sample.load1.toFixed(1)} on ${sample.cores} cores${ahead ? `, ${ahead} ahead of it` : ''}). ` +
-    'It starts by itself when the load drops. Tell the person in one short line; pass now: true only if they want it started anyway.'
+    'It starts by itself when the load drops. Tell the person in one short line; start it anyway only if they want it now.'
   )
 }
 

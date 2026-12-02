@@ -86,6 +86,7 @@ import {
   forgetGit,
   touchGit,
   freshGit,
+  ownEdits,
   pullMain,
   setGitUpdateHandler,
   type GitFacts
@@ -270,6 +271,7 @@ import {
 import {
   combinedDecision,
   combinedRequestText,
+  ownFilesOf,
   parseVerdict,
   reviewDecision,
   reviewerBrief,
@@ -277,8 +279,10 @@ import {
   stateOfVerdict,
   verdictMessage,
   workSignature,
+  type AgentEdits,
   type ReviewInfo
 } from '../shared/conductor-review'
+import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
   addWatch,
   cancelWatch,
@@ -1322,12 +1326,16 @@ export async function handleReviewTurn(
   return true
 }
 
-/** Files each session was seen to change (a session that pushes to main shows none later). */
-const touchedFiles = new Map<string, Set<string>>()
+/**
+ * Each session's own commits as they were seen (key → files), so a session that pushed to main
+ * still counts what it changed after its branch shows nothing.
+ */
+const seenCommits = new Map<string, Map<string, string[]>>()
 
 /**
  * A session finished: when two or more live agents changed the same files or a shared
- * stylesheet/schema, tell Main (once per set of files) to check the combined result on main.
+ * stylesheet/schema THEMSELVES (their own commits or uncommitted files, not a commit both merged
+ * in; `ownFilesOf`), tell Main (once per set of files) to check the combined result on main.
  */
 export async function considerCombined(
   chatId: string,
@@ -1338,17 +1346,25 @@ export async function considerCombined(
     const info = conductorOfWorker(db, chatId)
     if (!info) return
     const rows = listSessions(db, info.workspaceId).filter((r) => !r.reviewOf)
-    const agents: { title: string; ticket: number | null; files: string[] }[] = []
+    const edits: AgentEdits[] = []
+    const idle: boolean[] = []
     for (const r of rows) {
       const cwd = getChat(r.chatId)?.cwd
-      const g = cwd ? await freshGit(cwd) : {}
-      const seen = touchedFiles.get(r.chatId) ?? new Set<string>()
-      for (const f of g.files ?? []) seen.add(f)
-      touchedFiles.set(r.chatId, seen)
+      const own = cwd ? await ownEdits(cwd) : null
+      const seen = seenCommits.get(r.chatId) ?? new Map<string, string[]>()
+      for (const c of own?.commits ?? []) seen.set(c.key, c.files)
+      seenCommits.set(r.chatId, seen)
+      edits.push({
+        title: r.title,
+        ticket: r.ticket,
+        commits: [...seen].map(([key, files]) => ({ key, files })),
+        dirty: own?.dirty ?? []
+      })
       // Agents still at work are not "done": the check is for what they leave behind together.
-      if (isGenerating(r.chatId) || approvals.has(r.chatId)) continue
-      agents.push({ title: r.title, ticket: r.ticket, files: [...seen] })
+      idle.push(!isGenerating(r.chatId) && !approvals.has(r.chatId))
     }
+    // Shared commits are judged over every agent, working or not; only idle ones are compared.
+    const agents = ownFilesOf(edits).filter((_, n) => idle[n])
     const key = `combined asked ${info.workspaceId.slice(0, 8)}`
     const dec = combinedDecision({
       agents,
@@ -2880,6 +2896,22 @@ async function startHeld(chatId: string, workspaceId: string): Promise<void> {
   }
 }
 
+/** The agents of a project held for the load or the cap, with their held briefs. */
+function heldAgentsOf(workspaceId: string): HeldAgent[] {
+  const rows = listSessions(getDb(), workspaceId)
+  return spawnQueue.held(workspaceId).flatMap((q) => {
+    const r = rows.find((x) => x.chatId === q.chatId)
+    if (!r) return []
+    let brief = ''
+    try {
+      brief = (JSON.parse(kvGet(HELD_KEY + q.chatId) ?? '{}') as { task?: string }).task ?? ''
+    } catch {
+      // no brief kept
+    }
+    return [{ chatId: r.chatId, ticket: r.ticket, title: r.title, brief }]
+  })
+}
+
 /** Agents of this project working now (not closed, mid-turn): the Conductor allows ACTIVE_MAX. */
 function activeAgents(workspaceId: string): number {
   try {
@@ -3659,6 +3691,20 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
             `${dup.closedAt != null ? 'Reopen it with conductor_reopen_session, then ' : ''}send the work to it with conductor_send_to_session instead. Start a new session only for a different ticket or topic.`,
           true
         )
+      // A held agent is started in place: a spawn that only asks to start it ("Start the held brief
+      // for #166 now"), or repeats its title or brief, promotes it instead of making a twin.
+      const held = matchHeld(
+        { task: rawTask, title: cleanTitle((title ?? '').trim(), project.name) },
+        heldAgentsOf(c.workspaceId)
+      )
+      if (held?.kind === 'not-held')
+        return said(
+          `No new session started: #${held.ticket} is not held (it already started, or there is no such agent). ` +
+            'Send it follow-ups with conductor_send_to_session; spawn only for new work, with its whole brief.',
+          true
+        )
+      if (held?.kind === 'held')
+        return promoteHeld(held.agent, { brief: held.stub ? null : task, now: !!startNow })
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
@@ -3694,7 +3740,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
           const label = `${spawnName || 'The session'} (id ${chatId})`
           return said(
-            overCap
+            (overCap
               ? capacityReceipt(
                   label,
                   active,
@@ -3702,7 +3748,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
                     .filter((r) => r.closedAt == null && r.chatId !== chatId && !isGenerating(r.chatId))
                     .map((r) => `${(nameOf(r) || '')} ${r.title || ''}`.trim())
                 )
-              : queuedReceipt(label, sample, ahead),
+              : queuedReceipt(label, sample, ahead)) +
+              ' ' +
+              startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`),
             false,
             chatId
           )
@@ -3725,6 +3773,57 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         false,
         chatId
       )
+    }
+  )
+
+  /** Start a held agent now, or say it is already queued: never a second agent for it. */
+  const promoteHeld = async (
+    agent: HeldAgent,
+    opts: { brief: string | null; now: boolean }
+  ): Promise<Result> => {
+    const row = listSessions(getDb(), ws).find((r) => r.chatId === agent.chatId)
+    const name = row ? nameOf(row) || row.title : agent.title
+    // A fuller brief given again replaces the held one (it is what Main means now).
+    if (opts.brief && !sameBrief(agent.brief, opts.brief)) {
+      try {
+        const prev = JSON.parse(kvGet(HELD_KEY + agent.chatId) ?? '{}') as { since?: number }
+        kvSet(HELD_KEY + agent.chatId, JSON.stringify({ task: opts.brief, since: prev.since ?? Date.now() }))
+      } catch {
+        // keep the held brief
+      }
+    }
+    if (!opts.now)
+      return said(
+        `Queued: no new session started. This is ${name} (id ${agent.chatId}), already created and held. ` +
+          startHeldHint(row?.ticket != null ? `ticket ${row.ticket}` : `chatId "${agent.chatId}"`),
+        false,
+        agent.chatId
+      )
+    const started = await spawnQueue.release(agent.chatId)
+    refresh()
+    return started
+      ? said(
+          `Started ${name} (id ${agent.chatId}), the held agent itself, with its brief. No new session was made.`,
+          false,
+          agent.chatId
+        )
+      : said(`${name} is not held any more: it has started already.`, false, agent.chatId)
+  }
+
+  server.registerTool(
+    'conductor_start_held',
+    {
+      description:
+        'Start an agent that is held ("Queued: Mac busy" / "Queued: N agents are already working") now, with the brief it already has. ' +
+        'Only when the person wants it now. Never spawn a second agent, re-send its brief or close it to get round the queue.',
+      inputSchema: { ...sessionRef }
+    },
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const agent = heldAgentsOf(ws).find((h) => h.chatId === s.chatId)
+      if (!agent) return said(`${nameOf(s) || s.title} is not held: it has started already.`, false, s.chatId)
+      return promoteHeld(agent, { brief: null, now: true })
     }
   )
 

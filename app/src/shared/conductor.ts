@@ -670,7 +670,8 @@ export function conductorPrompt(routing: ConductorRouting): string {
     'Schedule work for the Mac your agents share. A "Mac load" line in the state block means it matters; no such ' +
       'line means the Mac is calm. While it says busy: start no new agent unless the person wants it now ' +
       '(conductor_spawn_session holds the spawn and answers "Queued: Mac busy"; tell the person in one short line ' +
-      'and carry on, it starts by itself when the load drops; pass now: true only when they ask for it anyway), ' +
+      'and carry on, it starts by itself when the load drops; when they want it now anyway, start that same agent with ' +
+      'conductor_start_held, never a second spawn of the same task, never by re-sending its brief or closing it), ' +
       'do not hand new work to idle agents, and let the agents closest to done finish first (one in review or ' +
       'verifying goes before one just starting). Superagent\'s gate runs one iOS build and one windowed e2e run at a time and ' +
       'limits the rest only while the Mac is busy, so do not tell agents to wait for the load, a quiet slot or each ' +
