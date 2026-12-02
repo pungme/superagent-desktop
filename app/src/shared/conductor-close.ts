@@ -84,3 +84,20 @@ export function mayCloseNow(
       `(or after 24 h). Close it yourself only when the person asks you to ("close it", "clean up").`
   }
 }
+
+/**
+ * The Conductor relayed an agent's report in its own chat and the person wrote after it: that is the
+ * report seen (2026-12-02: ten finished agents refused to close, "the person hasn't seen #N's
+ * report", although the person had answered below each of them). Returns the time of the first
+ * message of the person after the newest relay at or after `finishedAt`, or null.
+ */
+export function relayedAndAnswered(
+  relays: number[],
+  personMessages: number[],
+  finishedAt: number
+): number | null {
+  const relay = Math.max(0, ...relays.filter((t) => t >= finishedAt))
+  if (!relay) return null
+  const after = personMessages.filter((t) => t > relay)
+  return after.length ? Math.min(...after) : null
+}

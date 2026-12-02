@@ -237,8 +237,10 @@ import {
   CLOSE_ASK_WINDOW_MS,
   mainSeenCounts,
   mayCloseNow,
-  personAsksToClose
+  personAsksToClose,
+  relayedAndAnswered
 } from '../shared/conductor-close'
+import { readySatisfied } from '../shared/conductor-ready'
 import {
   agentStatus,
   judgeReply,
@@ -572,6 +574,25 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
   return out
 }
 
+/** When Main's chat relayed a finish report naming an agent (a reply that names it and says it finished). */
+function relayTimes(mainChatId: string, refs: RegExp[]): number[] {
+  const out: number[] = []
+  for (const e of tailChatEvents(mainChatId, 600)) {
+    if (e.kind !== 'assistant') continue
+    try {
+      const t = (JSON.parse(e.data) as { text?: string }).text ?? ''
+      if (
+        refs.some((re) => re.test(t)) &&
+        /\b(?:finish(?:ed|es)?|done|ready to check|shipped|is live|report)\b/i.test(t)
+      )
+        out.push(e.ts)
+    } catch {
+      // skip
+    }
+  }
+  return out
+}
+
 /** Does the person's LATEST message in Main ask to close or clean up, and is it recent? */
 export function personAskedCloseNow(mainChatId: string, now = Date.now()): boolean {
   const last = personMessages(mainChatId).pop()
@@ -599,8 +620,17 @@ export function agentSeenAt(
       ref.ticket != null ? new RegExp(`#${ref.ticket}(?!\\d)`) : null,
       ref.key ? new RegExp(`\\b${ref.key.replace(/[^\w-]/g, '')}\\b`, 'i') : null
     ].filter((x): x is RegExp => !!x)
-    for (const m of personMessages(mainChatId))
+    const persons = personMessages(mainChatId)
+    for (const m of persons)
       if (m.ts >= finishedAt && refs.some((re) => re.test(m.text))) best = Math.max(best, m.ts)
+    // The Conductor relayed the report in its own chat and the person wrote anything below it.
+    const relays = relayTimes(mainChatId, refs)
+    const answered = relayedAndAnswered(
+      relays,
+      persons.map((m) => m.ts),
+      finishedAt
+    )
+    if (answered != null) best = Math.max(best, answered)
   }
   return best || null
 }
@@ -642,6 +672,37 @@ function lastWordsTs(chatId: string): number | null {
 }
 
 /**
+ * Ready to check that is really done (shared/conductor-ready.ts): the agent's own DONE report was read
+ * as Ready because it names a check, and what it waited on (its commits on main, the beta that carries
+ * them) is true now. Moves it to Done as the agent's own judgement, so the sweep below can close it.
+ * Returns the chats it moved. No LLM.
+ */
+export function promoteReadyDone(workspaceId: string): string[] {
+  const db = getDb()
+  const moved: string[] = []
+  for (const r of listSessions(db, workspaceId)) {
+    if (r.closedAt != null || r.saved?.state !== 'ready' || r.saved.by !== 'agent') continue
+    if (isReviewerRow(r) || activeNow(r.chatId)) continue
+    refreshShipOf(r.chatId)
+    const ship = shipOf(r.chatId)
+    const reply = afterLastReply(tailChatEvents(r.chatId, 120))
+    if (reply.after !== 'nothing' || !reply.reply) continue
+    const ok = readySatisfied({
+      why: r.saved.why ?? '',
+      reply: reply.reply,
+      shipKnown: !!ship,
+      unmerged: ship?.unmerged ?? 0,
+      words: ship?.words
+    })
+    if (ok == null) continue
+    setState(db, r.chatId, { state: 'done', why: ok, by: 'agent', version: STATE_RULES_VERSION })
+    broadcastToWindows('conductor:changed', { workspaceId })
+    moved.push(r.chatId)
+  }
+  return moved
+}
+
+/**
  * Close every done-done agent whose report the person has seen (or that finished 24 h ago), with one
  * quiet line in Main's chat (shared/conductor-autoclose.ts). Runs with the finish sweep.
  */
@@ -654,6 +715,7 @@ export function autoCloseSweep(now = Date.now()): string[] {
   for (const w of projects) {
     const info = getConductor(db, w.id)
     if (!info) continue
+    promoteReadyDone(w.id)
     const rowsOfProject = listSessions(db, w.id, { includeClosed: true })
     for (const r of rowsOfProject) {
       if (r.closedAt != null) continue
@@ -729,6 +791,7 @@ export function tidyProject(workspaceId: string, opts: { personAsked: boolean })
   const out: TidyResult = { line: null, closedReviewers: 0, closedAgents: 0, toAsk: [] }
   const info = getConductor(db, workspaceId)
   if (!info) return out
+  promoteReadyDone(workspaceId)
   const rows = listSessions(db, workspaceId, { includeClosed: true })
   const now = Date.now()
   const close = (r: SessionRow): void => {
@@ -1952,6 +2015,14 @@ export function watchConductor(
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
+  // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
+  setTimeout(() => {
+    try {
+      autoCloseSweep()
+    } catch {
+      // the store is gone (quitting)
+    }
+  }, 20_000).unref?.()
   keeperOnly = (id) => keeper.pending(id)
   keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).

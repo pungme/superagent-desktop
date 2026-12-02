@@ -58,7 +58,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 10
+export const STATE_RULES_VERSION = 11
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -317,7 +317,7 @@ const OPEN_ITEM: RegExp[] = [
 
 /** A sentence that keeps an item outside this task, or explains it was there before. */
 const OUT_OF_SCOPE =
-  /\b(?:not part of (?:this|the|my|your) (?:task|brief|change)|(?:were|was)(?:n'?t| not) part of|out of scope|(?:already|was|were) (?:broken|failing|red) before|(?:fails?|failed|broken) the same way|same way (?:on|with) (?:the )?(?:unchanged |old |current )?main|pre-?existing|before (?:this|my) (?:work|change)|not (?:from|caused by|related to) (?:this|my) change|as you asked|nothing (?:is )?(?:left|open)|no (?:visible|screen|ui) change|has no (?:dark mode|app data|screen|ui)|not needed|no need)\b/i
+  /\b(?:not part of (?:this|the|my|your) (?:task|brief|change)|(?:were|was)(?:n'?t| not) part of|out of scope|(?:already|was|were) (?:broken|failing|red) before|(?:fails?|failed|broken) the same way|same way (?:on|with) (?:the )?(?:unchanged |old |current )?main|pre-?existing|before (?:this|my) (?:work|change)|not (?:from|caused by|related to) (?:this|my) change|as you asked|(?:nothing|none|no work|no items?|no tasks?)(?: (?:is|was|were|are|remains?|remained|has been|had been))? (?:left|open|remaining|outstanding|more to do)|no (?:visible|screen|ui) change|has no (?:dark mode|app data|screen|ui)|not needed|no need)\b/i
 
 /** The sentences of a report, as plain text (headings and list items each their own). */
 function sentencesOf(text: string): string[] {
