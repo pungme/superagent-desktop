@@ -124,7 +124,14 @@ describe('the two switches', () => {
     const { governorNow, parseGovernor, DEFAULT_GOVERNOR } = await import('./heavy-jobs')
     expect(parseGovernor(undefined)).toEqual(DEFAULT_GOVERNOR)
     expect(parseGovernor({ slots: 7, holdBack: 'x' })).toEqual(DEFAULT_GOVERNOR)
-    expect(parseGovernor({ slots: 8, holdBack: false })).toEqual({ slots: 8, holdBack: false })
+    expect(parseGovernor({ slots: 8, holdBack: false })).toEqual({ slots: 8, holdBack: false, maxAgents: 12 })
+    // "Most agents working at once" survives the store round trip a restart makes, clamped to 2..30
+    const saved = JSON.stringify({ holdBack: true, slots: 'auto', maxAgents: 20 })
+    expect(parseGovernor(JSON.parse(saved)).maxAgents).toBe(20)
+    expect(parseGovernor(JSON.parse(JSON.stringify(parseGovernor({ maxAgents: 'none' })))).maxAgents).toBe('none')
+    expect(parseGovernor({ maxAgents: 500 }).maxAgents).toBe(30)
+    expect(parseGovernor({ maxAgents: 0 }).maxAgents).toBe(2)
+    expect(DEFAULT_GOVERNOR.maxAgents).toBe(12)
     expect(governorNow(DEFAULT_GOVERNOR, 18, 4)).toEqual({ slots: Infinity, holdBack: false })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 40)).toEqual({ slots: Infinity, holdBack: false })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 50)).toEqual({ slots: 2, holdBack: true })
@@ -134,15 +141,15 @@ describe('the two switches', () => {
   })
   it('hold back off: no limit, nothing delayed, whatever the load', async () => {
     const { governorNow } = await import('./heavy-jobs')
-    expect(governorNow({ holdBack: false, slots: 'auto' }, 18, 238)).toEqual({
+    expect(governorNow({ holdBack: false, slots: 'auto', maxAgents: 12 }, 18, 238)).toEqual({
       slots: Infinity,
       holdBack: false
     })
   })
   it('no limit: nothing queues, whatever the load; a number applies while busy', async () => {
     const { governorNow } = await import('./heavy-jobs')
-    expect(governorNow({ holdBack: true, slots: 'none' }, 18, 238).slots).toBe(Infinity)
-    expect(governorNow({ holdBack: true, slots: 3 }, 18, 4).slots).toBe(Infinity)
-    expect(governorNow({ holdBack: true, slots: 3 }, 18, 50).slots).toBe(3)
+    expect(governorNow({ holdBack: true, slots: 'none', maxAgents: 12 }, 18, 238).slots).toBe(Infinity)
+    expect(governorNow({ holdBack: true, slots: 3, maxAgents: 12 }, 18, 4).slots).toBe(Infinity)
+    expect(governorNow({ holdBack: true, slots: 3, maxAgents: 12 }, 18, 50).slots).toBe(3)
   })
 })

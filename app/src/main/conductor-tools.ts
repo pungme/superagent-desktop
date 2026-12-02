@@ -21,7 +21,7 @@ import {
 import { bestAccount, earliestReset } from '../shared/account-limits'
 import { macIsLoaded, macLoad, setGovernorChangeHandler } from './governor'
 import { cardImages } from '../shared/card-images'
-import { ACTIVE_MAX, LIGHT_CHECKS_BRIEF, capacityDecision, capacityReceipt, hasRoom } from '../shared/conductor-capacity'
+import { LIGHT_CHECKS_BRIEF, capacityReceipt } from '../shared/conductor-capacity'
 import type { EventEmitter } from 'events'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -166,6 +166,7 @@ import {
   gateJobs,
   heavyProcs,
   holdBackOn,
+  roomNow,
   loadSample
 } from './conductor-load'
 import {
@@ -173,7 +174,6 @@ import {
   isBusy,
   loadStateLines,
   queuedReceipt,
-  spawnDecision,
   workerLoadNote,
   type ConductorLoad
 } from '../shared/conductor-load'
@@ -2785,6 +2785,7 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       keptGoing: r.nudges,
       slot: slotOf(r.chatId),
       queued: r.closedAt == null && spawnQueue.isHeld(r.chatId) ? true : undefined,
+      ...(r.closedAt == null && spawnQueue.isHeld(r.chatId) ? heldWhy(r.chatId) : {}),
       keptGoingAt: r.nudgedAt ?? undefined,
       keepOff: r.keepOff,
       keepNote: r.keepNote || undefined,
@@ -2983,7 +2984,17 @@ function heldAgentsOf(workspaceId: string): HeldAgent[] {
   })
 }
 
-/** Agents of this project working now (not closed, mid-turn): the Conductor allows ACTIVE_MAX. */
+/** Why a held agent waits, as stored when it was held (shown on its card and in the popover). */
+function heldWhy(chatId: string): { queuedWhy?: string; queuedShort?: string } {
+  try {
+    const h = JSON.parse(kvGet(HELD_KEY + chatId) ?? '{}') as { why?: string; short?: string }
+    return h.why ? { queuedWhy: h.why, queuedShort: h.short } : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Agents of this project working now (not closed, mid-turn): the person's ceiling and the Mac's room apply (conductor-load roomNow). */
 function activeAgents(workspaceId: string): number {
   try {
     return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && activeNow(r.chatId)).length
@@ -2993,9 +3004,9 @@ function activeAgents(workspaceId: string): number {
 }
 
 /**
- * May this worker start a turn now without going past ACTIVE_MAX in its project? Yes when it is working
+ * May this worker start a turn now without going past the ceiling, the Mac's memory or its busy line? Yes when it is working
  * already (a turn of its own), or is not a Conductor worker. 2026-12-01: 11 agents were working with a
- * cap of 4, because only spawns were counted: sends to idle agents, keep-going nudges and stall resumes
+ * cap (then 4), because only spawns were counted: sends to idle agents, keep-going nudges and stall resumes
  * started turns past it.
  */
 export function roomFor(chatId: string): boolean {
@@ -3003,14 +3014,14 @@ export function roomFor(chatId: string): boolean {
     if (activeNow(chatId)) return true
     const c = conductorOfWorker(getDb(), chatId)
     if (!c) return true
-    return hasRoom(activeAgents(c.workspaceId))
+    return roomNow(activeAgents(c.workspaceId)).ok
   } catch {
     return true
   }
 }
 
 export const spawnQueue = createSpawnQueue({
-  room: (ws) => hasRoom(activeAgents(ws)),
+  room: (ws) => roomNow(activeAgents(ws)).ok,
   sample: loadSample,
   holdBack: holdBackOn,
   start: (q) => startHeld(q.chatId, q.workspaceId),
@@ -3106,8 +3117,11 @@ export function loadStateFor(workspaceId: string): ConductorLoad | undefined {
   const queued = spawnQueue.held(workspaceId).length
   const busy = isBusy(sample)
   const line = busyLine({ busy, waiting, queued })
+  // What holds them right now, with the numbers (the popover says it under "Waiting to start").
+  const room = queued ? roomNow(activeAgents(workspaceId)) : null
   return line
     ? {
+        ...(room && !room.ok ? { why: room.why } : {}),
         busy,
         waiting,
         queued,
@@ -3798,26 +3812,33 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
       const sample = loadSample()
       const ahead = spawnQueue.held(c.workspaceId).length
-      // About four agents active at most: past that the brief is held until one finishes.
+      // Held only for a real reason: the Mac is busy or short of memory, or the person's ceiling is reached.
       const active = activeAgents(c.workspaceId)
-      const overCap = capacityDecision({ active, now: startNow }) === 'queue'
-      if (
-        overCap ||
-        spawnDecision({ sample, holdBack: holdBackOn(), now: startNow, queuedAhead: ahead }) ===
-          'queue'
-      ) {
+      const room = roomNow(active, startNow)
+      const behind = holdBackOn() && !startNow && ahead > 0
+      if (!room.ok || behind) {
         try {
-          kvSet(HELD_KEY + chatId, JSON.stringify({ task, since: Date.now() }))
+          kvSet(
+            HELD_KEY + chatId,
+            JSON.stringify({
+              task,
+              since: Date.now(),
+              ...(room.ok
+                ? { why: `${ahead} held agent${ahead === 1 ? '' : 's'} go first`, short: 'in line' }
+                : { why: room.why, short: room.short })
+            })
+          )
           spawnQueue.hold({ chatId, workspaceId: c.workspaceId })
           const label = `${spawnName || 'The session'} (id ${chatId})`
           return said(
-            (overCap
+            (!room.ok
               ? capacityReceipt(
                   label,
-                  active,
+                  room.why,
                   listSessions(getDb(), c.workspaceId)
                     .filter((r) => r.closedAt == null && r.chatId !== chatId && !isGenerating(r.chatId))
-                    .map((r) => `${(nameOf(r) || '')} ${r.title || ''}`.trim())
+                    .map((r) => `${(nameOf(r) || '')} ${r.title || ''}`.trim()),
+                  room.kind
                 )
               : queuedReceipt(label, sample, ahead)) +
               ' ' +
@@ -3885,7 +3906,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_start_held',
     {
       description:
-        'Start an agent that is held ("Queued: Mac busy" / "Queued: N agents are already working") now, with the brief it already has. ' +
+        'Start an agent that is held ("Queued: Mac busy: load 23 on 18 cores" / low memory / the ceiling) now, with the brief it already has. ' +
         'Only when the person wants it now. Never spawn a second agent, re-send its brief or close it to get round the queue.',
       inputSchema: { ...sessionRef }
     },
@@ -3909,7 +3930,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         now: z
           .boolean()
           .optional()
-          .describe('Send even though the most agents are already working (only when the person wants it now)')
+          .describe('Send even though the Mac is busy or the most agents are working (only when the person wants it now)')
       }
     },
     async ({ ticket, key, chatId, text: rawText, now: sendNow }) => {
@@ -3919,14 +3940,17 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!guarded.ok) return said(guarded.why, true)
       const text = guarded.text
       queueHidden(s.chatId, guarded.hidden)
-      // About ACTIVE_MAX agents at once counts sends too: a message that would start an idle agent
-      // while the most are working waits (held like a spawn, after anything already held for it).
-      const active = activeAgents(ws)
-      if (!sendNow && !activeNow(s.chatId) && !hasRoom(active)) {
+      // The ceiling and the Mac's room count sends too: a message that would start an idle agent
+      // while there is none waits (held like a spawn, after anything already held for it).
+      const room = roomNow(activeAgents(ws), sendNow)
+      if (!room.ok && !activeNow(s.chatId)) {
         try {
           const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number })
           const task = prev.task ? `${prev.task}\n\n${text}` : text
-          kvSet(HELD_KEY + s.chatId, JSON.stringify({ task, since: prev.since ?? Date.now() }))
+          kvSet(
+            HELD_KEY + s.chatId,
+            JSON.stringify({ task, since: prev.since ?? Date.now(), why: room.why, short: room.short })
+          )
           spawnQueue.hold({ chatId: s.chatId, workspaceId: ws, since: prev.since })
           if (s.closedAt != null) {
             reopenSession(getDb(), s.chatId)
@@ -3934,7 +3958,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           }
           const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
           return said(
-            `Queued: ${active} agents are already working (the most is ${ACTIVE_MAX}). Your message to ${label} is held and goes by itself when one finishes. ` +
+            `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ` +
               'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
             false,
             s.chatId

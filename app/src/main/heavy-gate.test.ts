@@ -205,7 +205,8 @@ describe('heavy gate: the settings apply live', () => {
     const { governorNow } = await import('../shared/heavy-jobs')
     let settings: import('../shared/heavy-jobs').GovernorSettings = {
       holdBack: true,
-      slots: 'auto'
+      slots: 'auto',
+      maxAgents: 12
     }
     let load = 50 // busy on 18 cores (2.8 ×), not overloaded
     const gate = createHeavyGate({ slots: () => governorNow(settings, 18, load).slots })
@@ -217,7 +218,7 @@ describe('heavy gate: the settings apply live', () => {
     void gate.acquire(job('d')).then((v) => (d = v))
     await Promise.resolve()
     expect(gate.running().length).toBe(2) // busy: automatic is 2 on 18 cores
-    settings = { holdBack: true, slots: 3 }
+    settings = { holdBack: true, slots: 3, maxAgents: 12 }
     gate.recheck()
     await Promise.resolve()
     expect(c).toBe('granted')
@@ -227,7 +228,7 @@ describe('heavy gate: the settings apply live', () => {
     await Promise.resolve()
     expect(d).toBe('granted')
     load = 238
-    settings = { holdBack: false, slots: 'auto' }
+    settings = { holdBack: false, slots: 'auto', maxAgents: 12 }
     expect(await gate.acquire(job('e'))).toBe('granted') // hold back off: nothing queues
   })
 })

@@ -174,7 +174,7 @@ describe('the queue decision', () => {
 
   it('the receipt says "Queued: Mac busy" and how to start it anyway', () => {
     const r = queuedReceipt('#107 (id x)', busy, 2)
-    expect(r.startsWith('Queued: Mac busy.')).toBe(true)
+    expect(r.startsWith('Queued: Mac busy: load 89.0 on 18 cores, 2 ahead of it.')).toBe(true)
     expect(r).toContain('2 ahead of it')
     expect(r).toContain('start it anyway only if they want it now')
   })

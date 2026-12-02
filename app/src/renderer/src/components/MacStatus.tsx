@@ -33,7 +33,7 @@ export function MacStatus({
   sessions
 }: {
   load?: ConductorLoad
-  sessions: (Named & { queued?: boolean; status: string })[]
+  sessions: (Named & { queued?: boolean; queuedWhy?: string; status: string })[]
 }): React.JSX.Element | null {
   const [m, setM] = useState<MacLoad | null>(null)
   const [open, setOpen] = useState<'hover' | 'pinned' | null>(null)
@@ -224,6 +224,11 @@ export function MacStatus({
               )}
             </dl>
             <Group title="Waiting to start" items={queuedAgents.map((s) => name(s.chatId))} />
+            {queuedAgents.length > 0 && (load?.why ?? queuedAgents[0].queuedWhy) && (
+              <div className="msp-why" data-testid="mac-status-why">
+                {load?.why ?? queuedAgents[0].queuedWhy}. {queuedAgents.length === 1 ? 'It starts' : 'They start'} by {queuedAgents.length === 1 ? 'itself' : 'themselves'}.
+              </div>
+            )}
             <Group
               title="Waiting for a build slot"
               items={m.waiting.map((j) => `${name(j.chatId)} · ${jobWord(j.kind)}`)}
@@ -236,7 +241,7 @@ export function MacStatus({
             <label className="msp-switch">
               <span>
                 Hold back agents when busy
-                <small>Builds take turns and new agents wait while the load is high.</small>
+                <small>Builds take turns and new agents wait while the Mac is busy or low on memory.</small>
               </span>
               <span className="switch">
                 <input

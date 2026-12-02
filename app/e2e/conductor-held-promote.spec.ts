@@ -139,7 +139,7 @@ test('conductor: a held spawn starts in place, never as a twin', async () => {
     // 1. Busy Mac: the spawn is held, and the answer says exactly how to start it anyway.
     const brief = 'TICKETS-BRIEF: 2 Saturday tickets for a guest, in one order.'
     const held = await tool('conductor_spawn_session', { task: brief, title: '2 Saturday tickets' })
-    expect(held).toMatch(/^Queued: Mac busy\. #101/)
+    expect(held).toMatch(/^Queued: Mac busy: load [\d.]+ on \d+ cores(, \d+ ahead of it)?\. #101/)
     expect(held).toContain('conductor_start_held with ticket 101')
     expect(held).toContain('Never spawn a second agent')
     expect(said()).not.toContain('TICKETS-BRIEF')
@@ -180,7 +180,7 @@ test('conductor: a held spawn starts in place, never as a twin', async () => {
       task: 'PRICING-BRIEF: redo pricing.',
       title: 'Pricing page'
     })
-    expect(held2).toMatch(/^Queued: Mac busy\. #102/)
+    expect(held2).toMatch(/^Queued: Mac busy: load [\d.]+ on \d+ cores(, \d+ ahead of it)?\. #102/)
     expect(await tool('conductor_start_held', { ticket: 102 })).toMatch(/^Started #102 /)
     await expect.poll(said).toContain('PRICING-BRIEF')
     expect(await tool('conductor_start_held', { ticket: 102 })).toContain('is not held')

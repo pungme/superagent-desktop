@@ -10,7 +10,7 @@ import {
   type OutsideJob
 } from '../shared/conductor-load'
 import { findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
-import { createBusyLatch } from '../shared/load-policy'
+import { AGENT_LIMITS, agentRoom, createBusyLatch, type Room } from '../shared/load-policy'
 
 /**
  * The Conductor's view of the Mac (shared/conductor-load.ts has the rules): the load, the agents'
@@ -62,6 +62,8 @@ export interface GateView {
   }[]
   /** "Hold back agents when the Mac is busy" (Settings → Advanced); on when there is no gate. */
   holdBack: () => boolean
+  /** "Most agents working at once" (Settings → Advanced): null is no limit. */
+  ceiling?: () => number | null
 }
 let gateView: GateView = { jobs: () => [], holdBack: () => true }
 export function setGateView(v: GateView): void {
@@ -80,6 +82,48 @@ export function holdBackOn(): boolean {
   } catch {
     return true
   }
+}
+
+/** The person's ceiling on working agents (Settings), or the default before the governor is wired. */
+export function agentCeiling(): number | null {
+  try {
+    return gateView.ceiling ? gateView.ceiling() : AGENT_LIMITS.ceilingDefault
+  } catch {
+    return AGENT_LIMITS.ceilingDefault
+  }
+}
+
+/**
+ * Free memory in MB: Electron's own reading (free + what the system can reclaim from its cache; `os.freemem()`
+ * on a Mac counts only never-used pages and always reads near zero). A test names it in COVE_E2E_FREEMEM;
+ * any other test run reads as plenty. Null when unknown.
+ */
+export function freeMemMb(): number | null {
+  const fake = process.env.COVE_E2E_FREEMEM
+  if (fake) {
+    const n = parseFloat(fake)
+    if (Number.isFinite(n)) return n
+  }
+  if (process.env.COVE_USER_DATA) return 64 * 1024
+  try {
+    const info = (process as { getSystemMemoryInfo?: () => { free: number } }).getSystemMemoryInfo?.()
+    if (info && Number.isFinite(info.free)) return Math.round(info.free / 1024)
+  } catch {
+    // unknown: no memory gate
+  }
+  return null
+}
+
+/** May one more agent start now? `active` = agents of the project working now (see agentRoom). */
+export function roomNow(active: number, now?: boolean): Room {
+  return agentRoom({
+    active,
+    ceiling: agentCeiling(),
+    sample: loadSample(),
+    holdBack: holdBackOn(),
+    freeMb: freeMemMb(),
+    now
+  })
 }
 
 /** Whose a booted simulator is (by UDID): set by index.ts from simulator.ts (a big graph, kept out). */

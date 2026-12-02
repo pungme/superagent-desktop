@@ -1,4 +1,5 @@
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
+import { AGENT_CEILING_CHOICES, AGENT_LIMITS, parseCeiling } from '../../../shared/load-policy'
 import { SLEEP_CHOICES_MIN, SLEEP_KEY, sleepLabel, sleepMinutes } from '../../../shared/agent-sleep'
 import { CLEANUP_KEY } from '../lib/dictation'
 import { cue, SOUNDS_KEY } from '../lib/dictation-sounds'
@@ -2555,6 +2556,32 @@ export function Settings({
                     gov && void window.cove.governorSet({ ...gov, holdBack: v }).then(setGov)
                   }
                 />
+              </Row>
+              <Row
+                title="Most agents working at once"
+                desc="A safety ceiling per project, not the main gate: agents start freely while the Mac has room and wait only when it is really busy or low on memory. Past this many working, a new start waits until one finishes."
+              >
+                <select
+                  className="settings-select"
+                  aria-label="Most agents working at once"
+                  data-testid="settings-max-agents"
+                  value={String(gov?.maxAgents ?? AGENT_LIMITS.ceilingDefault)}
+                  onChange={(e) => {
+                    const v = e.target.value
+                    if (gov)
+                      void window.cove.governorSet({ ...gov, maxAgents: parseCeiling(v) }).then(setGov)
+                  }}
+                >
+                  {[...new Set([...AGENT_CEILING_CHOICES, gov && gov.maxAgents !== 'none' ? gov.maxAgents : 12])]
+                    .sort((a, b) => a - b)
+                    .map((n) => (
+                      <option key={n} value={String(n)}>
+                        {n}
+                        {n === AGENT_LIMITS.ceilingDefault ? ' (default)' : ''}
+                      </option>
+                    ))}
+                  <option value="none">No limit</option>
+                </select>
               </Row>
               <Row
                 title="Heavy jobs at once while busy"

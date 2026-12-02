@@ -164,6 +164,12 @@
   white-space: nowrap;
   padding-left: 10px;
 }
+.mac-status-pop .msp-why {
+  margin-top: 2px;
+  padding-left: 10px;
+  color: var(--text-tertiary);
+  line-height: 1.35;
+}
 .mac-status-pop .msp-item.more {
   color: var(--text-tertiary);
 }

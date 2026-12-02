@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentJobs, createSpawnQueue, loadSample, setGateView } from './conductor-load'
+import { agentCeiling, agentJobs, createSpawnQueue, freeMemMb, loadSample, roomNow, setGateView } from './conductor-load'
 import { QUEUE_GAP_MS } from '../shared/conductor-load'
 
 afterEach(() => {
   vi.useRealTimers()
   delete process.env.COVE_E2E_LOAD
+  delete process.env.COVE_E2E_FREEMEM
   setGateView({ jobs: () => [], holdBack: () => true })
 })
 
@@ -97,6 +98,83 @@ describe('held spawns', () => {
     expect(started).toEqual(['a'])
     expect(q.held()).toEqual([])
     expect(changed.length).toBeGreaterThanOrEqual(3)
+    q.stop()
+  })
+})
+
+describe('room for one more agent (replaces the fixed cap of 4)', () => {
+  const setLoad = (text: string): void => {
+    const f = join(mkdtempSync(join(tmpdir(), 'room-')), 'load')
+    writeFileSync(f, text)
+    process.env.COVE_E2E_LOAD = f
+  }
+
+  it('calm Mac: 4, 8 and 11 agents working all leave room (the old cap would have queued the 5th)', () => {
+    setLoad('4 18')
+    for (const active of [4, 5, 8, 11]) expect(roomNow(active)).toEqual({ ok: true })
+  })
+
+  it('busy Mac: held, with the real load in the reason', () => {
+    setLoad('23 18')
+    // 23 is under the 45 busy line: still room. A busy latch needs 2.5 ×.
+    expect(roomNow(3).ok).toBe(true)
+    setLoad('60 18')
+    expect(roomNow(3)).toMatchObject({ ok: false, kind: 'busy', why: 'Mac busy: load 60 on 18 cores' })
+    expect(roomNow(3, true).ok).toBe(true) // "start it anyway"
+  })
+
+  it("the person's ceiling, from the gate view, and No limit", () => {
+    setLoad('4 18')
+    setGateView({ jobs: () => [], holdBack: () => true, ceiling: () => 6 })
+    expect(agentCeiling()).toBe(6)
+    expect(roomNow(5).ok).toBe(true)
+    expect(roomNow(6)).toMatchObject({ ok: false, kind: 'ceiling' })
+    setGateView({ jobs: () => [], holdBack: () => true, ceiling: () => null })
+    expect(roomNow(60).ok).toBe(true)
+  })
+
+  it('memory: low free RAM holds the next agent', () => {
+    setLoad('4 18')
+    process.env.COVE_E2E_FREEMEM = '1000'
+    expect(freeMemMb()).toBe(1000)
+    expect(roomNow(2)).toMatchObject({ ok: false, kind: 'memory' })
+    process.env.COVE_E2E_FREEMEM = '6000'
+    expect(roomNow(2).ok).toBe(true)
+  })
+
+  it('a held agent starts by itself when the load drops, and one held at the ceiling when one finishes', async () => {
+    vi.useFakeTimers()
+    const f = join(mkdtempSync(join(tmpdir(), 'room-')), 'load')
+    process.env.COVE_E2E_LOAD = f
+    writeFileSync(f, '80 18')
+    let active = 3
+    let t = 5_000_000
+    const started: string[] = []
+    const q = createSpawnQueue({
+      sample: loadSample,
+      holdBack: () => true,
+      room: () => roomNow(active).ok,
+      start: async (s) => {
+        started.push(s.chatId)
+      },
+      now: () => t,
+      checkMs: 1000
+    })
+    q.hold({ chatId: 'a', workspaceId: 'w' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(started).toEqual([]) // busy at 80 on 18
+    writeFileSync(f, '5 18')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(started).toEqual(['a']) // load dropped: it starts itself
+    // At the ceiling, a held agent waits for one to finish (not for the load).
+    setGateView({ jobs: () => [], holdBack: () => true, ceiling: () => 3 })
+    t += QUEUE_GAP_MS * 2
+    q.hold({ chatId: 'b', workspaceId: 'w' })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(started).toEqual(['a'])
+    active = 2
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(started).toEqual(['a', 'b'])
     q.stop()
   })
 })

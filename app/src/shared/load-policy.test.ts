@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AGENT_LIMITS,
   LOAD_POLICY,
+  agentRoom,
+  parseCeiling,
   createBusyLatch,
   defaultSlots,
   isCalm,
@@ -79,5 +82,62 @@ describe('load policy: idle', () => {
     expect(isIdle({ load1: 18, cores: 18 })).toBe(false)
     expect(isIdle({ load1: 4, cores: 18, busy: true })).toBe(false)
     expect(isIdle({ load1: 0, cores: 0 })).toBe(false)
+  })
+})
+
+describe('agent room: the gate that replaced the cap of 4', () => {
+  const calm = { load1: 4, cores: 18 }
+  const busy = { load1: 23 * 2.5, cores: 18, busy: true }
+  const base = { active: 4, ceiling: 12, sample: calm, holdBack: true, freeMb: 8000 }
+
+  it('a calm Mac with memory starts agents freely, far past the old 4', () => {
+    expect(agentRoom({ ...base, active: 4 })).toEqual({ ok: true })
+    expect(agentRoom({ ...base, active: 11 })).toEqual({ ok: true })
+  })
+
+  it('a busy Mac holds them, and says so with the numbers', () => {
+    const r = agentRoom({ ...base, sample: { load1: 23, cores: 18, busy: true } })
+    expect(r).toMatchObject({ ok: false, kind: 'busy', why: 'Mac busy: load 23 on 18 cores', short: 'Mac busy' })
+    // not busy until the latch says so, even at a high-ish load
+    expect(agentRoom({ ...base, sample: { load1: 30, cores: 18, busy: false } }).ok).toBe(true)
+    expect(busy.busy).toBe(true)
+  })
+
+  it('hold-back off: the load and memory never hold an agent, the ceiling still does', () => {
+    expect(agentRoom({ ...base, holdBack: false, sample: busy, freeMb: 100 }).ok).toBe(true)
+    expect(agentRoom({ ...base, holdBack: false, active: 12 })).toMatchObject({ ok: false, kind: 'ceiling' })
+  })
+
+  it('the ceiling holds at exactly that many, "No limit" never', () => {
+    expect(agentRoom({ ...base, active: 12 })).toMatchObject({
+      ok: false,
+      kind: 'ceiling',
+      why: '12 agents are working, the most at once is 12 (Settings → Advanced)'
+    })
+    expect(agentRoom({ ...base, ceiling: 2, active: 2 }).ok).toBe(false)
+    expect(agentRoom({ ...base, ceiling: null, active: 99 }).ok).toBe(true)
+  })
+
+  it('low memory holds one more agent (≈250 MB each, 1 GB kept free)', () => {
+    const need = AGENT_LIMITS.agentRamMb + AGENT_LIMITS.ramHeadroomMb
+    expect(agentRoom({ ...base, freeMb: need }).ok).toBe(true)
+    const r = agentRoom({ ...base, freeMb: need - 1 })
+    expect(r).toMatchObject({ ok: false, kind: 'memory', short: 'low memory' })
+    expect(!r.ok && r.why).toMatch(/^Mac low on memory: 1\.2 GB free, an agent needs about 250 MB$/)
+    expect(agentRoom({ ...base, freeMb: null }).ok).toBe(true) // unknown: no memory gate
+  })
+
+  it('"start it anyway" skips every check', () => {
+    expect(agentRoom({ ...base, sample: busy, active: 30, freeMb: 0, now: true }).ok).toBe(true)
+  })
+
+  it('the stored ceiling is a whole number from 2 to 30, "none", or the default', () => {
+    expect(parseCeiling(undefined)).toBe(12)
+    expect(parseCeiling('none')).toBe('none')
+    expect(parseCeiling(1)).toBe(2)
+    expect(parseCeiling(99)).toBe(30)
+    expect(parseCeiling('8')).toBe(8)
+    expect(parseCeiling(7.6)).toBe(8)
+    expect(parseCeiling('junk')).toBe(12)
   })
 })

@@ -40,7 +40,7 @@ export interface StallDeps {
   /** Log a decision (agent-log). */
   log?: (chatId: string, what: string) => void
   /**
-   * There is room for this agent to work (the Conductor's ACTIVE_MAX, the Mac's load). No room: the
+   * There is room for this agent to work (the ceiling, memory and the Mac's load: conductor-load `roomNow`). No room: the
    * resume waits ROOM_RETRY_MS at a time, at most ROOM_WAITS times, then goes anyway (never a wedge).
    */
   room?: (chatId: string) => boolean

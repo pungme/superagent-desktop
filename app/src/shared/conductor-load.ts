@@ -167,7 +167,7 @@ export function spawnDecision(input: {
 export const QUEUE_GAP_MS = 60_000
 /** A held spawn starts anyway after this long: the queue slows work, it never loses it. */
 export const QUEUE_MAX_WAIT_MS = 20 * 60_000
-/** A spawn or send held only for room (ACTIVE_MAX) starts anyway after this. */
+/** A spawn or send held only for room (the ceiling or memory) starts anyway after this. */
 export const QUEUE_ROOM_MAX_WAIT_MS = 45 * 60_000
 
 /**
@@ -186,7 +186,7 @@ export function nextFromQueue<T extends { since: number }>(input: {
   const { queue, now } = input
   if (!queue.length) return null
   const oldest = queue.reduce((a, b) => (b.since < a.since ? b : a))
-  // No room (ACTIVE_MAX agents working): the cap is real for longer than the load's 20 min, but an
+  // No room (ceiling reached or memory short): the cap is real for longer than the load's 20 min, but an
   // agent that never finishes (a Monitor watching CI) must not hold the queue for ever.
   if (input.room === false) return now - oldest.since >= QUEUE_ROOM_MAX_WAIT_MS ? oldest : null
   if (now - oldest.since >= QUEUE_MAX_WAIT_MS) return oldest
@@ -197,8 +197,14 @@ export function nextFromQueue<T extends { since: number }>(input: {
 
 /** The receipt Main gets back from a held spawn. */
 export function queuedReceipt(label: string, sample: LoadSample, ahead: number): string {
+  if (!isBusy(sample))
+    return (
+      `Queued: ${ahead} held agent${ahead === 1 ? '' : 's'} go first (load ${sample.load1.toFixed(1)} on ${sample.cores} cores). ` +
+      `${label} is created and its brief is held; it starts by itself in turn. ` +
+      'Tell the person in one short line; start it anyway only if they want it now.'
+    )
   return (
-    `Queued: Mac busy. ${label} is created and its brief is held (load ${sample.load1.toFixed(1)} on ${sample.cores} cores${ahead ? `, ${ahead} ahead of it` : ''}). ` +
+    `Queued: Mac busy: load ${sample.load1.toFixed(1)} on ${sample.cores} cores${ahead ? `, ${ahead} ahead of it` : ''}. ${label} is created and its brief is held. ` +
     'It starts by itself when the load drops. Tell the person in one short line; start it anyway only if they want it now.'
   )
 }
@@ -218,8 +224,12 @@ export function workerLoadNote(sample: LoadSample): string {
 }
 
 /** The status the person sees for an agent: a waiting build is not "working". */
-export function slotPill(s: { slot?: { state: string }; queued?: boolean }): string | null {
-  if (s.queued) return 'Queued: Mac busy'
+export function slotPill(s: {
+  slot?: { state: string }
+  queued?: boolean
+  queuedShort?: string
+}): string | null {
+  if (s.queued) return `Queued: ${s.queuedShort ?? 'Mac busy'}`
   if (s.slot?.state === 'waiting') return 'Waiting for a build slot'
   return null
 }
@@ -240,6 +250,8 @@ export function busyLine(input: { busy: boolean; waiting: number; queued: number
 
 /** What the Conductor view gets with its state: the line, and the counts behind it. */
 export interface ConductorLoad {
+  /** Why held agents wait right now, with the numbers ("Mac busy: load 23 on 18 cores"). */
+  why?: string
   busy: boolean
   waiting: number
   queued: number

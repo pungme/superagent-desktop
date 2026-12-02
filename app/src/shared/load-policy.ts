@@ -81,6 +81,86 @@ export const LOAD_POLICY = {
   ungated: ['typecheck'] as readonly string[]
 } as const
 
+/**
+ * Agents at once (2026-12-02, "why limit to 4 agents?"). The old fixed cap of 4 working agents made a
+ * ticket wait on a Mac at load 4 of 18 cores. Now an agent starts freely while the Mac has room and is
+ * held only when the Mac is really busy (the same latch as the heavy-job gate: load vs cores) or short
+ * of memory (each running `claude` is about agentRamMb). The ceiling is only a safety net, set in
+ * Settings → Advanced → "Most agents working at once".
+ */
+export const AGENT_LIMITS = {
+  /** The ceiling by default: past this many working agents in a project a start waits. */
+  ceilingDefault: 12,
+  ceilingMin: 2,
+  ceilingMax: 30,
+  /** One running agent's `claude` process, MB (measured ~250 on the person's Mac). */
+  agentRamMb: 250,
+  /** Free memory that must stay after one more agent starts, MB. */
+  ramHeadroomMb: 1024
+} as const
+
+/** What Settings offers (anything stored in between is shown too). */
+export const AGENT_CEILING_CHOICES: readonly number[] = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 30]
+
+/** The ceiling as stored: a whole number from ceilingMin to ceilingMax, or 'none'. Anything else: the default. */
+export function parseCeiling(raw: unknown): number | 'none' {
+  if (raw === 'none') return 'none'
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN
+  if (!Number.isFinite(n)) return AGENT_LIMITS.ceilingDefault
+  return Math.min(AGENT_LIMITS.ceilingMax, Math.max(AGENT_LIMITS.ceilingMin, Math.round(n)))
+}
+
+export type RoomKind = 'ceiling' | 'busy' | 'memory'
+export type Room = { ok: true } | { ok: false; kind: RoomKind; why: string; short: string }
+
+const gb = (mb: number): string => `${(mb / 1024).toFixed(1)} GB`
+
+/**
+ * May one more agent start working now? Not while the person's ceiling is reached (always, even with
+ * hold-back off: it is a ceiling), nor, with hold-back on, while the Mac is busy or has no memory to
+ * spare. `now` (the person said "start it anyway") skips the Mac's checks and the ceiling alike.
+ * `why` is what the person and the Conductor are told, with the real numbers.
+ */
+export function agentRoom(input: {
+  /** Agents working now. */
+  active: number
+  /** null: no limit. */
+  ceiling: number | null
+  sample: Load & { busy?: boolean }
+  holdBack: boolean
+  /** Free memory in MB when known. */
+  freeMb?: number | null
+  now?: boolean
+}): Room {
+  if (input.now) return { ok: true }
+  const { ceiling, active, sample } = input
+  if (ceiling != null && active >= ceiling)
+    return {
+      ok: false,
+      kind: 'ceiling',
+      why: `${active} agents are working, the most at once is ${ceiling} (Settings → Advanced)`,
+      short: 'agent limit'
+    }
+  if (!input.holdBack) return { ok: true }
+  const busy = sample.busy ?? overBusyLine(sample)
+  if (busy)
+    return {
+      ok: false,
+      kind: 'busy',
+      why: `Mac busy: load ${Math.round(sample.load1)} on ${sample.cores} cores`,
+      short: 'Mac busy'
+    }
+  const free = input.freeMb
+  if (free != null && free - AGENT_LIMITS.agentRamMb < AGENT_LIMITS.ramHeadroomMb)
+    return {
+      ok: false,
+      kind: 'memory',
+      why: `Mac low on memory: ${gb(Math.max(0, free))} free, an agent needs about ${AGENT_LIMITS.agentRamMb} MB`,
+      short: 'low memory'
+    }
+  return { ok: true }
+}
+
 export interface Load {
   load1: number
   cores: number

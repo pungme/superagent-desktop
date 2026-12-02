@@ -4,7 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
-import { ACTIVE_MAX, WORKING_RULES_PROMPT } from './conductor-capacity'
+import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
@@ -76,6 +76,9 @@ export interface ConductorSession {
   slot?: { state: 'running' | 'waiting'; kind: string; ahead: number; late?: boolean; since?: number }
   /** Started while the Mac was busy: created, its brief held until the load drops. */
   queued?: boolean
+  /** Why it is held: "Mac busy: load 23 on 18 cores", low memory, or the ceiling; and the card's short word. */
+  queuedWhy?: string
+  queuedShort?: string
   /** Last used (ms). */
   updatedAt: number
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
@@ -512,11 +515,6 @@ export function buildManifest(input: {
     lines.push(
       `Overlap: ${agentName(o.a) || o.a.title} and ${agentName(o.b) || o.b.title} both change ${o.files.slice(0, 3).join(', ')}${o.files.length > 3 ? ` +${o.files.length - 3} more` : ''}.`
     )
-  const working = live.filter((x) => groupOf(x) === 'working')
-  if (working.length > ACTIVE_SOFT)
-    lines.push(
-      `Active: ${working.length} working, above the ~${ACTIVE_SOFT} that keep the Mac fast: send new work to an agent already warm in that area, or let one finish first.`
-    )
   // One line each, however many agents: the rule once, the agents after it.
   const name = (s: ConductorSession): string => agentName(s) || s.title
   const piled = live.filter((x) => (x.piled ?? 0) >= PILE_SPLIT)
@@ -555,8 +553,8 @@ export const JUDGEMENT_PROMPT = [
   'Judgement. (a) Follow-ups go to the agent already warm in that area (same topic, same files, it ' +
     'knows the code): send it there. But never pile unrelated items onto one agent: when the state ' +
     'block says "Piled" (5 or more requests since its last finished report), or the item is a new ' +
-    'topic, start a new agent for it. (b) About 4 agents working at once; the "Active" line says when ' +
-    'you are above it: route to warm agents or let one finish first. (c) Never ask the person what you ' +
+    'topic, start a new agent for it. (b) No fixed number of agents: Superagent holds a spawn only when the Mac ' +
+    'is really busy, short of memory or the person\'s ceiling is reached, and says which. (c) Never ask the person what you ' +
     'can decide yourself: which agent gets a message, whether to split, the order of work, a rename, a ' +
     'retry, a nudge, a watch. Ask only for what is theirs (a go to release, deploy, merge or send ' +
     'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
@@ -600,8 +598,6 @@ export const JUDGEMENT_PROMPT = [
 
 /** Requests on one agent since its last finished report before Main is told to split. */
 export const PILE_SPLIT = 5
-/** Working agents above which the state block says so (shared/conductor-capacity ACTIVE_MAX). */
-const ACTIVE_SOFT = ACTIVE_MAX
 
 /** What the Conductor is told about its job. The manifest follows it. */
 export function conductorPrompt(routing: ConductorRouting): string {
@@ -679,7 +675,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'brief and follow-up, tell workers to run targeted tests (the files they changed) while they iterate and the ' +
       'full suite, typecheck and e2e once at the end. An agent "waiting for a build slot" is not stuck: leave it. When the line names heavy work outside Superagent (another app\'s simulator, an xcodebuild ' +
       'from Xcode), tell the person once what it is, since only they can stop it.',
-    // 1e. Reuse warm agents, about four at most, light checks.
+    // 1e. Reuse warm agents, no fixed count (the Mac's load decides), light checks.
     WORKING_RULES_PROMPT,
     // 1f. Judgement (2026-11-30: what went wrong in one day of real use).
     JUDGEMENT_PROMPT,

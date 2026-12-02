@@ -201,7 +201,8 @@ export function startGovernor(
         .filter((b) => Date.now() - b.since >= LOAD_POLICY.showWaitMs)
         .map((b) => ({ chatId: b.chatId, kind: 'simboot', state: 'waiting' as const, since: b.since }))
     ],
-    holdBack: () => settings.holdBack
+    holdBack: () => settings.holdBack,
+    ceiling: () => (settings.maxAgents === 'none' ? null : settings.maxAgents)
   })
   ipcMain.handle('governor:settings', () => settings)
   ipcMain.handle('governor:set', (_e, next: unknown) => {

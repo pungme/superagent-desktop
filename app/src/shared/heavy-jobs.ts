@@ -8,7 +8,7 @@
  */
 
 import { shellParts } from './shell-parts'
-import { defaultSlots, overBusyLine, slotsFor, slotsUnderLoad } from './load-policy'
+import { AGENT_LIMITS, defaultSlots, overBusyLine, parseCeiling, slotsFor, slotsUnderLoad } from './load-policy'
 
 export type HeavyKind = 'typecheck' | 'build' | 'test' | 'e2e' | 'install' | 'xcode'
 
@@ -202,15 +202,21 @@ export type SlotChoice = (typeof SLOT_CHOICES)[number]
 export interface GovernorSettings {
   holdBack: boolean
   slots: 'auto' | SlotChoice | 'none'
+  /** "Most agents working at once": a safety ceiling, 2 to 30 or 'none' (load-policy.ts AGENT_LIMITS). */
+  maxAgents: number | 'none'
 }
-export const DEFAULT_GOVERNOR: GovernorSettings = { holdBack: true, slots: 'auto' }
+export const DEFAULT_GOVERNOR: GovernorSettings = {
+  holdBack: true,
+  slots: 'auto',
+  maxAgents: AGENT_LIMITS.ceilingDefault
+}
 
 /** Read back from the store: anything unknown is the default. */
 export function parseGovernor(raw: unknown): GovernorSettings {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Partial<GovernorSettings>
   const slots =
     o.slots === 'none' || SLOT_CHOICES.includes(o.slots as SlotChoice) ? o.slots! : 'auto'
-  return { holdBack: o.holdBack !== false, slots }
+  return { holdBack: o.holdBack !== false, slots, maxAgents: parseCeiling(o.maxAgents) }
 }
 
 /** Slots right now (Infinity: no limit), and whether the Conductor holds back for the load. */

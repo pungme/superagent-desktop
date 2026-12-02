@@ -4,38 +4,54 @@
  *
  *  - Reuse warm agents. About one iPhone agent and one or two desktop agents; new work goes to the one
  *    already warm in that area, a spawn is only for truly separate work.
- *  - About ACTIVE_MAX agents active at most. Above that a spawn is held (the agent exists, its brief
- *    waits) and starts by itself once one finishes (nextFromQueue's `room`), or Main routes the work to
- *    a warm agent instead.
+ *  - No fixed cap on working agents (it was 4 until 2026-12-02, "why limit to 4 agents?"). An agent
+ *    starts freely while the Mac has room; a spawn is held (the agent exists, its brief waits) only when
+ *    the Mac is really busy, short of memory, or the person's ceiling is reached (load-policy.ts
+ *    `agentRoom`, Settings → "Most agents working at once"), and starts by itself once that clears
+ *    (nextFromQueue's `room`), or Main routes the work to a warm agent instead.
  *  - Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full
  *    review are for a release.
  */
 
 import { HELD_SPAWN_RULE } from './held-spawn'
+import { AGENT_LIMITS, type RoomKind } from './load-policy'
 
-/** Agents working at once, at most. */
-export const ACTIVE_MAX = 4
 /** Warm agents per area, as a guide for the prompt. */
 export const WARM_IPHONE = 1
 export const WARM_DESKTOP = 2
 
-export function capacityDecision(input: { active: number; now?: boolean }): 'start' | 'queue' {
-  return !input.now && input.active >= ACTIVE_MAX ? 'queue' : 'start'
+/** A start or send while this many agents work, under the person's ceiling (null: no limit; default 12). */
+export function capacityDecision(input: {
+  active: number
+  now?: boolean
+  ceiling?: number | null
+}): 'start' | 'queue' {
+  const c = input.ceiling === undefined ? AGENT_LIMITS.ceilingDefault : input.ceiling
+  return !input.now && c != null && input.active >= c ? 'queue' : 'start'
 }
 
-/** Whether a held spawn may start: fewer than ACTIVE_MAX agents are working. */
-export function hasRoom(active: number): boolean {
-  return active < ACTIVE_MAX
+/** Whether a held spawn may start for the ceiling alone: fewer agents work than it allows. */
+export function hasRoom(active: number, ceiling: number | null = AGENT_LIMITS.ceilingDefault): boolean {
+  return ceiling == null || active < ceiling
 }
 
-/** The receipt Main gets when a spawn waits for room: route to a warm agent instead where it fits. */
-export function capacityReceipt(label: string, active: number, warm: string[]): string {
+/**
+ * The receipt Main gets when a spawn waits: the real reason (`why`, from agentRoom: "Mac busy: load 23 on
+ * 18 cores"), what ends the wait, and where warm agents could take the work instead.
+ */
+export function capacityReceipt(label: string, why: string, warm: string[], kind: RoomKind = 'busy'): string {
+  const ends =
+    kind === 'ceiling'
+      ? 'it starts by itself when one finishes'
+      : kind === 'memory'
+        ? 'it starts by itself when memory frees up'
+        : 'it starts by itself when the load drops'
   return (
-    `Queued: ${active} agents are already working (the most is ${ACTIVE_MAX}). ${label} is created and its brief is held; it starts by itself when one finishes. ` +
+    `Queued: ${why}. ${label} is created and its brief is held; ${ends}. ` +
     (warm.length
       ? `If this is the same area as a warm agent (${warm.slice(0, 5).join(', ')}), send it there with conductor_send_to_session and drop this one instead. `
       : '') +
-    'Tell the person in one short line; start it anyway only if they want it now.'
+    'Tell the person in one short line, with that reason; start it anyway only if they want it now.'
   )
 }
 
@@ -48,8 +64,10 @@ export const LIGHT_CHECKS_BRIEF =
 export const WORKING_RULES_PROMPT =
   `Working rules (they keep the Mac and the agents fast). Reuse warm agents: keep about ${WARM_IPHONE} iPhone agent and ` +
   `${WARM_DESKTOP - 1} to ${WARM_DESKTOP} desktop agents, and send new work to the agent already warm in that area ` +
-  'with conductor_send_to_session; start a new agent only for truly separate work. About ' +
-  `${ACTIVE_MAX} agents active at most: above that Superagent holds a spawn ("Queued") until one finishes, so route to a warm agent ` +
+  'with conductor_send_to_session; start a new agent only for truly separate work. There is no fixed number of agents: while the Mac has ' +
+  'room they all start at once. Superagent holds a spawn ("Queued") only when the Mac is really busy (the load), low on memory, or the ' +
+  'person\'s ceiling ("Most agents working at once" in Settings) is reached, and starts it by itself when that clears; its receipt says ' +
+  'which, with the numbers. Pass that reason on to the person as it is and never say a fixed number of agents is the limit; route to a warm agent ' +
   'instead whenever the work fits. ' +
   HELD_SPAWN_RULE +
   ' Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full ' +

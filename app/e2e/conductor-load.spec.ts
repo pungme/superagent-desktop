@@ -144,7 +144,7 @@ test('conductor: a spawn on a busy Mac is queued, and starts once the load drops
       task: 'HELD-BRIEF: redo the pricing page.',
       title: 'Pricing page'
     })
-    expect(held).toMatch(/^Queued: Mac busy\. #102/)
+    expect(held).toMatch(/^Queued: Mac busy: load [\d.]+ on \d+ cores(, \d+ ahead of it)?\. #102/)
     // Main's state block (what its next message carries) names the load and the queued agent.
     const list = await tool('conductor_list_sessions')
     expect(list).toContain('#102')
