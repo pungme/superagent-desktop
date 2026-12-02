@@ -21,8 +21,22 @@ function toolWords(words: string[]): string[] {
   if (w[0] === 'npx' || w[0] === 'bunx') w = w.slice(1)
   else if (PM.has(w[0]) && (w[1] === 'exec' || w[1] === 'dlx')) w = w.slice(2)
   while (w[0]?.startsWith('-')) w = w.slice(1) // npx --yes vitest
+  // Apple's tools by path (`/usr/bin/xcrun`, `…/usr/bin/swift`) and through xcrun
+  w = w.map((x, i) => (i === 0 ? x.replace(/^.*\/(xcrun|swift|xcodebuild)$/, '$1') : x))
+  if (w[0] === 'xcrun') {
+    w = w.slice(1)
+    while (w[0]?.startsWith('-')) {
+      // `xcrun -f swift` / `--find` only prints a path
+      if (w[0] === '-f' || w[0] === '--find' || w[0] === '--show-sdk-path') return []
+      w = w.slice(/^--?(?:sdk|toolchain)$/.test(w[0]) ? 2 : 1)
+    }
+    w = w.map((x, i) => (i === 0 ? x.replace(/^.*\/(swift|xcodebuild)$/, '$1') : x))
+  }
   return w
 }
+
+/** `swift package` subcommands that compile (plugins, docs, API diffs); the rest only resolve or print. */
+const SWIFT_PACKAGE_BUILDS = new Set(['plugin', 'generate-documentation', 'diagnose-api-breaking-changes'])
 
 /** The script a package manager runs: `npm run build`, `pnpm build`, `yarn test` → 'build' / 'test'. */
 function scriptOf(w: string[]): string | null {
@@ -91,7 +105,11 @@ function kindOfPart(words: string[]): HeavyKind | null {
     return w.some((x) => /^-(?:list|showsdks|version|showBuildSettings|showdestinations)$/.test(x))
       ? null
       : 'xcode'
-  if (t === 'swift' && (a === 'build' || a === 'test')) return 'xcode'
+  // SwiftPM compiles with swift-frontend like Xcode does: same cap (one at a time)
+  if (t === 'swift' && (a === 'build' || a === 'test' || a === 'run')) return 'xcode'
+  if (t === 'swift' && a === 'package')
+    return w.slice(2).some((x) => SWIFT_PACKAGE_BUILDS.has(x)) ? 'xcode' : null
+  if (t === 'swift-build' || t === 'swift-test' || t === 'swift-run') return 'xcode'
   if (t === 'fastlane') return 'xcode'
   if (t === 'tsc' || t === 'vue-tsc' || t === 'mypy') return 'typecheck'
   if (t === 'vitest' || t === 'jest' || t === 'pytest') {

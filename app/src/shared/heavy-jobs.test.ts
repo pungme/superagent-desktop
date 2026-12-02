@@ -28,7 +28,15 @@ describe('heavyKind', () => {
     ['NODE_ENV=test npx vitest run', 'test'],
     ['npx vitest run src/a.test.ts && npx vitest run', 'test'],
     ['(cd app && npm ci)', 'install'],
-    ['time npm run build', 'build']
+    ['time npm run build', 'build'],
+    ['swift build', 'xcode'],
+    ['cd Packages/Core && swift test --parallel', 'xcode'],
+    ['xcrun swift test', 'xcode'],
+    ['xcrun --sdk macosx swift build -c release', 'xcode'],
+    ['/usr/bin/xcrun -sdk iphonesimulator xcodebuild -scheme App build', 'xcode'],
+    ['/usr/bin/swift run supercut', 'xcode'],
+    ['swift package plugin --allow-writing-to-package-directory format', 'xcode'],
+    ['swift-test --filter X', 'xcode']
   ])('%s → %s', (cmd, kind) => {
     expect(heavyKind(cmd)).toBe(kind)
   })
@@ -52,7 +60,13 @@ describe('heavyKind', () => {
     "cat > notes.md <<'EOF'\nrun npm run build then npx playwright test\nEOF",
     'yarn --version',
     'make -n',
-    'npm run lint'
+    'npm run lint',
+    'swift package resolve',
+    'swift package describe',
+    'swift --version',
+    'xcrun -f swift',
+    'xcrun --show-sdk-path',
+    'xcrun simctl list devices'
   ])('%s is not heavy', (cmd) => {
     expect(heavyKind(cmd)).toBeNull()
   })

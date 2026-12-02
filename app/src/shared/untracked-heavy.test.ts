@@ -51,6 +51,17 @@ describe('untrackedHeavy', () => {
     expect(got.find((g) => g.kind === 'build')).toBeUndefined()
   })
 
+  it('counts SwiftPM builds and tests as Xcode work', () => {
+    const tc = '/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr'
+    expect(processKind(`${tc}/bin/swift-test --parallel`)).toBe('xcode')
+    expect(processKind(`${tc}/bin/swift-build -c release`)).toBe('xcode')
+    expect(processKind(`${tc}/bin/swift-run supercut`)).toBe('xcode')
+    expect(
+      processKind(`${tc}/libexec/swift/pm/swiftpm-testing-helper --test-bundle-path /x/.build/debug/CorePackageTests.xctest/Contents/MacOS/CorePackageTests`)
+    ).toBe('xcode')
+    expect(processKind('/usr/bin/swift-inspect')).toBeNull()
+  })
+
   it('skips an agent that already holds a slot', () => {
     const got = untrackedHeavy(rows, new Map([['ios', [200]]]), new Set(['ios']))
     expect(got).toEqual([])

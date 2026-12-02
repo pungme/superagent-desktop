@@ -17,7 +17,7 @@ export interface PsRow {
 }
 
 const XCODE =
-  /(?:^|\/)(?:xcodebuild|XCBBuildService|SWBBuildService|swift-frontend|swift-build|swiftc|clang(?:\+\+)?|ld|ibtool|actool)(?:\s|$)/
+  /(?:^|\/)(?:xcodebuild|XCBBuildService|SWBBuildService|swift-frontend|swift-build|swift-test|swift-run|swiftpm-testing-helper|swiftc|clang(?:\+\+)?|ld|ibtool|actool)(?:\s|$)/
 const E2E =
   /node_modules\/electron\/dist\/|Electron Helper|ms-playwright|chrome-headless-shell|headless_shell|\bplaywright\b|\bcypress\b|--headless\b/
 const TEST = /\b(?:vitest|jest|pytest|mocha)\b/

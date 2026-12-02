@@ -834,7 +834,7 @@ unique and off macOS's). Add a new key to both.
   busy: load ≥ 2.5 × cores until it falls below 1.5 × (a latch in `loadSample`); then "Heavy jobs at once while
   busy" (auto ≈ cores / 9, 2 on 18 cores), 1 at ≥ 4 × (load 89 on 18 cores was the meltdown). Always one Xcode
   build and one e2e run that opens windows (`opensWindow`: --headed/--ui/--debug, COVE_E2E_QUIET=0, cypress
-  open) at a time (`kindCaps`; a capped job does not block the queue behind it), except while the Mac is idle
+  open) at a time (`kindCaps`; a capped job does not block the queue behind it; "Xcode" includes SwiftPM since 2026-12-02: `swift build|test|run`, `swift package plugin…`, the same through `xcrun [-sdk X]`, and the process scan's `swift-test` / `swiftpm-testing-helper`, ~78 % CPU each in a supercut agent's test run), except while the Mac is idle
   (load < 1 × cores, the gate's `idle` dep: nothing waits, one past a limit per 5 s). A wait is shown on the card
   only after 10 s (`shownWaiting`), and after 2 min the job runs anyway (`late`), 10 min while the Mac is busy
   (`maxWaitBusyMs`); a job held by a one-at-a-time cap (Xcode, e2e) waits the 10 min whenever the Mac is not idle (beta.88 on the user's Mac: five iOS agents each ran "anyway" after 2 min). **Limits that hold** (2026-12-01, popover "6 of 2 in use" at load 55, 11 agents working with a
