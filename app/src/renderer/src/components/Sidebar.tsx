@@ -52,8 +52,10 @@ import {
   CONDUCTOR_HEADLINE
 } from '../lib/start-surface'
 import { applyOrder } from '../../../shared/conductor-order'
+import { FAV_SHOWN } from '../../../shared/favorites'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
+import '../assets/favorites.css'
 import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
@@ -466,6 +468,7 @@ function BranchRow({
             </span>
           )
         )}
+        {chat && !editing && <FavStar chat={chat} className="tree-star" />}
         {onRemove && (
           <button
             className="sidebar-branch-remove"
@@ -679,6 +682,7 @@ function ChatRow({
             </span>
           </span>
         )}
+        {!editing && <FavStar chat={chat} className="tree-star" />}
         <button
           className="routine-tree-run chat-tree-remove"
           title="Delete this chat"
@@ -1996,6 +2000,7 @@ function ChatsSection(): React.JSX.Element {
                   <span className="sidebar-item-name">{sessionLabel(c)}</span>
                   <span className="sidebar-chat-when">{when(c.updatedAt)}</span>
                   {/* Takes the time's place on hover, so the row does not shift. */}
+                  <FavStar chat={c} className="sidebar-chat-star" />
                   <button
                     className="sidebar-chat-remove"
                     title="Delete this chat"
@@ -2020,6 +2025,192 @@ function ChatsSection(): React.JSX.Element {
         </button>
       )}
     </ChatsDropZone>
+  )
+}
+
+/** The star of Favorites: outlined to add, filled while the chat is in it. */
+function StarGlyph({ filled, size = 13 }: { filled: boolean; size?: number }): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      width={size}
+      height={size}
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 1.9l1.85 3.75 4.15.6-3 2.92.71 4.13L8 11.36l-3.71 1.94.71-4.13-3-2.92 4.15-.6z" />
+    </svg>
+  )
+}
+
+/** Star or unstar by hand. Main says projects:changed; refreshing here as well makes it instant. */
+async function setFavorite(chatId: string, on: boolean): Promise<void> {
+  await window.cove.chatSetFavorite(chatId, on)
+  await useStore.getState().refreshChats()
+  window.dispatchEvent(new CustomEvent('cove:workspace-idle'))
+}
+
+/**
+ * The star on a row, shown on hover (and kept while the chat is a favorite only
+ * as the filled shape, so it says which way a click goes). Never opens the chat.
+ */
+function FavStar({ chat, className = '' }: { chat: Chat; className?: string }): React.JSX.Element {
+  const on = Boolean(chat.favorite)
+  return (
+    <button
+      className={`fav-star${on ? ' on' : ''} ${className}`}
+      title={on ? 'Remove from Favorites' : 'Add to Favorites'}
+      aria-label={on ? 'Remove from Favorites' : 'Add to Favorites'}
+      aria-pressed={on}
+      data-testid="fav-star"
+      onClick={(e) => {
+        e.stopPropagation()
+        void setFavorite(chat.id, !on)
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <StarGlyph filled={on} />
+    </button>
+  )
+}
+
+/**
+ * Favorites: the chats you work in, above Projects, so a long tree does not
+ * have to be walked to reach them (shared/favorites.ts). They stay in their
+ * place under Projects and Chats too. Starred by hand, or added each morning
+ * for the chats you wrote in the day before; those go again once untouched
+ * for the days set in Settings → General. Pinned chats are listed under
+ * Pinned, so not twice.
+ */
+function FavoritesSection(): React.JSX.Element | null {
+  const tree = useStore((s) => s.tree)
+  const all = useStore((s) => s.chats)
+  const setActive = useStore((s) => s.setActive)
+  const selectChat = useStore((s) => s.selectChat)
+  const unread = useStore((s) => s.unread)
+  const busy = useStore((s) => s.busy)
+  const activeChatId = useStore((s) => s.activeChatId)
+  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId)
+  const overlay = useStore((s) => s.overlay)
+  const [showAll, setShowAll] = useState(false)
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem('sidebar.favoritesCollapsed') === '1'
+  )
+  const toggleCollapsed = (): void =>
+    setCollapsed((v) => {
+      localStorage.setItem('sidebar.favoritesCollapsed', v ? '0' : '1')
+      return !v
+    })
+
+  const names = new Map<string, string>()
+  const kinds = new Map<string, string>()
+  const paths = new Map<string, string>()
+  for (const g of tree)
+    for (const w of g.workspaces) {
+      names.set(w.id, w.name)
+      kinds.set(w.id, w.kind)
+      paths.set(w.id, w.path)
+    }
+  const favs: Chat[] = []
+  for (const list of Object.values(all))
+    for (const c of list)
+      if (c.favorite && !c.pinned && !c.conductorParentId && !c.incognito) favs.push(c)
+  // Newest first by when it came in (starred, or last worked in for an added
+  // one), and fixed there: by updatedAt the list reshuffled with every reply,
+  // which is what Pinned had to stop doing.
+  favs.sort(
+    (a, b) =>
+      (b.favoriteAt ?? 0) - (a.favoriteAt ?? 0) || (a.title ?? '').localeCompare(b.title ?? '')
+  )
+  if (favs.length === 0) return null
+  const shown = showAll ? favs : favs.slice(0, FAV_SHOWN)
+
+  return (
+    <div className="sidebar-favorites" data-testid="sidebar-favorites">
+      <div className="sidebar-group-head tabs-head sidebar-chats-head sidebar-favorites-head">
+        <button
+          className="sidebar-chats-toggle"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Show favorites' : 'Hide favorites'}
+        >
+          <span className="sidebar-group-title">Favorites</span>
+          <span
+            className="sidebar-chats-caret"
+            style={{ transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+          >
+            <Chevron size={11} />
+          </span>
+          {collapsed && <span className="sidebar-chats-count">{favs.length}</span>}
+        </button>
+      </div>
+      {!collapsed &&
+        shown.map((c) => {
+          const project = names.has(c.workspaceId)
+          const byWs = all[c.workspaceId] ?? [c]
+          return (
+            <div key={c.id} className="fav-row" data-fav-chat={c.id}>
+              <PinnedRow
+                chat={c}
+                sortable={false}
+                glyph={<ChatGlyph />}
+                projectName={names.get(c.workspaceId) ?? ''}
+                projectKind={kinds.get(c.workspaceId)}
+                projectPath={paths.get(c.workspaceId)}
+                isRoot={project && isFolderRoot(byWs, c)}
+                open={
+                  c.id === activeChatId[c.workspaceId] &&
+                  (project
+                    ? c.workspaceId === activeWorkspaceId && overlay !== 'chats'
+                    : overlay === 'chats')
+                }
+                live={Boolean(busy[c.id]?.generating)}
+                background={(busy[c.id]?.background ?? 0) > 0}
+                doing={busy[c.id]?.doing}
+                unread={Boolean(unread[c.id]) || movedSinceSeen(c)}
+                onOpen={() => {
+                  if (!project) {
+                    selectChat(c.workspaceId, c.id)
+                    window.dispatchEvent(new CustomEvent('cove:open-chats'))
+                    return
+                  }
+                  setActive(c.workspaceId)
+                  selectChat(c.workspaceId, c.id)
+                }}
+              />
+              <FavStar chat={c} className="fav-row-star" />
+            </div>
+          )
+        })}
+      {!collapsed && favs.length > FAV_SHOWN && (
+        <button className="sidebar-chats-more" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? 'Show fewer' : `Show all ${favs.length}`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** A chat of its own (no project), in Favorites: a speech bubble, not Pinned's pin. */
+function ChatGlyph(): React.JSX.Element {
+  return (
+    <svg
+      className="pinned-row-glyph"
+      viewBox="0 0 16 16"
+      width="15"
+      height="15"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M2.5 4.2a1.7 1.7 0 0 1 1.7-1.7h7.6a1.7 1.7 0 0 1 1.7 1.7v5a1.7 1.7 0 0 1-1.7 1.7H7.2L4.4 13.2v-2.3h-.2a1.7 1.7 0 0 1-1.7-1.7z" />
+    </svg>
   )
 }
 
@@ -2048,9 +2239,15 @@ function PinnedRow({
   background,
   unread,
   doing,
-  onOpen
+  onOpen,
+  sortable = true,
+  glyph
 }: {
   chat: Chat
+  /** Dragged to reorder (Pinned). Favorites keep their own order. */
+  sortable?: boolean
+  /** The icon of a chat with no project (Pinned's is the pin). */
+  glyph?: React.ReactNode
   projectName: string
   /** Undefined when the project this chat belongs to couldn't be resolved
    *  (e.g. mid-refresh) — falls back to the plain chat treatment. */
@@ -2081,7 +2278,7 @@ function PinnedRow({
   // click a click.
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: `pin:${chat.id}`,
-    disabled: editing
+    disabled: editing || !sortable
   })
   // A root chat usually has no title of its own — "New chat" — so the
   // project's name is the useful label. But it can be renamed like any
@@ -2125,14 +2322,18 @@ function PinnedRow({
 
   return (
     <button
-      ref={setNodeRef}
-      style={{
-        transform: CSS.Transform.toString(transform),
-        transition,
-        opacity: isDragging ? 0.5 : 1
-      }}
-      {...attributes}
-      {...listeners}
+      ref={sortable ? setNodeRef : undefined}
+      style={
+        sortable
+          ? {
+              transform: CSS.Transform.toString(transform),
+              transition,
+              opacity: isDragging ? 0.5 : 1
+            }
+          : undefined
+      }
+      {...(sortable ? attributes : {})}
+      {...(sortable ? listeners : {})}
       className={`activity-row ${open ? 'on' : ''}`}
       data-split-chat={chat.id}
       data-split-ws={chat.workspaceId}
@@ -2163,7 +2364,7 @@ function PinnedRow({
         {projectKind ? (
           <ProjectIcon icon={projectIcon} kind={projectKind} size={18} />
         ) : (
-          <PinGlyph />
+          (glyph ?? <PinGlyph />)
         )}
         {live ? (
           <span className="activity-badge chat-tree-spinner" title="Working…" />
@@ -3274,6 +3475,7 @@ export function Sidebar(): React.JSX.Element {
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
           <PinnedShortcuts />
+          <FavoritesSection />
           <ChatsSection />
           {/* One section for everything you work in: open tabs first (their
               favicons set them apart), then projects. It used to be two — a

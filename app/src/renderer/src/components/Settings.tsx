@@ -1,6 +1,13 @@
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
 import { AGENT_CEILING_CHOICES, AGENT_LIMITS, parseCeiling } from '../../../shared/load-policy'
 import { SLEEP_CHOICES_MIN, SLEEP_KEY, sleepLabel, sleepMinutes } from '../../../shared/agent-sleep'
+import {
+  FAV_AUTO_KEY,
+  FAV_KEEP_CHOICES,
+  FAV_KEEP_KEY,
+  favAutoOn,
+  favKeepDays
+} from '../../../shared/favorites'
 import { CLEANUP_KEY } from '../lib/dictation'
 import { cue, SOUNDS_KEY } from '../lib/dictation-sounds'
 import { visiblePoll } from '../lib/sight'
@@ -100,7 +107,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
     label: 'General',
     blurb: 'How Superagent looks, where links open, and when it notifies you.',
     keywords:
-      'appearance theme dark light accent colour color icon notifications sound sleep lid awake browser links open brave chrome edge'
+      'appearance theme dark light accent colour color icon notifications sound sleep lid awake browser links open brave chrome edge favorites favourites star sidebar'
   },
   {
     id: 'agents',
@@ -1151,6 +1158,68 @@ function ClaudeCodeUpdates(): React.JSX.Element {
 }
 
 /**
+ * Favorites in the sidebar (shared/favorites.ts): whether the chats you worked
+ * in are added each day, and when an added one that sits untouched goes again.
+ * Per Mac in localStorage, mirrored to main's kv where the sweep reads it; a
+ * change is applied at once (a shorter keep prunes now).
+ */
+function FavoritesSettings(): React.JSX.Element {
+  const [auto, setAuto] = useState(() => favAutoOn(localStorage.getItem(FAV_AUTO_KEY)))
+  const [keep, setKeep] = useState(() => favKeepDays(localStorage.getItem(FAV_KEEP_KEY)))
+  const apply = (): void => {
+    // The mirror into kv is a send; the sweep is an invoke on the same channel
+    // order, so it reads the new value.
+    void window.cove.favoritesSweep()
+  }
+  return (
+    <>
+      <GroupLabel>Favorites</GroupLabel>
+      <Row
+        title="Add the chats you work in"
+        desc="Each morning, the chats you wrote in the day before are added to Favorites in the sidebar. They stay in their project too. Star a chat to add it yourself; one you take out is not added again."
+      >
+        <Toggle
+          checked={auto}
+          onChange={() => {
+            const v = !auto
+            localStorage.setItem(FAV_AUTO_KEY, v ? '1' : '0')
+            setAuto(v)
+            apply()
+          }}
+        />
+      </Row>
+      <Row
+        title="Remove added chats"
+        desc={
+          keep === 0
+            ? 'Added chats stay until you take them out. Chats you starred always stay.'
+            : `An added chat you have not written in for ${keep} days leaves Favorites. Chats you starred stay until you take them out.`
+        }
+      >
+        <select
+          className="settings-select"
+          aria-label="Remove added favorites"
+          data-testid="settings-favorites-keep"
+          value={keep}
+          onChange={(e) => {
+            const v = Number(e.target.value)
+            localStorage.setItem(FAV_KEEP_KEY, String(v))
+            setKeep(v)
+            apply()
+          }}
+        >
+          {FAV_KEEP_CHOICES.map((d) => (
+            <option key={d} value={d}>
+              {d === 0 ? 'Never' : `After ${d} days untouched`}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </>
+  )
+}
+
+/**
  * Idle agents go to sleep (shared/agent-sleep.ts): the minutes, per Mac in localStorage (mirrored
  * to main's kv, which the sleeper in companion/reaper.ts reads on every tick).
  */
@@ -2076,6 +2145,7 @@ export function Settings({
                 </div>
               </Row>
               <BrowserSettings />
+              <FavoritesSettings />
               <GroupLabel>Notifications</GroupLabel>
               <Row
                 title="When the agent finishes"

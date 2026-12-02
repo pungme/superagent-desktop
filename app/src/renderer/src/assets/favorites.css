@@ -1,0 +1,106 @@
+/* Favorites (shared/favorites.ts): the sidebar section, and the star on rows.
+   The star is the system's favorites yellow, a touch deeper in light so it holds
+   on white; outlined while it would add, filled while the chat is a favorite. */
+:root {
+  --fav-star: #ffcc33;
+}
+:root[data-theme='light'] {
+  --fav-star: #e5a50a;
+}
+
+.sidebar-favorites {
+  margin-bottom: 6px;
+}
+
+.fav-star {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    color 0.12s ease,
+    transform 0.12s ease;
+}
+.fav-star.on {
+  color: var(--fav-star);
+}
+.fav-star:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.fav-star.on:hover {
+  color: var(--fav-star);
+}
+.fav-star:active {
+  transform: scale(0.86);
+}
+.fav-star:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* In the tree the × floats over the row's end; the star sits just left of it,
+   and the name makes room for both while the pointer is on the row. */
+.chat-tree-row > .tree-star,
+.sidebar-branch > .tree-star {
+  position: absolute;
+  right: 22px;
+  top: 3px;
+}
+.chat-tree-row:hover > .tree-star,
+.sidebar-branch:hover > .tree-star {
+  opacity: 1;
+}
+.chat-tree-row:hover .chat-tree-line,
+.sidebar-branch:hover .chat-tree-line {
+  padding-right: 38px;
+}
+
+/* Chats' rows: the star and the × take the time's place together. */
+.sidebar-chat-row .sidebar-chat-star {
+  display: none;
+  margin: -2px 0;
+}
+.sidebar-chat-row:hover .sidebar-chat-star {
+  display: inline-flex;
+  opacity: 1;
+}
+
+/* A Favorites row is Pinned's row; the filled star takes the time's place on
+   hover, a sibling over the row (a button cannot hold a button). */
+.fav-row {
+  position: relative;
+}
+.fav-row + .fav-row {
+  margin-top: 2px;
+}
+.fav-row > .fav-row-star {
+  position: absolute;
+  right: 6px;
+  top: 7px;
+}
+.fav-row:hover > .fav-row-star,
+.fav-row:focus-within > .fav-row-star {
+  opacity: 1;
+}
+.fav-row:hover .activity-when,
+.fav-row:focus-within .activity-when {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fav-star {
+    transition: none;
+  }
+}

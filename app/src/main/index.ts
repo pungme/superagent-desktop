@@ -41,6 +41,7 @@ import { setBatteryProbe } from './session-git'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
 import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
+import { startFavorites, chatIsFavorite, toggleFavorite } from './favorites-schedule'
 import { copyRoot } from './live-data'
 import { lastStoreCopies, ownerLookup, startStoreCopyCleanup, type ScheduleDeps } from './store-copy-schedule'
 import { loadSample } from './conductor-load'
@@ -707,6 +708,8 @@ app.whenReady().then(async () => {
   // A conversation's simulator is in use while its agent is in a turn (sim-idle.ts).
   setSimAgentProbe((chatId) => chatIsGenerating(chatId))
   startSimCleanup()
+  // Favorites: the star over IPC and the daily sweep of chats you worked in (favorites-schedule.ts).
+  startFavorites()
   // Superagent's own leftovers in $TMPDIR (temp-cleanup.ts): scratch after 3 hours, pasted images after a
   // week, never what the Conductor's memory names, never another app's.
   startTempCleanup({
@@ -970,6 +973,11 @@ app.whenReady().then(async () => {
           pushChats()
         }
       })
+      const fav = chatIsFavorite(chatId)
+      template.push({
+        label: fav ? 'Remove from Favorites' : 'Add to Favorites',
+        click: () => toggleFavorite(chatId, !fav)
+      })
       template.push({ type: 'separator' })
       // A worktree chat's changes can be kept (squashed into the project) or
       // thrown away when you're done.
@@ -1096,6 +1104,7 @@ app.whenReady().then(async () => {
       if (ws.chatId) {
         const chatId = ws.chatId
         const pinned = Boolean(getChat(chatId)?.pinned)
+        const fav = chatIsFavorite(chatId)
         template.push(
           {
             label: pinned ? 'Unpin conversation' : 'Pin conversation',
@@ -1104,6 +1113,10 @@ app.whenReady().then(async () => {
               win.webContents.send('projects:changed', {})
               pushChats()
             }
+          },
+          {
+            label: fav ? 'Remove from Favorites' : 'Add to Favorites',
+            click: () => toggleFavorite(chatId, !fav)
           },
           {
             label: 'Clear this conversation…',

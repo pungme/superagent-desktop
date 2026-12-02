@@ -30,6 +30,7 @@ import { toProvider, type AgentProvider } from '../shared/agent-provider'
 import { broadcastToWindows } from './util'
 import { deskRoot } from './desk'
 import { readThumbnail } from './companion/attachments'
+import { ensureFavoriteColumns } from './favorites'
 import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito'
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
@@ -341,6 +342,9 @@ export function initStore(): void {
   if (chatCols8.length > 0 && !chatCols8.some((c) => c.name === 'incognito')) {
     db.exec('ALTER TABLE chats ADD COLUMN incognito INTEGER NOT NULL DEFAULT 0')
   }
+
+  // Favorites (shared/favorites.ts): the star, and the daily sweep's own marks.
+  ensureFavoriteColumns(db)
 
   const chatCols6 = db.prepare('PRAGMA table_info(chats)').all() as { name: string }[]
   if (chatCols6.length > 0 && !chatCols6.some((c) => c.name === 'pinnedAt')) {
@@ -800,11 +804,14 @@ export interface ChatRow {
   cwd: string | null
   /** 1 for a chat that is deleted when it ends and never reaches the phone. */
   incognito?: number
+  /** Favorites (shared/favorites.ts): 0 no, 1 starred by hand, 2 added by the daily sweep. */
+  favorite?: number
+  favoriteAt?: number | null
 }
 
 export function getChat(chatId: string): ChatRow | undefined {
   const row = stmt(
-    'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito FROM chats WHERE id = ?'
+    'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt FROM chats WHERE id = ?'
   ).get(chatId) as ChatRow | undefined
   return row ? { ...row, provider: toProvider(row.provider) } : undefined
 }
@@ -1063,7 +1070,7 @@ export function listAllChats(): ChatRow[] {
   return (
     db
       .prepare(
-        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
+        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
       )
       .all() as ChatRow[]
   ).map((row) => ({ ...row, provider: toProvider(row.provider) }))
@@ -2682,7 +2689,7 @@ function registerStoreIpcTail(): void {
         // pending comes from kv, where BOTH clients write it — the window used
         // to read only its own localStorage copy, so a chat the phone created
         // was invisible in the sidebar until the next launch.
-        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito,
+        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt,
                 ticketNumber, conductorParentId, conductorClosedAt,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
@@ -2714,7 +2721,7 @@ function registerStoreIpcTail(): void {
   ipcMain.handle('chat:listAll', () =>
     db
       .prepare(
-        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito,
+        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, conductorParentId,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
          FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC`

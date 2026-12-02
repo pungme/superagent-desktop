@@ -228,6 +228,10 @@ export interface Chat {
   cwd: string | null
   /** 1 for an incognito chat: not on the phone, deleted when it ends. */
   incognito?: number
+  /** Favorites: 0 no, 1 starred by hand, 2 added by the daily sweep (shared/favorites.ts). */
+  favorite?: number
+  /** Starred at, or for an auto one the last time you worked in it; orders the section. */
+  favoriteAt?: number | null
   /** Conductor: the session number (#101…) of a chat connected to a project's Main, when it has one. */
   ticketNumber?: number | null
   /** The Main chat it is connected to; null when it is not. */
@@ -852,6 +856,10 @@ export interface CoveApi {
   chatSetNow: (chatId: string, text: string) => Promise<boolean>
   /** Save the Pinned section's order, top first. */
   chatReorderPinned: (chatIds: string[]) => Promise<void>
+  /** Star or unstar a chat in Favorites by hand (shared/favorites.ts). */
+  chatSetFavorite: (chatId: string, on: boolean) => Promise<boolean>
+  /** Apply the Favorites settings now (prune, and add yesterday's if not done today). */
+  favoritesSweep: () => Promise<boolean>
   /** Reorder a conversation within its project. */
   chatMove: (chatId: string, toIndex: number) => Promise<boolean>
   /** Messages mentioning `query` across every conversation, newest first. */
@@ -2080,6 +2088,8 @@ const cove: CoveApi = {
   simSetCrashDialogsHidden: (hide) => ipcRenderer.invoke('sim:crash-dialogs-set', hide),
   chatSetNow: (chatId, text) => ipcRenderer.invoke('chat:setNow', chatId, text),
   chatReorderPinned: (chatIds) => ipcRenderer.invoke('chat:reorder-pinned', chatIds),
+  chatSetFavorite: (chatId, on) => ipcRenderer.invoke('chat:favorite', chatId, on),
+  favoritesSweep: () => ipcRenderer.invoke('favorites:sweep'),
   chatMove: (chatId, toIndex) => ipcRenderer.invoke('chat:move', chatId, toIndex),
   chatSearch: (query, limit) => ipcRenderer.invoke('chat:search', query, limit),
   chatCreate: (workspaceId, cwd, incognito) =>
