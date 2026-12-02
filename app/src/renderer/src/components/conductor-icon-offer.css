@@ -1,0 +1,68 @@
+/* The Conductor's icon offer above Main's message box (ConductorIconOffer.tsx). */
+.cio {
+  flex: 0 0 auto;
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  color: var(--text-primary);
+  font-size: 12.5px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: cio-in 140ms ease-out;
+}
+@keyframes cio-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.cio-line {
+  color: var(--text-secondary, var(--text-primary));
+  line-height: 1.35;
+}
+.cio-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cio-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 5px;
+  border-radius: 12px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cio-opt:hover,
+.cio-opt:focus-visible {
+  background: var(--hover);
+  border-color: var(--accent, #4c8dff);
+  outline: none;
+}
+.cio-img {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: block;
+}
+.cio-skip {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-secondary, inherit);
+  font: inherit;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.cio-skip:hover {
+  background: var(--hover);
+}

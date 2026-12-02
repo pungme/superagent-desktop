@@ -47,7 +47,7 @@ import { loadSample } from './conductor-load'
 import { simBootCap } from '../shared/load-policy'
 import { registerPerfIpc } from './perf-watch'
 import { basename } from 'path'
-import { rmSync, writeFileSync } from 'fs'
+import { readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { SHARED_BROWSER_PARTITION, broadcastToWindows } from './util'
 import { execFile } from 'child_process'
@@ -82,6 +82,7 @@ import {
   kvDel
 } from './store'
 import { detectProjectIcon, iconFromPickedFile, iconKvKey, DetectedIcon } from './project-icon'
+import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
@@ -1629,6 +1630,59 @@ ipcMain.handle('project:set-icon', async (e, workspaceId: string) => {
 
 ipcMain.handle('project:clear-icon-override', (_e, workspaceId: string) => {
   kvDel(iconKvKey(workspaceId))
+})
+
+/**
+ * The Conductor's offer of an icon for a project that only has the generic folder (shared/
+ * project-icon-suggest.ts). `project:icon-offer` answers what the three are made from, or null when
+ * there is nothing to offer: the person set an icon, the project has a real one, it was offered
+ * before (picked or skipped), or it has no Conductor. Never overwrites an icon the person set.
+ */
+const iconOfferKey = (id: string): string => `iconOffer:${id}`
+const readHead = (path: string, max: number): string => {
+  try {
+    return readFileSync(path, 'utf8').slice(0, max)
+  } catch {
+    return ''
+  }
+}
+ipcMain.handle('project:icon-offer', (_e, workspaceId: string) => {
+  if (typeof workspaceId !== 'string') return null
+  const db = getDb()
+  if (!getConductor(db, workspaceId)) return null
+  if (kvGet(iconOfferKey(workspaceId)) || kvGet(iconKvKey(workspaceId))) return null
+  const ws = db.prepare('SELECT name, path FROM workspaces WHERE id = ?').get(workspaceId) as
+    | { name: string; path: string }
+    | undefined
+  if (!ws) return null
+  const found = detectProjectIcon(ws.path)
+  if (!isGenericIcon(found)) return null
+  const titles = (
+    db
+      .prepare(
+        'SELECT title FROM chats WHERE workspaceId = ? AND title IS NOT NULL ORDER BY updatedAt DESC LIMIT 30'
+      )
+      .all(workspaceId) as { title: string }[]
+  ).map((r) => r.title)
+  const docs = [
+    readHead(join(ws.path, 'README.md'), 2500),
+    readHead(join(ws.path, 'CLAUDE.md'), 2500)
+  ].join('\n')
+  return { name: ws.name, docs, titles, path: ws.path }
+})
+
+ipcMain.handle('project:icon-offer-pick', (_e, workspaceId: string, dataUri: unknown) => {
+  if (typeof workspaceId !== 'string' || !okIconPng(dataUri)) return false
+  // An icon the person set (or an earlier pick) is never replaced.
+  if (kvGet(iconKvKey(workspaceId))) return false
+  kvSet(iconKvKey(workspaceId), dataUri)
+  kvSet(iconOfferKey(workspaceId), 'picked')
+  broadcastToWindows('projects:changed', {})
+  return true
+})
+
+ipcMain.handle('project:icon-offer-skip', (_e, workspaceId: string) => {
+  if (typeof workspaceId === 'string') kvSet(iconOfferKey(workspaceId), 'skipped')
 })
 
 process.on('uncaughtException', (err) => {

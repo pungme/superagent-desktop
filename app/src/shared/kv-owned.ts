@@ -23,7 +23,9 @@ const OWNED = [
   'cove.partitions-merged',
   // Each conversation's browser (external-browser.ts). The window's copy used to be written back
   // over main's at every start, so a chat moved back to the built-in browser returned to Brave.
-  'browser:'
+  'browser:',
+  // The Conductor's one-time icon offer (main/index.ts project:icon-offer): picked or skipped.
+  'iconOffer:'
 ]
 
 export function isMainOwnedKey(key: string): boolean {

@@ -1022,6 +1022,13 @@ export interface CoveApi {
   ) => Promise<DetectedIcon | { source: 'custom'; dataUri: string } | null>
   /** Opens a file picker and sets it as the project's icon override. */
   setProjectIcon: (workspaceId: string) => Promise<string | null>
+  /** The Conductor's icon offer: what the three options come from, or null when none is due. */
+  projectIconOffer: (
+    workspaceId: string
+  ) => Promise<{ name: string; docs: string; titles: string[]; path: string } | null>
+  /** Takes a PNG the person picked from the offer; false when an icon is already set. */
+  projectIconOfferPick: (workspaceId: string, dataUri: string) => Promise<boolean>
+  projectIconOfferSkip: (workspaceId: string) => Promise<void>
   /** Reverts to the detected icon (favicon/app icon/glyph), dropping any override. */
   clearProjectIconOverride: (workspaceId: string) => Promise<void>
   /** Clears HTTP/code caches and service workers; never cookies or site data. */
@@ -2139,6 +2146,10 @@ const cove: CoveApi = {
   projectIcon: (workspaceId, path, force) =>
     ipcRenderer.invoke('project:icon', workspaceId, path, force === true),
   setProjectIcon: (workspaceId) => ipcRenderer.invoke('project:set-icon', workspaceId),
+  projectIconOffer: (workspaceId) => ipcRenderer.invoke('project:icon-offer', workspaceId),
+  projectIconOfferPick: (workspaceId, dataUri) =>
+    ipcRenderer.invoke('project:icon-offer-pick', workspaceId, dataUri),
+  projectIconOfferSkip: (workspaceId) => ipcRenderer.invoke('project:icon-offer-skip', workspaceId),
   clearProjectIconOverride: (workspaceId) =>
     ipcRenderer.invoke('project:clear-icon-override', workspaceId),
   clearBrowserCaches: () => ipcRenderer.invoke('app:clear-browser-caches'),

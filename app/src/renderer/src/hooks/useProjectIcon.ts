@@ -90,6 +90,16 @@ function fetchIcon(
   return p
 }
 
+/** A project's icon was set here (the Conductor's offer): show it everywhere at once. */
+export function applyProjectIcon(workspaceId: string, path: string, dataUri: string): void {
+  const icon: ProjectIconState = { source: 'custom', dataUri }
+  remember(`${workspaceId}|${path}`, icon)
+  fetched.add(`${workspaceId}|${path}`)
+  window.dispatchEvent(
+    new CustomEvent('cove:project-icon-set', { detail: { workspaceId, path, icon } })
+  )
+}
+
 export function useProjectIcon(workspaceId: string, path: string, kind: string): ProjectIconState {
   const key = `${workspaceId}|${path}`
   const [icon, setIcon] = useState<ProjectIconState>(() =>
@@ -116,7 +126,13 @@ export function useProjectIcon(workspaceId: string, path: string, kind: string):
     // every FORCE_GAP_MS for the project, however many rows show it and agents finish).
     const onIdle = idleFor(workspaceId, () => mayForce(key) && refresh(true))
     window.addEventListener('cove:workspace-idle', onIdle)
+    const onSet = (e: Event): void => {
+      const d = (e as CustomEvent<{ workspaceId: string; icon: ProjectIconState }>).detail
+      if (alive && d.workspaceId === workspaceId) setIcon(d.icon)
+    }
+    window.addEventListener('cove:project-icon-set', onSet)
     return () => {
+      window.removeEventListener('cove:project-icon-set', onSet)
       alive = false
       window.removeEventListener('cove:workspace-idle', onIdle)
     }
