@@ -10,9 +10,11 @@ import {
 import { agentRef, type ConductorSession } from '../../../shared/conductor'
 import './agent-state-menu.css'
 import './agent-groups.css'
+import './delete-agent.css'
+import { deleteAgent, deleteTip } from '../lib/delete-agent'
 
 export type GroupMenuTarget =
-  | { kind: 'card'; s: ConductorSession; x: number; y: number }
+  | { kind: 'card'; s: ConductorSession; x: number; y: number; running?: boolean }
   | { kind: 'group'; g: AgentGroup; x: number; y: number; rename?: boolean }
 
 /**
@@ -100,7 +102,7 @@ export function AgentGroupMenu({
     key: string,
     label: string,
     act: () => void,
-    opts: { on?: boolean; hint?: string; danger?: boolean } = {}
+    opts: { on?: boolean; hint?: string; danger?: boolean; off?: string } = {}
   ): React.JSX.Element => (
     <button
       key={key}
@@ -108,7 +110,9 @@ export function AgentGroupMenu({
       role="menuitem"
       className={`asm-item${opts.on ? ' on' : ''}${opts.danger ? ' agm-danger' : ''}`}
       data-testid={`agent-group-${key}`}
-      onClick={act}
+      aria-disabled={opts.off ? true : undefined}
+      title={opts.off}
+      onClick={opts.off ? undefined : act}
     >
       <span className="asm-check" aria-hidden="true">
         {opts.on ? '✓' : ''}
@@ -117,6 +121,18 @@ export function AgentGroupMenu({
       {opts.hint && <span className="asm-hint">{opts.hint}</span>}
     </button>
   )
+
+  // Delete Agent… (the card's own Delete, lib/delete-agent.ts): off with the reason while it runs.
+  const deleteItem = (sess: ConductorSession, running: boolean): React.JSX.Element =>
+    item(
+      'delete-agent',
+      'Delete Agent…',
+      () => {
+        onClose()
+        void deleteAgent(workspaceId, sess.chatId)
+      },
+      { danger: true, ...(running ? { off: deleteTip(true), hint: 'running' } : {}) }
+    )
 
   let body: React.ReactNode
   if (naming) {
@@ -137,7 +153,9 @@ export function AgentGroupMenu({
         }}
       >
         <label>
-          {naming === 'new' ? `New group for ${target.kind === 'card' ? agentRef(target.s) : ''}` : 'Rename group'}
+          {naming === 'new'
+            ? `New group for ${target.kind === 'card' ? agentRef(target.s) : ''}`
+            : 'Rename group'}
           <input
             autoFocus
             value={name}
@@ -152,15 +170,26 @@ export function AgentGroupMenu({
         </label>
         {why && <span className="agm-why">{why}</span>}
         <span className="asm-note-row">
-          <button type="button" className="asm-ghost" onClick={() => (target.kind === 'group' && target.rename ? onClose() : setNaming(null))}>
+          <button
+            type="button"
+            className="asm-ghost"
+            onClick={() => (target.kind === 'group' && target.rename ? onClose() : setNaming(null))}
+          >
             {target.kind === 'group' && target.rename ? 'Cancel' : 'Back'}
           </button>
-          <button type="submit" className="asm-go" data-testid="agent-group-save" disabled={!name.trim()}>
+          <button
+            type="submit"
+            className="asm-go"
+            data-testid="agent-group-save"
+            disabled={!name.trim()}
+          >
             {naming === 'new' ? 'Create' : 'Save'}
           </button>
         </span>
       </form>
     )
+  } else if (target.kind === 'card' && target.s.status === 'closed') {
+    body = deleteItem(target.s, !!target.running)
   } else if (target.kind === 'card') {
     const mine = groupOfAgent(groups, target.s.chatId)
     body = (
@@ -170,7 +199,10 @@ export function AgentGroupMenu({
           item(
             `move-${g.id}`,
             g.name,
-            () => (g.id === mine?.id ? onClose() : void run({ kind: 'add', id: g.id, members: [target.s.chatId] })),
+            () =>
+              g.id === mine?.id
+                ? onClose()
+                : void run({ kind: 'add', id: g.id, members: [target.s.chatId] }),
             { on: g.id === mine?.id, hint: `${g.members.length}` }
           )
         )}
@@ -179,10 +211,14 @@ export function AgentGroupMenu({
           setNaming('new')
         })}
         {mine &&
-          item('remove', `Remove from ${mine.name}`, () =>
-            void run({ kind: 'remove', members: [target.s.chatId] })
+          item(
+            'remove',
+            `Remove from ${mine.name}`,
+            () => void run({ kind: 'remove', members: [target.s.chatId] })
           )}
         {why && <span className="agm-why">{why}</span>}
+        <div className="agm-sep" role="separator" />
+        {deleteItem(target.s, !!target.running)}
       </>
     )
   } else {
@@ -210,7 +246,7 @@ export function AgentGroupMenu({
       ref={pop}
       className="asm-pop agm-pop"
       role="menu"
-      aria-label={target.kind === 'card' ? 'Move to group' : 'Group'}
+      aria-label={target.kind === 'card' ? 'Agent' : 'Group'}
       data-testid="agent-group-menu"
       style={{
         left: at ? at.x : -999,

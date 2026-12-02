@@ -94,6 +94,7 @@ import {
   plain
 } from '../lib/keyboard'
 import './keyboard.css'
+import { DeleteAgentButton } from './DeleteAgentButton'
 import {
   answerDone,
   HOLD_MS,
@@ -1063,12 +1064,13 @@ export function ConductorPanel({
   const sectionAt = (x: ConductorSession): ListSection =>
     sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id)
   const inCustom = (x: ConductorSession): boolean => sectionAt(x).startsWith('group:')
-  // Right-click on a card: Move to group… / New group… (never on a closed agent).
+  // Right-click on a card: Move to group… / New group… (never on a closed agent), and Delete Agent….
   const cardMenu = (s: ConductorSession) => (e: React.MouseEvent): void => {
-    if (s.status === 'closed') return
     e.preventDefault()
     e.stopPropagation()
-    setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY })
+    const running =
+      groupSessions([s])[0]?.key === 'working' || !!busy[s.chatId]?.turnActive
+    setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY, running })
   }
   // A card's row is a drag source onto a group header (or a state header: out of its group).
   const dragProps = (s: ConductorSession): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } =>
@@ -1274,6 +1276,12 @@ export function ConductorPanel({
             )}
           </span>
         </button>
+        <DeleteAgentButton
+          workspaceId={workspaceId}
+          s={s}
+          running={grp === 'working' || !!b?.turnActive}
+          variant="card"
+        />
         <AgentStateMenu workspaceId={workspaceId} s={s} />
         {ask && s.approval && (
           <span className="cr-ask-btns compact" data-testid="conductor-approval">
@@ -1903,44 +1911,13 @@ export function ConductorPanel({
                 </svg>
               </button>
               <AgentStateMenu workspaceId={workspaceId} s={s} variant="bar" />
-              {(() => {
-                const running = working || !!busy[s.chatId]?.turnActive
-                const can = s.ticket != null
-                return (
-                  <button
-                    className="cr-act quiet-danger"
-                    data-tip={
-                      running
-                        ? 'Running now: stop it first, then it can be deleted'
-                        : 'Delete agent (it asks first, and you can undo)'
-                    }
-                    aria-label="Delete agent"
-                    data-testid="conductor-delete"
-                    disabled={running || !can}
-                    onClick={() =>
-                      void window.cove.conductorBulkStart(workspaceId, {
-                        kind: 'numbers',
-                        tickets: [s.ticket as number]
-                      })
-                    }
-                  >
-                    <svg
-                      viewBox="0 0 16 16"
-                      width="13"
-                      height="13"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.6 8a1 1 0 0 0 1 .9h4.8a1 1 0 0 0 1-.9l.6-8M6.8 7v4M9.2 7v4" />
-                    </svg>
-                  </button>
-                )
-              })()}
             </>
           )}
+          <DeleteAgentButton
+            workspaceId={workspaceId}
+            s={s}
+            running={working || !!busy[s.chatId]?.turnActive}
+          />
         </span>
       </div>
     )

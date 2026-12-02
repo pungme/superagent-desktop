@@ -95,6 +95,7 @@ import {
   markContextLost,
   agentBus,
   findSessionByChat,
+  stopAgent,
   setTurnPrefixProbe,
   agentPidsOf,
   listSessions as listAgentSessions
@@ -604,7 +605,12 @@ app.whenReady().then(async () => {
   // Old finished agents: looked at once a day while the Mac is idle and calm (never at launch, never
   // in a test run).
   startConductorCleanup({
-    busy: (id) => chatIsGenerating(id) || findSessionByChat(id) !== undefined
+    busy: (id) => chatIsGenerating(id) || findSessionByChat(id) !== undefined,
+    working: (id) => chatIsGenerating(id) || backgroundOfChat(id) > 0,
+    sleep: (id) => {
+      const s = findSessionByChat(id)
+      if (s) stopAgent(s.id, 'asleep: before delete', { quiet: true })
+    }
   })
   registerContactsIpc()
   registerCtxMenuIpc()

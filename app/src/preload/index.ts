@@ -1630,6 +1630,12 @@ export interface CoveApi {
   /** The person's answer to that confirmation: the ids ticked, or null when cancelled. */
   conductorBulkAnswer: (requestId: string, ticked: string[] | null) => Promise<boolean>
   conductorBulkUndo: (batchId: string) => Promise<boolean>
+  /** One agent's Delete from its card; `choice` answers the unmerged question. */
+  conductorDeleteOne: (
+    workspaceId: string,
+    chatId: string,
+    choice?: import('../main/conductor-bulk-flow').OneChoice
+  ) => Promise<import('../main/conductor-bulk-flow').OneResult>
   onConductorBulkAsk: (cb: (p: BulkAsk) => void) => () => void
   onConductorBulkEvent: (cb: (e: BulkEvent) => void) => () => void
   /** Saves the Conductors' order (project ids, first to last): sidebar, ⌥⌘↑/↓, ⌘1–9, the phone. */
@@ -2479,6 +2485,8 @@ const cove: CoveApi = {
   conductorBulkStart: (ws, filter) => ipcRenderer.invoke('conductor:bulk-start', ws, filter),
   conductorBulkAnswer: (id, ticked) => ipcRenderer.invoke('conductor:bulk-answer', id, ticked),
   conductorBulkUndo: (id) => ipcRenderer.invoke('conductor:bulk-undo', id),
+  conductorDeleteOne: (ws, chatId, choice) =>
+    ipcRenderer.invoke('conductor:delete-one', ws, chatId, choice),
   onConductorBulkAsk: (cb) => subscribe('conductor:bulk-ask', (p) => cb(p as BulkAsk)),
   onConductorBulkEvent: (cb) => subscribe('conductor:bulk-event', (p) => cb(p as BulkEvent)),
   onConductorChanged: (cb) =>

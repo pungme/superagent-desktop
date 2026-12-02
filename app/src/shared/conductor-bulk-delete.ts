@@ -17,6 +17,8 @@ export type BulkFilter =
   | { kind: 'closed' }
   | { kind: 'closed-before'; before: number }
   | { kind: 'numbers'; tickets: number[] }
+  /** Agents by chat id: the card's own Delete (one agent, ticket or not). */
+  | { kind: 'chats'; ids: string[] }
 
 export interface BulkRow {
   chatId: string
@@ -31,6 +33,10 @@ export function selectRows<T extends BulkRow>(
   filter: BulkFilter,
   exempt: ReadonlySet<string> = new Set()
 ): { picked: T[]; missing: number[] } {
+  if (filter.kind === 'chats') {
+    const want = new Set(filter.ids)
+    return { picked: rows.filter((r) => want.has(r.chatId)), missing: [] }
+  }
   if (filter.kind === 'numbers') {
     const want = new Set(filter.tickets)
     const picked = rows.filter((r) => r.ticket != null && want.has(r.ticket))
@@ -211,7 +217,8 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n =
 
 /** The confirmation's headline: "Delete 31 closed agents?" */
 export function bulkTitle(count: number, filter: BulkFilter | null): string {
-  if (filter?.kind === 'numbers') return `Delete ${plural(count, 'agent')}?`
+  if (filter?.kind === 'numbers' || filter?.kind === 'chats')
+    return `Delete ${plural(count, 'agent')}?`
   return `Delete ${plural(count, 'closed agent')}?`
 }
 

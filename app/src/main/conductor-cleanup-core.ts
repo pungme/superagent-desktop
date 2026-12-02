@@ -868,7 +868,8 @@ export async function planBulk(
   const all = bulkCandidates(db, workspaceId)
   const rows = all.map((c) => ({ ...c, running: deps.isRunning(c.chatId) }))
   // The bulk filters never take a pinned chat; naming one by its number does.
-  const pool = filter.kind === 'numbers' ? rows : rows.filter((r) => !r.pinned)
+  const pool =
+    filter.kind === 'numbers' || filter.kind === 'chats' ? rows : rows.filter((r) => !r.pinned)
   const { picked, missing } = selectRows(pool, filter, exempt)
   const ctx = await bulkContext(db, picked, deps)
   const items: BulkItem[] = []
@@ -928,7 +929,9 @@ export async function applyBulk(
   workspaceId: string,
   ids: string[],
   force: ReadonlySet<string>,
-  deps: Deps
+  deps: Deps,
+  /** Only the chat goes for these: their folder and branch stay (the card's "Delete, Keep Branch"). */
+  keepFolder: ReadonlySet<string> = new Set()
 ): Promise<BulkResult> {
   const now = deps.now()
   const want = new Set(ids)
@@ -965,7 +968,7 @@ export async function applyBulk(
     }
     // A folder that is not the agent's own (the project's checkout, shared by every read-only agent)
     // is never removed, reset or cleaned, whatever the verdict said.
-    if (sharesProjectFolder(c, ctx.projects)) folder = false
+    if (sharesProjectFolder(c, ctx.projects) || keepFolder.has(c.chatId)) folder = false
     if (folder) {
       if (
         !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))

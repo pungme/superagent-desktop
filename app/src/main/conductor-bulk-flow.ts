@@ -19,7 +19,15 @@ export const UNDO_MS = 8_000
 export const ASK_TIMEOUT_MS = 10 * 60_000
 
 export type BulkEvent =
-  | { type: 'pending'; workspaceId: string; batchId: string; ids: string[]; ms: number }
+  | {
+      type: 'pending'
+      workspaceId: string
+      batchId: string
+      ids: string[]
+      ms: number
+      /** One agent: its name, for "Deleting WD-299 Backend latency fix…". */
+      label?: string
+    }
   | {
       type: 'done'
       workspaceId: string
@@ -27,7 +35,29 @@ export type BulkEvent =
       undone: boolean
       removed: number
       kept: number
+      label?: string
     }
+
+/** What the card's own Delete may say about an agent with commits not on main. */
+export type OneChoice = 'merge' | 'keep' | 'discard'
+
+/** The answer to one card's Delete, for the window. */
+export type OneResult =
+  /** Nothing in the way: hidden now, an Undo toast, deleted after it. */
+  | { kind: 'started' }
+  /** Something that needs a look (unsaved files, an unreadable folder…): the confirmation card is up. */
+  | { kind: 'asked' }
+  /** Commits not on main: the window asks merge & delete / keep branch / discard. */
+  | {
+      kind: 'choose'
+      title: string
+      ticket: number | null
+      unmerged: number | null
+      branch: string | null
+    }
+  | { kind: 'running' }
+  | { kind: 'gone' }
+  | { kind: 'failed'; why: string }
 
 export interface FlowDeps {
   plan: (workspaceId: string, filter: BulkFilter) => Promise<BulkPlan>
@@ -38,37 +68,58 @@ export interface FlowDeps {
     filter: BulkFilter
     plan: BulkPlan
   }) => Promise<string[] | null>
-  apply: (workspaceId: string, ids: string[], force: ReadonlySet<string>) => Promise<BulkResult>
+  apply: (
+    workspaceId: string,
+    ids: string[],
+    force: ReadonlySet<string>,
+    keepFolder?: ReadonlySet<string>
+  ) => Promise<BulkResult>
   announce: (e: BulkEvent) => void
+  /** Its branch's commits not on main and the branch name, for the choice (null when unknown). */
+  unmergedOf?: (chatId: string) => Promise<{ unmerged: number | null; branch: string | null }>
+  /**
+   * Before one card's Delete: 'working' when it really works (a turn, background tasks), else its
+   * idle process (awake, doing nothing) is put to sleep so the plan does not read it as running.
+   */
+  prepare?: (chatId: string) => 'working' | 'ready'
+  /** Lands its branch on main (the close flow's merge). */
+  merge?: (
+    workspaceId: string,
+    chatId: string
+  ) => Promise<{ ok: true } | { ok: false; why: string }>
   undoMs?: number
 }
 
 export interface BulkFlow {
   /** Runs one request to its end and says what happened, in a line for the Conductor. */
   start: (workspaceId: string, filter: BulkFilter) => Promise<string>
+  /**
+   * One agent's Delete from its card. Answers at once (the Undo window runs on); `choice` is the
+   * person's answer to the unmerged question.
+   */
+  deleteOne: (workspaceId: string, chatId: string, choice?: OneChoice) => Promise<OneResult>
   /** The Undo toast: true when a batch was waiting and is cancelled. */
   undo: (batchId: string) => boolean
 }
+
+const nameOf = (i: { title: string; ticket: number | null }): string =>
+  i.title || (i.ticket != null ? `#${i.ticket}` : 'agent')
 
 export function createBulkFlow(d: FlowDeps): BulkFlow {
   let seq = 0
   const waiting = new Map<string, () => void>()
 
-  const start = async (workspaceId: string, filter: BulkFilter): Promise<string> => {
-    const plan = await d.plan(workspaceId, filter)
-    const missing = plan.missing.length ? ` (no agent #${plan.missing.join(', #')})` : ''
-    if (!plan.items.length) return `Nothing to delete: no agent matches${missing}.`
-    if (!plan.items.some((i) => i.outcome !== 'refuse'))
-      return `Nothing deleted: every agent that matches is running${missing}.`
-    const requestId = `bulk-${Date.now().toString(36)}-${++seq}`
-    const ticked = await d.ask({ requestId, workspaceId, filter, plan })
-    if (ticked === null) return 'The person did not confirm: nothing was deleted.'
-    const force = new Set(ticked)
-    const ids = willGo(plan, force).map((i) => i.chatId)
-    if (!ids.length) return 'The person confirmed no agent: nothing was deleted.'
-    const batchId = `${requestId}-b`
+  /** Hide, wait out the Undo window, then delete (judged again). */
+  const run = async (
+    workspaceId: string,
+    batchId: string,
+    ids: string[],
+    force: ReadonlySet<string>,
+    keepFolder?: ReadonlySet<string>,
+    label?: string
+  ): Promise<string> => {
     const ms = d.undoMs ?? UNDO_MS
-    d.announce({ type: 'pending', workspaceId, batchId, ids, ms })
+    d.announce({ type: 'pending', workspaceId, batchId, ids, ms, ...(label ? { label } : {}) })
     const undone = await new Promise<boolean>((resolve) => {
       const t = setTimeout(() => {
         waiting.delete(batchId)
@@ -81,19 +132,113 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
       })
     })
     if (undone) {
-      d.announce({ type: 'done', workspaceId, batchId, undone: true, removed: 0, kept: 0 })
+      d.announce({
+        type: 'done',
+        workspaceId,
+        batchId,
+        undone: true,
+        removed: 0,
+        kept: 0,
+        ...(label ? { label } : {})
+      })
       return bulkResultLine({ removed: 0, kept: [], undone: true })
     }
-    const r = await d.apply(workspaceId, ids, force)
+    const r = keepFolder?.size
+      ? await d.apply(workspaceId, ids, force, keepFolder)
+      : await d.apply(workspaceId, ids, force)
     d.announce({
       type: 'done',
       workspaceId,
       batchId,
       undone: false,
       removed: r.removed.length,
-      kept: r.kept.length
+      kept: r.kept.length,
+      ...(label ? { label } : {})
     })
     return bulkResultLine({ removed: r.removed.length, kept: r.kept })
+  }
+
+  const confirmThenRun = async (
+    workspaceId: string,
+    filter: BulkFilter,
+    plan: BulkPlan
+  ): Promise<string> => {
+    const requestId = `bulk-${Date.now().toString(36)}-${++seq}`
+    const ticked = await d.ask({ requestId, workspaceId, filter, plan })
+    if (ticked === null) return 'The person did not confirm: nothing was deleted.'
+    const force = new Set(ticked)
+    const ids = willGo(plan, force).map((i) => i.chatId)
+    if (!ids.length) return 'The person confirmed no agent: nothing was deleted.'
+    const one = plan.items.length === 1 ? nameOf(plan.items[0]) : undefined
+    return run(workspaceId, `${requestId}-b`, ids, force, undefined, one)
+  }
+
+  const start = async (workspaceId: string, filter: BulkFilter): Promise<string> => {
+    const plan = await d.plan(workspaceId, filter)
+    const missing = plan.missing.length ? ` (no agent #${plan.missing.join(', #')})` : ''
+    if (!plan.items.length) return `Nothing to delete: no agent matches${missing}.`
+    if (!plan.items.some((i) => i.outcome !== 'refuse'))
+      return `Nothing deleted: every agent that matches is running${missing}.`
+    return confirmThenRun(workspaceId, filter, plan)
+  }
+
+  const quietly = (p: Promise<unknown>): void => void p.catch(() => undefined)
+
+  const deleteOne = async (
+    workspaceId: string,
+    chatId: string,
+    choice?: OneChoice
+  ): Promise<OneResult> => {
+    const filter: BulkFilter = { kind: 'chats', ids: [chatId] }
+    if (d.prepare?.(chatId) === 'working') return { kind: 'running' }
+    let plan = await d.plan(workspaceId, filter)
+    let item = plan.items[0]
+    if (!item) return { kind: 'gone' }
+    if (item.outcome === 'refuse') return { kind: 'running' }
+    const batch = (): string => `one-${Date.now().toString(36)}-${++seq}`
+    const label = nameOf(item)
+    if (item.outcome === 'go') {
+      quietly(run(workspaceId, batch(), [chatId], new Set(), undefined, label))
+      return { kind: 'started' }
+    }
+    if (item.reason !== 'unmerged') {
+      // Unsaved files, an unreadable folder, edits in the project folder: the card that lists them.
+      quietly(confirmThenRun(workspaceId, filter, plan))
+      return { kind: 'asked' }
+    }
+    if (!choice) {
+      const g = (await d.unmergedOf?.(chatId).catch(() => null)) ?? null
+      return {
+        kind: 'choose',
+        title: item.title,
+        ticket: item.ticket,
+        unmerged: g?.unmerged ?? null,
+        branch: g?.branch ?? null
+      }
+    }
+    if (choice === 'keep') {
+      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), new Set([chatId]), label))
+      return { kind: 'started' }
+    }
+    if (choice === 'discard') {
+      quietly(run(workspaceId, batch(), [chatId], new Set([chatId]), undefined, label))
+      return { kind: 'started' }
+    }
+    if (!d.merge) return { kind: 'failed', why: 'Merging is not available here.' }
+    const m = await d.merge(workspaceId, chatId)
+    if (!m.ok) return { kind: 'failed', why: m.why }
+    // Landed: judged again, it is now an agent with nothing to lose.
+    plan = await d.plan(workspaceId, filter)
+    item = plan.items[0]
+    if (!item) return { kind: 'gone' }
+    if (item.outcome === 'refuse') return { kind: 'running' }
+    if (item.outcome !== 'go')
+      return {
+        kind: 'failed',
+        why: `Merged, but ${item.flag ?? 'something still holds it'}, so it was not deleted.`
+      }
+    quietly(run(workspaceId, batch(), [chatId], new Set(), undefined, label))
+    return { kind: 'started' }
   }
 
   const undo = (batchId: string): boolean => {
@@ -102,5 +247,5 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
     f()
     return true
   }
-  return { start, undo }
+  return { start, deleteOne, undo }
 }

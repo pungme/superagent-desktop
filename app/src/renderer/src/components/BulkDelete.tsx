@@ -10,7 +10,8 @@ import {
   type ProjectEdits
 } from '../../../shared/conductor-bulk-delete'
 import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
-import type { BulkEvent } from '../../../main/conductor-bulk-flow'
+import type { BulkEvent, OneChoice } from '../../../main/conductor-bulk-flow'
+import { DELETE_CHOOSE, DELETE_NOTE, deleteAgentAs, type DeleteChoose } from '../lib/delete-agent'
 import './bulk-delete.css'
 
 /**
@@ -241,6 +242,146 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
   )
 }
 
+/**
+ * One agent's Delete when its branch has commits not on main: the close flow's choice, in a sheet.
+ * Merge first (the safe default), keep the branch, or throw the work away. Esc / Cancel: nothing.
+ */
+function ChooseSheet({
+  ask,
+  onDone
+}: {
+  ask: DeleteChoose
+  onDone: () => void
+}): React.JSX.Element {
+  const enter = useStore((s) => s.enterOverlay)
+  const exit = useStore((s) => s.exitOverlay)
+  const [busy, setBusy] = useState<OneChoice | null>(null)
+  const [why, setWhy] = useState('')
+  const [mergeFailed, setMergeFailed] = useState(false)
+  useEffect(() => {
+    enter()
+    return () => exit()
+  }, [enter, exit])
+  useEffect(() => {
+    const k = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape' && !busy) {
+        e.preventDefault()
+        onDone()
+      }
+    }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [busy, onDone])
+  const key = trackerKey(ask.title)
+  const name = titleWithoutKey(ask.title) || ask.title || 'this agent'
+  const commits =
+    ask.unmerged && ask.unmerged > 0
+      ? `${ask.unmerged} commit${ask.unmerged === 1 ? '' : 's'}`
+      : 'Commits'
+  const pick = async (c: OneChoice): Promise<void> => {
+    setBusy(c)
+    setWhy('')
+    const r = await deleteAgentAs(ask.workspaceId, ask.chatId, c).catch(() => null)
+    if (r && (r.kind === 'started' || r.kind === 'asked' || r.kind === 'gone')) return onDone()
+    setBusy(null)
+    if (c === 'merge') setMergeFailed(true)
+    setWhy(
+      !r
+        ? 'Something went wrong. Nothing was deleted.'
+        : r.kind === 'running'
+          ? 'It started running again: stop it first, then delete it.'
+          : r.kind === 'failed'
+            ? r.why
+            : 'Nothing was deleted.'
+    )
+  }
+  const opt = (
+    c: OneChoice,
+    title: string,
+    hint: string,
+    extra: { tone?: 'primary' | 'danger'; disabled?: boolean; auto?: boolean } = {}
+  ): React.JSX.Element => (
+    <button
+      type="button"
+      className={`da-opt${extra.tone ? ` ${extra.tone}` : ''}`}
+      disabled={!!busy || extra.disabled}
+      onClick={() => void pick(c)}
+      data-testid={`delete-choose-${c}`}
+      autoFocus={extra.auto}
+    >
+      <span className="da-opt-title">
+        {busy === c ? (c === 'merge' ? 'Merging…' : 'Deleting…') : title}
+      </span>
+      <span className="da-opt-hint">{hint}</span>
+    </button>
+  )
+  return (
+    <div
+      className="sc-scrim"
+      onMouseDown={(e) => e.target === e.currentTarget && !busy && onDone()}
+      data-testid="delete-choose-scrim"
+    >
+      <div
+        className="sc-modal bd-modal da-modal"
+        role="alertdialog"
+        aria-labelledby="da-title"
+        aria-describedby="da-sub"
+        data-testid="delete-choose"
+      >
+        <h2 id="da-title">
+          Delete {key ? <b className="da-key">{key}</b> : null} {name}?
+        </h2>
+        <p className="sc-sub" id="da-sub">
+          {commits} on {ask.branch ? <code className="da-branch">{ask.branch}</code> : 'its branch'}{' '}
+          {ask.unmerged === 1 ? 'is' : 'are'} not on main yet. What should happen to{' '}
+          {ask.unmerged === 1 ? 'it' : 'them'}?
+        </p>
+        <div className="da-opts">
+          {opt(
+            'merge',
+            'Merge to Main & Delete',
+            'Lands the work on main, then deletes the agent',
+            {
+              tone: 'primary',
+              disabled: mergeFailed,
+              auto: true
+            }
+          )}
+          {opt(
+            'keep',
+            'Delete, Keep Branch',
+            'The chat goes; its folder and branch stay for later'
+          )}
+          {opt(
+            'discard',
+            'Delete & Discard Work',
+            'The chat, folder and branch go. The work is lost',
+            {
+              tone: 'danger'
+            }
+          )}
+        </div>
+        {why && (
+          <p className="da-why" role="alert" data-testid="delete-choose-why">
+            {why}
+          </p>
+        )}
+        <div className="bd-foot">
+          <span className="bd-count">You can undo for a few seconds after.</span>
+          <button
+            className="bd-btn"
+            onClick={onDone}
+            disabled={!!busy}
+            data-testid="delete-choose-cancel"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 interface Toast {
   batchId: string
   text: string
@@ -252,6 +393,24 @@ interface Toast {
 export function BulkDeleteLayer(): React.JSX.Element | null {
   const [asks, setAsks] = useState<BulkAsk[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
+  const [choose, setChoose] = useState<DeleteChoose | null>(null)
+
+  useEffect(() => {
+    const onChoose = (e: Event): void => setChoose((e as CustomEvent<DeleteChoose>).detail)
+    const onNote = (e: Event): void =>
+      setToast({
+        batchId: `note-${Date.now()}`,
+        text: (e as CustomEvent<string>).detail,
+        undo: false,
+        ms: 4500
+      })
+    window.addEventListener(DELETE_CHOOSE, onChoose)
+    window.addEventListener(DELETE_NOTE, onNote)
+    return () => {
+      window.removeEventListener(DELETE_CHOOSE, onChoose)
+      window.removeEventListener(DELETE_NOTE, onNote)
+    }
+  }, [])
 
   useEffect(() => {
     const offAsk = window.cove.onConductorBulkAsk((a) =>
@@ -264,7 +423,9 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
         hideAgents(e.ids)
         setToast({
           batchId: e.batchId,
-          text: `Deleting ${e.ids.length} agent${e.ids.length === 1 ? '' : 's'}…`,
+          text: e.label
+            ? `Deleting ${e.label}…`
+            : `Deleting ${e.ids.length} agent${e.ids.length === 1 ? '' : 's'}…`,
           undo: true,
           ms: e.ms
         })
@@ -275,7 +436,11 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
           batchId: e.batchId,
           text: e.undone
             ? 'Nothing was deleted'
-            : `Deleted ${e.removed} agent${e.removed === 1 ? '' : 's'}${e.kept ? ` · kept ${e.kept}` : ''}`,
+            : e.label && e.removed + e.kept === 1
+              ? e.removed
+                ? `Deleted ${e.label}`
+                : `Kept ${e.label}: it could not be deleted safely`
+              : `Deleted ${e.removed} agent${e.removed === 1 ? '' : 's'}${e.kept ? ` · kept ${e.kept}` : ''}`,
           undo: false,
           ms: 4000
         })
@@ -307,6 +472,9 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
           ask={ask}
           onDone={() => setAsks((q) => q.filter((x) => x.requestId !== ask.requestId))}
         />
+      )}
+      {choose && !ask && (
+        <ChooseSheet key={choose.chatId} ask={choose} onDone={() => setChoose(null)} />
       )}
       {toast && (
         <div

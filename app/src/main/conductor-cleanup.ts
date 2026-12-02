@@ -5,9 +5,24 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
 import { gateJobs, loadSample } from './conductor-load'
-import { appendChatEvent, deleteChat, getDb, kvGet, kvSet, markPendingBranch } from './store'
-import { forgetGit } from './session-git'
-import { createBulkFlow, ASK_TIMEOUT_MS, type BulkFlow } from './conductor-bulk-flow'
+import {
+  appendChatEvent,
+  deleteChat,
+  getChat,
+  getDb,
+  getWorkspace,
+  kvGet,
+  kvSet,
+  markPendingBranch
+} from './store'
+import { forgetGit, freshGit } from './session-git'
+import {
+  createBulkFlow,
+  ASK_TIMEOUT_MS,
+  type BulkFlow,
+  type OneChoice,
+  type OneResult
+} from './conductor-bulk-flow'
 import type { BulkFilter } from '../shared/conductor-bulk-delete'
 import { broadcastToWindows } from './util'
 import {
@@ -195,6 +210,9 @@ let busyProbe: (chatId: string) => boolean = () => false
 export function setCleanupBusyProbe(fn: (chatId: string) => boolean): void {
   busyProbe = fn
 }
+/** One card's Delete: real work now (a turn, background tasks), and putting an idle agent to sleep. */
+let workProbe: { working: (chatId: string) => boolean; sleep: (chatId: string) => void } | null =
+  null
 
 /**
  * Sizes. Never part of a decision, and never walked by a scheduled run: a scheduled run uses only
@@ -872,8 +890,13 @@ export async function scheduledSlowRun(): Promise<string> {
 }
 
 /** Not at launch: the slow look after half an hour, the fast one after ten minutes. Off in a test. */
-export function startConductorCleanup(opts: { busy: (chatId: string) => boolean }): void {
+export function startConductorCleanup(opts: {
+  busy: (chatId: string) => boolean
+  working?: (chatId: string) => boolean
+  sleep?: (chatId: string) => void
+}): void {
   setCleanupBusyProbe(opts.busy)
+  if (opts.working && opts.sleep) workProbe = { working: opts.working, sleep: opts.sleep }
   if (stop) return
   const m = mode()
   if (m === 'off') return
@@ -959,8 +982,8 @@ function bulkFlow(): BulkFlow {
         })
         broadcastToWindows('conductor:bulk-ask', req)
       }),
-    apply: async (ws, ids, force) => {
-      const r = await applyBulk(getDb(), ws, ids, force, bulkDeps())
+    apply: async (ws, ids, force, keepFolder) => {
+      const r = await applyBulk(getDb(), ws, ids, force, bulkDeps(), keepFolder)
       for (const x of r.removed) logLine(`bulk delete: ${x.title} (${x.chatId})`)
       for (const k of r.kept) logLine(`bulk delete kept: ${k.title} (${k.chatId}) ${k.reason}`)
       const s = read()
@@ -972,6 +995,47 @@ function bulkFlow(): BulkFlow {
       }
       write(s)
       return r
+    },
+    prepare: (chatId) => {
+      if (!workProbe) return 'ready'
+      if (workProbe.working(chatId)) return 'working'
+      if (busyProbe(chatId)) {
+        // Awake but idle: asleep first (as the idle sleeper does; the next message wakes it).
+        workProbe.sleep(chatId)
+        logLine(`card delete: put idle ${chatId} to sleep first`)
+      }
+      return 'ready'
+    },
+    unmergedOf: async (chatId) => {
+      const cwd = getChat(chatId)?.cwd
+      if (!cwd) return { unmerged: null, branch: null }
+      const g = await freshGit(cwd)
+      return { unmerged: g.unmerged ?? null, branch: g.branch ?? null }
+    },
+    merge: async (ws, chatId) => {
+      // A test instance (a copy of the person's stores) points at their real repos: never merge there.
+      if (off() && !override)
+        return { ok: false, why: 'Merging is off in a test run. Nothing was merged or deleted.' }
+      const chat = getChat(chatId)
+      const wsRow = getWorkspace(ws)
+      if (!chat?.cwd || !wsRow)
+        return { ok: false, why: 'Its folder is gone, so there is nothing to merge.' }
+      const { mergeCopy } = await import('./chat-copy')
+      const r = await mergeCopy(wsRow.path, chat.cwd, chat.title || 'Conductor agent')
+      forgetGit(chat.cwd)
+      if (r.ok || r.reason === 'nothing') {
+        logLine(`card delete: merged ${chat.title} (${chatId})`)
+        return { ok: true }
+      }
+      const why =
+        r.reason === 'conflict'
+          ? 'Its changes conflict with main.'
+          : r.reason === 'base-dirty'
+            ? 'Your project folder has uncommitted changes in the way.'
+            : r.reason === 'not-worktree'
+              ? 'Its folder is not a branch copy.'
+              : 'Git refused the merge.'
+      return { ok: false, why: `${why} Nothing was merged or deleted.` }
     },
     announce: (e) => {
       broadcastToWindows('conductor:bulk-event', e)
@@ -1021,6 +1085,20 @@ export function registerConductorCleanupIpc(): void {
     void startBulkDelete(ws, filter).catch((err) => logLine(`bulk delete failed: ${String(err)}`))
     return true
   })
+  ipcMain.handle(
+    'conductor:delete-one',
+    async (_e, ws: unknown, chatId: unknown, choice: unknown): Promise<OneResult> => {
+      if (typeof ws !== 'string' || typeof chatId !== 'string') return { kind: 'gone' }
+      const c: OneChoice | undefined =
+        choice === 'merge' || choice === 'keep' || choice === 'discard' ? choice : undefined
+      try {
+        return await bulkFlow().deleteOne(ws, chatId, c)
+      } catch (err) {
+        logLine(`card delete failed: ${String(err)}`)
+        return { kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }
+      }
+    }
+  )
   ipcMain.handle('conductor:bulk-answer', (_e, requestId: unknown, ticked: unknown) => {
     const done = bulkAsks.get(String(requestId))
     done?.(Array.isArray(ticked) ? ticked.map(String) : null)

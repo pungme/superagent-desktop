@@ -1,0 +1,42 @@
+/* A card's Delete (DeleteAgentButton.tsx) while the agent runs: shown, off, its tooltip says why. */
+/* Only the icon dims: the tooltip (::after) must stay fully legible. */
+.cr-act[aria-disabled='true'] svg {
+  opacity: 0.4;
+}
+.cr-act.quiet-danger[aria-disabled='true']:hover {
+  color: var(--text-tertiary);
+  background: transparent;
+}
+/* The right-click menu's Delete Agent… sits under a hairline, apart from the group items. */
+.agm-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--border);
+}
+.asm-item[aria-disabled='true'] {
+  opacity: 0.45;
+}
+
+/* A compact card (the column beside a page / To-dos, or a narrow agents pane): the trash sits left
+   of the card's ⋯ at the top right, hidden at rest so the row stays quiet, shown on hover or
+   keyboard focus. Row 1's end fades under it (a mask, nothing moves). */
+.cd-tree.cards.compact .cr .cr-del {
+  position: absolute;
+  top: 7px;
+  right: 29px;
+  z-index: 2;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.cd-tree.cards.compact .cr:hover .cr-del,
+.cd-tree.cards.compact .cr:focus-within .cr-del {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cd-tree.cards.compact .cr:is(:hover, :focus-within) .cr-top {
+  mask-image: linear-gradient(to left, transparent 0, transparent 46px, #000 60px);
+}

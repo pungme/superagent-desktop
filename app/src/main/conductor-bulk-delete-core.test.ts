@@ -253,6 +253,16 @@ describe('deleting', () => {
     expect(git(proj, 'branch', '--list', 'ahead4').trim()).toBe('')
   })
 
+  it('Delete, Keep Branch: only the chat goes; the unmerged folder and branch stay', async () => {
+    const wt = worktree('ahead5', true)
+    const id = agent(wt)
+    const r = await applyBulk(db, 'w1', [id], new Set([id]), deps(), new Set([id]))
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(deleted).toEqual([id])
+    expect(existsSync(wt)).toBe(true)
+    expect(git(proj, 'branch', '--list', 'ahead5').trim()).toContain('ahead5')
+  })
+
   it('a tick never reaches a running agent', async () => {
     const wt = worktree('run')
     const id = agent(wt)
