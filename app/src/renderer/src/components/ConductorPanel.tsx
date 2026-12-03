@@ -78,6 +78,8 @@ import { createHoverIntent, type HoverIntent } from '../lib/hover-intent'
 import { HoverPeek, PeekPicture } from './HoverPeek'
 import { CardComposer, type CardSent } from './CardComposer'
 import { holdPlace, tailWithSent, type HeldPlace } from '../lib/card-composer'
+import { useSectionLinger } from '../lib/use-section-linger'
+import { lingerPlace } from '../../../shared/section-linger'
 import { cardLine, sameText, slotWords } from '../../../shared/agent-card'
 import { useAgentFilter } from '../lib/agent-filter'
 import { announceAnswered, announceUnanswered, onAnswered } from '../lib/permission-answered'
@@ -1007,11 +1009,22 @@ export function ConductorPanel({
     document.addEventListener('visibilitychange', set)
     return () => document.removeEventListener('visibilitychange', set)
   }, [])
+  // A card that changes section lingers in its old one, then glides (shared/section-linger.ts).
+  // Only its place is held: its own state is the real one, as the Conductor's data is.
+  const linger = useSectionLinger(
+    state
+      ? state.sessions.map(
+          (x) => withAnswer(x, answers[x.chatId], answerNow || answers[x.chatId]?.at || 0).s
+        )
+      : null,
+    workspaceId
+  )
+  const lingerSig = [...linger.lingers.keys()].sort().join(',')
   // Only cards on screen move, and only a few (lib/conductor-motion.ts).
   useMotionBudget(treeRef)
   // Cards fade in, glide to a new place and fade out instead of jumping (lib/card-motion.ts).
   useCardMotion(treeRef, {
-    deps: [state, filter, query, expanded, held, frozen],
+    deps: [state, filter, query, expanded, held, frozen, lingerSig],
     reset: workspaceId,
     isSpawn: (id) => seen.current !== null && !seen.current.has(id)
   })
@@ -1050,7 +1063,7 @@ export function ConductorPanel({
   })
   // While a card's composer has the keys that card keeps its place (lib/card-composer.ts).
   heldFrom.current = new Map(sessions.map((x) => [x.chatId, x]))
-  const placed = holdPlace(sessions, held)
+  const placed = holdPlace(lingerPlace(sessions, linger.lingers), held)
   const real = new Map(sessions.map((x) => [x.chatId, x]))
   const heldAt = frozen
     ? (x: ConductorSession): number => frozen.get(x.chatId) ?? activityAt(x)
@@ -1190,7 +1203,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}${dragging === s.chatId ? ' dragging' : ''}`}
+        className={`cr cr-compact ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${grp === 'working' && !slotPill(s) && !s.queued ? ' hero' : ''}${dragging === s.chatId ? ' dragging' : ''}${linger.lingers.has(s.chatId) ? ' lingering' : ''}${linger.arrived.has(s.chatId) ? ' arrived' : ''}`}
         onContextMenu={cardMenu(s)}
         data-group={memberOf.get(s.chatId)?.id}
         style={
@@ -1204,6 +1217,11 @@ export function ConductorPanel({
         data-testid="conductor-session"
       >
         <i className="cr-bloom" aria-hidden="true" />
+        {linger.lingers.has(s.chatId) && (
+          <span className="cr-linger" data-testid="conductor-linger" aria-hidden="true">
+            → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
+          </span>
+        )}
         {grp === 'working' && <i className="cr-flow" aria-hidden="true" />}
         <button
           className="cr-open"
@@ -1419,7 +1437,7 @@ export function ConductorPanel({
     return (
       <div
         key={s.chatId}
-        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}${barOn === s.chatId ? ' bar-on' : ''}${dragging === s.chatId ? ' dragging' : ''}`}
+        className={`cr ${s.status} ${s.chatId === activeChatId ? 'here' : ''}${s.chatId === picked ? ' picked' : ''}${s.chatId === sel ? ' kb-sel' : ''}${fresh.includes(s.chatId) ? ' fresh' : ''}${cued[s.chatId] ? ' cued' : ''}${reported[s.chatId] ? ' reported' : ''}${s.chatId === spot ? ' spot' : ''}${full ? ' full' : ''}${pics.length > 0 ? ' has-pics' : ''}${hero ? ' hero' : ''}${slim ? ' slim' : ''}${barOn === s.chatId ? ' bar-on' : ''}${dragging === s.chatId ? ' dragging' : ''}${linger.lingers.has(s.chatId) ? ' lingering' : ''}${linger.arrived.has(s.chatId) ? ' arrived' : ''}`}
         onContextMenu={cardMenu(s)}
         data-group={memberOf.get(s.chatId)?.id}
         // pointermove too: a card that slides under a still pointer (the list reorders live) gets
@@ -1449,6 +1467,11 @@ export function ConductorPanel({
         data-testid="conductor-session"
       >
         <i className="cr-bloom" aria-hidden="true" />
+        {linger.lingers.has(s.chatId) && (
+          <span className="cr-linger" data-testid="conductor-linger" aria-hidden="true">
+            → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
+          </span>
+        )}
         {working && <i className="cr-flow" aria-hidden="true" />}
         {slim && peekOn === s.chatId && (
           <HoverPeek

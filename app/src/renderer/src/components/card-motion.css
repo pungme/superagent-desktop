@@ -17,3 +17,67 @@
     transition: opacity 0.12s;
   }
 }
+
+/* A card that changed section lingers in its old one (shared/section-linger.ts): dimmed, with a
+   quiet "→ Working" where its status pill is, then glides (card-motion.ts) and, on arrival, a soft
+   highlight lets the eye land on it. Only the place is held; the card's own status is the real one. */
+.cd-tree .cr.lingering {
+  opacity: 0.62;
+  transition: opacity 0.25s ease-out;
+}
+.cd-tree .cr.lingering .cr-pill {
+  opacity: 0;
+}
+.cd-tree .cr-linger {
+  position: absolute;
+  z-index: 3;
+  right: 12px;
+  top: 9px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--accent, #0a84ff);
+  background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
+  pointer-events: none;
+  animation: cr-linger-in 0.25s ease-out both;
+}
+.cd-tree .cr.slim .cr-linger,
+.cd-tree .cr.cr-compact .cr-linger {
+  top: 50%;
+  translate: 0 -50%;
+}
+@keyframes cr-linger-in {
+  from {
+    opacity: 0;
+  }
+}
+.cd-tree .cr.arrived {
+  animation: cr-arrive 1.1s ease-out;
+}
+@keyframes cr-arrive {
+  0% {
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--accent, #0a84ff) 55%, transparent),
+      0 0 18px color-mix(in srgb, var(--accent, #0a84ff) 28%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 1.5px transparent,
+      0 0 0 transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cd-tree .cr.arrived {
+    animation: cr-arrive-fade 0.6s ease-out;
+  }
+  .cd-tree .cr-linger {
+    animation: none;
+  }
+  @keyframes cr-arrive-fade {
+    from {
+      opacity: 0.55;
+    }
+  }
+}
