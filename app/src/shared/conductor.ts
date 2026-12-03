@@ -166,6 +166,11 @@ export interface ConductorSession {
   review?: ReviewInfo
   /** A closed agent: whole days before the automatic cleanup removes it. Absent when cleanup is Off. */
   removesInDays?: number
+  /**
+   * A closed agent: when it becomes due for the automatic cleanup (ms). The card says
+   * `deletesLabel(deletesAt, now)`. Absent when cleanup is Off, or the agent is kept or pinned.
+   */
+  deletesAt?: number
   /** A closed agent the cleanup refused to remove ("kept: unmerged work"). Ignored by older phones. */
   keptReason?: string
   /** Its worktree folder was cleaned up after it finished; its next message cuts a fresh one. */

@@ -369,3 +369,16 @@
   flex-basis: 100%;
   height: 0;
 }
+
+/* A closed card's cleanup word ("deletes in 5 days", "kept: unmerged work"): quiet, at the end of
+   the summary line, never cut; the summary gives way first. */
+.cr-sub .cr-gone {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.cr-sub .cr-gone + .cr-img-dot {
+  margin-left: 0;
+}

@@ -8,6 +8,7 @@ import { duplicateChat } from './chat-duplicate'
 import { registerCliUpdaterIpc, startCliAutoUpdate } from './cli-updater'
 import {
   cardInfo as cleanupCardInfo,
+  cleanupRule as cleanupRuleNow,
   freshFolderCut,
   pokeFolderCleanup,
   startBulkDelete,
@@ -545,7 +546,7 @@ app.whenReady().then(async () => {
   registerConductorCleanupIpc()
   // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
   setChatCutProbe(freshFolderCut)
-  setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup })
+  setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup, rule: cleanupRuleNow })
   setBulkDeleteProbe(startBulkDelete)
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)

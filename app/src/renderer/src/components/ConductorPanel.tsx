@@ -54,7 +54,8 @@ import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
 import { galleryOf, summaryLine } from '../../../shared/agent-images'
 import { CleanupPreview, ConductorCleanupNotices } from './ConductorCleanup'
 import { deleteAllClosed, useHiddenAgents } from '../lib/bulk-delete'
-import { removesIn } from '../../../shared/conductor-cleanup'
+import { closedRuleLine, deletesLabel } from '../../../shared/conductor-cleanup'
+import { askSettingFocus } from '../lib/settings-focus'
 import './agent-limit.css'
 import './agent-cards.css'
 import './agent-state-menu.css'
@@ -1145,8 +1146,18 @@ export function ConductorPanel({
    * open: the same card as the full list (tile, title, pill, summary, number, progress, needs-you
    * amber, the wire into its dot), on one line each. Approvals keep a compact Approve / Deny.
    */
+  // A closed card's word from the cleanup: why it is kept, else when it is deleted, else nothing.
+  // With the automatic delete Off a closed card says nothing: nothing is deleted by itself.
+  const cleanupWord = (s: ConductorSession): string =>
+    s.status !== 'closed'
+      ? (s.keptReason ?? '')
+      : state.cleanupDays === 0
+        ? ''
+        : (s.keptReason ??
+        (s.deletesAt != null ? deletesLabel(s.deletesAt, Date.now(), !!state.cleanupAsks) : ''))
   const compactRow = (s: ConductorSession): React.JSX.Element => {
     const grp = groupOf(s)
+    const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []
     const b = busy[s.chatId]
     const prog = s.status !== 'closed' ? s.progress : undefined
@@ -1248,7 +1259,7 @@ export function ConductorPanel({
             >
               {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
-            {line && (
+            {(line || del) && (
               <span className="cr-sub">
                 {step && !ask && <i className="cr-live" />}
                 {s.approval ? (
@@ -1269,6 +1280,11 @@ export function ConductorPanel({
                   </span>
                 )}
                 {nudge && <NudgeChip chip={nudge} compact />}
+                {del && (
+                  <span className="cr-gone" data-testid="conductor-cleanup-word" title={del}>
+                    {del}
+                  </span>
+                )}
                 {pics.length > 0 && (
                   <i
                     className="cr-img-dot"
@@ -1347,10 +1363,9 @@ export function ConductorPanel({
     const meta = [
       s.messages ? `${s.messages.toLocaleString()} msgs` : '',
       when(s.updatedAt),
-      // The cleanup of finished agents: why one is kept, when a closed one goes, or that
-      // its folder already went (its next message cuts a fresh one).
-      s.keptReason ??
-        (s.status === 'closed' && s.removesInDays != null ? removesIn(s.removesInDays) : ''),
+      // The cleanup of finished agents: why an open one's folder is kept, or that its folder
+      // already went (its next message cuts a fresh one). A closed card's word is its own part.
+      s.status === 'closed' ? '' : cleanupWord(s),
       s.folderGone ? 'folder cleaned up' : ''
     ].filter(Boolean)
     // Shown under Needs you (or Closed), it still says which group it belongs to.
@@ -1565,6 +1580,17 @@ export function ConductorPanel({
                       title="It was sent a new instruction after its last words. Open the details to read it."
                     >
                       New instruction
+                    </span>
+                  )}
+                  {/* A closed card: when the cleanup deletes it, or why it keeps it. Never
+                      dropped like the meta; the summary gives way first. */}
+                  {s.status === 'closed' && cleanupWord(s) && (
+                    <span
+                      className="cr-gone"
+                      data-testid="conductor-cleanup-word"
+                      title={cleanupWord(s)}
+                    >
+                      {cleanupWord(s)}
                     </span>
                   )}
                   {/* Whole parts only: one that does not fit drops out (agent-cards.css), it is
@@ -2049,6 +2075,25 @@ export function ConductorPanel({
                 setInspecting(id)
               }}
             />
+          )}
+          {filter === 'closed' && state.cleanupDays != null && (
+            <p className="cc-closed-rule" data-testid="closed-rule">
+              <span className="cc-closed-rule-t">
+                {closedRuleLine(state.cleanupDays, !!state.cleanupAsks)}
+              </span>
+              <button
+                className="cc-link"
+                data-testid="closed-rule-setting"
+                onClick={() => {
+                  askSettingFocus('cleanup-days')
+                  window.dispatchEvent(
+                    new CustomEvent('cove:open-settings', { detail: { section: 'conductor' } })
+                  )
+                }}
+              >
+                {state.cleanupDays > 0 ? 'Change' : 'Turn on'}
+              </button>
+            </p>
           )}
           {filter === 'closed' && !mini && (
             <div className="cc-closed-tools">

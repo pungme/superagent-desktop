@@ -148,6 +148,41 @@ export function daysLeft(start: number, days: number, now: number): number {
 export const removesIn = (n: number): string =>
   n <= 0 ? 'removes soon' : `removes in ${n} day${n === 1 ? '' : 's'}`
 
+/**
+ * When a closed agent becomes due: the moment `isDue` turns true. The daily run deletes it at its
+ * first look after that (only while the Mac is idle), so the label never promises an earlier time.
+ */
+export const deletesAt = (start: number, days: number): number => start + days * DAY_MS
+
+/** Calendar days from `now`'s day to `at`'s day, in local time (DST-safe). */
+function calendarDays(at: number, now: number): number {
+  const a = new Date(at)
+  const b = new Date(now)
+  const da = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())
+  const db = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())
+  return Math.round((da - db) / DAY_MS)
+}
+
+/**
+ * The quiet line on a closed card: "deletes in 5 days", "deletes tomorrow", "deletes today", and
+ * "deletes soon" once due (the next daily run takes it; "waits for your OK" before the first OK). The iPhone app mirrors this word for word
+ * (ConductorCleanupWords.swift).
+ */
+export function deletesLabel(at: number, now: number, asks = false): string {
+  // Due. Before the person's first OK the run only asks (`first: 'ask'`), it deletes nothing.
+  if (at <= now) return asks ? 'waits for your OK' : 'deletes soon'
+  const n = calendarDays(at, now)
+  if (n <= 0) return 'deletes today'
+  if (n === 1) return 'deletes tomorrow'
+  return `deletes in ${n} days`
+}
+
+/** The line at the top of Closed: the rule, or that nothing is deleted by itself. */
+export const closedRuleLine = (days: number, asks = false): string =>
+  days > 0
+    ? `Closed agents are deleted after ${days} days${asks ? ' (asks first)' : ''}`
+    : 'Kept until you delete them'
+
 // --- The fast layer: a finished agent's folder ----------------------------------------------------
 
 /**

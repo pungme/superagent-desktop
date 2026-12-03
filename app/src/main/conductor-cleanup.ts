@@ -48,6 +48,7 @@ import {
   cleanupMode,
   clockStart,
   daysLeft,
+  deletesAt,
   FOLDER_EVERY_MS,
   FOLDER_FIRST_MS,
   insideSandbox,
@@ -152,6 +153,17 @@ export function _resetCleanupMemo(): void {
 
 export function cleanupDays(): number {
   return normalizeDays(kvGet(DAYS_KEY))
+}
+
+/**
+ * What the automatic run will really do, for the cards and the line on top of Closed: its days (0
+ * when it never deletes by itself) and whether its first deletion still waits for the person's OK.
+ */
+export function cleanupRule(): { days: number; asks: boolean } {
+  const first = read().first
+  return first === 'keep'
+    ? { days: 0, asks: false }
+    : { days: cleanupDays(), asks: first === 'ask' }
 }
 
 const FOLDER_KEY = 'conductor.folderCleanup'
@@ -351,13 +363,19 @@ export function cleanupView(workspaceId: string): CleanupView {
   }
 }
 
-/** Closed cards: "removes in N days", or why it is kept. Absent when auto is Off. */
+function isPinned(chatId: string): boolean {
+  const r = getDb().prepare('SELECT pinned AS p FROM chats WHERE id = ?').get(chatId) as
+    { p: number | null } | undefined
+  return !!r?.p
+}
+
+/** Closed cards: "deletes in N days", or why it is kept. Absent when auto is Off. */
 export function cardInfo(
   chatId: string,
   closedAt: number | null,
   updatedAt: number,
   cwd: string | null = null
-): { removesInDays?: number; keptReason?: string; folderGone?: boolean } {
+): { removesInDays?: number; deletesAt?: number; keptReason?: string; folderGone?: boolean } {
   const s = read()
   const gone = s.folderGone[chatId] ? { folderGone: true } : {}
   const k = s.kept[chatId]
@@ -365,16 +383,27 @@ export function cardInfo(
   // The fast layer kept its folder: shown on a finished agent, closed or Done.
   const fk = s.folderKept[chatId]
   const folder = fk ? { keptReason: keptLabel(fk) } : {}
-  const days = cleanupDays()
+  const days = cleanupRule().days
   // Working somewhere that is not a copy of its own (the project folder): never cleaned up.
   const ownCopy = !cwd || cwd.includes('/.worktrees/')
-  if (days <= 0 || closedAt == null || s.exempt.includes(chatId) || !ownCopy)
+  // The same skips as `candidates`: Off, not closed, kept by the person, pinned.
+  if (days <= 0 || closedAt == null || s.exempt.includes(chatId) || !ownCopy || isPinned(chatId))
     return { ...folder, ...gone }
+  const start = clockStart({ closedAt, updatedAt })
   return {
-    removesInDays: daysLeft(clockStart({ closedAt, updatedAt }), days, Date.now()),
+    removesInDays: daysLeft(start, days, Date.now()),
+    deletesAt: deletesAt(start, days),
     ...folder,
     ...gone
   }
+}
+
+/** The rule changed (days, or the first OK): every Conductor's Closed line and cards say it again. */
+function changedConductors(): void {
+  const rows = getDb()
+    .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string }[]
+  changedAll(rows.map((r) => r.id))
 }
 
 function changedAll(workspaceIds: Iterable<string>): void {
@@ -536,6 +565,7 @@ export async function setCleanupDays(raw: unknown): Promise<number> {
     write(s)
   }
   broadcastToWindows('conductor:changed', {})
+  changedConductors()
   if (days > 0 && s.first === 'ask') void autoRun().catch(() => undefined)
   return days
 }
@@ -548,12 +578,13 @@ export async function answerFirstRun(choice: 'now' | 'keep'): Promise<RunResult 
     s.proposal = null
     write(s)
     kvSet(DAYS_KEY, '0')
-    changedAll([])
+    changedConductors()
     return null
   }
   s.first = 'ok'
   s.proposal = null
   write(s)
+  changedConductors()
   return runCleanup(cleanupDays() || 30, null)
 }
 

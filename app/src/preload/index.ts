@@ -371,6 +371,10 @@ export interface ConductorState {
   load?: import('../shared/conductor-load').ConductorLoad
   /** Custom groups in the agents list (shared/agent-groups.ts). */
   groups?: import('../shared/agent-groups').AgentGroup[]
+  /** "Delete closed agents after N days" (0 is Off). */
+  cleanupDays?: number
+  /** The first automatic clean-up still waits for the person's OK. */
+  cleanupAsks?: boolean
 }
 
 export interface CoveApi {

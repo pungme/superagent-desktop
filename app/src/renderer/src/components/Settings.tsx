@@ -33,6 +33,7 @@ import {
 } from '../../../shared/shortcuts'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { takeSettingFocus } from '../lib/settings-focus'
 import type { Account, Connector, SimCleanupState } from '../../../preload'
 import { IDLE_DAYS, sizeLabel, type SimKeep } from '../../../shared/sim-cleanup'
 import { SkillsPanel } from './SkillsPanel'
@@ -1306,6 +1307,17 @@ function ConductorCleanupSetting(): React.JSX.Element {
   const [days, setDays] = useState<number | null>(null)
   const [folders, setFolders] = useState<FolderChoice | null>(null)
   const [open, setOpen] = useState(false)
+  const daysRef = useRef<HTMLDivElement>(null)
+  const ready = days !== null && folders !== null
+  // "Change" on top of the agents list's Closed lands here.
+  useEffect(() => {
+    if (!ready || !takeSettingFocus('cleanup-days')) return
+    // The rules above load on their own and push it down: look again until the page settles.
+    const go = (): void => daysRef.current?.scrollIntoView({ block: 'center' })
+    go()
+    const timers = [200, 500, 1000].map((ms) => setTimeout(go, ms))
+    return () => timers.forEach(clearTimeout)
+  }, [ready])
   useEffect(() => {
     void window.cove.conductorCleanupView?.('').then((v) => setDays(v.days))
     void window.cove.conductorFolders?.().then((v) => setFolders(v.choice))
@@ -1330,6 +1342,7 @@ function ConductorCleanupSetting(): React.JSX.Element {
         />
       </Row>
       <FoldersLine />
+      <div ref={daysRef} />
       <Row
         title="Clean up closed agents after"
         desc={

@@ -632,3 +632,45 @@
     display: none;
   }
 }
+
+/* The line on top of Closed: the cleanup's rule and a link to its setting. Quiet, one line. */
+.cc-closed-rule {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 8px var(--gut, 14px);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.cc-closed-rule-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cc-closed-rule button.cc-link {
+  flex: none;
+  font: inherit;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.cc-closed-rule button.cc-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+/* A closed card's cleanup word in row 2 ("deletes in 5 days"): kept whole, the summary gives way. */
+.cd-tree.cards .cr-row2 .cr-gone {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+.cd-tree.cards .cr-row2 .cr-gone + .cr-when {
+  margin-left: 0;
+}

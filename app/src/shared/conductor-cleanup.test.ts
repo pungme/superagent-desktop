@@ -19,6 +19,9 @@ import {
   keptLabel,
   normalizeDays,
   removesIn,
+  closedRuleLine,
+  deletesAt,
+  deletesLabel,
   summaryLine,
   type WorktreeFacts
 } from './conductor-cleanup'
@@ -71,6 +74,35 @@ describe('the clock', () => {
     expect(removesIn(1)).toBe('removes in 1 day')
     expect(removesIn(3)).toBe('removes in 3 days')
     expect(removesIn(0)).toBe('removes soon')
+  })
+})
+
+describe('the closed card says when the cleanup deletes it', () => {
+  // Local times: the words follow the person's calendar, not 24-hour blocks.
+  const at = (d: number, h: number, m = 0): number => new Date(2026, 11, d, h, m).getTime()
+  it('is due exactly when isDue turns true', () => {
+    const start = at(1, 9)
+    const due = deletesAt(start, 30)
+    expect(isDue(start, 30, due)).toBe(false)
+    expect(isDue(start, 30, due + 1)).toBe(true)
+  })
+  it('counts calendar days: today, tomorrow, in N days, soon once due', () => {
+    const now = at(3, 14)
+    expect(deletesLabel(at(3, 23), now)).toBe('deletes today')
+    expect(deletesLabel(at(4, 0, 30), now)).toBe('deletes tomorrow')
+    expect(deletesLabel(at(4, 23), now)).toBe('deletes tomorrow')
+    expect(deletesLabel(at(8, 9), now)).toBe('deletes in 5 days')
+    expect(deletesLabel(at(3, 10), now)).toBe('deletes soon')
+  })
+  it('before the first OK a due agent waits for it, it is not deleted', () => {
+    const now = at(3, 14)
+    expect(deletesLabel(at(3, 10), now, true)).toBe('waits for your OK')
+    expect(deletesLabel(at(8, 9), now, true)).toBe('deletes in 5 days')
+  })
+  it('says the rule, or that nothing goes by itself', () => {
+    expect(closedRuleLine(30)).toBe('Closed agents are deleted after 30 days')
+    expect(closedRuleLine(7, true)).toBe('Closed agents are deleted after 7 days (asks first)')
+    expect(closedRuleLine(0)).toBe('Kept until you delete them')
   })
 })
 

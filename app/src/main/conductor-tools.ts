@@ -320,16 +320,25 @@ export function setGeneratingProbe(fn: (chatId: string) => boolean): void {
  * The cleanup of finished agents (conductor-cleanup.ts), handed in from index.ts like the other
  * probes: what a card says about it, and a nudge when an agent closes or finishes.
  */
-type CardInfo = { removesInDays?: number; keptReason?: string; folderGone?: boolean }
+type CardInfo = {
+  removesInDays?: number
+  deletesAt?: number
+  keptReason?: string
+  folderGone?: boolean
+}
 let cardInfo: (chatId: string, closedAt: number | null, updatedAt: number, cwd: string | null) => CardInfo =
   () => ({})
 let pokeFolderCleanup: () => void = () => undefined
+/** The "delete closed agents after" setting (0 is Off), for the line at the top of Closed. */
+let cleanupRuleProbe: () => { days: number; asks: boolean } | undefined = () => undefined
 export function setCleanupProbes(p: {
   cardInfo: typeof cardInfo
   poke: () => void
+  rule?: () => { days: number; asks: boolean }
 }): void {
   cardInfo = p.cardInfo
   pokeFolderCleanup = p.poke
+  if (p.rule) cleanupRuleProbe = p.rule
 }
 
 /**
@@ -5021,6 +5030,13 @@ export interface ConductorState {
   load?: ConductorLoad
   /** Custom groups (shared/agent-groups.ts), in no particular order; older phones ignore it. */
   groups?: AgentGroup[]
+  /**
+   * "Delete closed agents after N days" on this Mac (0 is Off): the line at the top of Closed.
+   * Each closed session carries its own `deletesAt` / `keptReason`. Older phones ignore it.
+   */
+  cleanupDays?: number
+  /** The first automatic clean-up still waits for the person's OK (it asks, deletes nothing). */
+  cleanupAsks?: boolean
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -5029,6 +5045,8 @@ function stateOf(workspaceId: string): ConductorState | null {
   return {
     chatId: info.chatId,
     groups: groupsOf(workspaceId),
+    cleanupDays: cleanupRuleProbe()?.days,
+    cleanupAsks: cleanupRuleProbe()?.asks || undefined,
     routing: info.routing,
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
