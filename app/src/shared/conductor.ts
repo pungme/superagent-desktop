@@ -81,6 +81,12 @@ export interface ConductorSession {
   queuedShort?: string
   /** Last used (ms). */
   updatedAt: number
+  /**
+   * Its account's sign-in expired and nothing else could take it (2026-12-03): the card shows
+   * "Needs you: sign in" with a Sign in button. The phone gets the same as `ask` (one option,
+   * "Sign in"; its answer through `conductor.send` opens the sign-in window on the Mac).
+   */
+  signIn?: { accountId: string; provider: string; who: string; since: number; chatId: string }
   /** What it is waiting to be allowed to do (an open approval), when status is needs-you. */
   approval?: {
     requestId: string

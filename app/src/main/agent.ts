@@ -38,8 +38,20 @@ import {
   recordUsage,
   reportLimit,
   listAccounts,
+  credentialsWorkAgain,
+  moveAfterAuthFailure,
+  onAuthRestored,
   type LimitNotice
 } from './accounts'
+import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
+import {
+  authWaitBus,
+  authWaitOf,
+  clearAuthWait,
+  setAuthWait,
+  takeAuthWaitsFor,
+  type AuthWait
+} from './auth-waits'
 import { allOutText, limitCarryOn, switchNote, type CarryOn } from '../shared/account-limits'
 import { usageFromClaudeEvent } from './usage'
 import { connectorsAskedFor, knownConnectors } from './connectors'
@@ -432,6 +444,9 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   // allowance, else the first that does; the CLI's own login by default.
   const account = accountForChat(provider, opts.chatId, { switchBack: true })
   let limitReported = false
+  /** The CLI said this account's credentials were refused (stderr or the result); acted on once. */
+  let authSaid: string | null = null
+  let authActed = false
   /** claude.ai connectors the session started without (init says needs-auth). */
   let unconnected: string[] = []
   /** Connectors this run has already offered to connect: once each. */
@@ -469,8 +484,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       const session = sessions.get(id)
       if (event?.type === 'system' && event?.subtype === 'init') {
         if (session) session.lastInit = event
-        // The CLI took this account's credentials: whatever it refused before is over.
-        markAuth(account.id, null)
+        // Not "the credentials work": init comes before the first request, and an expired
+        // login still starts. A turn that ends well clears the refusal (below).
         const servers = (event as { mcp_servers?: { name?: string; status?: string }[] })
           .mcp_servers
         unconnected = (Array.isArray(servers) ? servers : [])
@@ -489,7 +504,24 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         }
       }
       const refused = authFailureFromEvent(event)
-      if (refused) markAuth(account.id, refused)
+      if (refused) {
+        markAuth(account.id, refused)
+        authSaid = refused
+      } else if (event?.type === 'result' && event.is_error === false) markAuth(account.id, null)
+      // The account's sign-in was refused: never a raw error and silence (2026-12-03). The window
+      // hears it before the failed result, so it holds its generic note back; then the chat is sent
+      // on with fresh credentials, on another account, or waits on a Sign in card.
+      if (
+        event?.type === 'result' &&
+        event.is_error &&
+        authSaid &&
+        !authActed &&
+        opts.chatId &&
+        !limitFromEvent(event)
+      ) {
+        authActed = true
+        startAuthRecovery(id, opts.chatId, provider, account.id, authSaid)
+      }
       // A claude.ai connector the turn needed is not signed in: the window
       // offers to connect it there and then, instead of the CLI's "run /mcp".
       if (provider === 'claude' && opts.chatId) {
@@ -617,7 +649,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     },
     stderr(text) {
       const refused = authFailureFrom(text)
-      if (refused) markAuth(account.id, refused)
+      if (refused) {
+        markAuth(account.id, refused)
+        authSaid = refused
+      }
       agentBus.emit('stderr', { ...meta, text })
       const o = sessions.get(id)?.owner
       if (o && !o.isDestroyed()) o.send(`agent:stderr:${id}`, text)
@@ -632,6 +667,11 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         `chat=${meta.chatId ?? '-'} code=${code} reason=${reason ?? '-'} asked=${stoppedOnPurpose.has(id) || !!session?.killed}`
       )
       if (session?.killed) return
+      // Refused before any result came (the CLI gave up at start): the same recovery.
+      if (authSaid && !authActed && opts.chatId && session) {
+        authActed = true
+        startAuthRecovery(id, opts.chatId, provider, account.id, authSaid, session)
+      }
       // A quiet stop (stopAgent's `quiet`): the window lets the chat sleep, never restarts it.
       markDead(id, code, quietStops.delete(id) ? 'stopped' : reason)
       // stopAgent has already taken the session out of the map, so `killed`
@@ -974,6 +1014,131 @@ export function applyAccountMove(
   return s ? 'restarted' : 'next-turn'
 }
 
+/** When each chat last tried its own account again after a refusal: once in ten minutes. */
+const authRetried = new Map<string, number>()
+const AUTH_RETRY_EVERY_MS = 10 * 60_000
+
+function whoOf(provider: AgentProvider, accountId: string): string {
+  try {
+    const a = listAccounts(provider).find((x) => x.id === accountId)
+    return a ? accountWho(a) : accountId
+  } catch {
+    return accountId
+  }
+}
+
+function authWaitView(w: AuthWait): import('../shared/auth-expired').AuthWaitView {
+  return { chatId: w.chatId, accountId: w.accountId, provider: w.provider, who: w.who, since: w.since }
+}
+
+/** The chat's Sign in card and the agents' cards follow the list of waits. */
+authWaitBus.on('changed', (chatId: string, w: AuthWait | null) => {
+  broadcastToWindows('accounts:auth-wait', { chatId, wait: w ? authWaitView(w) : null })
+})
+
+/** The chat waits on a sign-in: its card asks for one (window reload, the docked agent). */
+export function authWaitFor(chatId: string): import('../shared/auth-expired').AuthWaitView | null {
+  const w = authWaitOf(chatId)
+  return w ? authWaitView(w) : null
+}
+
+/**
+ * An account works again (signed in from a card, Settings or the phone, or a turn on it ended
+ * well): every chat that waited on it is sent on, once, with what was refused.
+ */
+onAuthRestored((accountId) => {
+  for (const w of takeAuthWaitsFor(accountId)) {
+    agentLog('auth-restored', w.chatId.slice(0, 8), `chat=${w.chatId} account=${accountId}`)
+    noteCarryOn(w.chatId, `✓ Signed in as ${w.who}; carrying on.`)
+    const s = sessionOfChat(w.chatId)
+    if (s?.owner && !s.owner.isDestroyed()) {
+      if (w.carry)
+        broadcastToWindows('accounts:resume', {
+          chatId: w.chatId,
+          text: w.carry.text,
+          quiet: w.carry.quiet
+        })
+      continue
+    }
+    if (s) stopAgent(s.id, 'signed in again: carrying on')
+    resendCarryOn(w.chatId, w.carry ?? null)
+  }
+})
+
+/**
+ * A turn ended because the account's sign-in was refused ("Failed to authenticate: this login
+ * reached its time limit and cannot be renewed", 401, an expired or invalid OAuth token). In
+ * order: the same account again when its stored sign-in works now (renewed by another process
+ * or in Terminal), another signed-in account of the agent, else wait on the person's Sign in,
+ * saying so in the chat, on the agent's card, to the Conductor and the phone. Never silence.
+ */
+function startAuthRecovery(
+  id: string,
+  chatId: string,
+  provider: AgentProvider,
+  accountId: string,
+  reason: string,
+  ended?: AgentSession
+): void {
+  const s = sessions.get(id) ?? ended
+  const byWindow = !!(s?.owner && !s.owner.isDestroyed())
+  const carry = limitCarryOn(s?.lastSend ?? lastInstruction(chatId), canResume(chatId))
+  const who = whoOf(provider, accountId)
+  agentLog('auth-refused', id, `chat=${chatId} account=${accountId} reason=${reason.slice(0, 120)}`)
+  const tell = (n: Omit<import('../shared/auth-expired').AuthNotice, 'chatId' | 'account' | 'byWindow'>): void =>
+    broadcastToWindows('accounts:auth', { chatId, account: { id: accountId, who }, byWindow, ...n })
+  tell({ phase: 'checking' })
+  /** Restart on the chat's account now and send again (main's side; the window does its own). */
+  const sendOn = (said: string): void => {
+    if (byWindow) return
+    noteCarryOn(chatId, `↻ ${said}`)
+    setTimeout(() => {
+      const now = sessions.get(id)
+      if (now) stopAgent(id, 'sign-in refused: carrying on')
+      resendCarryOn(chatId, carry)
+    }, 300)
+  }
+  void (async () => {
+    const last = authRetried.get(chatId) ?? 0
+    if (Date.now() - last > AUTH_RETRY_EVERY_MS && (await credentialsWorkAgain(accountId))) {
+      authRetried.set(chatId, Date.now())
+      markAuth(accountId, null)
+      const note = authRefreshedNote(who)
+      agentLog('auth-recovered', id, `chat=${chatId} how=renewed`)
+      tell({ phase: 'refreshed', note, carryOn: carry ? { text: carry.text, quiet: carry.quiet } : null })
+      sendOn(note)
+      return
+    }
+    const to = moveAfterAuthFailure(chatId, provider, accountId)
+    if (to) {
+      const toWho = accountWho(to)
+      const note = authSwitchNote(who, toWho)
+      agentLog('auth-recovered', id, `chat=${chatId} how=moved to=${to.id}`)
+      tell({
+        phase: 'switched',
+        switchedTo: { id: to.id, who: toWho },
+        note,
+        carryOn: carry ? { text: carry.text, quiet: carry.quiet } : null
+      })
+      sendOn(note)
+      return
+    }
+    agentLog('auth-wait', id, `chat=${chatId} account=${accountId}`)
+    setAuthWait({
+      chatId,
+      accountId,
+      provider,
+      who,
+      reason,
+      since: Date.now(),
+      carry: carry ? { text: carry.text, images: carry.images, quiet: carry.quiet } : null
+    })
+    tell({ phase: 'waiting', note: signInExpiredText(who) })
+    // The chat's line for those who see it without the card (the phone's chat, the saved log).
+    noteCarryOn(chatId, `🔑 ${signInExpiredText(who)}`)
+  })().catch(() => undefined)
+}
+
 /** The restart a mid-run move waited for: never while another turn has started. */
 function moveAtTurnEnd(id: string, accountId: string): void {
   const s = sessions.get(id)
@@ -1082,6 +1247,10 @@ export function sendToAgent(
 ): boolean {
   const session = sessions.get(id)
   if (!session || !session.backend.writable) return false
+  // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
+  // the message that was refused (a success would otherwise send both).
+  if (session.chatId && origin.source !== 'superagent' && authWaitOf(session.chatId))
+    clearAuthWait(session.chatId)
   const blocked = limitedAccountOf(session)
   session.lastSend = { text, images, midTurn: !!session.inTurn }
   if (!blocked) session.inTurn = true
@@ -1237,6 +1406,8 @@ export function suggestTitle(
 export function registerAgentIpc(): void {
   // A step that has done nothing for a long time (stuck-step-watch.ts). Asked by
   // the window while one of its steps runs long; the pid is the session's own.
+  // A chat's Sign in card after a reload or for a docked agent: does it wait on a sign-in?
+  ipcMain.handle('accounts:auth-wait-of', (_e, chatId: string) => authWaitFor(String(chatId)))
   ipcMain.handle('agent:step-stuck', (_e, id: string, stepSince: number) => {
     const s = sessions.get(String(id))
     return stepStuck(String(id), s?.backend.pid, Number(stepSince))

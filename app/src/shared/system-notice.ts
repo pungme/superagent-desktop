@@ -193,6 +193,14 @@ export function describeNotice(text: string): NoticeView {
       label: `answered its own question (picked "${m[3]}") without your answer`
     })
 
+  // main/conductor-tools.ts: an agent stopped on an expired sign-in (shared/auth-expired.ts).
+  if ((m = /^(.+?) stopped: (.+?)'s sign-in expired/.exec(detail)))
+    return view({
+      kind: 'needs-you',
+      ticket: num(/#(\d+)/.exec(m[1])?.[1]),
+      label: `${m[1]} needs a sign-in: ${m[2]}'s sign-in expired`
+    })
+
   if (/^Your review ended without a verdict line/.test(detail))
     return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
 

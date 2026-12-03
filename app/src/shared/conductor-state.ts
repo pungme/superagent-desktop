@@ -485,6 +485,11 @@ export interface StateInput {
   closed: boolean
   /** An approval (permission dialog) of its is open. */
   approval: boolean
+  /**
+   * It stopped because its account's sign-in expired and no other account could take it: the card
+   * has a Sign in button (main/auth-waits.ts). A real pending request, like an approval.
+   */
+  signIn?: boolean
   /** Its last message ends with an unanswered ask block. */
   ask: boolean
   /** Its turn is running. */
@@ -567,6 +572,7 @@ export function agentStatus(i: StateInput): AgentStatus {
   const savedWhy = i.saved?.why || undefined
   if (i.closed) return { state: 'closed' }
   if (i.approval) return { state: 'needs-you', why: 'waiting for a permission' }
+  if (i.signIn && !i.generating) return { state: 'needs-you', why: 'sign in' }
   if (i.generating) return { state: 'working' }
   if (i.resuming) return { state: 'working', why: 'resuming' }
   // A hand mark controls idle work; it cannot contradict actual activity.

@@ -451,6 +451,22 @@ The person: "default should be superagent browser", for agents and for links the
   worker ends on the line (`checkMovedOffLimit`) moves it if the switch missed it and counts as a
   keep-going nudge.
   e2e: `limit-switch.spec.ts` (stand-in claude per account: weekly / 5h / full / ok).
+- **A sign-in that expired** (2026-12-03: "Failed to authenticate: this login reached its time limit
+  and cannot be renewed…", then "ended the turn without a response", then silence). `shared/auth-expired.ts`
+  is the detector (`authFailureIn`, behind `authFailureFrom`: failed to authenticate, time limit / cannot be
+  renewed, 401, expired / invalid OAuth token) and the words. A refused turn (`startAuthRecovery` in agent.ts,
+  once per process; the window hears `accounts:auth` phase `checking` first and holds its error note back):
+  (1) the same account again if its stored login works now (`credentialsWorkAgain`: renewed by another
+  process or in Terminal; once per chat per 10 min), (2) another signed-in account (`moveAfterAuthFailure`),
+  both resend like a limit; (3) else `main/auth-waits.ts` records the wait: the chat shows `SignInCard`
+  ("<email>'s sign-in expired. Sign in again to continue." + Sign in → `accounts:sign-in` →
+  `signInAccount`, per account kind), the agent's card is Needs you · sign in (`StateInput.signIn`,
+  `ConductorSession.signIn`, `SignInAsk`), Main gets `authMainNotice`, the phone gets it as `ask` (answer
+  "Sign in" via `conductor.send` / `asks.answer` opens the sign-in on the Mac, `phoneSignIn`), Settings says
+  "Sign-in expired" with Sign in. Any success on the account (`markAuth(id, null)` → `onAuthRestored`) sends
+  the waiting chats on once. The refusal is cleared by a turn that ends well, never by init. A new message
+  from the person drops the wait. e2e `auth-expired.spec.ts` (SHOTS=<dir>; move / renew / sign in + resend);
+  real data `auth-expired-real.spec.ts` (COVE_PERF_DATA on a fresh clone, AUTH_SHOTS, AUTH_PROJECT).
 - Tests never touch the real ~/.claude or Keychain: a test instance's Keychain
   is a no-op (`liveUsage`), unit tests set HOME, and the e2e
   (`accounts-signin.spec.ts`) runs a stand-in `claude` through

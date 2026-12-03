@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { authWaitBus, authWaitOf, type AuthWait } from './auth-waits'
+import { SIGN_IN_LABEL, authMainNotice, signInExpiredText } from '../shared/auth-expired'
 import {
   applyGroupAction,
   describeGroups,
@@ -467,6 +469,7 @@ function statusOfRow(
   return agentStatus({
     closed,
     approval: approvals.has(r.chatId),
+    signIn: !closed && !!authWaitOf(r.chatId),
     ask: !closed && !generating && pendingAskOf(r.chatId) !== undefined,
     generating,
     background,
@@ -1922,6 +1925,23 @@ export function watchConductor(
   } catch {
     // no store in this run
   }
+  // An agent stopped on an expired sign-in: its card asks (Needs you · sign in) and Main is told
+  // once, so it says so to the person. Its message goes again by itself after the sign-in.
+  authWaitBus.on('changed', (chatId: string, w: AuthWait | null) => {
+    try {
+      const info = conductorOfWorker(getDb(), chatId)
+      if (!info) return
+      broadcastToWindows('conductor:changed', { workspaceId: info.workspaceId })
+      if (!w) return
+      const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find(
+        (r) => r.chatId === chatId
+      )
+      const name = row ? nameOf(row) || `"${row.title}"` : 'An agent'
+      void send(info.chatId, authMainNotice(name, w.who)).catch(() => undefined)
+    } catch {
+      // the store is gone (quitting)
+    }
+  })
   const keeper = createKeeper({
     db: getDb,
     isGenerating: (id) => isGenerating(id),
@@ -2476,6 +2496,25 @@ export function keyOf(chatId: string, title: string): string | undefined {
   return agentKey(title, trackerKey(title) ? '' : briefOf(chatId)) ?? undefined
 }
 
+/** The agent waits on a sign-in: the card's Sign in (main/auth-waits.ts). */
+function signInFields(chatId: string, closed: boolean): { signIn?: ConductorSession['signIn'] } {
+  const w = closed ? undefined : authWaitOf(chatId)
+  return w
+    ? { signIn: { chatId, accountId: w.accountId, provider: w.provider, who: w.who, since: w.since } }
+    : {}
+}
+/** The same request as a one-option ask, for the phone (its answer opens the sign-in on the Mac). */
+function signInAskOf(chatId: string): ChoiceSpec | undefined {
+  const w = authWaitOf(chatId)
+  if (!w) return undefined
+  return {
+    question: signInExpiredText(w.who),
+    multiple: false,
+    options: [{ label: SIGN_IN_LABEL, hint: 'Opens the sign-in window on the Mac' }],
+    next: 'Its message is sent again by itself once you are signed in.'
+  }
+}
+
 /** How the Conductor names an agent in a tool's answer: "WD-299 (#142)", "#142", or ''. */
 function nameOf(r: { chatId: string; title: string; ticket: number | null }): string {
   return agentName({ title: r.title, ticket: r.ticket, key: keyOf(r.chatId, r.title) })
@@ -2781,7 +2820,11 @@ export function sessionsOf(info: ConductorInfo, includeClosed = false): Conducto
       newInstruction: hasNewInstruction(tail.latest, tail.incoming) || undefined,
       images: imagesOf(r.chatId, r.summary),
       approval: openApproval(r.chatId, cwd || undefined),
-      ask: r.closedAt != null || isGenerating(r.chatId) ? undefined : pendingAskOf(r.chatId),
+      ...signInFields(r.chatId, r.closedAt != null),
+      ask:
+        r.closedAt != null || isGenerating(r.chatId)
+          ? undefined
+          : (signInAskOf(r.chatId) ?? pendingAskOf(r.chatId)),
       askImages: r.closedAt != null || isGenerating(r.chatId) ? undefined : askImagesOf(r.chatId),
       ...state,
       updatedAt: r.updatedAt,

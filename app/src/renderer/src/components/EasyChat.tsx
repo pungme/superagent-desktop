@@ -1,3 +1,5 @@
+import { SignInCard } from './SignInCard'
+import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
@@ -2424,7 +2426,7 @@ const warnedTools = new Set<string>()
 /** An account's limits in a few words: "5h 18% · Week 5%", or why there are none. */
 function usageLine(a: Account | null | undefined): string | null {
   if (!a) return null
-  if (a.needsAuth) return 'Needs sign-in'
+  if (a.needsAuth) return 'Sign-in expired'
   if (!a.usage?.windows.length) return null
   const now = Date.now()
   return a.usage.windows
@@ -2481,6 +2483,10 @@ export const EasyChat = memo(function EasyChat({
   /** The account this chat was on ran dry: the card offering the switch. */
   /** Set when the notice lands ahead of the failed result, so that result's ⚠ note stays quiet. */
   const limitPendingRef = useRef(false)
+  /** Main is recovering from a refused sign-in: the failed result passes quietly. */
+  const authPendingRef = useRef(false)
+  /** This chat waits on a sign-in: the Sign in card shows above the message box. */
+  const [authWait, setAuthWait] = useState<AuthWaitView | null>(null)
   /**
    * A claude.ai connector the agent needed is not signed in: the card that
    * connects it here, instead of the CLI's "ask the user to run /mcp".
@@ -5059,6 +5065,13 @@ export const EasyChat = memo(function EasyChat({
           streamedThisTurnRef.current = false
           return
         }
+        // The account's sign-in was refused: main moves the chat, sends it again or puts the
+        // Sign in card up. The CLI's raw "Failed to authenticate…" is never the answer.
+        if (authPendingRef.current) {
+          authPendingRef.current = false
+          streamedThisTurnRef.current = false
+          return
+        }
         if (isError || !streamedThisTurnRef.current) {
           // If the CLI wrote a real reason to stderr this turn — an org-access or
           // auth problem, a bad key — that's exactly what the user needs to see,
@@ -6153,7 +6166,7 @@ export const EasyChat = memo(function EasyChat({
   // Browser first: what the floating chat shows (the last messages, whether it
   // works and on what), sent up a few times a second at most; and what is typed
   // there comes back here, to be sent like anything typed in this composer.
-  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk
+  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk || !!authWait
   useEffect(() => {
     if (!floating) return
     const t = setTimeout(() => {
@@ -7040,11 +7053,13 @@ export const EasyChat = memo(function EasyChat({
   const switchAccount = (
     accountId: string,
     fallbackText?: string,
-    carryOn?: { text: string; quiet: boolean } | null
+    carryOn?: { text: string; quiet: boolean } | null,
+    /** Main already put the chat on its account (a refused sign-in): only restart and send. */
+    placed = false
   ): void => {
     pendingSwitchBackRef.current = null
     limitPendingRef.current = false
-    void window.cove.accountsSwitch(chatId, accountId)
+    if (!placed) void window.cove.accountsSwitch(chatId, accountId)
     // The same conversation resumes on the new account: a short carry-on (main's
     // `limitCarryOn`), never the whole brief again. Without a session to resume, what was
     // typed here, else what main says the turn was given (a message from the phone or the
@@ -7227,10 +7242,53 @@ export const EasyChat = memo(function EasyChat({
     })
   }, [chatId])
   useEffect(() => {
+    // A refused sign-in (2026-12-03): renewed or moved, say so in one line and carry on; nothing
+    // worked, the Sign in card (below) takes the error's place.
+    const off = window.cove.onAccountsAuth?.((n) => {
+      if (n.chatId !== chatId) return
+      if (n.phase === 'checking') {
+        authPendingRef.current = true
+        return
+      }
+      if (n.note && n.phase !== 'waiting')
+        setItems((prev) => [
+          ...prev,
+          {
+            kind: 'msg',
+            msg: {
+              id: `sys-auth-${Date.now()}`,
+              at: Date.now(),
+              role: 'assistant',
+              text: `↻ ${n.note}`,
+              system: true
+            }
+          }
+        ])
+      if (n.phase === 'waiting') {
+        setGenerating(false)
+        setThinking(false)
+        void window.cove.authWaitOf?.(chatId).then((w) => w && setAuthWait(w))
+        return
+      }
+      if (!n.byWindow) return
+      const to = n.switchedTo?.id ?? n.account.id
+      setTimeout(() => switchAccountRef.current(to, undefined, n.carryOn, true), 300)
+    })
+    const offWait = window.cove.onAuthWait?.((n) => {
+      if (n.chatId === chatId) setAuthWait(n.wait)
+    })
+    void window.cove.authWaitOf?.(chatId).then((w) => setAuthWait(w ?? null))
+    return () => {
+      off?.()
+      offWait?.()
+    }
+  }, [chatId])
+  useEffect(() => {
     // An account reset after every one was out: restart on it and send the
     // instruction that was cut off.
     return window.cove.onAccountsResume?.((n) => {
       if (n.chatId !== chatId) return
+      setAuthWait(null)
       // Main's carry-on (quiet) continues the same conversation; otherwise the message.
       const again =
         n.quiet || !inFlightSendRef.current
@@ -7811,6 +7869,7 @@ export const EasyChat = memo(function EasyChat({
           login, a two-factor code — and waits for you to do it. Same place and
           plumbing as a permission ask (sidebar "Needs you", the phone), with
           Done / Skip instead of Approve / Deny. */}
+      {authWait && <SignInCard wait={authWait} />}
       {connectAsk && (
         <div className="easy-guard easy-connect" role="alertdialog" aria-modal="false">
           <div className="easy-guard-head">

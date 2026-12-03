@@ -1,5 +1,6 @@
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { ConductorSession } from '../shared/conductor'
+import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
 import type { ChoiceSpec } from '../shared/ask-block'
 import type { AgentDetails } from '../shared/agent-card'
@@ -1168,6 +1169,15 @@ export interface CoveApi {
   /** Which account a chat runs on: its own pick, else the first with allowance. */
   accountsForChat: (provider: Account['provider'], chatId: string) => Promise<Account>
   onAccountsLimit: (cb: (n: LimitNotice) => void) => () => void
+  /** A chat's sign-in was refused: recovering, moved, renewed, or waiting on Sign in. */
+  onAccountsAuth: (cb: (n: AuthNotice) => void) => () => void
+  /** A chat starts or stops waiting on a sign-in (null: no longer). */
+  onAuthWait: (cb: (n: { chatId: string; wait: AuthWaitView | null }) => void) => () => void
+  authWaitOf: (chatId: string) => Promise<AuthWaitView | null>
+  /** Sign one account in again in Superagent's window; its waiting chats carry on by themselves. */
+  accountsSignIn: (
+    accountId: string
+  ) => Promise<{ ok: true } | { ok: false; cancelled?: boolean; error: string }>
   /** An account reset after every one was out: send this again now. */
   onAccountsResume: (
     cb: (n: { chatId: string; text: string; quiet?: boolean }) => void
@@ -2274,6 +2284,11 @@ const cove: CoveApi = {
   accountsPick: (chatId, id) => ipcRenderer.invoke('accounts:pick', chatId, id),
   accountsForChat: (provider, chatId) => ipcRenderer.invoke('accounts:for-chat', provider, chatId),
   onAccountsLimit: (cb) => subscribe('accounts:limit', (n) => cb(n as LimitNotice)),
+  onAccountsAuth: (cb) => subscribe('accounts:auth', (n) => cb(n as AuthNotice)),
+  onAuthWait: (cb) =>
+    subscribe('accounts:auth-wait', (n) => cb(n as { chatId: string; wait: AuthWaitView | null })),
+  authWaitOf: (chatId) => ipcRenderer.invoke('accounts:auth-wait-of', chatId),
+  accountsSignIn: (accountId) => ipcRenderer.invoke('accounts:sign-in', accountId),
   onAccountsResume: (cb) =>
     subscribe('accounts:resume', (n) => cb(n as { chatId: string; text: string })),
   onAccountsPicked: (cb) =>

@@ -1,3 +1,4 @@
+import { AccountSignInButton } from './SignInCard'
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
 import { AGENT_CEILING_CHOICES, AGENT_LIMITS, parseCeiling } from '../../../shared/load-policy'
 import { SLEEP_CHOICES_MIN, SLEEP_KEY, sleepLabel, sleepMinutes } from '../../../shared/agent-sleep'
@@ -653,7 +654,7 @@ function AgentsPanel({
                 {(list?.[p] ?? []).map((a, idx, all) => {
                   const many = all.length > 1
                   const chip = a.needsAuth
-                    ? { kind: 'bad', text: 'Needs sign-in' }
+                    ? { kind: 'bad', text: 'Sign-in expired' }
                     : a.limitedUntil
                       ? { kind: 'warn', text: `Out until ${resetLabel(a.limitedUntil, readAt)}` }
                       : { kind: 'ok', text: 'Active' }
@@ -706,11 +707,18 @@ function AgentsPanel({
                       </div>
                       {(a.detail || a.needsAuth) && (
                         <span className="settings-account-detail" title={a.detail ?? undefined}>
-                          {a.needsAuth ? `${a.needsAuth}. ${fixHint(a)}` : a.detail}
+                          {a.needsAuth
+                            ? a.provider === 'antigravity'
+                              ? `${a.needsAuth}. ${fixHint(a)}`
+                              : a.needsAuth
+                            : a.detail}
                         </span>
                       )}
                       {!a.needsAuth && a.usage && <AccountUsage key={a.usage.at} usage={a.usage} />}
-                      {a.kind === 'token' && (
+                      {a.needsAuth && a.provider !== 'antigravity' && (
+                        <AccountSignInButton accountId={a.id} />
+                      )}
+                      {a.kind === 'token' && !a.needsAuth && (
                         <div className="settings-account-note">
                           <span>{TOKEN_NOTE}</span>
                           <button
@@ -878,7 +886,7 @@ function AccountPriority(): React.JSX.Element | null {
               <span className="settings-account-name">
                 {PROVIDER_PRODUCT[a.provider]} · {a.name}
               </span>
-              {a.needsAuth && <span className="settings-account-badge">Needs sign-in</span>}
+              {a.needsAuth && <span className="settings-account-badge">Sign-in expired</span>}
               <div className="settings-account-reorder">
                 <button
                   className="settings-account-move"

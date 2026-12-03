@@ -4,6 +4,7 @@ import { putAskView, useAskView } from '../lib/ask-views'
 import { LinkText, LinkedChoices } from './Choices'
 import { AskImages } from './AskImages'
 import { foldAsk, foldedLine, isFolded, useAskFolds } from '../lib/ask-collapse'
+import { SignInAsk } from './SignInCard'
 
 /**
  * What an agent's card in the Conductor list asks of the person, answered right there
@@ -24,7 +25,10 @@ export function ConductorCardAsk({
   onCheck,
   onOpenImage
 }: {
-  s: Pick<ConductorSession, 'chatId' | 'ask' | 'askImages' | 'approval' | 'check' | 'status'>
+  s: Pick<
+    ConductorSession,
+    'chatId' | 'ask' | 'askImages' | 'approval' | 'check' | 'status' | 'signIn'
+  >
   /**
    * Opens one of the question's pictures in the viewer. Without it the question shows no pictures
    * (they stay in the card's strip).
@@ -44,10 +48,15 @@ export function ConductorCardAsk({
 }): React.JSX.Element | null {
   // The agent's open question, as one question across its copies (lib/ask-views.ts): answered or
   // set aside anywhere (its chat, the Conductor's relayed copy, a phone) shows here too.
-  const req = s.ask && s.status !== 'closed' ? { chatId: s.chatId, at: null, spec: s.ask, open: true } : null
+  // A sign-in that expired is not a question of the agent's: its own row (SignInAsk), no ledger.
+  const req =
+    s.ask && !s.signIn && s.status !== 'closed'
+      ? { chatId: s.chatId, at: null, spec: s.ask, open: true }
+      : null
   const view = useAskView(req)
   const folds = useAskFolds()
   if (s.status === 'closed') return null
+  if (s.signIn) return <SignInAsk wait={s.signIn} />
   if (sent)
     return (
       <span className="cr-sent" data-testid="conductor-sent" title={`Sent: ${sent}`}>

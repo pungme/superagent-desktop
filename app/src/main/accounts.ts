@@ -1,3 +1,4 @@
+import { authFailureIn } from '../shared/auth-expired'
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron'
 import { signInAgent } from './agent-signin'
 import { healthLog } from './health'
@@ -649,6 +650,132 @@ export function markAuth(accountId: string, reason: string | null): void {
   else delete f.auth[accountId]
   save()
   broadcastToWindows('accounts:changed')
+  if (!reason) for (const fn of restoredListeners) fn(accountId)
+}
+
+const restoredListeners: ((accountId: string) => void)[] = []
+/** Called whenever an account that was refused works again (agent.ts sends the waiting chats on). */
+export function onAuthRestored(fn: (accountId: string) => void): void {
+  restoredListeners.push(fn)
+}
+
+/**
+ * Another account of the same agent that can take a chat whose account was refused: signed in,
+ * not out of allowance, the best first. The chat is moved to it (as a limit moves it). Null when
+ * there is none.
+ */
+export function moveAfterAuthFailure(
+  chatId: string,
+  provider: AgentProvider,
+  accountId: string
+): Account | null {
+  const open = listAccounts(provider).filter((a) => a.id !== accountId && usableAccount(a))
+  const to = bestAccount(open) ?? open[0] ?? null
+  if (!to) return null
+  pinChatAccount(chatId, to.id)
+  noteMoved(chatId, provider, accountId, to.id)
+  return to
+}
+
+/** How credentials are checked again without a sign-in: the real one in the app, a fake in tests. */
+type CredentialProbe = (accountId: string) => Promise<boolean>
+let credentialProbe: CredentialProbe = async (accountId) => {
+  // Another Claude process (or the person in Terminal) may have renewed the login since this
+  // one started: Claude Code keeps it in the Keychain, and a CLI that started before the
+  // renewal holds a refresh token that no longer works ("cannot be renewed"). A fresh token
+  // there that Anthropic accepts means a new process will sign in by itself.
+  const a = listAccounts('claude').find((x) => x.id === accountId)
+  if (!a) return false
+  const token = await claudeAccountToken(accountId)
+  if (!token) return false
+  return !!(await claudeUsage(token, accountId))
+}
+export function _setCredentialProbeForTests(fn: CredentialProbe | null): void {
+  credentialProbe =
+    fn ??
+    (async () => {
+      return false
+    })
+}
+
+/** True when the account's stored sign-in works again now (renewed elsewhere). Never refreshes it. */
+export async function credentialsWorkAgain(accountId: string): Promise<boolean> {
+  // A test run can say what the probe finds: a file holding "ok" (COVE_E2E_AUTH_FRESH).
+  const fake = process.env.COVE_E2E_AUTH_FRESH
+  if (fake && (process.env.COVE_USER_DATA || process.env.VITEST)) {
+    try {
+      return readFileSync(fake, 'utf8').trim() === 'ok'
+    } catch {
+      return false
+    }
+  }
+  try {
+    return await credentialProbe(accountId)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Sign one account in again, in Superagent's sign-in window, the way it was added: the CLI's own
+ * login for the login, its own config folder for a full extra login, a full login in place of a
+ * setup-token (a token cannot be renewed by signing in), Codex's own home for an extra Codex.
+ * On success its refusal is cleared, which sends on every chat that waited for it.
+ */
+export async function signInAccount(
+  accountId: string,
+  parent: BrowserWindow | null
+): Promise<{ ok: true } | { ok: false; cancelled?: boolean; error: string }> {
+  const provider = (Object.keys(LOGIN_ID) as AgentProvider[]).find((p) => LOGIN_ID[p] === accountId)
+  try {
+    if (provider) {
+      const r = await signInAgent(provider, parent)
+      if (!r.ok) return r
+      await probeLogins(true)
+      markAuth(accountId, null)
+      return { ok: true }
+    }
+    const stored = load().accounts.find((a) => a.id === accountId)
+    if (!stored) return { ok: false, error: 'That account is no longer here.' }
+    if (stored.kind === 'config' && stored.configDir) {
+      linkClaudeConfigDir(stored.configDir)
+      const env = { CLAUDE_CONFIG_DIR: stored.configDir }
+      const r = await signInAgent('claude', parent, {
+        env,
+        ...(stored.partition ? { partition: stored.partition } : {})
+      })
+      if (!r.ok) return r
+      const who = await probeClaudeLogin(env)
+      if (who && !who.signedIn) return { ok: false, error: 'Claude did not finish signing in. Try again.' }
+      if (who?.detail) {
+        stored.who = who.detail
+        save()
+      }
+      markAuth(accountId, null)
+      return { ok: true }
+    }
+    if (stored.kind === 'token') {
+      // Signed in fully in its place: its chats move to the new login, which the waiting chats use.
+      const added = await addClaudeLogin(
+        stored.name,
+        (env, partition) => signInAgent('claude', parent, { env, partition }),
+        (env) => probeClaudeLogin(env),
+        accountId
+      )
+      for (const w of restoredListeners) w(accountId)
+      markAuth(added.id, null)
+      return { ok: true }
+    }
+    if (stored.kind === 'home' && stored.home) {
+      const r = await signInAgent('codex', parent, { env: { CODEX_HOME: stored.home } })
+      if (!r.ok) return r
+      markAuth(accountId, null)
+      return { ok: true }
+    }
+    return { ok: false, error: 'This account cannot be signed in from here. Add it again in Settings.' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 }
 
 /**
@@ -656,17 +783,7 @@ export function markAuth(accountId: string, reason: string | null): void {
  * the account is out — that's `limitFromEvent`. The reason, trimmed, or null.
  */
 export function authFailureFrom(text: string): string | null {
-  const m =
-    /(invalid api key|authentication[_ ](error|failed)|oauth token (expired|revoked|invalid)|not logged in|please run \/login|please log ?in|token (has )?expired|401 unauthorized|unauthorized)/i.exec(
-      text
-    )
-  if (!m) return null
-  const line = text
-    .split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.toLowerCase().includes(m[0].toLowerCase()))
-  // eslint-disable-next-line no-control-regex
-  return (line ?? m[0]).replace(/\x1b\[[0-9;]*m/g, '').slice(0, 160)
+  return authFailureIn(text)
 }
 
 export function authFailureFromEvent(event: Record<string, unknown>): string | null {
@@ -2012,6 +2129,10 @@ export function registerAccountsIpc(): void {
       (env) => probeClaudeLogin(env),
       replaces
     )
+  )
+  // "Sign in" on a chat's expired-sign-in card, the agent's card, Settings and the phone.
+  ipcMain.handle('accounts:sign-in', (e, id: string) =>
+    signInAccount(String(id), BrowserWindow.fromWebContents(e.sender))
   )
   ipcMain.handle('accounts:set-default', (_e, provider: AgentProvider, id: string) =>
     setDefaultAccount(provider, id)

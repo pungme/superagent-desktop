@@ -617,6 +617,9 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const { conductorMessagesFor } = await import('../conductor-tools')
         if (!conductorMessagesFor(p.data.chatId))
           return fail('not-found', 'not a Conductor session')
+        // "Sign in" on an agent that waits on an expired sign-in: the sign-in window opens on the
+        // Mac (a phone cannot sign a Mac's CLI in); the message is sent again once it is through.
+        if (await phoneSignIn(p.data.chatId, p.data.text)) return { ok: true, result: {} }
         // An answer to the agent's open question is claimed first (main/asks.ts), so a phone and a
         // Mac copy can never both answer it.
         const { pendingAskOf } = await import('../conductor-tools')
@@ -666,6 +669,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const text = (params as { text?: unknown })?.text
         if (!req || typeof text !== 'string' || !text.trim())
           return fail('bad-params', 'chatId, spec and text')
+        if (await phoneSignIn(req.chatId, text)) return { ok: true, result: { view: { state: 'open' } } }
         const a = await ledger.answer(req, text.slice(0, 20_000), { via: 'phone' })
         if (a.ok) return { ok: true, result: { route: a.route, view: a.view } }
         return a.error
@@ -1949,3 +1953,21 @@ function permissionModeSetting(): AgentStartOptions['permissionMode'] {
 
 /** Internals the companion tests reach for; not part of the RPC surface. */
 export const __testing = { readForPhone, readChunk, takeUploadChunk }
+
+/**
+ * The phone answered an agent's "sign-in expired" ask with Sign in: open the app's sign-in for that
+ * account on the Mac and bring it forward. True when it was that, whatever the sign-in's outcome.
+ */
+async function phoneSignIn(chatId: string, text: string): Promise<boolean> {
+  const { authWaitOf } = await import('../auth-waits')
+  const { isSignInAnswer } = await import('../../shared/auth-expired')
+  const w = authWaitOf(chatId)
+  if (!w || !isSignInAnswer(text)) return false
+  const { signInAccount } = await import('../accounts')
+  const { BrowserWindow } = await import('electron')
+  const { isDotWindow } = await import('../dot')
+  const win =
+    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && !isDotWindow(b) && b.isVisible()) ?? null
+  void signInAccount(w.accountId, win).catch(() => undefined)
+  return true
+}

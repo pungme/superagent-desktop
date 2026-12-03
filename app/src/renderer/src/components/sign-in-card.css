@@ -1,0 +1,87 @@
+/* A sign-in that expired (SignInCard.tsx, 2026-12-03): in a chat, the card above the message box in
+   place of the CLI's raw error; on an agent's card, one amber row "…sign-in expired" + Sign in. */
+.sign-in-card .easy-guard-head {
+  align-items: center;
+}
+.sign-in-card-key {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-right: 8px;
+  border-radius: 6px;
+  background: rgba(224, 145, 47, 0.16);
+  color: #b4661a;
+}
+.sign-in-card .easy-handoff-what {
+  margin-left: 30px;
+}
+
+.sign-in-ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid rgba(224, 145, 47, 0.38);
+  border-radius: 9px;
+  background: rgba(224, 145, 47, 0.08);
+  min-width: 0;
+}
+.sign-in-ask-q {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.sign-in-ask-q > span:last-child {
+  overflow-wrap: anywhere;
+}
+.sign-in-ask-btn {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: #2563eb;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sign-in-ask-btn:hover {
+  background: #1d4ed8;
+}
+.sign-in-ask-btn:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+@media (prefers-color-scheme: dark) {
+  .sign-in-card-key {
+    color: #f0a54a;
+  }
+}
+:root.dark .sign-in-card-key,
+[data-theme='dark'] .sign-in-card-key {
+  color: #f0a54a;
+}
+
+/* The chat card follows the app's own theme too (Settings → Appearance can be Dark on a light Mac;
+   the permission cards' look only follows the system). */
+[data-theme='dark'] .easy-guard.sign-in-card {
+  background: #1c1c1f;
+  border-color: #2a2a2e;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  color: #e4e4e7;
+}
+[data-theme='light'] .easy-guard.sign-in-card {
+  background: #fff;
+  border-color: #e4e4e7;
+  color: #18181b;
+}
