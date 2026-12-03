@@ -30,29 +30,6 @@
   <a href="https://github.com/pungme/superagent-relay">relay</a>
 </p>
 
-Your agent already writes the code. Superagent gives it a place to work — and
-gives you a place to watch. Every project is a chat sitting next to the thing
-being built: a real browser on the sites you're already logged into, the files
-it's editing, an iOS Simulator streamed straight into the window. Every chat
-works in its own copy of the project, so nothing collides. And with the
-Conductor, one chat runs them all: you talk to Main, and it starts, briefs and
-keeps track of the agents for you. When you leave
-the desk, the iPhone app follows the conversation and lets you answer the
-agent's questions from anywhere.
-
-Everything runs locally on your Mac, on the agent subscription you already have
-— Claude Code, Codex or Antigravity, switchable per chat. No middleman server, no API key, no
-AI of its own — and the whole app is open source, so you can read exactly how it
-touches your browser.
-
-For Antigravity, install the `agy` CLI and run `agy` in Terminal to sign in with
-Google, then select Antigravity in the chat’s agent picker. Its model picker
-reads the models available to your account.
-
-![Superagent, a desktop app for Claude Code, Codex and Antigravity: four AI coding agents working side by side in split view, from four projects, with stripe.com open in the built-in browser](docs/hero.png)
-
----
-
 ## Conductor: one chat runs the whole project
 
 Start a Conductor on a project and you get one **Main** chat. You just talk to
@@ -97,6 +74,31 @@ stays one click away.
 </table>
 
 ---
+
+Your agent already writes the code. Superagent gives it a place to work — and
+gives you a place to watch. Every project is a chat sitting next to the thing
+being built: a real browser on the sites you're already logged into, the files
+it's editing, an iOS Simulator streamed straight into the window. Every chat
+works in its own copy of the project, so nothing collides. And with the
+Conductor, one chat runs them all: you talk to Main, and it starts, briefs and
+keeps track of the agents for you. When you leave
+the desk, the iPhone app follows the conversation and lets you answer the
+agent's questions from anywhere.
+
+Everything runs locally on your Mac, on the agent subscription you already have
+— Claude Code, Codex or Antigravity, switchable per chat. No middleman server, no API key, no
+AI of its own — and the whole app is open source, so you can read exactly how it
+touches your browser.
+
+For Antigravity, install the `agy` CLI and run `agy` in Terminal to sign in with
+Google, then select Antigravity in the chat’s agent picker. Its model picker
+reads the models available to your account.
+
+![Superagent, a desktop app for Claude Code, Codex and Antigravity: four AI coding agents working side by side in split view, from four projects, with stripe.com open in the built-in browser](docs/hero.png)
+
+---
+
+
 
 ## What it does
 
