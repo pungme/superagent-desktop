@@ -310,7 +310,9 @@ export const SCRATCH_PROMPT =
   'asked for. Put them in the project instead, under `.superagent/` at its root: create it if ' +
   'it is missing, keep it out of git with a line in `.git/info/exclude` (not .gitignore, which ' +
   'the user owns), and refer to files by that path. Only what is truly disposable within the ' +
-  'turn — a build log, a pipe, a one-off diff — belongs in /tmp.'
+  'turn — a build log, a pipe, a one-off diff — belongs in /tmp. Keep the screenshots you ' +
+  "report in the project's `.superagent/` and never delete them when you clean up: the person " +
+  'reads your report later, and on the phone. Removing copies of the data stores is fine.'
 
 // 2026-11-02: one chat showed seven "Running in background" pills, five of them
 // the same deploy watch started again each time the last one seemed to be gone.

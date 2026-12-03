@@ -1,5 +1,13 @@
 import { createHash } from 'crypto'
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from 'fs'
 import { join } from 'path'
 
 /**
@@ -11,6 +19,16 @@ import { join } from 'path'
  * that showed two mockups yesterday showed two file names today. The first
  * time a picture is shown, a copy at the size it was shown at is kept here,
  * and used when the file has gone.
+ *
+ * "Shown" means named in a reply, not drawn in a window: a reply is kept the
+ * moment it is recorded (keepReplyImages in files.ts), because an agent's own
+ * cleanup or the removal of its worktree can take the file away before anyone
+ * opens that chat (2026-12-03: a Conductor message's two screenshots, made in
+ * an agent's worktree, were gone by the time it was read).
+ *
+ * Nothing kept here is the only copy left of a picture AND thrown away: the
+ * size cap only removes copies whose file is still on disk (and so can be
+ * kept again). Worktree, store-copy and agent cleanup never touch this folder.
  */
 
 /** The longest side kept: what the chat asks for when a picture is enlarged. */
@@ -29,6 +47,26 @@ function fileFor(path: string): string | null {
 }
 
 /**
+ * The targets of the Markdown images in a reply: `![caption](/a/b.png)`,
+ * `![caption](<a path with spaces.png>)`, with or without a "title". Web
+ * addresses come back too; the caller keeps only files on this Mac.
+ */
+export function replyImageTargets(text: string): string[] {
+  const out: string[] = []
+  const re = /!\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+"[^"\n]*")?\s*\)/g
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const target = (m[1] ?? m[2] ?? '').trim()
+    if (target && !out.includes(target)) out.push(target)
+  }
+  return out
+}
+
+/** Beside each copy, the path it is a copy of: what the cap checks before removing one. */
+function sourceNoteFor(copy: string): string {
+  return copy.replace(/\.jpg$/, '.src')
+}
+
+/**
  * Keep `jpeg` as the copy of `path`, unless the copy is already newer than the
  * file: a chat re-renders its pictures often, and rewriting each copy every
  * time would be disk writes for nothing.
@@ -40,6 +78,7 @@ export function keepShownImage(path: string, fileMtimeMs: number, jpeg: () => Bu
     if (existsSync(f) && statSync(f).mtimeMs >= fileMtimeMs) return
     mkdirSync(root, { recursive: true })
     writeFileSync(f, jpeg())
+    writeFileSync(sourceNoteFor(f), path)
     prune()
   } catch {
     // A copy is a convenience. Never let it stop the picture being shown.
@@ -66,10 +105,16 @@ export function freshKeptShownImage(path: string, fileMtimeMs: number): string |
   }
 }
 
-function prune(): void {
-  const files = readdirSync(root)
-  if (files.length <= MAX_FILES) return
-  const aged = files
+/**
+ * Keep the folder near MAX_FILES pictures, oldest first, but only by removing
+ * copies that can be made again: their file is still on disk. A copy whose
+ * file has gone is the only picture left of that reply, and stays. A copy with
+ * no note (made before notes) counts as gone, so it stays too.
+ */
+export function prune(max = MAX_FILES): void {
+  const copies = readdirSync(root).filter((n) => n.endsWith('.jpg'))
+  if (copies.length <= max) return
+  const aged = copies
     .map((n) => {
       const p = join(root, n)
       try {
@@ -80,9 +125,20 @@ function prune(): void {
     })
     .filter((x): x is { p: string; t: number } => !!x)
     .sort((a, b) => a.t - b.t)
-  for (const { p } of aged.slice(0, aged.length - MAX_FILES)) {
+  let over = aged.length - max
+  for (const { p } of aged) {
+    if (over <= 0) break
+    let source = ''
+    try {
+      source = readFileSync(sourceNoteFor(p), 'utf8')
+    } catch {
+      continue
+    }
+    if (!source || !existsSync(source)) continue
     try {
       unlinkSync(p)
+      unlinkSync(sourceNoteFor(p))
+      over--
     } catch {
       // fine
     }

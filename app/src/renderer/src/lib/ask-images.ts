@@ -11,7 +11,7 @@ export async function askImageUrl(
   if (WEB.test(src)) return src
   try {
     const r = await window.cove.fileThumbnail(src, { base, width })
-    return r ? `data:${r.mediaType};base64,${r.data}` : null
+    return r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null
   } catch {
     return null
   }

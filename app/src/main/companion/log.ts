@@ -5,6 +5,7 @@ import { basename, extname, isAbsolute, relative } from 'path'
 import { statSync } from 'fs'
 import { agentBus, listSessions, getSessionOpts } from '../agent'
 import { keepThumbnails } from './attachments'
+import { keepReplyImages } from '../files'
 import { getWorkspacePath, chatCwd } from '../store'
 import { discoverSkills } from '../skills'
 import { RoutingReceipts } from '../legacy-routing'
@@ -373,12 +374,25 @@ export function startCompanionLog(): void {
         return { ...data, commands: Array.from(new Set([...(data.commands ?? []), ...skillNames])) }
       })
       const stored = enriched.map((data) => record(chatId, data))
+      // Pictures a reply names are kept now, not when a window first draws
+      // them: the agent's worktree, or its own cleanup of `.superagent/`, can
+      // take the files away before anyone opens this chat (shown-images.ts).
+      const named = stored.filter((e) => e.data.kind === 'assistant' && e.data.text.includes(']('))
+      if (named.length) {
+        const base = chatCwd(chatId) ?? (workspaceId ? getWorkspacePath(workspaceId) : undefined)
+        setImmediate(() => {
+          for (const e of named) if (e.data.kind === 'assistant') keepReplyImages(e.data.text, base)
+        })
+      }
       // No window is showing this chat: keep the desktop transcript in step,
       // and remember the session so it can be resumed later — with the backend
       // that issued it, since only that one can resume it.
       if (!isOwned(id, owned)) {
         // Routing calls wait for their result, so the receipt says what happened.
-        const items = routingReceipts.take(chatId, stored.map((e) => e.data))
+        const items = routingReceipts.take(
+          chatId,
+          stored.map((e) => e.data)
+        )
         if (items.length) void appendChatItems(chatId, items).catch(console.error)
         for (const e of stored)
           if (e.data.kind === 'session')

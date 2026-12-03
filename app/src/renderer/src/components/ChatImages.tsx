@@ -24,8 +24,8 @@ const WEB = /^(https?|data|blob):/i
 function loadImage(image: ChatImageRef, cwd?: string): Promise<string | null> {
   if (image.kind === 'data' || (image.kind === 'path' && WEB.test(image.src)))
     return Promise.resolve(image.src)
-  const got = (r: { mediaType: string; data: string } | null): string | null =>
-    r ? `data:${r.mediaType};base64,${r.data}` : null
+  const got = (r: { mediaType: string; data: string } | { missing: true } | null): string | null =>
+    r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null
   const asked =
     image.kind === 'remote'
       ? window.cove.chatImage(image.id, image.index)

@@ -1786,7 +1786,7 @@ function FileHandoffCard({
   useEffect(() => {
     let alive = true
     void window.cove.fileThumbnail?.(path).then((im) => {
-      if (alive && im) setShot(`data:${im.mediaType};base64,${im.data}`)
+      if (alive && im && 'data' in im) setShot(`data:${im.mediaType};base64,${im.data}`)
     })
     return () => {
       alive = false

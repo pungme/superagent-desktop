@@ -25,6 +25,7 @@ import {
   freshKeptShownImage,
   keepShownImage,
   keptShownImage,
+  replyImageTargets,
   setShownImagesRoot
 } from './shown-images'
 import { ThumbCache } from './thumb-cache'
@@ -1272,6 +1273,61 @@ export function replyImagePath(
   return named ? abs : null
 }
 
+/**
+ * Keep a copy of every picture a reply names, now, while its file is there.
+ *
+ * Copies used to be made the first time a window drew the picture, so a reply
+ * nobody opened before the agent's worktree was cleaned up (or its
+ * `.superagent/` folder swept) kept only a path to nothing. Called for every
+ * assistant message as it is recorded, whoever is looking. The copy is a
+ * downscaled JPEG in the app's data folder, outside every project and
+ * worktree; files:thumbnail and the phone's files.read use it once the file
+ * has gone. Returns how many copies it made or refreshed.
+ */
+export function keepReplyImages(text: string, base: string | undefined): number {
+  if (!text.includes('](')) return 0
+  let kept = 0
+  for (const target of replyImageTargets(text)) {
+    try {
+      const path = localImagePath(target, base)
+      if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) continue
+      const stat = statSync(path)
+      if (stat.size > 40_000_000 || freshKeptShownImage(path, stat.mtimeMs)) continue
+      const img = nativeImage.createFromPath(path)
+      if (img.isEmpty()) continue
+      const { width } = img.getSize()
+      keepShownImage(path, stat.mtimeMs, () =>
+        (width > KEPT_WIDTH ? img.resize({ width: KEPT_WIDTH }) : img).toJPEG(82)
+      )
+      kept++
+    } catch {
+      // Named but never made, or unreadable: nothing to keep.
+    }
+  }
+  return kept
+}
+
+/**
+ * The file a phone's files.read names: one in the project, or a picture from
+ * one of this chat's replies wherever it is on the Mac (`said` tells whether a
+ * reply named it, see replyImagePath). When that picture's file has gone (its
+ * agent's worktree cleaned up, /tmp emptied), the copy kept when the reply was
+ * recorded stands in for it (keepReplyImages): the phone shows what the window
+ * shows.
+ */
+export function phoneFilePath(
+  root: string,
+  path: string,
+  said?: (text: string) => boolean
+): string | null {
+  const inside = resolveInside(root, path)
+  if (inside && existsSync(inside)) return inside
+  if (!said) return inside
+  const named = replyImagePath(path, root, said)
+  if (!named) return inside
+  return existsSync(named) ? named : (keptShownImage(named) ?? named)
+}
+
 /** `git worktree list` for the window: one run per project at a time (coalesce.ts). */
 const worktreesShared = coalesce(listWorktrees)
 
@@ -1402,7 +1458,7 @@ export function registerFilesIpc(): void {
       _e,
       given: string,
       opts?: { base?: string; width?: number }
-    ): { mediaType: string; data: string } | null => {
+    ): { mediaType: string; data: string } | { missing: true } | null => {
       try {
         const path = localImagePath(given, opts?.base)
         if (!path || !IMAGE_EXTS.has(extname(path).toLowerCase())) return null
@@ -1417,7 +1473,9 @@ export function registerFilesIpc(): void {
         // decoding on the main process to show at 900px.
         if (stat && stat.size > 40_000_000) return null
         const kept = stat ? null : keptShownImage(path)
-        if (!stat && !kept) return null
+        // Neither the file nor a copy: say so, so the chat can tell the person
+        // the picture is gone instead of showing a chip that looks like a link.
+        if (!stat && !kept) return { missing: true }
         // The same file at the same width gives the same picture: made once (thumb-cache.ts).
         const key = ThumbCache.key(path, stat?.mtimeMs ?? 'kept', stat?.size ?? 0, max)
         const cached = thumbs.get(key)

@@ -112,9 +112,10 @@ import {
   gitSubrepos,
   listProjectFiles,
   readTextFile,
-  replyImagePath,
+  phoneFilePath,
   resolveInside
 } from '../files'
+import { keptShownImage } from '../shown-images'
 import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
 import { gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
 // A permission prompt the person has not answered: no automatic nudge goes to that agent.
@@ -739,9 +740,12 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           session?.images?.includes(p.data.path) ||
           session?.askImages?.some((im) => im.src === p.data.path)
         if (!mine) return fail('not-found', 'not one of its pictures')
-        if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()] || !existsSync(p.data.path))
+        if (!IMAGE_TYPES[extname(p.data.path).toLowerCase()])
           return fail('not-found', 'that picture is not on this Mac')
-        return { ok: true, result: readForPhone(p.data.path, p.data.path) }
+        // Its file gone (the agent's worktree cleaned up): the copy kept when it was reported.
+        const file = existsSync(p.data.path) ? p.data.path : keptShownImage(p.data.path)
+        if (!file) return fail('not-found', 'that picture is not on this Mac')
+        return { ok: true, result: readForPhone(file, p.data.path) }
       }
       case 'conductor.merge': {
         const p = conductorMerge.safeParse(params)
@@ -1375,10 +1379,7 @@ const IMAGE_TYPES: Record<string, string> = {
  * this chat's replies wherever it is on the Mac (see replyImagePath).
  */
 function fileForPhone(root: string, path: string, chatId?: string): string | null {
-  const inside = resolveInside(root, path)
-  if (inside && existsSync(inside)) return inside
-  if (!chatId) return inside
-  return replyImagePath(path, root, (text) => agentSaidInChat(chatId, text)) ?? inside
+  return phoneFilePath(root, path, chatId ? (text) => agentSaidInChat(chatId, text) : undefined)
 }
 
 /** A project file in the shape a phone can show: text, a picture, or a size. */

@@ -116,13 +116,17 @@ function MdImage({
 }): React.JSX.Element | null {
   const web = isWebImage(src)
   const [local, setLocal] = useState<string | null | undefined>(undefined)
+  // The file is gone and no copy of it was kept: said in words, not a bare chip.
+  const [gone, setGone] = useState(false)
   useEffect(() => {
     if (web) return
     let alive = true
     void window.cove
       .fileThumbnail(src, { base: baseDir, width: 1600 })
       .then((r) => {
-        if (alive) setLocal(r ? `data:${r.mediaType};base64,${r.data}` : null)
+        if (!alive) return
+        setGone(!!r && 'missing' in r)
+        setLocal(r && 'data' in r ? `data:${r.mediaType};base64,${r.data}` : null)
       })
       .catch(() => {
         if (alive) setLocal(null)
@@ -133,11 +137,23 @@ function MdImage({
   }, [src, baseDir, web])
   const shown = web ? src : local
   if (shown === undefined) return <span className="md-img-loading" aria-hidden="true" />
-  // Not a picture we could read: say which, rather than a broken-image icon.
+  // Not a picture we could read: say which and why, rather than a broken-image
+  // icon or a grey chip that looks like something to click.
   if (shown === null)
     return (
-      <span className="md-img-missing" title={src}>
-        🖼 {alt || src.split('/').pop()}
+      <span
+        className="md-img-missing"
+        title={src}
+        role="img"
+        aria-label={`${alt || src.split('/').pop()}: ${gone ? 'picture no longer on disk' : 'picture could not be read'}`}
+      >
+        <span className="md-img-missing-icon" aria-hidden="true" />
+        <span className="md-img-missing-text">
+          <span className="md-img-missing-caption">{alt || src.split('/').pop()}</span>
+          <span className="md-img-missing-why">
+            {gone ? 'Picture no longer on disk' : 'Picture could not be read'}
+          </span>
+        </span>
       </span>
     )
   if (!onImage) return <img className="md-img" src={shown} alt={alt} />

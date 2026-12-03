@@ -14619,12 +14619,48 @@ button {
   vertical-align: top;
 }
 .md-img-missing {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 6px;
-  background: var(--hover);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 320px;
+  margin: 2px 4px 2px 0;
+  padding: 8px 12px 8px 10px;
+  border: 1px dashed var(--border-strong, var(--border));
+  border-radius: 8px;
   color: var(--text-tertiary);
   font-size: 12px;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+.md-img-missing-icon {
+  flex: none;
+  width: 22px;
+  height: 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  opacity: 0.6;
+  /* a picture frame with a slash through it */
+  background: linear-gradient(
+    to top right,
+    transparent calc(50% - 0.75px),
+    currentColor calc(50% - 0.75px),
+    currentColor calc(50% + 0.75px),
+    transparent calc(50% + 0.75px)
+  );
+}
+.md-img-missing-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.md-img-missing-caption {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-img-missing-why {
+  font-size: 11px;
 }
 
 /* Optional app connections, shared by onboarding and Settings. */

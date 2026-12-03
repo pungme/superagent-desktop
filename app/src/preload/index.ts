@@ -1448,7 +1448,7 @@ export interface CoveApi {
   fileThumbnail: (
     path: string,
     opts?: { base?: string; width?: number }
-  ) => Promise<{ mediaType: string; data: string } | null>
+  ) => Promise<{ mediaType: string; data: string } | { missing: true } | null>
   fileWrite: (path: string, content: string) => Promise<boolean>
   gitBranch: (cwd: string) => Promise<string | null>
   /** Ahead/behind vs upstream from local refs (no fetch); null if no upstream. */

@@ -89,3 +89,30 @@ describe('the async file list', () => {
     }
   })
 })
+
+describe('a reply picture the phone asks for after its file is gone', () => {
+  it('gets the copy kept when the reply was recorded, never a file nobody named', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('fs')
+    const { tmpdir } = await import('os')
+    const { join } = await import('path')
+    const { phoneFilePath } = await import('./files')
+    const { setShownImagesRoot, keepShownImage } = await import('./shown-images')
+    setShownImagesRoot(mkdtempSync(join(tmpdir(), 'phone-kept-')))
+    const project = mkdtempSync(join(tmpdir(), 'phone-proj-'))
+    const dir = join(project, '.worktrees', 'wt-x', '.superagent', 'spine')
+    mkdirSync(dir, { recursive: true })
+    const shot = join(dir, 'after-light.png')
+    writeFileSync(shot, 'png')
+    keepShownImage(shot, 1, () => Buffer.from('jpeg'))
+    const said = (t: string): boolean => t === `](${shot}`
+    // While the file is there, the phone gets the file.
+    expect(phoneFilePath(project, shot, said)).toBe(shot)
+    rmSync(join(project, '.worktrees', 'wt-x', '.superagent'), { recursive: true })
+    const kept = phoneFilePath(project, shot, said)!
+    expect(kept).not.toBe(shot)
+    expect(kept.endsWith('.jpg')).toBe(true)
+    // A picture no reply of this chat named gets no copy, even if one exists.
+    expect(phoneFilePath(project, shot, () => false)).toBe(shot)
+    expect(phoneFilePath(project, shot)).toBe(shot)
+  })
+})
