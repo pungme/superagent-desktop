@@ -18,6 +18,8 @@
  *    "Waiting for a build slot" only after 10 seconds, so a short queue never flashes.
  */
 
+import { memoryText, type MacMemory } from './mac-memory'
+
 export const LOAD_POLICY = {
   /** The Mac turns busy when the 1-minute load reaches this many times its cores. */
   busyRatio: 2.5,
@@ -95,7 +97,10 @@ export const AGENT_LIMITS = {
   ceilingMax: 30,
   /** One running agent's `claude` process, MB (measured ~250 on the person's Mac). */
   agentRamMb: 250,
-  /** Free memory that must stay after one more agent starts, MB. */
+  /**
+   * Available memory (free + cached files + purgeable, as macOS counts it: shared/mac-memory.ts) that
+   * must stay after one more agent starts, MB. Never "free" pages alone: macOS keeps those near zero.
+   */
   ramHeadroomMb: 1024
 } as const
 
@@ -113,8 +118,6 @@ export function parseCeiling(raw: unknown): number | 'none' {
 export type RoomKind = 'ceiling' | 'busy' | 'memory'
 export type Room = { ok: true } | { ok: false; kind: RoomKind; why: string; short: string }
 
-const gb = (mb: number): string => `${(mb / 1024).toFixed(1)} GB`
-
 /**
  * May one more agent start working now? Not while the person's ceiling is reached (always, even with
  * hold-back off: it is a ceiling), nor, with hold-back on, while the Mac is busy or has no memory to
@@ -128,8 +131,8 @@ export function agentRoom(input: {
   ceiling: number | null
   sample: Load & { busy?: boolean }
   holdBack: boolean
-  /** Free memory in MB when known. */
-  freeMb?: number | null
+  /** Available memory and the kernel's pressure, when known (null: no memory gate). */
+  memory?: MacMemory | null
   now?: boolean
 }): Room {
   if (input.now) return { ok: true }
@@ -150,14 +153,22 @@ export function agentRoom(input: {
       why: `Mac busy: load ${Math.round(sample.load1)} on ${sample.cores} cores`,
       short: 'Mac busy'
     }
-  const free = input.freeMb
-  if (free != null && free - AGENT_LIMITS.agentRamMb < AGENT_LIMITS.ramHeadroomMb)
-    return {
-      ok: false,
-      kind: 'memory',
-      why: `Mac low on memory: ${gb(Math.max(0, free))} free, an agent needs about ${AGENT_LIMITS.agentRamMb} MB`,
-      short: 'low memory'
-    }
+  const mem = input.memory
+  if (mem) {
+    // Real pressure only: the kernel says warn or critical, or what can be handed out at once is truly
+    // short. A Mac whose memory is mostly cache has room (2026-12-03: 0.2 GB "free", 11.5 GB cached).
+    const pressured = mem.pressure === 'warn' || mem.pressure === 'critical'
+    const short = mem.availableMb - AGENT_LIMITS.agentRamMb < AGENT_LIMITS.ramHeadroomMb
+    if (pressured || short)
+      return {
+        ok: false,
+        kind: 'memory',
+        why: pressured
+          ? `Mac under memory pressure (${mem.pressure}): ${memoryText({ availableMb: mem.availableMb })}`
+          : `Mac low on memory: ${memoryText(mem)}, an agent needs about ${AGENT_LIMITS.agentRamMb} MB`,
+        short: pressured ? 'memory pressure' : 'low memory'
+      }
+  }
   return { ok: true }
 }
 

@@ -88,7 +88,7 @@ describe('load policy: idle', () => {
 describe('agent room: the gate that replaced the cap of 4', () => {
   const calm = { load1: 4, cores: 18 }
   const busy = { load1: 23 * 2.5, cores: 18, busy: true }
-  const base = { active: 4, ceiling: 12, sample: calm, holdBack: true, freeMb: 8000 }
+  const base = { active: 4, ceiling: 12, sample: calm, holdBack: true, memory: { availableMb: 8000, pressure: 'normal' as const } }
 
   it('a calm Mac with memory starts agents freely, far past the old 4', () => {
     expect(agentRoom({ ...base, active: 4 })).toEqual({ ok: true })
@@ -104,7 +104,7 @@ describe('agent room: the gate that replaced the cap of 4', () => {
   })
 
   it('hold-back off: the load and memory never hold an agent, the ceiling still does', () => {
-    expect(agentRoom({ ...base, holdBack: false, sample: busy, freeMb: 100 }).ok).toBe(true)
+    expect(agentRoom({ ...base, holdBack: false, sample: busy, memory: { availableMb: 100 } }).ok).toBe(true)
     expect(agentRoom({ ...base, holdBack: false, active: 12 })).toMatchObject({ ok: false, kind: 'ceiling' })
   })
 
@@ -118,17 +118,24 @@ describe('agent room: the gate that replaced the cap of 4', () => {
     expect(agentRoom({ ...base, ceiling: null, active: 99 }).ok).toBe(true)
   })
 
-  it('low memory holds one more agent (≈250 MB each, 1 GB kept free)', () => {
+  it('little AVAILABLE memory holds one more agent (≈250 MB each, 1 GB kept)', () => {
     const need = AGENT_LIMITS.agentRamMb + AGENT_LIMITS.ramHeadroomMb
-    expect(agentRoom({ ...base, freeMb: need }).ok).toBe(true)
-    const r = agentRoom({ ...base, freeMb: need - 1 })
+    expect(agentRoom({ ...base, memory: { availableMb: need } }).ok).toBe(true)
+    const r = agentRoom({ ...base, memory: { availableMb: need - 1, pressure: 'normal' } })
     expect(r).toMatchObject({ ok: false, kind: 'memory', short: 'low memory' })
-    expect(!r.ok && r.why).toMatch(/^Mac low on memory: 1\.2 GB free, an agent needs about 250 MB$/)
-    expect(agentRoom({ ...base, freeMb: null }).ok).toBe(true) // unknown: no memory gate
+    expect(!r.ok && r.why).toBe('Mac low on memory: 1.2 GB available, an agent needs about 250 MB')
+    expect(agentRoom({ ...base, memory: null }).ok).toBe(true) // unknown: no memory gate
+  })
+
+  it('the kernel saying warn or critical holds, whatever is available', () => {
+    const warn = agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'warn' } })
+    expect(warn).toMatchObject({ ok: false, kind: 'memory', short: 'memory pressure' })
+    expect(!warn.ok && warn.why).toBe('Mac under memory pressure (warn): 8.8 GB available')
+    expect(agentRoom({ ...base, memory: { availableMb: 9000, pressure: 'critical' } }).ok).toBe(false)
   })
 
   it('"start it anyway" skips every check', () => {
-    expect(agentRoom({ ...base, sample: busy, active: 30, freeMb: 0, now: true }).ok).toBe(true)
+    expect(agentRoom({ ...base, sample: busy, active: 30, memory: { availableMb: 0, pressure: 'critical' as const }, now: true }).ok).toBe(true)
   })
 
   it('the stored ceiling is a whole number from 2 to 30, "none", or the default', () => {

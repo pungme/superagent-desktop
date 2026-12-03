@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { availableParallelism, cpus, loadavg } from 'node:os'
 import {
@@ -11,6 +11,7 @@ import {
 } from '../shared/conductor-load'
 import { findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
 import { AGENT_LIMITS, agentRoom, createBusyLatch, type Room } from '../shared/load-policy'
+import { availableMbFromVmStat, pressureFromLevel, type MacMemory } from '../shared/mac-memory'
 
 /**
  * The Conductor's view of the Mac (shared/conductor-load.ts has the rules): the load, the agents'
@@ -94,24 +95,67 @@ export function agentCeiling(): number | null {
 }
 
 /**
- * Free memory in MB: Electron's own reading (free + what the system can reclaim from its cache; `os.freemem()`
- * on a Mac counts only never-used pages and always reads near zero). A test names it in COVE_E2E_FREEMEM;
- * any other test run reads as plenty. Null when unknown.
+ * Memory as macOS counts it (shared/mac-memory.ts): free + cached files + purgeable from `vm_stat`, and the
+ * kernel's pressure level from sysctl. Electron's `getSystemMemoryInfo().free` and `os.freemem()` count
+ * only never-used pages, which macOS keeps near zero on purpose: on 2026-12-03 they held agents with
+ * "0.2 GB free" on a 48 GB Mac with 11.5 GB cached and the pressure green.
+ *
+ * Read in the background at most every MEM_EVERY_MS (vm_stat and sysctl take a few ms); the first call
+ * reads once in line so the gate never starts blind. A test names the available MB in COVE_E2E_FREEMEM
+ * (and the level in COVE_E2E_MEMPRESSURE: 1, 2 or 4); any other test run reads as plenty. Null when
+ * unknown: no memory gate.
  */
-export function freeMemMb(): number | null {
+const MEM_EVERY_MS = 10_000
+let memCache: { at: number; mem: MacMemory | null } | null = null
+let memRunning = false
+
+function readMemSync(): MacMemory | null {
+  try {
+    const vm = execFileSync('/usr/bin/vm_stat', { encoding: 'utf8', timeout: 2000 })
+    const lvl = execFileSync('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], {
+      encoding: 'utf8',
+      timeout: 2000
+    })
+    return toMemory(vm, lvl)
+  } catch {
+    return null
+  }
+}
+
+function toMemory(vm: string, level: string | null): MacMemory | null {
+  const availableMb = availableMbFromVmStat(vm)
+  if (availableMb == null) return null
+  return { availableMb, pressure: pressureFromLevel(level) }
+}
+
+function refreshMem(): void {
+  if (memRunning) return
+  memRunning = true
+  execFile('/usr/bin/vm_stat', { timeout: 3000 }, (err, vm) => {
+    if (err) {
+      memRunning = false
+      memCache = { at: Date.now(), mem: null }
+      return
+    }
+    execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 3000 }, (e2, lvl) => {
+      memRunning = false
+      memCache = { at: Date.now(), mem: toMemory(String(vm), e2 ? null : String(lvl)) }
+    })
+  })
+}
+
+export function macMemory(): MacMemory | null {
   const fake = process.env.COVE_E2E_FREEMEM
   if (fake) {
     const n = parseFloat(fake)
-    if (Number.isFinite(n)) return n
+    if (Number.isFinite(n))
+      return { availableMb: n, pressure: pressureFromLevel(process.env.COVE_E2E_MEMPRESSURE) ?? 'normal' }
   }
-  if (process.env.COVE_USER_DATA) return 64 * 1024
-  try {
-    const info = (process as { getSystemMemoryInfo?: () => { free: number } }).getSystemMemoryInfo?.()
-    if (info && Number.isFinite(info.free)) return Math.round(info.free / 1024)
-  } catch {
-    // unknown: no memory gate
-  }
-  return null
+  if (process.env.COVE_USER_DATA || process.env.VITEST) return { availableMb: 64 * 1024, pressure: 'normal' }
+  if (process.platform !== 'darwin') return null
+  if (!memCache) memCache = { at: Date.now(), mem: readMemSync() }
+  else if (Date.now() - memCache.at > MEM_EVERY_MS) refreshMem()
+  return memCache.mem
 }
 
 /** May one more agent start now? `active` = agents of the project working now (see agentRoom). */
@@ -121,7 +165,7 @@ export function roomNow(active: number, now?: boolean): Room {
     ceiling: agentCeiling(),
     sample: loadSample(),
     holdBack: holdBackOn(),
-    freeMb: freeMemMb(),
+    memory: macMemory(),
     now
   })
 }

@@ -2,13 +2,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { agentCeiling, agentJobs, createSpawnQueue, freeMemMb, loadSample, roomNow, setGateView } from './conductor-load'
+import { agentCeiling, agentJobs, createSpawnQueue, macMemory, loadSample, roomNow, setGateView } from './conductor-load'
 import { QUEUE_GAP_MS } from '../shared/conductor-load'
 
 afterEach(() => {
   vi.useRealTimers()
   delete process.env.COVE_E2E_LOAD
   delete process.env.COVE_E2E_FREEMEM
+  delete process.env.COVE_E2E_MEMPRESSURE
   setGateView({ jobs: () => [], holdBack: () => true })
 })
 
@@ -133,13 +134,15 @@ describe('room for one more agent (replaces the fixed cap of 4)', () => {
     expect(roomNow(60).ok).toBe(true)
   })
 
-  it('memory: low free RAM holds the next agent', () => {
+  it('memory: little available RAM or real pressure holds the next agent', () => {
     setLoad('4 18')
     process.env.COVE_E2E_FREEMEM = '1000'
-    expect(freeMemMb()).toBe(1000)
+    expect(macMemory()).toEqual({ availableMb: 1000, pressure: 'normal' })
     expect(roomNow(2)).toMatchObject({ ok: false, kind: 'memory' })
     process.env.COVE_E2E_FREEMEM = '6000'
     expect(roomNow(2).ok).toBe(true)
+    process.env.COVE_E2E_MEMPRESSURE = '4'
+    expect(roomNow(2)).toMatchObject({ ok: false, kind: 'memory', short: 'memory pressure' })
   })
 
   it('a held agent starts by itself when the load drops, and one held at the ceiling when one finishes', async () => {
