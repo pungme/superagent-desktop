@@ -3,17 +3,43 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { BoardCard, CalendarEvent, Chat, Contact } from '../../../preload'
 import { useStore } from '../state'
 import { pickTodos } from '../../../shared/today'
+import { agentTopic, stateLabel, titleWithoutKey } from '../../../shared/conductor'
+import {
+  attentionLine,
+  buildToday,
+  perProject,
+  standingLine,
+  todayHeadline,
+  type TodayAgent,
+  type TodayConductor
+} from '../../../shared/today-agents'
+import { AgentIcon } from './AgentIcon'
+import { AgentRef } from './AgentRef'
+import { ProgressPill } from './AgentProgress'
+import { ReviewChip } from './ReviewChip'
+import { ProjectTile } from './ProjectIcon'
+import { useProjectIcon } from '../hooks/useProjectIcon'
+import { openConductor } from '../lib/open-conductor'
+import './agent-state.css'
+import './agent-stopped.css'
+import './agent-state-menu.css'
+import './agent-cards.css'
+import './agent-progress.css'
+import './today.css'
 
 /**
- * Today: the day on one screen, where Computer used to be.
+ * Today: the day on one screen, in the Conductor's model.
  *
- * Three columns: the calendar (Superagent's own, the same events as the
- * Calendar app), every project's open to-dos (the project boards), and the
- * agents (what waits on you, what is running, what just finished). The box at
- * the bottom asks the agent that is not tied to a project, in a new chat under
- * Chats. A to-do can be handed to an agent: it gets a chat of its own in its
- * project (main/today.ts).
+ * The main column answers three questions from every project's Conductor, with the agents list's
+ * own states, pills and ids (shared/today-agents.ts does the grouping): what needs me (Needs you,
+ * then Ready to check), what is moving (Working, Later, Waiting), what landed today (Done today).
+ * A strip of the Conductors opens Main; every agent row opens that agent. Beside it the calendar
+ * and every project's open to-dos (a to-do can be handed to an agent: main/today.ts). The box at
+ * the bottom asks the assistant that is not tied to a project, in a new chat under Chats.
  */
+
+/** How many rows Moving and Landed show before "Show all". */
+const FEW = 6
 
 const pad = (n: number): string => String(n).padStart(2, '0')
 const ymd = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -45,6 +71,10 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   const [events, setEvents] = useState<CalendarEvent[]>([])
   const [cards, setCards] = useState<BoardCard[]>([])
   const [chats, setChats] = useState<Chat[]>([])
+  /** Every project's Conductor with its agents, as the agents list reads them. */
+  const [conductors, setConductors] = useState<TodayConductor[]>([])
+  const [allMoving, setAllMoving] = useState(false)
+  const [allLanded, setAllLanded] = useState(false)
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -84,6 +114,42 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     setFollowUps(await window.cove.contactsDue(today))
   }, [today])
 
+  const loadAgents = useCallback(async (): Promise<void> => {
+    const overview = await window.cove.conductorOverview()
+    const states = await Promise.all(
+      overview.map(async (o) => {
+        const st = await window.cove.conductorGet(o.workspaceId)
+        return st
+          ? ({
+              workspaceId: o.workspaceId,
+              name: o.name,
+              mainChatId: st.chatId,
+              sessions: st.sessions
+            } satisfies TodayConductor)
+          : null
+      })
+    )
+    setConductors(states.filter((c): c is TodayConductor => !!c))
+  }, [])
+
+  useEffect(() => {
+    if (!visible) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const soon = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(() => void loadAgents(), 500)
+    }
+    const first = setTimeout(() => void loadAgents(), 0)
+    const poll = visiblePoll(() => void loadAgents(), 15_000)
+    const off = window.cove.onConductorChanged?.(soon)
+    return () => {
+      clearTimeout(first)
+      clearTimeout(timer)
+      poll()
+      off?.()
+    }
+  }, [visible, loadAgents])
+
   useEffect(() => {
     if (!visible) return
     // Off the effect's own turn: the first read lands like every later one.
@@ -116,11 +182,50 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
 
   // --- agents ----------------------------------------------------------------
   const chatById = useMemo(() => new Map(chats.map((c) => [c.id, c])), [chats])
-  const working = chats.filter((c) => busy[c.id]?.generating)
-  const finished = chats
+  const agents = useMemo(() => buildToday(conductors, now.getTime()), [conductors, now])
+  /** Chats outside every Conductor (a Main and its agents are shown as agents, not as chats). */
+  const plain = useMemo(() => {
+    const own = new Set<string>()
+    for (const c of conductors) {
+      own.add(c.mainChatId)
+      for (const s of c.sessions) own.add(s.chatId)
+    }
+    return chats.filter((c) => !own.has(c.id))
+  }, [conductors, chats])
+  const plainWorking = plain.filter((c) => busy[c.id]?.generating)
+  const plainFinished = plain
     .filter((c) => unread[c.id] && !busy[c.id]?.generating)
     .sort((a, b) => b.updatedAt - a.updatedAt)
-    .slice(0, 6)
+    .slice(0, 4)
+  /** A permission asked of a chat that is not a Conductor agent (an agent's own is on its row). */
+  const agentApprovals = useMemo(() => {
+    const ids = new Set<string>()
+    for (const a of [...agents.needsYou]) if (a.s.approval) ids.add(a.s.approval.requestId)
+    return ids
+  }, [agents.needsYou])
+  const plainAsks = asks.filter((a) => !agentApprovals.has(a.requestId))
+  const openAgent = (a: TodayAgent): void => {
+    setOverlay(null)
+    void openConductor(a.workspaceId, a.s.chatId)
+  }
+  const openMain = (workspaceId: string): void => {
+    setOverlay(null)
+    void openConductor(workspaceId)
+  }
+  const strip = useMemo(() => {
+    const need = perProject(agents.needsYou)
+    const ready = perProject(agents.ready)
+    const moving = perProject(agents.moving)
+    // Only the Conductors with something to say; a quiet project is in the sidebar.
+    return conductors
+      .map((c) => ({
+        c,
+        need: need.get(c.workspaceId) ?? 0,
+        ready: ready.get(c.workspaceId) ?? 0,
+        moving: moving.get(c.workspaceId) ?? 0
+      }))
+      .filter((x) => x.need + x.ready + x.moving > 0)
+  }, [conductors, agents])
 
   const send = async (): Promise<void> => {
     const text = draft.trim()
@@ -156,257 +261,386 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
   }
 
   const dateLine = now.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })
-  const needsYou = asks.length
+  const headline = todayHeadline(agents)
+  const needCount = agents.needsYou.length + plainAsks.length
+  const movingShown = allMoving ? agents.moving : agents.moving.slice(0, FEW)
+  const landedShown = allLanded ? agents.landed : agents.landed.slice(0, FEW)
+  const quiet = needCount === 0 && agents.ready.length === 0
 
   return (
     <div className="today">
       <header className="today-head">
         <h1>Today</h1>
         <span className="today-sub">
-          {dateLine} · {timed.length + allDay.length}{' '}
-          {timed.length + allDay.length === 1 ? 'event' : 'events'} · {cards.length} to-do
-          {cards.length === 1 ? '' : 's'} · {working.length} working
-          {needsYou ? ` · ${needsYou} need${needsYou === 1 ? 's' : ''} you` : ''}
+          {dateLine}
+          {headline ? ` · ${headline}` : ''}
+          {` · ${timed.length + allDay.length} ${timed.length + allDay.length === 1 ? 'event' : 'events'} · ${cards.length} to-do${cards.length === 1 ? '' : 's'}`}
         </span>
       </header>
 
-      <div className="today-cols">
-        <section className="today-col" aria-label="Calendar">
-          <h2>Calendar</h2>
-          {allDay.map((e) => (
-            <div key={e.id} className="today-ev allday">
-              <time>All day</time>
-              <div className="today-ev-b">{e.title}</div>
-            </div>
-          ))}
-          {timed.length === 0 && allDay.length === 0 && (
-            <p className="today-empty">Nothing on the calendar today.</p>
-          )}
-          {timed.map((e, i) => {
-            const start = minutes(e.start)
-            const end = e.end ? minutes(e.end) : start + 30
-            return (
-              <div key={e.id}>
-                {i === nowIndex && (
-                  <div className="today-now">
-                    {hhmm(nowMin)}
-                    <i />
+      <div className="today-scroll">
+        <div className="today-cols">
+          <div className="today-main">
+            {strip.length > 0 && (
+              <nav
+                className="today-conductors"
+                aria-label="Conductors"
+                data-testid="today-conductors"
+              >
+                {strip.map(({ c, need, ready, moving }) => (
+                  <TodayConductorChip
+                    key={c.workspaceId}
+                    c={c}
+                    need={need}
+                    ready={ready}
+                    moving={moving}
+                    onOpen={() => openMain(c.workspaceId)}
+                  />
+                ))}
+              </nav>
+            )}
+
+            <section className="today-sec" aria-label="Needs you" data-testid="today-needs-you">
+              <h2 className={needCount ? 'need' : ''}>
+                Needs you {needCount > 0 && <b>{needCount}</b>}
+              </h2>
+              {plainAsks.map((a) => (
+                <div key={a.requestId} className="tr tr-need tr-ask">
+                  <div className="tr-top">
+                    <i className="tr-dot need" />
+                    <span className="tr-title">{names.get(a.workspaceId) ?? 'Chats'}</span>
+                    <span className="cd-pill needs-you">
+                      <i />
+                      Needs you
+                    </span>
                   </div>
-                )}
-                <div className={`today-ev ${end <= nowMin ? 'past' : ''}`}>
-                  <time>{hhmm(start)}</time>
-                  <div
-                    className="today-ev-b"
-                    style={e.color ? ({ '--ev': e.color } as React.CSSProperties) : undefined}
-                  >
-                    {e.title}
-                    <small>
-                      {Math.max(end - start, 0) >= 60
-                        ? `${Math.round(((end - start) / 60) * 10) / 10} h`
-                        : `${end - start} min`}
-                      {e.notes ? ` · ${e.notes.split('\n')[0].slice(0, 60)}` : ''}
-                    </small>
+                  <p className="tr-line">{a.preview.split('\n')[0].slice(0, 200)}</p>
+                  <div className="tr-acts">
+                    <button
+                      className="today-pill strong"
+                      onClick={() => resolveAsk(a.requestId, true, false)}
+                    >
+                      Allow
+                    </button>
+                    <button
+                      className="today-pill"
+                      onClick={() => resolveAsk(a.requestId, false, false)}
+                    >
+                      Deny
+                    </button>
+                    <button
+                      className="today-pill"
+                      onClick={() => {
+                        setOverlay(null)
+                        setActive(a.workspaceId)
+                      }}
+                    >
+                      Open
+                    </button>
                   </div>
                 </div>
-              </div>
-            )
-          })}
-          {timed.length > 0 && nowIndex === -1 && (
-            <div className="today-now">
-              {hhmm(nowMin)}
-              <i />
-            </div>
-          )}
-        </section>
+              ))}
+              {agents.needsYou.map((a) => (
+                <TodayRow
+                  key={a.s.chatId}
+                  a={a}
+                  line={attentionLine(a.s)}
+                  onOpen={() => openAgent(a)}
+                />
+              ))}
+              {needCount === 0 && (
+                <p className="today-empty today-calm">
+                  {conductors.length === 0 && agents.moving.length === 0
+                    ? 'Nothing needs you.'
+                    : 'Nothing needs you right now.'}
+                </p>
+              )}
+            </section>
 
-        <section className="today-col" aria-label="To-do">
-          <h2>To-do</h2>
-          {followUps.length > 0 && (
-            <div className="today-follow" data-testid="today-followups">
-              <div className="today-follow-h">
-                {followUps.length === 1 ? '1 follow-up due' : `${followUps.length} follow-ups due`}
-              </div>
-              {followUps.slice(0, 5).map((c) => (
-                <button
-                  key={c.id}
-                  className="today-follow-row"
-                  onClick={() => {
-                    setOverlay(null)
-                    setActive(c.workspaceId)
-                    // The project's Contacts tab (ChatDesk opens it).
-                    setTimeout(
-                      () =>
-                        window.dispatchEvent(
-                          new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } })
-                        ),
-                      50
-                    )
-                  }}
-                >
-                  <span>{c.name}</span>
-                  <small>
-                    {names.get(c.workspaceId) ?? 'Project'}
-                    {c.ask ? ` · ${c.ask}` : ''}
-                  </small>
+            {(agents.ready.length > 0 || plainFinished.length > 0) && (
+              <section className="today-sec" aria-label="Ready to check" data-testid="today-ready">
+                <h2>
+                  Ready to check <b>{agents.ready.length + plainFinished.length}</b>
+                </h2>
+                {agents.ready.map((a) => (
+                  <TodayRow
+                    key={a.s.chatId}
+                    a={a}
+                    line={standingLine(a.s)}
+                    onOpen={() => openAgent(a)}
+                  />
+                ))}
+                {plainFinished.map((c) => (
+                  <button
+                    key={c.id}
+                    className="tr tr-btn"
+                    onClick={() => open(c.workspaceId, c.id)}
+                  >
+                    <div className="tr-top">
+                      <i className="tr-dot ready" />
+                      <span className="tr-title">{c.title || 'New chat'}</span>
+                      <span className="cd-pill ready">
+                        <i />
+                        Finished
+                      </span>
+                    </div>
+                    <p className="tr-line">
+                      {names.get(c.workspaceId) ?? 'Chats'} · finished while you were away
+                    </p>
+                  </button>
+                ))}
+              </section>
+            )}
+
+            <section className="today-sec" aria-label="Moving" data-testid="today-moving">
+              <h2>
+                Moving{' '}
+                {agents.moving.length + plainWorking.length > 0 && (
+                  <b>{agents.moving.length + plainWorking.length}</b>
+                )}
+              </h2>
+              {movingShown.map((a) => (
+                <TodayRow
+                  key={a.s.chatId}
+                  a={a}
+                  line={standingLine(a.s)}
+                  onOpen={() => openAgent(a)}
+                />
+              ))}
+              {agents.moving.length > FEW && (
+                <button className="today-more" onClick={() => setAllMoving((v) => !v)}>
+                  {allMoving ? 'Show fewer' : `Show all ${agents.moving.length}`}
+                </button>
+              )}
+              {plainWorking.map((c) => (
+                <button key={c.id} className="tr tr-btn" onClick={() => open(c.workspaceId, c.id)}>
+                  <div className="tr-top">
+                    <i className="tr-dot working" />
+                    <span className="tr-title">{c.title || 'New chat'}</span>
+                    <span className="cd-pill working">
+                      <i />
+                      Working
+                    </span>
+                  </div>
+                  <p className="tr-line">
+                    {names.get(c.workspaceId) ?? 'Chats'}
+                    {busy[c.id]?.doing ? ` · ${busy[c.id]!.doing!.slice(0, 120)}` : ''}
+                  </p>
                 </button>
               ))}
-            </div>
-          )}
-          {cards.length === 0 && <p className="today-empty">No open to-dos in any project.</p>}
-          {todos.shown.map((c) => {
-            const chat = c.chatId ? chatById.get(c.chatId) : undefined
-            const running = !!(c.chatId && busy[c.chatId]?.generating)
-            return (
-              <div key={c.id} className="today-td">
-                <button
-                  className="today-ck"
-                  aria-label={`Done: ${c.title}`}
-                  onClick={() => void window.cove.boardMove(c.id, 'done', null).then(load)}
-                />
-                <div className="today-td-t">
-                  <span>{c.title}</span>
-                  <small>
-                    {names.get(c.workspaceId) ?? 'Project'}
-                    {c.status !== 'todo' ? ` · ${c.status === 'doing' ? 'Doing' : 'Testing'}` : ''}
-                  </small>
-                </div>
-                {running && chat ? (
-                  <button
-                    className="today-pill working"
-                    onClick={() => open(chat.workspaceId, chat.id)}
-                  >
-                    Agent working
-                  </button>
-                ) : chat ? (
-                  <button className="today-pill" onClick={() => open(chat.workspaceId, chat.id)}>
-                    Open chat
-                  </button>
-                ) : (
-                  <button
-                    className="today-pill strong"
-                    disabled={handing === c.id}
-                    onClick={() => void hand(c)}
-                  >
-                    {handing === c.id ? 'Handing…' : 'Hand to agent'}
+              {agents.moving.length === 0 && plainWorking.length === 0 && (
+                <p className="today-empty">
+                  {quiet ? 'All quiet: no agent is running.' : 'No agent is running or waiting.'}
+                </p>
+              )}
+            </section>
+
+            {agents.landed.length > 0 && (
+              <section className="today-sec" aria-label="Landed today" data-testid="today-landed">
+                <h2>
+                  Landed today <b>{agents.landed.length}</b>
+                </h2>
+                {landedShown.map((a) => (
+                  <TodayRow
+                    key={a.s.chatId}
+                    a={a}
+                    line={standingLine(a.s)}
+                    onOpen={() => openAgent(a)}
+                    landed
+                  />
+                ))}
+                {agents.landed.length > FEW && (
+                  <button className="today-more" onClick={() => setAllLanded((v) => !v)}>
+                    {allLanded ? 'Show fewer' : `Show all ${agents.landed.length}`}
                   </button>
                 )}
-                <button
-                  className="today-del"
-                  aria-label={`Delete: ${c.title}`}
-                  title="Delete"
-                  onClick={() => {
-                    if (window.confirm(`Delete “${c.title}”?`))
-                      void window.cove.boardRemove(c.id).then(load)
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            )
-          })}
-          {todos.hidden > 0 && (
-            <button className="today-more" onClick={() => setAllTodos(true)}>
-              Show all {cards.length}
-            </button>
-          )}
-          {allTodos && cards.length > todos.shown.length - 1 && cards.length > 10 && (
-            <button className="today-more" onClick={() => setAllTodos(false)}>
-              Show fewer
-            </button>
-          )}
-          {projects.length > 0 && (
-            <form
-              className="today-new"
-              onSubmit={(e) => {
-                e.preventDefault()
-                void addTodo()
-              }}
-            >
-              <input
-                value={newTodo}
-                onChange={(e) => setNewTodo(e.target.value)}
-                placeholder="+ New to-do"
-                aria-label="New to-do"
-              />
-              {newTodo.trim() && (
-                <select
-                  value={project}
-                  onChange={(e) => setTodoProject(e.target.value)}
-                  aria-label="Project"
-                >
-                  {projects.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </form>
-          )}
-        </section>
+              </section>
+            )}
+          </div>
 
-        <section className="today-col" aria-label="Agents">
-          <h2>Agents</h2>
-          {asks.map((a) => (
-            <div key={a.requestId} className="today-ag need">
-              <div className="today-ag-l">
-                <i className="today-dot need" />
-                <b>{names.get(a.workspaceId) ?? 'Chats'}</b>
-                <span>needs you</span>
-              </div>
-              <p>{a.preview.split('\n')[0].slice(0, 160)}</p>
-              <div className="today-acts">
-                <button
-                  className="today-pill strong"
-                  onClick={() => resolveAsk(a.requestId, true, false)}
-                >
-                  Allow
+          <aside className="today-side">
+            <section className="today-col" aria-label="Calendar">
+              <h2>Calendar</h2>
+              {allDay.map((e) => (
+                <div key={e.id} className="today-ev allday">
+                  <time>All day</time>
+                  <div className="today-ev-b">{e.title}</div>
+                </div>
+              ))}
+              {timed.length === 0 && allDay.length === 0 && (
+                <p className="today-empty">Nothing on the calendar today.</p>
+              )}
+              {timed.map((e, i) => {
+                const start = minutes(e.start)
+                const end = e.end ? minutes(e.end) : start + 30
+                return (
+                  <div key={e.id}>
+                    {i === nowIndex && (
+                      <div className="today-now">
+                        {hhmm(nowMin)}
+                        <i />
+                      </div>
+                    )}
+                    <div className={`today-ev ${end <= nowMin ? 'past' : ''}`}>
+                      <time>{hhmm(start)}</time>
+                      <div
+                        className="today-ev-b"
+                        style={e.color ? ({ '--ev': e.color } as React.CSSProperties) : undefined}
+                      >
+                        {e.title}
+                        <small>
+                          {Math.max(end - start, 0) >= 60
+                            ? `${Math.round(((end - start) / 60) * 10) / 10} h`
+                            : `${end - start} min`}
+                          {e.notes ? ` · ${e.notes.split('\n')[0].slice(0, 60)}` : ''}
+                        </small>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+              {timed.length > 0 && nowIndex === -1 && (
+                <div className="today-now">
+                  {hhmm(nowMin)}
+                  <i />
+                </div>
+              )}
+            </section>
+
+            <section className="today-col" aria-label="To-do">
+              <h2>To-do</h2>
+              {followUps.length > 0 && (
+                <div className="today-follow" data-testid="today-followups">
+                  <div className="today-follow-h">
+                    {followUps.length === 1
+                      ? '1 follow-up due'
+                      : `${followUps.length} follow-ups due`}
+                  </div>
+                  {followUps.slice(0, 5).map((c) => (
+                    <button
+                      key={c.id}
+                      className="today-follow-row"
+                      onClick={() => {
+                        setOverlay(null)
+                        setActive(c.workspaceId)
+                        // The project's Contacts tab (ChatDesk opens it).
+                        setTimeout(
+                          () =>
+                            window.dispatchEvent(
+                              new CustomEvent('cove:app-pane', { detail: { pane: 'contacts' } })
+                            ),
+                          50
+                        )
+                      }}
+                    >
+                      <span>{c.name}</span>
+                      <small>
+                        {names.get(c.workspaceId) ?? 'Project'}
+                        {c.ask ? ` · ${c.ask}` : ''}
+                      </small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {cards.length === 0 && <p className="today-empty">No open to-dos in any project.</p>}
+              {todos.shown.map((c) => {
+                const chat = c.chatId ? chatById.get(c.chatId) : undefined
+                const running = !!(c.chatId && busy[c.chatId]?.generating)
+                return (
+                  <div key={c.id} className="today-td">
+                    <button
+                      className="today-ck"
+                      aria-label={`Done: ${c.title}`}
+                      onClick={() => void window.cove.boardMove(c.id, 'done', null).then(load)}
+                    />
+                    <div className="today-td-t">
+                      <span>{c.title}</span>
+                      <small>
+                        {names.get(c.workspaceId) ?? 'Project'}
+                        {c.status !== 'todo'
+                          ? ` · ${c.status === 'doing' ? 'Doing' : 'Testing'}`
+                          : ''}
+                      </small>
+                    </div>
+                    {running && chat ? (
+                      <button
+                        className="today-pill working"
+                        onClick={() => open(chat.workspaceId, chat.id)}
+                      >
+                        Agent working
+                      </button>
+                    ) : chat ? (
+                      <button
+                        className="today-pill"
+                        onClick={() => open(chat.workspaceId, chat.id)}
+                      >
+                        Open chat
+                      </button>
+                    ) : (
+                      <button
+                        className="today-pill strong"
+                        disabled={handing === c.id}
+                        onClick={() => void hand(c)}
+                      >
+                        {handing === c.id ? 'Handing…' : 'Hand to agent'}
+                      </button>
+                    )}
+                    <button
+                      className="today-del"
+                      aria-label={`Delete: ${c.title}`}
+                      title="Delete"
+                      onClick={() => {
+                        if (window.confirm(`Delete “${c.title}”?`))
+                          void window.cove.boardRemove(c.id).then(load)
+                      }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                )
+              })}
+              {todos.hidden > 0 && (
+                <button className="today-more" onClick={() => setAllTodos(true)}>
+                  Show all {cards.length}
                 </button>
-                <button
-                  className="today-pill"
-                  onClick={() => resolveAsk(a.requestId, false, false)}
-                >
-                  Deny
+              )}
+              {allTodos && cards.length > todos.shown.length - 1 && cards.length > 10 && (
+                <button className="today-more" onClick={() => setAllTodos(false)}>
+                  Show fewer
                 </button>
-                <button
-                  className="today-pill"
-                  onClick={() => {
-                    setOverlay(null)
-                    setActive(a.workspaceId)
+              )}
+              {projects.length > 0 && (
+                <form
+                  className="today-new"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    void addTodo()
                   }}
                 >
-                  Open
-                </button>
-              </div>
-            </div>
-          ))}
-          {working.map((c) => (
-            <button key={c.id} className="today-ag" onClick={() => open(c.workspaceId, c.id)}>
-              <div className="today-ag-l">
-                <i className="today-dot working" />
-                <b>{c.title || 'New chat'}</b>
-                <span>working</span>
-              </div>
-              <p>
-                {names.get(c.workspaceId) ?? 'Chats'}
-                {busy[c.id]?.doing ? ` · ${busy[c.id]!.doing!.slice(0, 120)}` : ''}
-              </p>
-            </button>
-          ))}
-          {finished.map((c) => (
-            <button key={c.id} className="today-ag" onClick={() => open(c.workspaceId, c.id)}>
-              <div className="today-ag-l">
-                <i className="today-dot" />
-                <b>{c.title || 'New chat'}</b>
-                <span>done</span>
-              </div>
-              <p>{names.get(c.workspaceId) ?? 'Chats'} · finished while you were away</p>
-            </button>
-          ))}
-          {asks.length === 0 && working.length === 0 && finished.length === 0 && (
-            <p className="today-empty">No agent is working right now.</p>
-          )}
-        </section>
+                  <input
+                    value={newTodo}
+                    onChange={(e) => setNewTodo(e.target.value)}
+                    placeholder="+ New to-do"
+                    aria-label="New to-do"
+                  />
+                  {newTodo.trim() && (
+                    <select
+                      value={project}
+                      onChange={(e) => setTodoProject(e.target.value)}
+                      aria-label="Project"
+                    >
+                      {projects.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </form>
+              )}
+            </section>
+          </aside>
+        </div>
       </div>
 
       <form
@@ -443,5 +677,106 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
         </button>
       </form>
     </div>
+  )
+}
+
+const clock = (ms: number): string =>
+  new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+/**
+ * One agent, drawn like its card in the agents list: topic icon (a dot for Needs you and Working),
+ * its id, its title, its state pill (the list's own colours; the meter while it has an honest
+ * progress number), and under it its project and where it stands. The whole row opens the agent.
+ */
+function TodayRow({
+  a,
+  line,
+  onOpen,
+  landed
+}: {
+  a: TodayAgent
+  line: string
+  onOpen: () => void
+  landed?: boolean
+}): React.JSX.Element {
+  const s = a.s
+  const full = stateLabel(s)
+  // The pill is a short word: a long reason ("Ready to check · Checked Ceren's two claims…") is
+  // the card's business, and its tooltip's.
+  const word = full.length <= 26 ? full : full.split(' · ')[0]
+  const title = titleWithoutKey(s.title) || s.title
+  return (
+    <button
+      className={`tr tr-btn ${a.state}`}
+      onClick={onOpen}
+      data-testid="today-agent"
+      data-state={a.state}
+    >
+      <div className="tr-top">
+        <span className="tr-icon">
+          <AgentIcon topic={agentTopic(s)} size={20} named={false} />
+          {(a.state === 'working' || a.state === 'needs-you') && (
+            <i className={`tr-dot ${a.state}`} aria-hidden="true" />
+          )}
+        </span>
+        <AgentRef s={s} className="tr-ref" />
+        <span className="tr-title" title={s.title}>
+          {title}
+        </span>
+        <ReviewChip review={s.review} />
+        {s.progress && a.state === 'working' ? (
+          <ProgressPill progress={s.progress} word="Working" group={a.state} title={full} />
+        ) : (
+          <span className={`cd-pill ${a.state}`} title={full !== word ? full : undefined}>
+            <i />
+            {word}
+          </span>
+        )}
+      </div>
+      <p className="tr-line">
+        <span className="tr-proj">{a.project}</span>
+        {line ? ` · ${line}` : ''}
+        {landed ? ` · ${clock(a.at)}` : ''}
+      </p>
+    </button>
+  )
+}
+
+/** A project's Conductor as a chip: its tile, name and what its agents need. Opens Main. */
+function TodayConductorChip({
+  c,
+  need,
+  ready,
+  moving,
+  onOpen
+}: {
+  c: TodayConductor
+  need: number
+  ready: number
+  moving: number
+  onOpen: () => void
+}): React.JSX.Element {
+  const ws = useStore((s) =>
+    s.tree.flatMap((g) => g.workspaces).find((w) => w.id === c.workspaceId)
+  )
+  const icon = useProjectIcon(ws?.id ?? '', ws?.path ?? '', ws?.kind ?? 'folder')
+  const bits = [
+    need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : '',
+    ready ? `${ready} to check` : '',
+    moving ? `${moving} moving` : ''
+  ].filter(Boolean)
+  return (
+    <button
+      className={`tcc${need ? ' need' : ''}`}
+      onClick={onOpen}
+      title={`Open ${c.name}'s Conductor`}
+      data-testid="today-conductor"
+    >
+      <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="tcc-tile" />
+      <span className="tcc-t">
+        <b>{c.name}</b>
+        <small>{bits.length ? bits.join(' · ') : 'Quiet'}</small>
+      </span>
+    </button>
   )
 }

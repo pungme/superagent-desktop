@@ -16768,24 +16768,6 @@ button {
   color: var(--text-tertiary);
   font-size: 13.5px;
 }
-.today-cols {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: 1fr 1.05fr 0.95fr;
-  gap: 16px;
-}
-@media (max-width: 1100px) {
-  .today-cols {
-    grid-template-columns: 1fr 1fr;
-  }
-  .today-cols > :last-child {
-    grid-column: 1 / -1;
-  }
-  .today {
-    overflow-y: auto;
-  }
-}
 .today-col {
   min-height: 0;
   overflow-y: auto;
@@ -16952,75 +16934,6 @@ button {
   color: var(--text-secondary);
   border: 1px solid var(--border);
   border-radius: 6px;
-}
-.today-ag {
-  display: block;
-  width: 100%;
-  text-align: left;
-  font: inherit;
-  background: none;
-  border: none;
-  border-bottom: 1px solid var(--content-hairline);
-  padding: 9px 2px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-button.today-ag:hover {
-  background: var(--hover);
-  border-radius: 8px;
-}
-.today-ag.need {
-  cursor: default;
-  background: color-mix(in srgb, #f5a524 9%, transparent);
-  border: 1px solid color-mix(in srgb, #f5a524 38%, transparent);
-  border-radius: 10px;
-  padding: 10px;
-  margin-bottom: 6px;
-}
-.today-ag-l {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-}
-.today-ag-l b {
-  font-weight: 600;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.today-ag-l span {
-  margin-left: auto;
-  flex: none;
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-.today-ag p {
-  margin: 3px 0 0 15px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.today-acts {
-  display: flex;
-  gap: 6px;
-  margin: 8px 0 0 15px;
-}
-.today-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--border-strong);
-}
-.today-dot.working {
-  background: #4c9bff;
-}
-.today-dot.need {
-  background: #f5a524;
 }
 .today-ask {
   display: flex;
