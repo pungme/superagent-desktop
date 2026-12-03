@@ -21920,3 +21920,107 @@ body.cd-resizing * {
 .easy-receipt-pic:hover {
   border-color: var(--accent, #4a7dff);
 }
+
+/* --- Settings › Statistics: icons (2026-12-03, "richer with icon please") ---------------------
+   Each header a small glyph, each figure a tinted glyph, each project row its own icon (the
+   sidebar's tile) and its bar in that icon's colour (lib/icon-accent.ts; none = the default). */
+.stats-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.stats-head-icon {
+  display: inline-flex;
+  color: var(--text-tertiary);
+  opacity: 0.9;
+}
+.settings-stats-card .dash-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.dash-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-tile.stats-ptile {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.project-tile.stats-ptile.glyph:not(.kind) img {
+  width: 78%;
+  height: 78%;
+}
+.project-tile.stats-ptile svg {
+  width: 11px;
+  height: 11px;
+}
+.settings-stats-card .dash-row {
+  margin-bottom: 8px;
+}
+.dash-row-bar.tinted {
+  background: hsl(var(--bar-h) var(--bar-s) 50%);
+  opacity: 0.82;
+}
+.dash-row-bar.dash-bar-alt.tinted {
+  opacity: 0.62;
+}
+[data-theme='dark'] .dash-row-bar.tinted {
+  background: hsl(var(--bar-h) var(--bar-s) 60%);
+  opacity: 0.85;
+}
+[data-theme='dark'] .dash-row-bar.dash-bar-alt.tinted {
+  opacity: 0.68;
+}
+.settings-stats-totals.stats-figures > div {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 1px;
+  align-items: center;
+  align-content: start;
+}
+.stats-figures > div > b {
+  grid-column: 2;
+}
+/* The words run under the glyph too, so they keep the room they had. */
+.stats-figures > div > span:not(.stats-fig-icon) {
+  grid-column: 1 / span 2;
+  align-self: start;
+}
+.stats-figures .stats-fig-icon {
+  grid-row: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--fig);
+  background: color-mix(in srgb, var(--fig) 13%, transparent);
+}
+.stats-figures.amber {
+  --fig: #c8821a;
+}
+.stats-figures.blue {
+  --fig: #3b78d8;
+}
+.stats-figures.green {
+  --fig: #2f9a78;
+}
+[data-theme='dark'] .stats-figures.amber {
+  --fig: #f0b04a;
+}
+[data-theme='dark'] .stats-figures.blue {
+  --fig: #7aa7f5;
+}
+[data-theme='dark'] .stats-figures.green {
+  --fig: #5cc9a3;
+}
+[data-theme='dark'] .stats-figures .stats-fig-icon {
+  background: color-mix(in srgb, var(--fig) 18%, transparent);
+}

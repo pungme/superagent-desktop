@@ -5,6 +5,7 @@ import { AccountUsage } from './AccountUsage'
 import { finishBreakdown, type FinishTally } from '../../../shared/finished-work'
 import { fmtSpan } from '../../../shared/stats-extra'
 import { PROVIDER_LABEL, type AgentProvider } from '../../../shared/agent-provider'
+import { StatHead, StatIcon, useStatProject, type StatGlyph } from './StatsIcons'
 
 interface Conductor {
   needed: {
@@ -13,26 +14,35 @@ interface Conductor {
     medianWaitMs: number
     longestWaitMs: number
     within15: number
-    byProject: { name: string; n: number }[]
+    byProject: { id?: string; name: string; n: number }[]
   }
   agentTime: {
     hours: number
     n: number
     medianToDoneMs: number
     longestToDoneMs: number
-    byProject: { name: string; hours: number }[]
+    byProject: { id?: string; name: string; hours: number }[]
   }
   perFinished: { n: number; tokensPer: number; medianTurns: number }
   finishedPerDay: { day: string; n: number }[]
   summary: string
 }
 
-/** A row of figures in the "All time" style: a number over its words. */
-function Figures({ items }: { items: (readonly [string, string])[] }): React.JSX.Element {
+/** A row of figures in the "All time" style: a number over its words, its glyph beside them. */
+function Figures({
+  items,
+  tone
+}: {
+  items: (readonly [string, string, StatGlyph])[]
+  tone: 'amber' | 'blue' | 'green'
+}): React.JSX.Element {
   return (
-    <div className="settings-stats-totals">
-      {items.map(([n, l]) => (
+    <div className={`settings-stats-totals stats-figures ${tone}`}>
+      {items.map(([n, l, icon]) => (
         <div key={l}>
+          <span className="stats-fig-icon">
+            <StatIcon name={icon} size={13} />
+          </span>
           <b>{n}</b>
           <span>{l}</span>
         </div>
@@ -45,13 +55,13 @@ interface Dash {
   turnsToday: number
   tasksToday: number
   finished: { today: FinishTally; week: FinishTally; best: { date: string; total: number } | null }
-  finishedByProject: { name: string; n: number }[]
+  finishedByProject: { id?: string; name: string; n: number }[]
   conductor: Conductor | null
   streak: number
   longestStreak: number
   spark: { day: string; date: string; turns: number; tokens: number }[]
-  attention: { name: string; turns: number }[]
-  attentionAll: { name: string; turns: number }[]
+  attention: { id?: string; name: string; turns: number }[]
+  attentionAll: { id?: string; name: string; turns: number }[]
   hours: number[]
   busiestDay: { date: string; turns: number } | null
   avgTurns30: number
@@ -60,7 +70,7 @@ interface Dash {
   tokens: { today: number; week: number; month: number }
   trends: { turnsWeek: number; turnsPrevWeek: number; tokensWeek: number; tokensPrevWeek: number }
   weekdayAvg: number[]
-  tokensByProject: { name: string; tokens: number }[]
+  tokensByProject: { id?: string; name: string; tokens: number }[]
   avgMsgsPerChat: number
   totals: {
     turns: number
@@ -87,13 +97,45 @@ function Trend({ cur, prev }: { cur: number; prev: number }): React.JSX.Element 
 
 type AccountList = Awaited<ReturnType<typeof window.cove.accountsList>>
 
-/** A bar list: a name, a bar against the longest, a number. */
+/** One project's row: its icon and name, a bar in its icon's colour against the longest, a number. */
+function ProjectBar({
+  id,
+  name,
+  pct,
+  value,
+  tone
+}: {
+  id?: string
+  name: string
+  pct: number
+  value: string
+  tone: string
+}): React.JSX.Element {
+  const { tile, barStyle } = useStatProject(id, name)
+  return (
+    <div className="dash-row">
+      <span className="dash-row-name" title={name}>
+        {tile}
+        <span className="dash-row-label">{name}</span>
+      </span>
+      <div className="dash-row-track">
+        <div
+          className={`dash-row-bar ${tone} ${barStyle ? 'tinted' : ''}`}
+          style={{ ...barStyle, width: `${pct}%` }}
+        />
+      </div>
+      <span className="dash-row-n">{value}</span>
+    </div>
+  )
+}
+
+/** A bar list of projects. */
 function Bars({
   items,
   fmt = (n) => n.toLocaleString(),
   tone = ''
 }: {
-  items: { name: string; n: number }[]
+  items: { id?: string; name: string; n: number }[]
   fmt?: (n: number) => string
   tone?: string
 }): React.JSX.Element {
@@ -101,15 +143,14 @@ function Bars({
   return (
     <>
       {items.map((a) => (
-        <div key={a.name} className="dash-row">
-          <span className="dash-row-name" title={a.name}>
-            {a.name}
-          </span>
-          <div className="dash-row-track">
-            <div className={`dash-row-bar ${tone}`} style={{ width: `${(a.n / max) * 100}%` }} />
-          </div>
-          <span className="dash-row-n">{fmt(a.n)}</span>
-        </div>
+        <ProjectBar
+          key={a.id ?? a.name}
+          id={a.id}
+          name={a.name}
+          pct={(a.n / max) * 100}
+          value={fmt(a.n)}
+          tone={tone}
+        />
       ))}
     </>
   )
@@ -300,7 +341,9 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.conductor?.summary && (
         <>
-          <div className="settings-group-label">This week</div>
+          <div className="settings-group-label">
+            <StatHead icon="calendar">This week</StatHead>
+          </div>
           <div className="settings-stats-card">
             <p className="settings-stats-summary">{dash.conductor.summary}</p>
           </div>
@@ -308,7 +351,9 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
       )}
 
       <div className="settings-group-label settings-stats-label">
-        <span>Tokens processed{!hasTokens && <span className="dash-note"> · counting from today</span>}</span>
+        <StatHead icon="chart">
+          Tokens processed{!hasTokens && <span className="dash-note"> · counting from today</span>}
+        </StatHead>
         <div className="mode-switch">
           {[7, 14, 30, 90].map((r) => (
             <button
@@ -360,7 +405,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
       </div>
 
       <div className="settings-group-label settings-stats-label">
-        <span>Plan usage</span>
+        <StatHead icon="gauge">Plan usage</StatHead>
         <button className="settings-stats-link" onClick={onOpenAgents}>
           Accounts in Agents
         </button>
@@ -387,10 +432,12 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.tokensByProject.length > 0 && (
         <>
-          <div className="settings-group-label">Tokens processed by project · 30 days</div>
+          <div className="settings-group-label">
+            <StatHead icon="tokens">Tokens processed by project · 30 days</StatHead>
+          </div>
           <div className="settings-stats-card">
             <Bars
-              items={dash.tokensByProject.map((p) => ({ name: p.name, n: p.tokens }))}
+              items={dash.tokensByProject.map((p) => ({ id: p.id, name: p.name, n: p.tokens }))}
               fmt={fmtTokens}
               tone="dash-bar-site"
             />
@@ -400,7 +447,9 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.finishedByProject.length > 0 && (
         <>
-          <div className="settings-group-label">Finished by project · 7 days</div>
+          <div className="settings-group-label">
+            <StatHead icon="finished">Finished by project · 7 days</StatHead>
+          </div>
           <div className="settings-stats-card">
             <Bars items={dash.finishedByProject} tone="dash-bar-site" />
           </div>
@@ -409,24 +458,30 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.conductor && dash.conductor.needed.count > 0 && (
         <>
-          <div className="settings-group-label">You were needed · 7 days</div>
+          <div className="settings-group-label">
+            <StatHead icon="needed">You were needed · 7 days</StatHead>
+          </div>
           <div className="settings-stats-card">
             <Figures
               items={[
-                [String(dash.conductor.needed.count), 'questions and permissions'],
+                [String(dash.conductor.needed.count), 'questions and permissions', 'bubble'],
                 [
                   dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.medianWaitMs) : '—',
-                  'typical wait for you'
+                  'typical wait for you',
+                  'hourglass'
                 ],
                 [
                   dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.longestWaitMs) : '—',
-                  'longest wait'
+                  'longest wait',
+                  'timer'
                 ],
                 [
                   dash.conductor.needed.answered ? `${dash.conductor.needed.within15}%` : '—',
-                  'answered within 15 min'
+                  'answered within 15 min',
+                  'bolt'
                 ]
               ]}
+              tone="amber"
             />
             <Bars
               items={dash.conductor.needed.byProject}
@@ -442,23 +497,28 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.conductor && dash.conductor.agentTime.hours > 0 && (
         <>
-          <div className="settings-group-label">Agent time · 7 days</div>
+          <div className="settings-group-label">
+            <StatHead icon="clock">Agent time · 7 days</StatHead>
+          </div>
           <div className="settings-stats-card">
             <Figures
               items={[
-                [`${Math.round(dash.conductor.agentTime.hours).toLocaleString()} h`, 'of agent work'],
+                [`${Math.round(dash.conductor.agentTime.hours).toLocaleString()} h`, 'of agent work', 'agent'],
                 [
                   dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.medianToDoneMs) : '—',
-                  'typical time to Done'
+                  'typical time to Done',
+                  'timer'
                 ],
                 [
                   dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.longestToDoneMs) : '—',
-                  'longest to Done'
+                  'longest to Done',
+                  'flag'
                 ]
               ]}
+              tone="blue"
             />
             <Bars
-              items={dash.conductor.agentTime.byProject.map((p) => ({ name: p.name, n: p.hours }))}
+              items={dash.conductor.agentTime.byProject.map((p) => ({ id: p.id, name: p.name, n: p.hours }))}
               fmt={(n) => `${n < 10 ? n.toFixed(1) : Math.round(n)} h`}
               tone="dash-bar-site"
             />
@@ -472,19 +532,23 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
 
       {dash.conductor && dash.conductor.perFinished.n > 0 && (
         <>
-          <div className="settings-group-label">Per finished agent · 7 days</div>
+          <div className="settings-group-label">
+            <StatHead icon="flag">Per finished agent · 7 days</StatHead>
+          </div>
           <div className="settings-stats-card">
             <Figures
               items={[
-                [fmtTokens(dash.conductor.perFinished.tokensPer), 'tokens processed'],
+                [fmtTokens(dash.conductor.perFinished.tokensPer), 'tokens processed', 'tokens'],
                 [
                   dash.conductor.perFinished.medianTurns
                     ? String(dash.conductor.perFinished.medianTurns)
                     : '—',
-                  'turns to Done (typical)'
+                  'turns to Done (typical)',
+                  'loop'
                 ],
-                [String(dash.conductor.perFinished.n), 'agents finished']
+                [String(dash.conductor.perFinished.n), 'agents finished', 'finished']
               ]}
+              tone="green"
             />
             <div className="dash-spark">
               {dash.conductor.finishedPerDay.map((d, i) => {
@@ -508,28 +572,34 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         </>
       )}
 
-      <div className="settings-group-label">Turns by project · 7 days</div>
+      <div className="settings-group-label">
+            <StatHead icon="bubble">Turns by project · 7 days</StatHead>
+          </div>
       <div className="settings-stats-card">
         {dash.attention.length === 0 ? (
           <div className="settings-stats-empty">Nothing this week yet.</div>
         ) : (
-          <Bars items={dash.attention.map((a) => ({ name: a.name, n: a.turns }))} />
+          <Bars items={dash.attention.map((a) => ({ id: a.id, name: a.name, n: a.turns }))} />
         )}
       </div>
 
-      <div className="settings-group-label">Turns by project · all time</div>
+      <div className="settings-group-label">
+            <StatHead icon="bubble">Turns by project · all time</StatHead>
+          </div>
       <div className="settings-stats-card">
         {dash.attentionAll.length === 0 ? (
           <div className="settings-stats-empty">No activity recorded yet.</div>
         ) : (
           <Bars
-            items={dash.attentionAll.map((a) => ({ name: a.name, n: a.turns }))}
+            items={dash.attentionAll.map((a) => ({ id: a.id, name: a.name, n: a.turns }))}
             tone="dash-bar-alt"
           />
         )}
       </div>
 
-      <div className="settings-group-label">Rhythm</div>
+      <div className="settings-group-label">
+            <StatHead icon="pulse">Rhythm</StatHead>
+          </div>
       <div className="settings-stats-cols">
         <div className="settings-stats-card">
           <div className="settings-stats-card-title">Busiest hours · 30 days</div>
@@ -579,7 +649,9 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         </div>
       </div>
 
-      <div className="settings-group-label">All time</div>
+      <div className="settings-group-label">
+            <StatHead icon="infinity">All time</StatHead>
+          </div>
       <div className="settings-stats-card">
         <div className="settings-stats-totals">
           {(

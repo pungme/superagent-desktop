@@ -483,7 +483,7 @@ export interface CoveApi {
       week: { total: number; agents: number; board: number }
       best: { date: string; total: number } | null
     }
-    finishedByProject?: { name: string; n: number }[]
+    finishedByProject?: { id?: string; name: string; n: number }[]
     conductor?: {
       needed: {
         count: number
@@ -491,14 +491,14 @@ export interface CoveApi {
         medianWaitMs: number
         longestWaitMs: number
         within15: number
-        byProject: { name: string; n: number }[]
+        byProject: { id?: string; name: string; n: number }[]
       }
       agentTime: {
         hours: number
         n: number
         medianToDoneMs: number
         longestToDoneMs: number
-        byProject: { name: string; hours: number }[]
+        byProject: { id?: string; name: string; hours: number }[]
       }
       perFinished: { n: number; tokensPer: number; medianTurns: number }
       finishedPerDay: { day: string; n: number }[]
@@ -507,8 +507,8 @@ export interface CoveApi {
     streak: number
     longestStreak: number
     spark: { day: string; date: string; turns: number; tokens: number }[]
-    attention: { name: string; turns: number }[]
-    attentionAll: { name: string; turns: number }[]
+    attention: { id?: string; name: string; turns: number }[]
+    attentionAll: { id?: string; name: string; turns: number }[]
     hours: number[]
     busiestDay: { date: string; turns: number } | null
     avgTurns30: number
@@ -517,7 +517,7 @@ export interface CoveApi {
     tokens: { today: number; week: number; month: number }
     trends: { turnsWeek: number; turnsPrevWeek: number; tokensWeek: number; tokensPrevWeek: number }
     weekdayAvg: number[]
-    tokensByProject: { name: string; tokens: number }[]
+    tokensByProject: { id?: string; name: string; tokens: number }[]
     avgMsgsPerChat: number
     totals: {
       turns: number

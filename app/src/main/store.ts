@@ -1841,7 +1841,7 @@ export function getDashboard(rangeDays = 14): unknown {
     )
   )
   const finishedByProject = finishesByProject(allFinishes, today, 7, dayOf)
-    .map((f) => ({ name: wsNames.get(f.ws) ?? '', n: f.total }))
+    .map((f) => ({ id: f.ws, name: wsNames.get(f.ws) ?? '', n: f.total }))
     .filter((f) => f.name)
     .slice(0, 8)
   // The Conductor cards: asks that needed the person, agent time, per finished agent, the week in a line.
@@ -1877,10 +1877,10 @@ export function getDashboard(rangeDays = 14): unknown {
     (f) => f.kind === 'agent' && dayOf(f.at) > today - 7 && dayOf(f.at) <= today
   )
   const extra = extraStats(statRows, winFrom, mainIds, weekAgentFinishes)
-  const named = <T extends { ws: string }>(l: T[]): (Omit<T, 'ws'> & { name: string })[] =>
+  const named = <T extends { ws: string }>(l: T[]): (Omit<T, 'ws'> & { id: string; name: string })[] =>
     l
       .filter((x) => wsNames.has(x.ws))
-      .map(({ ws, ...rest }) => ({ ...rest, name: wsNames.get(ws) as string }))
+      .map(({ ws, ...rest }) => ({ ...rest, id: ws, name: wsNames.get(ws) as string }))
   const finishedPerDay: { day: string; n: number }[] = []
   for (let i = 6; i >= 0; i--) {
     const d = today - i
@@ -1921,14 +1921,11 @@ export function getDashboard(rangeDays = 14): unknown {
       busiestDay: busiestWeekDay
     })
   }
-  const tally = (list: Entry[]): { name: string; turns: number }[] => {
+  const tally = (list: Entry[]): { id: string; name: string; turns: number }[] => {
     const m = new Map<string, number>()
-    for (const e of list) {
-      const name = (e.ws && wsNames.get(e.ws)) || null
-      if (name) m.set(name, (m.get(name) ?? 0) + 1)
-    }
+    for (const e of list) if (e.ws && wsNames.get(e.ws)) m.set(e.ws, (m.get(e.ws) ?? 0) + 1)
     return [...m.entries()]
-      .map(([name, n]) => ({ name, turns: n }))
+      .map(([id, n]) => ({ id, name: wsNames.get(id) as string, turns: n }))
       .sort((a, b) => b.turns - a.turns)
   }
   const attention = tally(turns.filter((e) => inDays(e, today - 6))).slice(0, 8)
@@ -1985,7 +1982,7 @@ export function getDashboard(rangeDays = 14): unknown {
     if (r.ws && r.d >= today - 29 && wsNames.has(r.ws))
       tokByWs.set(r.ws, (tokByWs.get(r.ws) ?? 0) + r.n)
   const tokensByProject = [...tokByWs.entries()]
-    .map(([id, tokens]) => ({ name: wsNames.get(id) as string, tokens }))
+    .map(([id, tokens]) => ({ id, name: wsNames.get(id) as string, tokens }))
     .filter((r) => r.tokens > 0)
     .sort((a, b) => b.tokens - a.tokens)
     .slice(0, 6)
