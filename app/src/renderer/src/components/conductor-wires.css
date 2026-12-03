@@ -259,3 +259,20 @@
     opacity: 0;
   }
 }
+
+/* Hollow dots (Stopped, Later, Closed) are opaque inside. A transparent ring let the branch run on
+   through its middle, and with the halo's gap the elbow read "–  –(" into the card: a dashed corner
+   of a box (2026-12-03, "is that supposed to be a rectangle?", the Stopped section). Now the branch
+   ends at the ring like it does at every filled dot; the ring alone says the state. */
+.cd-list .cd-tree.cards .cr-dot:is(.idle, .later, .closed) {
+  --ring: var(--text-tertiary, #9a9aa5);
+  background: var(--bg-content);
+  border: 0;
+  opacity: 1;
+  box-shadow:
+    inset 0 0 0 1.5px var(--ring),
+    0 0 0 2px var(--bg-content);
+}
+.cd-list .cd-tree.cards .cr-dot.later {
+  --ring: var(--agent-later, #8a8fa3);
+}
