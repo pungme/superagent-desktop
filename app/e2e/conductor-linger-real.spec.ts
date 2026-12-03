@@ -87,6 +87,8 @@ test('real data: an answered card lingers, then glides to Working and flashes', 
   }
   sql(`UPDATE chats SET conductorClosedAt = NULL WHERE conductorParentId = '${main}'`)
   for (const a of asks) say(a, ASK)
+  // A long title, to see the tag never covers it (the clone only).
+  for (const a of asks) sql(`UPDATE chats SET title = 'Sunday panel: Teresa Klamert replaces the jury host in every printed piece and the website' WHERE id = '${a}'`)
   const app = await electron.launch({
     args: ['--force-device-scale-factor=2', join(APP_OUT, 'main', 'index.js')],
     env: {
@@ -147,7 +149,9 @@ test('real data: an answered card lingers, then glides to Working and flashes', 
           state: (el as HTMLElement).dataset.state,
           lingering: el.classList.contains('lingering'),
           arrived: el.classList.contains('arrived'),
-          tag: el.querySelector('.cr-linger')?.textContent ?? null,
+          tag: el.querySelector('.cr-linger-pill')?.textContent ?? null,
+          vis: (() => { const p = el.querySelector('.cr-linger-pill') as HTMLElement | null; if (!p) return null; const r = p.getBoundingClientRect(); const c = getComputedStyle(p); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)} op=${c.opacity} disp=${c.display} vis=${c.visibility} hit=${top === p ? 'self' : (top as HTMLElement | null)?.className}` })(),
+          overlap: (() => { const t = el.querySelector('.cr-title') as HTMLElement | null; const p = el.querySelector('.cr-linger-pill') as HTMLElement | null; return t && p ? Math.round(t.getBoundingClientRect().right - p.getBoundingClientRect().left) : null })(),
           anims: el.getAnimations().filter((a) => a.id === 'card-motion').length,
           top: Math.round(el.getBoundingClientRect().top)
         }))
@@ -158,6 +162,7 @@ test('real data: an answered card lingers, then glides to Working and flashes', 
           expect(info.state).not.toBe('needs-you')
           expect(info.lingering).toBe(true)
           expect(info.tag).toMatch(/→/)
+          expect(info.overlap, 'the title ends before the tag').toBeLessThanOrEqual(0)
           expect(await sec(ask)).toBe(before)
         }
         if (at === 2300) expect(info.lingering).toBe(false)

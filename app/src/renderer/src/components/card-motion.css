@@ -25,28 +25,31 @@
   opacity: 0.62;
   transition: opacity 0.25s ease-out;
 }
-.cd-tree .cr.lingering .cr-pill {
-  opacity: 0;
+.cd-tree .cr.lingering .cr-actions {
+  /* A card in transit has no toolbar: the pointer is usually still on it from the answer click, and
+     the toolbar (and the fade it puts on row 1's end) would hide the tag. */
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
-.cd-tree .cr-linger {
-  position: absolute;
-  z-index: 3;
-  right: 12px;
-  top: 9px;
-  padding: 2px 9px;
+.cd-tree .cr.lingering .cr-top {
+  --cr-veil: 0 !important;
+  mask-image: none !important;
+  padding-right: 0 !important;
+}
+.cd-tree .cr.lingering .cr-linger-pill {
+  /* Takes the status pill's place in the row, so the title's ellipsis stops before it. */
+  flex: none;
+  margin-left: auto;
+  padding: 1px 9px;
   border-radius: 999px;
   font-size: 11px;
+  line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.01em;
+  white-space: nowrap;
   color: var(--accent, #0a84ff);
   background: color-mix(in srgb, var(--accent, #0a84ff) 12%, transparent);
-  pointer-events: none;
   animation: cr-linger-in 0.25s ease-out both;
-}
-.cd-tree .cr.slim .cr-linger,
-.cd-tree .cr.cr-compact .cr-linger {
-  top: 50%;
-  translate: 0 -50%;
 }
 @keyframes cr-linger-in {
   from {
@@ -71,9 +74,6 @@
 @media (prefers-reduced-motion: reduce) {
   .cd-tree .cr.arrived {
     animation: cr-arrive-fade 0.6s ease-out;
-  }
-  .cd-tree .cr-linger {
-    animation: none;
   }
   @keyframes cr-arrive-fade {
     from {

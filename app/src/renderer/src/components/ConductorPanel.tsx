@@ -1217,11 +1217,6 @@ export function ConductorPanel({
         data-testid="conductor-session"
       >
         <i className="cr-bloom" aria-hidden="true" />
-        {linger.lingers.has(s.chatId) && (
-          <span className="cr-linger" data-testid="conductor-linger" aria-hidden="true">
-            → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
-          </span>
-        )}
         {grp === 'working' && <i className="cr-flow" aria-hidden="true" />}
         <button
           className="cr-open"
@@ -1247,7 +1242,15 @@ export function ConductorPanel({
               <span className="cr-title">{title}</span>
               {s.sleeping && <SleepHint />}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
-              {prog ? (
+              {linger.lingers.has(s.chatId) ? (
+                <span
+                  className="cr-linger-pill"
+                  data-testid="conductor-linger"
+                  aria-hidden="true"
+                >
+                  → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
+                </span>
+              ) : prog ? (
                 <ProgressPill
                   progress={prog}
                   word={s.queued ? 'Queued' : s.slot?.state === 'waiting' ? 'Build slot' : GROUP_LABEL[grp]}
@@ -1467,11 +1470,6 @@ export function ConductorPanel({
         data-testid="conductor-session"
       >
         <i className="cr-bloom" aria-hidden="true" />
-        {linger.lingers.has(s.chatId) && (
-          <span className="cr-linger" data-testid="conductor-linger" aria-hidden="true">
-            → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
-          </span>
-        )}
         {working && <i className="cr-flow" aria-hidden="true" />}
         {slim && peekOn === s.chatId && (
           <HoverPeek
@@ -1569,7 +1567,15 @@ export function ConductorPanel({
                   {runN}
                 </span>
               )}
-              {meter ? (
+              {linger.lingers.has(s.chatId) ? (
+                <span
+                  className="cr-linger-pill"
+                  data-testid="conductor-linger"
+                  aria-hidden="true"
+                >
+                  → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
+                </span>
+              ) : meter ? (
                 <ProgressPill
                   progress={meter}
                   word={meterWord}
