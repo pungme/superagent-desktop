@@ -96,6 +96,27 @@ test('real data: Today', async () => {
       }
       return { counts, total, running, renamed }
     }, process.env.TODAY_LONG === '1')
+    // The phone's harness reads real agents from a file (CONDUCTOR_STATES): wepush as its first
+    // project and mff-landingpage as its second.
+    if (process.env.TODAY_DUMP) {
+      const dump = await page.evaluate(async () => {
+        const tree = await window.cove.storeTree()
+        const ws = tree.flatMap((g) => g.workspaces)
+        const out: Record<string, unknown[]> = {}
+        for (const [key, name] of [
+          ['w-site', 'wepush'],
+          ['w-api', 'mff-landingpage']
+        ]) {
+          const w = ws.find((x) => x.name === name)
+          const st = w ? await window.cove.conductorGet(w.id) : null
+          out[key] = (st?.sessions ?? []).filter(
+            (s) => s.status !== 'closed' && s.state !== 'closed'
+          )
+        }
+        return out
+      })
+      writeFileSync(process.env.TODAY_DUMP, JSON.stringify(dump))
+    }
     console.log('FACTS', JSON.stringify(facts))
     await page.waitForTimeout(2500)
 
