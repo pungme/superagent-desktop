@@ -85,9 +85,9 @@ test("it shows today's events, every project's open to-dos, and can tick one off
   await expect(todo.locator('.today-td')).toHaveCount(2)
   await expect(todo).toContainText('e2e-project')
   await expect(todo.getByRole('button', { name: 'Hand to agent' })).toHaveCount(2)
-  await expect(view.locator('.today-col[aria-label="Agents"]')).toContainText(
-    'No agent is working right now.'
-  )
+  // The agents answer the three questions, in the Conductor's words.
+  await expect(view.getByTestId('today-needs-you')).toContainText('Nothing needs you')
+  await expect(view.getByTestId('today-moving')).toContainText('All quiet: no agent is running.')
   await window.screenshot({ path: 'test-results/today.png' })
 
   // Ticked off: done on its project's board, and gone from Today.
