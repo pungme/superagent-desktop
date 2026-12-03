@@ -96,6 +96,7 @@ import {
 } from '../lib/keyboard'
 import './keyboard.css'
 import { DeleteAgentButton } from './DeleteAgentButton'
+import { MatchText } from './MatchText'
 import {
   answerDone,
   HOLD_MS,
@@ -1139,6 +1140,8 @@ export function ConductorPanel({
   const counts = filterCounts(sessions)
   const liveCount = sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
+  // The letters the search found, marked in each card's title (MatchText).
+  const searchQuery = mini ? '' : query
   const open = (chatId: string): void => selectChat(workspaceId, chatId)
 
   /**
@@ -1532,7 +1535,9 @@ export function ConductorPanel({
             <span className="cr-top">
               <AgentIcon topic={agentTopic(s)} size={20} />
               <AgentRef s={s} />
-              <span className="cr-title">{titleWithoutKey(s.title) || 'Untitled'}</span>
+              <span className="cr-title">
+                <MatchText text={titleWithoutKey(s.title) || 'Untitled'} query={searchQuery} />
+              </span>
               {s.sleeping && <SleepHint />}
               {slim && <RunningCount items={running} />}
               {runN > 0 && (

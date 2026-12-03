@@ -1,0 +1,8 @@
+/* The letters a search found in a title (MatchText.tsx): a soft tint, same weight and colour. */
+mark.mt-hit {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0;
+  box-decoration-break: clone;
+}

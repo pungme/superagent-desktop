@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, useOverlayLock } from '../state'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
 import { titleWithoutKey } from '../../../shared/conductor'
 import { STATE_WORD } from '../../../shared/conductor-state'
@@ -943,9 +944,9 @@ export function CommandPalette({
                     }
                   >
                     {kind === 'agent' && item.hit ? (
-                      <AgentRow hit={item.hit} label={item.label} />
+                      <AgentRow hit={item.hit} label={item.label} query={query} />
                     ) : kind === 'conductor' && item.conductor ? (
-                      <ConductorRow c={item.conductor} ws={item.workspace} />
+                      <ConductorRow c={item.conductor} ws={item.workspace} query={query} />
                     ) : kind === 'send' && item.send ? (
                       <SendRow label={item.label} text={item.send.text} ws={item.workspace} />
                     ) : (
@@ -1046,7 +1047,15 @@ function Footer({
 }
 
 /** An agent: topic icon, id pill, title, "Conductor › project", and its state as the list shows it. */
-function AgentRow({ hit, label }: { hit: AgentHit; label: string }): React.JSX.Element {
+function AgentRow({
+  hit,
+  label,
+  query
+}: {
+  hit: AgentHit
+  label: string
+  query: string
+}): React.JSX.Element {
   const a = hit.agent
   return (
     <>
@@ -1057,7 +1066,9 @@ function AgentRow({ hit, label }: { hit: AgentHit; label: string }): React.JSX.E
         )}
       </span>
       <AgentRef s={{ ...a, summary: '', status: 'idle' }} className="cmdk-ref" />
-      <span className="cmdk-item-label">{label}</span>
+      <span className="cmdk-item-label">
+        <MatchText text={label} query={query} />
+      </span>
       <span className="cmdk-where">
         <ConductorMark />
         Conductor<span className="cmdk-sep">›</span>
@@ -1075,12 +1086,22 @@ function AgentRow({ hit, label }: { hit: AgentHit; label: string }): React.JSX.E
 }
 
 /** A Conductor: its project's tile, its name, a "Conductor" badge, and how its agents stand. */
-function ConductorRow({ c, ws }: { c: PaletteConductor; ws?: Workspace }): React.JSX.Element {
+function ConductorRow({
+  c,
+  ws,
+  query
+}: {
+  c: PaletteConductor
+  ws?: Workspace
+  query: string
+}): React.JSX.Element {
   const line = conductorLine(c)
   return (
     <>
       <ConductorTile ws={ws} />
-      <span className="cmdk-item-label">{c.name}</span>
+      <span className="cmdk-item-label">
+        <MatchText text={c.name} query={query} />
+      </span>
       <span className="cmdk-badge">
         <ConductorMark />
         Conductor

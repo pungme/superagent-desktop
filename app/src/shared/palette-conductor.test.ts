@@ -86,12 +86,14 @@ describe('⌘K agents', () => {
     ).toContain('b1')
   })
 
-  it('an id beats words, a whole word in the title beats scattered letters', () => {
+  it('an id beats words, a whole word in the title beats a typo; scattered letters find nothing', () => {
     const id = agentScore(wepush.agents[0], 'wepush', '142')!
     const word = agentScore(wepush.agents[0], 'wepush', 'discovery')!
-    const loose = agentScore(wepush.agents[0], 'wepush', 'dsc')!
+    const typo = agentScore(wepush.agents[0], 'wepush', 'discvery')!
     expect(id).toBeGreaterThan(word)
-    expect(word).toBeGreaterThan(loose)
+    expect(word).toBeGreaterThan(typo)
+    // 2026-12-03: the agents search's own fuzzy words (agent-fuzzy.ts), not any letters in order.
+    expect(agentScore(wepush.agents[0], 'wepush', 'dsc')).toBeNull()
     expect(agentScore(wepush.agents[0], 'wepush', 'zzz')).toBeNull()
   })
 

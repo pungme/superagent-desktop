@@ -4,6 +4,7 @@
  * the plan is in .superagent/cto-mode/plan.md.
  */
 
+import { queryWords, wordsScore } from './agent-fuzzy'
 import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
@@ -947,9 +948,8 @@ export function groupSessions(
   sessions: ConductorSession[],
   query = ''
 ): { key: SessionGroupKey; label: string; items: ConductorSession[] }[] {
-  const q = query.trim().toLowerCase()
-  const match = (s: ConductorSession): boolean =>
-    !q || `${s.title} ${s.summary} ${s.branch ?? ''}`.toLowerCase().includes(q)
+  const q = query.trim()
+  const match = (s: ConductorSession): boolean => !q || agentMatch(s, q) > 0
   const order: SessionGroupKey[] = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'idle', 'closed']
   return order
     .map((key) => ({
@@ -1129,7 +1129,10 @@ export function orderAgents(
         (member.has(s.chatId) ? stateRank(groupOf(s)) : 0)
       : RANK[groupOf(s)]
   const score = new Map<string, number>()
-  if (q) for (const s of sessions) score.set(s.chatId, agentMatch(s, q))
+  if (q) {
+    const words = queryWords(q)
+    for (const s of sessions) score.set(s.chatId, agentSearchScore(s, q, words))
+  }
   return sessions
     .filter((s) => {
       if (q && !score.get(s.chatId)) return false
@@ -1147,34 +1150,56 @@ export function orderAgents(
 /** Letters and digits only, lower case: "WD-299", "wd 299" and "wd299" all read "wd299". */
 const idText = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]/g, '')
 
+type Searchable = Pick<ConductorSession, 'title' | 'ticket' | 'summary'> & {
+  key?: string
+  branch?: string | null
+}
+
 /**
- * How well a search finds an agent (2026-12-01: "i should be able to search by the number"); 0 = not
- * at all. Its id first: the number or the ticket key exactly ("142", "#142", "WD-299", "wd299",
+ * The id part of a search: the number or the ticket key exactly ("142", "#142", "WD-299", "wd299",
  * "wd 299") 4, the key's own number ("299" for WD-299) 3, the start of the key or number ("wd-2",
- * "#14") 2; then its words (title, summary, branch) 1. Used by the agents list's search box and,
- * with the same numbers, by the phone.
+ * "#14") 2; else 0. Unchanged since 2026-12-01 ("i should be able to search by the number").
  */
-export function agentMatch(
-  s: Pick<ConductorSession, 'title' | 'ticket' | 'summary'> & { key?: string; branch?: string | null },
-  query: string
-): number {
+export function idMatch(s: Searchable, query: string): number {
   const q = query.trim().toLowerCase()
   if (!q) return 0
   const id = idText(q)
+  if (!id) return 0
   const num = s.ticket != null ? String(s.ticket) : ''
   const key = s.key || trackerKey(s.title) || ''
   const keyId = idText(key)
   const keyNum = /(\d+)$/.exec(key)?.[1] ?? ''
-  if (id) {
-    if (id === num || (keyId && id === keyId)) return 4
-    if (keyNum && id === keyNum) return 3
-    if (
-      (num && /^#?\d+$/.test(q.replace(/\s+/g, '')) && num.startsWith(id)) ||
-      (keyId && id.length >= 2 && /[a-z]/.test(id) && keyId.startsWith(id))
-    )
-      return 2
-  }
-  return `${s.title} ${s.summary ?? ''} ${s.branch ?? ''}`.toLowerCase().includes(q) ? 1 : 0
+  if (id === num || (keyId && id === keyId)) return 4
+  if (keyNum && id === keyNum) return 3
+  if (
+    (num && /^#?\d+$/.test(q.replace(/\s+/g, '')) && num.startsWith(id)) ||
+    (keyId && id.length >= 2 && /[a-z]/.test(id) && keyId.startsWith(id))
+  )
+    return 2
+  return 0
+}
+
+/**
+ * The search's order for one agent (higher first, 0 = not found): an id hit (10002..10004) above
+ * any words, then the fuzzy words (`wordsScore` in agent-fuzzy.ts: title over summary over branch,
+ * start of a word over inside one, exact over a typo). `words` lets a caller split the query once.
+ */
+export function agentSearchScore(s: Searchable, query: string, words = queryWords(query)): number {
+  const id = idMatch(s, query)
+  if (id >= 2) return 10000 + id
+  return wordsScore(words, [s.title, s.summary, s.branch])
+}
+
+/**
+ * How well a search finds an agent, in four steps; 0 = not at all. Its id first (`idMatch`: 4, 3,
+ * 2), then its words 1 (title, summary, branch; fuzzy since 2026-12-03, `agent-fuzzy.ts`). Used by
+ * the agents list's search box and ⌘K; the phone has the same numbers (`matchScore`). The finer
+ * order inside the words is `agentSearchScore`.
+ */
+export function agentMatch(s: Searchable, query: string): number {
+  const id = idMatch(s, query)
+  if (id >= 2) return id
+  return wordsScore(queryWords(query), [s.title, s.summary, s.branch]) > 0 ? 1 : 0
 }
 
 export type AgentTopic =

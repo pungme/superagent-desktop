@@ -4,7 +4,8 @@
  * project's Conductor with all its agents, closed ones too (`conductor:directory`, no git); the
  * palette ranks them here. Pure, so the ranking is tested without a window.
  */
-import { agentMatch, agentRef, type AgentTopic } from './conductor'
+import { agentRef, idMatch, type AgentTopic } from './conductor'
+import { queryWords, wordsScore } from './agent-fuzzy'
 import type { AgentState } from './conductor-state'
 
 export interface PaletteAgent {
@@ -48,59 +49,33 @@ const STATE_RANK: Record<AgentState, number> = {
 }
 
 /**
- * Subsequence fuzzy score (the palette's own rule, lib/fuzzy.ts, kept here so main and tests share
- * it): every query letter in order, runs and word starts score more. Null = no match.
+ * The words' score (agent-fuzzy.ts, 1111..3299) on the palette's scale, where a plain result's
+ * label substring is ~500 and its scattered letters 10-60 (`plainScore` in CommandPalette): a
+ * word at the start of a title ~530, a typo or a word inside one lower.
  */
-export function fuzzy(query: string, target: string): number | null {
-  const q = query.trim().toLowerCase().replace(/\s+/g, ' ')
-  if (!q) return 0
-  const t = target.toLowerCase()
-  let ti = 0
-  let run = 0
-  let score = 0
-  for (let qi = 0; qi < q.length; qi++) {
-    const ch = q[qi]
-    if (ch === ' ') continue
-    const idx = t.indexOf(ch, ti)
-    if (idx === -1) return null
-    const contiguous = idx === ti
-    const boundary = idx === 0 || /[\s\-_/.#·]/.test(t[idx - 1])
-    run = contiguous ? run + 1 : 1
-    score += contiguous ? run * 3 : 1
-    if (boundary) score += 6
-    score += Math.max(0, 4 - idx * 0.1)
-    ti = idx + 1
-  }
-  return score + (q.length / Math.max(1, t.length)) * 6
-}
+const onPaletteScale = (words: number): number => 200 + words / 10
 
 /**
  * How well an agent fits a query, or null. Its id ("WD-79", "#142", "142") beats any words; then
- * the title alone (so "discve" finds "Creators discovery"), then title + id + project name.
+ * the agents search's fuzzy words (`wordsScore`, the same rules as the Conductor's list and the
+ * phone): its title first, then its id as text, then its project's name.
  */
 export function agentScore(a: PaletteAgent, projectName: string, query: string): number | null {
   const q = query.trim()
   if (!q) return 0
-  const id = agentMatch({ title: a.title, ticket: a.ticket, key: a.key, summary: '' }, q)
+  const id = idMatch({ title: a.title, ticket: a.ticket, key: a.key, summary: '' }, q)
   if (id >= 2) return 1000 + id * 100
-  const words = q.toLowerCase()
-  const title = a.title.toLowerCase()
-  if (title.includes(words)) return 500 - title.indexOf(words)
-  const ref = agentRef(a)
-  const t = fuzzy(q, a.title)
-  const all = fuzzy(q, `${a.title} ${ref} ${a.ticket != null ? `#${a.ticket}` : ''} ${projectName}`)
-  if (t == null && all == null) return null
-  return Math.max(t != null ? t + 4 : -Infinity, all ?? -Infinity)
+  const ref = `${agentRef(a)} ${a.ticket != null ? `#${a.ticket}` : ''}`
+  const w = wordsScore(queryWords(q), [a.title, ref, projectName])
+  return w > 0 ? onPaletteScale(w) : null
 }
 
-/** The Conductor itself: by its project's name, or the word "conductor". */
+/** The Conductor itself: by its project's name, or the word "conductor" (same fuzzy words). */
 export function conductorScore(c: PaletteConductor, query: string): number | null {
   const q = query.trim()
   if (!q) return 0
-  const name = c.name.toLowerCase()
-  if (name.includes(q.toLowerCase())) return 500 - name.indexOf(q.toLowerCase())
-  const s = fuzzy(q, `${c.name} conductor`)
-  return s
+  const w = wordsScore(queryWords(q), [c.name, 'conductor'])
+  return w > 0 ? onPaletteScale(w) : null
 }
 
 /** Every agent of every Conductor matching `query`, best first; open ones and closed ones apart. */
