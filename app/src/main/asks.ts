@@ -46,7 +46,7 @@ export function threadRows(rows: { ts: number; kind: string; data: string }[]): 
       kind: row.kind,
       text,
       at: row.ts,
-      ...(row.kind === 'user' && (d.source === 'superagent' || /^\s*\[Superagent\]/.test(text))
+      ...(row.kind === 'user' && (d.source === 'superagent' || /^\s*\[(?:Superagent|Conductor)\]/.test(text))
         ? { notice: true }
         : {})
     })

@@ -38,10 +38,13 @@ describe('#128: an ask the agent moved past is not open anywhere', () => {
     expect(asks[0].closed).toBe('resolved')
   })
 
-  it('before the agent moves on, the ask is still open (the person only wrote)', () => {
+  it('the person\'s own words ("1-2 mins") answer it at once, before the agent replies', () => {
     const upTo = agent.filter((r) => r.seq <= 689)
-    expect(askThread(thread(upTo))[0].closed).toBeUndefined()
-    expect(askSettledInRows(tail(upTo))).toBe(false)
+    expect(askThread(thread(upTo))[0].closed).toBe('resolved')
+    expect(askSettledInRows(tail(upTo))).toBe(true)
+    // Still open at 687, when only the agent has spoken.
+    const asked = agent.filter((r) => r.seq <= 687)
+    expect(askThread(thread(asked))[0].closed).toBeUndefined()
   })
 
   it('the keeper no longer reads Main\'s old relay as "waits on the person" at 08:5x (seq 2517)', () => {

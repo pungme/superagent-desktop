@@ -349,9 +349,29 @@ export interface ThreadAsk {
 }
 
 /**
- * Every ask block in a chat and whether it is still open. Only a pick, a newer ask, or the agent
- * closing it closes it: the person's follow-ups and questions back leave it open (they are talk
- * around the question, not its answer).
+ * A message that asks the agent something back ("what are the 27 columns?") rather than answering
+ * it: a question mark anywhere, or it opens with a question word. It is talk around the agent's
+ * question, so the question stays open. Anything else the person writes in the agent's chat is an
+ * answer in their own words (2026-12-04: #101 "What is the reply to Anne Cullen about?" sat in
+ * Needs you for a week after "no sorry for Caroline…", and "all good forget it" did not close it).
+ */
+export function isQuestionBack(text: string): boolean {
+  const t = text.replace(/```[\s\S]*?```/g, ' ').trim()
+  if (!t) return true
+  if (t.includes('?')) return true
+  return (
+    /^(?:what|why|how|which|who|whom|whose|when|where|explain|show me|tell me|list|remind me)\b/i.test(t) ||
+    // "will we spam advertisers with this or bundle it" has no question mark but asks.
+    /^(?:will|would|should|do|does|did|is|are|was|were|has|have|can|could)\s+(?:we|it|the|this|that|there|they)\b/i.test(
+      t
+    )
+  )
+}
+
+/**
+ * Every ask block in a chat and whether it is still open. A pick, a newer ask, the agent closing
+ * it, or the person answering in their own words closes it. Their questions back leave it open
+ * (they are talk around the question, not its answer).
  */
 export function askThread(rows: ThreadRow[]): ThreadAsk[] {
   const out: ThreadAsk[] = []
@@ -376,6 +396,11 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
       if (picked.length) {
         open.answerText = r.text.trim()
         open.closed = 'answer'
+        open = null
+      } else if (!isQuestionBack(r.text)) {
+        // Their own words (a free-text answer, "forget it"): the question is answered. No
+        // `answerText`: it is not a pick, so a relayed copy reads "gone", never a made-up choice.
+        open.closed = 'resolved'
         open = null
       }
     }
