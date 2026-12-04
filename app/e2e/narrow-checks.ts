@@ -104,6 +104,14 @@ export async function narrowReport(page: Page): Promise<NarrowReport> {
         const r = el.getBoundingClientRect()
         if (r.width < fs * 4.5 && r.height > fs * 3.6) squeezed.push(`${name(el)} ${Math.round(r.width)}px wide`)
       }
+    // An agent card's title keeps its own line (2026-12-04: "Re…", "Bir…" beside the id pill, the
+    // progress pill and the badges): a long title shows at least ~12 characters, never a few letters.
+    for (const t of document.querySelectorAll('.cd-tree.compact .cr-title, .cd-tree.cards.compact .cr-title')) {
+      if (!seen(t)) continue
+      const w = t.getBoundingClientRect().width
+      if ((t.textContent ?? '').trim().length >= 24 && w < 85)
+        squeezed.push(`${name(t)} card title ${Math.round(w)}px wide (under ~12 characters)`)
+    }
     const ta = [...document.querySelectorAll('textarea')].find(
       (t) => seen(t) && t.closest('.split-main.conductor, .split-side-chat.cd-beside')
     )
