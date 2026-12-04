@@ -1,0 +1,463 @@
+import type Database from 'better-sqlite3'
+import { execFile } from 'child_process'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  readlink,
+  symlink,
+  writeFile
+} from 'fs/promises'
+import { basename, dirname, join, resolve } from 'path'
+import { isRepoSet, setMembers } from './repo-set'
+import { trackChild } from './cleanup-children'
+import {
+  bulkCandidates,
+  bulkContext,
+  isMerged,
+  keepOutOfGit,
+  lookBulk,
+  looseUnsaved,
+  real,
+  recordedBase,
+  undocumented,
+  type BulkCandidate,
+  type Deps
+} from './conductor-cleanup-core'
+import { unsavedIgnored } from '../shared/conductor-cleanup'
+import { askWords, keepWords, rescueName, type TriageItem } from '../shared/conductor-triage'
+
+/**
+ * "Sort these out for me": settles every agent the delete dialog flagged, so the person never has
+ * to judge a commit or a .env. Free of Electron (tests run it on real temp repos).
+ *
+ * What it does, and never does:
+ *  - Already on main (an ancestor, a cherry-pick, or a SQUASH merge: the branch merged into main
+ *    changes nothing) → nothing to save.
+ *  - Work that never reached main → saved FIRST: a `rescue/…` branch in the project's repo for the
+ *    commits, a patch plus copies in `<project>/.superagent/from-agents/<copy>-unsaved/` for
+ *    uncommitted files. Only then it is a question for the person ("still want this agent?").
+ *  - Ignored files (.env, data…) → compared with the project's own checkout: identical → nothing
+ *    to save; different or missing → copied to the same folder. Never printed, only named.
+ *  - Never deletes anything, never merges, never changes the project's checkout. Git runs niced,
+ *    children are tracked (killed on quit), one agent at a time. Every doubt keeps the agent.
+ *  - `write: false` (a test instance on a copy of the real stores) saves nothing at all; the
+ *    verdicts are the same, so what the person would see can be checked on real data.
+ */
+
+export interface TriageOptions {
+  /** False: nothing is created anywhere (no branch, no copy). */
+  write: boolean
+  signal?: { aborted: boolean }
+  onProgress?: (done: number, total: number) => void
+  /** A pause after each agent (a real-data check that wants to see the progress); never set in a release. */
+  pauseMs?: number
+}
+
+const GIT_TIMEOUT = 30_000
+/** One agent's copies: more than this is somebody's data folder, not a settings file. */
+const MAX_FILES = 5_000
+const MAX_BYTES = 200 * 1024 * 1024
+const SAME_COMPARE_MAX = 32 * 1024 * 1024
+
+function git(
+  cwd: string,
+  args: string[],
+  maxBuffer = 16 * 1024 * 1024
+): Promise<{ code: number | null; out: string }> {
+  return new Promise((res) =>
+    trackChild(
+      execFile(
+        'nice',
+        ['-n', '19', 'git', '-C', cwd, ...args],
+        {
+          encoding: 'utf8',
+          timeout: GIT_TIMEOUT,
+          maxBuffer,
+          env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
+        },
+        (err, out) => {
+          const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
+          res({ code, out: out ?? '' })
+        }
+      )
+    )
+  )
+}
+
+const BASES = ['main', 'master', 'origin/main', 'origin/master']
+
+async function basesOf(path: string): Promise<string[]> {
+  const out: string[] = []
+  const rec = await recordedBase(path)
+  for (const b of [...(rec ? [rec] : []), ...BASES]) {
+    if (out.includes(b)) continue
+    if ((await git(path, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code === 0)
+      out.push(b)
+  }
+  return out
+}
+
+/**
+ * Is everything this branch changed already in main, even when main got it by a squash merge or a
+ * rebase? Merging the branch into main would change nothing: the merge's tree IS main's tree.
+ */
+export async function contentOnMain(path: string): Promise<boolean> {
+  for (const b of await basesOf(path)) {
+    const want = await git(path, ['rev-parse', `${b}^{tree}`])
+    const got = await git(path, ['merge-tree', '--write-tree', '--no-messages', b, 'HEAD'])
+    if (want.code === 0 && got.code === 0 && got.out.split('\n')[0].trim() === want.out.trim())
+      return true
+  }
+  return false
+}
+
+/** A branch at HEAD that outlives the agent's own: the same name when it already points there. */
+async function rescueBranch(path: string, name: string): Promise<string | null> {
+  const head = (await git(path, ['rev-parse', 'HEAD'])).out.trim()
+  if (!head) return null
+  for (let i = 0; i < 20; i++) {
+    const n = i ? `${name}-${i + 1}` : name
+    const have = await git(path, ['rev-parse', '--verify', '--quiet', `refs/heads/${n}`])
+    if (have.code === 0) {
+      if (have.out.trim() === head) return n
+      continue
+    }
+    return (await git(path, ['branch', n, 'HEAD'])).code === 0 ? n : null
+  }
+  return null
+}
+
+interface Found {
+  /** Files that never reached main (commits and uncommitted work). */
+  files: number
+  changes: number
+  /** Real work (commits, edits, new source files) was found: the person is asked. */
+  work: boolean
+  /** Its work was already in main. */
+  onMain: boolean
+  /** Settings / data files compared with the project's: how many were identical / copied. */
+  same: number
+  copied: number
+  details: string[]
+  budget: { files: number; bytes: number }
+}
+
+class CannotSave extends Error {}
+
+const safeRel = (rel: string): boolean =>
+  !!rel && !rel.startsWith('/') && !rel.split('/').includes('..')
+
+const hasSegment = (rel: string, seg: string): boolean => rel.split('/').includes(seg)
+
+async function same(a: string, b: string, size: number): Promise<boolean> {
+  try {
+    const sb = await lstat(b)
+    if (!sb.isFile() || sb.size !== size || size > SAME_COMPARE_MAX) return false
+    const [x, y] = await Promise.all([readFile(a), readFile(b)])
+    return x.equals(y)
+  } catch {
+    return false
+  }
+}
+
+interface Ctx {
+  write: boolean
+  found: Found
+  /** Where this member's copies go. */
+  dest: string
+  /** The project's own checkout of this repo (null: unknown, so nothing counts as already there). */
+  main: string | null
+  /** A copy of this entry was made (for the details). */
+  noteDest: () => Promise<void>
+}
+
+/** One file or folder the agent has and git does not keep: identical in the project, or saved. */
+async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): Promise<void> {
+  if (!safeRel(rel.replace(/\/+$/, '')) || hasSegment(rel, '.superagent')) return
+  const clean = rel.replace(/\/+$/, '')
+  const src = join(root, clean)
+  const top = clean.split('/')[0]
+  let st
+  try {
+    st = await lstat(src)
+  } catch {
+    return
+  }
+  const f = ctx.found
+  const walk = async (path: string, relPath: string): Promise<'same' | 'copied'> => {
+    const s = await lstat(path)
+    if (s.isDirectory()) {
+      let any: 'same' | 'copied' = 'same'
+      for (const e of await readdir(path)) {
+        if (e === '.DS_Store' || e === '.git') continue
+        if ((await walk(join(path, e), `${relPath}/${e}`)) === 'copied') any = 'copied'
+      }
+      return any
+    }
+    f.budget.files++
+    f.budget.bytes += s.size
+    if (f.budget.files > MAX_FILES || f.budget.bytes > MAX_BYTES) throw new CannotSave('too big')
+    const there = ctx.main ? join(ctx.main, relPath) : null
+    if (s.isSymbolicLink()) {
+      const target = await readlink(path)
+      try {
+        if (there && (await readlink(there)) === target) return 'same'
+      } catch {
+        // not a link there
+      }
+      if (ctx.write) {
+        const to = join(ctx.dest, relPath)
+        await mkdir(dirname(to), { recursive: true, mode: 0o700 })
+        await symlink(target, to).catch(() => undefined)
+      }
+      return 'copied'
+    }
+    if (!s.isFile()) throw new CannotSave('not a plain file')
+    if (there && (await same(path, there, s.size))) return 'same'
+    if (ctx.write) {
+      const to = join(ctx.dest, relPath)
+      await mkdir(dirname(to), { recursive: true, mode: 0o700 })
+      await copyFile(path, to)
+    }
+    return 'copied'
+  }
+  const r = await walk(src, clean)
+  const name = st.isDirectory() ? `${top}/` : clean
+  if (r === 'same') {
+    f.same++
+    f.details.push(`${name}: the same as in your project folder`)
+  } else {
+    f.copied++
+    f.details.push(`${name}: saved a copy`)
+    if (source && !st.isSymbolicLink()) {
+      f.work = true
+      f.files++
+    }
+    await ctx.noteDest()
+  }
+}
+
+/** The checkout this worktree belongs to (its repo's own folder), or null. */
+async function mainCheckoutOf(wt: string): Promise<string | null> {
+  const r = await git(wt, ['rev-parse', '--git-common-dir'])
+  if (r.code !== 0) return null
+  const common = resolve(wt, r.out.trim())
+  return basename(common) === '.git' ? dirname(common) : null
+}
+
+async function saveMember(
+  c: BulkCandidate,
+  label: string,
+  path: string,
+  rescueDir: string,
+  opts: TriageOptions,
+  found: Found
+): Promise<void> {
+  const top = await git(path, ['rev-parse', '--show-toplevel'])
+  if (top.code !== 0 || real(top.out.trim()) !== real(path)) throw new CannotSave('not a copy')
+  const main = await mainCheckoutOf(path)
+  const dest = join(rescueDir, label)
+  let noted = false
+  const noteDest = async (): Promise<void> => {
+    if (noted || !opts.write) return
+    noted = true
+    await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+    keepOutOfGit(c.projectPath)
+    await writeFile(
+      join(rescueDir, 'README.txt'),
+      `Saved by Superagent when the agent "${c.title}"${c.ticket != null ? ` (#${c.ticket})` : ''} was cleared.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
+    )
+  }
+  const ctx: Ctx = { write: opts.write, found, dest, main, noteDest }
+
+  // 1. Commits: on main already (also squash-merged), or saved on a branch of their own.
+  const merged = await isMerged(path)
+  if (merged === null) throw new CannotSave('no main to compare with')
+  if (merged || (await contentOnMain(path))) {
+    found.onMain = true
+    found.details.push(`${label ? `${label}: ` : ''}its commits are already in main`)
+  } else {
+    const bases = await basesOf(path)
+    const base = bases[0]
+    const count = (await git(path, ['rev-list', '--count', `${base}..HEAD`])).out.trim()
+    const subj = await git(path, ['log', '--format=%s', '-n', '5', `${base}..HEAD`])
+    const names = await git(path, ['diff', '--name-only', `${base}...HEAD`])
+    const n = Number(count) || 1
+    found.changes += n
+    found.files += names.out.split('\n').filter(Boolean).length
+    found.work = true
+    for (const s of subj.out.split('\n').filter(Boolean)) found.details.push(`Change: ${s}`)
+    for (const f of names.out.split('\n').filter(Boolean).slice(0, 12))
+      found.details.push(`File: ${f}`)
+    if (opts.write) {
+      const name = rescueName(c.ticket, c.title) + (label ? `-${label}` : '')
+      const made = await rescueBranch(path, name)
+      if (!made) throw new CannotSave('could not save the commits')
+      found.details.push(`Saved on the branch ${made} in ${label || 'your project'}`)
+    } else found.details.push('Would be saved on a branch of its own')
+  }
+
+  // 2. Uncommitted work: a patch for what git tracks, copies for the rest.
+  const st = await git(path, ['status', '--porcelain=v1', '-z', '-uall'])
+  if (st.code !== 0) throw new CannotSave('git could not say')
+  const parts = st.out.split('\0').filter(Boolean)
+  const tracked: string[] = []
+  const untracked: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i]
+    const xy = line.slice(0, 2)
+    const rel = line.slice(3)
+    if (/[RC]/.test(xy)) i++
+    if (xy === '??') untracked.push(rel)
+    else if (xy !== '!!') tracked.push(rel)
+  }
+  if (tracked.length) {
+    found.work = true
+    found.files += tracked.length
+    for (const t of tracked.slice(0, 12)) found.details.push(`Unsaved edit: ${t}`)
+    if (opts.write) {
+      const diff = await git(path, ['diff', 'HEAD', '--binary'], 128 * 1024 * 1024)
+      if (diff.code !== 0) throw new CannotSave('could not read its edits')
+      await ctx.noteDest()
+      await mkdir(dest, { recursive: true, mode: 0o700 })
+      await writeFile(join(dest, 'unsaved-edits.patch'), diff.out)
+    }
+  }
+  // A link or build output git lists as new (a symlinked node_modules) is not somebody's work.
+  for (const u of unsavedIgnored(untracked)) await savePath(ctx, path, u, true)
+
+  // 3. Ignored files (settings, local data): the same as in the project, or saved.
+  const ign = await git(path, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory'
+  ])
+  if (ign.code !== 0) throw new CannotSave('git could not say')
+  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
+  const left = listed.length ? await undocumented(path, listed) : []
+  for (const rel of left) await savePath(ctx, path, rel, false)
+}
+
+async function saveAgent(
+  c: BulkCandidate,
+  opts: TriageOptions
+): Promise<{ found: Found } | { failed: string }> {
+  const wt = resolve(c.cwd!.trim())
+  const found: Found = {
+    files: 0,
+    changes: 0,
+    work: false,
+    onMain: false,
+    same: 0,
+    copied: 0,
+    details: [],
+    budget: { files: 0, bytes: 0 }
+  }
+  const rescueDir = join(c.projectPath, '.superagent', 'from-agents', `${basename(wt)}-unsaved`)
+  try {
+    const set = isRepoSet(wt)
+    const members = set ? setMembers(wt) : [{ name: '', path: wt }]
+    if (!members.length) throw new CannotSave('no repos')
+    for (const m of members) await saveMember(c, m.name, m.path, rescueDir, opts, found)
+    if (set) {
+      // Loose things at the top of a copy of several repos: compared with the project's own top.
+      const ctx: Ctx = {
+        write: opts.write,
+        found,
+        dest: rescueDir,
+        main: c.projectPath,
+        noteDest: async () => {
+          if (!opts.write) return
+          await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+          keepOutOfGit(c.projectPath)
+        }
+      }
+      for (const rel of looseUnsaved(wt)) await savePath(ctx, wt, rel, false)
+    }
+    return { found }
+  } catch (e) {
+    return { failed: e instanceof CannotSave ? e.message : 'unexpected error' }
+  }
+}
+
+const item = (
+  c: { chatId: string },
+  verdict: TriageItem['verdict'],
+  words: string,
+  details: string[] = [],
+  recommend?: TriageItem['recommend']
+): TriageItem => ({
+  chatId: c.chatId,
+  verdict,
+  words,
+  details,
+  ...(recommend ? { recommend } : {})
+})
+
+/** Only the chat goes, the folders stay: nothing for the person to decide. */
+const CHAT_ONLY = ['edited-shared', 'project-folder', 'outside-worktrees', 'link']
+
+async function triageOne(
+  db: Database.Database,
+  c: BulkCandidate,
+  ctx: Awaited<ReturnType<typeof bulkContext>>,
+  deps: Deps,
+  opts: TriageOptions
+): Promise<TriageItem> {
+  const look = await lookBulk(db, c, ctx, deps)
+  const v = look.verdict
+  if (v.safe) return item(c, 'clear', 'Nothing is lost.')
+  if (v.reason === 'running') return item(c, 'keep', keepWords('running'))
+  if (CHAT_ONLY.includes(v.reason))
+    return item(c, 'clear', 'Only the chat goes; your folders are not touched.')
+  if (v.reason === 'shared') return item(c, 'keep', keepWords('shared'))
+  if (v.reason !== 'dirty' && v.reason !== 'unmerged')
+    return item(c, 'keep', keepWords('unreadable'))
+  const r = await saveAgent(c, opts)
+  if ('failed' in r) return item(c, 'keep', keepWords('save-failed'), [`Why: ${r.failed}`])
+  const f = r.found
+  if (f.work)
+    return item(c, 'ask', askWords({ files: f.files, changes: f.changes }), f.details, 'delete')
+  const words = f.copied
+    ? 'Its settings files were saved first.'
+    : f.same
+      ? 'Its files are already in your project folder.'
+      : 'Its work is already on main.'
+  return item(c, 'clear', words, f.details)
+}
+
+/**
+ * Settles the agents a delete dialog flagged. One at a time, niced git, yielding between agents so
+ * the app never freezes. Nothing is deleted here.
+ */
+export async function triageAgents(
+  db: Database.Database,
+  workspaceId: string,
+  chatIds: string[],
+  deps: Deps,
+  opts: TriageOptions
+): Promise<TriageItem[]> {
+  const want = new Set(chatIds)
+  const list = bulkCandidates(db, workspaceId).filter((c) => want.has(c.chatId))
+  const ctx = await bulkContext(db, list, deps)
+  const out: TriageItem[] = []
+  for (const c of list) {
+    if (opts.signal?.aborted) break
+    let it: TriageItem
+    try {
+      it = await triageOne(db, c, ctx, deps, opts)
+    } catch {
+      it = item(c, 'keep', keepWords('unreadable'))
+    }
+    out.push(it)
+    opts.onProgress?.(out.length, list.length)
+    await new Promise((r) => (opts.pauseMs ? setTimeout(r, opts.pauseMs) : setImmediate(r)))
+  }
+  return out
+}

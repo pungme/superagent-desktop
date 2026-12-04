@@ -195,9 +195,7 @@ test('real data: delete one agent from its card', async () => {
         unmergedOne ??= s
         await page.getByTestId('delete-choose-cancel').click()
       } else if (await cardL.isVisible()) {
-        seen[s.ticket] =
-          'card: ' +
-          (await cardL.locator('[data-testid=bulk-row]').first().getAttribute('data-outcome'))
+        seen[s.ticket] = 'card'
         await page.getByTestId('bulk-cancel').click()
       } else {
         const said = await toastL.innerText()

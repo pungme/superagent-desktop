@@ -416,3 +416,110 @@
 .da-modal .bd-foot {
   margin-top: 14px;
 }
+
+/* "Sort these out": the dialog decides what it can, then asks one plain question at a time. */
+.bd-sorted {
+  min-height: 150px;
+  padding: 14px 24px 10px;
+  border-top: 1px solid var(--border);
+}
+.bd-checking {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.bd-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  overflow: hidden;
+}
+.bd-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent, #4a7dff);
+  transition: width 0.2s ease;
+}
+.bd-headline {
+  margin: 0 0 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+.bd-question {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+}
+.bd-qcount {
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.bd-qtitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.bd-qtitle b {
+  color: var(--text-secondary);
+}
+.bd-qwords {
+  margin: 6px 0 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.bd-qbtns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bd-btn.primary {
+  background: var(--accent, #4a7dff);
+  border-color: var(--accent, #4a7dff);
+  color: #fff;
+  font-weight: 600;
+}
+.bd-btn.primary:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+.bd-qbtns .bd-link {
+  margin-left: auto;
+  font-size: 13px;
+}
+.bd-qdone {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.bd-detailsbar {
+  padding: 0 24px 8px;
+  font-size: 12px;
+}
+.bd-detail-list {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 0 12px 8px;
+}
+
+.bd-qall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-tertiary);
+}

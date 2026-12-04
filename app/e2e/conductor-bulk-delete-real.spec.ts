@@ -86,24 +86,30 @@ test('real data: delete all closed agents with one confirmation, undo, then dele
     await panel.getByTestId('delete-all-closed').click()
     const dlg = page.getByTestId('bulk-confirm')
     await expect(dlg).toBeVisible()
+    await dlg.getByTestId('bulk-details-toggle').click() // the rows are behind Details now
     const outcomes = await dlg
       .getByTestId('bulk-row')
       .evaluateAll((els) => els.map((e) => e.getAttribute('data-outcome')))
-    console.log('OUTCOMES', JSON.stringify(outcomes.reduce((m: Record<string, number>, o) => ((m[o ?? ''] = (m[o ?? ''] ?? 0) + 1), m), {})))
+    console.log(
+      'OUTCOMES',
+      JSON.stringify(
+        outcomes.reduce(
+          (m: Record<string, number>, o) => ((m[o ?? ''] = (m[o ?? ''] ?? 0) + 1), m),
+          {}
+        )
+      )
+    )
     expect(outcomes.length).toBe(before)
     await both(page, '2-confirmation')
 
-    // A tick-needing agent is NOT deleted unless ticked.
-    const ticks = dlg.locator('[data-outcome=tick] input[type=checkbox]')
-    const nTick = await ticks.count()
-    const goCount = outcomes.filter((o) => o === 'go').length
-    await expect(page.getByTestId('bulk-delete')).toHaveText(`Delete ${goCount}`)
-    if (nTick) {
-      await ticks.first().check()
-      await expect(page.getByTestId('bulk-delete')).toHaveText(`Delete ${goCount + 1}`)
-      await both(page, '3-confirmation-ticked')
-      await ticks.first().uncheck()
-    }
+    // The helper sorts the flagged agents out by itself (a test instance saves nothing and treats
+    // every folder as not ours, so they all clear); there is no tick to press.
+    await expect(page.getByTestId('bulk-headline')).toBeVisible({ timeout: 120_000 })
+    expect(await dlg.locator('input[type=checkbox]').count()).toBe(0)
+    const goCount = Number(
+      /Delete (\d+) agents?/.exec(await page.getByTestId('bulk-delete').innerText())?.[1]
+    )
+    expect(goCount).toBeGreaterThan(0)
 
     // Delete: the rows go at once, with an Undo toast; Undo brings them all back.
     await page.getByTestId('bulk-delete').click()

@@ -2,9 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { useStore } from '../state'
 import { hideAgents, showAgents } from '../lib/bulk-delete'
 import {
+  checkingLine,
+  deletable,
+  triageHeadline,
+  type TriageItem
+} from '../../../shared/conductor-triage'
+import {
   bulkTitle,
   projectEditsLine,
-  willGo,
   type BulkAsk,
   type BulkItem,
   type ProjectEdits
@@ -25,44 +30,19 @@ const day = (t: number | null): string =>
 
 const label = (i: BulkItem): string => titleWithoutKey(i.title) || i.title || 'Untitled agent'
 
-function Row({
-  item,
-  on,
-  toggle
-}: {
-  item: BulkItem
-  on: boolean
-  toggle: () => void
-}): React.JSX.Element {
+/** One agent in the "Details" list: its name and, in plain words, what happened to it. No boxes. */
+function DetailRow({ item, said }: { item: BulkItem; said: string }): React.JSX.Element {
   const key = trackerKey(item.title)
-  const tick = item.outcome === 'tick'
   return (
-    <li className={`bd-row ${item.outcome}`} data-testid="bulk-row" data-outcome={item.outcome}>
-      {tick ? (
-        <label className="bd-check">
-          <input
-            type="checkbox"
-            checked={on}
-            onChange={toggle}
-            aria-label={`Delete ${label(item)} anyway`}
-          />
-          <span className="bd-box" aria-hidden="true" />
-        </label>
-      ) : (
-        <span className={`bd-mark ${item.outcome}`} aria-hidden="true" />
-      )}
+    <li className="bd-row" data-testid="bulk-row" data-outcome={item.outcome}>
       <span className="bd-text">
         <span className="bd-title">
           {key && <b>{key}</b>} {label(item)}
           {item.ticket != null && <i>#{item.ticket}</i>}
         </span>
-        {item.flag && (
-          <span className={`bd-flag ${item.outcome}`} title={item.files?.join('\n')}>
-            {item.flag}
-          </span>
-        )}
+        <span className="bd-flag refuse">{said}</span>
       </span>
-      <span className="bd-when">{item.outcome === 'refuse' ? 'skipped' : day(item.closedAt)}</span>
+      <span className="bd-when">{day(item.closedAt)}</span>
     </li>
   )
 }
@@ -105,14 +85,139 @@ function ProjectEditsNote({
   )
 }
 
+/**
+ * The question about one agent the helper could not settle on its own. The work is already saved,
+ * so "Delete" is always safe; the only thing asked is whether the person still wants the agent.
+ * Raw facts stay behind "Show me".
+ */
+function Question({
+  item,
+  row,
+  n,
+  of,
+  onAnswer,
+  onAnswerAll
+}: {
+  item: TriageItem
+  row: BulkItem
+  n: number
+  of: number
+  onAnswer: (a: 'delete' | 'keep') => void
+  /** The same answer for this one and every question after it. */
+  onAnswerAll: (a: 'delete' | 'keep') => void
+}): React.JSX.Element {
+  const [show, setShow] = useState(false)
+  const key = trackerKey(row.title)
+  const del = (
+    <button
+      key="delete"
+      className={`bd-btn${item.recommend !== 'keep' ? ' primary' : ''}`}
+      onClick={() => onAnswer('delete')}
+      data-testid="bulk-answer-delete"
+    >
+      Delete (work is saved)
+    </button>
+  )
+  const keep = (
+    <button
+      key="keep"
+      className={`bd-btn${item.recommend === 'keep' ? ' primary' : ''}`}
+      onClick={() => onAnswer('keep')}
+      data-testid="bulk-answer-keep"
+    >
+      Keep it
+    </button>
+  )
+  return (
+    <div
+      className="bd-question"
+      data-testid="bulk-question"
+      role="group"
+      aria-label="Quick question"
+    >
+      {of > 1 && (
+        <div className="bd-qcount">
+          Question {n} of {of}
+        </div>
+      )}
+      <div className="bd-qtitle">
+        {key && <b>{key}</b>} {label(row)}
+      </div>
+      <p className="bd-qwords">{item.words}</p>
+      <div className="bd-qbtns">
+        {item.recommend === 'keep' ? [keep, del] : [del, keep]}
+        <button
+          className="bd-link"
+          onClick={() => setShow((v) => !v)}
+          aria-expanded={show}
+          data-testid="bulk-answer-show"
+        >
+          {show ? 'Hide' : 'Show me'}
+        </button>
+      </div>
+      {of - n > 0 && (
+        <div className="bd-qall">
+          <span>The same for the other {of - n}:</span>
+          <button
+            className="bd-link"
+            onClick={() => onAnswerAll('delete')}
+            data-testid="bulk-answer-all-delete"
+          >
+            Delete them (work is saved)
+          </button>
+          <button
+            className="bd-link"
+            onClick={() => onAnswerAll('keep')}
+            data-testid="bulk-answer-all-keep"
+          >
+            Keep them
+          </button>
+        </div>
+      )}
+      {show && (
+        <ul className="bd-files" data-testid="bulk-question-details">
+          {item.details.length ? (
+            item.details.map((d) => <li key={d}>{d}</li>)
+          ) : (
+            <li>Nothing more to show.</li>
+          )}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.JSX.Element {
-  const [ticked, setTicked] = useState<Set<string>>(new Set())
   const enter = useStore((s) => s.enterOverlay)
   const exit = useStore((s) => s.exitOverlay)
+  const [found, setFound] = useState<TriageItem[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [progress, setProgress] = useState({ done: 0, total: 0 })
+  const [answers, setAnswers] = useState<Record<string, 'delete' | 'keep'>>({})
+  const [listOpen, setListOpen] = useState(false)
   useEffect(() => {
     enter()
     return () => exit()
   }, [enter, exit])
+  const items = ask.plan.items
+  const tickRows = useMemo(() => items.filter((i) => i.outcome === 'tick'), [items])
+  const goRows = useMemo(() => items.filter((i) => i.outcome === 'go'), [items])
+  const refuseRows = useMemo(() => items.filter((i) => i.outcome === 'refuse'), [items])
+  const checking = tickRows.length > 0 && found === null
+  // The helper sorts out whatever needed a decision, as soon as the dialog is up.
+  useEffect(() => {
+    if (!tickRows.length) return
+    const off = window.cove.onConductorTriage((e) => {
+      if (e.requestId !== ask.requestId) return
+      if (e.type === 'progress') setProgress({ done: e.done, total: e.total })
+      else {
+        setFound(e.items)
+        setFailed(!!e.failed)
+      }
+    })
+    void window.cove.conductorTriageStart(ask.requestId)
+    return off
+  }, [ask.requestId, tickRows.length])
   const answer = (ids: string[] | null): void => {
     void window.cove.conductorBulkAnswer(ask.requestId, ids)
     onDone()
@@ -127,24 +232,29 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [ask.requestId, onDone])
-  const go = useMemo(() => willGo(ask.plan, ticked), [ask.plan, ticked])
-  const groups = useMemo(
-    () => ({
-      go: ask.plan.items.filter((i) => i.outcome === 'go'),
-      tick: ask.plan.items.filter((i) => i.outcome === 'tick'),
-      refuse: ask.plan.items.filter((i) => i.outcome === 'refuse')
-    }),
-    [ask.plan]
-  )
-  const toggle = (id: string): void =>
-    setTicked((t) => {
-      const n = new Set(t)
-      if (n.has(id)) n.delete(id)
-      else n.add(id)
-      return n
-    })
-  const kept = ask.plan.items.length - go.length
-  const one = ask.plan.items.length === 1 ? ask.plan.items[0] : null
+  const byId = useMemo(() => new Map(items.map((i) => [i.chatId, i])), [items])
+  const cleared = (found ?? []).filter((i) => i.verdict === 'clear')
+  const asks = (found ?? []).filter((i) => i.verdict === 'ask')
+  const kept = (found ?? []).filter((i) => i.verdict === 'keep')
+  const nextAsk = asks.find((i) => answers[i.chatId] === undefined) ?? null
+  const yes = (found ?? []).length ? deletable(found ?? [], answers) : []
+  const count = goRows.length + yes.length
+  const one = items.length === 1 ? items[0] : null
+  const total = items.length - refuseRows.length
+  const said = (i: BulkItem): string => {
+    if (i.outcome === 'refuse') return i.flag ?? 'Still working, so it stays.'
+    if (i.outcome === 'go') return 'Nothing to lose. Deleted.'
+    const t = found?.find((x) => x.chatId === i.chatId)
+    if (!t) return failed ? 'I could not check it, so it stays.' : 'Checking…'
+    const done = answers[i.chatId]
+    if (t.verdict === 'ask')
+      return done === 'delete'
+        ? 'Work saved. Deleted.'
+        : done === 'keep'
+          ? 'You kept it.'
+          : 'Waiting for your answer.'
+    return t.words
+  }
   return (
     <div
       className="sc-scrim"
@@ -160,81 +270,115 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
         <h2 id="bd-title">
           {one
             ? `Delete ${label(one)}${one.ticket != null ? ` (#${one.ticket})` : ''}?`
-            : bulkTitle(go.length, ask.filter)}
+            : bulkTitle(total, ask.filter)}
         </h2>
         <p className="sc-sub">
           {one
-            ? 'Its chat, transcript, folder and branch go.'
-            : 'Their chats, transcripts and leftover folders and branches go.'}
-          {groups.tick.length > 0 &&
-            (one
-              ? ` ${one.flag ? `${one.flag[0].toUpperCase()}${one.flag.slice(1)}` : 'It has work that is not on main'}: tick the box to delete it anyway.`
-              : ' Tick the ones with work that is not on main to delete those too.')}
-          {one && groups.refuse.length > 0 && ` ${one.flag ?? 'It cannot be deleted now.'}`}
+            ? 'Its chat and its folder go. Anything worth keeping is saved first.'
+            : 'Their chats and leftover folders go. Anything worth keeping is saved first.'}
+          {one && refuseRows.length > 0 && ` ${one.flag ?? 'It cannot be deleted now.'}`}
         </p>
-        <div className="bd-scroll">
-          {groups.go.length > 0 && (
-            <>
-              <div className="bd-group">Safe to delete · {groups.go.length}</div>
-              <ul className="bd-list">
-                {groups.go.map((i) => (
-                  <Row key={i.chatId} item={i} on={false} toggle={() => undefined} />
-                ))}
-              </ul>
-            </>
-          )}
-          {groups.tick.length > 0 && (
-            <>
-              <div className="bd-group warn">
-                {groups.tick.every((i) => i.reason === 'edited-shared')
-                  ? 'Changed your project folder'
-                  : 'Work that may be lost'}{' '}
-                · {groups.tick.length}
+        <div className="bd-scroll bd-sorted">
+          {checking ? (
+            <div className="bd-checking" data-testid="bulk-checking" role="status">
+              <div className="bd-bar" aria-hidden="true">
+                <i
+                  style={{
+                    width: `${progress.total ? Math.round((progress.done / progress.total) * 100) : 4}%`
+                  }}
+                />
               </div>
-              <ul className="bd-list">
-                {groups.tick.map((i) => (
-                  <Row
-                    key={i.chatId}
-                    item={i}
-                    on={ticked.has(i.chatId)}
-                    toggle={() => toggle(i.chatId)}
-                  />
-                ))}
-              </ul>
-            </>
-          )}
-          {groups.refuse.length > 0 && (
+              <span>
+                {progress.total
+                  ? checkingLine(progress.done, progress.total)
+                  : `Checking ${tickRows.length === 1 ? 'it' : `${tickRows.length} agents`}…`}
+              </span>
+            </div>
+          ) : (
             <>
-              <div className="bd-group">Not deleted · {groups.refuse.length}</div>
-              <ul className="bd-list">
-                {groups.refuse.map((i) => (
-                  <Row key={i.chatId} item={i} on={false} toggle={() => undefined} />
-                ))}
-              </ul>
+              {!one && (
+                <p className="bd-headline" data-testid="bulk-headline">
+                  {failed
+                    ? 'I could not check some of these safely, so they stay.'
+                    : triageHeadline({
+                        cleared: goRows.length + cleared.length,
+                        asks: nextAsk ? asks.length : 0,
+                        kept: kept.length + refuseRows.length
+                      })}
+                </p>
+              )}
+              {nextAsk && byId.get(nextAsk.chatId) && (
+                <Question
+                  key={nextAsk.chatId}
+                  item={nextAsk}
+                  row={byId.get(nextAsk.chatId) as BulkItem}
+                  n={asks.findIndex((i) => i.chatId === nextAsk.chatId) + 1}
+                  of={asks.length}
+                  onAnswer={(a) => setAnswers((m) => ({ ...m, [nextAsk.chatId]: a }))}
+                  onAnswerAll={(a) =>
+                    setAnswers((m) => {
+                      const n = { ...m }
+                      for (const i of asks) if (n[i.chatId] === undefined) n[i.chatId] = a
+                      // this one too, even when it was answered a moment ago
+                      n[nextAsk.chatId] = a
+                      return n
+                    })
+                  }
+                />
+              )}
+              {!nextAsk && asks.length > 0 && (
+                <p className="bd-qdone" data-testid="bulk-answered">
+                  Thanks, that is everything.
+                </p>
+              )}
+              {one && !nextAsk && found && kept.length > 0 && (
+                <p className="bd-headline">{kept[0].words}</p>
+              )}
             </>
           )}
         </div>
+        <div className="bd-detailsbar">
+          <button
+            className="bd-link"
+            onClick={() => setListOpen((v) => !v)}
+            aria-expanded={listOpen}
+            data-testid="bulk-details-toggle"
+          >
+            {listOpen ? 'Hide details' : 'Details'}
+          </button>
+        </div>
+        {listOpen && (
+          <ul className="bd-list bd-detail-list" data-testid="bulk-detail-list">
+            {items.map((i) => (
+              <DetailRow key={i.chatId} item={i} said={said(i)} />
+            ))}
+          </ul>
+        )}
         {ask.plan.projectEdits && (
-          <ProjectEditsNote edits={ask.plan.projectEdits} agents={ask.plan.items.length} />
+          <ProjectEditsNote edits={ask.plan.projectEdits} agents={items.length} />
         )}
         {ask.plan.missing.length > 0 && (
           <p className="bd-note">No agent #{ask.plan.missing.join(', #')}.</p>
         )}
         <div className="bd-foot">
           <span className="bd-count">
-            {go.length} to delete{kept > 0 ? ` · ${kept} kept` : ''}
+            {checking
+              ? 'Checking…'
+              : nextAsk
+                ? `${count} ready · ${asks.filter((i) => answers[i.chatId] === undefined).length} to answer`
+                : `${count} to delete${items.length - count > 0 ? ` · ${items.length - count} stay` : ''}`}
           </span>
           <button className="bd-btn" onClick={() => answer(null)} data-testid="bulk-cancel">
             Cancel
           </button>
           <button
             className="bd-btn danger"
-            disabled={go.length === 0}
-            onClick={() => answer([...ticked])}
+            disabled={count === 0 || checking}
+            onClick={() => answer(yes)}
             data-testid="bulk-delete"
             autoFocus
           >
-            {one ? 'Delete' : `Delete ${go.length}`}
+            {one || checking ? 'Delete' : `Delete ${count} ${count === 1 ? 'agent' : 'agents'}`}
           </button>
         </div>
       </div>

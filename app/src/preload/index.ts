@@ -13,6 +13,7 @@ import type {
 } from '../shared/conductor-cleanup'
 import type { BulkAsk, BulkFilter } from '../shared/conductor-bulk-delete'
 import type { BulkEvent } from '../main/conductor-bulk-flow'
+import type { TriageEvent } from '../shared/conductor-triage'
 import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
@@ -1656,6 +1657,9 @@ export interface CoveApi {
   /** The person's answer to that confirmation: the ids ticked, or null when cancelled. */
   conductorBulkAnswer: (requestId: string, ticked: string[] | null) => Promise<boolean>
   conductorBulkUndo: (batchId: string) => Promise<boolean>
+  /** The delete dialog's helper: sorts out the flagged agents (saves first, deletes nothing); answers through onConductorTriage. */
+  conductorTriageStart: (requestId: string) => Promise<boolean>
+  onConductorTriage: (cb: (e: TriageEvent) => void) => () => void
   /** One agent's Delete from its card; `choice` answers the unmerged question. */
   conductorDeleteOne: (
     workspaceId: string,
@@ -2519,6 +2523,8 @@ const cove: CoveApi = {
   conductorBulkStart: (ws, filter) => ipcRenderer.invoke('conductor:bulk-start', ws, filter),
   conductorBulkAnswer: (id, ticked) => ipcRenderer.invoke('conductor:bulk-answer', id, ticked),
   conductorBulkUndo: (id) => ipcRenderer.invoke('conductor:bulk-undo', id),
+  conductorTriageStart: (id) => ipcRenderer.invoke('conductor:triage-start', id),
+  onConductorTriage: (cb) => subscribe('conductor:triage-event', (p) => cb(p as TriageEvent)),
   conductorDeleteOne: (ws, chatId, choice) =>
     ipcRenderer.invoke('conductor:delete-one', ws, chatId, choice),
   onConductorBulkAsk: (cb) => subscribe('conductor:bulk-ask', (p) => cb(p as BulkAsk)),

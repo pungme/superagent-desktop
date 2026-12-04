@@ -99,7 +99,7 @@ export interface Deps {
 }
 
 /** The sandbox guard: every path the agent names must pass. */
-const allowed = (c: { cwd: string | null; projectPath: string }, deps: Deps): boolean =>
+export const allowed = (c: { cwd: string | null; projectPath: string }, deps: Deps): boolean =>
   !deps.allowPath || ((!c.cwd || deps.allowPath(c.cwd)) && deps.allowPath(c.projectPath))
 
 export interface PlanItem {
@@ -141,7 +141,7 @@ function git(cwd: string, args: string[]): Promise<{ code: number | null; out: s
   )
 }
 
-const real = (p: string): string | null => {
+export const real = (p: string): string | null => {
   try {
     return realpathSync(p)
   } catch {
@@ -150,7 +150,7 @@ const real = (p: string): string | null => {
 }
 
 /** The base ref a worktree was cut from, when Superagent noted it (read from the git dir). */
-async function recordedBase(wt: string): Promise<string | null> {
+export async function recordedBase(wt: string): Promise<string | null> {
   const r = await git(wt, ['rev-parse', '--git-dir'])
   if (r.code !== 0) return null
   try {
@@ -220,7 +220,7 @@ export function looseUnsaved(setPath: string): string[] {
 }
 
 /** The ignored paths whose ignore rule is not documented as generated / compiled / fetched. */
-async function undocumented(wt: string, paths: string[]): Promise<string[]> {
+export async function undocumented(wt: string, paths: string[]): Promise<string[]> {
   // Many paths is a folder full of somebody's things: not worth asking about one by one.
   if (paths.length > 100) return paths
   const out: string[] = []
@@ -252,7 +252,7 @@ async function undocumented(wt: string, paths: string[]): Promise<string[]> {
  * Whether every commit of HEAD is already in main (or the base the worktree was cut from).
  * true / false, null when there is no base to compare to or git failed.
  */
-async function isMerged(wt: string): Promise<boolean | null> {
+export async function isMerged(wt: string): Promise<boolean | null> {
   const bases = new Set<string>()
   const rec = await recordedBase(wt)
   if (rec) bases.add(rec)
@@ -669,13 +669,13 @@ export async function discardAgent(
 
 // --- Deleting several at once ------------------------------------------------------------------
 
-interface BulkCandidate extends Candidate {
+export interface BulkCandidate extends Candidate {
   pinned: boolean
   sessionId: string | null
 }
 
 /** Every numbered agent of a project, whatever its state (Main never). */
-function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
+export function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
   const rows = db
     .prepare(
       `SELECT c.id, c.workspaceId, c.title, c.ticketNumber, c.conductorSummary, c.conductorClosedAt,
@@ -703,9 +703,9 @@ function bulkCandidates(db: Db, workspaceId: string): BulkCandidate[] {
   }))
 }
 
-const hasFolder = (c: Candidate): boolean => !!c.cwd?.trim() && existsSync(c.cwd.trim())
+export const hasFolder = (c: Candidate): boolean => !!c.cwd?.trim() && existsSync(c.cwd.trim())
 
-interface BulkLook {
+export interface BulkLook {
   verdict: Verdict
   /** The facts the verdict came from; null when no folder was read. */
   facts: WorktreeFacts | null
@@ -713,7 +713,7 @@ interface BulkLook {
   files?: string[]
 }
 
-interface BulkCtx {
+export interface BulkCtx {
   projects: string[]
   cwds: string[] | null
   stays: Set<string>
@@ -722,7 +722,7 @@ interface BulkCtx {
 }
 
 /** One look at the machine for a batch: every process's folder, once, and only if some folder is there. */
-async function bulkContext(db: Db, list: Candidate[], deps: Deps): Promise<BulkCtx> {
+export async function bulkContext(db: Db, list: Candidate[], deps: Deps): Promise<BulkCtx> {
   const project = list[0]?.projectPath
   // The project's own checkout is read (never changed) only where the sandbox allows it.
   const dirt =
@@ -814,7 +814,12 @@ async function sharedEditsOfAgent(
   return sharedEditsOf({ dirty: dirt, snapshot, edited, window })
 }
 
-async function lookBulk(db: Db, c: BulkCandidate, ctx: BulkCtx, deps: Deps): Promise<BulkLook> {
+export async function lookBulk(
+  db: Db,
+  c: BulkCandidate,
+  ctx: BulkCtx,
+  deps: Deps
+): Promise<BulkLook> {
   // Running beats everything, a folder or not.
   if (deps.isRunning(c.chatId)) return { verdict: { safe: false, reason: 'running' }, facts: null }
   // No folder of its own: nothing of a folder goes, whatever is in it. Only edits the agent itself
@@ -1071,7 +1076,7 @@ function nestedSuperagents(root: string, depth = 3): string[] {
 }
 
 /** The project's `.superagent` stays out of git, the way the app's own folders do. */
-function keepOutOfGit(projectPath: string): void {
+export function keepOutOfGit(projectPath: string): void {
   try {
     const exclude = join(projectPath, '.git', 'info', 'exclude')
     if (!existsSync(exclude)) return

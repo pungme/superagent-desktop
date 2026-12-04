@@ -91,6 +91,7 @@ test(`real data: the delete card for closed agents (${LABEL})`, async () => {
     await panel.getByTestId('delete-all-closed').click()
     const dlg = page.getByTestId('bulk-confirm')
     await expect(dlg).toBeVisible({ timeout: 60_000 })
+    await dlg.getByTestId('bulk-details-toggle').click() // the rows are behind Details now
     const rowsOf = await dlg.getByTestId('bulk-row').evaluateAll((els) =>
       els.map((e) => ({
         outcome: e.getAttribute('data-outcome'),
