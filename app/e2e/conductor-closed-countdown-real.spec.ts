@@ -89,11 +89,26 @@ test('real data: closed agents say when they are deleted', async () => {
         await page.screenshot({ path: join(OUT!, `${TAG}-${name}-${dark ? 'dark' : 'light'}.png`) })
       }
     }
-    const cards = (): Promise<{ title: string; meta: string }[]> =>
+    const cards = (): Promise<{ title: string; meta: string; seen: boolean }[]> =>
       panel.locator('[data-testid=conductor-session][data-status=closed]').evaluateAll((els) =>
         els.map((e) => ({
           title: e.querySelector('.cr-title')?.textContent ?? '',
-          meta: e.querySelector('.cr-gone')?.textContent ?? ''
+          meta: e.querySelector('.cr-gone')?.textContent ?? '',
+          // Really on screen: its row is unfolded and it has size (a folded row 2 hid every word
+          // on 2026-12-04 while the DOM still held it).
+          seen: (() => {
+            const g = e.querySelector('.cr-gone') as HTMLElement | null
+            if (!g) return false
+            const rest = g.closest('.cr-rest') as HTMLElement | null
+            const r = g.getBoundingClientRect()
+            const c = e.getBoundingClientRect()
+            return (
+              r.height > 8 &&
+              r.width > 20 &&
+              r.bottom <= c.bottom + 1 &&
+              Number(getComputedStyle(rest ?? g).opacity) > 0.9
+            )
+          })()
         }))
       )
 
@@ -136,8 +151,10 @@ test('real data: closed agents say when they are deleted', async () => {
       await expect(panel.getByTestId('closed-rule')).toContainText(
         'Closed agents are deleted after 30 days'
       )
-      // Every closed card says either when it goes or why it stays, never both.
+      // Every closed card says either when it goes or why it stays, never both, and it is visible.
       for (const c of on) {
+        expect(c.meta, `${c.title} has no word`).not.toBe('')
+        expect(c.seen, `${c.title}: "${c.meta}" is not visible`).toBe(true)
         const n = [/deletes |waits for your OK/.test(c.meta), /kept: /.test(c.meta)].filter(Boolean)
         expect(n.length, `${c.title}: ${c.meta}`).toBeLessThanOrEqual(1)
       }

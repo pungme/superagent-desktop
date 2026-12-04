@@ -674,3 +674,24 @@
 .cd-tree.cards .cr-row2 .cr-gone + .cr-when {
   margin-left: 0;
 }
+
+/* A slim CLOSED row keeps one quiet second line under its title: when the cleanup deletes it, or
+   why it stays ("deletes in 5 days", "kept: unmerged work"), then the meta. The summary stays
+   folded. Never beside the title: that squeezed titles to "Review: Ti…" (2026-12-04). */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-rest {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-row2 .cr-line,
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-row2 .cr-new-instr {
+  display: none;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-row2 .cr-gone {
+  margin-left: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-row2 .cr-gone ~ .cr-when {
+  margin-left: 0;
+}
+.cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-rest-in > :not(.cr-row2) {
+  display: none;
+}

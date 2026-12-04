@@ -58,6 +58,7 @@ import {
   folderGraceMs,
   formatBytes,
   keptLabel,
+  REFUSE_LABEL,
   normalizeDays,
   normalizeFolderChoice,
   type ConductorFolderItem,
@@ -384,11 +385,19 @@ export function cardInfo(
   const fk = s.folderKept[chatId]
   const folder = fk ? { keptReason: keptLabel(fk) } : {}
   const days = cleanupRule().days
-  // Working somewhere that is not a copy of its own (the project folder): never cleaned up.
-  const ownCopy = !cwd || cwd.includes('/.worktrees/')
-  // The same skips as `candidates`: Off, not closed, kept by the person, pinned.
-  if (days <= 0 || closedAt == null || s.exempt.includes(chatId) || !ownCopy || isPinned(chatId))
-    return { ...folder, ...gone }
+  // Off keeps no word: nothing is deleted by itself. Not closed: no word of this kind.
+  if (days <= 0 || closedAt == null) return { ...folder, ...gone }
+  // Every closed card says something (2026-12-04: a list of silent cards looked broken). The runs
+  // skip these agents (`candidates`, `judgeWorktree`), so the word says why, never a countdown.
+  const stays = (reason: string): ReturnType<typeof cardInfo> => ({
+    ...folder,
+    keptReason: `kept: ${reason}`,
+    ...gone
+  })
+  if (s.exempt.includes(chatId)) return stays('you chose to keep it')
+  if (isPinned(chatId)) return stays('pinned')
+  // Working somewhere that is not a copy of its own: the record may go, never that folder.
+  if (cwd && !cwd.includes('/.worktrees/')) return stays(REFUSE_LABEL['project-folder'])
   const start = clockStart({ closedAt, updatedAt })
   return {
     removesInDays: daysLeft(start, days, Date.now()),

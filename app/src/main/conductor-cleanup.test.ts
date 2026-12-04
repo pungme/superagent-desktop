@@ -48,9 +48,11 @@ vi.mock('./conductor-load', () => ({
 
 import {
   autoRun,
+  cardInfo,
   discardKept,
   foldersPreview,
   foldersView,
+  keepForever,
   mode,
   previewCleanup,
   runCleanup,
@@ -209,5 +211,42 @@ describe('the Folders line never measures', () => {
     const v = foldersView()
     expect(v.bytes).toBeNull()
     expect(h.execFile).not.toHaveBeenCalled()
+  })
+})
+
+describe('every closed card says something while auto-delete is on', () => {
+  const now = Date.now()
+  const day = 86_400_000
+  const db = (pinned: boolean) => ({
+    prepare: () => ({ get: () => ({ p: pinned ? 1 : 0 }) })
+  })
+  it('a countdown for a plain closed agent, with or without a folder of its own', () => {
+    h.getDb.mockImplementation(() => db(false))
+    for (const cwd of [null, '/p/.worktrees/wt-1']) {
+      const c = cardInfo('a', now - 2 * day, now - 9 * day, cwd)
+      expect(c.keptReason).toBeUndefined()
+      expect(c.deletesAt).toBe(now - 2 * day + 30 * day)
+    }
+  })
+  it('a record with no close time still counts from its last activity (closedAt is the clock)', () => {
+    h.getDb.mockImplementation(() => db(false))
+    expect(cardInfo('a', now - 40 * day, now - 50 * day, null).deletesAt).toBeLessThan(now)
+  })
+  it('pinned, kept by the person, and working in the project folder say why they stay', () => {
+    h.getDb.mockImplementation(() => db(true))
+    expect(cardInfo('a', now - day, now, null).keptReason).toBe('kept: pinned')
+    h.getDb.mockImplementation(() => db(false))
+    expect(cardInfo('a', now - day, now, '/Users/x/project').keptReason).toBe(
+      'kept: works in your project folder'
+    )
+    keepForever('a')
+    expect(cardInfo('a', now - day, now, null).keptReason).toBe('kept: you chose to keep it')
+  })
+  it('Off keeps no word', () => {
+    h.kv.set('conductor.cleanupDays', '0')
+    h.getDb.mockImplementation(() => db(false))
+    const c = cardInfo('a', now - day, now, null)
+    expect(c.deletesAt).toBeUndefined()
+    expect(c.keptReason).toBeUndefined()
   })
 })
