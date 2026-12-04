@@ -244,10 +244,21 @@
   border-radius: 10px;
 }
 
-/* A narrow column: the gutter shrinks a little so the cards keep their room. */
+/* A narrow column: the pill keeps its colour dot, not its word. */
 @container (max-width: 250px) {
-  .cd-list.compact {
-    --gut: 32px;
+  .cd-tree.cards.compact .cr-pill {
+    padding: 4px;
+  }
+  .cd-tree.cards.compact .cr-pill-t {
+    display: none;
+  }
+  .cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
+    justify-content: flex-end;
+    width: 44px;
+    padding: 1px 6px;
+  }
+  .cd-tree.cards.compact .cr-meter-w {
+    display: none;
   }
 }
 
@@ -339,36 +350,50 @@
   font-size: 10.5px;
   letter-spacing: -0.3px;
 }
-/* ── Readable at any width (the person, 2026-12-04: "this width make 0 sense": the title was cut
-   to "Re…" by the id pill, the moon, the progress pill and the buttons on ONE row) ───────────────
-   Row 1 is the icon and the title, whole: the title takes the full width of its own line and wraps
-   to a second line before it is cut. Everything else is a quiet meta row under it, in this order
-   when room is short: the state (pill / state word), the id, the sub-agent count. What does not
-   fit wraps to another meta line, never squeezes the title. The column's own width decides
-   (container queries on .cd-compact-col), not the window's. */
-.cd-tree.cards.compact .cr .cr-top,
-.cd-tree.cards.compact .cr:is(:hover, :focus-within) .cr-top {
-  flex-wrap: wrap;
-  align-items: flex-start;
-  column-gap: 8px;
+/* A wait's chip has its own line under the title (main.css). With the pill on line 1 the title no
+   longer takes "the whole line but the icon": a zero-height break before the chip does it, so
+   icon, pill and title stay together on line 1. */
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting) {
   row-gap: 0;
-  padding-right: 0;
-  mask-image: none;
 }
-.cd-tree.cards.compact .cr-top > * {
-  order: 5;
-  margin-top: 5px;
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting) .cr-title {
+  flex: 1 1 0;
+}
+/* The one gap above the chip the row had before (the break line itself adds none). */
+.cd-tree.cards.compact .cr-top:has(.ar-pill) .cr-pill.waiting {
+  margin-top: 8px;
+}
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting)::after {
+  content: '';
+  order: 8;
+  flex-basis: 100%;
+  height: 0;
+}
+
+/* ── The title gets its own full-width line (the person, 2026-12-04: "this width make 0 sense",
+   the title was cut to "Re…" beside the id pill, the pills and the badges). The order is the
+   original card's: kind icon, id chip, then the badges and the status / progress pill on row 1;
+   NOTHING is reordered. The only change: the title is a line of its own below that row, at the
+   card's full width, two lines before it is cut. What does not fit on row 1 wraps, never squeezes
+   the title. Container queries on .cd-compact-col, never the window's width. */
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting)::after,
+.cd-tree.cards.compact .cr-top::after {
+  content: none;
+  display: none;
+}
+.cd-tree.cards.compact .cr-top {
+  align-items: center;
+  row-gap: 0;
+}
+.cd-tree.cards.compact .cr .cr-top:is(.cr-top, :has(*)) > .cr-title,
+.cd-tree.cards.compact .cr-top:has(.ar-pill):has(.cr-pill.waiting) .cr-title,
+.cd-tree.cards.compact .cr-top:has(.cr-pill.waiting) .cr-title {
+  order: 7;
+  flex: 1 1 100%;
   min-width: 0;
-}
-.cd-tree.cards.compact .cr-top > .cr-icon {
-  order: 0;
-  margin-top: 0;
-}
-.cd-tree.cards.compact .cr-top > .cr-title {
-  order: 1;
-  margin-top: 0;
-  flex: 0 1 calc(100% - 30px);
-  max-width: calc(100% - 30px);
+  max-width: calc(100% + 22px);
+  /* Row 1 keeps a corner for the hover buttons; the title line lies under it and may use it. */
+  margin: 5px -22px 0 0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -378,90 +403,62 @@
   text-overflow: ellipsis;
   overflow-wrap: anywhere;
   line-height: 17px;
-  padding-top: 2.5px;
 }
-/* A spacer after the title starts the meta row under the title's left edge, not the icon's. */
-.cd-tree.cards.compact .cr-top::after {
-  content: '';
-  order: 2;
-  flex: 0 0 22px;
-  height: 0;
-  margin: 0;
-}
-/* The meta row: state first, then the id, then the rest. */
-.cd-tree.cards.compact .cr-top > .cr-pill,
-.cd-tree.cards.compact .cr-top > .cr-linger-pill,
-.cd-tree.cards.compact .cr-top > .cr-state-t {
-  order: 3;
-}
-.cd-tree.cards.compact .cr-top > .ar-pill {
-  order: 4;
-}
-.cd-tree.cards.compact .cr-top > .cr-pill {
-  margin-left: 0;
+/* A wait's chip stays on row 1 with the other pills (it was pushed to a line of its own). */
+.cd-tree.cards.compact .cr-top > .cr-pill.waiting,
+.cd-tree.cards.compact .cr-top:has(.ar-pill) .cr-pill.waiting {
+  order: 0;
+  margin-top: 0;
+  margin-left: auto;
   max-width: 100%;
 }
-.cd-tree.cards.compact .cr-top > .cr-pill.waiting {
+/* Pills wrap whole to the next row before they are cut; the meter keeps its one width and its
+   word ("Ready…" was clipped beside "95%" in an 88px pill: it is the full 112px, or number-only
+   under 250px as before). */
+.cd-tree.cards.compact .cr-top > .cr-pill:not(.cr-meter) {
   flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
-/* The progress meter is one width on every card, a little narrower than the full list's so the id
-   fits beside it in a 260px column. */
+.cd-tree.cards.compact .cr-top > .cr-pill:not(.cr-meter) .cr-pill-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The meter is at least its one width but grows for a long word ("Ready to check 95%" was cut to
+   "Ready to c…"); never wider than the line. */
 .cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
-  width: 88px;
-}
-@container (min-width: 330px) {
-  .cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
-    width: 112px;
-  }
-}
-.cd-tree.cards.compact .cr-top > .sleep-hint {
-  margin-inline-start: 0;
-  align-self: center;
-}
-/* The state word of a slim column lives in the meta row too (it was a line of its own). */
-.cd-compact-col.slim .cr-top > .cr-state-t {
-  display: block;
-  flex: 0 1 auto;
-  margin-left: 0;
+  width: auto;
+  min-width: 112px;
   max-width: 100%;
-  align-self: center;
+  gap: 10px;
 }
-/* Slim: the pill is hidden, but the progress number stays (state word + number + id). */
-.cd-compact-col.slim .cr-top > .cr-pill.cr-meter {
-  display: inline-flex;
-  justify-content: flex-end;
-  width: 44px;
-}
-.cd-compact-col.slim .cr-top > .cr-pill.cr-meter .cr-meter-w {
-  display: none;
-}
-/* A state set by hand keeps its mark at rest, in the title line's corner: the title stops before it. */
-.cd-tree.cards.compact .cr:has(.asm-btn.card.set) .cr-top > .cr-title {
-  flex-basis: calc(100% - 52px);
-  max-width: calc(100% - 52px);
-}
-/* The hover buttons (done / later menu, delete) lie over the title's last line, on a face of their
-   own, while the pointer is on the card; the title fades under them. At rest they are not there. */
-.cd-tree.cards.compact .cr:is(:hover, :focus-within) .cr-top > .cr-title {
-  mask-image: linear-gradient(to left, transparent 0, transparent 46px, #000 60px);
-}
-@container (max-width: 300px) {
-  /* The moon is only a hint (the card says the state): in a narrow column it would take a line of
-     its own, so it goes. */
-  .cd-tree.cards.compact .cr-top > .sleep-hint {
-    display: none;
+@container (max-width: 250px) {
+  .cd-tree.cards.compact .cr-top > .cr-pill.cr-meter {
+    min-width: 44px;
   }
+}
+/* Only the title row's end fades under the hover buttons, never the title text or row 1's pills
+   beyond their corner. */
+@container (max-width: 300px) {
+  /* Hover-only actions (the ✓ menu and the trash): nothing reserved at rest. */
   .cd-tree.cards.compact .cr .asm-btn.card:not(.open):not(.set) {
     opacity: 0;
     background: var(--bg-panel);
   }
-  .cd-tree.cards.compact .cr:is(:hover, :focus-within) .asm-btn.card {
-    opacity: 1;
-    box-shadow: 0 0 0 3px var(--bg-panel);
-  }
+  .cd-tree.cards.compact .cr:is(:hover, :focus-within) .asm-btn.card,
   .cd-tree.cards.compact .cr:is(:hover, :focus-within) .cr-del {
+    opacity: 1;
     background: var(--bg-panel);
     box-shadow: 0 0 0 3px var(--bg-panel);
+  }
+  .cd-tree.cards.compact .cr:not(:has(.asm-btn.card.set)) .cr-top {
+    padding-right: 0;
+  }
+  .cd-tree.cards.compact .cr:not(:has(.asm-btn.card.set)) .cr-top:is(.cr-top, :has(*)) > .cr-title {
+    margin-right: 0;
+    max-width: 100%;
   }
 }
 

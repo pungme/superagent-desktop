@@ -1240,16 +1240,6 @@ export function ConductorPanel({
               <AgentIcon topic={agentTopic(s)} size={22} />
               <AgentRef s={s} />
               <span className="cr-title">{title}</span>
-              {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
-                  (the reason is its tooltip) sits in the meta row under the title, so Waiting and Done
-                  differ by more than a dot's colour. */}
-              <span
-                className="cr-state-t"
-                data-testid="conductor-compact-state"
-                title={slotPill(s) ?? stateLabel(s)}
-              >
-                {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
-              </span>
               {s.sleeping && <SleepHint />}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
               {linger.lingers.has(s.chatId) ? (
@@ -1282,6 +1272,16 @@ export function ConductorPanel({
                   </span>
                 </span>
               )}
+            </span>
+            {/* A narrow column (.cd-compact-col.slim) has no pill and no summary: the state's word
+                (the reason is its tooltip), one quiet line under the title, so Waiting and Done
+                differ by more than a dot's colour. */}
+            <span
+              className="cr-state-t"
+              data-testid="conductor-compact-state"
+              title={slotPill(s) ?? stateLabel(s)}
+            >
+              {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
             </span>
             {(line || del) && (
               <span className="cr-sub">
