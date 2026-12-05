@@ -51,7 +51,12 @@ import {
   groupOf,
   type ConductorSession
 } from '../shared/conductor'
-import { guardBrief, personAsked } from '../shared/conductor-guard'
+import {
+  guardBrief,
+  personAsked,
+  personMessages as guardPersonMessages,
+  type PersonMessage
+} from '../shared/conductor-guard'
 import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
 import { compactedLine } from '../shared/conductor-slash'
 import {
@@ -3321,24 +3326,25 @@ setAttachmentSink((chatId, text, paths) => {
  * What the person has written to Main lately (their words only, the last six messages), newest
  * last. Read from a wide tail: a busy turn of Main's tools pushed a "go" out of the old 60 events.
  */
-function personsWords(mainChatId: string): string {
-  const out: string[] = []
+function personMessagesOf(mainChatId: string): string[] {
+  const events: PersonMessage[] = []
   for (const e of tailChatEvents(mainChatId, 400)) {
     try {
-      const d = JSON.parse(e.data) as { kind?: string; text?: string; source?: string }
-      // Our own [Superagent] notices arrive as user messages too; they are not the person.
-      if (
-        d.kind === 'user' &&
-        d.text &&
-        d.source !== 'superagent' &&
-        !d.text.startsWith('[Superagent]')
-      )
-        out.push(d.text)
+      const d = JSON.parse(e.data) as {
+        kind?: string
+        text?: string
+        source?: string
+        replyTo?: { role?: string; text?: string }
+      }
+      // A tapped ask option or a quoted reply is stored as a user message too: the guard reads
+      // it as the person's own answer (`personWordsOf`); notices are skipped there.
+      if (d.kind === 'user' && d.text)
+        events.push({ text: d.text, source: d.source, replyTo: d.replyTo })
     } catch {
       // skip
     }
   }
-  return out.slice(-6).join('\n')
+  return guardPersonMessages(events, 6)
 }
 
 /**
@@ -3352,14 +3358,15 @@ export function guardDelegation(
   /** The agent it goes to, for a follow-up: a verification brief it already had is not sent again. */
   target?: string
 ): { ok: true; text: string; hidden: string } | { ok: false; why: string } {
-  const asked = (() => {
+  const compared = (() => {
     try {
-      return personsWords(mainChatId)
+      return personMessagesOf(mainChatId)
     } catch {
-      return ''
+      return []
     }
   })()
-  const verdict = guardBrief(text, asked)
+  const asked = compared.join('\n')
+  const verdict = guardBrief(text, asked, compared)
   if (!verdict.ok) return verdict
   // What Superagent adds is for the agent, never drawn as the person's words (2026-12-01: every
   // follow-up showed "As in your brief: end with one status line…" in the agent's chat). The

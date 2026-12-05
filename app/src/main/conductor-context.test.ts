@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** What survives compaction: decisions in the state block, and the pictures the person sent. */
-const h = vi.hoisted(() => ({ db: null as unknown, said: [] as string[] }))
+const h = vi.hoisted(() => ({ db: null as unknown, said: [] as (string | { text: string; source?: string; replyTo?: { role: string; text: string } })[] }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 const git = vi.hoisted(() => ({
   facts: { branch: 'b', unmerged: 2, files: ['a.ts'] } as {
@@ -32,7 +32,10 @@ vi.mock('./store', () => ({
   recentChatTexts: () => [],
   markPendingBranch: () => undefined,
   setChatTitle: () => undefined,
-  tailChatEvents: () => h.said.map((text) => ({ data: JSON.stringify({ kind: 'user', text }) })),
+  tailChatEvents: () =>
+    h.said.map((m) => ({
+      data: JSON.stringify({ kind: 'user', ...(typeof m === 'string' ? { text: m } : m) })
+    })),
   openCards: () => []
 }))
 
@@ -148,6 +151,29 @@ describe('Main keeps its context', () => {
     expect(p).toContain('never say there is no attachment')
     expect(p).toContain('conductor_remember the moment you hear it')
     expect(p).toContain('conductor_recall it')
+  })
+})
+
+describe('a go given by answering an ask block counts for the send guard', () => {
+  const brief = 'Release 1.0.6: build it and upload it to TestFlight, then submit it to the App Store.'
+  it('a tapped option label is the person\'s go', () => {
+    h.said = ['Yes, build and submit 1.0.6']
+    expect(guardDelegation('main', brief).ok).toBe(true)
+  })
+  it('a bare yes to the quoted question is the go', () => {
+    h.said = [
+      {
+        text: 'Yes',
+        replyTo: { role: 'assistant', text: 'Shall I build 1.0.6 and submit it for review?' }
+      }
+    ]
+    expect(guardDelegation('main', brief).ok).toBe(true)
+  })
+  it('the same words written by the agent or a notice are refused, with what was compared', () => {
+    h.said = [{ text: 'Yes, build and submit 1.0.6', source: 'superagent' }, '[Conductor] submit 1.0.6']
+    const r = guardDelegation('main', brief)
+    expect(r.ok).toBe(false)
+    expect(!r.ok && r.why).toContain('no message of their own')
   })
 })
 

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'fs'
 import { join } from 'path'
-import { guardBrief, personAsked, stateChangeIn, stateChangeMatch } from './conductor-guard'
+import {
+  guardBrief,
+  personAsked,
+  personMessages,
+  personWordsOf,
+  stateChangeIn,
+  stateChangeMatch
+} from './conductor-guard'
 
 /**
  * Every brief the guard refused on 2026-11-30 (40 of them), trimmed to the sentence that tripped
@@ -133,5 +140,58 @@ describe.skipIf(!existsSync(FULL))('the whole real briefs (local only)', () => {
     expect(noWords.map((c) => `${c.title}: ${stateChangeMatch(c.brief)?.phrase}`)).toEqual([
       "Conductor verifies agents' work: cut a release"
     ])
+  })
+})
+
+describe('a go given as an answer (2026-12-04: "Yes, build and submit 1.0.6" was refused four times)', () => {
+  const brief = 'Release 1.0.6: build it and upload it to TestFlight, then submit it to the App Store.'
+  const go = (events: Parameters<typeof personMessages>[0]) => {
+    const c = personMessages(events)
+    return guardBrief(brief, c.join('\n'), c)
+  }
+
+  it('a typed message', () => {
+    expect(go([{ text: 'please build 1.0.6 and submit for review' }]).ok).toBe(true)
+  })
+  it('a tapped option label, with and without its hint', () => {
+    expect(go([{ text: 'Yes, build and submit 1.0.6' }]).ok).toBe(true)
+    expect(go([{ text: 'Build 1.0.6 and submit for review' }]).ok).toBe(true)
+    expect(go([{ text: 'Yes, build and submit 1.0.6 — recommended, goes to App Store review' }]).ok).toBe(true)
+  })
+  it('a quoted reply, as the agent sees it and as it is stored', () => {
+    const q = 'Ready to ship 1.0.6. Build it and submit it for review?'
+    expect(
+      go([{ text: `> Replying to your earlier message:\n> "${q}"\n\nYes, go ahead` }]).ok
+    ).toBe(true)
+    expect(go([{ text: 'Yes', replyTo: { role: 'assistant', text: q } }]).ok).toBe(true)
+  })
+  it('a bare yes without a question quoted is not a go', () => {
+    expect(go([{ text: 'Yes' }]).ok).toBe(false)
+    expect(go([{ text: 'Yes', replyTo: { role: 'assistant', text: 'Build 1.0.6 and submit.' } }]).ok).toBe(false)
+  })
+  it('the agent\'s own text and notices never count', () => {
+    expect(personWordsOf({ text: 'Build and submit 1.0.6', source: 'superagent' })).toBeNull()
+    expect(personWordsOf({ text: '[Conductor] Yes, build and submit 1.0.6' })).toBeNull()
+    expect(go([{ text: '[Superagent] build and submit 1.0.6' }]).ok).toBe(false)
+    // the quoted question alone is not the person speaking
+    expect(
+      go([{ text: '> Replying to your earlier message:\n> "Submit 1.0.6?"\n\nlet me think about it' }]).ok
+    ).toBe(false)
+  })
+  it('a go for one release does not cover another', () => {
+    const c = personMessages([{ text: 'Yes, build and submit 1.0.5' }])
+    const r = guardBrief(brief, c.join('\n'), c)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.why).toContain('one release, not the next')
+  })
+  it('a refusal names the phrase, the messages compared and never asks to reword', () => {
+    const r = guardBrief(brief, 'status?', ['status?'])
+    expect(r.ok).toBe(false)
+    if (!r.ok) {
+      expect(r.why).toContain(`"${r.match.phrase}"`)
+      expect(r.why).toContain('1) "status?"')
+      expect(r.why).toContain('do not ask them to rewrite')
+      expect(r.why).toContain('offer the change as an ask option')
+    }
   })
 })

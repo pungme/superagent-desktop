@@ -191,6 +191,15 @@ const PERSON_ASKS: [RegExp, string][] = [
     /\b(?:deploy\w*|release|releases|publish|ship|beta|testflight|go live|rollout|roll out)\b/i,
     RELEASE
   ],
+  // "build and submit 1.0.6", "submit for review", "upload to the App Store", "build 1.0.6" (an
+  // app build with a version is a release; 2026-12-04: a tapped "Yes, build and submit 1.0.6" was refused)
+  [
+    new RegExp(
+      String.raw`\bsubmit\w*\b[^.\n]{0,40}\b(?:review|app store|testflight|play console|google play|${VERSION})|\bsubmit\b|\b(?:build|upload)\b[^.\n]{0,30}\b(?:to\s+)?(?:testflight|the app store|app store connect|play console|google play)\b|\bbuild\s+(?:and\s+\w+\s+)?${VERSION}\b`,
+      'i'
+    ),
+    RELEASE
+  ],
   [/\bmerge\w*\b|\bpush\w*\b[^.\n]{0,20}\b(?:main|master)\b/i, MERGE],
   [
     /\b(?:move|set|change|update|mark|put|tag|retag|assign|reassign|close|reopen|transition)\b[^.\n]{0,40}\b(?:ticket|issue|board|card|status|column|todo|to-do|to do|doing|done|backlog|tags?|assignee|[A-Z][A-Z0-9]{1,9}-\d+|\d{2,})\b/i,
@@ -215,26 +224,122 @@ export function personAsked(words: string): Set<string> {
   return out
 }
 
-/** The refusal Main gets: the kind, the exact phrase, and how to send it in one try. */
-export function refusalText(m: StateChange): string {
+/**
+ * The words that start a person's answer to a question: "yes", "go ahead", "do it". Such an answer
+ * says nothing by itself; it means the thing the question offered, so the question it answers
+ * (their quoted reply, or the ask block's) is read with it. Only for the person's own answer.
+ */
+const AFFIRMATION =
+  /^\s*(?:yes|yep|yeah|yup|ok|okay|sure|go|go ahead|do it|go for it|approved?|confirm(?:ed)?|please do|proceed|ship it|send it|looks good|lgtm)\b/i
+
+/** The quote at the top of a reply: "> Replying to your earlier message:\n> "…"\n\nanswer". */
+const QUOTE_HEAD = /^\s*>\s*Replying to (?:my|your) earlier message[^\n]*\n((?:>[^\n]*\n?)*)\s*/i
+
+export interface PersonMessage {
+  text: string
+  source?: string
+  /** The message this one answers (a quoted reply, or the question of the ask tapped). */
+  replyTo?: { role?: string; text?: string }
+}
+
+/**
+ * What one message of the person counts as for the guard: their own words, with the quote of a
+ * reply taken off the top (it is the question, not their answer). A bare "yes" / "go ahead" that
+ * answers a question the Conductor or an agent asked gets that question with it, so "Yes" to
+ * "Cut beta.90?" is a go for that. Anything the person did not write is not read: notices
+ * (`source: 'superagent'`, `[Superagent]`, `[Conductor]`) and quotes of anything but a question.
+ */
+export function personWordsOf(m: PersonMessage): string | null {
+  const raw = m.text ?? ''
+  if (!raw.trim() || m.source === 'superagent' || /^\s*\[(?:Superagent|Conductor)\]/.test(raw))
+    return null
+  let answer = raw
+  let quoted = m.replyTo?.text ?? ''
+  const head = QUOTE_HEAD.exec(raw)
+  if (head) {
+    answer = raw.slice(head[0].length)
+    if (!quoted) quoted = head[1].replace(/^>\s?/gm, '').replace(/^"|"\s*$/g, '')
+  }
+  answer = answer.trim()
+  quoted = quoted.replace(/\s+/g, ' ').trim()
+  if (answer && quoted.includes('?') && AFFIRMATION.test(answer) && answer.length <= 200)
+    return `${answer}\n${quoted}`
+  return answer || null
+}
+
+/** The person's last `n` messages as the guard reads them (see `personWordsOf`), oldest first. */
+export function personMessages(events: PersonMessage[], n = 6): string[] {
+  const out: string[] = []
+  for (const e of events) {
+    const w = personWordsOf(e)
+    if (w) out.push(w)
+  }
+  return out.slice(-n)
+}
+
+/** Version numbers in some words ("1.0.6", "v2.1.3-beta.9"), without a leading v. */
+export function versionsIn(text: string): string[] {
+  return [...text.matchAll(new RegExp(String.raw`\b${VERSION}`, 'gi'))]
+    .map((m) => m[0].replace(/^v/i, '').toLowerCase())
+    .filter((v) => /^\d+\.\d+/.test(v))
+}
+
+const clip = (s: string, n: number): string => {
+  const t = s.replace(/\s+/g, ' ').trim()
+  return t.length > n ? t.slice(0, n - 1) + '…' : t
+}
+
+/**
+ * The refusal Main gets: the kind, the exact phrase, what it was compared with and what to do.
+ * It never tells Main to ask the person to reword: an answer to an ask block already counts, so
+ * the only thing the person can still be asked for is the one missing go, as an ask option.
+ */
+export function refusalText(m: StateChange, compared: string[] = [], why?: string): string {
+  const seen = compared.length
+    ? `Compared with the person's last ${compared.length} message${compared.length === 1 ? '' : 's'}: ${compared
+        .map((c, i) => `${i + 1}) "${clip(c, 120)}"`)
+        .join(' ')}.`
+    : "The person has no message of their own in this chat yet (replies to ask blocks count; notices do not)."
   return (
-    `Not sent: "${m.phrase}" reads as asking the agent to make ${m.what}, and the person has not asked for that. ` +
-    'If that was only a mention (a word in a description, a build flag, quoted UI text), reword or quote that part and send again; ' +
-    'if you meant it, take it out and offer the change as an ask option to the person instead.'
+    `Not sent: "${m.phrase}" reads as asking the agent to make ${m.what}, ${why ?? 'and none of those messages asks for that'}. ` +
+    seen +
+    " Their answer to an ask block (a tapped option, a quoted reply) counts as their own words, so do not ask them to rewrite or repeat a request. " +
+    'If the phrase was only a mention (a word in a description, a build flag, quoted UI text), quote it or reword the brief yourself and send again; ' +
+    'if you meant it and they have not given that go, offer the change as an ask option to the person instead.'
   )
 }
 
 /**
  * The whole decision for one brief: refused (with the phrase) when it asks for a change of a kind
- * the person did not ask for. A release the person asked for covers landing it on main too.
+ * the person did not ask for. A release the person asked for covers landing it on main too, but
+ * not another release: a brief that names a version the person's words do not (while they name
+ * others) is refused.
  */
 export function guardBrief(
   text: string,
-  personWords: string
+  personWords: string,
+  compared?: string[]
 ): { ok: true } | { ok: false; why: string; match: StateChange } {
   const m = stateChangeMatch(text)
   if (!m) return { ok: true }
+  const cmp = compared ?? (personWords.trim() ? [personWords] : [])
   const asked = personAsked(personWords)
-  if (asked.has(m.what) || (m.what === MERGE && asked.has(RELEASE))) return { ok: true }
-  return { ok: false, why: refusalText(m), match: m }
+  if (asked.has(m.what) || (m.what === MERGE && asked.has(RELEASE))) {
+    if (m.what === RELEASE) {
+      const briefV = versionsIn(m.phrase)
+      const said = versionsIn(personWords)
+      if (briefV.length && said.length && !briefV.some((v) => said.includes(v)))
+        return {
+          ok: false,
+          match: m,
+          why: refusalText(
+            m,
+            cmp,
+            `and the person's go names ${said.join(', ')}, not ${briefV.join(', ')} (a go covers one release, not the next)`
+          )
+        }
+    }
+    return { ok: true }
+  }
+  return { ok: false, why: refusalText(m, cmp), match: m }
 }
