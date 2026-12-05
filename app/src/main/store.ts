@@ -421,9 +421,10 @@ export function initStore(): void {
     const path = process.env.COVE_E2E_PROJECT
     const exists = db.prepare('SELECT id FROM workspaces WHERE path = ?').get(path)
     if (!exists) {
-      const group = db.prepare('SELECT id FROM groups ORDER BY position LIMIT 1').get() as {
-        id: string
-      }
+      // Never the Desktop group: the tree hides it, so a real store's copy lost the project.
+      const group = db
+        .prepare('SELECT id FROM groups WHERE id != ? ORDER BY position LIMIT 1')
+        .get(DESKTOP_GROUP_ID) as { id: string }
       db.prepare(
         'INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId) VALUES (?, ?, ?, ?, 0, NULL, NULL)'
       ).run(randomUUID(), group.id, 'e2e-project', path)

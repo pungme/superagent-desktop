@@ -116,6 +116,7 @@ import {
   registerConductorIpc,
   restoreHeldSpawns,
   conductorTurnPrefix,
+  afterCompact,
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
@@ -550,6 +551,10 @@ app.whenReady().then(async () => {
   setBulkDeleteProbe(startBulkDelete)
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
+  // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
+  agentBus.on('compacted', ({ chatId, pre, post }: { chatId?: string; pre?: number; post?: number }) => {
+    if (chatId) afterCompact(chatId, pre, post)
+  })
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()

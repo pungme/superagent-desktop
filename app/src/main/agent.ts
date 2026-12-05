@@ -43,6 +43,7 @@ import {
   onAuthRestored,
   type LimitNotice
 } from './accounts'
+import { isBareCompact } from '../shared/conductor-slash'
 import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
 import {
   authWaitBus,
@@ -644,6 +645,17 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         }
       }
       agentBus.emit('event', { ...meta, event })
+      // The CLI finished compacting this conversation (a /compact, or its own at the limit).
+      if (event.type === 'system' && event.subtype === 'compact_boundary' && meta.chatId) {
+        const cm = (event.compact_metadata ?? {}) as { pre_tokens?: number; post_tokens?: number; trigger?: string }
+        agentBus.emit('compacted', {
+          chatId: meta.chatId,
+          workspaceId: meta.workspaceId,
+          pre: cm.pre_tokens,
+          post: cm.post_tokens,
+          trigger: cm.trigger
+        })
+      }
       const o = session?.owner
       if (o && !o.isDestroyed()) o.send(`agent:event:${id}`, event)
     },
@@ -1302,9 +1314,12 @@ export function sendToAgent(
   // transcript.
   // The quote goes to the agent only. `text` above — the words in the log and
   // on every screen — is what the person typed and nothing else.
-  if (origin.replyTo) text = replyPrefix(origin.replyTo) + text
-  text = takeRecap(session.chatId) + text
-  if (session.chatId) {
+  // A bare /compact is a command for the CLI: anything in front of it (quote, recap, the
+  // Conductor's state block) turns it into ordinary text the model answers in words.
+  const bareCompact = isBareCompact(text)
+  if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
+  if (!bareCompact) text = takeRecap(session.chatId) + text
+  if (session.chatId && !bareCompact) {
     try {
       text = turnPrefix(session.chatId, origText) + text
     } catch {

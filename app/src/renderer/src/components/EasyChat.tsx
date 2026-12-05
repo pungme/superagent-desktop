@@ -100,6 +100,7 @@ import { useArrivingText } from '../lib/use-arriving-text'
 import { quietRuns } from '../lib/quiet-rounds'
 import { AUTO_RESTART_WINDOW_MS, CARRY_ON_NUDGE, shouldAutoRestart } from '../lib/auto-restart'
 import { chatAwaitsPerson, type TailRow } from '../../../shared/awaits-person'
+import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../../shared/conductor-slash'
 import { humanInterval, isLoopCommand } from '../../../shared/loop'
 import { SignInsDialog } from './SignInsDialog'
 import type { ChatLoop } from '../../../preload'
@@ -3182,6 +3183,8 @@ export const EasyChat = memo(function EasyChat({
     replyTo?: { role: 'user' | 'assistant'; text: string }
   } | null>(null)
   const retriedEmptyTurnRef = useRef(false)
+  /** A manual /compact's turn is running: its result ends it, no retry, no note. */
+  const compactTurnRef = useRef(false)
   /**
    * The process's `duration_api_ms` at its last result. The CLI keeps it as a
    * running total, so a result that leaves it unchanged is a turn that never
@@ -4958,6 +4961,23 @@ export const EasyChat = memo(function EasyChat({
         return
       }
 
+      // A /compact ran (the Conductor's, or one typed in any chat): its turn has no reply and
+      // reuses the last turn's API time, so the result below would be taken for "never asked"
+      // (the chat stayed working for good) or for an empty turn (sent /compact a second time).
+      if (type === 'system' && (event.subtype as string) === 'compact_boundary') {
+        const trig = (event.compact_metadata as { trigger?: string } | undefined)?.trigger
+        if (trig === 'manual') compactTurnRef.current = true
+        return
+      }
+      if (type === 'result' && compactTurnRef.current) {
+        compactTurnRef.current = false
+        streamedThisTurnRef.current = false
+        streamingIdRef.current = null
+        setLiveTokens(null)
+        setThinking(false)
+        setGenerating(false)
+        return
+      }
       if (type === 'result') {
         // Not the turn we are waiting for, and nothing to show: the message in
         // flight has not been tried yet. Taking this for its empty answer sent
@@ -5906,6 +5926,33 @@ export const EasyChat = memo(function EasyChat({
         ])
       })
       return
+    }
+    // Slash commands in a Conductor's box (shared/conductor-slash.ts): /compact is a real compact
+    // (main sends it bare, no state block in front); /clear, /help and the rest are answered here
+    // and never sent to the model as text.
+    if (conductorMain && images.length === 0 && files.length === 0) {
+      const slash = parseConductorSlash(text)
+      const say = (line: string): void =>
+        setItems((prev) => [
+          ...prev,
+          {
+            kind: 'msg',
+            msg: { id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, at: Date.now(), role: 'assistant', text: line, system: true }
+          }
+        ])
+      if (slash?.kind === 'local') {
+        if (!opts?.keepComposer) setInput('')
+        say(slash.reply)
+        return
+      }
+      if (slash?.kind === 'compact' && turnInFlightRef.current) {
+        // Mid-turn: wait for the turn to end (a bare command cannot be an interjection).
+        if (!opts?.keepComposer) setInput('')
+        setCompactQueued(true)
+        say(COMPACT_QUEUED_NOTICE)
+        return
+      }
+      if (slash?.kind === 'compact') text = compactText(slash)
     }
     // Sent while a turn is already running — this is a mid-task interjection.
     // Read the ref, not `generating`: two messages fired in the same tick would
@@ -8392,7 +8439,12 @@ export const EasyChat = memo(function EasyChat({
                   setMentionIndex((i) => (i - 1 + mentionMatches.length) % mentionMatches.length)
                   return
                 }
-                if (e.key === 'Enter' || e.key === 'Tab') {
+                // A whole Conductor command (/compact, /help, /clear…) sends on Enter: completing
+                // it first made the person press Enter twice for a command already typed.
+                const wholeCmd =
+                  e.key === 'Enter' && conductorMain && mentionKind === 'cmd' && !!parseConductorSlash(input)
+                if (wholeCmd) setMentionQuery(null)
+                else if (e.key === 'Enter' || e.key === 'Tab') {
                   e.preventDefault()
                   pickMention(mentionMatches[mentionIndex])
                   return

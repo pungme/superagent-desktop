@@ -1,5 +1,6 @@
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
-import { conductorMarks } from '../conductor-store'
+import { conductorMarks, conductorOfMain } from '../conductor-store'
+import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../shared/conductor-slash'
 import { addPersonWaitApprovalProbe, nudgeBlocked } from '../person-wait'
 import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatTexts } from '../store'
@@ -1674,6 +1675,22 @@ async function sendToChat(
 ): Promise<Awaited<RpcResult>> {
   let chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
+  // A slash command typed into a Conductor's box from the phone: /compact goes on bare (agent.ts);
+  // the other built-ins are answered here and never reach the model (shared/conductor-slash.ts).
+  if (!p.source) {
+    const slash = parseConductorSlash(p.text)
+    if (slash?.kind === 'local' && conductorOfMain(getDb(), chat.id)) {
+      record(chat.id, { kind: 'notice', text: slash.reply })
+      broadcastToWindows('chat:notice', { chatId: chat.id, text: slash.reply })
+      return { ok: true, result: { handled: 'slash' } }
+    }
+    // Mid-turn a /compact would reach the CLI as an interjection: it goes when the turn ends.
+    if (slash?.kind === 'compact' && isGenerating(chat.id) && conductorOfMain(getDb(), chat.id)) {
+      addQueuedSend(chat.id, compactText(slash))
+      record(chat.id, { kind: 'notice', text: COMPACT_QUEUED_NOTICE })
+      return { ok: true, result: { queued: true } }
+    }
+  }
   if (p.localId && (seenSendIds.has(p.localId) || sendingIds.has(p.localId) || inLog(chat.id, p.localId))) {
     // Already accepted (or being accepted right now); the phone just never heard the ack, or
     // its link dropped mid-send and it sent again under the same id. Say yes, do nothing.

@@ -53,6 +53,7 @@ import {
 } from '../shared/conductor'
 import { guardBrief, personAsked } from '../shared/conductor-guard'
 import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
+import { compactedLine } from '../shared/conductor-slash'
 import {
   GLOBAL_SCOPE,
   describeRules,
@@ -3602,6 +3603,22 @@ function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined
   } catch {
     return undefined // the rules are a help, never a blocker
   }
+}
+
+/**
+ * Main's conversation was compacted (the person's /compact, or the CLI's own): the earlier state
+ * blocks that "unchanged since your last message" points at are now only a summary, so the next
+ * block goes out whole (saved notes, open promises, the agent list, to-dos, pictures), and one quiet
+ * line says what happened. Returns false for a chat that is not a Main.
+ */
+export function afterCompact(chatId: string, pre?: number, post?: number): boolean {
+  if (!conductorOfMain(getDb(), chatId)) return false
+  sentState.delete(chatId)
+  seenDone.delete(chatId)
+  const line = compactedLine(pre, post)
+  broadcastToWindows('chat:notice', { chatId, text: line })
+  void import('./companion/log').then(({ record }) => record(chatId, { kind: 'notice', text: line }))
+  return true
 }
 
 /** Per Main chat: what the last state block carried, so unchanged sections go as one line. */
