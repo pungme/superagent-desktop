@@ -299,6 +299,8 @@ const REBUILDABLE = new Set([
   'target',
   '.gradle',
   'DerivedData',
+  // SwiftPM's build output (`swift build`, `--scratch-path .build-rel`): rebuilt from the source.
+  '.build',
   'Pods',
   '.DS_Store',
   '.eslintcache',
@@ -310,7 +312,7 @@ const REBUILDABLE = new Set([
  * `out-after`, `dist-old`, `.p83-before-out` (the repo's own instructions say to build an old version
  * with `--outDir out-before`). Rebuilt from the source like `out`.
  */
-const OUTPUT_VARIANT = /^(?:(?:out|dist|build)[-_][\w.-]+|\.[\w.-]+-out)$/
+const OUTPUT_VARIANT = /^(?:(?:out|dist|build)[-_][\w.-]+|\.[\w.-]+-out|\.build[-_][\w.-]+)$/
 
 /** Is an ignored path (as git lists it, dirs end in /) rebuildable? */
 export function isRebuildable(path: string): boolean {

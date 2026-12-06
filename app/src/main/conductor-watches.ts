@@ -71,7 +71,7 @@ export interface WatchDeps {
    * Superagent tidies by itself (rules v10): closes the finished reviewers and agents whose change
    * landed or was replaced. Returns one line on what it did, or null.
    */
-  tidy?: (workspaceId: string) => string | null
+  tidy?: (workspaceId: string) => string | null | Promise<string | null>
   /** Log what was closed and why (agent-log). */
   log?: (workspaceId: string, what: string) => void
 }
@@ -343,7 +343,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
     // 3. The heartbeat: something waits, nothing happened for 10 minutes, once per state of things.
     let tidied: string | null = null
     try {
-      tidied = deps.tidy?.(c.workspaceId) ?? null
+      tidied = (await deps.tidy?.(c.workspaceId)) ?? null
     } catch {
       // the store is gone (quitting)
     }

@@ -201,6 +201,15 @@ export function describeNotice(text: string): NoticeView {
       label: `${m[1]} needs a sign-in: ${m[2]}'s sign-in expired`
     })
 
+  // main/conductor-tools.ts closeIfSafe: an agent with unsaved work it could not settle (close-guard).
+  if ((m = /^(.+?) was not closed: (.+?), so it stays open/.exec(detail)))
+    return view({
+      kind: 'needs-you',
+      ticket: num(/#(\d+)/.exec(m[1])?.[1]),
+      title: /^"(.+?)"/.exec(m[1])?.[1],
+      label: `was not closed: ${m[2]}, so it stays open`
+    })
+
   if (/^Your review ended without a verdict line/.test(detail))
     return view({ kind: 'other', label: 'The reviewer was asked for its verdict line' })
 

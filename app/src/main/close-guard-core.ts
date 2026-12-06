@@ -1,0 +1,422 @@
+import { execFile } from 'child_process'
+import { existsSync, lstatSync, readdirSync } from 'fs'
+import { copyFile, mkdir, readlink, rename, rm, symlink, writeFile, readFile } from 'fs/promises'
+import { basename, dirname, join, resolve, sep } from 'path'
+import { isRepoSet, setMembers } from './repo-set'
+import { trackChild } from './cleanup-children'
+import {
+  isMerged,
+  keepOutOfGit,
+  looseUnsaved,
+  real,
+  savedMarker,
+  undocumented,
+  writeSavedMarker,
+  fingerprint
+} from './conductor-cleanup-core'
+import { contentOnMain, mainCheckoutOf, rescueBranch } from './conductor-triage-core'
+import { unsavedIgnored } from '../shared/conductor-cleanup'
+import { rescueName } from '../shared/conductor-triage'
+import {
+  askWords,
+  leftoverKind,
+  saveCommitMessage,
+  settledWords,
+  type AskWhy,
+  type CloseSettle
+} from '../shared/close-guard'
+
+/**
+ * Settles an agent's folder before anything automatic closes it (shared/close-guard.ts has the rules
+ * and words). Free of Electron: tests run it on real temp repos.
+ *
+ * Only a copy of the agent's own (`<project>/.worktrees/<copy>`) is ever written to; the project's
+ * own folder, a link, or anything outside its `.worktrees` is never touched (closing does not touch
+ * it either, so the close may go). Nothing is merged, pushed or discarded. Junk is only what running
+ * things makes (logs, temp files, test output). `write: false` reads and answers what it would do:
+ * an instance that may not write keeps the agent open when anything needs saving.
+ */
+
+export interface CloseTarget {
+  cwd: string | null
+  projectPath: string
+  title: string
+  ticket: number | null
+  reviewer: boolean
+}
+
+export interface CloseOptions {
+  write: boolean
+}
+
+const GIT_TIMEOUT = 30_000
+const MAX_FILES = 5_000
+const MAX_BYTES = 200 * 1024 * 1024
+
+function git(
+  cwd: string,
+  args: string[],
+  maxBuffer = 16 * 1024 * 1024
+): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((res) =>
+    trackChild(
+      execFile(
+        'nice',
+        ['-n', '19', 'git', '-C', cwd, ...args],
+        { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer },
+        (err, out, stderr) => {
+          const code = err ? (typeof err.code === 'number' ? err.code : null) : 0
+          res({ code, out: out ?? '', err: String(stderr ?? '').trim().split('\n').slice(-2).join(' ') })
+        }
+      )
+    )
+  )
+}
+
+class CannotTell extends Error {
+  constructor(
+    public why: AskWhy,
+    public detail = ''
+  ) {
+    super(why)
+  }
+}
+
+/** One repo's leftovers, as git sees them now. */
+interface Look {
+  tracked: string[]
+  untracked: string[]
+  /** Ignored, not rebuildable, not yet saved. */
+  ignored: string[]
+  merged: boolean
+}
+
+async function gitDir(path: string): Promise<string | null> {
+  const r = await git(path, ['rev-parse', '--git-dir'])
+  if (r.code !== 0) return null
+  const d = r.out.trim()
+  return d.startsWith('/') ? d : join(path, d)
+}
+
+async function look(path: string): Promise<Look> {
+  const top = await git(path, ['rev-parse', '--show-toplevel'])
+  if (top.code !== 0 || real(top.out.trim()) !== real(path)) throw new CannotTell('unreadable')
+  const gd = await gitDir(path)
+  if (!gd) throw new CannotTell('unreadable')
+  // Half way through a merge, rebase or cherry-pick: not ours to finish or to commit.
+  for (const f of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'])
+    if (existsSync(join(gd, f))) throw new CannotTell('conflict')
+  const st = await git(path, ['status', '--porcelain=v1', '-z', '-uall'])
+  if (st.code !== 0) throw new CannotTell('unreadable')
+  const parts = st.out.split('\0').filter(Boolean)
+  const tracked: string[] = []
+  const untracked: string[] = []
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i]
+    const xy = line.slice(0, 2)
+    const rel = line.slice(3)
+    if (/[RC]/.test(xy)) i++
+    if (/U|AA|DD/.test(xy)) throw new CannotTell('conflict')
+    if (xy === '??') untracked.push(rel)
+    else if (xy !== '!!') tracked.push(rel)
+  }
+  const ign = await git(path, [
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory'
+  ])
+  if (ign.code !== 0) throw new CannotTell('unreadable')
+  const listed = unsavedIgnored(ign.out.split('\0').filter(Boolean))
+  let ignored = listed.length ? await undocumented(path, listed) : []
+  const saved = await savedMarker(path)
+  if (saved)
+    ignored = ignored.filter((p) => {
+      const k = p.replace(/\/+$/, '')
+      return !saved[k] || fingerprint(join(path, k)) !== saved[k]
+    })
+  const m = await isMerged(path)
+  if (m === null) throw new CannotTell('unreadable')
+  const merged = m || (await contentOnMain(path))
+  return { tracked, untracked, ignored, merged }
+}
+
+const safeRel = (rel: string): boolean =>
+  !!rel && !rel.startsWith('/') && !rel.split('/').includes('..')
+
+async function sameFile(a: string, b: string): Promise<boolean> {
+  try {
+    const sa = lstatSync(a)
+    const sb = lstatSync(b)
+    if (sa.isSymbolicLink() || sb.isSymbolicLink())
+      return sa.isSymbolicLink() && sb.isSymbolicLink() && (await readlink(a)) === (await readlink(b))
+    if (!sa.isFile() || !sb.isFile() || sa.size !== sb.size || sa.size > 32 * 1024 * 1024) return false
+    const [x, y] = await Promise.all([readFile(a), readFile(b)])
+    return x.equals(y)
+  } catch {
+    return false
+  }
+}
+
+/** Copies `rel` from `root` into `dest`, unless it is the same in `main`. 'same' | 'copied'. */
+async function saveIgnored(
+  root: string,
+  rel: string,
+  main: string | null,
+  dest: string,
+  write: boolean,
+  budget: { files: number; bytes: number },
+  onFirstCopy: () => Promise<void>
+): Promise<'same' | 'copied'> {
+  const walk = async (p: string, r: string): Promise<'same' | 'copied'> => {
+    const s = lstatSync(p)
+    if (s.isDirectory()) {
+      let any: 'same' | 'copied' = 'same'
+      for (const e of readdirSync(p)) {
+        if (e === '.DS_Store' || e === '.git') continue
+        if ((await walk(join(p, e), `${r}/${e}`)) === 'copied') any = 'copied'
+      }
+      return any
+    }
+    budget.files++
+    budget.bytes += s.size
+    if (budget.files > MAX_FILES || budget.bytes > MAX_BYTES) throw new CannotTell('too-big')
+    if (main && (await sameFile(p, join(main, r)))) return 'same'
+    if (!s.isFile() && !s.isSymbolicLink()) throw new CannotTell('save-failed')
+    if (write) {
+      await onFirstCopy()
+      const to = join(dest, r)
+      await mkdir(dirname(to), { recursive: true, mode: 0o700 })
+      if (s.isSymbolicLink()) await symlink(await readlink(p), to).catch(() => undefined)
+      else await copyFile(p, to)
+    }
+    return 'copied'
+  }
+  return walk(join(root, rel), rel)
+}
+
+/** Moves `rel` into `<root>/.superagent/left-behind/<rel>` (moved to the project with the folder). */
+async function keepInSuperagent(root: string, rel: string): Promise<void> {
+  const to = join(root, '.superagent', 'left-behind', rel)
+  await mkdir(dirname(to), { recursive: true })
+  let target = to
+  for (let i = 2; existsSync(target); i++) target = `${to}.${i}`
+  await rename(join(root, rel), target)
+}
+
+/** Removes a junk path the agent made: never through a link, never outside its root. */
+async function removeJunk(root: string, rel: string): Promise<void> {
+  const p = resolve(root, rel)
+  if (!p.startsWith(resolve(root) + sep)) return
+  const st = lstatSync(p)
+  if (st.isSymbolicLink() || st.isFile()) await rm(p, { force: true })
+  else if (st.isDirectory()) await rm(p, { recursive: true, force: true })
+}
+
+interface Tally {
+  committed: number
+  rescued: string | null
+  copied: number
+  moved: number
+  removed: number
+  acted: boolean
+  details: string[]
+}
+
+async function hasIdentity(path: string): Promise<boolean> {
+  const r = await git(path, ['config', 'user.email'])
+  return r.code === 0 && !!r.out.trim()
+}
+
+async function settleMember(
+  t: CloseTarget,
+  label: string,
+  path: string,
+  rescueDir: string,
+  opts: CloseOptions,
+  tally: Tally
+): Promise<void> {
+  const l = await look(path)
+  const prefix = label ? `${label}/` : ''
+  const junk: string[] = []
+  const keep: string[] = []
+  const work: string[] = [...l.tracked]
+  for (const u of l.untracked) {
+    if (!safeRel(u.replace(/\/+$/, '')) || u.split('/').includes('.superagent')) continue
+    const k = leftoverKind(u, t.reviewer)
+    if (k === 'junk') junk.push(u)
+    else if (k === 'picture') keep.push(u)
+    else work.push(u)
+  }
+  const needs = junk.length + keep.length + work.length + l.ignored.length > 0 || !l.merged
+  if (!needs) return
+  tally.acted = true
+  for (const j of junk) tally.details.push(`Temporary: ${prefix}${j}`)
+  for (const k of keep) tally.details.push(`Picture or note: ${prefix}${k}`)
+  for (const w of work) tally.details.push(`Unsaved: ${prefix}${w}`)
+  for (const i of l.ignored) tally.details.push(`Setting or data file: ${prefix}${i}`)
+  if (!opts.write) {
+    tally.removed += junk.length
+    tally.moved += keep.length
+    tally.committed += work.length
+    tally.copied += l.ignored.length
+    return
+  }
+  try {
+    for (const j of junk) await removeJunk(path, j)
+    for (const k of keep) await keepInSuperagent(path, k)
+  } catch {
+    throw new CannotTell('save-failed')
+  }
+  tally.removed += junk.length
+  tally.moved += keep.length
+
+  // Real work: one commit on its own branch (never merged), then a rescue branch keeps it.
+  if (work.length) {
+    // Tracked edits and deletions all at once (a deletion already staged has no path to name),
+    // then the new files by name.
+    if (l.tracked.length) {
+      const u = await git(path, ['add', '-u'])
+      if (u.code !== 0) throw new CannotTell('save-failed', `git add -u: ${u.code} ${u.err}`)
+    }
+    const fresh = work.filter((w) => !l.tracked.includes(w))
+    if (fresh.length) {
+      const add = await git(path, ['add', '--', ...fresh])
+      if (add.code !== 0) throw new CannotTell('save-failed', `git add: ${add.code} ${add.err}`)
+    }
+    const id = (await hasIdentity(path))
+      ? []
+      : ['-c', 'user.name=Superagent', '-c', 'user.email=superagent@localhost']
+    const c = await git(path, [
+      ...id,
+      'commit',
+      '--no-verify',
+      '-q',
+      '-m',
+      saveCommitMessage(t.ticket, t.title)
+    ])
+    if (c.code !== 0) throw new CannotTell('save-failed', `git commit: ${c.code} ${c.err}`)
+    tally.committed += work.length
+  }
+  const merged = work.length ? (await isMerged(path)) || (await contentOnMain(path)) : l.merged
+  if (!merged) {
+    const name = rescueName(t.ticket, t.title) + (label ? `-${label}` : '')
+    const made = await rescueBranch(path, name)
+    if (!made) throw new CannotTell('save-failed', 'rescue branch')
+    tally.rescued = made
+    tally.details.push(`Kept on the branch ${made}`)
+  }
+
+  // Settings and data files: the same as the project's, or a copy in the project's .superagent.
+  if (l.ignored.length) {
+    const main = await mainCheckoutOf(path)
+    const dest = join(rescueDir, label)
+    const budget = { files: 0, bytes: 0 }
+    let noted = false
+    const first = async (): Promise<void> => {
+      if (noted) return
+      noted = true
+      await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+      keepOutOfGit(t.projectPath)
+      await writeFile(
+        join(rescueDir, 'README.txt'),
+        `Saved by Superagent before the agent "${t.title}"${t.ticket != null ? ` (#${t.ticket})` : ''} was closed.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
+      )
+    }
+    for (const rel of l.ignored) {
+      if (!safeRel(rel.replace(/\/+$/, ''))) continue
+      const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, dest, true, budget, first)
+      if (r === 'copied') tally.copied++
+    }
+    if (!(await writeSavedMarker(path, l.ignored))) throw new CannotTell('save-failed')
+    if (tally.copied) tally.details.push(`Copies in ${rescueDir}`)
+  }
+
+  // Judged again: anything still unsaved means it could not be settled.
+  const again = await look(path)
+  const leftover = again.untracked.filter((u) => !u.split('/').includes('.superagent'))
+  if (again.tracked.length || leftover.length || again.ignored.length) throw new CannotTell('left-dirty')
+}
+
+/**
+ * Settles one agent's folder before an automatic close. 'close' when nothing would be lost now (also
+ * after saving), 'ask' when it could not tell, 'keep' when this instance may not write and something
+ * needs saving.
+ */
+export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promise<CloseSettle> {
+  const ok = (words: string, details: string[] = [], acted = false): CloseSettle => ({
+    verdict: 'close',
+    words,
+    details,
+    acted
+  })
+  const cwd = t.cwd?.trim() ? resolve(t.cwd.trim()) : null
+  if (!cwd) return ok('It has no folder of its own.')
+  let st
+  try {
+    st = lstatSync(cwd)
+  } catch {
+    return ok('Its folder is already gone.')
+  }
+  // Closing never touches a folder that is not its own copy: nothing there can be lost by it.
+  const projectReal = real(t.projectPath) ?? resolve(t.projectPath)
+  const parentReal = real(dirname(cwd))
+  const own =
+    !st.isSymbolicLink() &&
+    basename(dirname(cwd)) === '.worktrees' &&
+    parentReal !== null &&
+    dirname(parentReal) === projectReal
+  if (!own) return ok('It works in a folder that closing does not touch.')
+  const rescueDir = join(t.projectPath, '.superagent', 'from-agents', `${basename(cwd)}-unsaved`)
+  const tally: Tally = {
+    committed: 0,
+    rescued: null,
+    copied: 0,
+    moved: 0,
+    removed: 0,
+    acted: false,
+    details: []
+  }
+  try {
+    const set = isRepoSet(cwd)
+    const members = set ? setMembers(cwd) : [{ name: '', path: cwd }]
+    if (!members.length) throw new CannotTell('unreadable')
+    for (const m of members) await settleMember(t, m.name, m.path, rescueDir, opts, tally)
+    if (set) {
+      // Loose things at the top of a copy of several repos: kept in its .superagent.
+      const loose = looseUnsaved(cwd)
+      if (loose.length) {
+        tally.acted = true
+        for (const n of loose) tally.details.push(`Loose: ${n}`)
+        if (opts.write) {
+          try {
+            for (const n of loose) await keepInSuperagent(cwd, n)
+          } catch {
+            throw new CannotTell('save-failed')
+          }
+          if (looseUnsaved(cwd).length) throw new CannotTell('left-dirty')
+        }
+        tally.moved += loose.length
+      }
+    }
+  } catch (e) {
+    const why: AskWhy = e instanceof CannotTell ? e.why : 'unreadable'
+    const more = e instanceof CannotTell ? e.detail : String(e)
+    return {
+      verdict: 'ask',
+      words: `It stays open: ${askWords(why)}.`,
+      details: [...tally.details, `Why: ${why}`, ...(more ? [`Because: ${more}`] : [])],
+      acted: tally.acted
+    }
+  }
+  if (tally.acted && !opts.write)
+    return {
+      verdict: 'keep',
+      words: 'It stays open: its folder has unsaved work and this run may not save it.',
+      details: tally.details,
+      acted: true
+    }
+  return ok(settledWords(tally), tally.details, tally.acted)
+}

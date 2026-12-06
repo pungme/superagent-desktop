@@ -189,7 +189,9 @@ export function reviewerBrief(b: BriefInput): string {
       '5. Read the diff against main for the risky parts (data loss, security, shared files, migrations, removed behaviour).\n' +
       '6. Check conflicts and interactions with what other agents pushed to main recently (git fetch, git log origin/main, then merge-tree or a trial merge in your worktree).' +
       (b.how ? `\nAlso: ${b.how.trim()}` : ''),
-    'RULES. You never edit the author’s code and never push: you report. Throwaway test files in your own worktree are fine. ' +
+    'RULES. You never edit the author’s code and never push: you report. ' +
+      REVIEWER_CLEAN_RULE +
+      ' ' +
       'Do not change tickets, deploy, release or message anyone. If something cannot be verified, say so; unverified is not passed.',
     'END with exactly this, and nothing after it:\n' +
       'VERDICT: pass | pass with notes | fail\n' +
@@ -204,6 +206,17 @@ export interface ParsedVerdict {
   verdict: ReviewVerdict
   summary: string
 }
+
+/**
+ * A reviewer leaves its folder as it found it (2026-12-06: reviewer #230 ran the screener server,
+ * which wrote an ignored PIN file; its folder read "unsaved work" for good). Scratch files,
+ * screenshots and notes go under .superagent/review/; whatever running the app or tests wrote is
+ * deleted before the verdict.
+ */
+export const REVIEWER_CLEAN_RULE =
+  'Keep your worktree as you found it: throwaway test files, screenshots and notes go ONLY under .superagent/review/. ' +
+  'Before your VERDICT, delete everything else that running the app or the tests wrote (logs, PIN / state / database files, test output, servers you started), ' +
+  'and check that `git status --short --ignored` shows nothing new outside .superagent/ and the build folders.'
 
 /** The last "VERDICT: …" in a reviewer's reply, with what follows it; null when there is none. */
 export function parseVerdict(text: string): ParsedVerdict | null {

@@ -115,7 +115,7 @@ export async function contentOnMain(path: string): Promise<boolean> {
 }
 
 /** A branch at HEAD that outlives the agent's own: the same name when it already points there. */
-async function rescueBranch(path: string, name: string): Promise<string | null> {
+export async function rescueBranch(path: string, name: string): Promise<string | null> {
   const head = (await git(path, ['rev-parse', 'HEAD'])).out.trim()
   if (!head) return null
   for (let i = 0; i < 20; i++) {
@@ -241,7 +241,7 @@ async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): P
 }
 
 /** The checkout this worktree belongs to (its repo's own folder), or null. */
-async function mainCheckoutOf(wt: string): Promise<string | null> {
+export async function mainCheckoutOf(wt: string): Promise<string | null> {
   const r = await git(wt, ['rev-parse', '--git-common-dir'])
   if (r.code !== 0) return null
   const common = resolve(wt, r.out.trim())

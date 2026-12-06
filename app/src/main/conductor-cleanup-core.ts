@@ -8,7 +8,8 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync
+  renameSync,
+  writeFileSync
 } from 'fs'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
@@ -197,7 +198,77 @@ export async function unsavedFiles(wt: string): Promise<string[] | null> {
   const left = unsavedIgnored(ign.out.split('\n').filter(Boolean))
   if (!left.length) return []
   // What the repo's own .gitignore says each is ("# compiled by build.sh"): made things may go.
-  return undocumented(wt, left)
+  const own = await undocumented(wt, left)
+  // Settled before its agent closed (close-guard-core.ts): a copy is in the project, or it is the
+  // same as the project's. Only while it is unchanged since; any change makes it unsaved again.
+  const saved = await savedMarker(wt)
+  return saved ? own.filter((p) => !stillSaved(wt, p, saved)) : own
+}
+
+// --- Ignored files already saved before a close ---------------------------------------------
+
+/** What a file or folder looks like now: count, bytes and newest change (bounded walk). */
+export function fingerprint(path: string): string | null {
+  let n = 0
+  let bytes = 0
+  let newest = 0
+  const walk = (p: string): boolean => {
+    let st
+    try {
+      st = lstatSync(p)
+    } catch {
+      return false
+    }
+    if (++n > 5_000) return false
+    bytes += st.size
+    newest = Math.max(newest, Math.floor(st.mtimeMs))
+    if (st.isDirectory()) {
+      for (const e of readdirSync(p)) if (!walk(join(p, e))) return false
+    }
+    return true
+  }
+  return walk(path) ? `${n}:${bytes}:${newest}` : null
+}
+
+async function markerPath(wt: string): Promise<string | null> {
+  const r = await git(wt, ['rev-parse', '--git-dir'])
+  if (r.code !== 0) return null
+  const dir = r.out.trim()
+  return join(dir.startsWith('/') ? dir : join(wt, dir), 'superagent-saved.json')
+}
+
+/** The ignored paths saved before a close, with how they looked then; null when none. */
+export async function savedMarker(wt: string): Promise<Record<string, string> | null> {
+  const f = await markerPath(wt)
+  if (!f || !existsSync(f)) return null
+  try {
+    const v = JSON.parse(readFileSync(f, 'utf8')) as Record<string, string>
+    return v && typeof v === 'object' ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** Notes that these ignored paths are saved (as they look now). */
+export async function writeSavedMarker(wt: string, rels: string[]): Promise<boolean> {
+  const f = await markerPath(wt)
+  if (!f) return false
+  const cur = (await savedMarker(wt)) ?? {}
+  for (const rel of rels) {
+    const fp = fingerprint(join(wt, rel.replace(/\/+$/, '')))
+    if (fp) cur[rel.replace(/\/+$/, '')] = fp
+  }
+  try {
+    writeFileSync(f, JSON.stringify(cur, null, 1))
+    return true
+  } catch {
+    return false
+  }
+}
+
+const stillSaved = (wt: string, rel: string, saved: Record<string, string>): boolean => {
+  const key = rel.replace(/\/+$/, '')
+  return !!saved[key] && fingerprint(join(wt, key)) === saved[key]
 }
 
 /**

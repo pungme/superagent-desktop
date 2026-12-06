@@ -197,6 +197,26 @@ function sandboxRoots(): string[] {
   return (tmpRoots = [...out])
 }
 
+/**
+ * May the close guard (close-guard-core.ts) write into this agent folder to settle it before a close?
+ * Yes in the app; in a test instance only inside the temp directory, and only for the cleanup's own
+ * sandbox or COVE_E2E_CLOSE_SANDBOX (unpackaged): a copy of the real stores never writes into a real
+ * folder, so an agent there with unsaved work just stays open.
+ */
+export function closeGuardMayWrite(cwd: string): boolean {
+  const m = mode()
+  if (m === 'on') return true
+  const sandbox = m === 'sandbox' || (!app.isPackaged && !!process.env.COVE_E2E_CLOSE_SANDBOX)
+  return sandbox && insideSandbox(safeReal(cwd), sandboxRoots())
+}
+const safeReal = (p: string): string => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return p
+  }
+}
+
 /** The Mac is busy: load over the gate's threshold, or a heavy job (e2e, build, xcodebuild) runs. */
 function macBusy(): boolean {
   return loadHigh(loadSample()) || gateJobs().some((j) => j.state === 'running')

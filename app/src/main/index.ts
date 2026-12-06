@@ -8,6 +8,7 @@ import { duplicateChat } from './chat-duplicate'
 import { registerCliUpdaterIpc, startCliAutoUpdate } from './cli-updater'
 import {
   cardInfo as cleanupCardInfo,
+  closeGuardMayWrite,
   cleanupRule as cleanupRuleNow,
   freshFolderCut,
   pokeFolderCleanup,
@@ -120,6 +121,7 @@ import {
   setGeneratingProbe,
   setBackgroundProbe,
   setCleanupProbes,
+  setCloseGuardWrite,
   setBulkDeleteProbe,
   setReclaimInfo,
   hasOpenApprovalFor,
@@ -548,6 +550,8 @@ app.whenReady().then(async () => {
   // An agent whose folder was cleaned up gets a fresh one on its next message: the Conductor says so.
   setChatCutProbe(freshFolderCut)
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup, rule: cleanupRuleNow })
+  // Nothing automatic closes an agent with unsaved work: its folder is settled first (close-guard).
+  setCloseGuardWrite(closeGuardMayWrite)
   setBulkDeleteProbe(startBulkDelete)
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)

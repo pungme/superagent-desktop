@@ -251,6 +251,14 @@ import {
 } from '../shared/conductor-close'
 import { readySatisfied } from '../shared/conductor-ready'
 import {
+  RECHECK_AFTER_MS,
+  closeAskNotice,
+  closeQuestion,
+  type AskWhy,
+  type CloseSettle
+} from '../shared/close-guard'
+import { settleForClose } from './close-guard-core'
+import {
   agentStatus,
   judgeReply,
   judgeReviewer,
@@ -723,11 +731,133 @@ export function promoteReadyDone(workspaceId: string): string[] {
   return moved
 }
 
+// --- Nothing automatic closes an agent with unsaved work (shared/close-guard.ts) -----------------
+
+/**
+ * May this instance write into an agent's folder to settle it? Handed in by conductor-cleanup.ts
+ * (it knows the cleanup mode and the sandbox): off in a test instance, so a copy of the real stores
+ * never commits, moves or removes anything in a real folder. Tests set it.
+ */
+let closeWrite: (cwd: string) => boolean = () => false
+export function setCloseGuardWrite(fn: (cwd: string) => boolean): void {
+  closeWrite = fn
+}
+/** One settle per agent at a time; a folder that could not be settled is left alone a while. */
+const settling = new Map<string, Promise<CloseSettle>>()
+const unsettledAt = new Map<string, number>()
+
+function closeGuardLog(chatId: string, what: string): void {
+  void import('./agent-log')
+    .then(({ agentLog }) => agentLog('close-guard', chatId.slice(0, 8), what))
+    .catch(() => undefined)
+}
+
+/**
+ * The ONE gate every automatic close goes through (the finish sweep, the heartbeat tidy,
+ * conductor_tidy, Main's conductor_close_session): the agent's folder is settled first
+ * (close-guard-core.ts) and it closes only when nothing would be lost. When it cannot tell, it stays
+ * open and Main is asked once to put one plain yes/no to the person. `close` runs the close itself.
+ * The person's own Close (card, phone) does not come here: that is their call, and the folder stays.
+ */
+export async function closeIfSafe(
+  chatId: string,
+  close: () => void,
+  opts: { now?: number; quietAsk?: boolean } = {}
+): Promise<CloseSettle> {
+  const now = opts.now ?? Date.now()
+  const db = getDb()
+  const row = db
+    .prepare(
+      `SELECT c.cwd, c.title, c.ticketNumber AS ticket, c.conductorReviewOf AS reviewOf,
+              c.conductorClosedAt AS closedAt, c.workspaceId AS ws, w.path AS projectPath
+         FROM chats c LEFT JOIN workspaces w ON w.id = c.workspaceId WHERE c.id = ?`
+    )
+    .get(chatId) as
+    | {
+        cwd: string | null
+        title: string | null
+        ticket: number | null
+        reviewOf: string | null
+        closedAt: number | null
+        ws: string
+        projectPath: string | null
+      }
+    | undefined
+  const keep = (words: string): CloseSettle => ({ verdict: 'keep', words, details: [], acted: false })
+  if (!row) return keep('It is gone.')
+  if (row.closedAt != null) return { verdict: 'close', words: 'Already closed.', details: [], acted: false }
+  if (activeNow(chatId)) return keep('It is still working.')
+  const last = unsettledAt.get(chatId)
+  if (last != null && now - last < RECHECK_AFTER_MS) return keep('Looked at a moment ago: it stays open.')
+  const chat = getChat(chatId)
+  const cwd = (chat?.cwd ?? row.cwd) || null
+  const run =
+    settling.get(chatId) ??
+    settleForClose(
+      {
+        cwd,
+        projectPath: row.projectPath ?? '',
+        title: row.title ?? '',
+        ticket: row.ticket,
+        reviewer: !!row.reviewOf || /^review\s*:/i.test(row.title ?? '')
+      },
+      { write: !!cwd && closeWrite(cwd) }
+    ).finally(() => settling.delete(chatId))
+  settling.set(chatId, run)
+  const s = await run
+  // It may have started again (a message came) or been closed by hand while git ran.
+  const after = db.prepare('SELECT conductorClosedAt AS c FROM chats WHERE id = ?').get(chatId) as
+    | { c: number | null }
+    | undefined
+  if (!after || after.c != null) return s
+  if (activeNow(chatId)) return keep('It started working again.')
+  if (s.verdict === 'close') {
+    unsettledAt.delete(chatId)
+    if (s.acted) {
+      closeGuardLog(chatId, `settled: ${s.words} ${s.details.join(' | ')}`)
+      if (cwd) forgetGit(cwd)
+    }
+    close()
+    // The folder is settled now: the cleanup judges it again soon, so its card stops saying "kept".
+    if (s.acted) pokeFolderCleanup()
+    return s
+  }
+  unsettledAt.set(chatId, now)
+  closeGuardLog(chatId, `${s.verdict}: ${s.words} ${s.details.join(' | ')}`)
+  if (s.verdict === 'ask' && !opts.quietAsk) void askAboutUnsaved(chatId, row.ws, s)
+  return s
+}
+
+/** Main relays one plain yes/no for an agent that could not be settled; once per agent and reason. */
+async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSettle): Promise<void> {
+  const main = getConductor(getDb(), workspaceId)?.chatId
+  if (!main) return
+  const why = (s.details.find((d) => d.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+  const key = `closeGuard.asked:${chatId}`
+  if (kvGet(key) === why) return
+  kvSet(key, why)
+  const r = listSessions(getDb(), workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+  const name = r ? `"${r.title}"${r.ticket != null ? ` (#${r.ticket})` : ''}` : 'An agent'
+  try {
+    const { askFromDot } = await import('./companion/rpc')
+    await askFromDot(main, closeAskNotice(name, why), [], 'superagent')
+  } catch {
+    // no agent process in this run
+  }
+}
+
+/** The person answered the close question (or wrote) in Main within the last 10 minutes. */
+export function personAnsweredRecently(mainChatId: string, now = Date.now()): boolean {
+  const last = personMessages(mainChatId).pop()
+  return !!last && now - last.ts <= CLOSE_ASK_WINDOW_MS
+}
+
 /**
  * Close every done-done agent whose report the person has seen (or that finished 24 h ago), with one
- * quiet line in Main's chat (shared/conductor-autoclose.ts). Runs with the finish sweep.
+ * quiet line in Main's chat (shared/conductor-autoclose.ts). Runs with the finish sweep. Each close
+ * goes through `closeIfSafe`: an agent whose folder still holds unsaved work is settled first.
  */
-export function autoCloseSweep(now = Date.now()): string[] {
+export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
   const closed: string[] = []
   const db = getDb()
   const projects = db
@@ -765,7 +895,11 @@ export function autoCloseSweep(now = Date.now()): string[] {
           : {})
       })
       if (!d.close) continue
-      closeSession(db, r.chatId)
+      let did = false
+      await closeIfSafe(r.chatId, () => {
+        did = closeSession(db, r.chatId)
+      })
+      if (!did) continue
       const auto = new Set<string>(JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[])
       auto.add(r.chatId)
       kvSet('conductor.autoClosed', JSON.stringify([...auto].slice(-500)))
@@ -807,7 +941,10 @@ export interface TidyResult {
  * "clean up"): that counts as permission for the close gate and for the asks. Without it only what
  * needs no permission happens: a reviewer whose change landed, was replaced or whose author is gone.
  */
-export function tidyProject(workspaceId: string, opts: { personAsked: boolean }): TidyResult {
+export async function tidyProject(
+  workspaceId: string,
+  opts: { personAsked: boolean }
+): Promise<TidyResult> {
   const db = getDb()
   const out: TidyResult = { line: null, closedReviewers: 0, closedAgents: 0, toAsk: [] }
   const info = getConductor(db, workspaceId)
@@ -815,8 +952,13 @@ export function tidyProject(workspaceId: string, opts: { personAsked: boolean })
   promoteReadyDone(workspaceId)
   const rows = listSessions(db, workspaceId, { includeClosed: true })
   const now = Date.now()
-  const close = (r: SessionRow): void => {
-    closeSession(db, r.chatId)
+  // Through the one gate: a folder with unsaved work is settled first, or the agent stays open.
+  const close = async (r: SessionRow): Promise<boolean> => {
+    let did = false
+    await closeIfSafe(r.chatId, () => {
+      did = closeSession(db, r.chatId)
+    })
+    if (!did) return false
     void shutDownSimulatorsOf(r.chatId).catch(() => undefined)
     forgetHeld(r.chatId)
     try {
@@ -824,6 +966,7 @@ export function tidyProject(workspaceId: string, opts: { personAsked: boolean })
     } catch {
       // the store is gone (quitting)
     }
+    return true
   }
   for (const r of rows) {
     if (r.closedAt != null || activeNow(r.chatId)) continue
@@ -833,8 +976,7 @@ export function tidyProject(workspaceId: string, opts: { personAsked: boolean })
       const gone = reviewedGone(r, rows)
       const verdict = st.state === 'done'
       if ((verdict && (gone || opts.personAsked)) || (opts.personAsked && gone)) {
-        close(r)
-        out.closedReviewers++
+        if (await close(r)) out.closedReviewers++
       } else if (opts.personAsked && st.state === 'idle' && !gone) {
         if (now - (askedForReport.get(r.chatId) ?? 0) > REPORT_ASK_COOLDOWN_MS)
           out.toAsk.push({ chatId: r.chatId, reviewer: true })
@@ -845,8 +987,7 @@ export function tidyProject(workspaceId: string, opts: { personAsked: boolean })
     if (st.state === 'done') {
       const ship = shipOf(r.chatId)
       if (ship && (ship.unmerged ?? 0) === 0) {
-        close(r)
-        out.closedAgents++
+        if (await close(r)) out.closedAgents++
       }
     } else if (st.state === 'idle' && unreadOf(r.chatId) === 0) {
       if (now - (askedForReport.get(r.chatId) ?? 0) > REPORT_ASK_COOLDOWN_MS)
@@ -1539,7 +1680,7 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         .then(({ agentLog }) => agentLog('conductor-stale', ws.slice(0, 8), what))
         .catch(() => undefined)
     },
-    tidy: (workspaceId) => tidyProject(workspaceId, { personAsked: false }).line,
+    tidy: async (workspaceId) => (await tidyProject(workspaceId, { personAsked: false })).line,
     send,
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
   })
@@ -2045,22 +2186,13 @@ export function watchConductor(
   if (finishSweepTimer) clearInterval(finishSweepTimer)
   finishSweepTimer = setInterval(() => {
     sweeper?.sweep()
-    try {
-      autoCloseSweep()
-    } catch {
-      // the store is gone (quitting)
-    }
+    // The store may be gone (quitting).
+    void autoCloseSweep().catch(() => undefined)
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
-  setTimeout(() => {
-    try {
-      autoCloseSweep()
-    } catch {
-      // the store is gone (quitting)
-    }
-  }, 20_000).unref?.()
+  setTimeout(() => void autoCloseSweep().catch(() => undefined), 20_000).unref?.()
   keeperOnly = (id) => keeper.pending(id)
   keeperPending = (id) => keeper.pending(id) || stallNow.pending(id)
   // Wakes Main when what it waits for comes true (watches, heartbeat, the build-slot queue).
@@ -4219,7 +4351,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
     },
     async ({ person_asked }) => {
-      const r = tidyProject(ws, { personAsked: person_asked !== false })
+      const r = await tidyProject(ws, { personAsked: person_asked !== false })
       for (const a of r.toAsk) void askForReport(a.chatId).catch(() => undefined)
       refresh()
       return said(r.line ? `Tidied: ${r.line}` : 'Nothing to tidy: no finished reviewers or stopped agents.')
@@ -4230,10 +4362,17 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. NEVER close a finished (Done / Ready to check) agent just because you reported it: Superagent closes it by itself once the person has seen its report (or after 24 h), and this call is refused until then unless the person's latest message asks to close or clean up. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working.",
-      inputSchema: { ...sessionRef, how: z.enum(['merge', 'keep', 'discard']).optional() }
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. NEVER close a finished (Done / Ready to check) agent just because you reported it: Superagent closes it by itself once the person has seen its report (or after 24 h), and this call is refused until then unless the person's latest message asks to close or clean up. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" on that question.",
+      inputSchema: {
+        ...sessionRef,
+        how: z.enum(['merge', 'keep', 'discard']).optional(),
+        unsaved_ok: z
+          .boolean()
+          .optional()
+          .describe('true only when the person answered "Close it" to the unsaved-work question just now')
+      }
     },
-    async ({ ticket, key, chatId, how }) => {
+    async ({ ticket, key, chatId, how, unsaved_ok }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       // A finished agent the person has not seen is not closed by Main (the #228 incident).
@@ -4293,7 +4432,30 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           await removeCopy(wsRow.path, chat.cwd)
         }
       }
-      closeSession(getDb(), s.chatId)
+      // Never with unsaved work in its folder: settled first, or it stays open (closeIfSafe). The
+      // person's "Close it" to that question (unsaved_ok, a fresh answer in Main) and discard skip it.
+      const override = unsaved_ok === true && !!mainId && personAnsweredRecently(mainId)
+      if (unsaved_ok === true && !override)
+        return said(
+          `Not closed: unsaved_ok needs the person's answer in this chat first. Ask them the question you were given.`,
+          true,
+          s.chatId
+        )
+      if (how === 'discard' || override) closeSession(getDb(), s.chatId)
+      else {
+        const g = await closeIfSafe(s.chatId, () => closeSession(getDb(), s.chatId), { quietAsk: true })
+        if (g.verdict !== 'close') {
+          if (g.verdict === 'ask') {
+            const why = (g.details.find((x) => x.startsWith('Why: '))?.slice(5) ?? 'unreadable') as AskWhy
+            return said(
+              `Not closed: ${g.words} Ask the person exactly this, as an ask block, and only on "Close it" call this again with unsaved_ok: true:\n${JSON.stringify(closeQuestion(label, why))}`,
+              true,
+              s.chatId
+            )
+          }
+          return said(`Not closed: ${g.words}`, true, s.chatId)
+        }
+      }
       void shutDownSimulatorsOf(s.chatId).catch(() => undefined)
       forgetHeld(s.chatId)
       // What it did stays known after it is gone from the list: its record, plus how it ended.
