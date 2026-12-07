@@ -388,6 +388,8 @@ export type LegacyItem =
         ref?: { ticket?: number; chatId?: string; title?: string }
         outcome?: 'pending' | 'ok' | 'failed'
         why?: string
+        /** A spawn Superagent sent to the agent that already had it (routing-outcome isRedirectResult). */
+        redirected?: boolean
         /** A worker's agent_status call (shared/agent-status.ts). */
         agentStatus?: import('../shared/agent-status').AgentStatusCall
       }

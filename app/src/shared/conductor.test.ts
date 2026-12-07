@@ -281,10 +281,10 @@ describe('verification: a fixture is not enough', () => {
 })
 
 describe('routing checklist', () => {
-  it('is explicit and in order, biased to more sessions, and names the wrong cases', () => {
+  it('is explicit and in order, owner first, and names the wrong cases', () => {
     const p = conductorPrompt('auto')
     const marks = [
-      '(1) Reuse a session only when',
+      '(1) Find the owner first',
       '(2) A different topic gets its own new session',
       '(3) A session with a long queue',
       '(4) When the owning session is busy',
@@ -293,7 +293,9 @@ describe('routing checklist', () => {
     const at = marks.map((m) => p.indexOf(m))
     expect(at.every((i) => i > 0)).toBe(true)
     expect([...at].sort((a, b) => a - b)).toEqual(at)
-    expect(p).toContain('The bias is toward MORE sessions')
+    expect(p).not.toContain('The bias is toward MORE sessions')
+    expect(p).toContain('More sessions are for genuinely different topics only')
+    expect(p).toContain('Never drop a ticket key or reword a title')
     expect(p).toContain('NOT a reason to reuse a session')
     expect(p).toContain('WD-231')
     expect(p).toContain('ten different topics queued behind one agent')

@@ -134,6 +134,7 @@ import { runAge, runTitle, type RunningItem } from '../../../shared/running-mini
 import { agentStatus } from '../../../shared/conductor-state'
 import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
 import {
+  isRedirectResult,
   outcomeOfResult,
   receiptVerdicts,
   collapseReceipts,
@@ -280,6 +281,8 @@ interface ToolCall {
   why?: string
   /** A spawn held (Mac busy or the agent cap): its receipt says "Queued", not "Started". */
   queued?: boolean
+  /** A spawn Superagent sent to the agent that already had the work: its receipt says "Sent to". */
+  redirected?: boolean
   /** What its receipt shows; worked out per transcript in toRows, never stored. */
   verdict?: ReceiptVerdict
   /** A worker's agent_status call (shared/agent-status.ts): never a row, its ask is a question. */
@@ -1598,7 +1601,7 @@ function Receipt({
   const word =
     isClose && ref.how === 'merge' ? 'Merged' : t.queued ? 'Queued ·' : receipt.word
   const isRename = /rename_session$/.test(t.name)
-  const isSpawn = /spawn_session$/.test(t.name)
+  const isSpawn = /spawn_session$/.test(t.name) && !t.redirected
   const text = t.route?.text ?? ''
   const involved = agent?.title || ref.title
   return (
@@ -1661,7 +1664,8 @@ function toolChip(
   workspaceId?: string,
   onLightbox?: (src: string, origin?: string, key?: string) => void
 ): React.JSX.Element {
-  const receipt = receiptOf(t.name)
+  // A spawn Superagent sent to the agent that already had the work reads as the send it was.
+  const receipt = t.redirected ? RECEIPTS.conductor_send_to_session : receiptOf(t.name)
   if (receipt && t.verdict === 'failed') return <FailedReceipt key={key} tool={t} />
   if (receipt && t.verdict !== 'hide')
     return <Receipt key={key} tool={t} receipt={receipt} workspaceId={workspaceId} onLightbox={onLightbox} />
@@ -4876,6 +4880,10 @@ export const EasyChat = memo(function EasyChat({
                     outcome,
                     why,
                     queued: outcome === 'ok' && /^Queued: /.test(text) ? true : undefined,
+                    redirected:
+                      outcome === 'ok' && routingTool(it.tool.name) === 'conductor_spawn_session' && isRedirectResult(text)
+                        ? true
+                        : undefined,
                     ref: named ? { ...it.tool.ref, chatId: named, from: renamed?.[1] } : it.tool.ref
                   }
                 }

@@ -28,3 +28,11 @@ export function outcomeOfResult(
     return { outcome: 'failed', why: clean || undefined }
   return { outcome: 'ok' }
 }
+
+/**
+ * A spawn Superagent turned into a send to the agent that already had the work
+ * (shared/route-match.ts, conductor-tools `routeFirst`): its receipt reads "Sent to", not "Started".
+ */
+export function isRedirectResult(text: string): boolean {
+  return /\binstead of starting a new agent\b/.test(text)
+}

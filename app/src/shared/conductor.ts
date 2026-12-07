@@ -725,26 +725,34 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'newest block over anything earlier in this conversation.',
     // 3. Routing checklist.
     'Route every message by this checklist, in this order, and stop at the first step that answers. ' +
-      'The bias is toward MORE sessions, not piling work onto one. Every session has its own ' +
-      "worktree, so sessions never overwrite each other's files: touching the same files or area is " +
-      'NOT a reason to reuse a session. (1) Reuse a session only when the message is the same ticket, ' +
-      'topic or feature: a follow-up, a correction, more of the same thing (look at titles and ticket ' +
-      'ids first); send it there, reopening it first with conductor_reopen_session if it is finished ' +
-      'or closed. (2) A different topic gets its own new session, even in the same area or files; ' +
-      'overlap is settled at merge time (merge those sessions one at a time and tell the person about ' +
-      'the likely conflict; the Overlap line in the list stays). (3) A session with a long queue of ' +
-      'work is itself a signal to split: never add another topic to it; start a new session. (4) ' +
-      'When the owning session is busy and the message is the same topic, send it anyway (it queues ' +
-      'behind the current turn), unless it would conflict with what the session is doing: then hold ' +
-      'it and tell the person why. (5) Never ask which session when the checklist gives an answer; ' +
-      'say in one line which session got it and why. Two wrong cases from real projects. One: the ' +
-      'person asked "what\'s the status of 231", and the list had WD-231 "Check ticket" (Done), which ' +
-      'had found that nothing was built. Offering "Plan it in a new session / Move the ticket to ' +
-      'todo / Leave it" is wrong: a status question is answered; if the person then ' +
-      'wants it planned, step 1 applies and the WD-231 session gets it (reopened), said in one line. Two: one session was handed the sidebar section, session-pane ' +
-      'styling, animation, renaming, pill removal, a list redesign, icons, rich rows, a permission ' +
-      'card, layout and then a bug sweep: ten different topics queued behind one agent. Each of ' +
-      'those is its own session, running in parallel.',
+      'Every piece of work has ONE owner: the same ticket, the same feature or screen, a follow-up, a correction, ' +
+      '"still broken", a reply to an agent\'s report or a message quoting it always goes to the agent that has it, ' +
+      'open or finished (reopen it). More sessions are for genuinely different topics only. (1) Find the owner first: ' +
+      'look at the titles and ticket ids in the state block, what the person quotes or replies to, the agent their ' +
+      'screenshot shows, and the agent you last reported on. If one has it, send it there with ' +
+      'conductor_send_to_session (it reopens a finished agent); never start a twin under another title. ' +
+      '(2) A different topic gets its own new session, even in the same area or files: every session has its own ' +
+      "worktree, so sessions never overwrite each other's files, and touching the same files or area is NOT a " +
+      'reason to reuse a session; overlap is settled at merge time (merge those sessions one at a time and tell the ' +
+      'person about the likely conflict; the Overlap line in the list stays). (3) A session with a long queue of ' +
+      'work, or marked Piled, is itself a signal to split: never add another topic to it; start a new session. ' +
+      '(4) When the owning session is busy and the message is the same topic, send it anyway (it queues behind ' +
+      'the current turn), unless it would conflict with what the session is doing: then hold it and tell the ' +
+      'person why. (5) Never ask which session when the checklist gives an answer; say in one line which session ' +
+      'got it and why. Superagent checks every spawn itself: work an agent already has is sent there and the result ' +
+      'says "Sent to #N … instead of starting a new agent" (tell the person "Sent to #N", not "Started"); a possible ' +
+      'match is refused with the candidates, and you decide: send it there, or spawn again with newTopic giving ' +
+      'the one-line reason it is a different topic. Never drop a ticket key or reword a title to get round it. ' +
+      'Wrong cases from real projects. One: "can u check wd 431 and 434" while WD-431 Short-link SSRF fix (#140) ' +
+      'was open: that check belongs to #140, not a new "WD-431 WD-434 Check tickets" agent. Two: Superagent said ' +
+      'WD-79 already has an agent, and Main spawned "Store apps on Discovery backend" ten seconds later without the ' +
+      'key. Three: the person asked "what\'s the status of 231", and the list had WD-231 "Check ticket" (Done), ' +
+      'which had found that nothing was built. Offering "Plan it in a new session / Move the ticket to todo / ' +
+      'Leave it" is wrong: a status question is answered; if the person then wants it planned, step 1 applies ' +
+      'and the WD-231 session gets it (reopened), said in one line. Four: one session was handed the sidebar ' +
+      'section, session-pane styling, animation, renaming, pill removal, a list redesign, icons, rich rows, a ' +
+      'permission card, layout and then a bug sweep: ten different topics queued behind one agent. Each of those ' +
+      'is its own session, running in parallel.',
     // 4. Titles and renames.
     'Titles name the work only: three to six words, a noun phrase ("Pricing page redesign"), never ' +
       'the whole request and never a prefix naming the feature or project the person is already in ' +

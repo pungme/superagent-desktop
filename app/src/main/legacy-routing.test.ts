@@ -84,4 +84,12 @@ describe('older rows main saved with no target and no outcome', () => {
     expect(outcomeOf(bare)).toBe('pending')
     expect(receiptVerdicts([bare]).get('t')).toBe('hide')
   })
+  it('marks a spawn Superagent sent to the agent that had it', () => {
+    const r = new RoutingReceipts()
+    r.take('m', [tool('t9', SPAWN)])
+    const [item] = r.take('m', [
+      result('t9', 'Sent to #169. This went to #169 instead of starting a new agent: same ticket WD-1. [agent:c169]')
+    ])
+    expect(item).toMatchObject({ kind: 'tool', tool: { outcome: 'ok', redirected: true, ref: { chatId: 'c169' } } })
+  })
 })

@@ -1,0 +1,3997 @@
+{
+ "source": "data_copy of 2026-12-07, 5 Conductors; built by .superagent/routing-audit/fixture.py",
+ "projects": {
+  "wepush": [
+   {
+    "chatId": "5ee034cd",
+    "ticket": 103,
+    "title": "Downpayment flow",
+    "key": null,
+    "closedAt": 1796631455729,
+    "created": 1790679332889
+   },
+   {
+    "chatId": "83e6fdb6",
+    "ticket": 105,
+    "title": "CPM based campaign",
+    "key": null,
+    "closedAt": null,
+    "created": 1790869710431
+   },
+   {
+    "chatId": "45799a41",
+    "ticket": 106,
+    "title": "analytics",
+    "key": null,
+    "closedAt": null,
+    "created": 1790800742626
+   },
+   {
+    "chatId": "c69eaae4",
+    "ticket": 109,
+    "title": "WD-79 Creators discovery",
+    "key": "WD-79",
+    "closedAt": null,
+    "created": 1791536427406
+   },
+   {
+    "chatId": "e862f61a",
+    "ticket": 112,
+    "title": "product campaign",
+    "key": null,
+    "closedAt": 1796034824643,
+    "created": 1791984622789
+   },
+   {
+    "chatId": "826780da",
+    "ticket": 114,
+    "title": "Cosnova requirements",
+    "key": null,
+    "closedAt": 1796026959154,
+    "created": 1793268077674
+   },
+   {
+    "chatId": "8a0c7d8a",
+    "ticket": 119,
+    "title": "WD-375 Billing address per team",
+    "key": "WD-375",
+    "closedAt": null,
+    "created": 1794845965296
+   },
+   {
+    "chatId": "4477918b",
+    "ticket": 120,
+    "title": "new wepush tech and product team",
+    "key": null,
+    "closedAt": null,
+    "created": 1795422682056
+   },
+   {
+    "chatId": "b4e2097e",
+    "ticket": 122,
+    "title": "WD-411 Advanced targeting",
+    "key": "WD-411",
+    "closedAt": 1796552823453,
+    "created": 1795771625153
+   },
+   {
+    "chatId": "3422e6d9",
+    "ticket": 123,
+    "title": "WD-231 Check ticket",
+    "key": "WD-231",
+    "closedAt": 1796078766420,
+    "created": 1795953426151
+   },
+   {
+    "chatId": "a1080116",
+    "ticket": 126,
+    "title": "WD-368 Separate creation/caption feedback",
+    "key": "WD-368",
+    "closedAt": null,
+    "created": 1796035334500
+   },
+   {
+    "chatId": "5910a723",
+    "ticket": 129,
+    "title": "Portal agent comments as WePush Agent",
+    "key": null,
+    "closedAt": 1796052176522,
+    "created": 1796040500575
+   },
+   {
+    "chatId": "8f146a3c",
+    "ticket": 137,
+    "title": "WD-433 AWS deploy roles",
+    "key": "WD-433",
+    "closedAt": 1796078767458,
+    "created": 1796056256026
+   },
+   {
+    "chatId": "1e77a6b5",
+    "ticket": 148,
+    "title": "WD-443 Check ticket",
+    "key": "WD-443",
+    "closedAt": null,
+    "created": 1796118747853
+   },
+   {
+    "chatId": "a5d58562",
+    "ticket": 149,
+    "title": "WD-439 Check ticket",
+    "key": "WD-439",
+    "closedAt": 1796124906767,
+    "created": 1796118839848
+   },
+   {
+    "chatId": "26e7cafc",
+    "ticket": 150,
+    "title": "WD-313",
+    "key": "WD-313",
+    "closedAt": null,
+    "created": 1796137406648
+   },
+   {
+    "chatId": "ab0648bb",
+    "ticket": 151,
+    "title": "November earnings chart check",
+    "key": null,
+    "closedAt": 1796211974030,
+    "created": 1796140966077
+   },
+   {
+    "chatId": "47a2f711",
+    "ticket": 152,
+    "title": "Manager deadline mail flood",
+    "key": null,
+    "closedAt": null,
+    "created": 1796198887258
+   },
+   {
+    "chatId": "1e190d6c",
+    "ticket": 153,
+    "title": "WD-283 Check ticket",
+    "key": "WD-283",
+    "closedAt": 1796224730452,
+    "created": 1796200102567
+   },
+   {
+    "chatId": "6dc1ff8e",
+    "ticket": 154,
+    "title": "Campaign results CSV export broken",
+    "key": null,
+    "closedAt": 1796224855676,
+    "created": 1796204238708
+   },
+   {
+    "chatId": "9372e32d",
+    "ticket": 155,
+    "title": "WD-451 Check ticket",
+    "key": "WD-451",
+    "closedAt": 1796208664714,
+    "created": 1796206036582
+   },
+   {
+    "chatId": "c06387b5",
+    "ticket": 156,
+    "title": "Status page hides scraper failures",
+    "key": null,
+    "closedAt": null,
+    "created": 1796206330109
+   },
+   {
+    "chatId": "5c03538a",
+    "ticket": 157,
+    "title": "WD-452 Investigate ticket",
+    "key": "WD-452",
+    "closedAt": null,
+    "created": 1796211086729
+   },
+   {
+    "chatId": "bbd241fd",
+    "ticket": 160,
+    "title": "Health page red reason visible",
+    "key": null,
+    "closedAt": 1796294381433,
+    "created": 1796213241617
+   },
+   {
+    "chatId": "c43c6ef4",
+    "ticket": 162,
+    "title": "WD-431 WD-434 Check tickets",
+    "key": "WD-431",
+    "closedAt": 1796226596007,
+    "created": 1796223485834
+   },
+   {
+    "chatId": "bf5e19c8",
+    "ticket": 163,
+    "title": "WD-455 Check ticket",
+    "key": "WD-455",
+    "closedAt": 1796330488221,
+    "created": 1796224550141
+   },
+   {
+    "chatId": "cc526382",
+    "ticket": 164,
+    "title": "Direct database access check",
+    "key": null,
+    "closedAt": 1796294381434,
+    "created": 1796225480310
+   },
+   {
+    "chatId": "337e5cf1",
+    "ticket": 165,
+    "title": "Advertiser CPM display check",
+    "key": null,
+    "closedAt": 1796301892746,
+    "created": 1796226270620
+   },
+   {
+    "chatId": "8f1697dc",
+    "ticket": 166,
+    "title": "WD-255 Reference videos thumbnail check",
+    "key": "WD-255",
+    "closedAt": 1796392873591,
+    "created": 1796243548288
+   },
+   {
+    "chatId": "c9c22c54",
+    "ticket": 167,
+    "title": "Why-this-creator highlights",
+    "key": null,
+    "closedAt": null,
+    "created": 1796243804414
+   },
+   {
+    "chatId": "f2382b7d",
+    "ticket": 168,
+    "title": "SMP TikTok traffic spike",
+    "key": null,
+    "closedAt": 1796300572386,
+    "created": 1796289426902
+   },
+   {
+    "chatId": "e49713c4",
+    "ticket": 169,
+    "title": "SMP spike claims re-check",
+    "key": null,
+    "closedAt": 1796292934878,
+    "created": 1796291923133
+   },
+   {
+    "chatId": "d25ad4f9",
+    "ticket": 170,
+    "title": "Creator requests 2.8 s spike",
+    "key": null,
+    "closedAt": 1796294781501,
+    "created": 1796292430447
+   },
+   {
+    "chatId": "0e1a2d75",
+    "ticket": 171,
+    "title": "WD-457 Check ticket",
+    "key": "WD-457",
+    "closedAt": 1796297271871,
+    "created": 1796294665350
+   },
+   {
+    "chatId": "caa9746d",
+    "ticket": 173,
+    "title": "Website: remove PayPal payout",
+    "key": null,
+    "closedAt": 1796300242367,
+    "created": 1796297846730
+   },
+   {
+    "chatId": "5f493b62",
+    "ticket": 174,
+    "title": "Review Mika Lund BidBrief assignment",
+    "key": null,
+    "closedAt": 1796304383082,
+    "created": 1796300000290
+   },
+   {
+    "chatId": "adc0ea59",
+    "ticket": 175,
+    "title": "Discovery consistency audit",
+    "key": null,
+    "closedAt": null,
+    "created": 1796312502916
+   },
+   {
+    "chatId": "abc96256",
+    "ticket": 176,
+    "title": "PF Initiatives summary ticket",
+    "key": null,
+    "closedAt": 1796317345230,
+    "created": 1796315707793
+   },
+   {
+    "chatId": "d82c5f2e",
+    "ticket": 177,
+    "title": "Soundlink change propagation check",
+    "key": null,
+    "closedAt": 1796316924879,
+    "created": 1796316086677
+   },
+   {
+    "chatId": "0216b4c7",
+    "ticket": 178,
+    "title": "Ingenia IP drops and injection alarms",
+    "key": null,
+    "closedAt": 1796373489351,
+    "created": 1796316255049
+   },
+   {
+    "chatId": "57fe0d93",
+    "ticket": 179,
+    "title": "Portal campaigns page 403",
+    "key": null,
+    "closedAt": 1796371447522,
+    "created": 1796316915594
+   },
+   {
+    "chatId": "57d74638",
+    "ticket": 180,
+    "title": "Discovery re-review after audit fixes",
+    "key": null,
+    "closedAt": 1796370087380,
+    "created": 1796317131262
+   },
+   {
+    "chatId": "9030224c",
+    "ticket": 181,
+    "title": "Streak badge bug: help a colleague",
+    "key": null,
+    "closedAt": 1796366562174,
+    "created": 1796331887637
+   },
+   {
+    "chatId": "8e9efc4d",
+    "ticket": 182,
+    "title": "UK creator IBAN rejected",
+    "key": null,
+    "closedAt": 1796554873765,
+    "created": 1796366440411
+   },
+   {
+    "chatId": "f61489fa",
+    "ticket": 183,
+    "title": "Verify UK IBAN finding independently",
+    "key": null,
+    "closedAt": 1796367492371,
+    "created": 1796366955478
+   },
+   {
+    "chatId": "96d8d271",
+    "ticket": 184,
+    "title": "Harvester cold email for Discovery",
+    "key": null,
+    "closedAt": 1796380689677,
+    "created": 1796371664374
+   },
+   {
+    "chatId": "9f9a2f32",
+    "ticket": 185,
+    "title": "Refresh Harvester Supabase key",
+    "key": null,
+    "closedAt": 1796373471343,
+    "created": 1796372425449
+   },
+   {
+    "chatId": "ae1224a4",
+    "ticket": 186,
+    "title": "Birthday step after social connect",
+    "key": null,
+    "closedAt": 1796390232596,
+    "created": 1796372429851
+   },
+   {
+    "chatId": "93ac724f",
+    "ticket": 187,
+    "title": "Create wepush-invite OneLink template",
+    "key": null,
+    "closedAt": 1796382100119,
+    "created": 1796373190861
+   },
+   {
+    "chatId": "abb30873",
+    "ticket": 188,
+    "title": "Admin targeting switch review",
+    "key": null,
+    "closedAt": 1796386662185,
+    "created": 1796383534642
+   },
+   {
+    "chatId": "1846c91c",
+    "ticket": 189,
+    "title": "iOS vs Android feature parity audit",
+    "key": null,
+    "closedAt": 1796386092147,
+    "created": 1796385639186
+   },
+   {
+    "chatId": "de9c94d8",
+    "ticket": 190,
+    "title": "a colleague Maintainer on landing site",
+    "key": null,
+    "closedAt": 1796632325859,
+    "created": 1796390488970
+   },
+   {
+    "chatId": "5057e375",
+    "ticket": 191,
+    "title": "Discovery independent re-review",
+    "key": null,
+    "closedAt": 1796633495969,
+    "created": 1796631363155
+   },
+   {
+    "chatId": "4067eca8",
+    "ticket": 192,
+    "title": "Harvester invite email redesign",
+    "key": null,
+    "closedAt": null,
+    "created": 1796633339792
+   },
+   {
+    "chatId": "28e7b0ff",
+    "ticket": 193,
+    "title": "Active creators: 60-day rule numbers",
+    "key": null,
+    "closedAt": 1796637996496,
+    "created": 1796634634481
+   },
+   {
+    "chatId": "c876ee68",
+    "ticket": 194,
+    "title": "After-join navigation check (iOS/Android)",
+    "key": null,
+    "closedAt": null,
+    "created": 1796637886113
+   },
+   {
+    "chatId": "28a3c7f7",
+    "ticket": 195,
+    "title": "Store apps on Discovery backend",
+    "key": null,
+    "closedAt": null,
+    "created": 1796648183183
+   },
+   {
+    "chatId": "192ac6d7",
+    "ticket": 196,
+    "title": "Advertiser stuck on spinner",
+    "key": null,
+    "closedAt": 1796649578711,
+    "created": 1796648448861
+   },
+   {
+    "chatId": "03d824d2",
+    "ticket": 197,
+    "title": "WD-470 Check ticket",
+    "key": "WD-470",
+    "closedAt": null,
+    "created": 1796648556280
+   },
+   {
+    "chatId": "00a89f9e",
+    "ticket": 124,
+    "title": "Portal releases +N tile",
+    "key": null,
+    "closedAt": null,
+    "created": 1795985678235
+   },
+   {
+    "chatId": "6c6779fd",
+    "ticket": 125,
+    "title": "iOS 8.3.1 release monitoring",
+    "key": null,
+    "closedAt": null,
+    "created": 1796034637148
+   },
+   {
+    "chatId": "42c305ef",
+    "ticket": null,
+    "title": "WD-268 Autoplay with sound regression",
+    "key": "WD-268",
+    "closedAt": null,
+    "created": 1796036195778
+   },
+   {
+    "chatId": "39bf49b3",
+    "ticket": 128,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796037361615
+   },
+   {
+    "chatId": "b4db06da",
+    "ticket": 130,
+    "title": "Briefing page OneLink",
+    "key": null,
+    "closedAt": null,
+    "created": 1796045029150
+   },
+   {
+    "chatId": "dd7037d2",
+    "ticket": 131,
+    "title": "WD-427 Check ticket",
+    "key": "WD-427",
+    "closedAt": null,
+    "created": 1796048889706
+   },
+   {
+    "chatId": "2aeb9916",
+    "ticket": 132,
+    "title": "WD-417 Instagram thumbnails fix",
+    "key": "WD-417",
+    "closedAt": null,
+    "created": 1796049439607
+   },
+   {
+    "chatId": "64dec05b",
+    "ticket": 133,
+    "title": "Platform security audit",
+    "key": null,
+    "closedAt": null,
+    "created": 1796053484406
+   },
+   {
+    "chatId": "187c43fc",
+    "ticket": 134,
+    "title": "WD-423 Check ticket",
+    "key": "WD-423",
+    "closedAt": null,
+    "created": 1796055750703
+   },
+   {
+    "chatId": "4f8884e6",
+    "ticket": 135,
+    "title": "Security C1 XSS fix",
+    "key": null,
+    "closedAt": null,
+    "created": 1796056172154
+   },
+   {
+    "chatId": "b9e4f5a6",
+    "ticket": 136,
+    "title": "Security audit independent review",
+    "key": null,
+    "closedAt": null,
+    "created": 1796056196398
+   },
+   {
+    "chatId": "40fd86c0",
+    "ticket": 138,
+    "title": "Security audit round 2",
+    "key": null,
+    "closedAt": null,
+    "created": 1796056756326
+   },
+   {
+    "chatId": "3b205866",
+    "ticket": 139,
+    "title": "WD-429 Order payin ownership fix",
+    "key": "WD-429",
+    "closedAt": null,
+    "created": 1796057228369
+   },
+   {
+    "chatId": "51c9ec21",
+    "ticket": 140,
+    "title": "WD-431 Short-link SSRF fix",
+    "key": "WD-431",
+    "closedAt": null,
+    "created": 1796057339352
+   },
+   {
+    "chatId": "c86df7dd",
+    "ticket": null,
+    "title": "WD-434 Token rotation list",
+    "key": "WD-434",
+    "closedAt": null,
+    "created": 1796057346505
+   },
+   {
+    "chatId": "6bd83f39",
+    "ticket": 142,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796072725781
+   },
+   {
+    "chatId": "b20d6cc3",
+    "ticket": 143,
+    "title": "Remove prod button from test tags",
+    "key": null,
+    "closedAt": null,
+    "created": 1796076899905
+   },
+   {
+    "chatId": "46b15548",
+    "ticket": 144,
+    "title": "Prod health watch overnight",
+    "key": null,
+    "closedAt": null,
+    "created": 1796077114595
+   },
+   {
+    "chatId": "7765691d",
+    "ticket": 145,
+    "title": "Android XSS fix Play review",
+    "key": null,
+    "closedAt": null,
+    "created": 1796077857927
+   },
+   {
+    "chatId": "ca58e421",
+    "ticket": 146,
+    "title": "Slow creator profile analysis",
+    "key": null,
+    "closedAt": null,
+    "created": 1796114366039
+   },
+   {
+    "chatId": "0266f2e4",
+    "ticket": null,
+    "title": "wepush-backend main = Ingenia prod",
+    "key": null,
+    "closedAt": null,
+    "created": 1796118141500
+   },
+   {
+    "chatId": "edf07e04",
+    "ticket": 158,
+    "title": "Repo tidy sweep",
+    "key": null,
+    "closedAt": null,
+    "created": 1796211980732
+   },
+   {
+    "chatId": "06131d55",
+    "ticket": 159,
+    "title": "Prod red check",
+    "key": null,
+    "closedAt": null,
+    "created": 1796212057816
+   },
+   {
+    "chatId": "5469b7be",
+    "ticket": 161,
+    "title": "Ticket row pushes out assignee",
+    "key": null,
+    "closedAt": null,
+    "created": 1796219024059
+   },
+   {
+    "chatId": "0ab761f8",
+    "ticket": 172,
+    "title": "Ingenia test full E2E check",
+    "key": null,
+    "closedAt": null,
+    "created": 1796294730981
+   }
+  ],
+  "mff-landingpage": [
+   {
+    "chatId": "84639465",
+    "ticket": 104,
+    "title": "Marketing",
+    "key": null,
+    "closedAt": null,
+    "created": 1791628650955
+   },
+   {
+    "chatId": "ac452e2b",
+    "ticket": 135,
+    "title": "Run-of-show timetable in admin",
+    "key": null,
+    "closedAt": null,
+    "created": 1796159086677
+   },
+   {
+    "chatId": "44e3e67e",
+    "ticket": 171,
+    "title": "Mainland Pirates name tags",
+    "key": null,
+    "closedAt": null,
+    "created": 1796207332389
+   },
+   {
+    "chatId": "727156f7",
+    "ticket": 187,
+    "title": "Extra name badges, 3 Dec",
+    "key": null,
+    "closedAt": null,
+    "created": 1796291374735
+   },
+   {
+    "chatId": "0f136317",
+    "ticket": 207,
+    "title": "Trivia correct/wrong animations",
+    "key": null,
+    "closedAt": null,
+    "created": 1796328255913
+   },
+   {
+    "chatId": "dffafcc3",
+    "ticket": 215,
+    "title": "Screener games: one play per ticket",
+    "key": null,
+    "closedAt": null,
+    "created": 1796332365627
+   },
+   {
+    "chatId": "d3522fc2",
+    "ticket": 217,
+    "title": "Shop shows all days sold out",
+    "key": null,
+    "closedAt": null,
+    "created": 1796333626169
+   },
+   {
+    "chatId": "6f05880c",
+    "ticket": 218,
+    "title": "Clearer day cards in Ticket sales",
+    "key": null,
+    "closedAt": null,
+    "created": 1796333859517
+   },
+   {
+    "chatId": "8f7f56b3",
+    "ticket": 225,
+    "title": "Door scanner checking indicator",
+    "key": null,
+    "closedAt": null,
+    "created": 1796335740209
+   },
+   {
+    "chatId": "0f7f5a8f",
+    "ticket": 227,
+    "title": "Press mail tool to main",
+    "key": null,
+    "closedAt": null,
+    "created": 1796373534016
+   },
+   {
+    "chatId": "cff0f791",
+    "ticket": 228,
+    "title": "Screener prizes promo page",
+    "key": null,
+    "closedAt": null,
+    "created": 1796381133894
+   },
+   {
+    "chatId": "f9256f19",
+    "ticket": 229,
+    "title": "Instagram post: all film posters",
+    "key": null,
+    "closedAt": null,
+    "created": 1796381498260
+   },
+   {
+    "chatId": "9b78c237",
+    "ticket": 233,
+    "title": "Badge: Mika Lund",
+    "key": null,
+    "closedAt": null,
+    "created": 1796393662663
+   },
+   {
+    "chatId": "393712ff",
+    "ticket": 235,
+    "title": "Photography notice A4 sign",
+    "key": null,
+    "closedAt": null,
+    "created": 1796394356510
+   },
+   {
+    "chatId": "b1af6970",
+    "ticket": 236,
+    "title": "Saturday and Sunday film intros",
+    "key": null,
+    "closedAt": null,
+    "created": 1796461279407
+   },
+   {
+    "chatId": "016604d3",
+    "ticket": 239,
+    "title": "Merge festival branches into main",
+    "key": null,
+    "closedAt": 1796634096014,
+    "created": 1796632910015
+   },
+   {
+    "chatId": "6b95ad3d",
+    "ticket": 240,
+    "title": "Post-festival website preview",
+    "key": null,
+    "closedAt": null,
+    "created": 1796647443065
+   },
+   {
+    "chatId": "b3b575e8",
+    "ticket": 241,
+    "title": "Block panel photos from Google",
+    "key": null,
+    "closedAt": null,
+    "created": 1796649408014
+   },
+   {
+    "chatId": "38dfa501",
+    "ticket": 113,
+    "title": "Programme and Tickets pages for sitelinks",
+    "key": null,
+    "closedAt": null,
+    "created": 1795993728198
+   },
+   {
+    "chatId": "d31dfe30",
+    "ticket": 116,
+    "title": "Sunday panel: Mika Lund replaces Mika Lund",
+    "key": null,
+    "closedAt": null,
+    "created": 1796050311131
+   },
+   {
+    "chatId": "ffddc99c",
+    "ticket": 117,
+    "title": "Reply draft to Hannah D\u00fcrr (category)",
+    "key": null,
+    "closedAt": null,
+    "created": 1796050328820
+   },
+   {
+    "chatId": "a9ac1200",
+    "ticket": 120,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796064551463
+   },
+   {
+    "chatId": "795f3d76",
+    "ticket": 121,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796080032168
+   },
+   {
+    "chatId": "09e67fda",
+    "ticket": 123,
+    "title": "Volunteer scanner-only door account",
+    "key": null,
+    "closedAt": null,
+    "created": 1796126986242
+   },
+   {
+    "chatId": "cc4ea28b",
+    "ticket": 124,
+    "title": "Screener remote fails on phone hotspot",
+    "key": null,
+    "closedAt": null,
+    "created": 1796130438434
+   },
+   {
+    "chatId": "c9cea8f1",
+    "ticket": 126,
+    "title": "Mika Lund tribute Instagram post",
+    "key": null,
+    "closedAt": null,
+    "created": 1796150128526
+   },
+   {
+    "chatId": "0a45e6d4",
+    "ticket": 127,
+    "title": "Party guest list duplicates check",
+    "key": null,
+    "closedAt": null,
+    "created": 1796150663941
+   },
+   {
+    "chatId": "b378796a",
+    "ticket": 128,
+    "title": "Reminder emails: party and tickets",
+    "key": null,
+    "closedAt": null,
+    "created": 1796151318848
+   },
+   {
+    "chatId": "adf02d60",
+    "ticket": 129,
+    "title": "MUGANGA time 17:45 \u2192 17:30",
+    "key": null,
+    "closedAt": null,
+    "created": 1796153048994
+   },
+   {
+    "chatId": "8e34ca22",
+    "ticket": 131,
+    "title": "Promised guests missing from list",
+    "key": null,
+    "closedAt": null,
+    "created": 1796154578824
+   },
+   {
+    "chatId": "3cd68c88",
+    "ticket": 132,
+    "title": "Restore cancelled free ticket (Bebob)",
+    "key": null,
+    "closedAt": null,
+    "created": 1796155184839
+   },
+   {
+    "chatId": "1e688f17",
+    "ticket": 133,
+    "title": "Screener: Bayrisch Popkorn spot",
+    "key": null,
+    "closedAt": null,
+    "created": 1796157050305
+   },
+   {
+    "chatId": "9a17cb67",
+    "ticket": 137,
+    "title": "Show discount code on order",
+    "key": null,
+    "closedAt": null,
+    "created": 1796159421375
+   },
+   {
+    "chatId": "fe3d17d8",
+    "ticket": 138,
+    "title": "Festival pass sold out in shop",
+    "key": null,
+    "closedAt": null,
+    "created": 1796159467953
+   },
+   {
+    "chatId": "d42eb199",
+    "ticket": null,
+    "title": "Free Saturday ticket: Mika Lund",
+    "key": null,
+    "closedAt": null,
+    "created": 1796159616249
+   },
+   {
+    "chatId": "4e33a281",
+    "ticket": 142,
+    "title": "Mark ticket \"won't come\" in admin",
+    "key": null,
+    "closedAt": null,
+    "created": 1796161229179
+   },
+   {
+    "chatId": "c3a4b3bc",
+    "ticket": 148,
+    "title": "Saturday capacity 75 \u2192 80",
+    "key": null,
+    "closedAt": null,
+    "created": 1796163126643
+   },
+   {
+    "chatId": "a8963253",
+    "ticket": 149,
+    "title": "WePush as Saturday day partner",
+    "key": null,
+    "closedAt": null,
+    "created": 1796163456258
+   },
+   {
+    "chatId": "bdb8df23",
+    "ticket": 153,
+    "title": "Photographer login, Guests only",
+    "key": null,
+    "closedAt": null,
+    "created": 1796164812502
+   },
+   {
+    "chatId": "54b27da3",
+    "ticket": 157,
+    "title": "Website day numbering and German fixes",
+    "key": null,
+    "closedAt": null,
+    "created": 1796166431239
+   },
+   {
+    "chatId": "9ecf733f",
+    "ticket": 159,
+    "title": "Find more VIPs in party guest list",
+    "key": null,
+    "closedAt": null,
+    "created": 1796166988675
+   },
+   {
+    "chatId": "6d65ace3",
+    "ticket": 161,
+    "title": "Remove party approval help text",
+    "key": null,
+    "closedAt": null,
+    "created": 1796167436271
+   },
+   {
+    "chatId": "3b0fe17c",
+    "ticket": 163,
+    "title": "Movie wheel of fortune game",
+    "key": null,
+    "closedAt": null,
+    "created": 1796198005008
+   },
+   {
+    "chatId": "f475f312",
+    "ticket": 164,
+    "title": "Film nerd quiz game",
+    "key": null,
+    "closedAt": null,
+    "created": 1796198016575
+   },
+   {
+    "chatId": "3b059f21",
+    "ticket": 165,
+    "title": "Guess the film frame game",
+    "key": null,
+    "closedAt": null,
+    "created": 1796198065628
+   },
+   {
+    "chatId": "0e1469f8",
+    "ticket": null,
+    "title": "2 Saturday tickets: Toby Ostman",
+    "key": null,
+    "closedAt": null,
+    "created": 1796199229764
+   },
+   {
+    "chatId": "95f6c2ad",
+    "ticket": 167,
+    "title": "2 Saturday tickets: Toby Ostman",
+    "key": null,
+    "closedAt": null,
+    "created": 1796199232885
+   },
+   {
+    "chatId": "1a1b9163",
+    "ticket": 169,
+    "title": "Screener partner slideshow",
+    "key": null,
+    "closedAt": null,
+    "created": 1796205252316
+   },
+   {
+    "chatId": "5055e44c",
+    "ticket": 173,
+    "title": "Saturday capacity 80 \u2192 74",
+    "key": null,
+    "closedAt": null,
+    "created": 1796209977758
+   },
+   {
+    "chatId": "ea429e6a",
+    "ticket": 174,
+    "title": "Toby Ostman missing in Ticket sales",
+    "key": null,
+    "closedAt": null,
+    "created": 1796210319014
+   },
+   {
+    "chatId": "86868fa3",
+    "ticket": 175,
+    "title": "Saturday sold out Instagram post",
+    "key": null,
+    "closedAt": null,
+    "created": 1796211691714
+   },
+   {
+    "chatId": "c7b13e79",
+    "ticket": 177,
+    "title": "FilmFreeway page photos",
+    "key": null,
+    "closedAt": null,
+    "created": 1796219164541
+   },
+   {
+    "chatId": "d469c557",
+    "ticket": 178,
+    "title": "WePush on party page",
+    "key": null,
+    "closedAt": null,
+    "created": 1796224480689
+   },
+   {
+    "chatId": "1ea500a3",
+    "ticket": 179,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796240956322
+   },
+   {
+    "chatId": "299d41ff",
+    "ticket": 180,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796244217502
+   },
+   {
+    "chatId": "4e25e0c5",
+    "ticket": 181,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796244754725
+   },
+   {
+    "chatId": "e570a680",
+    "ticket": 182,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796245281269
+   },
+   {
+    "chatId": "29462db0",
+    "ticket": 183,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796245868262
+   },
+   {
+    "chatId": "fa63d068",
+    "ticket": 184,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796252936684
+   },
+   {
+    "chatId": "491c41d6",
+    "ticket": 185,
+    "title": "Sponsor tickets: Mika Lund",
+    "key": null,
+    "closedAt": null,
+    "created": 1796290295041
+   },
+   {
+    "chatId": "0eb23bdb",
+    "ticket": 186,
+    "title": "Ticket start times placeholder",
+    "key": null,
+    "closedAt": null,
+    "created": 1796290697341
+   },
+   {
+    "chatId": "77e06682",
+    "ticket": 188,
+    "title": "Update Guests page VIP list",
+    "key": null,
+    "closedAt": null,
+    "created": 1796292738381
+   },
+   {
+    "chatId": "d14e0de1",
+    "ticket": 189,
+    "title": "Party headcount check",
+    "key": null,
+    "closedAt": null,
+    "created": 1796295063087
+   },
+   {
+    "chatId": "d3b6258f",
+    "ticket": 190,
+    "title": "Guest invite: Mika Lund Toby Ostman",
+    "key": null,
+    "closedAt": null,
+    "created": 1796295104963
+   },
+   {
+    "chatId": "0ebb7605",
+    "ticket": null,
+    "title": "Newest ticket holder to party list",
+    "key": null,
+    "closedAt": null,
+    "created": 1796299706504
+   },
+   {
+    "chatId": "af1dd370",
+    "ticket": null,
+    "title": "Party-door scan mode",
+    "key": null,
+    "closedAt": null,
+    "created": 1796300578318
+   },
+   {
+    "chatId": "90b5040f",
+    "ticket": 193,
+    "title": "Guests page: von H\u00f6sslin check",
+    "key": null,
+    "closedAt": null,
+    "created": 1796302185567
+   },
+   {
+    "chatId": "4ed299a3",
+    "ticket": 195,
+    "title": "Filmmaker hotel room emails",
+    "key": null,
+    "closedAt": null,
+    "created": 1796307635123
+   },
+   {
+    "chatId": "ba13eacc",
+    "ticket": 196,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796324150559
+   },
+   {
+    "chatId": "d307d57d",
+    "ticket": 197,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796325191214
+   },
+   {
+    "chatId": "698e7cd3",
+    "ticket": 200,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327465446
+   },
+   {
+    "chatId": "8ccd28f0",
+    "ticket": 201,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327495256
+   },
+   {
+    "chatId": "cb5f25f7",
+    "ticket": 202,
+    "title": "Mika Lund party places 7 to 4",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327781893
+   },
+   {
+    "chatId": "0c9bf569",
+    "ticket": 203,
+    "title": "Trivia picture questions missing",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327967561
+   },
+   {
+    "chatId": "423f54f3",
+    "ticket": 204,
+    "title": "Party requests to approve",
+    "key": null,
+    "closedAt": null,
+    "created": 1796328029901
+   },
+   {
+    "chatId": "f482dfa2",
+    "ticket": 213,
+    "title": "Film page still viewer too small",
+    "key": null,
+    "closedAt": null,
+    "created": 1796331085964
+   },
+   {
+    "chatId": "8c006253",
+    "ticket": 214,
+    "title": "Saturday guest tickets: Lithuanian consulate",
+    "key": null,
+    "closedAt": null,
+    "created": 1796331183069
+   },
+   {
+    "chatId": "a83441ad",
+    "ticket": 221,
+    "title": "Fix combined-main review findings",
+    "key": null,
+    "closedAt": null,
+    "created": 1796334724495
+   },
+   {
+    "chatId": "119f43e1",
+    "ticket": null,
+    "title": "Timetable intro reader mode",
+    "key": null,
+    "closedAt": null,
+    "created": 1796334785844
+   },
+   {
+    "chatId": "333746fa",
+    "ticket": 223,
+    "title": "List won't-come tickets for scanner test",
+    "key": null,
+    "closedAt": null,
+    "created": 1796334912814
+   },
+   {
+    "chatId": "639f9f54",
+    "ticket": 226,
+    "title": "Back up closed agents' work",
+    "key": null,
+    "closedAt": null,
+    "created": 1796370998796
+   },
+   {
+    "chatId": "13c1a075",
+    "ticket": 231,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796392175442
+   },
+   {
+    "chatId": "0002c32f",
+    "ticket": 238,
+    "title": "Screener remote slow to connect",
+    "key": null,
+    "closedAt": null,
+    "created": 1796557636197
+   }
+  ],
+  "supercut": [
+   {
+    "chatId": "61942eac",
+    "ticket": 101,
+    "title": "general improvments",
+    "key": null,
+    "closedAt": 1796339791520,
+    "created": 1790889218603
+   },
+   {
+    "chatId": "17114c56",
+    "ticket": 104,
+    "title": "iOS stickers, voices, caption fonts",
+    "key": null,
+    "closedAt": 1796339791947,
+    "created": 1795979199718
+   },
+   {
+    "chatId": "6af1c692",
+    "ticket": 105,
+    "title": "Drag and timeline scroll speed",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979220176
+   },
+   {
+    "chatId": "a70f7b83",
+    "ticket": 106,
+    "title": "Real-time preview phase 2",
+    "key": null,
+    "closedAt": 1796074201457,
+    "created": 1795979223264
+   },
+   {
+    "chatId": "3c031176",
+    "ticket": 107,
+    "title": "iPad clip selection under 8 ms",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979225560
+   },
+   {
+    "chatId": "32f49b10",
+    "ticket": 108,
+    "title": "Review: iOS stickers, voices, caption fonts",
+    "key": null,
+    "closedAt": 1796074202511,
+    "created": 1795979997099
+   },
+   {
+    "chatId": "1d89bee7",
+    "ticket": 109,
+    "title": "Review: New Project window slide-in",
+    "key": null,
+    "closedAt": 1796074203011,
+    "created": 1795980253624
+   },
+   {
+    "chatId": "7f4d94a9",
+    "ticket": 110,
+    "title": "Review: Stereo meters and tracked masks",
+    "key": null,
+    "closedAt": 1796074203533,
+    "created": 1795980751793
+   },
+   {
+    "chatId": "20ae9360",
+    "ticket": 111,
+    "title": "Review: iOS stickers, voices, caption fonts",
+    "key": null,
+    "closedAt": 1796074204005,
+    "created": 1795980917205
+   },
+   {
+    "chatId": "a7191292",
+    "ticket": 112,
+    "title": "Review: New Project window slide-in",
+    "key": null,
+    "closedAt": 1796074204567,
+    "created": 1795981091171
+   },
+   {
+    "chatId": "565e4efd",
+    "ticket": 113,
+    "title": "Review: Real-time preview phase 2",
+    "key": null,
+    "closedAt": 1796074205069,
+    "created": 1795986894291
+   },
+   {
+    "chatId": "2eac10e3",
+    "ticket": 114,
+    "title": "Review: Stereo meters and tracked masks",
+    "key": null,
+    "closedAt": 1796074205559,
+    "created": 1795997694573
+   },
+   {
+    "chatId": "16060724",
+    "ticket": 115,
+    "title": "Review: combined result on main",
+    "key": null,
+    "closedAt": 1796074206069,
+    "created": 1796037795221
+   },
+   {
+    "chatId": "09b254d6",
+    "ticket": 116,
+    "title": "Solo dimming and meters toggle fixes",
+    "key": null,
+    "closedAt": 1796074201959,
+    "created": 1796039469471
+   },
+   {
+    "chatId": "b50d61f2",
+    "ticket": 117,
+    "title": "Review: Solo dimming and meters toggle fixes",
+    "key": null,
+    "closedAt": 1796074206613,
+    "created": 1796039684390
+   },
+   {
+    "chatId": "216f57c0",
+    "ticket": 118,
+    "title": "Review: Real-time preview phase 2",
+    "key": null,
+    "closedAt": 1796074207111,
+    "created": 1796048979839
+   },
+   {
+    "chatId": "c284d0e2",
+    "ticket": 119,
+    "title": "Review: combined result on main",
+    "key": null,
+    "closedAt": 1796074207623,
+    "created": 1796050944431
+   },
+   {
+    "chatId": "60dbd66e",
+    "ticket": 120,
+    "title": "Solo stays on after delete fix",
+    "key": null,
+    "closedAt": 1796167092343,
+    "created": 1796052097720
+   },
+   {
+    "chatId": "7a9ce7c8",
+    "ticket": 121,
+    "title": "Review: Solo stays on after delete fix",
+    "key": null,
+    "closedAt": 1796074207959,
+    "created": 1796052797782
+   },
+   {
+    "chatId": "446b47ea",
+    "ticket": 122,
+    "title": "Rename project from title bar",
+    "key": null,
+    "closedAt": 1796339792295,
+    "created": 1796116770050
+   },
+   {
+    "chatId": "c2ea7365",
+    "ticket": 123,
+    "title": "Transform frame only on demand",
+    "key": null,
+    "closedAt": 1796339792671,
+    "created": 1796117110755
+   },
+   {
+    "chatId": "48dd9ffb",
+    "ticket": 124,
+    "title": "Keep playing while trimming",
+    "key": null,
+    "closedAt": 1796339793184,
+    "created": 1796117592969
+   },
+   {
+    "chatId": "4d08fe99",
+    "ticket": 125,
+    "title": "iOS-style clip selection and trim handles",
+    "key": null,
+    "closedAt": 1796339793587,
+    "created": 1796117813419
+   },
+   {
+    "chatId": "625cf864",
+    "ticket": 126,
+    "title": "iPad back to projects list",
+    "key": null,
+    "closedAt": 1796339793762,
+    "created": 1796119672914
+   },
+   {
+    "chatId": "adc003da",
+    "ticket": 127,
+    "title": "Review: Rename project from title bar",
+    "key": null,
+    "closedAt": 1796123831063,
+    "created": 1796118582599
+   },
+   {
+    "chatId": "e4bb061b",
+    "ticket": 128,
+    "title": "Review: Transform frame only on demand",
+    "key": null,
+    "closedAt": 1796123831567,
+    "created": 1796119234197
+   },
+   {
+    "chatId": "6ac37804",
+    "ticket": 129,
+    "title": "Review: iOS-style clip selection and trim handles",
+    "key": null,
+    "closedAt": 1796123832047,
+    "created": 1796119816922
+   },
+   {
+    "chatId": "a6b4d69f",
+    "ticket": 130,
+    "title": "Review: iPad back to projects list",
+    "key": null,
+    "closedAt": 1796121765383,
+    "created": 1796120673607
+   },
+   {
+    "chatId": "9ebe2b9e",
+    "ticket": 131,
+    "title": "Review: Keep playing while trimming",
+    "key": null,
+    "closedAt": 1796123832711,
+    "created": 1796121097752
+   },
+   {
+    "chatId": "a8a30436",
+    "ticket": 132,
+    "title": "Review: iPad back to projects list",
+    "key": null,
+    "closedAt": 1796134772654,
+    "created": 1796133028630
+   },
+   {
+    "chatId": "f2ba9809",
+    "ticket": 133,
+    "title": "Review: Keep playing while trimming",
+    "key": null,
+    "closedAt": 1796137396299,
+    "created": 1796136273327
+   },
+   {
+    "chatId": "722ae31a",
+    "ticket": 134,
+    "title": "Mini proxy plan",
+    "key": null,
+    "closedAt": 1796294381456,
+    "created": 1796149187854
+   },
+   {
+    "chatId": "6db0233b",
+    "ticket": 135,
+    "title": "Better cut for the example project",
+    "key": null,
+    "closedAt": 1796339794129,
+    "created": 1796163385020
+   },
+   {
+    "chatId": "64547af9",
+    "ticket": 136,
+    "title": "Overnight merge of six branches",
+    "key": null,
+    "closedAt": 1796167039637,
+    "created": 1796165027083
+   },
+   {
+    "chatId": "c0d5c59e",
+    "ticket": 137,
+    "title": "Review: combined result on main",
+    "key": null,
+    "closedAt": 1796167229357,
+    "created": 1796166794199
+   },
+   {
+    "chatId": "9c641672",
+    "ticket": 138,
+    "title": "Review: iOS-style clip selection and trim handles",
+    "key": null,
+    "closedAt": 1796167984353,
+    "created": 1796167818627
+   },
+   {
+    "chatId": "440a5600",
+    "ticket": 139,
+    "title": "Select all and drag all clips",
+    "key": null,
+    "closedAt": 1796339794517,
+    "created": 1796168107919
+   },
+   {
+    "chatId": "7a52e689",
+    "ticket": 140,
+    "title": "Add panel in left sidebar",
+    "key": null,
+    "closedAt": 1796339795000,
+    "created": 1796168361556
+   },
+   {
+    "chatId": "ba282a2b",
+    "ticket": 141,
+    "title": "Review: combined result on main",
+    "key": null,
+    "closedAt": 1796294381458,
+    "created": 1796169129924
+   },
+   {
+    "chatId": "cddcf6b6",
+    "ticket": 142,
+    "title": "Review: Select all and drag all clips",
+    "key": null,
+    "closedAt": 1796294381459,
+    "created": 1796169188746
+   },
+   {
+    "chatId": "e2d63664",
+    "ticket": 143,
+    "title": "Fix main: parity test, iCloud saves",
+    "key": null,
+    "closedAt": 1796339795214,
+    "created": 1796176223204
+   },
+   {
+    "chatId": "189d2fac",
+    "ticket": 144,
+    "title": "Review: Select all and drag all clips",
+    "key": null,
+    "closedAt": 1796294381461,
+    "created": 1796177878985
+   },
+   {
+    "chatId": "ef25d631",
+    "ticket": 145,
+    "title": "Review: combined result on main",
+    "key": null,
+    "closedAt": 1796294381462,
+    "created": 1796202006249
+   },
+   {
+    "chatId": "d9f774b0",
+    "ticket": 146,
+    "title": "Mac TestFlight build 318",
+    "key": null,
+    "closedAt": 1796339795583,
+    "created": 1796202018905
+   },
+   {
+    "chatId": "7e14a901",
+    "ticket": 147,
+    "title": "Mac TestFlight build 319",
+    "key": null,
+    "closedAt": 1796339795836,
+    "created": 1796209187538
+   },
+   {
+    "chatId": "87986feb",
+    "ticket": 102,
+    "title": "New Project window slide-in",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979180687
+   },
+   {
+    "chatId": "b48132c3",
+    "ticket": 103,
+    "title": "Stereo meters and tracked masks",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979195989
+   }
+  ],
+  "superagent": [
+   {
+    "chatId": "98f6a547",
+    "ticket": 263,
+    "title": "Agent card overlay too wide, off screen",
+    "key": null,
+    "closedAt": 1796198630846,
+    "created": 1796166674632
+   },
+   {
+    "chatId": "ae4755f7",
+    "ticket": 287,
+    "title": "iPad Conductor full audit and fix",
+    "key": null,
+    "closedAt": null,
+    "created": 1796250019715
+   },
+   {
+    "chatId": "5de245e7",
+    "ticket": 300,
+    "title": "Agent card lingers when it moves",
+    "key": null,
+    "closedAt": null,
+    "created": 1796316416345
+   },
+   {
+    "chatId": "f2b07a45",
+    "ticket": 302,
+    "title": "Duo agent cards too wide",
+    "key": null,
+    "closedAt": null,
+    "created": 1796321501620
+   },
+   {
+    "chatId": "5c013997",
+    "ticket": 307,
+    "title": "Closed cards miss delete countdown",
+    "key": null,
+    "closedAt": null,
+    "created": 1796370289336
+   },
+   {
+    "chatId": "653a61c1",
+    "ticket": 308,
+    "title": "Agent helps clear unsaved work",
+    "key": null,
+    "closedAt": null,
+    "created": 1796370839384
+   },
+   {
+    "chatId": "1cc30fe3",
+    "ticket": 310,
+    "title": "Real iPad App Store screenshots",
+    "key": null,
+    "closedAt": null,
+    "created": 1796372533113
+   },
+   {
+    "chatId": "ca10a870",
+    "ticket": 311,
+    "title": "Narrow agents column unreadable",
+    "key": null,
+    "closedAt": null,
+    "created": 1796372720692
+   },
+   {
+    "chatId": "7e60d769",
+    "ticket": 319,
+    "title": "README architecture and privacy diagram",
+    "key": null,
+    "closedAt": 1796649608709,
+    "created": 1796633721187
+   },
+   {
+    "chatId": "2d3930fd",
+    "ticket": 320,
+    "title": "End-to-end encrypted phone notifications",
+    "key": null,
+    "closedAt": null,
+    "created": 1796649575033
+   },
+   {
+    "chatId": "7a509a6b",
+    "ticket": 321,
+    "title": "Vague agent titles never get renamed",
+    "key": null,
+    "closedAt": null,
+    "created": 1796649981586
+   },
+   {
+    "chatId": "7a49d0f2",
+    "ticket": 106,
+    "title": "Conductor sidebar own section",
+    "key": null,
+    "closedAt": null,
+    "created": 1795953242669
+   },
+   {
+    "chatId": "9d069f99",
+    "ticket": 107,
+    "title": "Conductor keeps sessions working",
+    "key": null,
+    "closedAt": null,
+    "created": 1795953530151
+   },
+   {
+    "chatId": "a9afeaec",
+    "ticket": 108,
+    "title": "Release next beta",
+    "key": null,
+    "closedAt": null,
+    "created": 1795955514337
+   },
+   {
+    "chatId": "8bd569c3",
+    "ticket": 109,
+    "title": "Conductor message motion",
+    "key": null,
+    "closedAt": null,
+    "created": 1795955548602
+   },
+   {
+    "chatId": "86e55a39",
+    "ticket": 110,
+    "title": "Agent images in Conductor list",
+    "key": null,
+    "closedAt": null,
+    "created": 1795955589065
+   },
+   {
+    "chatId": "ff2f5563",
+    "ticket": 111,
+    "title": "Receipts name the target agent",
+    "key": null,
+    "closedAt": null,
+    "created": 1795956170157
+   },
+   {
+    "chatId": "64bfb3e0",
+    "ticket": 112,
+    "title": "Account switching with Conductor",
+    "key": null,
+    "closedAt": null,
+    "created": 1795956210920
+   },
+   {
+    "chatId": "bb4f3927",
+    "ticket": 113,
+    "title": "Conductor on the iPhone app",
+    "key": null,
+    "closedAt": null,
+    "created": 1795956522317
+   },
+   {
+    "chatId": "f32775da",
+    "ticket": 114,
+    "title": "iPhone transcript jumps on scroll-up",
+    "key": null,
+    "closedAt": null,
+    "created": 1795957744513
+   },
+   {
+    "chatId": "dd8aa971",
+    "ticket": 115,
+    "title": "Fix broken Conductor styling",
+    "key": null,
+    "closedAt": null,
+    "created": 1795958469806
+   },
+   {
+    "chatId": "72f4fb4d",
+    "ticket": 116,
+    "title": "Conductor verifies agents' work",
+    "key": null,
+    "closedAt": null,
+    "created": 1795958530593
+   },
+   {
+    "chatId": "b0c45240",
+    "ticket": 117,
+    "title": "Verify main before next beta",
+    "key": null,
+    "closedAt": null,
+    "created": 1795967580443
+   },
+   {
+    "chatId": "6d6f32b0",
+    "ticket": 118,
+    "title": "Submit iOS build to TestFlight",
+    "key": null,
+    "closedAt": null,
+    "created": 1795971282628
+   },
+   {
+    "chatId": "94c878ac",
+    "ticket": 119,
+    "title": "Agents as separate cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1795974978517
+   },
+   {
+    "chatId": "3b01b7f9",
+    "ticket": 120,
+    "title": "Fix garbled agent transcript view",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975060732
+   },
+   {
+    "chatId": "88f19e2e",
+    "ticket": 121,
+    "title": "Open agent shows it is one of many",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975376375
+   },
+   {
+    "chatId": "b7cff289",
+    "ticket": 122,
+    "title": "Auto-clean old closed agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975430649
+   },
+   {
+    "chatId": "52a78629",
+    "ticket": 123,
+    "title": "Correct unmerged commit counts",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975499282
+   },
+   {
+    "chatId": "95f06a45",
+    "ticket": 124,
+    "title": "Show system notices differently",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975512031
+   },
+   {
+    "chatId": "157552fb",
+    "ticket": 125,
+    "title": "Sidebar shortcut clashes with 1Password",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975660880
+   },
+   {
+    "chatId": "09f91ccb",
+    "ticket": 126,
+    "title": "iPhone Conductor matches new cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975679270
+   },
+   {
+    "chatId": "899f1d29",
+    "ticket": 127,
+    "title": "Bigger project icons in Conductor sidebar",
+    "key": null,
+    "closedAt": null,
+    "created": 1795975877380
+   },
+   {
+    "chatId": "7c36c3f8",
+    "ticket": 128,
+    "title": "Agent questions as clickable options",
+    "key": null,
+    "closedAt": null,
+    "created": 1795976066050
+   },
+   {
+    "chatId": "c510ab1d",
+    "ticket": 129,
+    "title": "Keep Superagent lightweight on CPU",
+    "key": null,
+    "closedAt": null,
+    "created": 1795976356543
+   },
+   {
+    "chatId": "cf31b017",
+    "ticket": 130,
+    "title": "Account switch on usage limit",
+    "key": null,
+    "closedAt": null,
+    "created": 1795976448418
+   },
+   {
+    "chatId": "46cbc3f0",
+    "ticket": 131,
+    "title": "Remove Agents tab from To-dos panel",
+    "key": null,
+    "closedAt": null,
+    "created": 1795976707214
+   },
+   {
+    "chatId": "7e41b10a",
+    "ticket": 132,
+    "title": "Release beta.80",
+    "key": null,
+    "closedAt": null,
+    "created": 1795977157969
+   },
+   {
+    "chatId": "7a3265ac",
+    "ticket": 133,
+    "title": "Next/previous in image viewer",
+    "key": null,
+    "closedAt": null,
+    "created": 1795977418148
+   },
+   {
+    "chatId": "be190fb5",
+    "ticket": 134,
+    "title": "UI/UX polish pass on every screen",
+    "key": null,
+    "closedAt": null,
+    "created": 1795977960280
+   },
+   {
+    "chatId": "b020d05d",
+    "ticket": 135,
+    "title": "Estimated progress per agent",
+    "key": null,
+    "closedAt": null,
+    "created": 1795978107030
+   },
+   {
+    "chatId": "fcb3bcb8",
+    "ticket": 136,
+    "title": "Compact agents column beside browser",
+    "key": null,
+    "closedAt": null,
+    "created": 1795978402450
+   },
+   {
+    "chatId": "619d70f8",
+    "ticket": 137,
+    "title": "Agent status: stop marking unfinished as Done",
+    "key": null,
+    "closedAt": null,
+    "created": 1795978443237
+   },
+   {
+    "chatId": "6e5a26f1",
+    "ticket": 138,
+    "title": "Right topic icon for each agent",
+    "key": null,
+    "closedAt": null,
+    "created": 1795978531200
+   },
+   {
+    "chatId": "58dd4efc",
+    "ticket": 139,
+    "title": "Approval strip shows the command",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979059693
+   },
+   {
+    "chatId": "7b71a37a",
+    "ticket": 140,
+    "title": "No receipt for refused spawns",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979141478
+   },
+   {
+    "chatId": "93e2d90f",
+    "ticket": 141,
+    "title": "Conductor schedules heavy jobs",
+    "key": null,
+    "closedAt": null,
+    "created": 1795979346753
+   },
+   {
+    "chatId": "6a16123c",
+    "ticket": 142,
+    "title": "Clearer \"kept it going\" marker",
+    "key": null,
+    "closedAt": null,
+    "created": 1795980165913
+   },
+   {
+    "chatId": "ce202d0c",
+    "ticket": 143,
+    "title": "Conductor wakes itself on conditions",
+    "key": null,
+    "closedAt": null,
+    "created": 1795980570353
+   },
+   {
+    "chatId": "18a86c1f",
+    "ticket": 144,
+    "title": "Remove stray header buttons",
+    "key": null,
+    "closedAt": null,
+    "created": 1795980619076
+   },
+   {
+    "chatId": "589ce7e4",
+    "ticket": 145,
+    "title": "Cleanup scan: cheap and test-safe",
+    "key": null,
+    "closedAt": null,
+    "created": 1795981223138
+   },
+   {
+    "chatId": "6f93b322",
+    "ticket": 146,
+    "title": "TestFlight build with scroll fix",
+    "key": null,
+    "closedAt": null,
+    "created": 1795982589378
+   },
+   {
+    "chatId": "04c5d945",
+    "ticket": 147,
+    "title": "iPhone: Conductor above Pinned",
+    "key": null,
+    "closedAt": null,
+    "created": 1795982667310
+   },
+   {
+    "chatId": "a1500f6f",
+    "ticket": 148,
+    "title": "Foldable: Conductor split view",
+    "key": null,
+    "closedAt": null,
+    "created": 1795983310958
+   },
+   {
+    "chatId": "c6378401",
+    "ticket": 149,
+    "title": "Verify main for beta.81",
+    "key": null,
+    "closedAt": null,
+    "created": 1795984216122
+   },
+   {
+    "chatId": "742befd6",
+    "ticket": 150,
+    "title": "Verify main for beta.81 (retry)",
+    "key": null,
+    "closedAt": null,
+    "created": 1795985847684
+   },
+   {
+    "chatId": "dd39f557",
+    "ticket": 151,
+    "title": "Restore account pill, fix double receipt",
+    "key": null,
+    "closedAt": null,
+    "created": 1795985917555
+   },
+   {
+    "chatId": "57bec133",
+    "ticket": 152,
+    "title": "Fix stale Conductor e2e specs and lint",
+    "key": null,
+    "closedAt": null,
+    "created": 1795985924156
+   },
+   {
+    "chatId": "b0e14921",
+    "ticket": 153,
+    "title": "Advanced scan on click, honest progress",
+    "key": null,
+    "closedAt": null,
+    "created": 1795985929098
+   },
+   {
+    "chatId": "21b29509",
+    "ticket": 154,
+    "title": "Release beta.81 now",
+    "key": null,
+    "closedAt": null,
+    "created": 1795986567692
+   },
+   {
+    "chatId": "ba2a5a1f",
+    "ticket": 155,
+    "title": "Instant clicks between Conductor and agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1795986631885
+   },
+   {
+    "chatId": "46536f0c",
+    "ticket": 156,
+    "title": "Needs you only with an action",
+    "key": null,
+    "closedAt": null,
+    "created": 1795987657225
+   },
+   {
+    "chatId": "37d34a40",
+    "ticket": 157,
+    "title": "Conductor leftovers from review",
+    "key": null,
+    "closedAt": null,
+    "created": 1795987728310
+   },
+   {
+    "chatId": "5189cac4",
+    "ticket": null,
+    "title": "Compact cards, account follows Conductor",
+    "key": null,
+    "closedAt": null,
+    "created": 1795987879711
+   },
+   {
+    "chatId": "61038a85",
+    "ticket": 159,
+    "title": "Nicer load status line",
+    "key": null,
+    "closedAt": null,
+    "created": 1795987930357
+   },
+   {
+    "chatId": "5c5171e9",
+    "ticket": 160,
+    "title": "Animate agent list changes",
+    "key": null,
+    "closedAt": null,
+    "created": 1795988018626
+   },
+   {
+    "chatId": "388702b6",
+    "ticket": 161,
+    "title": "Main process CPU with live agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1795988282307
+   },
+   {
+    "chatId": "1bd721bb",
+    "ticket": null,
+    "title": "Agent list filter segments",
+    "key": null,
+    "closedAt": null,
+    "created": 1795988357644
+   },
+   {
+    "chatId": "a40c6798",
+    "ticket": 163,
+    "title": "Redesign collapsed agents strip",
+    "key": null,
+    "closedAt": null,
+    "created": 1795989923644
+   },
+   {
+    "chatId": "9ce13062",
+    "ticket": 164,
+    "title": "Loosen build-slot and load limits",
+    "key": null,
+    "closedAt": null,
+    "created": 1795992237612
+   },
+   {
+    "chatId": "6820b39c",
+    "ticket": 165,
+    "title": "Card details show real progress",
+    "key": null,
+    "closedAt": null,
+    "created": 1795993187547
+   },
+   {
+    "chatId": "112664af",
+    "ticket": 166,
+    "title": "Release beta.82",
+    "key": null,
+    "closedAt": null,
+    "created": 1795998011111
+   },
+   {
+    "chatId": "8fc37499",
+    "ticket": 167,
+    "title": "Design review for beta.83",
+    "key": null,
+    "closedAt": null,
+    "created": 1796000063662
+   },
+   {
+    "chatId": "ea24ece0",
+    "ticket": 168,
+    "title": "Tappable ask blocks on iPhone",
+    "key": null,
+    "closedAt": null,
+    "created": 1796023848093
+   },
+   {
+    "chatId": "880fd5df",
+    "ticket": 169,
+    "title": "Stray moving dot after replies",
+    "key": null,
+    "closedAt": null,
+    "created": 1796023903576
+   },
+   {
+    "chatId": "25b7bb8b",
+    "ticket": 170,
+    "title": "Keyboard stays up after leaving agent",
+    "key": null,
+    "closedAt": null,
+    "created": 1796023930820
+   },
+   {
+    "chatId": "a8e6a8b2",
+    "ticket": null,
+    "title": "Conductor replies vanish on return",
+    "key": null,
+    "closedAt": null,
+    "created": 1796024068034
+   },
+   {
+    "chatId": "4ed54e3b",
+    "ticket": null,
+    "title": "iPhone image attachments missing",
+    "key": null,
+    "closedAt": null,
+    "created": 1796024104673
+   },
+   {
+    "chatId": "1134abf5",
+    "ticket": null,
+    "title": "iPhone scroll-up jump, real fix",
+    "key": null,
+    "closedAt": null,
+    "created": 1796024177865
+   },
+   {
+    "chatId": "26702117",
+    "ticket": null,
+    "title": "iPhone Conductor looks like desktop",
+    "key": null,
+    "closedAt": null,
+    "created": 1796024509108
+   },
+   {
+    "chatId": "6cf6fa08",
+    "ticket": null,
+    "title": "Polish beta.83 review defects",
+    "key": null,
+    "closedAt": null,
+    "created": 1796024617161
+   },
+   {
+    "chatId": "5414c149",
+    "ticket": 176,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796026584526
+   },
+   {
+    "chatId": "dffff1b2",
+    "ticket": null,
+    "title": "Set agent state by hand",
+    "key": null,
+    "closedAt": null,
+    "created": 1796027055079
+   },
+   {
+    "chatId": "9287fcbc",
+    "ticket": null,
+    "title": "Free resources when agents finish",
+    "key": null,
+    "closedAt": null,
+    "created": 1796027088725
+   },
+   {
+    "chatId": "5187aae4",
+    "ticket": null,
+    "title": "Agents view flashing",
+    "key": null,
+    "closedAt": null,
+    "created": 1796027215413
+   },
+   {
+    "chatId": "64ebbcff",
+    "ticket": 180,
+    "title": "Release beta.83",
+    "key": null,
+    "closedAt": null,
+    "created": 1796029399804
+   },
+   {
+    "chatId": "93fb87d5",
+    "ticket": 181,
+    "title": "Calmer Conductor sidebar rows",
+    "key": null,
+    "closedAt": null,
+    "created": 1796034745550
+   },
+   {
+    "chatId": "00ea8e37",
+    "ticket": 182,
+    "title": "Conductor messages replay animation",
+    "key": null,
+    "closedAt": null,
+    "created": 1796035004943
+   },
+   {
+    "chatId": "e0163c23",
+    "ticket": 183,
+    "title": "Landing hero: Conductor animation",
+    "key": null,
+    "closedAt": null,
+    "created": 1796035198915
+   },
+   {
+    "chatId": "f9576c5a",
+    "ticket": 184,
+    "title": "Switch accounts without asking",
+    "key": null,
+    "closedAt": null,
+    "created": 1796035392378
+   },
+   {
+    "chatId": "7c0acf27",
+    "ticket": null,
+    "title": "Smarter Conductor behaviour",
+    "key": null,
+    "closedAt": null,
+    "created": 1796035465238
+   },
+   {
+    "chatId": "c05f035a",
+    "ticket": 186,
+    "title": "Split view chats missing",
+    "key": null,
+    "closedAt": null,
+    "created": 1796036314934
+   },
+   {
+    "chatId": "5397c051",
+    "ticket": null,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796037124404
+   },
+   {
+    "chatId": "22f3bbda",
+    "ticket": 188,
+    "title": "Subtler, shorter resize divider",
+    "key": null,
+    "closedAt": null,
+    "created": 1796037598053
+   },
+   {
+    "chatId": "1b323bd1",
+    "ticket": 189,
+    "title": "Release beta.84",
+    "key": null,
+    "closedAt": null,
+    "created": 1796042035371
+   },
+   {
+    "chatId": "2ba9dc45",
+    "ticket": 190,
+    "title": "Clean up agent folders completely",
+    "key": null,
+    "closedAt": null,
+    "created": 1796043055921
+   },
+   {
+    "chatId": "dc0a083d",
+    "ticket": 191,
+    "title": "Report finished agents unasked",
+    "key": null,
+    "closedAt": null,
+    "created": 1796043215617
+   },
+   {
+    "chatId": "40179908",
+    "ticket": 192,
+    "title": "Sidebar Conductor rows as cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796043978247
+   },
+   {
+    "chatId": "c30c0fa2",
+    "ticket": 193,
+    "title": "Release beta.85",
+    "key": null,
+    "closedAt": null,
+    "created": 1796045074257
+   },
+   {
+    "chatId": "82242d2f",
+    "ticket": 194,
+    "title": "Spine line when scrolling",
+    "key": null,
+    "closedAt": null,
+    "created": 1796052111257
+   },
+   {
+    "chatId": "62fd27eb",
+    "ticket": 195,
+    "title": "Settings Agents view redesign",
+    "key": null,
+    "closedAt": null,
+    "created": 1796052189934
+   },
+   {
+    "chatId": "1671ef7b",
+    "ticket": 196,
+    "title": "Finished agents still not reported",
+    "key": null,
+    "closedAt": null,
+    "created": 1796052906453
+   },
+   {
+    "chatId": "f9e9f521",
+    "ticket": 197,
+    "title": "Working agent labelled Waiting",
+    "key": null,
+    "closedAt": null,
+    "created": 1796053794702
+   },
+   {
+    "chatId": "04b9962b",
+    "ticket": 198,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796055303748
+   },
+   {
+    "chatId": "f9db2d08",
+    "ticket": 199,
+    "title": "Agent card toolbar icons unclear",
+    "key": null,
+    "closedAt": null,
+    "created": 1796056408481
+   },
+   {
+    "chatId": "2cdc7c55",
+    "ticket": 200,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796058932769
+   },
+   {
+    "chatId": "3f8cf5a0",
+    "ticket": 201,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796059716090
+   },
+   {
+    "chatId": "17a6bbb0",
+    "ticket": 202,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796060580409
+   },
+   {
+    "chatId": "a12bd0e7",
+    "ticket": 203,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796063381783
+   },
+   {
+    "chatId": "abf0c21f",
+    "ticket": 204,
+    "title": "Simulator shutdown without asking",
+    "key": null,
+    "closedAt": null,
+    "created": 1796065178252
+   },
+   {
+    "chatId": "444356ca",
+    "ticket": 205,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796073089517
+   },
+   {
+    "chatId": "208e6247",
+    "ticket": 206,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796073313914
+   },
+   {
+    "chatId": "fd994a0a",
+    "ticket": 207,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796073366684
+   },
+   {
+    "chatId": "510088a5",
+    "ticket": 208,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796074271097
+   },
+   {
+    "chatId": "1ecbdc1b",
+    "ticket": 209,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796074371467
+   },
+   {
+    "chatId": "b568e914",
+    "ticket": 210,
+    "title": "Agent number on compact cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796077766670
+   },
+   {
+    "chatId": "db26fdb9",
+    "ticket": 211,
+    "title": "Open Conductor at the bottom",
+    "key": null,
+    "closedAt": null,
+    "created": 1796077929022
+   },
+   {
+    "chatId": "6a85695b",
+    "ticket": 212,
+    "title": "Sync answered asks to Conductor chat",
+    "key": null,
+    "closedAt": null,
+    "created": 1796078283526
+   },
+   {
+    "chatId": "6ab0045e",
+    "ticket": 213,
+    "title": "Measure Conductor token use",
+    "key": null,
+    "closedAt": null,
+    "created": 1796078426419
+   },
+   {
+    "chatId": "e91bdc38",
+    "ticket": null,
+    "title": "Hide heartbeat messages from chat",
+    "key": null,
+    "closedAt": null,
+    "created": 1796080362903
+   },
+   {
+    "chatId": "70f30112",
+    "ticket": 215,
+    "title": "Focus message box on Conductor open",
+    "key": null,
+    "closedAt": null,
+    "created": 1796111450468
+   },
+   {
+    "chatId": "28642e75",
+    "ticket": 216,
+    "title": "Keyboard shortcuts for Conductor",
+    "key": null,
+    "closedAt": null,
+    "created": 1796111469148
+   },
+   {
+    "chatId": "6a1db76d",
+    "ticket": 217,
+    "title": "Conductor landing video",
+    "key": null,
+    "closedAt": null,
+    "created": 1796111584916
+   },
+   {
+    "chatId": "3aa697c5",
+    "ticket": 218,
+    "title": "Wispr Flow-style dictation",
+    "key": null,
+    "closedAt": null,
+    "created": 1796111916193
+   },
+   {
+    "chatId": "5cbd186e",
+    "ticket": null,
+    "title": "Release beta.87 and TestFlight 233",
+    "key": null,
+    "closedAt": null,
+    "created": 1796111961901
+   },
+   {
+    "chatId": "4e8cd30a",
+    "ticket": null,
+    "title": "Stop false Done on agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1796112008895
+   },
+   {
+    "chatId": "da885666",
+    "ticket": 221,
+    "title": "Release beta.87 and TestFlight 233",
+    "key": null,
+    "closedAt": null,
+    "created": 1796112041827
+   },
+   {
+    "chatId": "cc4b95f1",
+    "ticket": null,
+    "title": "Collapse question card on desktop",
+    "key": null,
+    "closedAt": null,
+    "created": 1796112328034
+   },
+   {
+    "chatId": "b8455d0f",
+    "ticket": null,
+    "title": "Custom Conductor rules",
+    "key": null,
+    "closedAt": null,
+    "created": 1796112713761
+   },
+   {
+    "chatId": "9e3c4698",
+    "ticket": null,
+    "title": "Simplify landing page",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113096520
+   },
+   {
+    "chatId": "45a37402",
+    "ticket": null,
+    "title": "Thumbnail row on agent cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113292537
+   },
+   {
+    "chatId": "ee3e7dbe",
+    "ticket": null,
+    "title": "Sort agents newest first",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113384176
+   },
+   {
+    "chatId": "a2b1d704",
+    "ticket": null,
+    "title": "Calm agent card hover toolbar",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113423329
+   },
+   {
+    "chatId": "e8b77955",
+    "ticket": null,
+    "title": "Research: native macOS rewrite",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113462407
+   },
+   {
+    "chatId": "82946b82",
+    "ticket": null,
+    "title": "Mac load indicator in title bar",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113502288
+   },
+   {
+    "chatId": "66e7e589",
+    "ticket": null,
+    "title": "Approval strip above message box",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113523426
+   },
+   {
+    "chatId": "ec03eaf1",
+    "ticket": null,
+    "title": "Redesign opened-agent fleet strip",
+    "key": null,
+    "closedAt": null,
+    "created": 1796113910484
+   },
+   {
+    "chatId": "14ffb7cd",
+    "ticket": null,
+    "title": "Reorder Conductors in sidebar",
+    "key": null,
+    "closedAt": null,
+    "created": 1796114623696
+   },
+   {
+    "chatId": "138ef066",
+    "ticket": 233,
+    "title": "Cut CPU from parallel agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1796114772384
+   },
+   {
+    "chatId": "feed4cc1",
+    "ticket": null,
+    "title": "Statistics section in Settings",
+    "key": null,
+    "closedAt": null,
+    "created": 1796114842746
+   },
+   {
+    "chatId": "06767757",
+    "ticket": null,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796115742335
+   },
+   {
+    "chatId": "274433cc",
+    "ticket": 236,
+    "title": "Review combined Conductor UI on main",
+    "key": null,
+    "closedAt": null,
+    "created": 1796119288140
+   },
+   {
+    "chatId": "c03a0945",
+    "ticket": null,
+    "title": "Cut RAM and disk use",
+    "key": null,
+    "closedAt": null,
+    "created": 1796119703890
+   },
+   {
+    "chatId": "5940228a",
+    "ticket": 238,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796120205294
+   },
+   {
+    "chatId": "e36d694e",
+    "ticket": 239,
+    "title": "Sleep idle agents to free RAM",
+    "key": null,
+    "closedAt": null,
+    "created": 1796120670853
+   },
+   {
+    "chatId": "5036e68a",
+    "ticket": 240,
+    "title": "Mockup: agent header joined to chat",
+    "key": null,
+    "closedAt": null,
+    "created": 1796121013472
+   },
+   {
+    "chatId": "8594f86d",
+    "ticket": 241,
+    "title": "Submit iOS app to App Store review",
+    "key": null,
+    "closedAt": null,
+    "created": 1796121161463
+   },
+   {
+    "chatId": "6ba4e6cf",
+    "ticket": 242,
+    "title": "Show images inside ask cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796121265740
+   },
+   {
+    "chatId": "3480945a",
+    "ticket": 243,
+    "title": "Mini running strip on agent cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796122276013
+   },
+   {
+    "chatId": "1fc717cd",
+    "ticket": null,
+    "title": "Remove ticket pill from sidebar cards",
+    "key": null,
+    "closedAt": null,
+    "created": 1796122695614
+   },
+   {
+    "chatId": "7003c1e1",
+    "ticket": 245,
+    "title": "Re-review main before beta.89",
+    "key": null,
+    "closedAt": null,
+    "created": 1796122753189
+   },
+   {
+    "chatId": "24d16193",
+    "ticket": 246,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796127992007
+   },
+   {
+    "chatId": "3fba8109",
+    "ticket": 247,
+    "title": "Stop auto-continue answering asks",
+    "key": null,
+    "closedAt": null,
+    "created": 1796130582936
+   },
+   {
+    "chatId": "932df0b1",
+    "ticket": 248,
+    "title": "Release desktop beta.89",
+    "key": null,
+    "closedAt": null,
+    "created": 1796131097328
+   },
+   {
+    "chatId": "cda571d1",
+    "ticket": 249,
+    "title": "Remove a Conductor from a project",
+    "key": null,
+    "closedAt": null,
+    "created": 1796131216133
+   },
+   {
+    "chatId": "60425753",
+    "ticket": null,
+    "title": "Custom agent groups by Conductor",
+    "key": null,
+    "closedAt": null,
+    "created": 1796132554153
+   },
+   {
+    "chatId": "395988f3",
+    "ticket": null,
+    "title": "Sidebar card: state only",
+    "key": null,
+    "closedAt": null,
+    "created": 1796133527061
+   },
+   {
+    "chatId": "284dc005",
+    "ticket": 252,
+    "title": "Mockup: aligned progress bars",
+    "key": null,
+    "closedAt": null,
+    "created": 1796133720568
+   },
+   {
+    "chatId": "28980b60",
+    "ticket": 253,
+    "title": "Release desktop beta.90",
+    "key": null,
+    "closedAt": null,
+    "created": 1796137022413
+   },
+   {
+    "chatId": "4268cd85",
+    "ticket": 254,
+    "title": "Introduce Conductor in onboarding",
+    "key": null,
+    "closedAt": null,
+    "created": 1796137158209
+   },
+   {
+    "chatId": "a91a111d",
+    "ticket": 255,
+    "title": "Delete card: ignore others' unsaved edits",
+    "key": null,
+    "closedAt": null,
+    "created": 1796137207665
+   },
+   {
+    "chatId": "874e72e0",
+    "ticket": 256,
+    "title": "Hover peek for one-line agent rows",
+    "key": null,
+    "closedAt": null,
+    "created": 1796137554401
+   },
+   {
+    "chatId": "724666d3",
+    "ticket": 257,
+    "title": "Fix \"Tasks done today\" count",
+    "key": null,
+    "closedAt": null,
+    "created": 1796140172947
+   },
+   {
+    "chatId": "d84489ac",
+    "ticket": 258,
+    "title": "Structured agent status, hide reminder",
+    "key": null,
+    "closedAt": null,
+    "created": 1796140282888
+   },
+   {
+    "chatId": "1a4a6cfb",
+    "ticket": 259,
+    "title": "Superagent browser as default",
+    "key": null,
+    "closedAt": null,
+    "created": 1796140519302
+   },
+   {
+    "chatId": "d26d3741",
+    "ticket": 260,
+    "title": "Audit and improve Statistics",
+    "key": null,
+    "closedAt": null,
+    "created": 1796140542691
+   },
+   {
+    "chatId": "6b4bf819",
+    "ticket": 261,
+    "title": "Project name and icon in Conductor header",
+    "key": null,
+    "closedAt": null,
+    "created": 1796149517043
+   },
+   {
+    "chatId": "4596e999",
+    "ticket": 262,
+    "title": "Waiting list: only real waits",
+    "key": null,
+    "closedAt": null,
+    "created": 1796162459028
+   },
+   {
+    "chatId": "9c7f6225",
+    "ticket": 264,
+    "title": "README: Conductor section with screenshot",
+    "key": null,
+    "closedAt": null,
+    "created": 1796168042134
+   },
+   {
+    "chatId": "0982eda2",
+    "ticket": 265,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796195043483
+   },
+   {
+    "chatId": "de427b2b",
+    "ticket": 266,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796197230852
+   },
+   {
+    "chatId": "e6c2f534",
+    "ticket": 267,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796197264675
+   },
+   {
+    "chatId": "45236b84",
+    "ticket": 268,
+    "title": "Held spawn creates duplicate agent",
+    "key": null,
+    "closedAt": null,
+    "created": 1796199308052
+   },
+   {
+    "chatId": "be9bdd59",
+    "ticket": 269,
+    "title": "Conductor clears finished agents itself",
+    "key": null,
+    "closedAt": null,
+    "created": 1796205466810
+   },
+   {
+    "chatId": "c4733e5d",
+    "ticket": 270,
+    "title": "Compact agents column: new progress pill",
+    "key": null,
+    "closedAt": null,
+    "created": 1796205798893
+   },
+   {
+    "chatId": "aac80dd3",
+    "ticket": 271,
+    "title": "Agent limit follows Mac load",
+    "key": null,
+    "closedAt": null,
+    "created": 1796206034263
+   },
+   {
+    "chatId": "23eb5c19",
+    "ticket": 272,
+    "title": "Stop relaying stale agent questions",
+    "key": null,
+    "closedAt": null,
+    "created": 1796206749880
+   },
+   {
+    "chatId": "e1033261",
+    "ticket": 273,
+    "title": "Routines switch account on limit",
+    "key": null,
+    "closedAt": null,
+    "created": 1796206811061
+   },
+   {
+    "chatId": "dc57f986",
+    "ticket": 274,
+    "title": "Conductor icon and leader character",
+    "key": null,
+    "closedAt": null,
+    "created": 1796209251288
+   },
+   {
+    "chatId": "9916c000",
+    "ticket": 275,
+    "title": "Delete agent from its card",
+    "key": null,
+    "closedAt": null,
+    "created": 1796209716291
+   },
+   {
+    "chatId": "dce3a584",
+    "ticket": 276,
+    "title": "Release desktop beta.92",
+    "key": null,
+    "closedAt": null,
+    "created": 1796210591126
+   },
+   {
+    "chatId": "bb95a5a4",
+    "ticket": 277,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796214154919
+   },
+   {
+    "chatId": "d09a3c6e",
+    "ticket": 278,
+    "title": "Favorites section in sidebar",
+    "key": null,
+    "closedAt": null,
+    "created": 1796222559936
+   },
+   {
+    "chatId": "d448016f",
+    "ticket": 279,
+    "title": "Forward images to agents as attachments",
+    "key": null,
+    "closedAt": null,
+    "created": 1796223114657
+   },
+   {
+    "chatId": "e975e0ab",
+    "ticket": 280,
+    "title": "Cmd-K shows Conductors and agents",
+    "key": null,
+    "closedAt": null,
+    "created": 1796223139822
+   },
+   {
+    "chatId": "d98f30cc",
+    "ticket": 281,
+    "title": "Browser fit option: responsive, not scaled",
+    "key": null,
+    "closedAt": null,
+    "created": 1796224784036
+   },
+   {
+    "chatId": "7d32c881",
+    "ticket": 282,
+    "title": "Release desktop beta.93",
+    "key": null,
+    "closedAt": null,
+    "created": 1796225837763
+   },
+   {
+    "chatId": "7fe4357c",
+    "ticket": 283,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796243946982
+   },
+   {
+    "chatId": "f7ce739b",
+    "ticket": 284,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796244353775
+   },
+   {
+    "chatId": "26b7c834",
+    "ticket": 285,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796245959755
+   },
+   {
+    "chatId": "a14db08c",
+    "ticket": 286,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796248200703
+   },
+   {
+    "chatId": "2d4ea13e",
+    "ticket": 288,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796251601521
+   },
+   {
+    "chatId": "bdba6cf2",
+    "ticket": 289,
+    "title": "TestFlight upload: iPad audit fixes",
+    "key": null,
+    "closedAt": null,
+    "created": 1796291962833
+   },
+   {
+    "chatId": "3579a984",
+    "ticket": 290,
+    "title": "Release desktop beta.94",
+    "key": null,
+    "closedAt": null,
+    "created": 1796294451297
+   },
+   {
+    "chatId": "b552a14d",
+    "ticket": 291,
+    "title": "Closed agents show auto-delete countdown",
+    "key": null,
+    "closedAt": null,
+    "created": 1796294472046
+   },
+   {
+    "chatId": "4ab93c2b",
+    "ticket": 292,
+    "title": "Expired login: ask, help, resume",
+    "key": null,
+    "closedAt": null,
+    "created": 1796300316428
+   },
+   {
+    "chatId": "3cd52144",
+    "ticket": null,
+    "title": "Statistics: project icons, richer rows",
+    "key": null,
+    "closedAt": null,
+    "created": 1796300698080
+   },
+   {
+    "chatId": "7b9d1f17",
+    "ticket": 294,
+    "title": "Memory gate counts reclaimable RAM",
+    "key": null,
+    "closedAt": null,
+    "created": 1796300766389
+   },
+   {
+    "chatId": "3d42f74d",
+    "ticket": 295,
+    "title": "Fuzzy agent search",
+    "key": null,
+    "closedAt": null,
+    "created": 1796300985192
+   },
+   {
+    "chatId": "17eb1734",
+    "ticket": 296,
+    "title": "Stopped section connector looks boxed",
+    "key": null,
+    "closedAt": null,
+    "created": 1796307310729
+   },
+   {
+    "chatId": "1f966e93",
+    "ticket": 297,
+    "title": "Report pictures vanish after cleanup",
+    "key": null,
+    "closedAt": null,
+    "created": 1796309995816
+   },
+   {
+    "chatId": "ee2c9ae5",
+    "ticket": 298,
+    "title": "Release desktop beta.95",
+    "key": null,
+    "closedAt": null,
+    "created": 1796311295230
+   },
+   {
+    "chatId": "9db1dc5c",
+    "ticket": 299,
+    "title": "TestFlight 238 upload",
+    "key": null,
+    "closedAt": null,
+    "created": 1796311299238
+   },
+   {
+    "chatId": "29d2f80b",
+    "ticket": 301,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796318409926
+   },
+   {
+    "chatId": "8a0b6bfa",
+    "ticket": 303,
+    "title": "",
+    "key": null,
+    "closedAt": null,
+    "created": 1796322475216
+   },
+   {
+    "chatId": "8d7f78d3",
+    "ticket": 304,
+    "title": "Stable 2.1.3 and reply to issue 2",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327587443
+   },
+   {
+    "chatId": "a9ef3890",
+    "ticket": 305,
+    "title": "iOS new version to App Store review",
+    "key": null,
+    "closedAt": null,
+    "created": 1796327598409
+   },
+   {
+    "chatId": "05759dee",
+    "ticket": 306,
+    "title": "iOS README fresh screenshots",
+    "key": null,
+    "closedAt": null,
+    "created": 1796328611125
+   },
+   {
+    "chatId": "0453f1f1",
+    "ticket": 309,
+    "title": "Release desktop beta.96",
+    "key": null,
+    "closedAt": null,
+    "created": 1796372456455
+   },
+   {
+    "chatId": "d3b8ebeb",
+    "ticket": 312,
+    "title": "Stale questions stay in Needs you",
+    "key": null,
+    "closedAt": null,
+    "created": 1796381953146
+   },
+   {
+    "chatId": "9dae5bc6",
+    "ticket": 313,
+    "title": "Make /compact work in the Conductor",
+    "key": null,
+    "closedAt": null,
+    "created": 1796394929023
+   },
+   {
+    "chatId": "109a780c",
+    "ticket": 314,
+    "title": "Tapped answer counts as the person's go",
+    "key": null,
+    "closedAt": null,
+    "created": 1796394974084
+   },
+   {
+    "chatId": "1c8d8cd0",
+    "ticket": 315,
+    "title": "Release desktop 2.1.4-beta.2",
+    "key": null,
+    "closedAt": null,
+    "created": 1796554663507
+   },
+   {
+    "chatId": "e47d0869",
+    "ticket": 316,
+    "title": "Never auto-close agents with unsaved work",
+    "key": null,
+    "closedAt": null,
+    "created": 1796554685226
+   },
+   {
+    "chatId": "84e9937c",
+    "ticket": 317,
+    "title": "Composer buttons show hotkeys on hover",
+    "key": null,
+    "closedAt": null,
+    "created": 1796632690344
+   },
+   {
+    "chatId": "0819dfc2",
+    "ticket": 318,
+    "title": "iOS 1.0.6 build and App Store review",
+    "key": null,
+    "closedAt": null,
+    "created": 1796632696962
+   }
+  ]
+ },
+ "cases": [
+  {
+   "project": "wepush",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 140,
+   "spawned": "c43c6ef4",
+   "title": "WD-431 WD-434 Check tickets",
+   "task": "The person: \"can u check wd 431 and 434 please\". Read-only status check: change nothing, including the tickets (don't touch status, tags, assignee or dates, and post no comments).\n\nTickets:\n- WD-431: Short-link SSRF fix. Earlier sessions worked on it: \"WD-431 Short-link SSRF fix\".\n- WD-434: Token rotation list. Earlier session: \"WD-434 Token rotation list\".\nFor both, read the Product ticket on portal.wepush.com (API base https://41unxp1wqi.execute-api.eu-west-1.amazonaws.com/dev, header token = wp_token from portal.wepush.com localStorage in the Superagent browser pane): description, comments, attachments and linked branches. Also check memory in ~/HOBBY/wepush and the project's .superagent notes ",
+   "now": 1796223485698,
+   "pending": [
+    {
+     "text": "can u check wd 431 and 434 please",
+     "replyTo": null,
+     "at": 1796223475830,
+     "prevMain": {
+      "text": "Yes, WD-411 is done on prod:\n- **Advertiser app:** live, with the 700 \u20ac minimum for Basic and Advanced and the sliders starting at Any. Checked on the real advertiser.wepush.com.\n- **Server side:** v8.9.84 is on prod, and master equals prod.\n- **Ticket:** not moved to Done yet.\n- **Ingenia test:** the 700 \u20ac fix will be missing there once v8.9.81-rc1 is back for Discovery. To have both on test, WD-",
+      "at": 1796223406340
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 159,
+   "spawned": "bbd241fd",
+   "title": "Health page red reason visible",
+   "task": "The person, about portal.wepush.com/#/health: \"But why it doesnt say what the red bar was?\"\n\nContext:\n- Today Production's last bar on its 24h strip was red (12:34\u201313:04 CET). The cause was 1 of 8 checks failing: \"Login + data: The operation was aborted due to timeout\".\n- That reason only shows after you tap or hover the bar. The person, on his phone, saw red with no explanation.\n- PR #54 (agent #156) already made red slots explain themselves on tap.\n\nTask, in the wepush-portal repo:\n- When any environment has a red or problem bar in its strip, show the reason right on the card without a tap. Under the strip, add a line like \"Last problem 12:34\u201313:04: Login + data timed out (1 of 8 checks) \u00b7 OK again si",
+   "now": 1796213241479,
+   "pending": [
+    {
+     "text": "But why it doesnt say what the red barcwas?",
+     "replyTo": null,
+     "at": 1796213231355,
+     "prevMain": {
+      "text": "Repo tidy sweep (#158) has deleted the merged branches and stale worktrees, as you chose. Two leftovers still need your decision.\n\n```ask\n{\"question\":\"#158 Repo tidy sweep: What should happen with the leftovers that are still open?\",\"multiple\":false,\"next\":\"Do the chosen step, keeping anything with uncommitted changes, then report\",\"options\":[{\"label\":\"Clear the scratch clones\",\"hint\":\"Delete the ",
+      "at": 1796213178208
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 168,
+   "spawned": "e49713c4",
+   "title": "SMP spike claims re-check",
+   "task": "The person wrote a reply to a colleague (Ingenia) about the SMP spike and asked us to \"double triple check\" it before The person writes back himself. Your job is to check every claim in it independently against the raw evidence and to try hard to disprove each one. Do not trust earlier analysis. Work read-only. Contact nobody. Change no tickets.\n\nThe reply text:\n\"Hi a colleague, the spike was our own prod cron c1500.update-socials, not Harvester or outside traffic. It ran from Wed 12-02 08:12 to 12-03 00:28 UTC: ~33k TikTok creators and ~80k SMP calls.\nWhy: on 11-03 a c1500 run hung during the DB outage. The job doesn't allow overlapping runs and has no time limit, so it skipped every run for 15 days. On 11-18 th",
+   "now": 1796291923049,
+   "pending": [
+    {
+     "text": "Hi a colleague, the spike was our own prod cron c1500.update-socials, not Harvester or outside traffic. It ran from Wed 12-02 08:12 to 12-03 00:28 UTC: ~33k TikTok creators and ~80k SMP calls.\n\nWhy: on 11-03 a c1500 run hung during the DB outage. The job doesn't allow overlapping runs and has no time lim",
+     "replyTo": null,
+     "at": 1796291874231,
+     "prevMain": {
+      "text": "It was fixed, the same day. This isn't a new outage. It's a leftover from the 11-03 one.\n\n**What caused it (11-03):** our release v8.6.8 (MR !929) switched on the new-campaign push job (c5100). The job queried every campaign at once, the slow queries piled up, and prod MariaDB ran out of connections from 00:43 to 06:44 UTC.\n\n**The fix:** prod was rolled back at 07:52 UTC the same day. That evening",
+      "at": 1796291829074
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "follow-up",
+   "expect": "strong",
+   "owner": 109,
+   "spawned": "",
+   "title": "WD-79 backend vs store apps",
+   "task": "The person asks: test the new backend (WD-79 Creator Discovery) with the current iOS app from the App Store. Per the rule \"always do Android too\", also test the current Play Store Android app.\n\nContext: the WD-79 prod release is prepared but not released, and it needs The person's go. It contains:\n- DB v8.18.7 (!179)\n- mail v2.1.65 (!69)\n- backend-main v8.9.103 (!1170)\n- admin v8.5.82 (!379)\nIngenia test (pung's env) has had WD-79 rc builds: main v8.9.101-rc1 and admin v8.5.82-rc1. Prod-line tags keep overwriting it, so check what test runs right now. Hetzner dev also carries WD-79. Owner session for WD-79 is #109. Don't message it; just read its branches and patches if you need them. Rule: old store ap",
+   "now": 1796648174751,
+   "pending": [
+    {
+     "text": "and also the new backend (creator discovery) with the current ios app on appstore",
+     "replyTo": null,
+     "at": 1796648161583,
+     "prevMain": {
+      "text": "I've sent this to After-join navigation check (#194). Once the after-join fix works, it will test the exact build that would ship against the backend prod runs today, which doesn't have WD-79 yet. That build is iOS 8.4.0 and Android 8.4.1, plus the fix. It will run login, feed and Invitations, the campaign page, join \u2192 deal, upload, profile and birthday on both apps. It will also list every new AP",
+      "at": 1796648154927
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 109,
+   "spawned": "",
+   "title": "WD-79 independent re-review",
+   "task": "You are an INDEPENDENT REVIEWER of WD-79 Creators discovery, built by agent #109. Never edit its code, never trust its summary, never deploy, tag or release anything, and do not change any Product ticket. End with VERDICT: pass, pass with notes, or fail. For each finding give evidence, severity and a suggested fix.\n\nWhat The person wants: an independent re-check before any prod release. He was angry about a creator card showing \"Standard price \u20ac360\" while the Invite dialog said \"Standard price \u20ac200\" for the same creator.\n\nWhat #109 says:\n- WD-79 is on Ingenia test (backend-main v8.9.101-rc1, admin v8.5.82-rc1).\n- An end-to-end click-through passed: advertiser Discovery \u2192 card \u2192 invite dialog \u2192 Inv",
+   "now": 1796631353462,
+   "pending": [
+    {
+     "text": "how is the independent audit going?",
+     "replyTo": null,
+     "at": 1796631324619,
+     "prevMain": {
+      "text": "I told #109 to keep test offers 3\u20136 on Ingenia test as they are.",
+      "at": 1796631318175
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "mff-landingpage",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 167,
+   "spawned": "ea429e6a",
+   "title": "Toby Ostman missing in Ticket sales",
+   "task": "The person (MOFF back office /admin \u2192 Ticket sales) asks: \"why tobias is not showing up here?\" Earlier today (2 Dec 2026) an agent (#167, \"2 Saturday tickets: Toby Ostman\") issued Toby Ostman 2 free Saturday tickets and The person said \"Send it\" for his ticket email. In Ticket sales \u2192 Orders, with filters Sat + Free and search \"to\", The person sees \"No matches\" (0 of 97 orders). The Sat card says 74/80 with \"4 guest\".\n\nREAD-ONLY investigation first (CLAUDE.md: live system, real data; never alter data without The person's yes):\n1. Find how Tobias's tickets were created (look at git log/history around \"Tobias\" / \"Toby Ostman\", functions/tickets guest-ticket code, admin/src Ticket sales). Were they made as guest tic",
+   "now": 1796210319014,
+   "pending": [
+    {
+     "text": "",
+     "replyTo": null,
+     "at": 1796210309688,
+     "prevMain": {
+      "text": "The list has the **Fri** filter on (next to \"All days\"), so it shows only the 24 orders with a Friday ticket. Tobias's two tickets are for Saturday only, so they're hidden. Click **All days** or **Sat**, or type \"Toby Ostman\" in the search box. His tickets should then appear, and they're among the 4 guest tickets counted on the Saturday card.\n\nIf he still doesn't show with All days, tell me and I'll h",
+      "at": 1796210183499
+     }
+    },
+    {
+     "text": "fuck you",
+     "replyTo": null,
+     "at": 1796210314460,
+     "prevMain": {
+      "text": "The list has the **Fri** filter on (next to \"All days\"), so it shows only the 24 orders with a Friday ticket. Tobias's two tickets are for Saturday only, so they're hidden. Click **All days** or **Sat**, or type \"Toby Ostman\" in the search box. His tickets should then appear, and they're among the 4 guest tickets counted on the Saturday card.\n\nIf he still doesn't show with All days, tell me and I'll h",
+      "at": 1796210183499
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "mff-landingpage",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 138,
+   "spawned": "d3522fc2",
+   "title": "Shop shows all days sold out",
+   "task": "The person's report: the live ticket shop (munichfilmfestival.com, #tickets) shows the festival pass and Fri 4 Dec, Sat 5 Dec and Sun 6 Dec all as SOLD OUT. The person says: \"why is everything sold out?\" and \"not everything is sold out\". Saturday was meant to be sold out (cap now 82), but Fri (cap 100) and Sun (cap 65) were not.\n\nLive fact: GET https://munichfilmfestival.com/api/availability returns days.fri.left 0, sat.left 0, sun.left 0, all open:true.\n\nDo a READ-ONLY investigation, change and deploy NOTHING, send no mail:\n1. Find why fri and sun report left 0. Capacities live in DAYS in functions/tickets/core.js (fri 100, sat 82, sun 65); the inventory documents hold sold/held/open (see createAvailab",
+   "now": 1796333622451,
+   "pending": [
+    {
+     "text": "why is everything sold out?",
+     "replyTo": null,
+     "at": 1796333592205,
+     "prevMain": {
+      "text": "One play per ticket (#215) is built and pushed to the screener branch, not main. An independent reviewer (#216) is checking it now, and I'll show you the screenshots when its verdict comes back. A reviewer who checked #215 first would have caught problems before you restart, so please don't restart the screener yet. Then you'll need one restart for this plus the sound fix.\n\n**What #215 built**\n- T",
+      "at": 1796333513824
+     }
+    },
+    {
+     "text": "not everything is sold out",
+     "replyTo": null,
+     "at": 1796333596722,
+     "prevMain": {
+      "text": "One play per ticket (#215) is built and pushed to the screener branch, not main. An independent reviewer (#216) is checking it now, and I'll show you the screenshots when its verdict comes back. A reviewer who checked #215 first would have caught problems before you restart, so please don't restart the screener yet. Then you'll need one restart for this plus the sound fix.\n\n**What #215 built**\n- T",
+      "at": 1796333513824
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "mff-landingpage",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 127,
+   "spawned": "9ecf733f",
+   "title": "Find more VIPs in party guest list",
+   "task": "The person, about the MOFF festival back office (4\u20136 Dec 2026), says: \"check guest list again, i think theres more people might put name as plus one plus two and there might be some more actress or media or vip\".\n\nGoal: find notable people hidden in our guest data who aren't on the Guests list yet. The Guests list is the team-only list served by the mail function `vips` action from functions/mail/vips/ (vips.json plus photos), with roles VIP / Filmmaker / Actor / Media.\n\nSteps:\n1) Read-only, from a data_copy or read-only Firestore queries, never writing: go through the party invites/RSVPs (event 'opening-2026'), the party sign-ups, the free and guest tickets, and paid orders. Include every name in",
+   "now": 1796166988675,
+   "pending": [
+    {
+     "text": "check guest list again, i think theres more people might put name as plus one plus two and there might be some more actress or media or vip",
+     "replyTo": null,
+     "at": 1796166975977,
+     "prevMain": {
+      "text": "Superagent doesn't let the agent sign in automatically, so the photographer login (#153) couldn't take screenshots of the photographer's live screen. Only that check is missing. The login itself works.\n\n```ask\n{\"question\":\"#153 Photographer login, Guests only: Superagent blocks automated sign-in, so live screenshots of the photographer's screen need you to sign in by hand. How do you want to finis",
+      "at": 1796166688380
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "supercut",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 105,
+   "spawned": "440a5600",
+   "title": "Select all and drag all clips",
+   "task": "Supercut (macOS editor, <path> Start from current local main (91012bf; `git checkout --detach main` if your worktree began on origin/main).\n\nOwner, with two screenshots of the example project's timeline (copy them into .superagent/shots/ first: <path> and paste-1796168094486-1014b635.png): \"uh i still cannot select all and drag all?\" The first picture shows every clip on the main track selected (\u2318A, gold outlines). The owner wants to drag the whole selection left/right (or up to another lane) as one group and it doesn't work (\"still\" = it has been reported before). The second ",
+   "now": 1796168106374,
+   "pending": [
+    {
+     "text": "uh i still cannot select all and drag all?",
+     "replyTo": null,
+     "at": 1796168094397,
+     "prevMain": {
+      "text": "The independent review of the trim-handle redo (#125) came back **FAIL**, but it's an empty fail. The reviewer's build never finished, so it ran no tests, took no screenshots and tried no dragging. It judged only the diff and one picture, which looks like the intended capsule. That was the last review allowed, so there won't be another.\n\nWhat it flagged:\n- **Click zone:** the trim zone grows from ",
+      "at": null
+     }
+    }
+   ],
+   "screenText": [
+    "0'.10\ntr20\n..fljAIll-* ;Lllll.-:\n-TTh Inni\nIIIIIIIW WL IIIIUL ll .11. kn YWUWL JWI\n"
+   ]
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 112,
+   "spawned": "cf31b017",
+   "title": "Account switch on usage limit",
+   "task": "Bug in the Superagent desktop app (repo <path> read CLAUDE.md \"Accounts and connectors\", src/main/accounts.ts, the usage/limit detection, and the recent commit c87a59a6 \"Conductor x accounts: keeper never nudges a turn that ended on the usage-limit message\"). Automatic account switching does not happen when an agent hits its usage limit. Evidence (Read it): /private/tmp/claude-501/-Users-pungme-HOBBY-superagent/eb5cece6-e9bf-4c6e-a524-3a27150d5720/images/37.png: a Conductor worker in the wepush project replies \"You've hit your weekly limit \u00b7 resets Nov 30 at 9pm (Europe/Berlin)\", the user sends \"why was it on? who turned it on?\" and \"continue\" ",
+   "now": 1795976448418,
+   "pending": [
+    {
+     "text": "automatic switching doesnt seem to work?",
+     "replyTo": null,
+     "at": 1795976435004,
+     "prevMain": {
+      "text": "I'll wait. Once the layout fix and the folder cleanup are on main, a reviewer will check the real build in light and dark. After that, I'll cut beta.80 with everything that has landed and send you the version and link. Those agents start again after 9:20pm Berlin time.",
+      "at": 1795976378215
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 114,
+   "spawned": "1134abf5",
+   "title": "iPhone scroll-up jump, real fix",
+   "task": "Bug in the iOS companion app (<path> read CLAUDE.md and PARITY.md). The user wants the iPhone scroll-up jump fixed for real and shipped in TestFlight build 229.\n\nThe bug: in a long chat, scrolling up loads earlier messages (\"Show N earlier messages\" / prepend), and the view jumps. The row the user was reading moves away instead of staying under their eye. An earlier fix (4fa59ca, test PrependKeepsPlaceTests) passed its test but does NOT hold in the real build. The TestFlight agent proved it with before/after screenshots in its folder:\n- <path> (reading",
+   "now": 1796024177865,
+   "pending": [
+    {
+     "text": "Please fix the ios and push to testflight please",
+     "replyTo": null,
+     "at": 1796024162396,
+     "prevMain": {
+      "text": "I opened \"iPhone image attachments missing\" (#172). It's queued and starts once the Mac's load drops (it's still around 350). It will find where the picture gets lost: the picker, sending, delivery to the Mac, or showing it in the chat. Then it fixes it and adds a test.\n\nThere are now five iPhone fixes. They'll take turns on the simulator so the Mac doesn't melt down again: tappable questions (#16",
+      "at": 1796024109137
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 181,
+   "spawned": "40179908",
+   "title": "Sidebar Conductor rows as cards",
+   "task": "Design task in the Superagent desktop app (repo <path> read CLAUDE.md \"Conductor\"). The CONDUCTOR section at the top of the left sidebar was just redesigned (90c7918f, ad4ac920): each project row has its tile, its name, a status line (\"Needs you WD-368 \u2026\" or \"9 waiting\"), a count on the right, and a strip of small agent chips with topic icons and \"+N\".\n\nThe user likes it (\"this is nice\") and now wants it as a card view: \"can we do a design a bit like put it as a card view or something\". Screenshot of the current state: <path> Read it first. Decide the ",
+   "now": 1796043978247,
+   "pending": [
+    {
+     "text": "this is nice but can we do a design a bit like put it as a card view or something",
+     "replyTo": null,
+     "at": 1796043967744,
+     "prevMain": {
+      "text": "Yes, **beta.84 is out**: https://github.com/pungme/superagent-desktop/releases/tag/v2.1.3-beta.84. It was published a few minutes ago, and I should have told you then without you asking. That's exactly the gap #191 is fixing.\n\nIt installs when you restart Superagent. What's in it:\n- **Flashing:** the root fix. Tell me if it comes back after a few hours.\n- **Usage limits:** it switches account auto",
+      "at": 1796043475601
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 191,
+   "spawned": "1671ef7b",
+   "title": "Finished agents still not reported",
+   "task": "Bug in the Superagent desktop app's Conductor (repo <path> read CLAUDE.md \"Conductor\", conductor-tools.ts, and commit 700d0df3 which was meant to make a finished agent wake the Conductor without a saved promise). The user, on beta.85 (which includes 700d0df3), said: \"again things are just stall in conductor mode???? why???\" Screenshot: <path> What happened: agent #195 \"Settings Agents view redesign\" reached Done (pushed f0206f77) but the Conductor chat showed nothing: its last message was still 'sent your screenshot to #195', and the user had to notice",
+   "now": 1796052906453,
+   "pending": [
+    {
+     "text": "again things are just stall in conductor mode???? why???",
+     "replyTo": null,
+     "at": 1796052893120,
+     "prevMain": {
+      "text": "#195 now has your screenshot and the problems I see in it: the dense rows, the clipped \"Used\" circle, the cluttered button cluster and the confusing sign-in text. It will send before and after screenshots when done.",
+      "at": 1796052198286
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 137,
+   "spawned": "4e8cd30a",
+   "title": "Stop false Done on agents",
+   "task": "Bug in the Superagent desktop app's Conductor (repo <path> read CLAUDE.md \"Conductor\" and the shared agent-state function from the earlier \"Working agent labelled Waiting\" fix (c037e34d, 2ec085ea, dcf799f9): states Working / Needs you / Waiting / Later / Done, the DONE / NEEDS YOU / WAITING ON status-line parsing, the stall detector, the finish-report sweep (766aafa9), and how the iOS app (superagent-ios) shows the same states). The user said (voice, cleaned up): \"Did we fix the case where the agent finished its turn but we still mark it as Done? It should be smart enough to know it's not done: it's waiting for the next instruction, or it has a",
+   "now": 1796112008895,
+   "pending": [
+    {
+     "text": "Did we fix the case where when the agent is finished the turn, but then we still like market as done for some reason. So it should be smart enough to know, okay, it's not done. It's like waiting for, you know, next instruction or whatever. Or like they have a question or something like that. Right. ",
+     "replyTo": null,
+     "at": 1796111993700,
+     "prevMain": {
+      "text": "Okay, cutting it now with what's on main. I set up #219 (\"Release beta.87 and TestFlight 233\") for both, so they'll include everything finished so far: the token savings, restart-resume, agent numbers, open-at-bottom, synced answers, quiet check-ins, the hidden account chip, and the iPhone fixes. The message-box focus (#215) and keyboard shortcuts (#216) will go in the next beta.\n\n#219 is queued b",
+      "at": 1796111977175
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "follow-up",
+   "expect": "weak",
+   "owner": 291,
+   "spawned": "5c013997",
+   "title": "Closed cards miss delete countdown",
+   "task": "The person (angry; \"fuck you\") sent a screenshot of the Closed list in the desktop Conductor, in the installed stable 2.1.3, and asks: \"i thought this is showing auto delete in x days???\"\n\nThe screenshot shows the top line \"Closed agents are deleted after 30 days (asks first) \u00b7 Change\". But NONE of the closed cards (#224, #222, #219, #220, #216, #214, #211, #212, #201, #197, #198, #189, #192, #193, #186, #188, #181, #177, #182) shows the quiet word (\"deletes in 5 days\", \"deletes tomorrow\", \"kept: unmerged work\"). The earlier agent shipped this as desktop commit 1ce26a54 (\"Closed agents say when the cleanup deletes them\") and iOS equivalents. It is in 2.1.3. Read that commit and the CLAUDE.md",
+   "now": 1796370289249,
+   "pending": [
+    {
+     "text": "i thought this is showing auto delete in x days???",
+     "replyTo": null,
+     "at": 1796370266030,
+     "prevMain": {
+      "text": "Closed #305 iOS new version to App Store review (done, ships next beta \u00b7 ships next TestFlight). A follow-up reopens it.",
+      "at": 1796339912877
+     }
+    },
+    {
+     "text": "fuck you",
+     "replyTo": null,
+     "at": 1796370269825,
+     "prevMain": {
+      "text": "Closed #305 iOS new version to App Store review (done, ships next beta \u00b7 ships next TestFlight). A follow-up reopens it.",
+      "at": 1796339912877
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "ae1224a4",
+   "title": "Birthday step after social connect",
+   "task": "The person (CTO) asked: \"after the tiktok or social connect right?\" and then \"do it please\". Build a birthday step in creator onboarding, right after the social connect step, so most creators have a birthDate (the Discovery age filter in WD-79 needs it; today birthDate exists only on the profile edit form and in iOS UserProfileService, not in onboarding). Work on Hetzner dev first, on ONE feature branch per repo (the iOS branch must be named feat/...); push right after every commit. Follow the WePush rules in ~/.claude/CLAUDE.md and memory: iOS AND Android (wepush-android and the wepush-creator-manager web, same task); backward compatible backend (additive only, old store apps must keep working, n",
+   "now": 1796372429707,
+   "pending": [
+    {
+     "text": "iOS onboarding steps: The steps are country, \"where did you hear about us\", connect your socials, finish profile and notifications. None of them asks for a birthday or a style.\nBirthday: It is a birthDate field on the profile edit form, on the web version and in the iOS profile service. A creator ha",
+     "replyTo": null,
+     "at": 1796372391337,
+     "prevMain": {
+      "text": "The key comes from Harvester's Supabase project. #109's check used the project `lbugisvvafrhdoyyabtq` and the key file `~/.harvester_supabase_key`, which Supabase rejected with a 401. So that file holds a wrong or expired key. I haven't opened your dashboard, so the exact menu names below are from memory.\n\n1. **Open the project:** In supabase.com, go to Harvester's project, then Project Settings \u2192",
+      "at": 1796372373675
+     }
+    },
+    {
+     "text": "you ahve access to supabase!!!!",
+     "replyTo": "The key comes from Harvester's Supabase project. #109's check used the project `lbugisvvafrhdoyyabtq` and the key file `~/.harvester_supabase_key`, which Supabase rejected with a 401. So that file holds a wrong or expired key. I haven't opened your dashboard, so the exact menu names below are from m",
+     "at": 1796372399619,
+     "prevMain": {
+      "text": "The key comes from Harvester's Supabase project. #109's check used the project `lbugisvvafrhdoyyabtq` and the key file `~/.harvester_supabase_key`, which Supabase rejected with a 401. So that file holds a wrong or expired key. I haven't opened your dashboard, so the exact menu names below are from memory.\n\n1. **Open the project:** In supabase.com, go to Harvester's project, then Project Settings \u2192",
+      "at": 1796372373675
+     }
+    },
+    {
+     "text": "you already fucking have it i htink why are you asking me again and agin",
+     "replyTo": null,
+     "at": 1796372412594,
+     "prevMain": {
+      "text": "The key comes from Harvester's Supabase project. #109's check used the project `lbugisvvafrhdoyyabtq` and the key file `~/.harvester_supabase_key`, which Supabase rejected with a 401. So that file holds a wrong or expired key. I haven't opened your dashboard, so the exact menu names below are from memory.\n\n1. **Open the project:** In supabase.com, go to Harvester's project, then Project Settings \u2192",
+      "at": 1796372373675
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "03d824d2",
+   "title": "WD-470 Check ticket",
+   "task": "The person: \"can you check WD-470?\"\n\n1. Read Product ticket WD-470 on portal.wepush.com: its description, comments, attachments and linked branches. API base: https://41unxp1wqi.execute-api.eu-west-1.amazonaws.com/dev, header `token:` = wp_token from portal.wepush.com localStorage.\n2. Find out where it stands. Has any session, branch, MR or release already done part of it? Check the repos (wepush-backend patches, the web apps, iOS and Android) and Ingenia tags.\n3. If it is a bug report, reproduce it or find the cause from code and logs: OpenObserve sp_prod/sp_test for Ingenia, or Hetzner dev. Read-only on prod.\n4. Report to The person in a few lines:\n   - what the ticket asks\n   - what exists today\n   -",
+   "now": 1796648556199,
+   "pending": [
+    {
+     "text": "can you check WD-470?",
+     "replyTo": null,
+     "at": 1796648550038,
+     "prevMain": {
+      "text": "That's on me. I should have caught earlier that the invite for creators who aren't on WePush was only ever built as far as Hetzner dev.\n\nCreators discovery (WD-79) is now building the rest and putting it on Ingenia test:\n- the real Harvester link-up\n- the Instantly campaign sending the plain-text email you approved\n- the invite page with an \"Open in the WePush app\" button\n- the sign-up tied to the",
+      "at": 1796648498628
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "wepush",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "d25ad4f9",
+   "title": "Creator requests 2.8 s spike",
+   "task": "The person sent a screenshot of the prod health/status page (the portal status page). The panel \"Slowest tenth of creators' requests\" shows 0.1 s for the last 10 min, but a single sharp spike over the 2 s limit with \"24h peak 2.8 s\". On the 24h chart the spike sits about 40% of the way back from \"now\", so roughly 9\u201310 h before 2026-12-03 ~10:00 UTC; derive the exact time yourself from the data that feeds the panel. The person asks: \"what's this?\"\n\nFind out read-only what caused the spike: its exact time and duration, which endpoints were slow, and why. Candidates to rule in or out:\n- the c1500.update-socials SMP wave (12-02 08:12 to 12-03 00:28 UTC; its pod restarted 5 times, possibly out of memory, so ",
+   "now": 1796292430298,
+   "pending": [
+    {
+     "text": "whats this?",
+     "replyTo": null,
+     "at": 1796292418474,
+     "prevMain": {
+      "text": "I had a fresh agent, SMP spike claims re-check (#169), check your message against the raw prod logs and the backend code. The main story holds. These four details were wrong or missing and are fixed below:\n- **Two jobs ran the spike, not one.** The first ran 08:12\u201308:58. The second ran 09:12\u201300:28 and restarted 5 times along the way.\n- **The 80k calls weren't all c1500.** c1500 made ~71k. The rest",
+      "at": null
+     }
+    },
+    {
+     "text": "create a ticket for this",
+     "replyTo": "I had a fresh agent, SMP spike claims re-check (#169), check your message against the raw prod logs and the backend code. The main story holds. These four details were wrong or missing and are fixed below:\n- **Two jobs ran the spike, not one.** The first ran 08:12\u201308:58. The second ran 09:12\u201300:28 a",
+     "at": 1796292423918,
+     "prevMain": {
+      "text": "I had a fresh agent, SMP spike claims re-check (#169), check your message against the raw prod logs and the backend code. The main story holds. These four details were wrong or missing and are fixed below:\n- **Two jobs ran the spike, not one.** The first ran 08:12\u201308:58. The second ran 09:12\u201300:28 and restarted 5 times along the way.\n- **The 80k calls weren't all c1500.** c1500 made ~71k. The rest",
+      "at": null
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "112664af",
+   "title": "Release beta.82",
+   "task": "The user just said \"Yes release please\": this is the explicit go to release 2.1.3-beta.82 of the Superagent desktop app (repo <path> from current origin/main, as a BETA (prerelease), not stable.\n\nMain now has, among others: e39aea19 wires and polish; c6dce9d2 grouped agents strip; e4645ea0 + 185bf77a build-slot gate that no longer makes agents wait on a Mac with room; 20f9adf9 card animations; f35835bf main-process CPU under live load; 9c1c228a agents follow Main's account + compact hero/slim cards with one-place progress; ca9baa6b filter segments; dd116b8b one calm Mac status line; 43f3e423 Needs you only with something to click.\n\nSteps (follo",
+   "now": 1795998011111,
+   "pending": [
+    {
+     "text": "Yes release please",
+     "replyTo": null,
+     "at": 1795998000198,
+     "prevMain": {
+      "text": "Good news on the iPhone side: the TestFlight agent (#146) has uploaded both builds to TestFlight, and Apple is processing them now.\n- **Build 227:** the scroll fix and the Conductor above Pinned.\n- **Build 228:** all of that plus the foldable/iPad split view.\n\nIt skipped three fragile swipe and pinch tests, each with a written reason so they get fixed later. The scroll-fix test passes, with before",
+      "at": 1795997991323
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "superagent",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "45a37402",
+   "title": "Thumbnail row on agent cards",
+   "task": "Design change in the Superagent desktop app's Conductor agents column (repo <path> read CLAUDE.md \"Conductor\" and the earlier \"Agent images in Conductor list\" work). The user sent a crop of an expanded agent card: <path> (\"Agent number on compact cards\", 12% Working, \"#210 \u00b7 43 msgs \u00b7 now\", then one tiny screenshot thumbnail and a \"+7\" squeezed at the end of the meta line). They said: \"we can show thumbnail in the next line so it can show more than 1. only when it is not in the collapsed state\". Change: on expanded (non-collapsed) cards, move the pictur",
+   "now": 1796113292537,
+   "pending": [
+    {
+     "text": "we can show thumbnail in the next line so it can show more than 1. only when it is not in the collapsed state",
+     "replyTo": null,
+     "at": 1796113282175,
+     "prevMain": {
+      "text": "Sent to #210. Each row will read: icon, then a small pill with the ticket key such as WD-299, then the title. The pill will be compact and softly tinted in the agent's colour, with the titles still lined up down the list. Agents without a ticket get their #number in the same pill. It will send before and after crops of your WAITING list in light and dark.",
+      "at": 1796113211879
+     }
+    }
+   ],
+   "screenText": [
+    "Q Agent nurnber on compact cards\n12% \u2022 Working\n#210 43 msgs llOW\n+7\n"
+   ]
+  },
+  {
+   "project": "supercut",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "7e14a901",
+   "title": "Mac TestFlight build 319",
+   "task": "Prepare Mac build 319 from local main (26aaafb). Bump CURRENT_PROJECT_VERSION to 319 in project.yml and twice in Supercut.xcodeproj/project.pbxproj, commit locally (do NOT push to GitHub, do NOT change ticket fields). Then prepare the archive the same way #146 did for 318 (.superagent/archives/Supercut-319.xcarchive) using the App Store Connect key in <path> Do not open any app on the owner's Mac and do not use computer_* tools. Run only targeted checks while iterating; build once at the end. Report the archive path and whether it validated. Do NOT hand it to TestFlight yet: stop and report so the owner can say go.",
+   "now": 1796209186221,
+   "pending": [
+    {
+     "text": "Yes, prepare 319",
+     "replyTo": "Prepare Mac build 319 (adds the Tears of Steel sample)?",
+     "at": 1796209182985,
+     "prevMain": {
+      "text": "317 is the build from before the fixes, so those problems are expected there. The select-all drag, the black block jumping back, the new trim handles and the **+ Add** tab only arrived in **318**.\n\nOpen TestFlight on the Mac and update Supercut to 318. If it shows 318 and you still see a bug, tell me which one and I'll send the agent after it, using your screenshots from last night.\n\nI can't confi",
+      "at": 1796209158132
+     }
+    }
+   ],
+   "screenText": []
+  },
+  {
+   "project": "mff-landingpage",
+   "label": "new topic",
+   "expect": "none",
+   "owner": null,
+   "spawned": "86868fa3",
+   "title": "Saturday sold out Instagram post",
+   "task": "The person (2 Dec 2026): \"create instagram post that we are sold out for sat please\".\n\nContext: MOFF, Fri 4 to Sun 6 Dec 2026, at Neues Rottmann. As of today Saturday (Sat 5 Dec) is SOLD OUT on the live ticket shop, and so is the festival pass, because it needs every day. Friday and Sunday day tickets (\u20ac10) are still on sale at munichfilmfestival.com. Check the live tickets page to confirm before writing the copy.\n\nWhat to make: use the existing Instagram kit in social/instagram (see its README/POSTING-PLAN.md/CALENDAR.md, posts.js, cards.css/cards.js, render scripts; the newest post folders like out/117_2026-12-01_carpe-diem show the format). Make a new post in that same style, numbered and dated",
+   "now": 1796211691714,
+   "pending": [
+    {
+     "text": "create instagram post that we are sold out for sat please",
+     "replyTo": null,
+     "at": 1796211681538,
+     "prevMain": {
+      "text": "Guest tickets now appear in the admin Orders list. The guest tickets agent (#174) deployed it live (hosting and the back-office mail function, from main), so both of today's admin changes are now live.\n\nNeither agent could sign in to the admin, so please open admin \u2192 Ticket sales and check two things:\n- **Orders:** filter Sat + Free, or search \"to\". Toby Ostman should show with his 2 guest tick",
+      "at": null
+     }
+    }
+   ],
+   "screenText": []
+  }
+ ]
+}

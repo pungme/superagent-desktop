@@ -35,8 +35,6 @@ import {
   VERIFY_BRIEF,
   ticketKeyIn,
   TICKET_HANDS_OFF,
-  sessionForTicket,
-  ticketOfNewWork,
   ticketLabel,
   agentKey,
   parseTicketRef,
@@ -304,6 +302,15 @@ import {
 } from '../shared/conductor-review'
 import { matchHeld, sameBrief, startHeldHint, type HeldAgent } from '../shared/held-spawn'
 import {
+  isRecent,
+  matchRoute,
+  piledNote,
+  servedMessage,
+  weakRefusal,
+  type PersonMessage as RoutePersonMessage,
+  type RouteAgent
+} from '../shared/route-match'
+import {
   addWatch,
   cancelWatch,
   recordClosedPromise,
@@ -318,7 +325,8 @@ import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCon
 import { sleepingHint } from '../shared/agent-sleep'
 import { existsSync, readFileSync } from 'node:fs'
 import { loadRouted } from './routed-images'
-import { isPastedImagePath } from '../shared/routed-images'
+import { screenText } from './screen-text'
+import { isPastedImagePath, routedImages } from '../shared/routed-images'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
 import { processLine, stopChoices, stoppedNote, type ListedProc } from '../shared/agent-processes'
 import { execFile } from 'node:child_process'
@@ -512,6 +520,13 @@ function statusOfRow(
  * finished report, in this run of the app: #182 got seven topics in one run on 2026-11-30.
  */
 const piled = new Map<string, number>()
+/**
+ * The last spawn Superagent turned away as a possible follow-up, per Main: a spawn for the same
+ * person message within REFUSAL_MEMORY_MS under another title still needs `newTopic` (WD-79 → "Store
+ * apps on Discovery backend", 9 s later, 2026-12-06).
+ */
+const routeRefusals = new Map<string, { at: number; personAt: number | null; ids: string[] }>()
+const REFUSAL_MEMORY_MS = 10 * 60 * 1000
 /** How each agent's last turn ended in this run of the app (for honestDone). */
 const lastTurnEnd = new Map<string, 'ok' | 'error' | 'limit' | 'stopped'>()
 const lastWordsAt = new Map<string, number>()
@@ -602,6 +617,43 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
     }
   }
   return out
+}
+
+/**
+ * The person's messages Main has not finished a turn on yet (their words, a tapped option, a quoted
+ * reply), each with Main's message just before it: what a spawn in this turn may be serving
+ * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
+ */
+export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
+  let pending: RoutePersonMessage[] = []
+  let prevMain: { text: string; at: number } | null = null
+  for (const e of tailChatEvents(mainChatId, 400)) {
+    try {
+      const d = JSON.parse(e.data) as {
+        kind?: string
+        text?: string
+        source?: string
+        replyTo?: { text?: string }
+      }
+      if (d.kind === 'turn_end') pending = []
+      else if (d.kind === 'assistant' && d.text?.trim()) prevMain = { text: d.text.slice(0, 4000), at: e.ts }
+      else if (
+        d.kind === 'user' &&
+        (d.text?.trim() || d.replyTo?.text) &&
+        d.source !== 'superagent' &&
+        !/^\s*\[(?:Superagent|Conductor)\]/.test(d.text ?? '')
+      )
+        pending.push({
+          text: (d.text ?? '').slice(0, 4000),
+          replyTo: d.replyTo?.text?.slice(0, 4000) || undefined,
+          at: e.ts,
+          prevMain
+        })
+    } catch {
+      // skip
+    }
+  }
+  return pending
 }
 
 /** When Main's chat relayed a finish report naming an agent (a reply that names it and says it finished). */
@@ -4126,11 +4178,140 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     }
   )
 
+  /**
+   * Send a message to an agent (the body of conductor_send_to_session): guarded, held while the Mac
+   * has no room, a held brief released first, a finished agent reopened. `redirect` is the line a
+   * spawn that Superagent turned into this send adds ("instead of starting a new agent: …").
+   */
+  const sendRouted = async (
+    s: NonNullable<ReturnType<typeof find>>,
+    rawText: string,
+    images: string[] | undefined,
+    sendNow: boolean | undefined,
+    redirect = ''
+  ): Promise<Result> => {
+    const guarded = guardDelegation(now().chatId, rawText, s.chatId)
+    if (!guarded.ok) return said(guarded.why, true)
+    const text = guarded.text
+    queueHidden(s.chatId, guarded.hidden)
+    // The ceiling and the Mac's room count sends too: a message that would start an idle agent
+    // while there is none waits (held like a spawn, after anything already held for it).
+    const room = roomNow(activeAgents(ws), sendNow)
+    if (!room.ok && !activeNow(s.chatId)) {
+      try {
+        const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number; images?: string[] })
+        const task = prev.task ? `${prev.task}\n\n${text}` : text
+        const pics = [...(prev.images ?? []), ...(images ?? [])]
+        kvSet(
+          HELD_KEY + s.chatId,
+          JSON.stringify({ task, ...(pics.length ? { images: pics } : {}), since: prev.since ?? Date.now(), why: room.why, short: room.short })
+        )
+        spawnQueue.hold({ chatId: s.chatId, workspaceId: ws, since: prev.since })
+        if (s.closedAt != null) {
+          reopenSession(getDb(), s.chatId)
+          refresh()
+        }
+        const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
+        return said(
+          `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ${redirect ? `${redirect} ` : ''}` +
+            'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
+          false,
+          s.chatId
+        )
+      } catch {
+        // could not keep it: send it now rather than lose it
+      }
+    }
+    // Held for the load: Main means it now. Its brief goes first, then this.
+    if (spawnQueue.isHeld(s.chatId)) await spawnQueue.release(s.chatId)
+    // Work for a finished session goes to it: bring it back first rather than refuse.
+    if (s.closedAt != null) {
+      reopenSession(getDb(), s.chatId)
+      refresh()
+    }
+    const sent = await deliverRouted(s.chatId, text, images)
+    if (sent.ok) cue(ws, s.chatId, 'send')
+    return sent.ok
+      ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.${redirect ? ` ${redirect}` : ''}`, false, s.chatId)
+      : said(`Not sent: ${sent.error}`, true, s.chatId)
+  }
+
+  /**
+   * Before a spawn: does an agent already have this work (shared/route-match.ts)? Strong → sent to
+   * it (reopened if finished) and the result says so; weak → refused with the candidates; Piled →
+   * a new agent with a note; none → go on.
+   */
+  const routeFirst = async (input: {
+    chatId: string
+    workspaceId: string
+    rawTask: string
+    title: string
+    images?: string[]
+    startNow?: boolean
+    newTopic?: string
+  }): Promise<{ result?: Result; note: string }> => {
+    const at = Date.now()
+    try {
+      const rows = listSessions(getDb(), input.workspaceId, { includeClosed: true })
+      if (!rows.length) return { note: '' }
+      const agents: RouteAgent[] = rows.map((r) => {
+        const base: RouteAgent = {
+          chatId: r.chatId,
+          ticket: r.ticket,
+          title: r.title,
+          closedAt: r.closedAt,
+          lastActive: r.updatedAt,
+          piled: piled.get(r.chatId),
+          reviewer: !!r.reviewOf
+        }
+        // Reading a brief is a query: only for agents that still count (old closed ones by title).
+        base.key = isRecent(base, at) ? (keyOf(r.chatId, r.title) ?? null) : agentKey(r.title, '')
+        return base
+      })
+      const served = servedMessage(pendingPersonMessages(input.chatId), { title: input.title, task: input.rawTask })
+      const pictures = served ? routedImages(input.rawTask, input.images ?? []) : []
+      const shots = pictures.length ? await screenText(pictures) : []
+      const last = routeRefusals.get(input.chatId)
+      const refusedFor =
+        last && at - last.at < REFUSAL_MEMORY_MS && (last.personAt ?? null) === (served?.at ?? null) ? last.ids : []
+      const verdict = matchRoute(
+        {
+          title: input.title,
+          task: input.rawTask,
+          person: served,
+          prevMain: served?.prevMain ?? null,
+          screenText: shots.filter(Boolean),
+          newTopic: input.newTopic,
+          refusedFor,
+          now: at
+        },
+        agents
+      )
+      if (verdict.kind === 'none') return { note: '' }
+      if (verdict.kind === 'piled') return { note: piledNote(verdict.agent, at) }
+      if (verdict.kind === 'weak') {
+        routeRefusals.set(input.chatId, { at, personAt: served?.at ?? null, ids: verdict.candidates.map((x) => x.agent.chatId) })
+        return { result: said(weakRefusal(verdict.candidates, at), true), note: '' }
+      }
+      const row = find({ chatId: verdict.agent.chatId })
+      if (!row) return { note: '' }
+      const name = nameOf(row) || row.title
+      const reopened = row.closedAt != null ? ' It had finished, so it is reopened.' : ''
+      const line =
+        `This went to ${name} instead of starting a new agent: ${verdict.why.join('; ')}.${reopened} ` +
+        `Tell the person "Sent to ${name}". Only if it truly is a different topic, spawn again with newTopic saying why.`
+      return { result: await sendRouted(row, input.rawTask, input.images, input.startNow, line), note: '' }
+    } catch {
+      // The check must never cost the person their spawn.
+      return { note: '' }
+    }
+  }
+
   server.registerTool(
     'conductor_spawn_session',
     {
       description:
-        'Start a worker session in this project on its own branch and give it its first message. It gets the next number (#101…) and the title you give it: 3 to 6 words naming the work, with a tracker id in front if the person gave one ("WD-284 Fix header wrap"); without one it is cut from the task. For a ticket, use the ticket\'s own title when you know it ("WD-470 Waiting time in creator review"), never a placeholder like "Check ticket" or "Follow-up"; when you do not know it yet, give the key alone ("WD-470") and Superagent names the agent from its first report. Use it for work: editing, building, investigating. Returns the number and chat id.',
+        'Start a worker session in this project on its own branch and give it its first message. It gets the next number (#101…) and the title you give it: 3 to 6 words naming the work, with a tracker id in front if the person gave one ("WD-284 Fix header wrap"); without one it is cut from the task. For a ticket, use the ticket\'s own title when you know it ("WD-470 Waiting time in creator review"), never a placeholder like "Check ticket" or "Follow-up"; when you do not know it yet, give the key alone ("WD-470") and Superagent names the agent from its first report. Use it for work: editing, building, investigating. Returns the number and chat id. Superagent first checks the open agents and those finished in the last day: work for an agent that already has it (the same ticket, a reply to its report, a screenshot of its card, the same title) is sent to that agent instead ("Sent to …", reopened if finished: report it as sent there); a possible match is refused with the candidates for you to decide.',
       inputSchema: {
         task: z
           .string()
@@ -4160,10 +4341,17 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .optional()
           .describe(
             "The agent's topic icon: bug (fix, crash, regression), design (UI, layout, style, animation, icons), release (beta, TestFlight, publish), test (verify, review, QA), research (investigate, why, compare), docs, performance (CPU, memory, slow), phone (iOS app, simulator), backend (API, database, server), feature (anything else). Pick one."
+          ),
+        newTopic: z
+          .string()
+          .max(300)
+          .optional()
+          .describe(
+            'Only after Superagent answered "Not started: this may belong to an agent…": one line on why this is a different topic from those agents. Never for the same ticket, a follow-up, a correction or more of the same work: send that to its agent.'
           )
       }
     },
-    async ({ task: rawTask, title, now: startNow, icon, images }) => {
+    async ({ task: rawTask, title, now: startNow, icon, images, newTopic }) => {
       const c = now()
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
@@ -4171,18 +4359,6 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const task = guarded.text
       const project = getWorkspace(c.workspaceId)
       if (!project) return said('That project is gone.', true)
-      // Guard: a ticket that already has a session goes to that session, not to a new one.
-      const wanted = ticketOfNewWork(title ?? '', task)
-      const dup = sessionForTicket(
-        listSessions(getDb(), c.workspaceId, { includeClosed: true }),
-        wanted
-      )
-      if (dup)
-        return said(
-          `No new session started: ${wanted} already has one, "${dup.title}" (${(nameOf(dup) || dup.chatId)}${dup.closedAt != null ? ', closed' : ''}). ` +
-            `${dup.closedAt != null ? 'Reopen it with conductor_reopen_session, then ' : ''}send the work to it with conductor_send_to_session instead. Start a new session only for a different ticket or topic.`,
-          true
-        )
       // A held agent is started in place: a spawn that only asks to start it ("Start the held brief
       // for #166 now"), or repeats its title or brief, promotes it instead of making a twin.
       const held = matchHeld(
@@ -4197,6 +4373,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         )
       if (held?.kind === 'held')
         return promoteHeld(held.agent, { brief: held.stub ? null : task, now: !!startNow })
+      // Superagent checks itself whether this belongs to an agent that already has it (the same
+      // ticket, a quoted report, a screenshot of its card, the same title): a clear match becomes a
+      // send there, a weaker one is refused with the candidates for Main to decide.
+      const routed = await routeFirst({ chatId: c.chatId, workspaceId: c.workspaceId, rawTask, title: title ?? '', images, startNow, newTopic })
+      if (routed.result) return routed.result
+      const piledLine = routed.note
       const chatId = createChat(c.workspaceId)
       markPendingBranch(chatId)
       // A research / review agent that only reads starts in the project's checkout and gets its
@@ -4251,7 +4433,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
                 )
               : queuedReceipt(label, sample, ahead)) +
               ' ' +
-              startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`),
+              startHeldHint(ticket != null ? `ticket ${ticket}` : `chatId "${chatId}"`) +
+              piledLine,
             false,
             chatId
           )
@@ -4268,7 +4451,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           chatId
         )
       return said(
-        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.`,
+        `Started ${spawnName || 'a session'} (id ${chatId})${picturesNote(sent)}. Its agent is on it.${piledLine}`,
         false,
         chatId
       )
@@ -4350,50 +4533,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     async ({ ticket, key, chatId, text: rawText, now: sendNow, images }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      const guarded = guardDelegation(now().chatId, rawText, s.chatId)
-      if (!guarded.ok) return said(guarded.why, true)
-      const text = guarded.text
-      queueHidden(s.chatId, guarded.hidden)
-      // The ceiling and the Mac's room count sends too: a message that would start an idle agent
-      // while there is none waits (held like a spawn, after anything already held for it).
-      const room = roomNow(activeAgents(ws), sendNow)
-      if (!room.ok && !activeNow(s.chatId)) {
-        try {
-          const prev = (JSON.parse(kvGet(HELD_KEY + s.chatId) ?? '{}') as { task?: string; since?: number; images?: string[] })
-          const task = prev.task ? `${prev.task}\n\n${text}` : text
-          const pics = [...(prev.images ?? []), ...(images ?? [])]
-          kvSet(
-            HELD_KEY + s.chatId,
-            JSON.stringify({ task, ...(pics.length ? { images: pics } : {}), since: prev.since ?? Date.now(), why: room.why, short: room.short })
-          )
-          spawnQueue.hold({ chatId: s.chatId, workspaceId: ws, since: prev.since })
-          if (s.closedAt != null) {
-            reopenSession(getDb(), s.chatId)
-            refresh()
-          }
-          const label = s.ticket != null ? ticketLabel(s.ticket) : s.title
-          return said(
-            `Queued: ${room.why}. Your message to ${label} is held and goes by itself when that clears. ` +
-              'Tell the person in one short line only if they are waiting on it; pass now: true only if they want it sent anyway.',
-            false,
-            s.chatId
-          )
-        } catch {
-          // could not keep it: send it now rather than lose it
-        }
-      }
-      // Held for the load: Main means it now. Its brief goes first, then this.
-      if (spawnQueue.isHeld(s.chatId)) await spawnQueue.release(s.chatId)
-      // Work for a finished session goes to it: bring it back first rather than refuse.
-      if (s.closedAt != null) {
-        reopenSession(getDb(), s.chatId)
-        refresh()
-      }
-      const sent = await deliverRouted(s.chatId, text, images)
-      if (sent.ok) cue(ws, s.chatId, 'send')
-      return sent.ok
-        ? said(`Sent to ${(nameOf(s) || s.title)}${picturesNote(sent)}.`, false, s.chatId)
-        : said(`Not sent: ${sent.error}`, true, s.chatId)
+      return sendRouted(s, rawText, images, sendNow)
     }
   )
 

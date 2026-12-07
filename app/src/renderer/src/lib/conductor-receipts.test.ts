@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
+import { isRedirectResult, outcomeOfResult, outcomeOf, receiptVerdicts, type ReceiptCall } from './conductor-receipts'
 
 const SPAWN = 'mcp__cove-browser__conductor_spawn_session'
 const SEND = 'mcp__cove-browser__conductor_send_to_session'
@@ -137,5 +137,23 @@ describe('one task, one receipt (MOFF 2026-12-02)', () => {
       { id: 'b', name: SPAWN, ref: { chatId: 'c2', title: 'Footer' }, outcome: 'ok', turn: 1 }
     ]
     expect([...run(two).verdicts].filter(([, v]) => v === 'show')).toHaveLength(2)
+  })
+})
+
+describe('a spawn Superagent sent to the agent that had it (route-match, 2026-12-07)', () => {
+  it('reads as a send, and a later send to the same agent stays its own line', () => {
+    const text =
+      'Sent to #169. This went to #169 instead of starting a new agent: you quoted a message about #169. [agent:c169]'
+    expect(isRedirectResult(text)).toBe(true)
+    expect(isRedirectResult('Started #170 (id c170). Its agent is on it. [agent:c170]')).toBe(false)
+    expect(outcomeOfResult(text, false).outcome).toBe('ok')
+    const s: ReceiptStep[] = [
+      { id: 'a', name: SPAWN, ref: { title: 'Ticket for the spike', chatId: 'c169' }, outcome: 'ok', redirected: true, turn: 1 },
+      { id: 'b', name: SEND, ref: { ticket: 169, chatId: 'c169' }, outcome: 'ok', turn: 1 }
+    ]
+    const { verdicts, merges } = collapseReceipts(s, receiptVerdicts(s))
+    expect(verdicts.get('a')).toBe('show')
+    expect(verdicts.get('b')).toBe('show')
+    expect(merges.size).toBe(0)
   })
 })

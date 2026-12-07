@@ -49,7 +49,7 @@ export function capacityReceipt(label: string, why: string, warm: string[], kind
   return (
     `Queued: ${why}. ${label} is created and its brief is held; ${ends}. ` +
     (warm.length
-      ? `If this is the same area as a warm agent (${warm.slice(0, 5).join(', ')}), send it there with conductor_send_to_session and drop this one instead. `
+      ? `If this is the same ticket or a follow-up of one of these agents' work (${warm.slice(0, 5).join(', ')}), send it to that agent with conductor_send_to_session and close this one, which has not started; a different topic, even in the same area, stays queued here. `
       : '') +
     'Tell the person in one short line, with that reason; start it anyway only if they want it now.'
   )
@@ -62,13 +62,13 @@ export const LIGHT_CHECKS_BRIEF =
 
 /** The working rules Main is told (conductorPrompt). */
 export const WORKING_RULES_PROMPT =
-  `Working rules (they keep the Mac and the agents fast). Reuse warm agents: keep about ${WARM_IPHONE} iPhone agent and ` +
-  `${WARM_DESKTOP - 1} to ${WARM_DESKTOP} desktop agents, and send new work to the agent already warm in that area ` +
-  'with conductor_send_to_session; start a new agent only for truly separate work. There is no fixed number of agents: while the Mac has ' +
+  'Working rules (they keep the Mac and the agents fast). Reuse the agent that owns the work: a follow-up, a correction or more of ' +
+  'the same ticket or feature goes to it with conductor_send_to_session, warm or finished; a genuinely different topic gets its own ' +
+  'agent. There is no fixed number of agents: while the Mac has ' +
   'room they all start at once. Superagent holds a spawn ("Queued") only when the Mac is really busy (the load), low on memory, or the ' +
   'person\'s ceiling ("Most agents working at once" in Settings) is reached, and starts it by itself when that clears; its receipt says ' +
-  'which, with the numbers. Pass that reason on to the person as it is and never say a fixed number of agents is the limit; route to a warm agent ' +
-  'instead whenever the work fits. ' +
+  'which, with the numbers. Pass that reason on to the person as it is and never say a fixed number of agents is the limit; when the ' +
+  'held work is a follow-up of an agent that already has it, send it there instead. ' +
   HELD_SPAWN_RULE +
   ' Light checks: a small fix runs only the tests for what it changed; the full suite, e2e and a full ' +
   'review are for a release (Superagent adds this to every worker brief; do not ask for more unless it is a release). ' +

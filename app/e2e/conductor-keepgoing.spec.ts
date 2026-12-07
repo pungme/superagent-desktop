@@ -191,7 +191,8 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     expect((await sessions()).find((s) => s.ticket === 103)?.keptGoing ?? 0).toBe(0)
     expect(readFileSync(log, 'utf8').match(/\[Conductor\] Yes, continue\./g)).toHaveLength(1)
 
-    // Titles name the work only, and a ticket that has a session does not get a second one.
+    // Titles name the work only, and work for a ticket that has an agent goes to that agent
+    // (shared/route-match.ts): the spawn becomes a send, said in its result.
     await tool('conductor_spawn_session', {
       task: 'Plan it.',
       title: 'Conductor: WD-231 Check ticket'
@@ -202,15 +203,26 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
       task: 'Plan WD-231 in detail.',
       title: 'WD-231 Plan it'
     })
-    expect(again).toContain('No new session started')
+    expect(again).toMatch(/^Sent to WD-231 .*instead of starting a new agent: same ticket WD-231/)
     expect((await sessions()).filter((x) => x.ticket != null)).toHaveLength(4)
+    // A close title is a possible follow-up: refused with the candidate; newTopic says why it is new.
+    const close = await tool('conductor_spawn_session', { task: 'Add a fallback mail provider.', title: 'Mail provider fallback' })
+    expect(close).toMatch(/^Not started: this may belong to an agent/)
+    expect(close).toContain('"Mail provider"')
+    const stated = await tool('conductor_spawn_session', {
+      task: 'Add a fallback mail provider.',
+      title: 'Mail provider fallback',
+      newTopic: 'a second provider is new work, not the current provider fix'
+    })
+    expect(stated).toMatch(/^Started /)
+    expect((await sessions()).filter((x) => x.ticket != null)).toHaveLength(5)
     const renamed = await tool('conductor_rename_session', {
       ticket: 101,
       title: 'Conductor: Header on every page'
     })
     expect(renamed).toContain('"Header on every page"')
 
-    // Closed Done session, new work for its ticket: refused as a new session, and a send brings it back.
+    // Closed Done session, new work for its ticket: sent to it, which brings it back.
     await tool('conductor_close_session', { ticket: 104, how: 'keep' })
     const closed = await page.evaluate(
       async (id) =>
@@ -220,7 +232,7 @@ test('conductor: an idle session that stopped early is sent on; one that needs t
     expect(closed).toBe('closed')
     expect(
       await tool('conductor_spawn_session', { task: 'Build it.', title: 'WD-231 Build it' })
-    ).toContain('Reopen it with conductor_reopen_session')
+    ).toContain('It had finished, so it is reopened')
     await tool('conductor_send_to_session', { ticket: 104, text: 'Now plan and build it.' })
     await expect
       .poll(

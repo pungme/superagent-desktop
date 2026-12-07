@@ -7,7 +7,7 @@
  * ("[agent:<chat id>]", `agentMark` in shared/conductor.ts). Receipts are judged when the
  * transcript is rendered, so transcripts saved before this existed read right too.
  */
-import { routingTool, outcomeOfResult } from '../../../shared/routing-outcome'
+import { routingTool, outcomeOfResult, isRedirectResult } from '../../../shared/routing-outcome'
 import { isStubBrief } from '../../../shared/held-spawn'
 
 export type ReceiptOutcome = 'pending' | 'ok' | 'failed'
@@ -22,9 +22,14 @@ export interface ReceiptCall {
   outcome?: ReceiptOutcome
   /** Why it failed: the tool's own words. */
   why?: string
+  /** A spawn Superagent sent to the agent that already had the work: a send, not a new agent. */
+  redirected?: boolean
 }
 
-export { routingTool, outcomeOfResult }
+/** A call that really started a new agent (a redirected spawn was a send). */
+const isNewAgent = (s: ReceiptCall): boolean => routingTool(s.name) === 'conductor_spawn_session' && !s.redirected
+
+export { routingTool, outcomeOfResult, isRedirectResult }
 
 /** A call's outcome, with the rule for transcripts saved before outcomes were kept. */
 export function outcomeOf(c: ReceiptCall): ReceiptOutcome {
@@ -123,8 +128,7 @@ export function collapseReceipts(
     const k: string[] = []
     if (s.ref?.chatId) k.push('c:' + s.ref.chatId)
     if (s.ref?.ticket != null) k.push('t:' + s.ref.ticket)
-    if (routingTool(s.name) === 'conductor_spawn_session' && norm(s.ref?.title))
-      k.push('n:' + norm(s.ref?.title))
+    if (isNewAgent(s) && norm(s.ref?.title)) k.push('n:' + norm(s.ref?.title))
     return k
   }
   const seen = new Map<string, number>()
@@ -139,7 +143,7 @@ export function collapseReceipts(
   const groups = new Map<number, ReceiptStep[]>()
   shown.forEach((s, i) => groups.set(root(i), [...(groups.get(root(i)) ?? []), s]))
   for (const g of groups.values()) {
-    const spawns = g.filter((s) => routingTool(s.name) === 'conductor_spawn_session')
+    const spawns = g.filter(isNewAgent)
     if (g.length < 2 || !spawns.length) continue
     const closed = new Set(
       g

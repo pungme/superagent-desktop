@@ -8,7 +8,7 @@
  */
 import type { WireEventData } from '../shared/companion-protocol'
 import { agentIdOf } from '../shared/conductor'
-import { outcomeOfResult, routingTool } from '../shared/routing-outcome'
+import { isRedirectResult, outcomeOfResult, routingTool } from '../shared/routing-outcome'
 import { toLegacyItems, type LegacyItem } from './transcript'
 
 type ToolItem = Extract<LegacyItem, { kind: 'tool' }>
@@ -41,6 +41,8 @@ export class RoutingReceipts {
         const named = agentIdOf(e.summary)
         item.tool.outcome = outcome
         if (why) item.tool.why = why
+        if (outcome === 'ok' && routingTool(item.tool.name) === 'conductor_spawn_session' && isRedirectResult(e.summary))
+          item.tool.redirected = true
         if (named) item.tool.ref = { ...item.tool.ref, chatId: named }
         out.push(item)
       } else if (e.kind === 'turn_end') {
