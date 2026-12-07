@@ -25,7 +25,7 @@ import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../../shar
 import { broadcastToWindows } from '../util'
 import { watchBattery } from './battery'
 import { listSaved, noteSavedKey, savedPromptsBus } from '../saved-prompts'
-import { listDevices, removeDevice } from './devices'
+import { devicePushKey, listDevices, removeDevice } from './devices'
 import {
   startPairing,
   pendingPairing,
@@ -36,10 +36,17 @@ import {
 } from './pairing'
 import { watchStatuses, effectiveStatus } from './status'
 import { startReaper } from './reaper'
-import { composePush, macOnlyPushDue, pushTargets, testPushTarget, type PushKind } from './push'
+import {
+  composePush,
+  macOnlyPushDue,
+  pushTargets,
+  sealPushFor,
+  testPushTarget,
+  type PushKind
+} from './push'
 import { prettyHostname } from './pairing'
 import { EventEmitter } from 'events'
-import { loadedMachineId } from './identity'
+import { loadedMachineId, machineId } from './identity'
 import { listChats, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
@@ -571,13 +578,29 @@ function notifyPhones(
   // Name the agent the chat actually runs on, so a Codex turn doesn't arrive on
   // the phone announcing Claude.
   const agent = e.chatId ? PROVIDER_LABEL[safeProvider(e.chatId)] : undefined
-  const { payload, collapseId } = composePush({
-    kind,
-    machineName: prettyHostname(),
-    agent,
-    ...e
-  })
-  for (const t of targets) relay.push({ token: t.token, env: t.env, payload, collapseId })
+  const plain = composePush({ kind, machineName: prettyHostname(), agent, ...e })
+  for (const t of targets) sendSealed(t, plain)
+}
+
+/**
+ * Seal a push for one phone and hand it to the relay. A phone whose key
+ * cannot be had gets nothing: a missed banner beats readable text at Apple.
+ */
+function sendSealed(
+  t: { deviceId: string; token: string; env: 'production' | 'sandbox' },
+  plain: ReturnType<typeof composePush>,
+  collapseSuffix = ''
+): boolean {
+  let key: Buffer | null
+  try {
+    key = devicePushKey(t.deviceId)
+  } catch {
+    key = null
+  }
+  if (!key) return false
+  const { payload, collapseId } = sealPushFor(plain, key, machineId())
+  relay.push({ token: t.token, env: t.env, payload, collapseId: collapseId + collapseSuffix })
+  return true
 }
 
 /**
@@ -639,8 +662,6 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
   ipcMain.handle('companion:test-push', (_e, id: string): boolean => {
     const t = testPushTarget(id)
     if (!t) return false
-    const { payload, collapseId } = composePush({ kind: 'test', machineName: prettyHostname() })
-    relay.push({ token: t.token, env: t.env, payload, collapseId: collapseId + ':test' })
-    return true
+    return sendSealed(t, composePush({ kind: 'test', machineName: prettyHostname() }), ':test')
   })
 }

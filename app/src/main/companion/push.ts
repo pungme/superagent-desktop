@@ -1,12 +1,14 @@
 import { devicesWithPush } from './devices'
 import { notifyPrefs } from '../hooks'
 import { getWorkspaceName } from '../store'
+import { encryptedPayload, opaqueCollapseId, sealPush, type PushContent } from './push-crypto'
 
 /**
  * What the Mac asks the relay to push, and when.
  *
- * The relay holds the APNs key; the Mac only composes the notification. Push
- * is a nudge: the phone fetches the real state when opened, so payloads stay
+ * The relay holds the APNs key; the Mac only composes the notification, and
+ * seals it end to end for each phone before it leaves (sealPushFor). Push is
+ * a nudge: the phone fetches the real state when opened, so payloads stay
  * small and never carry a full transcript. Nothing is pushed to a phone that
  * is on screen right now (it already sees the event live).
  */
@@ -52,7 +54,10 @@ export function macOnlyPushDue(
   return lastAt === undefined || now - lastAt >= gap
 }
 
-/** Pure: the APNs payload for an event. */
+/**
+ * Pure: the notification for an event, as the phone shows it. This is the
+ * plain form; it never leaves the Mac as is — sealPushFor encrypts it.
+ */
 export function composePush(e: PushEvent): {
   payload: Record<string, unknown>
   collapseId: string
@@ -108,6 +113,51 @@ export function composePush(e: PushEvent): {
       }
     },
     collapseId: e.approvalId ?? e.chatId ?? 'superagent'
+  }
+}
+
+/** The plain payload's readable parts, as the phone's extension restores them. */
+export function pushContent(payload: Record<string, unknown>): PushContent {
+  const aps = payload.aps as {
+    alert: { title: string; subtitle?: string; body: string }
+    category: string
+    'thread-id': string
+    'interruption-level': 'active' | 'time-sensitive'
+  }
+  const sa = payload.sa as {
+    kind: string
+    chatId: string | null
+    workspaceId: string | null
+    approvalId: string | null
+  }
+  return {
+    title: aps.alert.title,
+    subtitle: aps.alert.subtitle,
+    body: aps.alert.body,
+    category: aps.category,
+    threadId: aps['thread-id'],
+    interruption: aps['interruption-level'],
+    kind: sa.kind,
+    chatId: sa.chatId,
+    workspaceId: sa.workspaceId,
+    approvalId: sa.approvalId
+  }
+}
+
+/**
+ * What actually goes to the relay for one phone: a neutral alert in the clear,
+ * the real content sealed with that phone's push key, and a collapse id that
+ * is a keyed hash of the chat or approval id rather than the id itself. The
+ * relay and Apple see only this.
+ */
+export function sealPushFor(
+  plain: { payload: Record<string, unknown>; collapseId: string },
+  key: Buffer,
+  machineId: string
+): { payload: Record<string, unknown>; collapseId: string } {
+  return {
+    payload: encryptedPayload(sealPush(key, machineId, pushContent(plain.payload))),
+    collapseId: opaqueCollapseId(key, plain.collapseId)
   }
 }
 

@@ -377,7 +377,7 @@ login. Superagent runs no server of its own in that path.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
-  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: on your Mac, the Superagent app starts the Claude Code CLI, which edits your projects and talks to Anthropic with your own login; chat history and pairing keys stay on the Mac. The iPhone connects through a relay that forwards end-to-end encrypted frames; only notification text goes through the relay to Apple Push in readable form.">
+  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: on your Mac, the Superagent app starts the Claude Code CLI, which edits your projects and talks to Anthropic with your own login; chat history and pairing keys stay on the Mac. The iPhone connects through a relay that forwards end-to-end encrypted frames; notifications go through the relay to Apple Push sealed the same way, with only a neutral alert readable.">
 </picture>
 
 The phone never runs an agent. It is a remote for the Mac, and it always goes
@@ -412,11 +412,16 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
   no database ([superagent-relay](https://github.com/pungme/superagent-relay)). It does
   see metadata: your Mac's id (a public key), the phones' IP addresses, when they connect
   and how many bytes pass. It keeps one daily byte counter per Mac for its limits.
-- **Push notifications are the exception.** To wake a locked phone, the Mac sends the
-  notification text to the relay, which passes it to Apple. That text is not end-to-end
-  encrypted. It holds the agent's name, the project name and up to 140 characters of the
-  last reply or of the command waiting for approval
-  ([`companion/push.ts`](app/src/main/companion/push.ts)). You can turn notifications off
+- **Push notifications are end-to-end encrypted too.** To wake a locked phone the Mac
+  goes through the relay to Apple, but what it hands over is sealed: the title, the
+  text and which chat to open are AES-256-GCM with a key derived by HKDF-SHA256 from that
+  phone's pairing secret, opened on the phone by a notification extension. What the relay
+  and Apple see in the clear is "Superagent · An agent needs you", which is also what the
+  phone shows if it cannot open it (an older app, or a phone not yet unlocked since it
+  restarted). They still see that a push happened, when, to which phone, its size
+  (padded), and an opaque id that groups pushes about the same chat
+  ([`companion/push-crypto.ts`](app/src/main/companion/push-crypto.ts),
+  [`companion/push.ts`](app/src/main/companion/push.ts)). You can turn notifications off
   in Settings, or [run your own relay](https://github.com/pungme/superagent-relay#self-host)
   (Settings → Phone).
 

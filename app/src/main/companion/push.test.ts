@@ -14,7 +14,8 @@ vi.mock('../store', () => ({
   getWorkspaceName: (id: string) => (id === 'w1' ? 'rowfill' : undefined)
 }))
 
-import { composePush, macOnlyPushDue, MAC_ONLY_PUSH_GAP_MS, pushTargets } from './push'
+import { composePush, macOnlyPushDue, MAC_ONLY_PUSH_GAP_MS, pushTargets, sealPushFor } from './push'
+import { openPush } from './push-crypto'
 
 describe('push', () => {
   it('tells the phone about a request to use the Mac, with no Approve to press', () => {
@@ -59,6 +60,56 @@ describe('push', () => {
       approvalId: 'gate-3'
     })
     expect(collapseId).toBe('gate-3')
+  })
+
+  it('seals it for one phone: neutral in the clear, the real thing inside', () => {
+    const key = Buffer.alloc(32, 3)
+    const mid = 'ab'.repeat(32)
+    const plain = composePush({
+      kind: 'approval',
+      workspaceId: 'w1',
+      chatId: 'chat-1',
+      approvalId: 'gate-3',
+      detail: 'rm -rf build',
+      machineName: 'Studio Mac'
+    })
+    const { payload, collapseId } = sealPushFor(plain, key, mid)
+    // Everything but the ciphertext itself (random base64 can spell anything).
+    const clear = JSON.stringify({ ...payload, sa: { ...(payload.sa as object), e: '' } })
+    for (const s of [
+      'rowfill',
+      'Studio Mac',
+      'rm -rf',
+      'gate-3',
+      'chat-1',
+      'w1',
+      'Claude',
+      'APPROVAL'
+    ])
+      expect(clear).not.toContain(s)
+    expect(collapseId).toMatch(/^[0-9a-f]{32}$/)
+    expect(payload).toEqual({
+      aps: {
+        alert: { title: 'Superagent', body: 'An agent needs you' },
+        sound: 'default',
+        'mutable-content': 1
+      },
+      sa: { v: 1, e: expect.any(String) }
+    })
+    expect(openPush(key, mid, (payload.sa as { e: string }).e)).toEqual({
+      title: 'Claude wants to act',
+      subtitle: 'Studio Mac · rowfill',
+      body: 'rm -rf build',
+      category: 'APPROVAL',
+      threadId: 'chat-1',
+      interruption: 'time-sensitive',
+      kind: 'approval',
+      chatId: 'chat-1',
+      workspaceId: 'w1',
+      approvalId: 'gate-3'
+    })
+    // A wrong key opens nothing.
+    expect(openPush(Buffer.alloc(32, 4), mid, (payload.sa as { e: string }).e)).toBeNull()
   })
 
   it('composes done and needs-you with sensible defaults', () => {

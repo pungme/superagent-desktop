@@ -2,6 +2,7 @@ import { connLog } from './conn-log'
 import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
 import { deriveKeys, hashToken, DeviceKeys } from './crypto'
+import { derivePushKey } from './push-crypto'
 
 /**
  * Phones paired with this Mac. Each has its own secret (so revoking one never
@@ -24,6 +25,7 @@ interface Row extends Device {
 }
 
 const keyCache = new Map<string, DeviceKeys>()
+const pushKeyCache = new Map<string, Buffer>()
 
 export function listDevices(): Device[] {
   return getDb()
@@ -47,11 +49,13 @@ export function addDevice(
     )
     .run(d.id, d.name, d.model, protect(secret), hashToken(token), d.pushToken ?? null, Date.now())
   keyCache.delete(d.id)
+  pushKeyCache.delete(d.id)
 }
 
 export function removeDevice(id: string): void {
   getDb().prepare('DELETE FROM devices WHERE id = ?').run(id)
   keyCache.delete(id)
+  pushKeyCache.delete(id)
 }
 
 export function touchDevice(id: string): void {
@@ -99,6 +103,21 @@ function keysFor(id: string, stored: Buffer): DeviceKeys {
     k = deriveKeys(unprotect(stored), machineId())
     keyCache.set(id, k)
   }
+  return k
+}
+
+/**
+ * The key this Mac seals pushes to one phone with (push-crypto.ts). Null when
+ * the device is gone; the caller then sends nothing rather than plain text.
+ */
+export function devicePushKey(id: string): Buffer | null {
+  const cached = pushKeyCache.get(id)
+  if (cached) return cached
+  const row = getDb().prepare('SELECT secret FROM devices WHERE id = ?').get(id) as
+    { secret: Buffer } | undefined
+  if (!row) return null
+  const k = derivePushKey(unprotect(row.secret), machineId())
+  pushKeyCache.set(id, k)
   return k
 }
 
