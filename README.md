@@ -369,6 +369,79 @@ when they are ready, and may change before then.
   then.
 - **Light and dark**, following your system.
 
+## Architecture
+
+Superagent is a window around the coding agent you already use. The agent runs
+on your Mac, works on files on your Mac, and talks to its provider with your own
+login. Superagent runs no server of its own in that path.
+
+```mermaid
+flowchart LR
+  subgraph MAC["🔒 Your Mac: code, chats and keys stay here"]
+    direction TB
+    APP["Superagent app<br/>Electron window + main process"]
+    CLI["Claude Code CLI<br/>(or Codex / Antigravity)<br/>one local process per chat"]
+    WT["Your projects<br/>+ each agent's git worktree<br/>project/.worktrees/…"]
+    DB[("Local data<br/>cove.db · transcripts.sqlite<br/>pairing keys via Keychain")]
+    APP -- "starts it, streams JSON" --> CLI
+    CLI -- "reads & edits" --> WT
+    APP --- DB
+  end
+
+  ANT["Anthropic API<br/>your own Claude account"]
+  GH["GitHub Releases<br/>update check"]
+  RELAY["Relay<br/>forwards sealed frames<br/>cannot read them"]
+  APNS["Apple Push"]
+  PHONE["📱 iPhone / iPad app"]
+
+  CLI == "HTTPS, your login" ==> ANT
+  APP -- "is there a new version?" --> GH
+  APP <-. "end-to-end encrypted<br/>AES-256-GCM" .-> RELAY
+  RELAY <-. "same ciphertext" .-> PHONE
+  RELAY -- "notification text (not E2E)" --> APNS
+  APNS --> PHONE
+```
+
+The phone never runs an agent. It is a remote for the Mac, and it always goes
+through the relay, even on the same Wi-Fi. There is no direct local-network link.
+
+### Why it's private
+
+- **Your code and chats live on your Mac.** Agents work in your project folders
+  and in git worktrees inside them (`project/.worktrees/…`). Chat history is kept
+  in `cove.db` and `transcripts.sqlite` in the app's data folder
+  ([`store.ts`](app/src/main/store.ts), [`agent-folders.ts`](app/src/main/agent-folders.ts)).
+- **The model is reached by your agent, with your account.** Superagent starts the
+  real `claude` CLI as a local process and reads its stream-json output
+  ([`claude/session.ts`](app/src/main/claude/session.ts)). The CLI connects to Anthropic
+  with your login. The app also asks Anthropic for your plan's usage with that same
+  login, so it can show your limits ([`accounts.ts`](app/src/main/accounts.ts)). Codex
+  and Antigravity talk to OpenAI and Google in the same way.
+- **No Superagent account and no telemetry.** There is no sign-up, and the app has no
+  analytics or crash-reporting SDK. Its logs stay on the Mac. Apart from the agents and
+  the relay, it only contacts GitHub Releases for updates and release notes
+  ([`updater.ts`](app/src/main/updater.ts)), Hugging Face once for the dictation model,
+  and the agents' own updaters (`claude update`, npm, Homebrew or `agy update`;
+  [`cli-updater.ts`](app/src/main/cli-updater.ts)). Skills you install and pages the
+  browser opens are fetched only when you ask for them.
+- **The phone link is end-to-end encrypted.** Pairing gives each phone its own 32-byte
+  secret, carried in the QR code on the Mac's screen, so it never travels through the
+  relay. You also accept each phone on the Mac. Frames are AES-256-GCM, with a key for
+  each direction derived by HKDF-SHA256. A counter in each nonce stops the relay from
+  replaying or reordering them ([`companion/crypto.ts`](app/src/main/companion/crypto.ts),
+  [`companion/pairing.ts`](app/src/main/companion/pairing.ts)).
+- **What the relay can see.** It cannot read messages, files or screenshots, and it has
+  no database ([superagent-relay](https://github.com/pungme/superagent-relay)). It does
+  see metadata: your Mac's id (a public key), the phones' IP addresses, when they connect
+  and how many bytes pass. It keeps one daily byte counter per Mac for its limits.
+- **Push notifications are the exception.** To wake a locked phone, the Mac sends the
+  notification text to the relay, which passes it to Apple. That text is not end-to-end
+  encrypted. It holds the agent's name, the project name and up to 140 characters of the
+  last reply or of the command waiting for approval
+  ([`companion/push.ts`](app/src/main/companion/push.ts)). You can turn notifications off
+  in Settings, or [run your own relay](https://github.com/pungme/superagent-relay#self-host)
+  (Settings → Phone).
+
 ## What it needs — and what it talks to
 
 - A Mac with Apple Silicon.
