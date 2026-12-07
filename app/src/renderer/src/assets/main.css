@@ -4161,7 +4161,9 @@ button {
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 10px 14px 10px;
+  /* The same gap on the left, right and bottom of the message box ("left and bottom padding
+     should be the same!", 2026-12-07): the sides were 14px against 10px below. */
+  padding: 10px;
   border-top: 1px solid var(--border);
   position: relative;
 }
@@ -4275,7 +4277,7 @@ button {
   gap: 8px;
   flex-wrap: wrap;
   align-items: flex-end;
-  padding: 10px 14px 2px;
+  padding: 10px 10px 2px;
   border-top: 1px solid var(--border);
 }
 /* The attachments band already carries the composer's top border, so the input
