@@ -25,7 +25,9 @@ const OWNED = [
   // over main's at every start, so a chat moved back to the built-in browser returned to Brave.
   'browser:',
   // The Conductor's one-time icon offer (main/index.ts project:icon-offer): picked or skipped.
-  'iconOffer:'
+  'iconOffer:',
+  // Who titled each agent and its automatic renames (shared/agent-title.ts).
+  'agentTitle.'
 ]
 
 export function isMainOwnedKey(key: string): boolean {

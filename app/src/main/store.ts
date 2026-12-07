@@ -2846,6 +2846,8 @@ function registerStoreIpcTail(): void {
         const now = getChat(id)?.title ?? null
         if (now !== (patch.onlyIfTitle ?? null)) return false
       }
+      // A rename from the window (not its automatic naming) is the person's: never renamed for them.
+      if ('title' in patch && !('onlyIfTitle' in patch) && patch.title) kvSet(`agentTitle.by:${id}`, 'person')
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {

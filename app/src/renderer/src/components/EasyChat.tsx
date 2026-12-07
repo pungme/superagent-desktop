@@ -4250,7 +4250,7 @@ export const EasyChat = memo(function EasyChat({
     })
     if (!mine) return
     // Through renameChat, so a worktree chat's branch follows the title too.
-    await useStore.getState().renameChat(workspaceId, chatId, title)
+    await useStore.getState().renameChat(workspaceId, chatId, title, { auto: true })
     // `provider` is a dependency: the title is suggested by a one-shot run of
     // this chat's own agent, so a stale capture names it with the other one.
   }, [cwd, workspaceId, chatId, provider])

@@ -336,10 +336,24 @@ export function meaningfulStderr(raw: string): string | undefined {
  * this is pure text in, text out — and a failure is silent.
  */
 export function suggestTitleWithClaude(cwd: string, excerpt: string): Promise<string | null> {
+  return titleOneShotClaude(
+    cwd,
+    'Summarize what this conversation is about as a title of at most 6 words. ' +
+      'Reply with the title only — no quotes, no trailing punctuation.\n\n' +
+      excerpt
+  )
+}
+
+/**
+ * The same one-shot run with the whole prompt given (an agent's retitle, main/agent-retitle.ts):
+ * tools off, 20 s at most, null on any failure.
+ */
+export function titleOneShotClaude(cwd: string, prompt: string, model?: string): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
       [
+        ...(model ? ['--model', model] : []),
         '-p',
         '--output-format',
         'text',
@@ -353,11 +367,7 @@ export function suggestTitleWithClaude(cwd: string, excerpt: string): Promise<st
       { cwd: cwd || os.homedir(), env: process.env, shell: false }
     )
     proc.stdin.on('error', () => {})
-    proc.stdin.end(
-      'Summarize what this conversation is about as a title of at most 6 words. ' +
-        'Reply with the title only — no quotes, no trailing punctuation.\n\n' +
-        excerpt
-    )
+    proc.stdin.end(prompt)
     let out = ''
     const done = (value: string | null): void => {
       clearTimeout(timer)

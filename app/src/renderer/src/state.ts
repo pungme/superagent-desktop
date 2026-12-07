@@ -556,7 +556,12 @@ interface CoveState {
         kept?: string[]
       }
   >
-  renameChat: (workspaceId: string, chatId: string, title: string) => Promise<void>
+  renameChat: (
+    workspaceId: string,
+    chatId: string,
+    title: string,
+    opts?: { auto?: boolean }
+  ) => Promise<void>
   touchChat: (workspaceId: string, chatId: string, patch: Partial<Chat>) => void
 
   agentIds: Record<string, string>
@@ -1817,8 +1822,10 @@ export const useStore = create<CoveState>((set, get) => ({
       }
     })
   },
-  renameChat: async (workspaceId, chatId, title) => {
-    await window.cove.chatUpdate(chatId, { title })
+  renameChat: async (workspaceId, chatId, title, opts) => {
+    // An automatic name is written only over itself (it was just stored), so main does not take it
+    // for the person's own rename (main keeps those: shared/agent-title.ts).
+    await window.cove.chatUpdate(chatId, opts?.auto ? { title, onlyIfTitle: title } : { title })
     get().touchChat(workspaceId, chatId, { title })
     // The chat's branch follows its title (auto-title and manual rename both
     // land here) — "superagent/wt-a3f9k" tells nobody anything; the chat's own

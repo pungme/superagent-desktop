@@ -21,6 +21,7 @@ import {
   createChat,
   deleteChat,
   setChatTitle,
+  kvSet,
   lastChatPreview,
   searchChats,
   addCard,
@@ -495,6 +496,8 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!p.success) return fail('bad-params', p.error.message)
         if (!getChat(p.data.chatId)) return fail('not-found', 'no such chat')
         setChatTitle(p.data.chatId, p.data.title.trim())
+        // The person renamed it from the phone: Superagent never renames it for them.
+        kvSet(`agentTitle.by:${p.data.chatId}`, 'person')
         broadcastToWindows('projects:changed', {})
         pushChats()
         return { ok: true }

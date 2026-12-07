@@ -29,7 +29,6 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import {
   buildManifest,
-  autoTitle,
   cleanTitle,
   closeGate,
   isUiWork,
@@ -59,6 +58,8 @@ import {
 } from '../shared/conductor-guard'
 import { buildStateBlock, type SentState } from '../shared/conductor-state-block'
 import { compactedLine } from '../shared/conductor-slash'
+import { spawnTitle } from '../shared/agent-title'
+import { createRetitler, type Retitler } from './agent-retitle'
 import {
   GLOBAL_SCOPE,
   describeRules,
@@ -2066,6 +2067,11 @@ export function watchConductor(
     // Everything Superagent says to an agent here is a notice, not the person: marked as such.
     return askFromDot(chatId, text, [], 'superagent')
   }
+  // Agents still carrying a placeholder title from before ("WD-470 Check ticket") are named once.
+  // A test instance only when its spec asks (COVE_E2E_RETITLE_MS), with its stand-in claude.
+  const retitleMs = Number(process.env.COVE_E2E_RETITLE_MS) || 0
+  if (retitleMs || (!process.env.COVE_USER_DATA && !process.env.COVE_PERF_DATA && !process.env.VITEST))
+    setTimeout(() => void retitleSweep().catch(() => undefined), retitleMs || 90_000).unref?.()
   // States judged by older rules (or never) are judged again from each agent's last reply.
   try {
     recomputeStates()
@@ -2259,7 +2265,16 @@ export function watchConductor(
     } catch {
       // the store is gone (quitting)
     }
-    if (data.kind === 'user') turnSaid.delete(chatId)
+    if (data.kind === 'user') {
+      turnSaid.delete(chatId)
+      // A brief that opens with another ticket key: the agent's work moved (its title may follow).
+      if ((data as { source?: string }).source !== 'superagent')
+        try {
+          if (conductorOfWorker(getDb(), chatId)) retitler().onMessage(chatId, data.text)
+        } catch {
+          // the store is gone (quitting)
+        }
+    }
     if (data.kind === 'assistant' || data.kind === 'user') {
       askCache.delete(chatId)
       forgetAsksOf(chatId)
@@ -2398,6 +2413,14 @@ export function watchConductor(
             }
           }
           recordSession(chatId)
+          // A placeholder title ("WD-470 Check ticket") is replaced once the agent has reported.
+          try {
+            void retitler()
+              .afterTurn(chatId, { summary: endedWith?.summary, report: text })
+              .catch(() => undefined)
+          } catch {
+            // naming is never worth the rest of the turn end
+          }
           setTimeout(() => finisher?.sweep(), 61_000).unref?.()
           // Done now: its folder goes after the grace, if it is safe.
           pokeFolderCleanup()
@@ -3410,6 +3433,79 @@ export function backfillSessionRecords(workspaceId: string): number {
   return n
 }
 
+let retitlerOne: Retitler | null = null
+/** Renames agents whose title is a placeholder (main/agent-retitle.ts), once, by itself. */
+export function retitler(): Retitler {
+  if (retitlerOne) return retitlerOne
+  retitlerOne = createRetitler({
+    row: (chatId) => {
+      const c = getChat(chatId)
+      if (!c || !conductorOfWorker(getDb(), chatId)) return null
+      const closed = getDb().prepare('SELECT conductorClosedAt AS at FROM chats WHERE id = ?').get(chatId) as
+        | { at: number | null }
+        | undefined
+      return { title: c.title ?? null, closed: closed?.at != null, workspaceId: c.workspaceId, cwd: c.cwd ?? '' }
+    },
+    brief: (chatId) => firstUserText(chatId),
+    report: (chatId) => {
+      const said = tailChatTexts(chatId, 16)
+        .filter((r) => r.kind === 'assistant')
+        .map((r) => {
+          try {
+            return String((JSON.parse(r.data) as { text?: string }).text ?? '')
+          } catch {
+            return ''
+          }
+        })
+        .filter(Boolean)
+        .slice(-3)
+      return said.sort((a, b) => b.length - a.length)[0] ?? null
+    },
+    suggest: async (cwd, prompt) => {
+      const { titleOneShotClaude } = await import('./claude/session')
+      const { existsSync } = await import('fs')
+      return titleOneShotClaude(cwd && existsSync(cwd) ? cwd : '', prompt, process.env.COVE_E2E_CLAUDE_BIN ? undefined : 'haiku')
+    },
+    setTitle: (chatId, title) => setChatTitle(chatId, title),
+    kvGet: (k) => kvGet(k),
+    kvSet: (k, v) => kvSet(k, v),
+    changed: (workspaceId, chatId) => {
+      recordSession(chatId)
+      broadcastToWindows('conductor:changed', { workspaceId })
+      broadcastToWindows('projects:changed', {})
+    },
+    log: (chatId, what) => {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('agent-title', chatId.slice(0, 8), what))
+        .catch(() => undefined)
+    }
+  })
+  return retitlerOne
+}
+
+/**
+ * Open agents of every project whose title is a placeholder and who already reported: named now,
+ * one at a time (each a short one-shot run). Run once, a while after start.
+ */
+export async function retitleSweep(): Promise<string[]> {
+  const done: string[] = []
+  const wss = getDb()
+    .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string }[]
+  for (const { id } of wss) {
+    for (const r of listSessions(getDb(), id)) {
+      if (r.closedAt != null || isGenerating(r.chatId)) continue
+      try {
+        const t = await retitler().afterTurn(r.chatId)
+        if (t) done.push(t)
+      } catch {
+        // one agent's failure is not the sweep's
+      }
+    }
+  }
+  return done
+}
+
 export function recordSession(chatId: string, extra: { task?: string } = {}): void {
   const info = conductorOfWorker(getDb(), chatId)
   const chat = getChat(chatId)
@@ -3936,12 +4032,26 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
           .optional()
           .describe(
             'An earlier question of yours no longer matters (answered in words, settled by what you found, or you carried on): true closes it everywhere so nobody relays it again'
+          ),
+        title: z
+          .string()
+          .max(80)
+          .optional()
+          .describe(
+            "What your work is, in 3 to 6 words: a noun phrase (\"Waiting time in creator review\"), the ticket's own title when it is a ticket. Give it in your first call. Superagent uses it only while your agent's title is a placeholder (\"Check ticket\"), never over a name the person gave."
           )
       }
     },
     async (input) => {
       const call = parseStatusCall(input)
       if (!call) return said('Not recorded: state must be one of ' + STATUS_STATES.join(', ') + '.', true)
+      if (typeof input.title === 'string' && input.title.trim()) {
+        try {
+          retitler().fromAgent(ctx.chatId!, input.title)
+        } catch {
+          // the store is gone (quitting)
+        }
+      }
       if (call.state === 'needs_you' && !call.ask)
         return said(
           'Recorded, but with no ask the person has nothing to click: it shows as waiting for their answer. Call agent_status again with an ask (question and 2-4 options) if you need a decision.'
@@ -4020,7 +4130,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_spawn_session',
     {
       description:
-        'Start a worker session in this project on its own branch and give it its first message. It gets the next number (#101…) and the title you give it: 3 to 6 words naming the work, with a tracker id in front if the person gave one ("WD-284 Fix header wrap"); without one it is cut from the task. Use it for work: editing, building, investigating. Returns the number and chat id.',
+        'Start a worker session in this project on its own branch and give it its first message. It gets the next number (#101…) and the title you give it: 3 to 6 words naming the work, with a tracker id in front if the person gave one ("WD-284 Fix header wrap"); without one it is cut from the task. For a ticket, use the ticket\'s own title when you know it ("WD-470 Waiting time in creator review"), never a placeholder like "Check ticket" or "Follow-up"; when you do not know it yet, give the key alone ("WD-470") and Superagent names the agent from its first report. Use it for work: editing, building, investigating. Returns the number and chat id.',
       inputSchema: {
         task: z
           .string()
@@ -4038,7 +4148,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .string()
           .max(80)
           .optional()
-          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"'),
+          .describe('3 to 6 words naming the work, e.g. "Pricing page redesign"; a ticket\'s own title when it is one'),
         now: z
           .boolean()
           .optional()
@@ -4098,7 +4208,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           markLazyCopy(chatId)
         }
       }
-      setChatTitle(chatId, cleanTitle((title ?? '').trim() || autoTitle(task), project.name))
+      setChatTitle(chatId, spawnTitle(title, task, project.name))
+      retitler().markBy(chatId, 'conductor')
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       queueHidden(chatId, guarded.hidden)
       // What the person will see it as: its ticket key from the title or the brief, else #N.
@@ -4922,6 +5033,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!s) return notFound()
       const next = cleanTitle(title.trim(), getWorkspace(ws)?.name ?? '')
       setChatTitle(s.chatId, next)
+      retitler().markBy(s.chatId, 'conductor')
       recordSession(s.chatId)
       refresh()
       return said(
