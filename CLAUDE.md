@@ -383,6 +383,19 @@ longer on disk". The brief (`SCRATCH_PROMPT`) tells agents to keep reported scre
 `.superagent/`. Real data: `e2e/reply-pictures-survive-real.spec.ts` (COVE_PERF_DATA, REPLY_SHOTS,
 REPLY_PROJECT).
 
+## The message box's button tooltips (2026-12-07)
+
+"hover over this should show the hot key". `renderer/src/lib/key-tip.ts` (one listener, installed in App)
+draws a tooltip for any element with `data-keytip` (name), `data-keytip-keys` (`|` between two ways)
+and `data-keytip-hint`: after 500 ms, on <body> with a fixed position, above the button (below when
+there is no room), kept inside the window, hidden on a press until the pointer leaves (hold to dictate
+/ send). EasyChat's composer uses it for every composer (a chat, the Conductor, an opened agent):
+Save for later ⌘S, Attach (no key), Dictate ⌥Space, Send ↩ (mid-turn: Send now, ⌘↩ stops and sends),
+Stop ⌘. and Esc (⌘. only in the Conductor's box or an opened agent, where Esc means back). Only keys
+the code binds; change the tip when a binding changes. Its `title`s are gone so the native tooltip
+does not double it. Tests `lib/key-tip.test.ts`; real data `e2e/composer-keytips-real.spec.ts`
+(COVE_PERF_DATA, KEYTIP_SHOTS, KEYTIP_PROJECT).
+
 ## The phone link (companion)
 
 `src/main/companion/` (relay client, one `ClientConn` per phone, `log.ts` events), iOS `Connection.swift`.

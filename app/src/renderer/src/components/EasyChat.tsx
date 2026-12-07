@@ -4189,6 +4189,21 @@ export const EasyChat = memo(function EasyChat({
           : dictation.state === 'polishing'
             ? 'Cleaning up what you said…'
             : 'Hold to dictate (⌥Space), or click to keep listening'
+  // Esc stops the agent from the message box, except in the Conductor's box or an agent opened
+  // in it, where Esc means back (onKeyDown below). The Stop tooltip names only what works here.
+  const [inDock, setInDock] = useState(false)
+  useLayoutEffect(() => {
+    const docked = !!inputRef.current?.closest('[data-testid="agent-docked-chat"]')
+    if (docked !== inDock) setInDock(docked)
+  })
+  const escStops = !conductorMain && !inDock
+  // The mic's hover tip: its name, its key, and what a click or hold does now.
+  const micTip: { name: string; keys?: string; hint?: string } =
+    dictation.state === 'recording'
+      ? { name: 'Finish dictating', hint: 'Esc throws it away' }
+      : dictationBusy(dictation.state)
+        ? { name: micTitle }
+        : { name: 'Dictate', keys: '⌥Space', hint: 'Hold to talk, or click to keep listening' }
 
   // Latest transcript for callbacks that must not re-subscribe on every message.
   // Assigned during render, not in an effect: the periodic save reads it from an
@@ -8540,8 +8555,11 @@ export const EasyChat = memo(function EasyChat({
             <button
               className="easy-attach easy-save-later"
               onClick={() => setAside()}
-              title="Save for later (⌘S): set this aside and write another"
+              data-keytip="Save for later"
+              data-keytip-keys="⌘S"
+              data-keytip-hint="Set this aside and write another"
               aria-label="Save for later"
+              aria-keyshortcuts="Meta+S"
             >
               <svg
                 width="15"
@@ -8560,7 +8578,7 @@ export const EasyChat = memo(function EasyChat({
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}
             disabled={!ready && !suspended}
-            title="Attach a file or image"
+            data-keytip="Attach a file or image"
             aria-label="Attach a file"
           >
             <svg
@@ -8602,8 +8620,11 @@ export const EasyChat = memo(function EasyChat({
               finishDictation()
             }}
             disabled={dictationBusy(dictation.state)}
-            title={micTitle}
+            data-keytip={micTip.name}
+            data-keytip-keys={micTip.keys}
+            data-keytip-hint={micTip.hint}
             aria-label={micTitle}
+            aria-keyshortcuts="Alt+Space"
           >
             {dictation.state === 'recording' ? (
               // Bars that move with your voice: the one affordance that answers
@@ -8636,7 +8657,10 @@ export const EasyChat = memo(function EasyChat({
             // and the button is gone a moment later.
             onMouseDown={(e) => e.preventDefault()}
             onClick={stop}
-            title="Stop (⌘.)"
+            data-keytip="Stop"
+            data-keytip-keys={escStops ? '⌘.|Esc' : '⌘.'}
+            aria-label="Stop"
+            aria-keyshortcuts={escStops ? 'Meta+Period Escape' : 'Meta+Period'}
           >
             <span className="easy-stop-square" />
           </button>
@@ -8665,12 +8689,15 @@ export const EasyChat = memo(function EasyChat({
                 (!ready && !suspended) ||
                 (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0)
               }
-              title={
+              data-keytip={generating ? 'Send now' : 'Send'}
+              data-keytip-keys="↩"
+              data-keytip-hint={
                 generating
-                  ? 'Click to send now · hold (or right-click) to send after the agent finishes'
-                  : 'Send message'
+                  ? 'Hold or right-click to send when it finishes · ⌘↩ stops it and sends'
+                  : undefined
               }
               aria-label="Send message"
+              aria-keyshortcuts="Enter"
             >
               ↑
             </button>

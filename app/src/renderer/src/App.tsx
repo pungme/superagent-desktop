@@ -35,6 +35,8 @@ import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
 import { installLinkClicks } from './lib/link-clicks'
+import { installKeyTips } from './lib/key-tip'
+import './components/key-tip.css'
 import { StartConductorModal } from './components/StartConductorModal'
 import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
@@ -718,8 +720,11 @@ function App(): React.JSX.Element {
     mq.addEventListener('change', onChange)
     // Web links open in the Superagent browser pane beside the chat (⌘-click: the Mac's browser).
     const offLinks = installLinkClicks()
+    // The message box's buttons show their name and key on hover.
+    const offKeyTips = installKeyTips()
     return () => {
       offLinks()
+      offKeyTips()
       mq.removeEventListener('change', onChange)
       window.clearInterval(portTimer)
       window.removeEventListener('focus', onFocusCheckPorts)
