@@ -4,7 +4,14 @@ vi.mock('./store', () => ({
 }))
 vi.mock('./util', () => ({ broadcastToWindows: vi.fn() }))
 import { broadcastToWindows } from './util'
-import { gateIsMacOnly, onPhoneAllowedMac, requestApproval, resolveGate } from './hooks'
+import {
+  gateIsLogin,
+  gateIsMacOnly,
+  onPhoneAllowedMac,
+  requestApproval,
+  requestLoginApproval,
+  resolveGate
+} from './hooks'
 import { clearTurn, gateDecision, markTainted } from './guardrail'
 
 it('shows an approval under the chat while retaining trust under the provider session', async () => {
@@ -106,4 +113,15 @@ it("asks to use the user's browser on the phone too, and an unanswered card is a
   } finally {
     vi.useRealTimers()
   }
+})
+
+it("a saved login's ask is answered at the Mac only: the phone can neither allow it, with Face ID or not, nor deny it", async () => {
+  const pending = requestLoginApproval('ws', 'chat-1', 'Sign in to acme.test with “Acme”')
+  const [, payload] = vi.mocked(broadcastToWindows).mock.calls.at(-1)!
+  const id = (payload as { requestId: string }).requestId
+  expect(gateIsLogin(id)).toBe(true)
+  expect(resolveGate(id, true, true, 'ios', true)).toBe(false)
+  expect(resolveGate(id, false, false, 'ios')).toBe(false)
+  expect(resolveGate(id, true, false, 'desktop')).toBe(true)
+  expect(await pending).toBe('once')
 })

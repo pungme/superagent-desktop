@@ -663,7 +663,13 @@ export interface CoveApi {
   /** A line from Superagent itself to put in a chat. */
   onChatNotice: (cb: (p: { chatId: string; text: string }) => void) => () => void
   /** Settings → Logins (main/logins.ts). Passwords go in, never come out. */
-  loginsList: () => Promise<{ ready: boolean; logins: LoginMeta[]; neverSave: string[] }>
+  loginsList: () => Promise<{
+    ready: boolean
+    logins: LoginMeta[]
+    neverSave: string[]
+    /** guarded: an older copy of the file can be told apart; rolledBackAt: one was refused. */
+    guard: { guarded: boolean; rolledBackAt: number | null }
+  }>
   loginsSave: (input: LoginInput) => Promise<{ ok: true; login: LoginMeta } | { ok: false; error: string }>
   loginsRemove: (id: string) => Promise<boolean>
   loginsDisallow: (id: string, projectId: string) => Promise<boolean>

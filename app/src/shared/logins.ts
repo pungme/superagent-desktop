@@ -29,6 +29,11 @@ export interface LoginMeta {
   useCount: number
   /** Projects where the person chose "Always for this project". */
   allowedIn: string[]
+  /**
+   * A site stored this password in its own storage and a copy reached the browser's
+   * files on disk (login-disk.ts): which site, and when it was found.
+   */
+  onDisk?: { site: string; at: number }
 }
 
 /** The whole record, held only in main. */
@@ -185,6 +190,12 @@ export function askLine(
 ): string {
   const path = page ? page.slice(origin.length) : ''
   return `Sign in to ${siteOf(origin)}${path && path !== '/' ? ` (on ${path})` : ''} with ${loginLabel(l)}`
+}
+
+/** What the phone shows for a saved login's ask: no buttons, only the Mac answers it. */
+export const LOGIN_PHONE_LINE = 'Sign-in approval: answer on your Mac'
+export function loginPhoneNotice(preview: string): string {
+  return `${LOGIN_PHONE_LINE}. ${preview.replace(/\.$/, '')}.`
 }
 
 /** The audit line left in the agent's chat after each use. */

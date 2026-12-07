@@ -35,6 +35,21 @@ describe('push', () => {
     expect(aps.category).toBe('DONE')
   })
 
+  it('a saved login\'s ask says to answer it on the Mac, with nothing to press', () => {
+    const { payload } = composePush({
+      kind: 'approval',
+      workspaceId: 'w1',
+      chatId: 'c1',
+      detail: 'Sign in to acme.test with “Acme”',
+      machineName: 'Studio Mac',
+      login: true
+    })
+    const aps = payload.aps as Record<string, unknown>
+    expect((aps.alert as { title: string }).title).toBe('Sign-in approval: answer on your Mac')
+    expect((aps.alert as { body: string }).body).toContain('Only your Mac can answer it')
+    expect(aps.category).toBe('DONE')
+  })
+
   it('composes an approval as a time-sensitive alert with the APPROVAL category', () => {
     const { payload, collapseId } = composePush({
       kind: 'approval',

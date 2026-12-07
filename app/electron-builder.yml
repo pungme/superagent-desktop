@@ -30,6 +30,8 @@ extraResources:
   # and baguette taps.
   - from: native/simview.node
     to: simview.node
+  - from: native/keychain.node
+    to: keychain.node
   - from: native/siminput
     to: siminput
   - from: native/cuse

@@ -224,10 +224,34 @@ Superagent fills the page itself and answers only "Signed in" or why not.
   (`logins:capture`), never while an agent acts or the pane is sealed; offered in that chat for 10 min.
 - Prompt: agents call `logins_list` then `sign_in`, never ask for a password in chat or write one to a
   file (no credentials.md); passkeys, captchas, texted codes and payment details go to browser_ask_user.
-- Open residuals (board "Saved logins: close the residuals…"): MCP token files readable by an agent's
-  shell (cross-project "Always"), vault rollback, Chromium's LevelDB localStorage write-back, the phone's
-  generic card, DevTools detection in real Brave/Chrome.
-- Tests: `shared/logins.test.ts`, `main/login-vault.test.ts`, `main/login-fill.test.ts`, `main/totp.test.ts`,
+- **Only the chat's own agent process** (`peer-pid.ts`): the tool address and its token sit in config
+  files an agent's shell can read, so `sign_in` also checks who opened the connection: `lsof` on the
+  client port must name exactly a pid of `agentPidsOf(chat)` (handed in by index.ts,
+  `setAgentPidsProbe`). A curl from the agent's own shell, another project's agent, or a child process
+  is refused. Checked with a real Claude Code (its MCP requests come from the claude process itself).
+  Routines get no login tools. A test run names its stand-in caller with `__loginTestCaller`
+  (unpackaged + COVE_USER_DATA only).
+- **Rollback** (`GenStore` in login-vault.ts): every save counts up a generation kept in the Keychain
+  item "Superagent Logins Guard" through `native/keychain.node` (Node-API, loaded in the app's own
+  process, so the item's access list names Superagent; packaged as `keychain.node`). The value is
+  sealed with the vault's key, so a shell can delete it (it can, silently) but not write a valid lower
+  one. A vault older than the count, or a count gone while the vault was saved before: logins kept,
+  every "Always" dropped, Settings says so (`logins-rolled-back`). No Keychain module: "Always" is
+  never used (`logins-unguarded`, every use asks). A test run keeps the count in `logins.test-gen`.
+- **On disk** (`login-disk.ts`): while filling, storage keys holding the password are removed every
+  200 ms (`pollMs`); Chromium commits storage to disk seconds later, so normally nothing gets there.
+  8 s after each sign-in (COVE_E2E_DISK_MS in tests) the site-storage folders (Local/Session Storage,
+  IndexedDB, Service Worker… of the pane's partition or the person's browser profile) are read for
+  the password in every form; a find marks the login (`onDisk`, "Change this password" in Settings)
+  and leaves a ⚠ line in the chat. LevelDB keeps old bytes until Chromium compacts, and no API removes
+  them, so a copy that got there is reported, not wiped.
+- **Phone**: a login ask reaches it as a notice ("Sign-in approval: answer on your Mac", no buttons) and
+  a push with that title; `approval.answer` and `resolveGate` refuse any phone answer (`gateIsLogin`).
+- **DevTools in the person's browser**: `devtoolsIn` (external-browser.ts) on `Target.getTargets`;
+  checked on real Brave (DEVTOOLS_REAL=1 `devtools-detect.test.ts`).
+- Tests: `shared/logins.test.ts`, `main/login-vault.test.ts` (rollback), `main/login-fill.test.ts`, `main/totp.test.ts`,
+  `main/peer-pid.test.ts` (real curl vs this process), `main/login-disk.test.ts`, `main/devtools-detect.test.ts`,
+  `approval-routing.test.ts` + `companion/push.test.ts` (phone),
   `computer-tools.test.ts` (held while sealed); e2e `e2e/logins.spec.ts` (local test site: every refusal,
   a sign-in while the agent hammers every tool, popup, SPA, beforeunload, DevTools, page-bound grant,
   hand sign-in offer, then a grep of userData and the app's output for every secret in every form;

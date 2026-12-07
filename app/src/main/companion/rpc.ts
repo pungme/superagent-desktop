@@ -119,7 +119,8 @@ import {
 } from '../files'
 import { keptShownImage } from '../shown-images'
 import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
-import { gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
+import { gateIsLogin, gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
+import { LOGIN_PHONE_LINE } from '../../shared/logins'
 // A permission prompt the person has not answered: no automatic nudge goes to that agent.
 addPersonWaitApprovalProbe((chatId) => hasPendingGate(chatId))
 import { workspaceStatuses } from './status'
@@ -530,6 +531,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = approvalAnswer.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const a: ApprovalAnswerParams = p.data
+        if (gateIsLogin(a.id)) return fail('unavailable', `${LOGIN_PHONE_LINE}.`)
         if (a.approve && gateIsMacOnly(a.id) && !a.faceId)
           return fail(
             'unavailable',

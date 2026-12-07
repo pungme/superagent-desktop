@@ -56,6 +56,10 @@ export function LoginsSettings({
   activeWorkspaceId?: string | null
 }): React.JSX.Element {
   const [ready, setReady] = useState(true)
+  const [guard, setGuard] = useState<{ guarded: boolean; rolledBackAt: number | null }>({
+    guarded: true,
+    rolledBackAt: null
+  })
   const [logins, setLogins] = useState<LoginMeta[] | null>(null)
   const [neverSave, setNeverSave] = useState<string[]>([])
   const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
@@ -68,6 +72,7 @@ export function LoginsSettings({
   const load = useCallback(async () => {
     const [r, tree] = await Promise.all([window.cove.loginsList(), window.cove.storeTree()])
     setReady(r.ready)
+    setGuard(r.guard)
     setLogins(r.logins)
     setNeverSave(r.neverSave)
     setProjects(tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name })))
@@ -131,6 +136,29 @@ export function LoginsSettings({
         first time an agent uses one in a project, you’re asked.
       </p>
 
+      {ready && guard.rolledBackAt !== null && (
+        <div className="settings-row" data-testid="logins-rolled-back">
+          <div className="settings-label">
+            <strong>An older copy of your saved logins was put back</strong>
+            <span>
+              Something replaced the logins file with an earlier version. Your logins are kept, but
+              every “Always” was taken back: agents ask you again before using one.
+            </span>
+          </div>
+        </div>
+      )}
+      {ready && !guard.guarded && (
+        <div className="settings-row" data-testid="logins-unguarded">
+          <div className="settings-label">
+            <strong>Agents ask every time</strong>
+            <span>
+              Superagent can’t keep its check in the Keychain on this Mac, so it can’t tell an older
+              copy of the logins file from the real one. “Always for this project” is not used until
+              it can.
+            </span>
+          </div>
+        </div>
+      )}
       {!ready && (
         <div className="settings-row">
           <div className="settings-label">
@@ -306,6 +334,7 @@ export function LoginsSettings({
             <strong>
               {l.name}
               {l.hasTotp && <span className="logins-chip">2FA</span>}
+              {l.onDisk && <span className="logins-chip warn">Change this password</span>}
               <span className="logins-chip quiet">
                 {l.scope === 'global'
                   ? 'All projects'
@@ -318,6 +347,13 @@ export function LoginsSettings({
               {l.origins.map(host).join(', ')}
               {l.username ? ` · ${l.username}` : ''}
             </span>
+            {l.onDisk && (
+              <span className="logins-warn" data-testid="login-on-disk">
+                {l.onDisk.site} kept this password in its own storage, and a copy reached the
+                browser’s files on disk ({ago(l.onDisk.at, now)}). Superagent can’t wipe it from
+                there safely: change the password, then save the new one here.
+              </span>
+            )}
             <span className="logins-meta">
               {l.lastUsedAt
                 ? `Last used ${ago(l.lastUsedAt, now)}${l.lastUsedIn ? ` in ${projectName(l.lastUsedIn)}` : ''} · ${l.useCount} ${l.useCount === 1 ? 'time' : 'times'}`

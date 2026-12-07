@@ -1,6 +1,7 @@
 import { devicesWithPush } from './devices'
 import { notifyPrefs } from '../hooks'
 import { getWorkspaceName } from '../store'
+import { LOGIN_PHONE_LINE } from '../../shared/logins'
 import { encryptedPayload, opaqueCollapseId, sealPush, type PushContent } from './push-crypto'
 
 /**
@@ -35,6 +36,8 @@ export interface PushEvent {
   agent?: string
   /** An approval only the Mac can say yes to: told about, with nothing to press. */
   macOnly?: boolean
+  /** A saved login's ask: answered at the Mac only, yes or no. */
+  login?: boolean
 }
 
 /**
@@ -70,6 +73,14 @@ export function composePush(e: PushEvent): {
   let category: string
   switch (e.kind) {
     case 'approval':
+      if (e.login) {
+        title = LOGIN_PHONE_LINE
+        body = e.detail
+          ? `${e.detail.slice(0, 120)}. Only your Mac can answer it.`
+          : 'Only your Mac can answer it.'
+        category = 'DONE'
+        break
+      }
       if (e.macOnly) {
         // No Approve to press: the Mac only takes this yes at the Mac.
         title = `${agent} wants to use your Mac`

@@ -33,39 +33,109 @@ export interface Cipher {
   open(bytes: Buffer): string | null
 }
 
+/**
+ * The vault's generation, kept where an agent's shell cannot put an older one
+ * back: a Keychain item only Superagent's own process reads and writes without a
+ * question (logins.ts). Every save counts up; a vault older than the count was
+ * put back from a copy, and its "Always" choices are not taken.
+ */
+export interface GenStore {
+  /** The count, null when there is none (never written, or removed), or 'unavailable' (no Keychain here). */
+  read(): number | null | 'unavailable'
+  write(gen: number): boolean
+}
+
 interface VaultFile {
   v: 1
+  /** Counts up on every save (see GenStore). */
+  gen: number
   logins: LoginRecord[]
   /** Origins the person said "Never" to saving a login for. */
   neverSave: string[]
 }
 
 const MAGIC = 'superagent-logins'
+const GEN_MAGIC = 'superagent-logins-gen'
+
+/**
+ * The count as kept: sealed with the vault's own key, so an item an agent's shell
+ * deleted and wrote back with a lower number (it may write, it cannot seal) reads
+ * as no count at all, and the vault's "Always" choices go.
+ */
+export function sealedGenStore(
+  raw: { get(): string | null | 'unavailable'; set(value: string): boolean },
+  cipher: () => Cipher | null
+): GenStore {
+  return {
+    read: () => {
+      const c = cipher()
+      const v = raw.get()
+      if (v === 'unavailable' || !c) return 'unavailable'
+      if (v === null) return null
+      const text = c.open(Buffer.from(v, 'base64'))
+      try {
+        const p = text ? (JSON.parse(text) as { magic?: string; gen?: unknown }) : null
+        return p && p.magic === GEN_MAGIC && typeof p.gen === 'number' ? p.gen : null
+      } catch {
+        return null
+      }
+    },
+    write: (gen) => {
+      const c = cipher()
+      return !!c && raw.set(c.seal(JSON.stringify({ magic: GEN_MAGIC, gen })).toString('base64'))
+    }
+  }
+}
 
 export class LoginVault {
   private data: VaultFile | null = null
   /** The file could not be opened (another key, damaged): nothing is written over it. */
   private unreadable = false
+  /** No way to tell an older copy from the real one: "Always" is not honoured (every use asks). */
+  private unguarded = false
+  /** When an older copy was found and its "Always" choices dropped. */
+  private rolledBackAt: number | null = null
 
   constructor(
     private readonly path: string,
     private readonly cipher: () => Cipher | null,
-    private readonly now: () => number = Date.now
+    private readonly now: () => number = Date.now,
+    private readonly gens: GenStore | null = null
   ) {}
+
+  /** For Settings: whether "Always" can be trusted here, and whether an older copy was refused. */
+  guard(): { guarded: boolean; rolledBackAt: number | null } {
+    this.load()
+    return { guarded: !this.unguarded, rolledBackAt: this.rolledBackAt }
+  }
 
   private load(): VaultFile | null {
     if (this.data) return this.data
     const c = this.cipher()
     if (!c) return null
+    const kept = this.gens ? this.gens.read() : 'unavailable'
+    if (kept === 'unavailable') this.unguarded = true
     if (!existsSync(this.path)) {
-      this.data = { v: 1, logins: [], neverSave: [] }
+      this.data = { v: 1, gen: typeof kept === 'number' ? kept : 0, logins: [], neverSave: [] }
       return this.data
     }
     const text = c.open(readFileSync(this.path))
     try {
       const parsed = text ? (JSON.parse(text) as { magic?: string } & VaultFile) : null
       if (parsed && parsed.magic === MAGIC && Array.isArray(parsed.logins)) {
-        this.data = { v: 1, logins: parsed.logins, neverSave: parsed.neverSave ?? [] }
+        const gen = typeof parsed.gen === 'number' ? parsed.gen : 0
+        this.data = { v: 1, gen, logins: parsed.logins, neverSave: parsed.neverSave ?? [] }
+        // Older than the count (a copy put back), or the count is gone while this file
+        // has been saved before: the logins stay, every "Always" goes (each use asks again).
+        if ((typeof kept === 'number' && gen < kept) || (kept === null && gen > 0)) {
+          for (const l of this.data.logins) {
+            l.allowedIn = []
+            l.allowedPages = {}
+          }
+          this.rolledBackAt = this.now()
+          if (typeof kept === 'number') this.data.gen = kept
+          this.save()
+        }
         return this.data
       }
     } catch {
@@ -73,7 +143,7 @@ export class LoginVault {
     }
     // Not ours, or damaged: refuse to use it, and never overwrite it silently.
     this.unreadable = true
-    this.data = { v: 1, logins: [], neverSave: [] }
+    this.data = { v: 1, gen: typeof kept === 'number' ? kept : 0, logins: [], neverSave: [] }
     return this.data
   }
 
@@ -89,9 +159,13 @@ export class LoginVault {
       }
       this.unreadable = false
     }
+    this.data.gen += 1
     const tmp = `${this.path}.tmp`
     writeFileSync(tmp, c.seal(JSON.stringify({ magic: MAGIC, ...this.data })), { mode: 0o600 })
     renameSync(tmp, this.path)
+    // File first, then the count: a crash in between leaves a file newer than the
+    // count, which is accepted. The other way round would drop the grants.
+    if (this.gens && !this.gens.write(this.data.gen)) this.unguarded = true
   }
 
   /** False before the Keychain key can be had. */
@@ -148,7 +222,10 @@ export class LoginVault {
       const sitesChanged = origins.join('\n') !== old.origins.join('\n')
       old.origins = origins
       old.username = input.username
-      if (input.password) old.password = input.password
+      if (input.password) {
+        old.password = input.password
+        delete old.onDisk // the copy on disk is of the old one
+      }
       if (input.totp === '') delete old.totp
       else if (totp) old.totp = totp
       old.hasTotp = !!old.totp
@@ -203,9 +280,10 @@ export class LoginVault {
     this.save()
   }
 
-  /** Filled without asking: allowed in this project, on this very page. */
+  /** Filled without asking: allowed in this project, on this very page, and the vault is known current. */
   allowedAt(id: string, projectId: string, page: string): boolean {
     const l = this.get(id)
+    if (this.unguarded) return false
     return !!l && l.allowedIn.includes(projectId) && !!l.allowedPages?.[projectId]?.includes(page)
   }
 
@@ -215,6 +293,14 @@ export class LoginVault {
     if (!l) return
     l.allowedIn = l.allowedIn.filter((p) => p !== projectId)
     if (l.allowedPages) delete l.allowedPages[projectId]
+    this.save()
+  }
+
+  /** A copy of this login's password was found in the browser's files on disk (login-disk.ts). */
+  markOnDisk(id: string, site: string): void {
+    const l = this.get(id)
+    if (!l) return
+    l.onDisk = { site, at: this.now() }
     this.save()
   }
 
@@ -253,6 +339,7 @@ function meta(l: LoginRecord): LoginMeta {
     ...(l.lastUsedAt ? { lastUsedAt: l.lastUsedAt } : {}),
     ...(l.lastUsedIn ? { lastUsedIn: l.lastUsedIn } : {}),
     useCount: l.useCount ?? 0,
-    allowedIn: [...(l.allowedIn ?? [])]
+    allowedIn: [...(l.allowedIn ?? [])],
+    ...(l.onDisk ? { onDisk: { ...l.onDisk } } : {})
   }
 }

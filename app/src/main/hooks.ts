@@ -127,6 +127,11 @@ export function hasPendingGate(chatId: string): boolean {
 export function gateIsMacOnly(requestId: string): boolean {
   return pendingGates.get(requestId)?.macOnly ?? false
 }
+
+/** A saved login's ask: answered at the Mac only, a yes and a no alike (the phone shows it as a notice). */
+export function gateIsLogin(requestId: string): boolean {
+  return !!pendingGates.get(requestId)?.login
+}
 let gateSeq = 0
 // If nobody answers, deny — an unattended machine should not run a command that
 // a web page may have planted. Bounded so the agent never hangs indefinitely.
@@ -262,6 +267,8 @@ export function resolveGate(
   // Left waiting: it can still be answered at the Mac. A paired phone may say yes
   // too, but only after its own Face ID, and never to trust the rest of the turn.
   if (p.macOnly && approve && by !== 'desktop' && !phoneVerified) return false
+  // A saved login is the Mac's to answer, Face ID or not.
+  if (p.login && by !== 'desktop') return false
   if (p.macOnly && by !== 'desktop') trustRest = false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)

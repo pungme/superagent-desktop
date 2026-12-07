@@ -275,6 +275,15 @@ export function externalBrowserForPane(paneId: string): BrowserId | null {
   return id === 'builtin' ? null : id
 }
 
+/**
+ * Whether a browser's target list shows developer tools open anywhere. Checked on
+ * real Brave (2026-12-07): open DevTools are a `page` target at
+ * devtools://devtools/bundled/…, listed with and without `filter: [{}]`.
+ */
+export function devtoolsIn(targets: { url: string }[]): boolean {
+  return targets.some((t) => /^(chrome-)?devtools:\/\//.test(t.url))
+}
+
 // --- Running the browser ----------------------------------------------------
 //
 // Remote control goes over a private pipe (--remote-debugging-pipe): two file
@@ -914,10 +923,12 @@ export class ExternalPage {
    */
   async devtoolsOpen(): Promise<boolean> {
     try {
-      const { targetInfos } = await this.conn.send<{ targetInfos: { type: string; url: string }[] }>('Target.getTargets', {
+      const { targetInfos } = await this.conn.send<{
+        targetInfos: { type: string; url: string }[]
+      }>('Target.getTargets', {
         filter: [{}]
       })
-      return targetInfos.some((t) => t.url.startsWith('devtools://') || t.url.startsWith('chrome-devtools://'))
+      return devtoolsIn(targetInfos)
     } catch {
       return true
     }

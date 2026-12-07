@@ -39,6 +39,12 @@ if [ -n "$NODE_INC" ] && [ -f "$NODE_INC/node_api.h" ]; then
     -bundle -undefined dynamic_lookup \
     -framework Foundation -framework AppKit -framework QuartzCore -framework IOSurface \
     -o simview.node simview.m && echo "simview: built" || echo "simview: not built, skipping"
+  # Saved logins' rollback counter in the Keychain (keychain.m), read and written
+  # by the app's own process. Without it "Always" is not honoured (every use asks).
+  clang -O2 -fobjc-arc -mmacosx-version-min=11.0 -I"$NODE_INC" \
+    -bundle -undefined dynamic_lookup \
+    -framework Foundation -framework Security \
+    -o keychain.node keychain.m && echo "keychain: built" || echo "keychain: not built, skipping"
 else
   echo "simview: no Node-API headers, skipping"
 fi

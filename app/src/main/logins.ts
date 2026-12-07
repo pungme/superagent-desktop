@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { LoginVault, type Cipher } from './login-vault'
+import { LoginVault, sealedGenStore, type Cipher } from './login-vault'
 import { fillLogin, type FillOutcome } from './login-fill'
 import { totpCode, totpSecondsLeft } from './totp'
 import {
@@ -16,6 +16,8 @@ import {
   unsealPane
 } from './automation'
 import { paneIdOfWebContents } from './browser'
+import { callerAllowed } from './peer-pid'
+import { findOnDisk } from './login-disk'
 import { requestLoginApproval } from './hooks'
 import { broadcastToWindows, workspaceIdFromPane } from './util'
 import {
@@ -84,9 +86,64 @@ function testCipher(): Cipher {
   }
 }
 
+/**
+ * Where the vault's generation count lives (login-vault.ts GenStore): a Keychain
+ * item read and written by this process through native/keychain.node, so its
+ * access list names Superagent and a `security` command from an agent's shell
+ * makes macOS ask. A test instance keeps it in a file of its throwaway folder.
+ */
+const GEN_SERVICE = 'Superagent Logins Guard'
+const GEN_ACCOUNT = 'vault-generation'
+interface KeychainModule {
+  get(service: string, account: string): string | null
+  set(service: string, account: string, value: string): boolean
+}
+let keychainMod: KeychainModule | null | undefined
+function keychain(): KeychainModule | null {
+  if (keychainMod !== undefined) return keychainMod
+  keychainMod = null
+  if (process.platform !== 'darwin') return null
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'keychain.node')]
+    : [join(__dirname, '../../native/keychain.node'), join(process.cwd(), 'native/keychain.node')]
+  const path = candidates.find((p) => existsSync(p))
+  if (!path) return null
+  try {
+    const m = { exports: {} as KeychainModule }
+    process.dlopen(m as unknown as NodeJS.Module, path)
+    keychainMod = m.exports
+  } catch (err) {
+    console.error('[logins] keychain module could not load:', String(err))
+  }
+  return keychainMod
+}
+
+function genRaw(): { get(): string | null | 'unavailable'; set(value: string): boolean } {
+  if (!app.isPackaged && process.env.COVE_USER_DATA) {
+    const file = join(app.getPath('userData'), 'logins.test-gen')
+    return {
+      get: () => (existsSync(file) ? readFileSync(file, 'utf8') : null),
+      set: (v) => (writeFileSync(file, v, { mode: 0o600 }), true)
+    }
+  }
+  return {
+    get: () => {
+      const k = keychain()
+      return k ? k.get(GEN_SERVICE, GEN_ACCOUNT) : 'unavailable'
+    },
+    set: (v) => !!keychain()?.set(GEN_SERVICE, GEN_ACCOUNT, v)
+  }
+}
+
 let theVault: LoginVault | null = null
 function vault(): LoginVault {
-  if (!theVault) theVault = new LoginVault(join(app.getPath('userData'), 'logins.vault'), cipher)
+  if (!theVault)
+    theVault = new LoginVault(
+      join(app.getPath('userData'), 'logins.vault'),
+      cipher,
+      Date.now,
+      sealedGenStore(genRaw(), cipher)
+    )
   return theVault
 }
 
@@ -116,6 +173,17 @@ function changed(): void {
 }
 
 // --- The agent's tools ------------------------------------------------------
+
+/** The agent processes of a chat (agent.ts `agentPidsOf`, handed in by index.ts; none until then). */
+let agentPidsProbe: (chatId: string) => number[] = () => []
+export function setAgentPidsProbe(fn: (chatId: string) => number[]): void {
+  agentPidsProbe = fn
+}
+/** A test run (unpackaged, own userData) names its stand-in caller per chat. */
+const testCallers = new Map<string, number[]>()
+function agentPidsFor(chatId: string): number[] {
+  return [...agentPidsProbe(chatId), ...(testCallers.get(chatId) ?? [])]
+}
 
 const projectOf = (paneOrWs: string): string => workspaceIdFromPane(paneOrWs)
 
@@ -157,9 +225,9 @@ export function registerLoginTools(
     basePane: string
     /** The tab the agent drives now. */
     pane: () => string
-    chatId: string | null
-    /** A routine: nobody is there to ask; only an "Always" already given works. */
-    routine: boolean
+    chatId: string
+    /** The process on the other end of this request (peer-pid.ts). */
+    callerPid: () => Promise<number | null>
   }
 ): void {
   const project = projectOf(ctx.basePane)
@@ -211,6 +279,13 @@ export function registerLoginTools(
       }
     },
     async ({ login: key }) => {
+      // Only the agent process Superagent started for this chat, through its own tool
+      // calls: not its shell (a curl with this address), not another project's agent
+      // holding a copy of this chat's address. The token alone proves neither.
+      if (!callerAllowed(await ctx.callerPid(), agentPidsFor(ctx.chatId)))
+        return text(
+          "Not signed in: sign_in answers only this chat's own agent through its tools, not a shell command or another conversation."
+        )
       if (!vault().ready())
         return text('Saved logins are not available yet (the Keychain key is not ready).')
       const mine = vault()
@@ -237,10 +312,6 @@ export function registerLoginTools(
         let how: 'once' | 'always' | 'remembered' = 'remembered'
         const pageAt = pageKey(at)!
         if (!vault().allowedAt(meta.id, project, pageAt)) {
-          if (ctx.routine)
-            return text(
-              `Not signed in: “${meta.name}” has not been allowed for this project yet, and a routine cannot ask. The person allows it once in a chat ("Always for this project").`
-            )
           const answer = await requestLoginApproval(
             project,
             ctx.chatId ?? ctx.basePane,
@@ -263,8 +334,8 @@ export function registerLoginTools(
           )
         sealPane(ctx.basePane)
         let out: FillOutcome
+        const page = await loginPage(pane)
         try {
-          const page = await loginPage(pane)
           out = await fillLogin(page, record, {
             code: async () => {
               // A code about to change is not typed: wait for the next one.
@@ -284,6 +355,8 @@ export function registerLoginTools(
         }
         vault().markUsed(meta.id, project)
         changed()
+        // Afterwards, once Chromium had time to write: did the password reach disk anyway?
+        void checkDisk(page, meta.id, meta.name, record.password, origin!, ctx.chatId)
         if (out.ok) {
           audit(ctx.chatId, auditLine(meta, origin!, how, 'signed-in'))
           return text(`Signed in to ${siteOf(origin!)} with “${meta.name}”. Now at ${out.url}`)
@@ -299,6 +372,44 @@ export function registerLoginTools(
       }
     }
   )
+}
+
+/** Chromium writes site storage to disk seconds after a change; look after that. */
+const DISK_CHECK_MS = Number(
+  process.env.COVE_USER_DATA && !app.isPackaged ? (process.env.COVE_E2E_DISK_MS ?? 8000) : 8000
+)
+
+/**
+ * A site that copied the password into its own storage: Superagent removed it while
+ * filling, which normally beats Chromium's write to disk. When it did not, the old
+ * bytes stay in the browser's database files until Chromium compacts them, and no
+ * API removes them. Not hidden: the login is marked (Settings shows the site) and
+ * the chat says so.
+ */
+async function checkDisk(
+  page: Awaited<ReturnType<typeof loginPage>>,
+  id: string,
+  name: string,
+  password: string,
+  origin: string,
+  chatId: string
+): Promise<void> {
+  await new Promise((r) => setTimeout(r, DISK_CHECK_MS))
+  try {
+    await page.flushStorage()
+    await new Promise((r) => setTimeout(r, 500))
+    const found = await findOnDisk(page.storageRoots(), [password])
+    if (!found.length) return
+    const site = siteOf(origin)
+    vault().markOnDisk(id, site)
+    changed()
+    audit(
+      chatId,
+      `⚠ ${site} kept the password of “${name}” in its own storage, and a copy reached the browser's files on disk before Superagent could remove it. It can't be wiped from there safely: change that password (Settings → Logins shows the site).`
+    )
+  } catch {
+    // a pane that went away: nothing to look at
+  }
 }
 
 // --- "Save this login?" ----------------------------------------------------
@@ -421,6 +532,10 @@ function trusted(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>)
 
 export function registerLoginIpc(isDot: (w: BrowserWindow) => boolean): void {
   isDotWindow = isDot
+  if (!app.isPackaged && process.env.COVE_USER_DATA)
+    (
+      globalThis as unknown as { __loginTestCaller: (chat: string, pid: number) => void }
+    ).__loginTestCaller = (chat, pid) => testCallers.set(chat, [pid])
   const guard =
     <A extends unknown[], R>(fn: (...args: A) => R) =>
     (e: Electron.IpcMainInvokeEvent, ...args: A): R => {
@@ -432,7 +547,8 @@ export function registerLoginIpc(isDot: (w: BrowserWindow) => boolean): void {
     guard(() => ({
       ready: vault().ready(),
       logins: vault().ready() ? vault().list() : [],
-      neverSave: vault().ready() ? vault().neverSave() : []
+      neverSave: vault().ready() ? vault().neverSave() : [],
+      guard: vault().ready() ? vault().guard() : { guarded: true, rolledBackAt: null }
     }))
   )
   ipcMain.handle(

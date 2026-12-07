@@ -19,6 +19,7 @@ src/renderer/public/ort/
 native/simfb
 native/siminput
 native/simview.node
+native/keychain.node
 
 # fetched by scripts/fetch-baguette.mjs (pinned upstream release)
 native/baguette

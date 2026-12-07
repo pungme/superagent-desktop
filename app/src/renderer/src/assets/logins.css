@@ -170,3 +170,21 @@
   color: #18181b;
   color-scheme: light;
 }
+
+.logins-chip.warn {
+  background: color-mix(in srgb, #d97706 16%, transparent);
+  color: #b45309;
+}
+[data-theme='dark'] .logins-chip.warn {
+  color: #fbbf24;
+}
+.logins-warn {
+  display: block;
+  margin: 4px 0 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #b45309;
+}
+[data-theme='dark'] .logins-warn {
+  color: #fbbf24;
+}

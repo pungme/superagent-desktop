@@ -52,6 +52,7 @@ import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
 import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
 import { describeApproval } from '../../shared/approval-words'
+import { loginPhoneNotice } from '../../shared/logins'
 import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
 
 /**
@@ -273,11 +274,23 @@ export function startCompanion(): void {
       sessionId: string
       toolName: string
       preview: string
-      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser'
+      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
       macOnly?: boolean
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // A saved login's ask is the Mac's alone: the phone hears of it as a line with
+      // nothing to press (its approval card would offer an Allow it cannot give).
+      if (a.kind === 'login') {
+        if (chatId) record(chatId, { kind: 'notice', text: loginPhoneNotice(a.preview) })
+        notifyPhones('approval', {
+          workspaceId: a.workspaceId,
+          chatId,
+          detail: a.preview,
+          login: true
+        })
+        return
+      }
       // A browser handoff's preview is its reason, not a tool call: leave it as it is.
       const words =
         a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview)
@@ -568,6 +581,7 @@ function notifyPhones(
     approvalId?: string
     detail?: string
     macOnly?: boolean
+    login?: boolean
   }
 ): void {
   const active = new Set(

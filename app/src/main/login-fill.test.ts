@@ -291,6 +291,26 @@ describe('signing in with a saved login', () => {
     expect(f.scripts.some((js) => js.includes('crypto.subtle') && js.includes(code))).toBe(true)
   })
 
+  it('while filling, a key the page puts the password into is swept away again and again, not only at the end', async () => {
+    const f = fakePage(
+      [
+        { url: 'https://acme.test/login', user: true, pass: true },
+        { url: 'https://acme.test/2fa', otp: true },
+        { url: 'https://acme.test/home' }
+      ],
+      { storage: [{ where: 'local', key: 'remember', value: PW }] }
+    )
+    const slow = {
+      ...fast,
+      sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
+      settleMs: 400,
+      pollMs: 20
+    }
+    expect((await fillLogin(f.page, { ...login, totp: 'JBSWY3DPEHPK3PXP' }, slow)).ok).toBe(true)
+    // The final sweep, the one in finally, and the ones while it filled.
+    expect(f.forgotten.length).toBeGreaterThan(3)
+  })
+
   it('a captcha is handed over before anything is typed', async () => {
     const f = fakePage([{ url: 'https://acme.test/login', user: true, pass: true, captcha: true }])
     expect(await fillLogin(f.page, login, fast)).toMatchObject({ ok: false, code: 'captcha' })

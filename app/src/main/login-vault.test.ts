@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync } fro
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { createCipheriv, createDecipheriv, randomBytes } from 'crypto'
-import { LoginVault, type Cipher } from './login-vault'
+import { LoginVault, sealedGenStore, type Cipher } from './login-vault'
 
 const key = randomBytes(32)
 const cipher: Cipher = {
@@ -27,10 +27,18 @@ const cipher: Cipher = {
 const PW = 'Sup3r-s3cret-pa55word'
 let dir: string
 let path: string
-const make = (): LoginVault => new LoginVault(path, () => cipher)
+let kept: string | null = null
+const make = (): LoginVault =>
+  new LoginVault(
+    path,
+    () => cipher,
+    Date.now,
+    sealedGenStore({ get: () => kept, set: (v) => ((kept = v), true) }, () => cipher)
+  )
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'vault-'))
+  kept = null
   path = join(dir, 'logins.vault')
 })
 
@@ -216,5 +224,88 @@ describe('the login vault', () => {
     expect(v.secrets()).toEqual([PW, 'JBSWY3DPEHPK3PXP'])
     v.markUsed(v.list()[0].id, 'p1')
     expect(v.list()[0]).toMatchObject({ useCount: 1, lastUsedIn: 'p1' })
+  })
+})
+
+describe('an older copy of the vault put back on disk', () => {
+  /** The Keychain item as an agent's shell sees it: it may delete it or write any text into it, not seal one. */
+  let item: string | null | 'unavailable'
+  const raw = { get: () => item, set: (v: string) => ((item = v), true) }
+  const guarded = (): LoginVault =>
+    new LoginVault(
+      path,
+      () => cipher,
+      Date.now,
+      sealedGenStore(raw, () => cipher)
+    )
+  beforeEach(() => {
+    item = null
+  })
+  const setUp = (): { v: LoginVault; id: string; copy: Buffer } => {
+    const v = guarded()
+    const l = v.upsert({
+      name: 'A',
+      origins: ['acme.test'],
+      username: 'u',
+      password: PW,
+      scope: 'global'
+    })
+    v.allow(l.id, 'p1', 'https://acme.test/login')
+    const copy = readFileSync(path) // the agent keeps this copy, with "Always"
+    v.disallow(l.id, 'p1') // the person takes it back
+    return { v, id: l.id, copy }
+  }
+
+  it('brings back no "Always" the person took back: the logins stay, every grant goes, and Settings says so', () => {
+    const { id, copy } = setUp()
+    writeFileSync(path, copy)
+    const again = guarded()
+    expect(again.allowedAt(id, 'p1', 'https://acme.test/login')).toBe(false)
+    expect(again.get(id)?.allowedIn).toEqual([])
+    expect(again.get(id)?.password).toBe(PW)
+    expect(again.guard().rolledBackAt).not.toBeNull()
+  })
+
+  it('the current file is taken as it is', () => {
+    const v = guarded()
+    const l = v.upsert({
+      name: 'A',
+      origins: ['acme.test'],
+      username: 'u',
+      password: PW,
+      scope: 'global'
+    })
+    v.allow(l.id, 'p1', 'https://acme.test/login')
+    const again = guarded()
+    expect(again.allowedAt(l.id, 'p1', 'https://acme.test/login')).toBe(true)
+    expect(again.guard()).toEqual({ guarded: true, rolledBackAt: null })
+  })
+
+  it('deleting the count, or writing a lower one in plain text, does not make an old copy pass', () => {
+    const { id, copy } = setUp()
+    writeFileSync(path, copy)
+    item = null // deleted
+    expect(guarded().allowedAt(id, 'p1', 'https://acme.test/login')).toBe(false)
+    const s2 = setUp()
+    writeFileSync(path, s2.copy)
+    item = Buffer.from(JSON.stringify({ magic: 'superagent-logins-gen', gen: 1 })).toString(
+      'base64'
+    ) // forged, unsealed
+    expect(guarded().allowedAt(s2.id, 'p1', 'https://acme.test/login')).toBe(false)
+  })
+
+  it('without the Keychain item to keep the count in, "Always" is never used: each use asks', () => {
+    item = 'unavailable'
+    const v = guarded()
+    const l = v.upsert({
+      name: 'A',
+      origins: ['acme.test'],
+      username: 'u',
+      password: PW,
+      scope: 'global'
+    })
+    v.allow(l.id, 'p1', 'https://acme.test/login')
+    expect(v.allowedAt(l.id, 'p1', 'https://acme.test/login')).toBe(false)
+    expect(v.guard().guarded).toBe(false)
   })
 })

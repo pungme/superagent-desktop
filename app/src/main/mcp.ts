@@ -15,6 +15,7 @@ import { chatToken, chatTokenValid } from './mcp-token'
 import { registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
+import { peerPid } from './peer-pid'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { randomBytes } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -171,7 +172,12 @@ function scrubOutputs(server: McpServer): void {
   }
 }
 
-function buildServer(paneId: string, chatId: string | null, proven = false): McpServer {
+function buildServer(
+  paneId: string,
+  chatId: string | null,
+  proven = false,
+  callerPid: () => Promise<number | null> = async () => null
+): McpServer {
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
@@ -223,12 +229,13 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
 
   // Saved logins (logins.ts): only for a caller that proved which conversation it is,
   // as computer use. A routine may use a login the person already allowed "Always".
-  if (proven && !isDesktop)
+  // Routines get none: nobody is there to ask, and their tool list has no sign_in.
+  if (proven && !isDesktop && chatId && !PANE_ID.endsWith('::routine'))
     registerLoginTools(server, {
       basePane: PANE_ID,
       pane: browserPane,
       chatId,
-      routine: PANE_ID.endsWith('::routine')
+      callerPid
     })
   /** Said after a browser action when the user is looking at another tab, so
    *  the agent knows its page is not the one on screen. */
@@ -2412,7 +2419,10 @@ export function startMcpServer(): Promise<{ url: string }> {
         res.end(JSON.stringify({ error: 'this address was not issued for that conversation' }))
         return
       }
-      const server = buildServer(paneId, chatId, proven)
+      // Which process opened this connection, asked only when a tool needs it (sign_in).
+      const clientPort = req.socket.remotePort ?? 0
+      let caller: Promise<number | null> | null = null
+      const server = buildServer(paneId, chatId, proven, () => (caller ??= peerPid(clientPort)))
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined })
       res.on('close', () => {
         transport.close()

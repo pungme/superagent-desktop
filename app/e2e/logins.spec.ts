@@ -11,6 +11,7 @@ import {
   mkdirSync
 } from 'fs'
 import { tmpdir } from 'os'
+import { execFileSync } from 'child_process'
 import { createServer, Server, IncomingMessage } from 'http'
 import type { AddressInfo } from 'net'
 import { totpCode } from '../src/main/totp'
@@ -34,6 +35,8 @@ const WRONG_PW = 'Wr0ng-but-st1ll-secret'
 const HAND_PW = 'Typed-by-hand-S3cret'
 const TOTP = 'JBSWY3DPEHPK3PXP'
 const USER = 'me@acme.test'
+/** A login for a site that copies the password into its own storage (the disk test). */
+const LEAK_PW = 'Kept-in-storage-9q'
 
 let app: ElectronApplication
 let window: Page
@@ -182,6 +185,52 @@ async function shoot(name: string, el?: string): Promise<void> {
   await theme(false)
 }
 
+/** Start the app on this run's data folder (again, for the rollback test). */
+/** The agent's chat on screen (its ask card is drawn there). */
+async function showChat(): Promise<void> {
+  await window.evaluate(
+    ([ws, c]) =>
+      (window as unknown as { __store: { getState: () => { selectChat: (w: string, c: string) => void } } }).__store
+        .getState()
+        .selectChat(ws, c),
+    [wsId, chatId]
+  )
+}
+
+async function closeSettings(): Promise<void> {
+  await window.getByRole('button', { name: 'Done' }).first().click()
+}
+
+async function launch(): Promise<void> {
+  rmSync(join(userDataDir, 'mcp-url.txt'), { force: true })
+  const urlFile = join(userDataDir, 'mcp-url.txt')
+  app = await electron.launch({
+    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    env: {
+      ...process.env,
+      COVE_E2E_DISK_MS: '1500',
+      COVE_USER_DATA: userDataDir,
+      COVE_E2E_PROJECT: projectDir,
+      COVE_E2E_MCP_URL_FILE: urlFile,
+      COVE_E2E_STRICT_MCP: '1',
+      NODE_ENV: 'production'
+    }
+  })
+  app.process().stdout?.on('data', (d) => appOutput.push(String(d)))
+  app.process().stderr?.on('data', (d) => appOutput.push(String(d)))
+  window = await app.firstWindow()
+  await window.waitForLoadState('domcontentloaded')
+  await window.evaluate(() => {
+    localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.connectionsOffered', '1')
+    localStorage.setItem('cove.e2e', '1')
+  })
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
+  await expect.poll(() => existsSync(urlFile)).toBe(true)
+  mcpUrl = readFileSync(urlFile, 'utf8')
+}
+
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
@@ -210,6 +259,8 @@ test.beforeAll(async () => {
       const b = await body(req)
       seenBodies.push(b)
       const f = new URLSearchParams(b)
+      if (url.pathname === '/leaky-session')
+        return f.get('password') === LEAK_PW ? go('/home', 'sid=ok; Path=/') : go('/leaky?error=1')
       if (url.pathname === '/session') {
         if (f.get('email') === USER && f.get('password') === PW)
           return go('/2fa', 'step=pw; Path=/')
@@ -249,6 +300,14 @@ test.beforeAll(async () => {
       )
     if (url.pathname === '/hand-login') return html(loginForm('/hand'))
     if (url.pathname === '/getlogin') return html(loginForm('/session', 'get'))
+    // A site that keeps the password in its own storage when the form is sent.
+    if (url.pathname === '/leaky')
+      return html(
+        loginForm('/leaky-session').replace(
+          '</form>',
+          `</form><script>document.getElementById('f').addEventListener('submit', () => localStorage.setItem('kept', document.querySelector('input[type=password]').value))</script>`
+        )
+      )
     // The form posts home, but its button sends it to another origin.
     if (url.pathname === '/formaction')
       return html(
@@ -282,31 +341,7 @@ test.beforeAll(async () => {
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`
 
-  const urlFile = join(userDataDir, 'mcp-url.txt')
-  app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
-    env: {
-      ...process.env,
-      COVE_USER_DATA: userDataDir,
-      COVE_E2E_PROJECT: projectDir,
-      COVE_E2E_MCP_URL_FILE: urlFile,
-      COVE_E2E_STRICT_MCP: '1',
-      NODE_ENV: 'production'
-    }
-  })
-  app.process().stdout?.on('data', (d) => appOutput.push(String(d)))
-  app.process().stderr?.on('data', (d) => appOutput.push(String(d)))
-  window = await app.firstWindow()
-  await window.waitForLoadState('domcontentloaded')
-  await window.evaluate(() => {
-    localStorage.setItem('cove.onboarded', '1')
-    localStorage.setItem('cove.connectionsOffered', '1')
-    localStorage.setItem('cove.e2e', '1')
-  })
-  await window.reload()
-  await window.waitForSelector('.sidebar', { timeout: 20_000 })
-  await expect.poll(() => existsSync(urlFile)).toBe(true)
-  mcpUrl = readFileSync(urlFile, 'utf8')
+  await launch()
   const made = await window.evaluate(async () => {
     const tree = await window.cove.storeTree()
     const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
@@ -319,6 +354,12 @@ test.beforeAll(async () => {
   wsId = made.wsId
   chatId = made.chatId
   chat2 = made.chat2
+  await tokens()
+  await window.click('.sidebar-item:has-text("e2e-project")')
+})
+
+/** Each launch has a new token key: read this launch's tokens, and name this test's process as chatId's agent. */
+async function tokens(): Promise<void> {
   const tok = (c: string): Promise<string> =>
     app.evaluate(
       (_e, [ws, chat]) =>
@@ -330,8 +371,16 @@ test.beforeAll(async () => {
     )
   token = await tok(chatId)
   token2 = await tok(chat2)
-  await window.click('.sidebar-item:has-text("e2e-project")')
-})
+  // This test's process stands in for the first chat's agent (in the app, the agent
+  // process Superagent started for that chat). chat2 has none.
+  await app.evaluate(
+    (_e, [chat, pid]) =>
+      (
+        globalThis as unknown as { __loginTestCaller: (c: string, p: number) => void }
+      ).__loginTestCaller(chat as string, pid as number),
+    [chatId, process.pid]
+  )
+}
 
 test.afterAll(async () => {
   await app?.close()
@@ -631,9 +680,37 @@ test('a wrong saved password: refused by the site, and the field is emptied befo
   expect(await denied).toMatch(/said no/)
 })
 
-test('a login meant for one project is not there for another chat to ask by name of another', async () => {
-  const out = await rpc(chat2, token2, 'sign_in', { login: 'Nope' })
-  expect(out).toMatch(/No saved login “Nope”/)
+test("another chat's address, used from a process that is not that chat's agent, signs in nowhere", async () => {
+  // As an agent holding a copy of chat2's address (its config file is readable on disk).
+  const out = await rpc(chat2, token2, 'sign_in', { login: 'Acme' })
+  expect(out).toMatch(/answers only this chat's own agent/)
+  await expect(window.getByTestId('login-ask')).toHaveCount(0)
+  expect(leaks(out)).toEqual([])
+})
+
+test("the chat's own address from its agent's shell (a curl) is refused too", async () => {
+  await tool('browser_navigate', { url: `${siteUrl}login` })
+  const body = JSON.stringify({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: { name: 'sign_in', arguments: { login: 'Acme' } }
+  })
+  const url = `${mcpUrl}?ws=${encodeURIComponent(wsId)}&chat=${encodeURIComponent(chatId)}&k=${token}`
+  const out = execFileSync('/usr/bin/curl', [
+    '-s',
+    '-X',
+    'POST',
+    '-H',
+    'Content-Type: application/json',
+    '-H',
+    'Accept: application/json, text/event-stream',
+    '--data',
+    body,
+    url
+  ]).toString()
+  expect(out).toMatch(/answers only this chat's own agent/)
+  await expect(window.getByTestId('login-ask')).toHaveCount(0)
   expect(leaks(out)).toEqual([])
 })
 
@@ -674,6 +751,60 @@ test('the person signs in by hand: Superagent offers to save it, and saves it se
     .toBe(true)
 })
 
+test('a site that keeps the password in its own storage: removed while filling, and when a copy reached disk anyway it is reported, by site', async () => {
+  test.setTimeout(90_000)
+  await window.evaluate(
+    async ([site, pw]) =>
+      window.cove.loginsSave({
+        name: 'Leaky',
+        origins: [site],
+        username: 'me@acme.test',
+        password: pw,
+        scope: 'global'
+      }),
+    [siteUrl, LEAK_PW]
+  )
+  await showChat()
+  // First, as it normally goes: the key is swept away before Chromium writes it out.
+  await tool('browser_navigate', { url: `${siteUrl}leaky` })
+  let p = tool('sign_in', { login: 'Leaky' })
+  await expect(window.getByTestId('login-ask')).toBeVisible()
+  await window.getByTestId('login-always').click()
+  expect(await p).toMatch(/Signed in/)
+  const left = await tool('browser_evaluate', {
+    expression: "String(localStorage.getItem('kept'))"
+  })
+  expect(left).toMatch(/^"?null"?$/)
+  await window.waitForTimeout(3000) // past the disk check
+  await expect(
+    window.locator('.easy-transcript').getByText(/kept the password of “Leaky”/)
+  ).toHaveCount(0)
+  // Then with Chromium made to write to disk constantly while it fills (as a forced
+  // commit would): the copy that got there is found and reported, never hidden.
+  await tool('browser_navigate', { url: `${siteUrl}leaky` })
+  const flushing = app.evaluate(async ({ webContents }, u) => {
+    const end = Date.now() + 6000
+    while (Date.now() < end) {
+      for (const w of webContents.getAllWebContents())
+        if (w.getURL().startsWith(u)) w.session.flushStorageData()
+      await new Promise((r) => setTimeout(r, 2))
+    }
+  }, siteUrl)
+  p = tool('sign_in', { login: 'Leaky' })
+  expect(await p).toMatch(/Signed in/)
+  await flushing
+  await expect(
+    window.locator('.easy-transcript').getByText(/kept the password of “Leaky”.*files on disk/)
+  ).toBeVisible({ timeout: 20_000 })
+  await window.click('.sidebar-settings[title="Settings"]')
+  await window.click('.settings-nav-item:has-text("Logins")')
+  await expect(window.getByTestId('login-on-disk')).toContainText('127.0.0.1')
+  await shoot('on-disk-warning', '[data-testid="login-row"]:has([data-testid="login-on-disk"])')
+  await closeSettings()
+  // The agent never saw it either way.
+  expect(left + (await tool('browser_read_page'))).not.toContain(LEAK_PW)
+})
+
 test('no secret anywhere the app wrote or printed', async () => {
   await app.evaluate(async () => new Promise((r) => setTimeout(r, 1500)))
   const hits: string[] = []
@@ -695,4 +826,42 @@ test('no secret anywhere the app wrote or printed', async () => {
   expect(leaks(appOutput.join(''))).toEqual([])
   // The vault is there, sealed.
   expect(existsSync(join(userDataDir, 'logins.vault'))).toBe(true)
+})
+
+test('an older copy of the logins file put back brings back no "Always" the person took back', async () => {
+  test.setTimeout(120_000)
+  const vaultFile = join(userDataDir, 'logins.vault')
+  const copy = readFileSync(vaultFile) // Acme is "Always" on /login here
+  const acme = await window.evaluate(
+    async () => (await window.cove.loginsList()).logins.find((l) => l.name === 'Acme')!.id
+  )
+  await window.evaluate(([id, ws]) => window.cove.loginsDisallow(id, ws), [acme, wsId])
+  await app.close()
+  writeFileSync(vaultFile, copy) // as an agent's shell would
+  await launch()
+  await tokens()
+  await window.click('.sidebar-settings[title="Settings"]')
+  await window.click('.settings-nav-item:has-text("Logins")')
+  await expect(window.getByTestId('logins-rolled-back')).toBeVisible()
+  await expect(window.getByTestId('login-row').first()).not.toContainText('Always allowed in')
+  await shoot('rolled-back', '[data-testid="logins-rolled-back"]')
+  await closeSettings()
+  await window.evaluate(
+    ([ws, c]) =>
+      (
+        window as unknown as {
+          __store: { getState: () => { selectChat: (w: string, c: string) => void } }
+        }
+      ).__store
+        .getState()
+        .selectChat(ws, c),
+    [wsId, chatId]
+  )
+  await window.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
+  await tool('browser_navigate', { url: `${siteUrl}login` })
+  const p = tool('sign_in', { login: 'Acme' })
+  // Asked again, not filled silently.
+  await expect(window.getByTestId('login-ask')).toBeVisible()
+  await window.getByTestId('login-deny').click()
+  expect(await p).toMatch(/said no/)
 })

@@ -88,7 +88,13 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
-    await page.waitForSelector('.sidebar', { timeout: 60_000 })
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await page.waitForTimeout(1500)
+    // A folded sidebar (the copy may start that way): unfold it as View → Show Sidebar does.
+    if (await page.locator('.app.sidebar-collapsed').count()) {
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar')))
+      await expect(page.locator('.app.sidebar-collapsed')).toHaveCount(0)
+    }
     const theme = async (dark: boolean): Promise<void> => {
       await app.evaluate(({ nativeTheme }, d) => {
         nativeTheme.themeSource = d ? 'dark' : 'light'
@@ -166,18 +172,33 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
 
-    // The ask card in a chat of the real project.
-    await page.evaluate(
-      ([ws, chat]) =>
-        (
-          window as unknown as {
-            __store: { getState(): { selectChat(w: string, c: string): void } }
+    // The ask card in a chat of the real project. The real store may bring up another
+    // project's Conductor after start, so keep selecting until this chat is the one on screen.
+    const showChat = (): Promise<boolean> =>
+      page.evaluate(
+        ([ws, chat]) => {
+          const s = (
+            window as unknown as {
+              __store: {
+                getState(): {
+                  activeWorkspaceId: string | null
+                  activeChatId: Record<string, string>
+                  selectChat(w: string, c: string): void
+                  setActive(w: string): void
+                }
+              }
+            }
+          ).__store.getState()
+          const shown = s.activeWorkspaceId === ws && s.activeChatId[ws] === chat
+          if (!shown) {
+            s.setActive(ws)
+            s.selectChat(ws, chat)
           }
-        ).__store
-          .getState()
-          .selectChat(ws, chat),
-      [ids.ws, ids.chat] as const
-    )
+          return shown
+        },
+        [ids.ws, ids.chat] as const
+      )
+    await expect.poll(showChat, { timeout: 15_000 }).toBe(true)
     await page.click('.workspace-toolbar:visible .toolbar-btn:has-text("Browser")')
     await expect.poll(() => existsSync(urlFile)).toBe(true)
     const mcpUrl = readFileSync(urlFile, 'utf8')
@@ -189,6 +210,14 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
         ),
       [ids.ws, ids.chat]
     )
+    // This test's process stands in for the chat's agent process.
+    await app.evaluate(
+      (_e, [chat, pid]) =>
+        (
+          globalThis as unknown as { __loginTestCaller: (c: string, p: number) => void }
+        ).__loginTestCaller(chat as string, pid as number),
+      [ids.chat, process.pid]
+    )
     const tool = async (name: string, args: Record<string, unknown> = {}): Promise<string> => {
       const res = await fetch(
         `${mcpUrl}?ws=${encodeURIComponent(ids.ws)}&chat=${encodeURIComponent(ids.chat)}&k=${token}`,
@@ -196,7 +225,8 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Accept: 'application/json, text/event-stream'
+            Accept: 'application/json, text/event-stream',
+            Connection: 'close'
           },
           body: JSON.stringify({
             jsonrpc: '2.0',
@@ -223,6 +253,7 @@ test('real data: Settings → Logins and the ask card, light and dark', async ()
     }
     expect(await tool('browser_navigate', { url: siteUrl })).toContain('Now at')
     const signing = tool('sign_in', { login: 'Staging admin' })
+    await expect.poll(showChat).toBe(true)
     await expect(page.getByTestId('login-ask')).toBeVisible({ timeout: 20_000 })
     await shoot('real-ask-card')
     await shoot('real-ask-card-close', '[data-testid="login-ask"]')

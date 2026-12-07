@@ -5,7 +5,14 @@ import {
   isHandsOff,
   isSignInRefused
 } from './google-signin'
-import { BrowserWindow, WebContents, WebFrameMain, app, ipcMain, webContents as allWebContents } from 'electron'
+import {
+  BrowserWindow,
+  WebContents,
+  WebFrameMain,
+  app,
+  ipcMain,
+  webContents as allWebContents
+} from 'electron'
 import { statSync } from 'fs'
 import { isAbsolute } from 'path'
 import {
@@ -30,7 +37,8 @@ import {
   externalBrowserForPane,
   externalPage,
   existingExternalPage,
-  ExternalPage
+  ExternalPage,
+  profileDir
 } from './external-browser'
 
 /**
@@ -537,7 +545,8 @@ async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
     getURL: () => (check(), page.getURL()),
     executeJavaScript: (expression) => (check(), page.executeJavaScript(expression)),
     sendCommand: <T>(method: string, params?: Record<string, unknown>) => (
-      check(), page.sendCommand<T>(method, params)
+      check(),
+      page.sendCommand<T>(method, params)
     )
   }
 }
@@ -1395,6 +1404,10 @@ export async function loginPage(paneId: string): Promise<{
   load(url: string): Promise<void>
   clearCache(origins: string[]): Promise<void>
   devtoolsOpen(): Promise<boolean>
+  /** The folders this browser keeps site storage under (login-disk.ts reads them). */
+  storageRoots(): string[]
+  /** Have the built-in browser write its storage to disk now (the person's browser does it by itself). */
+  flushStorage(): Promise<void>
 }> {
   const opts: Quiet = { internal: true }
   const page = await driver(paneId, opts)
@@ -1430,6 +1443,16 @@ export async function loginPage(paneId: string): Promise<{
       }
       const contents = getPaneWebContents(paneId)
       return !contents || contents.isDevToolsOpened()
+    },
+    storageRoots: () => {
+      const ext = externalBrowserForPane(paneId)
+      if (ext) return [profileDir(ext)]
+      const p = getPaneWebContents(paneId)?.session.storagePath
+      return p ? [p] : []
+    },
+    flushStorage: async () => {
+      if (externalBrowserForPane(paneId)) return
+      getPaneWebContents(paneId)?.session.flushStorageData()
     }
   }
 }

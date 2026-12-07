@@ -67,6 +67,8 @@ export interface FillDeps {
   sleep?: (ms: number) => Promise<void>
   /** How long to wait for the page to answer a submit. */
   settleMs?: number
+  /** How often site storage is swept for the password while filling. */
+  pollMs?: number
 }
 
 interface Scan {
@@ -274,6 +276,8 @@ export async function fillLogin(
   // scripts could still hold it, so it is loaded fresh.
   let typedDoc: number | null = null
   let done = false
+  let poll: ReturnType<typeof setInterval> | null = null
+  let polled = 0
   try {
     const start = await page.url()
     lastUrl = start
@@ -304,6 +308,13 @@ export async function fillLogin(
         why: `the page went to another site while loading`,
         url: await page.url()
       }
+    // While filling, a key the page puts the password into is removed within 200 ms:
+    // Chromium writes storage to disk only seconds later, so it never gets there.
+    poll = setInterval(() => {
+      forgetStored(page, login.password)
+        .then((n) => (polled += n))
+        .catch(() => 0)
+    }, deps.pollMs ?? 200)
     lastUrl = url
     let filledUser = false
     let filledPass = false
@@ -354,7 +365,7 @@ export async function fillLogin(
             }
           url = fresh
         }
-        const forgot = await forgetStored(page, login.password)
+        const forgot = (await forgetStored(page, login.password)) + polled
         done = true
         return { ok: true, url, steps, ...(forgot ? { forgot } : {}) }
       }
@@ -459,6 +470,7 @@ export async function fillLogin(
       url: lastUrl
     }
   } finally {
+    if (poll) clearInterval(poll)
     await page.run(scrubJs(hashes)).catch(() => 0)
     await forgetStored(page, login.password).catch(() => 0)
     if (!done && typedDoc !== null) {
