@@ -31,7 +31,8 @@ const state = vi.hoisted(() => ({
   toGrant: [] as ('screen' | 'accessibility')[],
   requested: [] as string[],
   after: 'ready' as 'ready' | 'restart' | 'timeout',
-  relaunched: false
+  relaunched: false,
+  sealed: false
 }))
 vi.mock('./computer-use', () => ({
   computerUseEnabled: () => state.enabled,
@@ -108,6 +109,7 @@ vi.mock('./computer-use', () => ({
     }
   }
 }))
+vi.mock('./sign-in-seal', () => ({ anySealed: () => state.sealed }))
 vi.mock('./computer-log', () => ({
   noteComputer: (e: { what: string; kind?: string }) => {
     state.noted.push(`${e.kind}: ${e.what}`)
@@ -167,11 +169,52 @@ beforeEach(() => {
     toGrant: [],
     requested: [],
     after: 'ready',
-    relaunched: false
+    relaunched: false,
+    sealed: false
   })
 })
 
 describe("the agent's tools for using the Mac", () => {
+  it('hold still, every one of them, while Superagent signs in to a site', async () => {
+    state.consent = true
+    state.sealed = true
+    await withClient(async (c) => {
+      const { tools } = await c.listTools()
+      expect(tools.length).toBeGreaterThan(10)
+      // Each with arguments that would pass its schema.
+      const fill = (sch: {
+        type?: string
+        enum?: unknown[]
+        minimum?: number
+        maximum?: number
+      }): unknown =>
+        sch.enum
+          ? sch.enum[0]
+          : sch.type === 'number' || sch.type === 'integer'
+            ? (sch.minimum ?? sch.maximum ?? 1)
+            : sch.type === 'boolean'
+              ? false
+              : sch.type === 'array'
+                ? [0, 0, 100, 100]
+                : 'TextEdit'
+      for (const t of tools) {
+        const sch = t.inputSchema as { properties?: Record<string, never>; required?: string[] }
+        const args = Object.fromEntries(
+          (sch.required ?? []).map((k) => [k, fill(sch.properties?.[k] ?? {})])
+        )
+        expect(`${t.name}: ${text(await call(c, t.name, args))}`).toContain(
+          'Superagent is signing in'
+        )
+      }
+      expect(state.shots).toBe(0)
+      expect(state.acted).toEqual([])
+      expect(state.asked).toEqual([])
+      state.sealed = false
+      await call(c, 'computer_screenshot')
+      expect(state.shots).toBe(1)
+    })
+  })
+
   it('are there while computer use is off: the first call asks to turn it on', async () => {
     state.enabled = false
     await withClient(async (c) => {

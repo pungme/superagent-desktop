@@ -153,6 +153,8 @@ import {
   type MentionMap
 } from '../lib/mention-pills'
 import { MiniBrowser } from './MiniBrowser'
+import { LoginOfferCard } from './LoginOfferCard'
+import type { LoginOffer } from '../../../preload'
 
 interface ChatMessage {
   id: string
@@ -2953,6 +2955,20 @@ export const EasyChat = memo(function EasyChat({
   const guardrailAsks = useStore((s) => s.guardrailAsks)
   const resolveGuardrailAsk = useStore((s) => s.resolveGuardrailAsk)
   const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId)
+  // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
+  const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
+  useEffect(() => {
+    const off1 = window.cove.onLoginOffer?.((o) => {
+      if (o.chatId === chatId) setLoginOffer(o)
+    })
+    const off2 = window.cove.onLoginOfferGone?.((id) =>
+      setLoginOffer((cur) => (cur?.offerId === id ? null : cur))
+    )
+    return () => {
+      off1?.()
+      off2?.()
+    }
+  }, [chatId])
   // Same reason as the lightbox: the native browser view paints above all
   // HTML, so a card under it would be hidden. But the lock freezes the page
   // into a still picture, and the card normally sits in the chat column BESIDE
@@ -2964,7 +2980,9 @@ export const EasyChat = memo(function EasyChat({
   // Its keys, the same as the Conductor's strip (⌘↩ Allow, ⌘⌫ Deny, Esc on the card), while this
   // chat has the keyboard.
   const guardId =
-    myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' && myGuardrailAsk.kind !== 'browser'
+    myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' &&
+    myGuardrailAsk.kind !== 'browser' &&
+    myGuardrailAsk.kind !== 'login'
       ? myGuardrailAsk.requestId
       : null
   const guardKeys = focused && visible && !!guardId
@@ -8013,6 +8031,61 @@ export const EasyChat = memo(function EasyChat({
           </div>
         </div>
       )}
+      {myGuardrailAsk?.kind === 'login' && (
+        // May the agent sign in with a saved login? It never sees the password:
+        // Superagent fills it. Allow once · Always for this project · Deny.
+        <div
+          ref={guardRef}
+          className="easy-guard easy-login-ask"
+          role="alertdialog"
+          aria-modal="false"
+          aria-label="Sign in with a saved login?"
+          data-testid="login-ask"
+        >
+          <div className="easy-guard-head">
+            <span className="easy-guard-shield" aria-hidden>
+              🔑
+            </span>
+            <strong>
+              {agentName} wants to {myGuardrailAsk.preview.replace(/^Sign/, 'sign')}
+            </strong>
+          </div>
+          <p className="easy-guard-why">
+            Superagent fills the password itself; the agent never sees it, only whether the
+            sign-in worked.
+          </p>
+          <div className="easy-guard-actions">
+            <button
+              className="easy-guard-deny"
+              data-testid="login-deny"
+              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, false, false)}
+            >
+              Deny
+            </button>
+            <div className="easy-guard-spacer" />
+            <button
+              className="easy-guard-once"
+              data-testid="login-once"
+              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, false)}
+            >
+              Allow once
+            </button>
+            <button
+              className="easy-guard-trust"
+              data-testid="login-always"
+              onClick={() => resolveGuardrailAsk(myGuardrailAsk.requestId, true, true)}
+            >
+              Always for this project
+            </button>
+          </div>
+        </div>
+      )}
+      {loginOffer && (
+        <LoginOfferCard
+          offer={loginOffer}
+          onDone={() => setLoginOffer(null)}
+        />
+      )}
       {myGuardrailAsk?.kind === 'browser' && (
         // The agent would like the user's own browser. One line and two
         // buttons; nothing opens or takes focus until "Use Brave".
@@ -8042,7 +8115,9 @@ export const EasyChat = memo(function EasyChat({
           </div>
         </div>
       )}
-      {myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' && myGuardrailAsk.kind !== 'browser' && (
+      {myGuardrailAsk && myGuardrailAsk.kind !== 'handoff' &&
+    myGuardrailAsk.kind !== 'browser' &&
+    myGuardrailAsk.kind !== 'login' && (
         <div ref={guardRef} className="easy-guard" role="alertdialog" aria-modal="false">
           <div className="easy-guard-head">
             <span className="easy-guard-shield" aria-hidden>

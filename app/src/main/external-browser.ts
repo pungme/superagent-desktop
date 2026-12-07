@@ -882,6 +882,47 @@ export class ExternalPage {
     return this.session.send<T>(method, params)
   }
 
+  /**
+   * Close every tab or popup this tab opened, and what those opened, all the way
+   * down. A same-origin window holding `opener` can read this page; a sign-in
+   * (logins.ts) closes them first, so a script planted in one is gone.
+   */
+  async closeOpened(): Promise<number> {
+    const { targetInfos } = await this.conn.send<{
+      targetInfos: { targetId: string; openerId?: string }[]
+    }>('Target.getTargets')
+    const chain = new Set([this.targetId])
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const t of targetInfos)
+        if (t.openerId && chain.has(t.openerId) && !chain.has(t.targetId)) {
+          chain.add(t.targetId)
+          grew = true
+        }
+    }
+    chain.delete(this.targetId)
+    for (const targetId of chain)
+      await this.conn.send('Target.closeTarget', { targetId }).catch(() => {})
+    return chain.size
+  }
+
+  /**
+   * Developer tools are open somewhere in this browser: their Network and Console
+   * panels would keep what a sign-in types. Asked over every target type
+   * (`filter: [{}]`); a browser that will not say counts as open.
+   */
+  async devtoolsOpen(): Promise<boolean> {
+    try {
+      const { targetInfos } = await this.conn.send<{ targetInfos: { type: string; url: string }[] }>('Target.getTargets', {
+        filter: [{}]
+      })
+      return targetInfos.some((t) => t.url.startsWith('devtools://') || t.url.startsWith('chrome-devtools://'))
+    } catch {
+      return true
+    }
+  }
+
   /** Close this tab in the browser. */
   async close(): Promise<void> {
     await this.conn.send('Target.closeTarget', { targetId: this.targetId }).catch(() => {})

@@ -14,6 +14,7 @@ import { fieldKey, isDue, sortContacts, toStatus, ymd, type Contact } from '../s
 import { chatToken, chatTokenValid } from './mcp-token'
 import { registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
+import { registerLoginTools, scrubForAgent } from './logins'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { randomBytes } from 'crypto'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -142,10 +143,39 @@ function openFileInApp(workspaceId: string, path: string, chatId: string | null)
   })
 }
 
+/**
+ * Every text a tool returns to an agent is scrubbed of stored login secrets
+ * (logins.ts scrubForAgent): a page that echoes a password back, a network list
+ * with one in an address. Wraps registerTool once per server, so no tool, now or
+ * added later, is left out.
+ */
+function scrubOutputs(server: McpServer): void {
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
+  ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
+    ...args: unknown[]
+  ) => {
+    const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
+    const wrapped = async (...h: unknown[]): Promise<unknown> => {
+      let out: { content?: { type: string; text?: string }[] }
+      try {
+        out = (await handler(...h)) as typeof out
+      } catch (e) {
+        if (e instanceof Error) e.message = scrubForAgent(e.message)
+        throw e
+      }
+      if (out && Array.isArray(out.content))
+        for (const c of out.content) if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+      return out
+    }
+    return register(...args.slice(0, -1), wrapped)
+  }
+}
+
 function buildServer(paneId: string, chatId: string | null, proven = false): McpServer {
   const PANE_ID = paneId
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
+  scrubOutputs(server)
   registerMailTools(server, {
     workspaceId: workspaceIdFromPane(paneId),
     sessionId: chatId ?? paneId
@@ -190,6 +220,16 @@ function buildServer(paneId: string, chatId: string | null, proven = false): Mcp
    */
   const browserPane = (): string =>
     isDesktop ? (activeDesktopTab() ?? PANE_ID) : agentChatTab(PANE_ID)
+
+  // Saved logins (logins.ts): only for a caller that proved which conversation it is,
+  // as computer use. A routine may use a login the person already allowed "Always".
+  if (proven && !isDesktop)
+    registerLoginTools(server, {
+      basePane: PANE_ID,
+      pane: browserPane,
+      chatId,
+      routine: PANE_ID.endsWith('::routine')
+    })
   /** Said after a browser action when the user is looking at another tab, so
    *  the agent knows its page is not the one on screen. */
   const tabNote = (): string => {

@@ -1,0 +1,487 @@
+import { app, BrowserWindow, ipcMain, safeStorage } from 'electron'
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'crypto'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { LoginVault, type Cipher } from './login-vault'
+import { fillLogin, type FillOutcome } from './login-fill'
+import { totpCode, totpSecondsLeft } from './totp'
+import {
+  agentActing,
+  clearSiteCache,
+  isSealed,
+  loginPage,
+  sealPane,
+  unsealPane
+} from './automation'
+import { paneIdOfWebContents } from './browser'
+import { requestLoginApproval } from './hooks'
+import { broadcastToWindows, workspaceIdFromPane } from './util'
+import {
+  askLine,
+  auditLine,
+  inScope,
+  normalizeOrigin,
+  originAllowed,
+  originOf,
+  pageKey,
+  redactSecrets,
+  siteOf,
+  type LoginInput,
+  type LoginMeta
+} from '../shared/logins'
+
+/**
+ * Saved logins: the vault, the agent's two tools (logins_list, sign_in), the
+ * Settings IPC and the "Save this login?" offer. See shared/logins.ts for the
+ * rules and login-fill.ts for the filling.
+ */
+
+// --- The vault --------------------------------------------------------------
+
+/**
+ * The key: Electron's safeStorage, whose key the macOS Keychain keeps for
+ * Superagent. A test instance (unpackaged, COVE_USER_DATA) never touches the
+ * Keychain: it seals with a key of its own in its throwaway data folder.
+ */
+function cipher(): Cipher | null {
+  if (!app.isReady()) return null
+  if (!app.isPackaged && process.env.COVE_USER_DATA) return testCipher()
+  if (!safeStorage.isEncryptionAvailable()) return null
+  return {
+    seal: (text) => safeStorage.encryptString(text),
+    open: (bytes) => {
+      try {
+        return safeStorage.decryptString(bytes)
+      } catch {
+        return null
+      }
+    }
+  }
+}
+
+function testCipher(): Cipher {
+  const keyFile = join(app.getPath('userData'), 'logins.test-key')
+  if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32), { mode: 0o600 })
+  const key = readFileSync(keyFile)
+  return {
+    seal: (text) => {
+      const iv = randomBytes(12)
+      const c = createCipheriv('aes-256-gcm', key, iv)
+      const body = Buffer.concat([c.update(text, 'utf8'), c.final()])
+      return Buffer.concat([iv, c.getAuthTag(), body])
+    },
+    open: (bytes) => {
+      try {
+        const d = createDecipheriv('aes-256-gcm', key, bytes.subarray(0, 12))
+        d.setAuthTag(bytes.subarray(12, 28))
+        return Buffer.concat([d.update(bytes.subarray(28)), d.final()]).toString('utf8')
+      } catch {
+        return null
+      }
+    }
+  }
+}
+
+let theVault: LoginVault | null = null
+function vault(): LoginVault {
+  if (!theVault) theVault = new LoginVault(join(app.getPath('userData'), 'logins.vault'), cipher)
+  return theVault
+}
+
+/**
+ * Every text an agent's tool call returns goes through here (mcp.ts): a stored
+ * secret in it, in any of the forms secretForms knows, becomes "[hidden by
+ * Superagent]". The seal is the wall; this is the net behind it.
+ */
+/** 2FA codes Superagent typed lately: hidden from agents while they could still work. */
+const recentCodes = new Map<string, number>()
+const CODE_HIDE_MS = 90_000
+
+function rememberCode(code: string): void {
+  recentCodes.set(code, Date.now() + CODE_HIDE_MS)
+}
+
+export function scrubForAgent(text: string): string {
+  const now = Date.now()
+  for (const [c, until] of recentCodes) if (until < now) recentCodes.delete(c)
+  const codes = [...recentCodes.keys()]
+  if (!theVault) return codes.length ? redactSecrets(text, codes) : text
+  return redactSecrets(text, [...theVault.secrets(), ...codes])
+}
+
+function changed(): void {
+  broadcastToWindows('logins:changed', null)
+}
+
+// --- The agent's tools ------------------------------------------------------
+
+const projectOf = (paneOrWs: string): string => workspaceIdFromPane(paneOrWs)
+
+function findLogin(list: LoginMeta[], key: string): LoginMeta | undefined {
+  const k = key.trim().toLowerCase()
+  return (
+    list.find((l) => l.id === key) ??
+    list.find((l) => l.name.toLowerCase() === k) ??
+    list.find((l) => l.origins.some((o) => siteOf(o).toLowerCase() === k))
+  )
+}
+
+/** Which agents are signing in right now, so one chat cannot start two at once. */
+const busy = new Set<string>()
+
+function audit(chatId: string | null, text: string): void {
+  if (!chatId) return
+  broadcastToWindows('chat:notice', { chatId, text })
+  void import('./companion/log')
+    .then(({ record }) => record(chatId, { kind: 'notice', text }))
+    .catch(() => {})
+}
+
+const HANDOVER: Partial<Record<Exclude<FillOutcome, { ok: true }>['code'], string>> = {
+  captcha: ' Hand it to the person with browser_ask_user.',
+  'needs-code': ' Hand the code to the person with browser_ask_user.',
+  'frame-only': ' Hand the sign-in to the person with browser_ask_user.',
+  stuck:
+    ' If the page asks for something only a person can give (a passkey, a check), use browser_ask_user.',
+  rejected: ' Tell the person the saved login may be out of date (Settings → Logins).',
+  'not-sign-in':
+    ' Superagent fills only sign-in forms; hand this one to the person with browser_ask_user.'
+}
+
+export function registerLoginTools(
+  server: McpServer,
+  ctx: {
+    /** The chat's own pane (`ws::chat`): sealed as a whole, tabs included. */
+    basePane: string
+    /** The tab the agent drives now. */
+    pane: () => string
+    chatId: string | null
+    /** A routine: nobody is there to ask; only an "Always" already given works. */
+    routine: boolean
+  }
+): void {
+  const project = projectOf(ctx.basePane)
+  const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
+    content: [{ type: 'text', text: scrubForAgent(t) }]
+  })
+
+  server.registerTool(
+    'logins_list',
+    {
+      description:
+        'The saved logins this project may use (Settings → Logins). You never see a password: name one to sign_in and Superagent fills it in the page itself. Never ask the person to type or paste a password into the chat, and never write one into a file (no credentials.md); ask them to save it in Settings → Logins instead.',
+      inputSchema: {}
+    },
+    async () => {
+      if (!vault().ready())
+        return text('Saved logins are not available yet (the Keychain key is not ready).')
+      const mine = vault()
+        .list()
+        .filter((l) => inScope(l, project))
+      if (!mine.length)
+        return text(
+          'No saved logins for this project. If a site needs one, ask the person to add it in Settings → Logins (or to sign in by hand with browser_ask_user). Never ask for the password in the chat.'
+        )
+      return text(
+        JSON.stringify(
+          mine.map((l) => ({
+            login: l.name,
+            sites: l.origins,
+            twoFactor: l.hasTotp,
+            here: l.allowedIn.includes(project)
+              ? 'allowed on the sign-in page the person approved (another page asks again)'
+              : 'asks the person first'
+          })),
+          null,
+          1
+        )
+      )
+    }
+  )
+
+  server.registerTool(
+    'sign_in',
+    {
+      description:
+        "Sign in to the site open in your browser with a saved login (from logins_list): Superagent loads the sign-in page fresh, fills the user name, password and, when saved, the 2FA code itself, and sends the form. You get only whether it worked. First open the site's sign-in page with browser_navigate. The first use in a project asks the person. Passkeys, captchas, codes sent by text or email, and payment details stay the person's: use browser_ask_user for those.",
+      inputSchema: {
+        login: z.string().describe('The login, by its name from logins_list')
+      }
+    },
+    async ({ login: key }) => {
+      if (!vault().ready())
+        return text('Saved logins are not available yet (the Keychain key is not ready).')
+      const mine = vault()
+        .list()
+        .filter((l) => inScope(l, project))
+      const meta = findLogin(mine, key)
+      if (!meta)
+        return text(
+          mine.length
+            ? `No saved login “${key}” for this project. These are: ${mine.map((l) => `“${l.name}”`).join(', ')}.`
+            : 'No saved logins for this project. Ask the person to add one in Settings → Logins.'
+        )
+      if (busy.has(ctx.basePane))
+        return text('A sign-in is already running in this chat. Wait for it.')
+      busy.add(ctx.basePane)
+      try {
+        const pane = ctx.pane()
+        const at = await (await loginPage(pane)).url()
+        const origin = originOf(at)
+        if (!originAllowed(meta.origins, at))
+          return text(
+            `Not signed in: this page is on ${origin ? siteOf(origin) : 'no website'}, and “${meta.name}” is only filled on ${meta.origins.map(siteOf).join(', ')}. Open its sign-in page there first (browser_navigate), then call sign_in again.`
+          )
+        let how: 'once' | 'always' | 'remembered' = 'remembered'
+        const pageAt = pageKey(at)!
+        if (!vault().allowedAt(meta.id, project, pageAt)) {
+          if (ctx.routine)
+            return text(
+              `Not signed in: “${meta.name}” has not been allowed for this project yet, and a routine cannot ask. The person allows it once in a chat ("Always for this project").`
+            )
+          const answer = await requestLoginApproval(
+            project,
+            ctx.chatId ?? ctx.basePane,
+            askLine(meta, origin!, pageAt)
+          )
+          if (answer === 'deny') {
+            audit(ctx.chatId, auditLine(meta, origin!, 'once', 'denied'))
+            return text(
+              `Not signed in: the person said no to using “${meta.name}”. Don't ask again for this; carry on without it or ask them what to do.`
+            )
+          }
+          how = answer
+          if (answer === 'always') vault().allow(meta.id, project, pageAt)
+        }
+        const record = vault().get(meta.id)
+        if (!record) return text('Not signed in: that login was just removed.')
+        if (await (await loginPage(pane)).devtoolsOpen())
+          return text(
+            'Not signed in: developer tools are open in this browser, and they would keep what is typed. Ask the person to close them, or hand the sign-in over with browser_ask_user.'
+          )
+        sealPane(ctx.basePane)
+        let out: FillOutcome
+        try {
+          const page = await loginPage(pane)
+          out = await fillLogin(page, record, {
+            code: async () => {
+              // A code about to change is not typed: wait for the next one.
+              if (totpSecondsLeft() < 4)
+                await new Promise((r) => setTimeout(r, totpSecondsLeft() * 1000 + 300))
+              const code = totpCode(record.totp!)
+              rememberCode(code)
+              return code
+            }
+          })
+          // What the site sent back while signing in (a page echoing it, an address carrying
+          // it) is not left in the disk cache; again a moment later for requests still landing.
+          await page.clearCache(record.origins)
+          setTimeout(() => void page.clearCache(record.origins), 4000).unref?.()
+        } finally {
+          unsealPane(ctx.basePane)
+        }
+        vault().markUsed(meta.id, project)
+        changed()
+        if (out.ok) {
+          audit(ctx.chatId, auditLine(meta, origin!, how, 'signed-in'))
+          return text(`Signed in to ${siteOf(origin!)} with “${meta.name}”. Now at ${out.url}`)
+        }
+        audit(ctx.chatId, auditLine(meta, origin!, how, 'failed', out.why))
+        return text(`Not signed in: ${out.why}.${HANDOVER[out.code] ?? ''}`)
+      } catch (e) {
+        return text(
+          `Not signed in: ${e instanceof Error && /browser|pane|stopped/i.test(e.message) ? e.message : 'the page could not be reached'}`
+        )
+      } finally {
+        busy.delete(ctx.basePane)
+      }
+    }
+  )
+}
+
+// --- "Save this login?" ----------------------------------------------------
+
+interface Offer {
+  id: string
+  paneId: string
+  origin: string
+  username: string
+  password: string
+  existingId?: string
+  at: number
+}
+const offers = new Map<string, Offer>()
+const OFFER_TTL_MS = 10 * 60_000
+
+function chatOfPane(paneId: string): { workspaceId: string; chatId: string | null } {
+  const [ws, chat] = paneId.split('::')
+  return { workspaceId: ws, chatId: chat ?? null }
+}
+
+/**
+ * The person signed in by hand in the built-in browser (the pane's preload saw
+ * a real submit with a password in the top document). Offered in that chat;
+ * the password stays here, in memory, until they answer or 10 minutes pass.
+ * Never while an agent acts on the page or Superagent itself is filling it.
+ */
+export function captureLogin(
+  e: Pick<Electron.IpcMainEvent, 'sender' | 'senderFrame'>,
+  raw: unknown
+): void {
+  const frame = e.senderFrame
+  if (!frame || frame !== e.sender.mainFrame) return
+  const paneId = paneIdOfWebContents(e.sender)
+  if (!paneId) return
+  if (agentActing(paneId) || isSealed(paneId)) return
+  const origin = normalizeOrigin(frame.url)
+  if (!origin || originOf(frame.url) !== origin) return
+  const d = raw as { username?: unknown; password?: unknown }
+  const username = typeof d?.username === 'string' ? d.username.slice(0, 300) : ''
+  const password = typeof d?.password === 'string' ? d.password : ''
+  if (!password || password.length > 1000) return
+  if (!vault().ready() || vault().neverSave().includes(origin)) return
+  const same = vault()
+    .list()
+    .find((l) => l.origins.includes(origin) && l.username === username)
+  if (same && vault().get(same.id)?.password === password) return
+  for (const [id, o] of offers)
+    if (o.paneId === paneId || Date.now() - o.at > OFFER_TTL_MS) offers.delete(id)
+  const id = randomUUID()
+  offers.set(id, { id, paneId, origin, username, password, existingId: same?.id, at: Date.now() })
+  setTimeout(() => offers.delete(id), OFFER_TTL_MS).unref?.()
+  const { workspaceId, chatId } = chatOfPane(paneId)
+  broadcastToWindows('logins:offer', {
+    offerId: id,
+    workspaceId,
+    chatId,
+    site: siteOf(origin),
+    username,
+    update: !!same
+  })
+}
+
+function answerOffer(
+  offerId: string,
+  action: 'save' | 'never' | 'dismiss',
+  scope: 'project' | 'global'
+): boolean {
+  const o = offers.get(offerId)
+  offers.delete(offerId)
+  broadcastToWindows('logins:offer-gone', offerId)
+  if (!o) return false
+  if (action === 'never') {
+    vault().setNeverSave(o.origin, true)
+    changed()
+    return true
+  }
+  if (action !== 'save') return true
+  void clearSiteCache(o.paneId, [o.origin])
+  const { workspaceId } = chatOfPane(o.paneId)
+  const old = o.existingId ? vault().get(o.existingId) : null
+  vault().upsert(
+    old
+      ? {
+          id: old.id,
+          name: old.name,
+          origins: old.origins,
+          username: old.username,
+          password: o.password,
+          scope: old.scope
+        }
+      : {
+          name: siteOf(o.origin),
+          origins: [o.origin],
+          username: o.username,
+          password: o.password,
+          scope: scope === 'global' ? 'global' : [workspaceId]
+        }
+  )
+  changed()
+  return true
+}
+
+// --- Settings → Logins ------------------------------------------------------
+
+/** The dot's window never counts as the app's (passed in from index.ts, so this file does not load the dot). */
+let isDotWindow: (w: BrowserWindow) => boolean = () => true
+
+/** Only the app's own window, its top frame: never a page in a pane, a sub-frame or the dot. */
+function trusted(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>): boolean {
+  const win = BrowserWindow.fromWebContents(e.sender)
+  return (
+    !!win &&
+    !win.isDestroyed() &&
+    !isDotWindow(win) &&
+    win.webContents === e.sender &&
+    e.senderFrame === e.sender.mainFrame
+  )
+}
+
+export function registerLoginIpc(isDot: (w: BrowserWindow) => boolean): void {
+  isDotWindow = isDot
+  const guard =
+    <A extends unknown[], R>(fn: (...args: A) => R) =>
+    (e: Electron.IpcMainInvokeEvent, ...args: A): R => {
+      if (!trusted(e)) throw new Error('not allowed')
+      return fn(...args)
+    }
+  ipcMain.handle(
+    'logins:list',
+    guard(() => ({
+      ready: vault().ready(),
+      logins: vault().ready() ? vault().list() : [],
+      neverSave: vault().ready() ? vault().neverSave() : []
+    }))
+  )
+  ipcMain.handle(
+    'logins:save',
+    guard((input: LoginInput) => {
+      try {
+        const meta = vault().upsert(input)
+        changed()
+        return { ok: true as const, login: meta }
+      } catch (err) {
+        return {
+          ok: false as const,
+          error: err instanceof Error ? err.message : 'Could not save it'
+        }
+      }
+    })
+  )
+  ipcMain.handle(
+    'logins:remove',
+    guard((id: string) => {
+      const ok = vault().remove(id)
+      changed()
+      return ok
+    })
+  )
+  ipcMain.handle(
+    'logins:disallow',
+    guard((id: string, projectId: string) => {
+      vault().disallow(id, projectId)
+      changed()
+      return true
+    })
+  )
+  ipcMain.handle(
+    'logins:never',
+    guard((origin: string, never: boolean) => {
+      vault().setNeverSave(origin, never)
+      changed()
+      return true
+    })
+  )
+  ipcMain.handle(
+    'logins:offer-answer',
+    guard((offerId: string, action: 'save' | 'never' | 'dismiss', scope: 'project' | 'global') =>
+      answerOffer(offerId, action, scope)
+    )
+  )
+  // From a page's preload (pane.ts), not the window: checked in captureLogin.
+  ipcMain.on('logins:capture', (e, data) => captureLogin(e, data))
+  // Load once the key can be had, so the scrub knows the secrets from the first tool call.
+  void app.whenReady().then(() => vault().ready())
+}

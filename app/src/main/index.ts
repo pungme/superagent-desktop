@@ -92,6 +92,7 @@ import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { registerAutomationIpc } from './automation'
+import { registerLoginIpc } from './logins'
 import {
   registerAgentIpc,
   killAllAgents,
@@ -519,6 +520,7 @@ app.whenReady().then(async () => {
   registerImageSaveIpc()
   registerHookIpc()
   registerAutomationIpc()
+  registerLoginIpc(isDotWindow)
   // The built-in pane took the agent's hands off for a Google sign-in (or Google
   // refused anyway): the pane says so.
   signInBus.on('changed', (paneId: string, on: boolean, refused: boolean) =>

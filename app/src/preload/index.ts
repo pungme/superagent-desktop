@@ -1,3 +1,4 @@
+import type { LoginMeta, LoginInput } from '../shared/logins'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { ConductorSession } from '../shared/conductor'
 import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
@@ -320,6 +321,18 @@ export interface CompanionState {
 }
 
 /** A prompt-injection gate awaiting the user's tap before a tool runs. */
+export type { LoginMeta, LoginInput }
+
+export interface LoginOffer {
+  offerId: string
+  workspaceId: string
+  chatId: string | null
+  site: string
+  username: string
+  /** A saved login for this site and user exists: the offer is to update its password. */
+  update: boolean
+}
+
 export interface GuardrailAsk {
   requestId: string
   workspaceId: string
@@ -328,7 +341,7 @@ export interface GuardrailAsk {
   preview: string
   /** 'permission' = a real Ask-mode prompt; 'guardrail' = the prompt-injection gate;
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
-  kind?: 'guardrail' | 'permission' | 'handoff' | 'browser'
+  kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
 }
 
 export interface BoardCard {
@@ -649,6 +662,21 @@ export interface CoveApi {
   ) => () => void
   /** A line from Superagent itself to put in a chat. */
   onChatNotice: (cb: (p: { chatId: string; text: string }) => void) => () => void
+  /** Settings → Logins (main/logins.ts). Passwords go in, never come out. */
+  loginsList: () => Promise<{ ready: boolean; logins: LoginMeta[]; neverSave: string[] }>
+  loginsSave: (input: LoginInput) => Promise<{ ok: true; login: LoginMeta } | { ok: false; error: string }>
+  loginsRemove: (id: string) => Promise<boolean>
+  loginsDisallow: (id: string, projectId: string) => Promise<boolean>
+  loginsNever: (origin: string, never: boolean) => Promise<boolean>
+  onLoginsChanged: (cb: () => void) => () => void
+  /** "Save this login?" after the person signed in by hand in a chat's browser. */
+  onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
+  onLoginOfferGone: (cb: (offerId: string) => void) => () => void
+  loginOfferAnswer: (
+    offerId: string,
+    action: 'save' | 'never' | 'dismiss',
+    scope: 'project' | 'global'
+  ) => Promise<boolean>
   /** The agent booted or launched something on a simulator — reveal the pane. */
   /** The simulator main holds for this conversation, or null. */
   simForChat: (chatId: string) => Promise<string | null>
@@ -2085,6 +2113,16 @@ const cove: CoveApi = {
   onWorktreeCopied: (cb) =>
     subscribe('worktree:copied', (p) => cb(p as { chatId: string; name: string; branch: string })),
   onChatNotice: (cb) => subscribe('chat:notice', (p) => cb(p as { chatId: string; text: string })),
+  loginsList: () => ipcRenderer.invoke('logins:list'),
+  loginsSave: (input) => ipcRenderer.invoke('logins:save', input),
+  loginsRemove: (id) => ipcRenderer.invoke('logins:remove', id),
+  loginsDisallow: (id, projectId) => ipcRenderer.invoke('logins:disallow', id, projectId),
+  loginsNever: (origin, never) => ipcRenderer.invoke('logins:never', origin, never),
+  onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
+  onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),
+  onLoginOfferGone: (cb) => subscribe('logins:offer-gone', (id) => cb(id as string)),
+  loginOfferAnswer: (offerId, action, scope) =>
+    ipcRenderer.invoke('logins:offer-answer', offerId, action, scope),
 
   storeTree: () => ipcRenderer.invoke('store:tree'),
   flatGroup: () => ipcRenderer.invoke('store:flat-group'),

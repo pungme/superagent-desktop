@@ -52,7 +52,11 @@ function realBrowserPrompt(current: string): string {
     "user you can't use their browser; browser_use picks which one. Their browser starts " +
     "signed out: the user signs in there once, or brings sites' sign-ins over from their " +
     'everyday browser with "Bring sign-ins over…" in the Browser pill under the composer. When a ' +
-    'page wants a login, captcha or 2FA, call browser_ask_user. Google refuses to sign anyone in ' +
+    'page wants a login, first call logins_list: if a saved login fits, open the sign-in page and ' +
+    'call sign_in with its name; Superagent fills it itself and you never see the password. ' +
+    'Do not have the person type or paste a password into the chat, and never write one into a ' +
+    'file (no credentials.md): ask them to save it in Settings → Logins. For a passkey, a captcha, ' +
+    'a code sent by text or email, payment details, or no saved login, call browser_ask_user. Google refuses to sign anyone in ' +
     'while the agent drives the browser ("This browser or app may not be secure"). Superagent ' +
     'handles that by itself: it reopens the browser without you for the user to sign in, and your ' +
     'browser tools say the user is signing in until they are through. Tell the user to sign in in ' +

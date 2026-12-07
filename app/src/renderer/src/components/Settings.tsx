@@ -25,6 +25,7 @@ import { resetLabel } from '../../../shared/usage-reset'
 import { AccountUsage } from './AccountUsage'
 import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
+import { LoginsSettings } from './LoginsSettings'
 import {
   APP_SHORTCUTS,
   DEFAULT_SIDEBAR_KEY,
@@ -96,6 +97,7 @@ export type SettingsSection =
   | 'conductor'
   | 'skills'
   | 'connections'
+  | 'logins'
   | 'phone'
   | 'keyboard'
   | 'advanced'
@@ -141,6 +143,13 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
     label: 'Connections',
     blurb: 'The apps your agents can reach.',
     keywords: 'mail email apple mail calendar integrations connectors'
+  },
+  {
+    id: 'logins',
+    label: 'Logins',
+    blurb: 'Sign-ins your agents can use without ever seeing the password.',
+    keywords:
+      'logins passwords credentials sign in keychain 2fa totp two-factor autofill secure saved accounts'
   },
   {
     id: 'phone',
@@ -210,6 +219,12 @@ const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
     </>
   ),
   skills: <path d="M10 2.7l2.2 4.8 5.1.5-3.9 3.5 1.2 5L10 13.9l-4.6 2.6 1.2-5-3.9-3.5 5.1-.5z" />,
+  logins: (
+    <>
+      <circle cx="7" cy="10" r="3.5" />
+      <path d="M10.5 10h7M15 10v2.5M17.5 10v2" />
+    </>
+  ),
   phone: (
     <>
       <rect x="6" y="2.5" width="8" height="15" rx="2" />
@@ -2530,6 +2545,12 @@ export function Settings({
           {section === 'connections' && (
             <section className="settings-section">
               <MailConnection />
+            </section>
+          )}
+
+          {section === 'logins' && (
+            <section className="settings-section">
+              <LoginsSettings activeWorkspaceId={skillsProject?.id} />
             </section>
           )}
 

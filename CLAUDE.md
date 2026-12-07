@@ -189,6 +189,50 @@ The person: "default should be superagent browser", for agents and for links the
   the pointer with before: the person at the Mac uses it during the run; check
   that the test app never came forward instead.
 
+## Saved logins (2026-12-07, "secure credentials store that superagent can use to sign in, like Muse")
+
+Settings → Logins and the agent's `logins_list` / `sign_in` tools (`main/logins.ts` tools, IPC and the
+"Save this login?" offer; `main/login-vault.ts` the store; `main/login-fill.ts` the fill engine;
+`shared/logins.ts` origins, scope, redaction, words; `main/totp.ts`). The agent never sees a secret:
+Superagent fills the page itself and answers only "Signed in" or why not.
+
+- **Storage**: one sealed file `<userData>/logins.vault` (safeStorage, whose key is the Keychain item
+  "Superagent Safe Storage"; a test run uses an AES-GCM key file in its temp userData). Everything is
+  inside it, sites and grants too, so an agent's shell cannot forge a grant in cove.db. A file that will
+  not open grants nothing and is kept aside (`.unreadable-<ts>`). Never in cove.db, logs, transcripts,
+  memory, the relay or the phone. The window only ever gets `LoginMeta` (no password, no 2FA key).
+- **Where it fills**: exact origin (https; http only for loopback), the top document only (never a
+  frame), a form posting to the same origins (a GET form or a button `formaction` elsewhere is refused),
+  not a form with two password fields (sign-up / change password) or other filled text fields
+  (settings, "confirm to delete"), not with a visible captcha. Steps: user name, password, 2FA code (up to 4).
+- **The person's go**: first use per login per project asks in the chat (`requestLoginApproval`, kind
+  'login', Mac-only like computer use: Deny / Allow once / Always for this project). "Always" is bound to
+  that sign-in PAGE (`allowedPages`, origin + path); another page of the site asks again with its path on
+  the card. A routine cannot ask. Every use leaves an audit line in the chat.
+- **The seal** (automation.ts `sealPane`): while filling, every browser tool on that chat's pane and its
+  tabs is refused (checked again on every driver call), console/network entries recorded meanwhile are
+  dropped, unload is always allowed, and EVERY `computer_*` tool holds (`holdWhileSigningIn` in
+  computer-tools.ts, `anySealed`). Refused while DevTools are open (pane or the person's browser).
+- **Before and after**: the page is loaded fresh before typing (timeOrigin must change; no #fragment),
+  popups it opened are closed (opener chain), text goes in through CDP `Input.insertText` (never in
+  script source). Afterwards inputs holding a secret are emptied (by SHA-256), storage keys holding it
+  removed, a page still on the document the secret was typed into is loaded fresh (success or failure),
+  and the site's HTTP cache is cleared (now and 4 s later). Every MCP tool's text and errors go through
+  `scrubForAgent` (`scrubOutputs` in mcp.ts): saved secrets in raw, URL/form-encoded, JSON and base64
+  forms, and 2FA codes typed in the last 90 s.
+- **Save offer**: the pane preload sees a trusted submit with a password in the top frame
+  (`logins:capture`), never while an agent acts or the pane is sealed; offered in that chat for 10 min.
+- Prompt: agents call `logins_list` then `sign_in`, never ask for a password in chat or write one to a
+  file (no credentials.md); passkeys, captchas, texted codes and payment details go to browser_ask_user.
+- Open residuals (board "Saved logins: close the residuals…"): MCP token files readable by an agent's
+  shell (cross-project "Always"), vault rollback, Chromium's LevelDB localStorage write-back, the phone's
+  generic card, DevTools detection in real Brave/Chrome.
+- Tests: `shared/logins.test.ts`, `main/login-vault.test.ts`, `main/login-fill.test.ts`, `main/totp.test.ts`,
+  `computer-tools.test.ts` (held while sealed); e2e `e2e/logins.spec.ts` (local test site: every refusal,
+  a sign-in while the agent hammers every tool, popup, SPA, beforeunload, DevTools, page-bound grant,
+  hand sign-in offer, then a grep of userData and the app's output for every secret in every form;
+  SHOTS=<dir>); real data `e2e/logins-real.spec.ts` (COVE_PERF_DATA, LOGINS_SHOTS, LOGINS_PROJECT).
+
 ## Remote control (the phone as this Mac's screen, trackpad and keyboard)
 
 `src/main/remote-control/` (`control.ts` the rules, `input.ts` validation,

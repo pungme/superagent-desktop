@@ -91,6 +91,8 @@ hookBus.setMaxListeners(50)
 interface PendingGate {
   sessionId: string
   resolve: (approved: boolean) => void
+  /** A saved login's ask: its second yes ("Always for this project") is not "trust this turn". */
+  login?: (rest: boolean) => void
   timer: ReturnType<typeof setTimeout>
   /** A yes has to be given at the Mac itself; a no can come from anywhere. */
   macOnly: boolean
@@ -102,7 +104,11 @@ const pendingGates = new Map<string, PendingGate>()
  * and keyboard is agreed to by someone who can see the screen and reach ⌥Esc,
  * not from a phone in another room.
  */
-const MAC_ONLY_TOOLS = new Set(['mcp__cove-browser__computer_use'])
+const MAC_ONLY_TOOLS = new Set([
+  'mcp__cove-browser__computer_use',
+  // Filling a saved password: said yes to at the Mac, or on the phone after its Face ID.
+  'mcp__cove-browser__sign_in'
+])
 
 /** Told whenever a paired phone (after its Face ID) lets an agent use this Mac. */
 let phoneAllowedMac: () => void = () => {}
@@ -130,7 +136,24 @@ const GATE_TIMEOUT_MS = 120_000
  *  a login, a two-factor code) and waits for them to do it and say Done.
  *  `browser`: the agent asks to move this conversation to the user's own
  *  browser (browser_use, browser-ask.ts); no is "Stay here". */
-export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser'
+export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
+
+/**
+ * `login`: may the agent sign in with a saved login (logins.ts). Three answers:
+ * Allow once, Always for this project (the gate's second yes), Deny.
+ */
+export function requestLoginApproval(
+  workspaceId: string,
+  sessionId: string,
+  preview: string
+): Promise<'once' | 'always' | 'deny'> {
+  return new Promise((resolve) => {
+    let rest = false
+    void requestApproval(workspaceId, sessionId, 'mcp__cove-browser__sign_in', preview, 'login', (r) => {
+      rest = r
+    }).then((yes) => resolve(!yes ? 'deny' : rest ? 'always' : 'once'))
+  })
+}
 
 // A real permission prompt can wait as long as a person might be away from
 // both screens; the injection gate self-denies sooner (an unattended machine
@@ -142,7 +165,8 @@ export function requestApproval(
   sessionId: string,
   toolName: string,
   preview: string,
-  kind: ApprovalKind = 'guardrail'
+  kind: ApprovalKind = 'guardrail',
+  onLoginRest?: (rest: boolean) => void
 ): Promise<boolean> {
   return new Promise((resolve) => {
     // Render under the chat id; keep the provider session id for per-turn trust.
@@ -163,7 +187,13 @@ export function requestApproval(
       resolve(false)
     }, timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
-    pendingGates.set(requestId, { sessionId, resolve, timer, macOnly })
+    pendingGates.set(requestId, {
+      sessionId,
+      resolve,
+      timer,
+      macOnly,
+      ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
+    })
     broadcastToWindows('guardrail:ask', {
       requestId,
       workspaceId,
@@ -235,7 +265,8 @@ export function resolveGate(
   if (p.macOnly && by !== 'desktop') trustRest = false
   pendingGates.delete(requestId)
   clearTimeout(p.timer)
-  if (approve && trustRest) trustTurn(p.sessionId)
+  if (p.login) p.login(!!approve && trustRest)
+  else if (approve && trustRest) trustTurn(p.sessionId)
   p.resolve(!!approve)
   // Whoever didn't answer sees it settle.
   broadcastToWindows('guardrail:resolved', { requestId })

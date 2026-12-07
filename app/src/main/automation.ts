@@ -1,10 +1,11 @@
+import { sealedPanes } from './sign-in-seal'
 import {
   HANDS_OFF_MESSAGE,
   SIGN_IN_REFUSED_MESSAGE,
   isHandsOff,
   isSignInRefused
 } from './google-signin'
-import { BrowserWindow, WebContents, WebFrameMain, app, ipcMain } from 'electron'
+import { BrowserWindow, WebContents, WebFrameMain, app, ipcMain, webContents as allWebContents } from 'electron'
 import { statSync } from 'fs'
 import { isAbsolute } from 'path'
 import {
@@ -85,6 +86,44 @@ export function stopAutomation(paneId: string): void {
 
 function assertNotStopped(paneId: string): void {
   if (stopped.has(paneId)) throw new Error('Browsing was stopped by the user.')
+}
+
+/**
+ * Pages Superagent is signing in on (logins.ts). From the moment a sign-in starts
+ * until its fields are sent and emptied, nothing an agent asks of the page runs:
+ * no read, script, screenshot, click, key, console or network list, in that
+ * chat's pane or any of its tabs (`<base>::t…`). A call already under way is cut
+ * off at its next step (the driver checks on every use). What the page printed
+ * to its console or loaded meanwhile is dropped when the seal lifts.
+ */
+export const SEALED_MESSAGE =
+  'Superagent is signing in on this page right now. Wait for sign_in to finish, then carry on.'
+
+export function isSealed(paneId: string): boolean {
+  for (const base of sealedPanes.keys())
+    if (paneId === base || paneId.startsWith(`${base}::`)) return true
+  return false
+}
+
+export function sealPane(base: string): void {
+  sealedPanes.set(base, Date.now())
+}
+
+export function unsealPane(base: string): void {
+  const since = sealedPanes.get(base)
+  sealedPanes.delete(base)
+  if (since === undefined) return
+  for (const buffers of [consoleBuffers, netBuffers] as Map<string, { ts: number }[]>[])
+    for (const [id, buf] of buffers)
+      if (id === base || id.startsWith(`${base}::`))
+        buffers.set(
+          id,
+          buf.filter((e) => e.ts < since)
+        )
+}
+
+function assertNotSealed(paneId: string, opts: Quiet): void {
+  if (!opts.internal && !opts.quiet && isSealed(paneId)) throw new Error(SEALED_MESSAGE)
 }
 
 export function registerAutomationIpc(): void {
@@ -209,10 +248,13 @@ async function snap(
  */
 interface Quiet {
   quiet?: boolean
+  /** Superagent's own sign-in (logins.ts): the one thing that may act on a sealed page. */
+  internal?: boolean
 }
 
 function wc(paneId: string, opts: Quiet = {}): WebContents {
   assertNotStopped(paneId)
+  assertNotSealed(paneId, opts)
   // The user is signing in to Google here: the agent waits (the phone's
   // mirror may still look).
   if (!opts.quiet && isHandsOff(paneId))
@@ -296,7 +338,7 @@ const lastToolAt = new Map<string, number>()
 /** How long after a tool call a dialog is taken to be the agent's doing. */
 const AGENT_WINDOW_MS = 30_000
 
-function agentActing(paneId: string): boolean {
+export function agentActing(paneId: string): boolean {
   return Date.now() - (lastToolAt.get(paneId) ?? 0) < AGENT_WINDOW_MS
 }
 
@@ -461,6 +503,9 @@ function hookDialogs(contents: WebContents, paneId: string): void {
   // A page that asks "leave?" simply stays put unless told otherwise, which to
   // an agent is a navigation that did nothing.
   contents.on('will-prevent-unload', (e) => {
+    // Superagent's own fresh load before a sign-in always leaves: a "stay on this
+    // page?" an agent planted must not keep its script alive under the fill.
+    if (isSealed(paneId)) return e.preventDefault()
     if (!agentActing(paneId)) return
     if (answerDialog(paneId, 'beforeunload', '').accept) e.preventDefault()
   })
@@ -482,7 +527,24 @@ async function untilSignedIn(paneId: string, opts: Quiet = {}): Promise<void> {
 
 /** The page this pane's tools act on: its tab in the project's external browser, or the pane. */
 async function driver(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
+  const page = await driverInner(paneId, opts)
+  if (opts.internal || opts.quiet) return page
+  // Every use checks again: a call that began before a sign-in sealed the page
+  // (a wait_for loop, a slow script) stops at its next step.
+  const check = (): void => assertNotSealed(paneId, opts)
+  return {
+    loadURL: (url) => (check(), page.loadURL(url)),
+    getURL: () => (check(), page.getURL()),
+    executeJavaScript: (expression) => (check(), page.executeJavaScript(expression)),
+    sendCommand: <T>(method: string, params?: Record<string, unknown>) => (
+      check(), page.sendCommand<T>(method, params)
+    )
+  }
+}
+
+async function driverInner(paneId: string, opts: Quiet = {}): Promise<PageDriver> {
   assertNotStopped(paneId)
+  assertNotSealed(paneId, opts)
   await untilSignedIn(paneId, opts)
   const external = externalBrowserForPane(paneId)
   if (!opts.quiet) lastToolAt.set(paneId, Date.now())
@@ -1245,6 +1307,7 @@ async function pressKeyInner(paneId: string, key: string): Promise<string> {
 }
 
 export function consoleLogs(paneId: string): ConsoleEntry[] {
+  assertNotSealed(paneId, {})
   // An external tab records from the moment it's opened (see driver()).
   if (!externalBrowserForPane(paneId)) ensureDebugger(paneId)
   const buf = consoleBuffers.get(paneId) ?? []
@@ -1267,6 +1330,7 @@ export async function evaluate(paneId: string, expression: string): Promise<stri
 }
 
 export function network(paneId: string): NetEntry[] {
+  assertNotSealed(paneId, {})
   if (!externalBrowserForPane(paneId)) ensureDebugger(paneId)
   const buf = netBuffers.get(paneId) ?? []
   // Failed and error-status requests first — that's what a debugging agent wants.
@@ -1317,4 +1381,115 @@ export async function setExternalViewport(
     await page.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: false })
   }
   return true
+}
+
+/**
+ * The page the sign-in engine (login-fill.ts) works on: this pane's page, in the
+ * built-in browser or the person's own, past the seal. Only logins.ts calls it.
+ */
+export async function loginPage(paneId: string): Promise<{
+  url(): Promise<string>
+  run(js: string): Promise<unknown>
+  insertText(text: string): Promise<void>
+  pressEnter(): Promise<void>
+  load(url: string): Promise<void>
+  clearCache(origins: string[]): Promise<void>
+  devtoolsOpen(): Promise<boolean>
+}> {
+  const opts: Quiet = { internal: true }
+  const page = await driver(paneId, opts)
+  return {
+    url: () => page.getURL(),
+    run: (js) => withTimeout(page.executeJavaScript(js), 10_000, 'sign-in step'),
+    insertText: async (text) => {
+      await page.sendCommand('Input.insertText', { text })
+    },
+    pressEnter: async () => {
+      const k = { windowsVirtualKeyCode: 13, code: 'Enter', key: 'Enter' }
+      await page.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: '\r', ...k })
+      await page.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
+    },
+    // Windows this page opened are closed before and after the fresh load: one
+    // holding `opener` could read the fields as they are filled.
+    load: async (url) => {
+      await closeOpenedBy(paneId)
+      await withoutStealingFocus(() =>
+        withTimeout(
+          page.loadURL(url).catch(() => {}), // a redirect aborts the load; the origin is checked after
+          25_000,
+          'loading the sign-in page'
+        )
+      )
+      await closeOpenedBy(paneId)
+    },
+    clearCache: (origins) => clearSiteCache(paneId, origins),
+    devtoolsOpen: async () => {
+      if (externalBrowserForPane(paneId)) {
+        const ext = existingExternalPage(paneId)
+        return ext ? ext.devtoolsOpen() : true
+      }
+      const contents = getPaneWebContents(paneId)
+      return !contents || contents.isDevToolsOpened()
+    }
+  }
+}
+
+/**
+ * Drop a site's responses from the browser's disk cache. A careless site can put
+ * a password in an address (`/track?p=…`) or echo it in a page, and the cache
+ * keeps both in files an agent's shell can read. Built-in pane: that origin
+ * only. The person's own browser (CDP): its whole cache, the only way there.
+ */
+export async function clearSiteCache(paneId: string, origins: string[]): Promise<void> {
+  try {
+    if (externalBrowserForPane(paneId)) {
+      const page = await driver(paneId, { internal: true })
+      await page.sendCommand('Network.clearBrowserCache')
+      return
+    }
+    const contents = getPaneWebContents(paneId)
+    if (contents) await contents.session.clearData({ dataTypes: ['cache'], origins })
+  } catch {
+    // a pane that went away has nothing left to clear
+  }
+}
+
+/**
+ * Close every window the pane's page opened (a sign-in popup, a window.open),
+ * and whatever those opened in turn. A window with `opener` on the same site can
+ * read the page; a timer an agent planted in one survives the page's own reload.
+ */
+export async function closeOpenedBy(paneId: string): Promise<number> {
+  if (externalBrowserForPane(paneId)) {
+    const page = existingExternalPage(paneId)
+    return page ? page.closeOpened().catch(() => 0) : 0
+  }
+  const root = getPaneWebContents(paneId)
+  if (!root) return 0
+  const chain = new Set<WebContents>([root])
+  let grew = true
+  while (grew) {
+    grew = false
+    for (const c of allWebContents.getAllWebContents()) {
+      if (chain.has(c) || c.isDestroyed()) continue
+      let owner: WebContents | null | undefined = null
+      try {
+        const op = c.opener
+        owner = op ? allWebContents.fromFrame(op) : null
+      } catch {
+        owner = null
+      }
+      if (owner && chain.has(owner)) {
+        chain.add(c)
+        grew = true
+      }
+    }
+  }
+  chain.delete(root)
+  for (const c of chain) {
+    const w = BrowserWindow.fromWebContents(c)
+    if (w && !w.isDestroyed()) w.destroy()
+    else if (!c.isDestroyed()) c.close()
+  }
+  return chain.size
 }

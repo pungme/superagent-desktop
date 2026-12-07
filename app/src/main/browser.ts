@@ -1317,6 +1317,12 @@ export function getPaneWebContents(id: string): Electron.WebContents | undefined
   return livePage(panes.get(id)) ?? undefined
 }
 
+/** Which pane a page's webContents is (the Save-this-login offer asks: logins.ts). */
+export function paneIdOfWebContents(contents: Electron.WebContents): string | null {
+  for (const [id, pane] of panes) if (livePage(pane) === contents) return id
+  return null
+}
+
 /**
  * Replace a dead pane with a new one on the same window and partition, on the page it was
  * on. Returns the new pane, or null when there is no window to put it in.

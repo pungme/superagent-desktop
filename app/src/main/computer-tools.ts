@@ -1,3 +1,4 @@
+import { anySealed } from './sign-in-seal'
 import { execFile } from 'child_process'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
@@ -157,7 +158,38 @@ export const RESTART_PREVIEW =
 /** How long the user is given to find the switch. */
 const GRANT_WAIT_MS = 180_000
 
-export function registerComputerTools(server: McpServer, ctx: ComputerContext): void {
+/**
+ * While Superagent is signing in anywhere (logins.ts), no computer tool runs: a
+ * screenshot or the accessibility tree of the person's browser, or its
+ * developer tools, could show what is being filled. Wraps every tool, so none
+ * added later is left out.
+ */
+function holdWhileSigningIn(server: McpServer): McpServer {
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
+  return new Proxy(server, {
+    get(target, key, recv) {
+      if (key !== 'registerTool') return Reflect.get(target, key, recv)
+      return (...args: unknown[]) => {
+        const handler = args[args.length - 1] as (...h: unknown[]) => Promise<unknown>
+        return register(...args.slice(0, -1), async (...h: unknown[]) =>
+          anySealed()
+            ? {
+                content: [
+                  {
+                    type: 'text',
+                    text: 'Superagent is signing in to a site right now; the screen and keyboard are held until it is done. Try again in a few seconds.'
+                  }
+                ]
+              }
+            : handler(...h)
+        )
+      }
+    }
+  })
+}
+
+export function registerComputerTools(outer: McpServer, ctx: ComputerContext): void {
+  const server = holdWhileSigningIn(outer)
   // Registered whether or not computer use is on: off, the first call asks the
   // user to turn it on (the gate below), which is the one way anyone finds
   // the switch when they ask the dot what it sees.
