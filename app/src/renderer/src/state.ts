@@ -499,6 +499,12 @@ interface CoveState {
   /** The full pane id (workspace::chat) the agent is browsing — what the Stop
       button must target, since automation is keyed by pane, not workspace. */
   browsingPaneId: string | null
+  /**
+   * Per chat, the agent's latest browser call: when and on which pane (its tab). Drives the mini
+   * browser in an opened agent and the card's browsing hint (shared/mini-browser.ts). Updated at
+   * most once a second per chat, so a burst of tool calls is one render.
+   */
+  browsingAt: Record<string, { at: number; paneId: string }>
   stopBrowsing: () => void
   startBrowsingListener: () => void
 
@@ -1167,6 +1173,7 @@ export const useStore = create<CoveState>((set, get) => ({
   toast: null,
   browsingWorkspaceId: null,
   browsingPaneId: null,
+  browsingAt: {},
   userClosedPaneAt: {},
   chats: {},
   activeChatId: {},
@@ -1455,7 +1462,13 @@ export const useStore = create<CoveState>((set, get) => ({
       // paneId is "<workspace>::<chatId>" for a per-chat view (or bare workspace).
       const workspaceId = paneId.split('::')[0]
       const chatId = paneId.split('::')[1]
-      set({ browsingWorkspaceId: workspaceId, browsingPaneId: paneId })
+      const prevAt = chatId ? get().browsingAt[chatId] : undefined
+      const nowAt = Date.now()
+      const browsingAt =
+        chatId && (!prevAt || prevAt.paneId !== paneId || nowAt - prevAt.at > 1000)
+          ? { ...get().browsingAt, [chatId]: { at: nowAt, paneId } }
+          : get().browsingAt
+      set({ browsingWorkspaceId: workspaceId, browsingPaneId: paneId, browsingAt })
       // The agent is driving the in-app browser — reveal the preview pane if it's
       // hidden (e.g. a code project) so the user can watch what it's doing.
       const s = get()

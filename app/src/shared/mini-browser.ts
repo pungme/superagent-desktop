@@ -1,0 +1,114 @@
+/**
+ * The mini browser: a small floating live preview of the page an agent is using, inside its pane
+ * in the Conductor, and the "browsing" hint on its card. Pure rules, no DOM and no Electron.
+ *
+ * Browsing is known from the tools themselves: every browser_* call that acts on a page (built-in
+ * pane or the person's own browser) sends `browser:activity` with the pane id (automation.ts
+ * `signalActivity`). The renderer keeps the last time per chat; these say what follows from it.
+ */
+
+/** "<workspace>::<chat>" or "<workspace>::<chat>::t2" → the chat. Null for a workspace pane or a routine's. */
+export function chatOfPane(paneId: string): string | null {
+  const parts = paneId.split('::')
+  if (parts.length < 2) return null
+  const chat = parts[1]
+  if (!chat || chat === 'routine') return null
+  return chat
+}
+
+/** After the agent's last browser call, while its turn still runs: it may be reading or thinking. */
+export const BROWSING_WORKING_MS = 60_000
+/** After the last call once its turn has ended: a short look, then it goes. */
+export const BROWSING_IDLE_MS = 6_000
+/** The mini fades out over this long once browsing is over (mini-browser.css matches it). */
+export const FADE_MS = 400
+
+/** Whether an agent counts as browsing now: a recent browser call, longer while its turn runs. */
+export function isBrowsing(at: number | undefined, now: number, working: boolean): boolean {
+  if (!at) return false
+  const age = now - at
+  return age >= 0 && age < (working ? BROWSING_WORKING_MS : BROWSING_IDLE_MS)
+}
+
+/** When `isBrowsing` turns false if nothing new happens (ms from now), for one timer instead of a poll. */
+export function browsingEndsIn(at: number, now: number, working: boolean): number {
+  return Math.max(0, at + (working ? BROWSING_WORKING_MS : BROWSING_IDLE_MS) - now)
+}
+
+/** A fresh picture this often while the agent acts on the page (a call in the last few seconds). */
+export const PEEK_ACTIVE_MS = 1_500
+/** And this often while it browses but has not touched the page lately (reading, thinking). */
+export const PEEK_QUIET_MS = 5_000
+/** Calls closer than this count as "acting now". */
+export const ACTIVE_WINDOW_MS = 8_000
+
+/**
+ * How long until the next picture, or null for none: nothing is taken while the mini is folded,
+ * the window is hidden or out of focus, or the agent is not browsing.
+ */
+export function peekDelay(o: {
+  at: number | undefined
+  now: number
+  working: boolean
+  folded: boolean
+  windowShown: boolean
+}): number | null {
+  if (o.folded || !o.windowShown || !isBrowsing(o.at, o.now, o.working)) return null
+  return o.now - (o.at ?? 0) < ACTIVE_WINDOW_MS ? PEEK_ACTIVE_MS : PEEK_QUIET_MS
+}
+
+/** The page's host for a line: "github.com" (www. dropped), the scheme for anything else. */
+export function hostOf(url: string): string {
+  try {
+    const u = new URL(url)
+    if (u.protocol === 'http:' || u.protocol === 'https:') return u.host.replace(/^www\./, '')
+    if (u.protocol === 'about:') return ''
+    return u.protocol.replace(/:$/, '')
+  } catch {
+    return ''
+  }
+}
+
+/** The title line: the page's title, else its host, else a plain word. */
+export function pageLine(title: string, url: string): string {
+  const t = title.replace(/\s+/g, ' ').trim()
+  if (t && t !== url) return t
+  return hostOf(url) || 'New tab'
+}
+
+/** The person's own browsers by id, as the mini names them. */
+const BROWSER_NAMES: Record<string, string> = {
+  brave: 'Brave',
+  chrome: 'Chrome',
+  edge: 'Edge',
+  chromium: 'Chromium'
+}
+
+export function browserLabel(external: string | undefined): string {
+  if (!external) return 'Superagent browser'
+  return `your ${BROWSER_NAMES[external] ?? external}`
+}
+
+/** The card's hint tooltip: "Browsing github.com", or "Browsing" when the page is not known yet. */
+export function browsingTitle(url: string | undefined, external?: string): string {
+  const host = url ? hostOf(url) : ''
+  const where = external ? ` in ${browserLabel(external)}` : ''
+  return `Browsing${host ? ` ${host}` : ''}${where}`
+}
+
+/** Folded minis per agent (localStorage `cove.miniBrowser.folded`): the chat ids. Bad JSON reads as none. */
+export function readFolded(raw: string | null): Set<string> {
+  try {
+    const v = JSON.parse(raw ?? '[]')
+    return new Set(Array.isArray(v) ? v.filter((x) => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** The stored list after folding or unfolding one agent; at most 200 kept, newest last. */
+export function writeFolded(prev: Set<string>, chatId: string, folded: boolean): string {
+  const list = [...prev].filter((id) => id !== chatId)
+  if (folded) list.push(chatId)
+  return JSON.stringify(list.slice(-200))
+}

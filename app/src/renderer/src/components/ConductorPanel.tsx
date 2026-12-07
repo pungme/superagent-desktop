@@ -15,6 +15,7 @@ import { AgentRef, refColumn } from './AgentRef'
 import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
+import { BrowsingHint } from './MiniBrowser'
 import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
 import {
   agentTopic,
@@ -1241,6 +1242,7 @@ export function ConductorPanel({
               <AgentRef s={s} />
               <span className="cr-title">{title}</span>
               {s.sleeping && <SleepHint />}
+              {s.status !== 'closed' && <BrowsingHint chatId={s.chatId} working={grp === 'working'} />}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
               {linger.lingers.has(s.chatId) ? (
                 <span
@@ -1560,6 +1562,7 @@ export function ConductorPanel({
                 <MatchText text={titleWithoutKey(s.title) || 'Untitled'} query={searchQuery} />
               </span>
               {s.sleeping && <SleepHint />}
+              {slim && s.status !== 'closed' && <BrowsingHint chatId={s.chatId} working={working} />}
               {slim && <RunningCount items={running} />}
               {runN > 0 && (
                 <span className="rm-count" data-testid="running-mini-count" title={s.stateWhy}>
@@ -1599,6 +1602,10 @@ export function ConductorPanel({
               <span className="cr-rest-in">
                 {/* Row 2: one line of what it says or does, the meta at its end. */}
                 <span className="cr-row2">
+                  {/* Browsing now: in the live line, which the hover toolbar never covers. */}
+                  {!slim && s.status !== 'closed' && (
+                    <BrowsingHint chatId={s.chatId} working={working} word />
+                  )}
                   {doing ? (
                     <span className="cr-line live">
                       <i className="cr-live" />

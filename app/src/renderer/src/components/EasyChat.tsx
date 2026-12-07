@@ -152,6 +152,7 @@ import {
   registerMention,
   type MentionMap
 } from '../lib/mention-pills'
+import { MiniBrowser } from './MiniBrowser'
 
 interface ChatMessage {
   id: string
@@ -7894,6 +7895,8 @@ export const EasyChat = memo(function EasyChat({
             </button>
           </div>
         )}
+        {/* An agent opened in the Conductor: its page in a small live picture while it browses. */}
+        {inDock && <MiniBrowser workspaceId={workspaceId} chatId={chatId} />}
       </div>
       {dictationUndo && (
         <div className="easy-dictation-undo" role="status">

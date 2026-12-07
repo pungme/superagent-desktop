@@ -383,6 +383,39 @@ longer on disk". The brief (`SCRATCH_PROMPT`) tells agents to keep reported scre
 `.superagent/`. Real data: `e2e/reply-pictures-survive-real.spec.ts` (COVE_PERF_DATA, REPLY_SHOTS,
 REPLY_PROJECT).
 
+## The mini browser of an opened agent (2026-12-07)
+
+"maybe we can also show mini browser version floating when agent is browsing?" An agent opened in the
+Conductor never shows its page (the docked chat has no panes), so while its agent browses, a small live
+picture floats at the bottom right of its chat, above the message box (`components/MiniBrowser.tsx`,
+`mini-browser.css`, rules in `shared/mini-browser.ts`). Mounted by EasyChat inside `.easy-transcript`
+only when docked (`inDock`).
+
+- **Browsing** = the agent's latest browser call: `browser:activity` (automation.ts `signalActivity`,
+  built-in pane and the person's own browser alike) → store `browsingAt[chat]` (at most once a second).
+  It counts for 60 s after the last call while the turn runs or a permission waits (the web-content
+  guard pauses right after a page was read), 6 s once it ended; then it fades out (400 ms).
+- **The picture**: `browser:peek` (automation.ts `peek`): URL, title and a JPEG of the visible page drawn
+  at the thumbnail's size by the page's own renderer (CDP `Page.captureScreenshot` with clip scale), so
+  main never decodes a full frame. Never creates a pane or a tab. A hidden pane is parked with
+  `holdCompositing` (lets go 4 s after the last picture). Pictures only while the window is visible AND
+  focused (an attached view can bring the app forward); out of front only the address and title.
+  `COVE_E2E_PEEK=1` (unpackaged only) takes pictures in a quiet run. Every 1.5 s while the agent touched
+  the page in the last 8 s, 5 s otherwise, nothing while folded or the window is hidden.
+- The chat keeps room under its newest message (`--mb-room`, the mini's measured height); under 480px of
+  chat the mini is 184px wide. A click opens the agent as a full chat with its browser
+  (`toggleBrowser` + `selectChat`). The – folds it to a pill, kept per agent (localStorage
+  `cove.miniBrowser.folded`).
+- **The card**: `BrowsingHint`: "🌐 Browsing" at the start of row 2's live line on an open card (the hover
+  toolbar covers row 1's end), a globe beside the title on a slim row and in the compact column.
+- Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the
+  mini shown than folded (main ~1.5 %, renderers 1–2 %, GPU 1–3 %), nothing when folded or not browsing.
+- The phone does not mirror it yet (on the board).
+- Tests `shared/mini-browser.test.ts`; real data `e2e/mini-browser-real.spec.ts` (COVE_PERF_DATA cloned,
+  MINI_SHOTS, MINI_PROJECT; a stand-in agent calls the real browser tools over MCP; MINI_LIVE=1 runs a
+  real Claude for the picked agent only, everything else stays a stand-in so the copy's agents never
+  wake real processes in real folders; COVE_APP_OUT + MINI_LAYOUT_ONLY=1 measures an older build).
+
 ## The message box's button tooltips (2026-12-07)
 
 "hover over this should show the hot key". `renderer/src/lib/key-tip.ts` (one listener, installed in App)

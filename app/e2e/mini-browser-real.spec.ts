@@ -1,0 +1,547 @@
+import { test, expect, _electron as electron } from '@playwright/test'
+import { join } from 'path'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'fs'
+import { execFileSync } from 'child_process'
+import { createServer, type Server } from 'http'
+import { tmpdir } from 'os'
+
+/**
+ * The mini browser on a COPY of the real stores: the project's Conductor with all its agents, one
+ * agent opened, and that agent driving the browser through the real browser_* tools. The mini
+ * appears in the opened agent, shows the page, keeps the newest message clear, folds (kept per
+ * agent), opens the full chat with its browser, fades after the agent stops, and the card shows the
+ * browsing hint. It also measures what the pictures cost.
+ *
+ *   COVE_PERF_DATA=<data_copy folder> MINI_SHOTS=<dir> npx playwright test e2e/mini-browser-real.spec.ts
+ *
+ * MINI_PROJECT (default wepush). MINI_LIVE=1: a real Claude agent does the browsing (spends tokens;
+ * its folder is a scratch one and its session a new one, in the copy); otherwise a stand-in agent
+ * calls the same real tools over the app's MCP server. The folder is cloned (`cp -c`), never written.
+ */
+const DATA = process.env.COVE_PERF_DATA
+const OUT = process.env.MINI_SHOTS
+const PROJECT = process.env.MINI_PROJECT ?? 'wepush'
+const LIVE = process.env.MINI_LIVE === '1'
+const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
+test.skip(!DATA, 'set COVE_PERF_DATA (and MINI_SHOTS for pictures)')
+
+/** A stand-in agent: on a message, it browses the test's pages through the app's own MCP tools. */
+const FAKE = `#!${process.execPath}
+const fs = require('fs')
+const args = process.argv.slice(2)
+if (args[0] === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
+if (args[0] === 'auth') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (args[0] === 'mcp' || args[0] === 'update') process.exit(0)
+if (args.includes('text')) { console.log('Header'); process.exit(0) }
+const r = args.indexOf('--resume')
+const sid = r >= 0 ? args[r + 1] : 's-' + Math.random().toString(36).slice(2)
+const m = args.indexOf('--mcp-config')
+const url = m >= 0 ? JSON.parse(fs.readFileSync(args[m + 1], 'utf8')).mcpServers['cove-browser'].url : ''
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-opus-5-5', tools: [] })
+const say = (t) => out({ type: 'assistant', session_id: sid, message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text: t }] } })
+const log = (o) => { if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\\n') }
+log({ start: sid, url })
+let rpcId = 0
+const tool = (name, input) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: input } }) }).then((r) => r.text()).then((t) => { log({ name, t: t.slice(0, 200) }); return t }).catch((e) => { log({ name, e: String(e) }); return String(e) })
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+let buf = ''
+process.stdin.on('data', async (c) => {
+  buf += c
+  let nl
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const line = buf.slice(0, nl); buf = buf.slice(nl + 1)
+    let msg; try { msg = JSON.parse(line) } catch { continue }
+    if (msg.type !== 'user') continue
+    const text = typeof msg.message.content === 'string' ? msg.message.content : msg.message.content.map((p) => p.text || '').join('')
+    const pages = /MINIBROWSE/.test(text) ? (text.match(/http:\\/\\/127\\.0\\.0\\.1:\\d+\\/p\\d/g) || []) : []
+    if (!pages.length) { say('Nothing to browse.'); out({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: sid }); continue }
+    say('Opening the pages now.')
+    const steps = Number(process.env.FAKE_BROWSE_SECONDS || '200')
+    const until = Date.now() + steps * 1000
+    let i = 0
+    while (Date.now() < until) {
+      await tool('browser_navigate', { url: pages[i % pages.length] })
+      await wait(1500)
+      await tool('browser_read_page', {})
+      await wait(2500)
+      i++
+    }
+    say('Looked at ' + pages.length + ' pages.\\n\\nDONE')
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: sid })
+  }
+})
+`
+
+const PAGE = (n: number, color: string, title: string): string => `<!doctype html><html><head>
+<title>${title}</title><style>
+body{margin:0;font:16px -apple-system,system-ui;background:#f6f7f9;color:#1b1d22}
+header{background:${color};color:#fff;padding:22px 40px;font-size:26px;font-weight:700}
+main{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;padding:28px 40px}
+.c{background:#fff;border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.08);height:140px}
+.c b{display:block;height:14px;width:60%;background:${color}33;border-radius:4px;margin-bottom:12px}
+.c i{display:block;height:10px;background:#e4e6ea;border-radius:4px;margin:8px 0}
+</style></head><body><header>${title}</header><main>${Array.from({ length: 9 })
+  .map(() => '<div class="c"><b></b><i></i><i></i><i style="width:70%"></i></div>')
+  .join('')}</main><a href="/p${(n % 3) + 1}">next</a></body></html>`
+
+function serve(): Promise<{ server: Server; base: string }> {
+  const pages: Record<string, string> = {
+    '/p1': PAGE(1, '#3b6fe0', 'Creators · Discovery'),
+    '/p2': PAGE(2, '#13a07a', 'Invite a creator'),
+    '/p3': PAGE(3, '#d0612b', 'Campaign settings')
+  }
+  return new Promise((done) => {
+    const server = createServer((req, res) => {
+      const body = pages[req.url ?? ''] ?? pages['/p1']
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+      res.end(body)
+    })
+    server.listen(0, '127.0.0.1', () => {
+      const a = server.address()
+      done({ server, base: `http://127.0.0.1:${typeof a === 'object' && a ? a.port : 0}` })
+    })
+  })
+}
+
+/** CPU % (of one core) of the app's processes over `ms`, in total and by process type. */
+async function appCpu(
+  app: Awaited<ReturnType<typeof electron.launch>>,
+  ms: number
+): Promise<{ total: number; byType: Record<string, number> }> {
+  const sample = (): Promise<{ pid: number; type: string; cpu: number }[]> =>
+    app.evaluate(({ app: a }) =>
+      a
+        .getAppMetrics()
+        .map((m) => ({ pid: m.pid, type: m.type, cpu: m.cpu.cumulativeCPUUsage ?? 0 }))
+    )
+  const a = await sample()
+  await new Promise((r) => setTimeout(r, ms))
+  const b = await sample()
+  const before = new Map(a.map((x) => [x.pid, x.cpu]))
+  const byType: Record<string, number> = {}
+  let total = 0
+  for (const x of b) {
+    // cumulativeCPUUsage is CPU-seconds; over the wall time that is a share of one core.
+    const pct = (Math.max(0, x.cpu - (before.get(x.pid) ?? x.cpu)) / (ms / 1000)) * 100
+    byType[x.type] = Math.round(((byType[x.type] ?? 0) + pct) * 10) / 10
+    total += pct
+  }
+  return { total: Math.round(total * 10) / 10, byType }
+}
+
+test('real data: the mini browser of an agent that browses', async () => {
+  test.setTimeout(LIVE ? 900_000 : 420_000)
+  const tmp = mkdtempSync(join(tmpdir(), 'cove-mini-real-'))
+  const data = join(tmp, 'data')
+  mkdirSync(data)
+  for (const name of ['cove.db', 'transcripts.sqlite'])
+    for (const ext of ['', '-wal', '-shm'])
+      if (existsSync(join(DATA!, name + ext)))
+        execFileSync('/bin/cp', ['-c', join(DATA!, name + ext), join(data, name + ext)])
+  const sql = (q: string): string =>
+    execFileSync('/usr/bin/sqlite3', [join(data, 'cove.db'), q], { encoding: 'utf8' }).trim()
+  // The browsing agent: an open one of the project, in a scratch folder, on a new session.
+  const pick = sql(
+    `select c.id from chats c join workspaces w on w.id = c.workspaceId
+     where w.name = '${PROJECT.replace(/'/g, "''")}' and c.conductorParentId is not null
+     and c.conductorClosedAt is null order by c.updatedAt desc limit 1 offset 2`
+  )
+  expect(pick).toBeTruthy()
+  const scratch = join(tmp, 'agent')
+  mkdirSync(scratch)
+  sql(`update chats set cwd = '${scratch}', claudeSessionId = null where id = '${pick}'`)
+  const env: Record<string, string> = {
+    ...(process.env as Record<string, string>),
+    COVE_E2E_QUIET: '1',
+    COVE_E2E_PEEK: '1',
+    COVE_USER_DATA: data,
+    NODE_ENV: 'production'
+  }
+  // Every agent gets the stand-in; with MINI_LIVE only the picked agent runs the real Claude, so
+  // the copy's other agents and its Main never wake a real process in the real project folders.
+  writeFileSync(join(tmp, 'fake'), FAKE)
+  chmodSync(join(tmp, 'fake'), 0o755)
+  const realClaude = LIVE
+    ? (process.env.MINI_CLAUDE ?? join(process.env.HOME ?? '', '.local', 'bin', 'claude'))
+    : ''
+  writeFileSync(
+    join(tmp, 'claude'),
+    `#!/bin/sh
+cfg=""; prev=""
+for a in "$@"; do [ "$prev" = "--mcp-config" ] && cfg="$a"; prev="$a"; done
+if [ -n "${realClaude}" ] && [ -n "$cfg" ] && grep -q "chat=${pick}" "$cfg"; then exec "${realClaude}" "$@"; fi
+exec "${join(tmp, 'fake')}" "$@"
+`
+  )
+  chmodSync(join(tmp, 'claude'), 0o755)
+  env.COVE_E2E_CLAUDE_BIN = join(tmp, 'claude')
+  env.FAKE_LOG = join(tmp, 'fake.log')
+  const { server, base } = await serve()
+  if (OUT) mkdirSync(OUT, { recursive: true })
+  const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  const app = await electron.launch({ args: [entry], env })
+  const report: Record<string, unknown> = { project: PROJECT, agent: pick, live: LIVE }
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.removeItem('cove.miniBrowser.folded')
+      for (const k of Object.keys(localStorage))
+        if (k.startsWith('cove.conductor.filter:')) localStorage.removeItem(k)
+    })
+    const size = (w: number, h = 900): Promise<void> =>
+      app.evaluate(
+        ({ BrowserWindow }, [ww, hh]) => BrowserWindow.getAllWindows()[0].setSize(ww, hh),
+        [w, h]
+      )
+    await size(1440)
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 90_000 })
+    // Pictures are taken only while the window is in front; this quiet run keeps it hidden, so
+    // COVE_E2E_PEEK lets main take them anyway (unpackaged builds only).
+    const theme = async (dark: boolean): Promise<void> => {
+      await app.evaluate(({ nativeTheme }, d) => {
+        nativeTheme.themeSource = d ? 'dark' : 'light'
+      }, dark)
+      await page.evaluate(
+        (d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'),
+        dark
+      )
+    }
+    const shot = async (name: string): Promise<void> => {
+      if (!OUT) return
+      for (const dark of [false, true]) {
+        await theme(dark)
+        const style = await page.addStyleTag({
+          content: `.sidebar{background:${dark ? '#26272e' : '#ececef'}!important}`
+        })
+        await page.waitForTimeout(350)
+        await page.screenshot({ path: join(OUT, `${name}-${dark ? 'dark' : 'light'}.png`) })
+        await style.evaluate((el) => el.remove())
+      }
+      await theme(false)
+    }
+
+    const ws = await page.evaluate(async (name) => {
+      const tree = await window.cove.storeTree()
+      return tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!.id
+    }, PROJECT)
+    const rows = page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT })
+    await rows.first().locator('.sidebar-conductor-name').click()
+    const panel = page.locator('[data-testid=conductor-panel]:visible')
+    await expect(panel).toHaveCount(1, { timeout: 30_000 })
+    const live = await panel.locator('[data-testid=conductor-session]').count()
+    report.cardsInList = live
+    expect(live).toBeGreaterThanOrEqual(17)
+
+    // Open the agent, then have it browse.
+    await panel
+      .locator(`[data-testid=conductor-session][data-chat="${pick}"] .cr-open`)
+      .first()
+      .click()
+    await expect(
+      page.locator(`[data-testid=conductor-inspector][data-chat="${pick}"]:visible`)
+    ).toBeVisible({ timeout: 20_000 })
+    const docked = page.locator('[data-testid=agent-docked-chat]:visible')
+    await expect(docked).toBeVisible({ timeout: 20_000 })
+    if (process.env.MINI_LAYOUT_ONLY === '1') {
+      // An older build (COVE_APP_OUT): only where the opened agent sits, to compare.
+      await page.waitForTimeout(3000)
+      for (const w of [1440, 1100]) {
+        await size(w)
+        await page.waitForTimeout(1200)
+        report[`layout${w}`] = await page.evaluate(() => {
+          const r = (sel: string): number[] | null => {
+            const b = document.querySelector(sel)?.getBoundingClientRect()
+            return b ? [Math.round(b.left), Math.round(b.right)] : null
+          }
+          return {
+            inner: innerWidth,
+            insp: r('[data-testid=conductor-inspector]'),
+            content: r('.content')
+          }
+        })
+        if (OUT) await page.screenshot({ path: join(OUT, `before-${w}.png`) })
+      }
+      return
+    }
+    const brief = LIVE
+      ? `Use your browser tools (Superagent's built-in browser, not curl). Open ${base}/p1, read it, then open ${base}/p2 and ${base}/p3 and read each, then go back to ${base}/p1 and scroll down and up once. Wait about 3 seconds between pages. Then answer in one line which three page titles you saw and end with DONE.`
+      : `MINIBROWSE ${base}/p1 ${base}/p2 ${base}/p3`
+    await page.evaluate(([id, t]) => void window.cove.conductorSend(id, t), [pick, brief])
+    const t0 = Date.now()
+    const mini = docked.locator('[data-testid=mini-browser]')
+    await expect(mini).toBeVisible({ timeout: LIVE ? 180_000 : 30_000 })
+    report.miniAppearedMs = Date.now() - t0
+    await page.waitForTimeout(2500)
+    report.peekProbe = await page.evaluate(
+      async ([w, id]) => {
+        const p = await window.cove.browserPeek(`${w}::${id}`, 496).catch((e) => String(e))
+        return typeof p === 'object' && p
+          ? { url: p.url, title: p.title, jpeg: p.jpeg?.length ?? 0 }
+          : p
+      },
+      [ws, pick]
+    )
+    console.log('PEEK_PROBE', JSON.stringify(report.peekProbe))
+    await expect(mini.locator('[data-testid=mini-browser-shot]')).toBeVisible({ timeout: 20_000 })
+    await expect(mini.locator('[data-testid=mini-browser-title]')).toContainText(
+      /Creators|Invite|Campaign/,
+      { timeout: 20_000 }
+    )
+    report.title = await mini.locator('[data-testid=mini-browser-title]').innerText()
+    await page.waitForTimeout(800)
+
+    // The newest message is never under it: scrolled to the bottom, the last message ends above it.
+    const clear = async (): Promise<{ lastBottom: number; miniTop: number }> =>
+      page.evaluate(() => {
+        const d = document.querySelector('[data-testid=agent-docked-chat]') as HTMLElement
+        const sc = [...d.querySelectorAll<HTMLElement>('.easy-scroll')].find((e) => e.offsetParent)!
+        sc.scrollTop = sc.scrollHeight
+        const msgs = [...sc.querySelectorAll<HTMLElement>('.easy-msg')].filter(
+          (e) => e.offsetParent
+        )
+        const last = msgs[msgs.length - 1]
+        const mb = d.querySelector<HTMLElement>('[data-testid=mini-browser]')!
+        return {
+          lastBottom: Math.round(last?.getBoundingClientRect().bottom ?? 0),
+          miniTop: Math.round(mb.getBoundingClientRect().top)
+        }
+      })
+    const c1 = await clear()
+    report.clearance = c1
+    expect(c1.lastBottom).toBeLessThanOrEqual(c1.miniTop)
+    report.layout = await page.evaluate(() => {
+      const out: Record<string, unknown> = {
+        inner: innerWidth,
+        docSW: document.documentElement.scrollWidth
+      }
+      const scrolled: string[] = []
+      for (const el of document.querySelectorAll<HTMLElement>('*'))
+        if (el.scrollLeft > 0)
+          scrolled.push(`${el.tagName}.${el.className.toString().slice(0, 40)}:${el.scrollLeft}`)
+      out.scrolled = scrolled.slice(0, 8)
+      for (const sel of [
+        '[data-testid=conductor-inspector]',
+        '[data-testid=agent-docked-chat]',
+        '[data-testid=mini-browser]',
+        '.content',
+        '.sidebar'
+      ]) {
+        const r = document.querySelector(sel)?.getBoundingClientRect()
+        out[sel] = r ? [Math.round(r.left), Math.round(r.right)] : null
+      }
+      return out
+    })
+    console.log('LAYOUT', JSON.stringify(report.layout))
+    await shot('1440-open-agent-browsing')
+    if (LIVE) {
+      // The real agent may pause on the web-content guard ("Claude wants to run: sleep 3"): the
+      // person allows it for this turn, and it browses on. The mini's titles are recorded.
+      // The list's card says it browses, while it does.
+      await page.getByTestId('conductor-inspector-back').first().click()
+      const liveCard = panel.locator(`[data-testid=conductor-session][data-chat="${pick}"]`).first()
+      await expect(liveCard.locator('[data-testid=browsing-hint]')).toBeVisible({ timeout: 10_000 })
+      report.cardHint = true
+      await page.mouse.move(5, 5)
+      await page.waitForTimeout(600)
+      await shot('1440-list-card-hint')
+      await liveCard.locator('.cr-open').click()
+      await expect(docked.locator('[data-testid=mini-browser]')).toBeVisible({ timeout: 15_000 })
+      const titles = new Set<string>()
+      const trace: string[] = []
+      let midShot = false
+      for (let i = 0; i < 240; i++) {
+        const st = await page.evaluate(() => {
+          const d = document.querySelector('[data-testid=agent-docked-chat]')
+          const m = d?.querySelector('[data-testid=mini-browser]')
+          const t = d?.querySelector('[data-testid=mini-browser-title]')?.textContent ?? ''
+          return { m: m ? (m.hasAttribute('data-working') ? 'W' : 'm') : '-', t }
+        })
+        trace.push(st.m)
+        if (st.t) titles.add(st.t)
+        const allow = docked.getByRole('button', { name: 'Allow for this turn' })
+        if (await allow.isVisible().catch(() => false)) {
+          if (!midShot) {
+            midShot = true
+            await shot('1440-live-permission-with-mini')
+          }
+          await allow.click().catch(() => {})
+        }
+        if (titles.size >= 3 && !midShot) {
+          midShot = true
+          await shot('1440-live-browsing')
+        }
+        if (st.m === '-' && i > 10) break
+        await page.waitForTimeout(1000)
+      }
+      report.trace = trace.join('')
+      report.titlesSeen = [...titles]
+      report.agentRow = await page.evaluate(
+        async ([w, id]) => {
+          const st = await window.cove.conductorGet(w)
+          const s = st!.sessions.find((x) => x.chatId === id)!
+          return { state: s.state, why: s.stateWhy, latest: s.latest }
+        },
+        [ws, pick]
+      )
+      // Gone once it stopped (the loop above ends when the mini has faded).
+      await expect(
+        page.locator('[data-testid=agent-docked-chat]:visible [data-testid=mini-browser]')
+      ).toHaveCount(0, { timeout: 300_000 })
+      report.fadedAfterStop = true
+      report.reply = (
+        await page.locator('[data-testid=agent-docked-chat]:visible .easy-msg').last().innerText()
+      ).slice(0, 300)
+      await shot('1440-after-stop')
+      return
+    }
+
+    // CPU while the agent browses: the mini shown and folded, alternating, three rounds each, so
+    // the real data's own background work (other agents resuming, git reads) falls on both sides.
+    const shownRuns: number[] = []
+    const foldedRuns: number[] = []
+    const byType: Record<string, Record<string, number>[]> = { shown: [], folded: [] }
+    for (let i = 0; i < 3; i++) {
+      const s1 = await appCpu(app, 8_000)
+      shownRuns.push(s1.total)
+      byType.shown.push(s1.byType)
+      await docked.locator('[data-testid=mini-browser-fold]').click()
+      await page.waitForTimeout(4_500) // the parked page lets go 4 s after the last picture
+      const f1 = await appCpu(app, 8_000)
+      foldedRuns.push(f1.total)
+      byType.folded.push(f1.byType)
+      await docked.locator('[data-testid=mini-browser-unfold]').click()
+      await page.waitForTimeout(500)
+    }
+    const median = (xs: number[]): number => [...xs].sort((x, y) => x - y)[1]
+    report.cpu = {
+      shown: shownRuns,
+      folded: foldedRuns,
+      shownMedian: median(shownRuns),
+      foldedMedian: median(foldedRuns),
+      byType
+    }
+    await docked.locator('[data-testid=mini-browser-fold]').click()
+    await expect(docked.locator('[data-testid=mini-browser][data-folded]')).toBeVisible()
+    await shot('1440-folded')
+    // Kept per agent: another agent and back, still folded.
+    const other = await page.evaluate(
+      async ([w, id]) =>
+        (await window.cove.conductorGet(w))!.sessions.find(
+          (s) => s.status !== 'closed' && s.chatId !== id
+        )!.chatId,
+      [ws, pick]
+    )
+    const chip = (id: string): ReturnType<typeof page.locator> =>
+      page.locator(`.cd-view:not(.cd-out) [data-testid=fleet-chip][data-chat="${id}"]`).first()
+    await chip(other).click()
+    await expect(
+      page.locator(`[data-testid=conductor-inspector][data-chat="${other}"]:visible`)
+    ).toBeVisible({ timeout: 10_000 })
+    await chip(pick).click()
+    await expect(
+      page.locator(`[data-testid=conductor-inspector][data-chat="${pick}"]:visible`)
+    ).toBeVisible({ timeout: 10_000 })
+    await expect(docked.locator('[data-testid=mini-browser][data-folded]')).toBeVisible({
+      timeout: 10_000
+    })
+    expect(await page.evaluate(() => localStorage.getItem('cove.miniBrowser.folded'))).toContain(
+      pick
+    )
+    await docked.locator('[data-testid=mini-browser-unfold]').click()
+    await expect(docked.locator('[data-testid=mini-browser-shot]')).toBeVisible({ timeout: 10_000 })
+
+    // Narrow windows: the mini shrinks with the chat and stays clear of the newest message.
+    for (const w of [1100, 900]) {
+      await size(w)
+      await page.waitForTimeout(900)
+      if (await docked.locator('[data-testid=mini-browser]').isVisible()) {
+        const c = await clear()
+        report[`clearance${w}`] = c
+        expect(c.lastBottom).toBeLessThanOrEqual(c.miniTop)
+      }
+      await shot(`${w}-open-agent-browsing`)
+    }
+    await size(1440)
+    await page.waitForTimeout(600)
+
+    // The list's card says it browses.
+    await page.getByTestId('conductor-inspector-back').first().click()
+    const card = panel.locator(`[data-testid=conductor-session][data-chat="${pick}"]`).first()
+    await expect(card.locator('[data-testid=browsing-hint]')).toBeVisible({ timeout: 10_000 })
+    await card.scrollIntoViewIfNeeded()
+    await page.mouse.move(5, 5)
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.waitForTimeout(600)
+    await shot('1440-list-card-hint')
+    if (OUT)
+      for (const dark of [false, true]) {
+        await theme(dark)
+        await page.waitForTimeout(300)
+        await card.screenshot({ path: join(OUT, `card-hint-${dark ? 'dark' : 'light'}.png`) })
+      }
+    await theme(false)
+
+    // Back in, click the mini: the agent's full chat with its browser.
+    await card.locator('.cr-open').evaluate((el) => (el as HTMLElement).click())
+    await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible({ timeout: 15_000 })
+    await docked.locator('[data-testid=mini-browser-open]').click()
+    await expect
+      .poll(
+        () =>
+          page.evaluate((id) => {
+            const s = (
+              window as unknown as { __coveStore?: { getState(): { activeChatId: string | null } } }
+            ).__coveStore
+            return s
+              ? s.getState().activeChatId
+              : document.querySelector(`[data-chat-view="${id}"]`)
+                ? id
+                : null
+          }, pick),
+        { timeout: 10_000 }
+      )
+      .toBe(pick)
+    report.openedFullChat = true
+    await page.waitForTimeout(1500)
+    await shot('1440-full-chat-browser')
+
+    // When the agent stops, the mini fades out.
+    await page.keyboard.press('Escape')
+    await rows.first().locator('.sidebar-conductor-name').click()
+    await panel
+      .locator(`[data-testid=conductor-session][data-chat="${pick}"] .cr-open`)
+      .first()
+      .click()
+    await expect(
+      page.locator('[data-testid=agent-docked-chat]:visible [data-testid=mini-browser]')
+    ).toHaveCount(0, {
+      timeout: LIVE ? 300_000 : 240_000
+    })
+    report.fadedAfterStop = true
+    report.cpuAfterPct = await appCpu(app, 10_000)
+    await shot('1440-after-stop')
+  } finally {
+    console.log('MINI_REPORT', JSON.stringify(report))
+    if (existsSync(join(tmp, 'fake.log')))
+      console.log('FAKE_LOG', readFileSync(join(tmp, 'fake.log'), 'utf8').slice(0, 3000))
+    if (OUT) writeFileSync(join(OUT, 'report.json'), JSON.stringify(report, null, 2))
+    await app.close().catch(() => {})
+    server.close()
+    rmSync(tmp, { recursive: true, force: true })
+  }
+})

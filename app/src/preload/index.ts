@@ -657,6 +657,11 @@ export interface CoveApi {
   ) => () => void
   onBrowserCrashed: (id: string, cb: () => void) => () => void
   browserStopAutomation: (id: string) => void
+  /** The agent's page for the mini browser: address, title and a small JPEG (main/automation.ts peek). */
+  browserPeek: (
+    id: string,
+    width: number
+  ) => Promise<{ url: string; title: string; jpeg?: Uint8Array; external?: string } | null>
   /** Stop a page that is still loading (the reload button becomes ×). */
   browserStop: (id: string) => void
   /** Tail a background shell's output file (the Bash result says where it is). */
@@ -1998,6 +2003,7 @@ const cove: CoveApi = {
   onBrowserState: (id, cb) => subscribe(`browser:state:${id}`, (s) => cb(s as BrowserState)),
   onBrowserCrashed: (id, cb) => subscribe(`browser:crashed:${id}`, () => cb()),
   browserStopAutomation: (id) => ipcRenderer.send('browser:stop-automation', id),
+  browserPeek: (id, width) => ipcRenderer.invoke('browser:peek', id, width),
   browserStop: (id) => ipcRenderer.send('browser:stop', id),
   bgTail: (path, maxBytes) => ipcRenderer.invoke('bg:tail', path, maxBytes),
   bgSync: (chatId, tasks) => ipcRenderer.send('bg:sync', chatId, tasks),

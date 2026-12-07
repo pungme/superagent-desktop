@@ -1,0 +1,224 @@
+/* The mini browser (MiniBrowser.tsx): a small live picture of the agent's page, floating at the
+   bottom right of an opened agent's chat, just above its message box. 248px wide, the page at
+   16:10, then its title and host. Folds to a pill. Fades in and out (FADE_MS in
+   shared/mini-browser.ts is 400ms). The chat keeps room under its newest message for it. */
+
+.easy-transcript {
+  --mb-w: 248px;
+}
+
+.mb {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  z-index: 6;
+  width: var(--mb-w);
+  border-radius: 12px;
+  background: var(--bg-panel, var(--bg-content));
+  border: 1px solid var(--border);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 8px 24px rgba(0, 0, 0, 0.12);
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+  transform-origin: bottom right;
+  transition:
+    opacity 0.4s ease,
+    transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+  pointer-events: none;
+}
+.mb.on {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+:root[data-theme='dark'] .mb {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.3),
+    0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.mb-open {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: inherit;
+  font: inherit;
+}
+.mb-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mb-shot {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  margin: 4px 4px 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--hover);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+}
+.mb-shot img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  transition: transform 0.18s ease;
+}
+.mb-open:hover .mb-shot img {
+  transform: scale(1.015);
+}
+.mb-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+/* The agent touched the page in the last few seconds: a small still dot, no endless animation. */
+.mb-live {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #45b46a;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+
+.mb-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 30px 7px 9px;
+  min-width: 0;
+}
+.mb-title {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 16px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mb-host {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--text-tertiary);
+}
+.mb-host-t,
+.mb-where {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mb-host-t {
+  min-width: 0;
+}
+.mb-where {
+  flex: none;
+}
+.mb-globe {
+  flex: none;
+}
+
+.mb-fold {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.mb-fold:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+
+/* Folded: one pill, the host and an up-chevron. */
+.mb.mb-folded {
+  width: auto;
+  max-width: var(--mb-w);
+  border-radius: 999px;
+}
+.mb-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px 0 9px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  max-width: 100%;
+}
+.mb-pill:hover {
+  color: var(--text-primary);
+}
+.mb-pill-t {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* Room under the newest message so the mini never covers it: MiniBrowser measures itself and
+   sets --mb-room on the transcript. */
+.easy-transcript:has(> .mb.on) .easy-scroll {
+  padding-bottom: var(--mb-room, 44px);
+}
+
+/* A narrow chat (MiniBrowser sets .mb-small under 480px): a smaller mini. */
+.mb.mb-small {
+  --mb-w: 184px;
+}
+
+/* The card's hint: a small globe beside the title while the agent browses (ConductorPanel). */
+.mb-hint {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+.mb-hint.mb-hint-word {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: none;
+  width: auto;
+  gap: 4px;
+  padding: 0 6px;
+  height: 18px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}

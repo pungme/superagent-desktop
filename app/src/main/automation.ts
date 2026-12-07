@@ -4,7 +4,7 @@ import {
   isHandsOff,
   isSignInRefused
 } from './google-signin'
-import { BrowserWindow, WebContents, WebFrameMain, ipcMain } from 'electron'
+import { BrowserWindow, WebContents, WebFrameMain, app, ipcMain } from 'electron'
 import { statSync } from 'fs'
 import { isAbsolute } from 'path'
 import {
@@ -21,10 +21,16 @@ import {
   getPaneWebContents,
   paneLog,
   withoutStealingFocus,
-  markAgentLoad
+  markAgentLoad,
+  holdCompositing
 } from './browser'
 import { broadcastToWindows, pushBounded, normalizeUrl } from './util'
-import { externalBrowserForPane, externalPage, ExternalPage } from './external-browser'
+import {
+  externalBrowserForPane,
+  externalPage,
+  existingExternalPage,
+  ExternalPage
+} from './external-browser'
 
 /**
  * Browser automation primitives operating on a workspace's browser pane.
@@ -83,6 +89,115 @@ function assertNotStopped(paneId: string): void {
 
 export function registerAutomationIpc(): void {
   ipcMain.on('browser:stop-automation', (_e, paneId: string) => stopAutomation(paneId))
+  ipcMain.handle('browser:peek', (e, paneId: string, width: number) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    // A picture only while the person is in the window: capturing parks a hidden page in the
+    // window's view tree, and an attached view can ask macOS to bring the app forward. Out of
+    // the window the mini keeps its last picture and the address and title still update.
+    // A quiet test run keeps its window hidden: COVE_E2E_PEEK (unpackaged only) takes pictures anyway.
+    const testPeek = process.env.COVE_E2E_PEEK === '1' && !app.isPackaged
+    const picture =
+      width > 0 && !!win && !win.isDestroyed() && (testPeek || (win.isVisible() && win.isFocused()))
+    return peek(paneId, width, picture)
+  })
+}
+
+/** What the mini browser of an agent's pane shows: where the page is, and a small picture of it. */
+export interface PagePeek {
+  url: string
+  title: string
+  /** A small JPEG of the visible part of the page; absent when none could be taken now. */
+  jpeg?: Buffer
+  /** The person's own browser app the page is in ('brave', 'chrome'…), absent for the built-in one. */
+  external?: string
+}
+
+/** How long a captured hidden page stays parked in the view tree after the last picture. */
+const PEEK_HOLD_MS = 4000
+/** Longest a picture may take before the mini keeps its last one. */
+const PEEK_TIMEOUT_MS = 2500
+
+/**
+ * The agent's page in a few kilobytes: its address, title and a JPEG of what is on screen,
+ * drawn by the page's own renderer at the thumbnail's size (CDP clip scale), so the main
+ * process never decodes or scales a full-size frame. Never creates a pane or a tab: an agent
+ * that has none yet has nothing to show. Never announces activity (`quiet`).
+ */
+export async function peek(
+  paneId: string,
+  width: number,
+  picture = true
+): Promise<PagePeek | null> {
+  const w = Math.max(80, Math.min(1200, Math.round(width) || 480))
+  const external = externalBrowserForPane(paneId)
+  if (external) {
+    const page = existingExternalPage(paneId)
+    if (!page) return null
+    try {
+      const [url, title] = (await withTimeout(
+        page.executeJavaScript('[location.href, document.title]'),
+        PEEK_TIMEOUT_MS,
+        'peek'
+      )) as [string, string]
+      const jpeg = picture ? await snap(page, w).catch(() => undefined) : undefined
+      return { url: String(url ?? ''), title: String(title ?? ''), jpeg, external }
+    } catch {
+      return null
+    }
+  }
+  const contents = getPaneWebContents(paneId)
+  if (!contents) return null
+  const out: PagePeek = { url: contents.getURL(), title: contents.getTitle() }
+  // Mid sign-in the page is the person's: no debugger, no picture.
+  if (!picture || isHandsOff(paneId) || stopped.has(paneId)) return out
+  try {
+    // A page nothing shows paints no frames: park it under the app's view for a moment
+    // (no-op for a page on screen). The hold is extended by every picture and lets go
+    // PEEK_HOLD_MS after the last one.
+    holdCompositing(paneId, PEEK_HOLD_MS)
+    const dbg = ensureDebugger(paneId, { quiet: true }).debugger
+    out.jpeg = await snap({ sendCommand: (m, p) => dbg.sendCommand(m, p) as Promise<never> }, w)
+  } catch {
+    // No picture this time; the address and title still go.
+  }
+  return out
+}
+
+async function snap(
+  page: { sendCommand<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T> },
+  width: number
+): Promise<Buffer | undefined> {
+  const m = await withTimeout(
+    page.sendCommand<{
+      cssVisualViewport?: {
+        pageX: number
+        pageY: number
+        clientWidth: number
+        clientHeight: number
+      }
+    }>('Page.getLayoutMetrics'),
+    PEEK_TIMEOUT_MS,
+    'peek'
+  )
+  const vp = m.cssVisualViewport
+  if (!vp || vp.clientWidth < 1 || vp.clientHeight < 1) return undefined
+  const { data } = await withTimeout(
+    page.sendCommand<{ data: string }>('Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 70,
+      optimizeForSpeed: true,
+      clip: {
+        x: vp.pageX,
+        y: vp.pageY,
+        width: vp.clientWidth,
+        height: vp.clientHeight,
+        scale: Math.min(1, width / vp.clientWidth)
+      }
+    }),
+    PEEK_TIMEOUT_MS,
+    'peek'
+  )
+  return data ? Buffer.from(data, 'base64') : undefined
 }
 
 /**
