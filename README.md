@@ -375,32 +375,10 @@ Superagent is a window around the coding agent you already use. The agent runs
 on your Mac, works on files on your Mac, and talks to its provider with your own
 login. Superagent runs no server of its own in that path.
 
-```mermaid
-flowchart LR
-  subgraph MAC["🔒 Your Mac: code, chats and keys stay here"]
-    direction TB
-    APP["Superagent app<br/>Electron window + main process"]
-    CLI["Claude Code CLI<br/>(or Codex / Antigravity)<br/>one local process per chat"]
-    WT["Your projects<br/>+ each agent's git worktree<br/>project/.worktrees/…"]
-    DB[("Local data<br/>cove.db · transcripts.sqlite<br/>pairing keys via Keychain")]
-    APP -- "starts it, streams JSON" --> CLI
-    CLI -- "reads & edits" --> WT
-    APP --- DB
-  end
-
-  ANT["Anthropic API<br/>your own Claude account"]
-  GH["GitHub Releases<br/>update check"]
-  RELAY["Relay<br/>forwards sealed frames<br/>cannot read them"]
-  APNS["Apple Push"]
-  PHONE["📱 iPhone / iPad app"]
-
-  CLI == "HTTPS, your login" ==> ANT
-  APP -- "is there a new version?" --> GH
-  APP <-. "end-to-end encrypted<br/>AES-256-GCM" .-> RELAY
-  RELAY <-. "same ciphertext" .-> PHONE
-  RELAY -- "notification text (not E2E)" --> APNS
-  APNS --> PHONE
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture-dark.svg">
+  <img src="docs/architecture-light.svg" width="100%" alt="Architecture: on your Mac, the Superagent app starts the Claude Code CLI, which edits your projects and talks to Anthropic with your own login; chat history and pairing keys stay on the Mac. The iPhone connects through a relay that forwards end-to-end encrypted frames; only notification text goes through the relay to Apple Push in readable form.">
+</picture>
 
 The phone never runs an agent. It is a remote for the Mac, and it always goes
 through the relay, even on the same Wi-Fi. There is no direct local-network link.
