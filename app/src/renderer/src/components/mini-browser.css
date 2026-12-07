@@ -13,6 +13,9 @@
   bottom: 10px;
   z-index: 6;
   width: var(--mb-w);
+  /* Never wider than the chat it floats in, so it can never stick out of the pane. */
+  max-width: calc(100% - 28px);
+  box-sizing: border-box;
   border-radius: 12px;
   background: var(--bg-panel, var(--bg-content));
   border: 1px solid var(--border);

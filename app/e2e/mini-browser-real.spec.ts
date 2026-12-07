@@ -257,24 +257,53 @@ exec "${join(tmp, 'fake')}" "$@"
     ).toBeVisible({ timeout: 20_000 })
     const docked = page.locator('[data-testid=agent-docked-chat]:visible')
     await expect(docked).toBeVisible({ timeout: 20_000 })
+    // Where the opened agent and its mini sit: the pane inside the window's content, the mini
+    // inside the pane (2026-12-07, "why does the browser cut?": with Main dragged wide the pane ran
+    // ~100px past the window's right edge and took the mini with it).
+    type Box = [number, number] | null
+    const fits = async (
+      w: number
+    ): Promise<{ inner: number; content: Box; insp: Box; docked: Box; mini: Box }> => {
+      const l = await page.evaluate(() => {
+        const r = (sel: string): [number, number] | null => {
+          const el = [...document.querySelectorAll<HTMLElement>(sel)].find((e) => e.offsetParent)
+          const b = el?.getBoundingClientRect()
+          return b ? [Math.round(b.left), Math.round(b.right)] : null
+        }
+        return {
+          inner: innerWidth,
+          content: r('.content'),
+          insp: r('[data-testid=conductor-inspector]'),
+          docked: r('[data-testid=agent-docked-chat]'),
+          mini: r('[data-testid=agent-docked-chat] [data-testid=mini-browser]')
+        }
+      })
+      report[`fit${w}`] = l
+      console.log('FIT', w, JSON.stringify(l))
+      if (process.env.MINI_EXPECT_FIT !== '0') {
+        const right = Math.min(l.inner, l.content?.[1] ?? l.inner)
+        if (l.insp) expect(l.insp[1], `pane inside the window at ${w}`).toBeLessThanOrEqual(right + 1)
+        if (l.docked)
+          expect(l.docked[1], `chat inside the window at ${w}`).toBeLessThanOrEqual(right + 1)
+        if (l.mini && l.docked) {
+          expect(l.mini[1], `mini inside its chat at ${w}`).toBeLessThanOrEqual(l.docked[1] + 1)
+          expect(l.mini[0], `mini inside its chat at ${w}`).toBeGreaterThanOrEqual(l.docked[0] - 1)
+        }
+      }
+      return l
+    }
     if (process.env.MINI_LAYOUT_ONLY === '1') {
-      // An older build (COVE_APP_OUT): only where the opened agent sits, to compare.
+      // Only where the opened agent sits, at several widths (MINI_WIDTHS); COVE_APP_OUT for an
+      // older build with MINI_EXPECT_FIT=0 to record its numbers.
       await page.waitForTimeout(3000)
-      for (const w of [1440, 1100]) {
+      const widths = (process.env.MINI_WIDTHS ?? '1440,1300,1200,1100,1000,900')
+        .split(',')
+        .map((x) => Number(x))
+      for (const w of widths) {
         await size(w)
-        await page.waitForTimeout(1200)
-        report[`layout${w}`] = await page.evaluate(() => {
-          const r = (sel: string): number[] | null => {
-            const b = document.querySelector(sel)?.getBoundingClientRect()
-            return b ? [Math.round(b.left), Math.round(b.right)] : null
-          }
-          return {
-            inner: innerWidth,
-            insp: r('[data-testid=conductor-inspector]'),
-            content: r('.content')
-          }
-        })
-        if (OUT) await page.screenshot({ path: join(OUT, `before-${w}.png`) })
+        await page.waitForTimeout(1500)
+        if (OUT) await page.screenshot({ path: join(OUT, `layout-${w}.png`) })
+        await fits(w)
       }
       return
     }
@@ -324,29 +353,7 @@ exec "${join(tmp, 'fake')}" "$@"
     const c1 = await clear()
     report.clearance = c1
     expect(c1.lastBottom).toBeLessThanOrEqual(c1.miniTop)
-    report.layout = await page.evaluate(() => {
-      const out: Record<string, unknown> = {
-        inner: innerWidth,
-        docSW: document.documentElement.scrollWidth
-      }
-      const scrolled: string[] = []
-      for (const el of document.querySelectorAll<HTMLElement>('*'))
-        if (el.scrollLeft > 0)
-          scrolled.push(`${el.tagName}.${el.className.toString().slice(0, 40)}:${el.scrollLeft}`)
-      out.scrolled = scrolled.slice(0, 8)
-      for (const sel of [
-        '[data-testid=conductor-inspector]',
-        '[data-testid=agent-docked-chat]',
-        '[data-testid=mini-browser]',
-        '.content',
-        '.sidebar'
-      ]) {
-        const r = document.querySelector(sel)?.getBoundingClientRect()
-        out[sel] = r ? [Math.round(r.left), Math.round(r.right)] : null
-      }
-      return out
-    })
-    console.log('LAYOUT', JSON.stringify(report.layout))
+    await fits(1440)
     await shot('1440-open-agent-browsing')
     if (LIVE) {
       // The real agent may pause on the web-content guard ("Claude wants to run: sleep 3"): the
@@ -466,7 +473,7 @@ exec "${join(tmp, 'fake')}" "$@"
     await expect(docked.locator('[data-testid=mini-browser-shot]')).toBeVisible({ timeout: 10_000 })
 
     // Narrow windows: the mini shrinks with the chat and stays clear of the newest message.
-    for (const w of [1100, 900]) {
+    for (const w of [1300, 1100, 1000, 900]) {
       await size(w)
       await page.waitForTimeout(900)
       if (await docked.locator('[data-testid=mini-browser]').isVisible()) {
@@ -474,6 +481,7 @@ exec "${join(tmp, 'fake')}" "$@"
         report[`clearance${w}`] = c
         expect(c.lastBottom).toBeLessThanOrEqual(c.miniTop)
       }
+      await fits(w)
       await shot(`${w}-open-agent-browsing`)
     }
     await size(1440)

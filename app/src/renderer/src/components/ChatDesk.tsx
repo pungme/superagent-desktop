@@ -1449,7 +1449,16 @@ export const ChatDesk = memo(function ChatDesk({
                     // Never squeezed: the agents, the sidebar and the compact column give way
                     // first (`roomFit`).
                     ...(conductorView || cdCompact ? { minWidth: `min(${CHAT_MIN}px, 100%)` } : {}),
-                    ...(conductorView && agentsAside ? { maxWidth: 'none' } : {})
+                    ...(conductorView && agentsAside ? { maxWidth: 'none' } : {}),
+                    // An opened agent is a chat: Main's width (dragged wide earlier, kept per
+                    // Mac) gives way down to CHAT_MIN so the agent's pane keeps `openPaneMin`.
+                    // The CSS cap only left the list's 360px, and the pane's own minimum then
+                    // pushed it past the window's edge (2026-12-07, "why does the browser cut?").
+                    ...(conductorView && agentOpen && !agentsAside
+                      ? {
+                          maxWidth: `max(min(${CHAT_MIN}px, 100%), calc(100% - ${openPaneMin(openChrome ?? undefined)}px))`
+                        }
+                      : {})
                   }
             }
           >

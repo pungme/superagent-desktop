@@ -411,6 +411,14 @@ only when docked (`inDock`).
 - Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the
   mini shown than folded (main ~1.5 %, renderers 1–2 %, GPU 1–3 %), nothing when folded or not browsing.
 - The phone does not mirror it yet (on the board).
+- **The opened agent fits its column** (2026-12-07, "why does the browser cut?"): Main's dragged width
+  (`chatPx`) was capped by CSS at `100% - 360px` (the list's room), but an opened agent keeps
+  `openPaneMin` (~482px), so at 1440 with the person's 337px sidebar the pane and the mini ran ~100px
+  past the window. While an agent is open ChatDesk caps Main at `100% - openPaneMin` (never under
+  CHAT_MIN; `mainAside` below that); the dragged width comes back when the agent closes. The mini is
+  also capped to its chat (`max-width: calc(100% - 28px)`). The real-data spec's `fits` checks the
+  pane inside the window and the mini inside its chat at every width (MINI_WIDTHS, MINI_EXPECT_FIT=0
+  to record an old build).
 - Tests `shared/mini-browser.test.ts`; real data `e2e/mini-browser-real.spec.ts` (COVE_PERF_DATA cloned,
   MINI_SHOTS, MINI_PROJECT; a stand-in agent calls the real browser tools over MCP; MINI_LIVE=1 runs a
   real Claude for the picked agent only, everything else stays a stand-in so the copy's agents never
