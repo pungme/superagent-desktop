@@ -3467,6 +3467,55 @@
     .ld-m .ld-pg i { width: 28px; }
     .ld-m .ld-sub .br { display: none; }
     .ld-m .ld-q, .ld-m .ld-sub, .ld-m .ld-ans { margin-left: 0; }
+
+    /* the real-morning story: a screenshot in a message, routing receipts, review chips, pictures on a card, the phone */
+    .ld-win { overflow: hidden; }
+    .ld-chat .g-stream { justify-content: flex-end; }
+    .ld-wimg { display: flex; align-items: center; gap: 11px; }
+    .ld-uimg { flex: none; display: flex; flex-direction: column; gap: 3px; width: 30px; height: 54px; box-sizing: border-box; padding: 7px 4px; border-radius: 7px; border: 2px solid #5a5a5e; background: #fff; }
+    .ld-start.ld-to b { color: #3b6fe0; }
+    .ld-ref { flex: none; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.06); font: 600 11.5px ui-monospace, Menlo, monospace; color: #48484a; }
+    .ld-rv { flex: none; padding: 1px 8px; border-radius: 999px; background: #e9ecf2; font-size: 11.5px; font-weight: 600; color: #55607a; transition: background-color 0.3s, color 0.3s; }
+    .ld-rv.bad { background: #fbe6e3; color: #c4382b; }
+    .ld-c.ping { animation: ld-ping 1.2s ease-out 1; }
+    @keyframes ld-ping { from { box-shadow: 0 0 0 0 rgba(59, 111, 224, 0.45); } to { box-shadow: 0 0 0 14px rgba(59, 111, 224, 0); } }
+    .ld-shots { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.6s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-shots > div { min-height: 0; overflow: hidden; }
+    .ld-c.shots .ld-shots { grid-template-rows: 1fr; }
+    .ld-sh { display: flex; align-items: flex-end; gap: 12px; margin: 12px 0 2px 36px; }
+    .ld-shot { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    .ld-shot figcaption { font-size: 10.5px; line-height: 1.25; color: #6e6e73; text-align: center; }
+    .ld-shot .ph, .ld-shot .pad { display: flex; box-sizing: border-box; border: 2px solid #1d1d1f; background: #fff; }
+    .ld-shot .ph { flex-direction: column; gap: 3px; width: 38px; height: 66px; padding: 8px 4px; border-radius: 8px; }
+    .ld-shot .ph.bug { outline: 2px solid rgba(214, 69, 54, 0.45); outline-offset: 2px; }
+    .ld-shot .pad { gap: 4px; width: 88px; height: 62px; padding: 7px 6px; border-radius: 7px; }
+    .ld-shot .pad > i { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+    .ld-shot .pad > i:first-child { flex: 0 0 24px; }
+    .ld-uimg span, .ld-shot span { display: block; flex: none; height: 4px; border-radius: 2px; background: #c9ccd3; }
+    .ld-uimg span.x, .ld-shot span.x { background: transparent; }
+    .ld-ok { align-self: center; display: flex; align-items: flex-start; gap: 6px; max-width: 180px; margin-left: 4px; font-size: 12px; line-height: 1.35; color: #2b8a4b; }
+    .gfx-stage .ld-ok svg { width: 13px; height: 13px; margin-top: 2px; stroke-width: 2; }
+    .ld-phone { position: absolute; right: 64px; bottom: -150px; z-index: 5; width: 236px; height: 440px; box-sizing: border-box; padding: 9px; border-radius: 42px; background: #1d1d1f; box-shadow: 0 30px 60px -18px rgba(0, 0, 0, 0.45); transform: translateY(110%); transition: transform 0.7s cubic-bezier(0.22, 0.8, 0.24, 1); }
+    .ld-phone.up { transform: none; }
+    .ld-pscr { position: relative; height: 100%; box-sizing: border-box; padding: 40px 10px 0; border-radius: 33px; background: linear-gradient(165deg, #4f6890, #85779f 55%, #c4958c); overflow: hidden; }
+    .ld-pscr::before { content: ""; position: absolute; top: 11px; left: 50%; width: 72px; height: 20px; margin-left: -36px; border-radius: 12px; background: #1d1d1f; }
+    .ld-ptime { margin-bottom: 14px; text-align: center; font-size: 46px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; color: rgba(255, 255, 255, 0.95); }
+    .ld-note { padding: 10px 11px; border-radius: 16px; background: rgba(255, 255, 255, 0.86); font-size: 12px; line-height: 1.3; }
+    .ld-nh { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; font-size: 10px; letter-spacing: 0.04em; color: #6e6e73; }
+    .ld-nh em { margin-left: auto; font-style: normal; letter-spacing: 0; }
+    .ld-nlogo { width: 15px; height: 15px; border-radius: 4px; background: #1d1d1f; box-shadow: inset 0 0 0 4.5px #1d1d1f, inset 0 0 0 8px #fff; }
+    .ld-note b { display: block; margin-bottom: 2px; }
+    .ld-pbs { display: flex; flex-direction: column; gap: 6px; margin-top: 7px; }
+    .ld-pb { position: relative; padding: 8px; border-radius: 12px; background: rgba(255, 255, 255, 0.86); text-align: center; font-size: 12.5px; font-weight: 600; color: #0a64d8; transition: background-color 0.25s, color 0.25s; }
+    .ld-pb.pick { background: #1d1d1f; color: #fff; }
+    .ld-tap { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255, 255, 255, 0.75); opacity: 0; pointer-events: none; }
+    .ld-tap.go { animation: ld-tap 0.65s ease-out both; }
+    @keyframes ld-tap { from { opacity: 0.95; transform: scale(0.3); } to { opacity: 0; transform: scale(1.5); } }
+    .ld-m .ld-sh { margin-left: 0; gap: 10px; }
+    .ld-m .ld-ok { flex: 1; min-width: 0; font-size: 11.5px; }
+    .ld-m .ld-shot figcaption { white-space: nowrap; }
+    .ld-m .ld-o { flex-wrap: wrap; gap: 1px 10px; }
+    .ld-m .ld-phone { right: 50%; margin-right: -118px; bottom: -160px; }
     @media (prefers-reduced-motion: reduce) { .lead-media .vbtn { display: none; } }
 
     /* ---------- section rail (restored from before 9fe44ef7) ---------- */
@@ -3564,8 +3613,8 @@
         </ul>
         <p class="fine">Free and <a class="gh" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>open source on GitHub</a>. Uses the AI plan you already have.</p>
       </div>
-      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor: you ask Main for a new pricing page; Main starts three agents, each on its own branch, and they work in parallel. The checkout agent stops to ask which currency to charge, you pick an answer right on its card, and all three finish and land on main." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
     </section>
 
     <section class="statement" id="about">
@@ -4132,6 +4181,7 @@
         Computer: ["l", '<rect x="2.8" y="3.4" width="10.4" height="7" rx="1.2"/>' + P("M6 13h4")],
         wepush: ["d", P("M4.5 11.5V7.8a3.5 3.5 0 0 1 7 0v3.7zM3.4 11.5h9.2M7 13.4h2")],
         "stripe.com": ["d", '<circle cx="8" cy="8" r="3.4"/>'],
+        larder: ["d", P("M5.2 2.8h5.6M5.8 2.8v1.6C4.6 5 3.8 6 3.8 7.4v4.8a1 1 0 0 0 1 1h6.4a1 1 0 0 0 1-1V7.4c0-1.4-.8-2.4-2-3V2.8M3.8 8.4h8.4")],
       };
       const PI = (n) => { const [tone, g] = PJ[n] || ["l", '<circle cx="8" cy="8" r="2.6"/>']; return `<span class="g-pi ${tone}"><svg viewBox="0 0 16 16">${g}</svg></span>`; };
       const AG = (a) => (a ? `<svg class="g-ag" viewBox="0 0 24 24"><use href="#mk-${a}"/></svg>` : "");
@@ -4564,15 +4614,29 @@
         ],
       };
 
-      // Lead hero: you ask Main once; it starts three agents on a spine, they work in parallel, one
-      // waits on another, one stops to ask you (answered right on its card), and all three land on main.
+      // Lead hero: a real morning with a Conductor. The person sends Main a phone screenshot of a bug; Main
+      // routes it to the agent that already owns that screen instead of starting a new one. Meanwhile it puts
+      // an independent reviewer on a finished feature before it lands. The bug agent stops for one real
+      // decision (the release in App Store review), answered from the person's iPhone; the reviewer catches
+      // a hole and sends it back; the fix comes with before/after screenshots; one agent is still working.
       const LDI = {
-        table: S('<rect x="2" y="2.8" width="12" height="10.4" rx="1.6"/>' + P("M2 6.4h12M6.4 6.4v6.8")),
-        card: S('<rect x="1.8" y="3.4" width="12.4" height="9.2" rx="1.6"/>' + P("M1.8 6.6h12.4M4.4 10h2.6")),
-        phone: S('<rect x="4.6" y="1.8" width="6.8" height="12.4" rx="1.6"/>' + P("M7 11.8h2")),
+        list: S('<circle cx="3.2" cy="4.5" r=".6"/><circle cx="3.2" cy="8" r=".6"/><circle cx="3.2" cy="11.5" r=".6"/>' + P("M5.8 4.5h7.4M5.8 8h7.4M5.8 11.5h7.4")),
+        link: S(P("M6.6 9.4l2.8-2.8M7.5 4.4l1.1-1.1a2.7 2.7 0 0 1 3.8 3.8l-1.1 1.1M8.5 11.6l-1.1 1.1a2.7 2.7 0 0 1-3.8-3.8l1.1-1.1")),
+        shield: S(P("M8 1.8l5 1.9v3.9c0 3.1-2.1 5.6-5 6.6-2.9-1-5-3.5-5-6.6V3.7z") + P("M5.8 8.1l1.6 1.6 2.9-3.2")),
       };
-      const LDC = (k, icon, title, line, num, branch, ask = "") => `<div class="ld-c wk g-hide"${K(k)}><div class="ld-ch"><span class="ld-ic">${LDI[icon]}</span><span class="ld-t">${title}</span><span class="ld-pg"><i><b${K(k + "-b")}></b></i><em${K(k + "-p")}>0%</em></span><span class="ld-dot"></span></div><div class="ld-sub"><span class="l"${K(k + "-l")}>${line}</span><span class="st"${K(k + "-st")}>Working</span><span class="br">${ic.branch}${branch}</span><span class="ld-hide-m" style="color:#aeaeb2">#${num}</span></div>${ask}</div>`;
-      const LDASK = `<div class="ld-ask"><div><div class="ld-q"><p>Charge in euros only, or in each visitor's own currency?</p><div class="ld-o"${K("o1")}>Euros only</div><div class="ld-o"${K("o2")}>Visitor's currency<span>Stripe converts</span></div><div class="ld-o"${K("o3")}>Other…</div></div></div></div><div class="ld-ans">You chose <b>Visitor's currency</b></div>`;
+      const LDC = (k, o) => `<div class="ld-c ${o.s || "wk"}${o.hide ? " g-hide" : ""}"${K(k)}><div class="ld-ch"><span class="ld-ic">${LDI[o.icon]}</span><span class="ld-ref">#${o.n}</span><span class="ld-t">${o.title}</span><span class="ld-pg"><i><b${K(k + "-b")} style="width:${o.p || 0}%"></b></i><em${K(k + "-p")}>${o.p || 0}%</em></span><span class="ld-dot"></span></div><div class="ld-sub"><span class="l"${K(k + "-l")}>${o.line}</span><span class="ld-rv g-hide"${K(k + "-rv")}></span><span class="st"${K(k + "-st")}>${o.st || "Working"}</span><span class="br">${ic.branch}${o.branch}</span></div>${o.extra || ""}</div>`;
+      const LDQ = "2.4 is in App Store review and has the same bug. Pull it and resubmit with the fix, or ship the fix as 2.4.1?";
+      const LDASK = `<div class="ld-ask"><div><div class="ld-q"><p>${LDQ}</p><div class="ld-o"${K("o1")}>Pull and resubmit<span>back in review in about a day</span></div><div class="ld-o"${K("o2")}>Ship the fix in 2.4.1<span>2.4 goes out with the bug</span></div><div class="ld-o"${K("o3")}>Other…</div></div></div></div><div class="ld-ans">You chose <b>Pull and resubmit</b> · from your iPhone</div>`;
+      // The list screen as the phone showed it: rows, and (before) the ones it would not scroll to
+      const LDROWS = (n, cut = 99) => Array.from({ length: n }, (_, i) => `<span class="${i >= cut ? "x" : ""}"></span>`).join("");
+      const LDSHOTS = `<div class="ld-shots"><div><div class="ld-sh">` +
+        `<figure class="ld-shot"><i class="ph bug">${LDROWS(8, 4)}</i><figcaption>Before<br>iPhone SE</figcaption></figure>` +
+        `<figure class="ld-shot"><i class="ph">${LDROWS(8)}</i><figcaption>After<br>iPhone SE</figcaption></figure>` +
+        `<figure class="ld-shot"><i class="pad"><i>${LDROWS(6)}</i><i>${LDROWS(6)}</i></i><figcaption>After<br>iPad</figcaption></figure>` +
+        `<span class="ld-ok">${ic.check}<span>Tested with 40 items on iPhone SE and iPad</span></span>` +
+        `</div></div></div>`;
+      // The person's iPhone, rising from the bottom edge with the question on its lock screen
+      const LDPHONE = `<div class="ld-phone"${K("ph")}><div class="ld-pscr"><div class="ld-ptime">9:41</div><div class="ld-note"><div class="ld-nh"><span class="ld-nlogo"></span>SUPERAGENT<em>now</em></div><b>larder · #212 Offline sync</b><p>${LDQ}</p></div><div class="ld-pbs"><div class="ld-pb"${K("pb1")}>Pull and resubmit<i class="ld-tap"${K("tap")}></i></div><div class="ld-pb"${K("pb2")}>Ship in 2.4.1</div></div></div></div>`;
       const ldPct = (t0, t1, k, a, b) => run(t0, t1 - t0, (p, st, c) => {
         const v = Math.round(a + (b - a) * inout(p));
         if (st.v === v) return;
@@ -4587,45 +4651,63 @@
         c.q(k + "-st").textContent = label;
         if (line) c.q(k + "-l").textContent = line;
       });
+      const ldLine = (t, k, line) => at(t, (c) => { c.q(k + "-l").textContent = line; });
+      const ldSum = (t, parts) => html(t, "sum", parts.map(([n, col]) => `<i style="background:${col}"></i>${n}`).join(" · "));
+      const WK = "#3b6fe0", WT = "#2f9aa8", ND = "#d4952f", DN = "#34a853";
       const leadScene = (m) => ({
-        w: m ? 400 : 1200, h: m ? 850 : 680, end: 10000, hold: 2600, p0: m ? [330, 800] : [1100, 760],
-        html: () => `<div class="ld-win${m ? " ld-m" : ""}"><div class="ld-top"><div class="g-tl"><i></i><i></i><i></i></div>${PI("shop")}<span class="pj">shop-web</span><span class="ld-cd"><i></i>Conductor</span><span class="ld-need off"${K("need")}><i></i>1 needs you</span></div><div class="ld-body"><div class="ld-chat"><div class="ld-chh">Main</div><div class="g-stream">` +
-          U("Ship the new pricing page: a plans table, Stripe checkout, and fix the nav on phones.", "u1", false) +
-          A("Three separate pieces, so three agents, each on its own branch. I'll only come to you if one needs a decision.", "a1") +
-          [["s1", "Plans table", "#201"], ["s2", "Stripe checkout", "#202"], ["s3", "Mobile nav", "#203"]].map(([k, n, h]) => `<div class="ld-start g-hide"${K(k)}><b>✦ Started</b><span>${n}</span><em>${h}</em></div>`).join("") +
-          `<div class="ld-esc g-hide"${K("esc")}><span><b>Stripe checkout</b> asks which currency to charge.</span><em>Answer on its card →</em></div>` +
-          A("All three are on main: the plans table, checkout in the visitor's own currency, and a nav that fits a 320-point phone.", "a2") +
-          `</div>${COMP("in")}</div><div class="ld-col"${K("col")}><i class="ld-wire"></i><i class="ld-hub"></i><div class="ld-colh">Agents<span class="n"${K("cnt")}>0</span><span class="s ld-hide-m"${K("sum")}></span></div><div class="ld-list">` +
-          LDC("c1", "table", "Plans table", "Reading pricing.tsx", 201, "plans-table") +
-          LDC("c2", "card", "Stripe checkout", "Wiring up Checkout", 202, "stripe-checkout", LDASK) +
-          LDC("c3", "phone", "Mobile nav", "Measuring the nav at 320 pt", 203, "mobile-nav") +
-          `</div></div></div></div>`,
+        w: m ? 400 : 1200, h: m ? 850 : 680, end: 12800, hold: 3200, p0: m ? [330, 800] : [1100, 760],
+        html: () => `<div class="ld-win${m ? " ld-m" : ""}"><div class="ld-top"><div class="g-tl"><i></i><i></i><i></i></div>${PI("larder")}<span class="pj">larder</span><span class="ld-cd"><i></i>Conductor</span><span class="ld-need off"${K("need")}><i></i>1 needs you</span></div><div class="ld-body"><div class="ld-chat"><div class="ld-chh">Main</div><div class="g-stream">` +
+          `<div class="g-u ld-wimg"${K("u1")}><i class="ld-uimg">${LDROWS(6, 3)}</i><span>list stops scrolling after ~20 items on my phone. people are emailing about it</span></div>` +
+          A("That's the list screen #212 rebuilt for offline sync, so I sent it to #212 with your screenshot instead of starting a new agent.", "a1") +
+          `<div class="ld-start ld-to g-hide"${K("r1")}><b>↳ Sent to</b><span>#212 Offline sync</span><em>with 1 picture</em></div>` +
+          A("#214 says share links are ready. Before they land, a separate agent reviews them.", "a2") +
+          `<div class="ld-start g-hide"${K("s1")}><b>✦ Started</b><span>#215 Review: share links</span><em>its own branch</em></div>` +
+          `<div class="ld-esc g-hide"${K("esc")}><span><b>#212</b> asks about the 2.4 build in review.</span><em>Sent to your iPhone</em></div>` +
+          A("The review caught a hole: a revoked share link still opens the list. Sent back to #214; nothing lands until a re-review passes.", "a3") +
+          A("Scroll fix done and tested on iPhone SE and iPad, before and after on #212's card. 2.4 is pulled and back in review as build 89.", "a4") +
+          `</div>${COMP("in")}</div><div class="ld-col"${K("col")}><i class="ld-wire"></i><i class="ld-hub"></i><div class="ld-colh">Agents<span class="n"${K("cnt")}>2</span><span class="s ld-hide-m"${K("sum")}><i style="background:${WK}"></i>1 working · <i style="background:${DN}"></i>1 done</span></div><div class="ld-list">` +
+          LDC("c1", { icon: "list", n: 212, title: "Offline sync", line: "Merged offline-sync", s: "dn", st: "Done · 2.4 in App Store review", branch: "offline-sync", extra: LDASK + LDSHOTS }) +
+          LDC("c2", { icon: "link", n: 214, title: "Share lists by link", line: "Revoking links from Settings", p: 62, branch: "share-links" }) +
+          LDC("c3", { icon: "shield", n: 215, title: "Review: share links", line: "Reading #214's diff", branch: "review-share-links", hide: true }) +
+          `</div></div>${LDPHONE}</div></div>`,
         steps: () => [
-          stream(3800, 700, "a1"),
-          cls(4300, "col", "on"),
-          show(4700, "s1"), show(4700, "c1"), html(4700, "cnt", "1"),
-          show(5050, "s2"), show(5050, "c2"), html(5050, "cnt", "2"),
-          show(5400, "s3"), show(5400, "c3"), html(5400, "cnt", "3"),
-          html(5400, "sum", "<i></i>3 working"),
-          ldPct(4800, 8700, "c1", 0, 72), at(6100, (c) => { c.q("c1-l").textContent = "Building the plans grid"; }),
-          ldPct(5150, 7300, "c2", 0, 58),
-          ldPct(5500, 8400, "c3", 0, 100), at(6800, (c) => { c.q("c3-l").textContent = "Collapsing links into a menu"; }),
-          // checkout needs a decision: amber, the question opens on the card
-          ldState(7300, "c2", "nd", "Needs you", "Which currency?"), cls(7300, "c2", "ask"),
-          cls(7300, "need", "off", false), show(7300, "esc"), html(7300, "sum", "<i></i>2 working · <i style=\"background:#d4952f\"></i>1 needs you"),
-          ldState(8400, "c3", "dn", "Done · on main", "Merged mobile-nav"),
-          ldState(8700, "c1", "wt", "Waiting", "For #202's price IDs"),
-          html(8700, "sum", "<i style=\"background:#2f9aa8\"></i>1 waiting · <i style=\"background:#d4952f\"></i>1 needs you"),
-          ptr(7900, 900, "o2", 40, 2), click(8950), cls(9000, "o2", "pick"),
-          cls(9600, "c2", "ask", false), cls(9650, "c2", "answered"), ldState(9650, "c2", "wk", "Working", "Charging in local currency"),
-          cls(9650, "need", "off"), hide(9650, "esc"), ptrOff(9800),
-          html(9650, "sum", "<i></i>1 working · <i style=\"background:#2f9aa8\"></i>1 waiting"),
-          ldPct(9800, 11100, "c2", 58, 100), ldState(11100, "c2", "dn", "Done · on main", "Merged stripe-checkout"),
-          ldState(11200, "c1", "wk", "Working", "Using the new price IDs"), html(11200, "sum", "<i></i>1 working"),
-          ldPct(11250, 12400, "c1", 72, 100), ldState(12400, "c1", "dn", "Done · on main", "Merged plans-table"),
-          html(12400, "sum", "<i style=\"background:#34a853\"></i>3 done"),
-          stream(12700, 900, "a2"),
-        ].map((s) => ({ ...s, at: s.at - 3900 })),
+          cls(150, "col", "on"),
+          // the bug goes to the agent that already owns the list screen
+          stream(450, 800, "a1"),
+          show(1150, "r1"), cls(1150, "c1", "ping"), cls(2500, "c1", "ping", false),
+          ldState(1150, "c1", "wk", "Working", "Reproducing with 40 items on iPhone SE"), at(1150, (c) => { c.q("c1-b").style.width = "0%"; c.q("c1-p").textContent = "0%"; }),
+          ldSum(1150, [["2 working", WK]]),
+          ldPct(1250, 4300, "c1", 0, 45), ldLine(2700, "c1", "Found it: the list only loads its first page"),
+          // a finished feature gets an independent review before it lands
+          ldPct(300, 2500, "c2", 62, 100), ldState(2500, "c2", "wt", "Waiting", "For review #215"),
+          stream(2700, 700, "a2"),
+          show(3300, "s1"), show(3300, "c3"), html(3300, "cnt", "3"),
+          html(3300, "c2-rv", "Reviewing"), show(3300, "c2-rv"),
+          ldSum(3300, [["2 working", WK], ["1 waiting", WT]]),
+          ldPct(3400, 7500, "c3", 0, 100), ldLine(5300, "c3", "Opening a link after revoking it"),
+          // one real decision: the release in review. It reaches the phone, answered with a tap
+          ldState(4300, "c1", "nd", "Needs you", "2.4 has the same bug"), cls(4300, "c1", "ask"),
+          cls(4300, "need", "off", false), show(4300, "esc"),
+          ldSum(4300, [["1 working", WK], ["1 waiting", WT], ["1 needs you", ND]]),
+          cls(4800, "ph", "up"),
+          cls(6000, "tap", "go"), cls(6050, "pb1", "pick"), cls(6050, "o1", "pick"),
+          cls(6650, "ph", "up", false),
+          cls(7000, "c1", "ask", false), cls(7050, "c1", "answered"), ldState(7050, "c1", "wk", "Working", "Pulling 2.4 from App Store review"),
+          cls(7050, "need", "off"), hide(7050, "esc"),
+          ldSum(7050, [["2 working", WK], ["1 waiting", WT]]),
+          ldPct(7150, 10600, "c1", 45, 100), ldLine(8700, "c1", "Testing on iPhone SE and iPad"),
+          // the review fails: back to its author, with the finding
+          ldState(7500, "c3", "dn", "Done · verdict: fail", "A revoked link still opens the list"),
+          html(7500, "c2-rv", "Review: fail"), cls(7500, "c2-rv", "bad"),
+          ldState(7650, "c2", "wk", "Working", "Fixing what the review found"), at(7650, (c) => { c.q("c2-b").style.width = "0%"; c.q("c2-p").textContent = "0%"; }),
+          ldSum(7650, [["2 working", WK], ["1 done", DN]]),
+          ldPct(7750, 12800, "c2", 0, 64), ldLine(10400, "c2", "Expiring links on revoke"),
+          stream(8000, 900, "a3"),
+          // the fix lands with its pictures; the share links are still being fixed
+          ldState(10600, "c1", "dn", "Done · 2.4 (89) in review", "2.4 resubmitted"), cls(10600, "c1", "shots"),
+          ldSum(10600, [["1 working", WK], ["2 done", DN]]),
+          stream(11200, 1100, "a4"),
+        ],
       });
       scenes.lead = leadScene(false);
       scenes["lead-m"] = leadScene(true);
