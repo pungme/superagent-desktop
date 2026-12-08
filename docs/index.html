@@ -3516,6 +3516,20 @@
     .ld-m .ld-shot figcaption { white-space: nowrap; }
     .ld-m .ld-o { flex-wrap: wrap; gap: 1px 10px; }
     .ld-m .ld-phone { right: 50%; margin-right: -118px; bottom: -160px; }
+    .ld-ss { display: none; flex: none; font-size: 13px; font-weight: 600; color: var(--a); }
+    .ld-c.slim { padding-top: 9px; padding-bottom: 9px; }
+    .ld-c.slim::before { top: 18px; }
+    .ld-c.slim::after { top: 13px; }
+    .ld-c.slim .ld-sub { display: none; }
+    .ld-c.slim .ld-ss { display: inline; }
+    .ld-c.slim .ld-dot { width: 18px; height: 18px; }
+    .ld-c.g-pop { animation: ld-in 0.55s cubic-bezier(0.22, 0.8, 0.24, 1) both; }
+    @keyframes ld-in { from { opacity: 0; transform: translateX(26px); } }
+    .ld-m .ld-chat { flex-basis: 262px; }
+    .ld-m .ld-list { gap: 8px; }
+    .ld-m .ld-shot .dv, .ld-m .ld-c.slim .ld-ss { display: none; }
+    .ld-m .ld-shot .ph { height: 60px; }
+    .ld-m .ld-shot .pad { height: 56px; }
     @media (prefers-reduced-motion: reduce) { .lead-media .vbtn { display: none; } }
 
     /* ---------- section rail (restored from before 9fe44ef7) ---------- */
@@ -3613,8 +3627,8 @@
         </ul>
         <p class="fine">Free and <a class="gh" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>open source on GitHub</a>. Uses the AI plan you already have.</p>
       </div>
-      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main three requests in a row and each starts its own agent; then you send a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main three requests in a row and each starts its own agent; then you send a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
     </section>
 
     <section class="statement" id="about">
@@ -4614,25 +4628,29 @@
         ],
       };
 
-      // Lead hero: a real morning with a Conductor. The person sends Main a phone screenshot of a bug; Main
-      // routes it to the agent that already owns that screen instead of starting a new one. Meanwhile it puts
-      // an independent reviewer on a finished feature before it lands. The bug agent stops for one real
-      // decision (the release in App Store review), answered from the person's iPhone; the reviewer catches
-      // a hole and sends it back; the fix comes with before/after screenshots; one agent is still working.
+      // Lead hero: a real morning with a Conductor. Three requests in a row, each a new topic, so each starts
+      // its own agent (a card slides in per request). Then a phone screenshot of a bug: a follow-up, so Main
+      // sends it to the agent that already owns that screen instead of starting another. Main also puts an
+      // independent reviewer on a finished feature before it lands. The bug agent stops for one real
+      // decision (the release in App Store review), answered from the person's iPhone; the reviewer catches a
+      // hole and sends it back; the fix comes with before/after screenshots; agents are still working at the end.
       const LDI = {
         list: S('<circle cx="3.2" cy="4.5" r=".6"/><circle cx="3.2" cy="8" r=".6"/><circle cx="3.2" cy="11.5" r=".6"/>' + P("M5.8 4.5h7.4M5.8 8h7.4M5.8 11.5h7.4")),
         link: S(P("M6.6 9.4l2.8-2.8M7.5 4.4l1.1-1.1a2.7 2.7 0 0 1 3.8 3.8l-1.1 1.1M8.5 11.6l-1.1 1.1a2.7 2.7 0 0 1-3.8-3.8l1.1-1.1")),
         shield: S(P("M8 1.8l5 1.9v3.9c0 3.1-2.1 5.6-5 6.6-2.9-1-5-3.5-5-6.6V3.7z") + P("M5.8 8.1l1.6 1.6 2.9-3.2")),
+        widget: S('<rect x="2.2" y="2.2" width="5" height="5" rx="1.2"/><rect x="8.8" y="2.2" width="5" height="5" rx="1.2"/><rect x="2.2" y="8.8" width="11.6" height="5" rx="1.2"/>'),
+        recipe: S(P("M4 2.6h6.4l2 2v8.8H4z") + P("M6.2 7h4M6.2 9.4h4M6.2 11.8h2.4")),
       };
-      const LDC = (k, o) => `<div class="ld-c ${o.s || "wk"}${o.hide ? " g-hide" : ""}"${K(k)}><div class="ld-ch"><span class="ld-ic">${LDI[o.icon]}</span><span class="ld-ref">#${o.n}</span><span class="ld-t">${o.title}</span><span class="ld-pg"><i><b${K(k + "-b")} style="width:${o.p || 0}%"></b></i><em${K(k + "-p")}>${o.p || 0}%</em></span><span class="ld-dot"></span></div><div class="ld-sub"><span class="l"${K(k + "-l")}>${o.line}</span><span class="ld-rv g-hide"${K(k + "-rv")}></span><span class="st"${K(k + "-st")}>${o.st || "Working"}</span><span class="br">${ic.branch}${o.branch}</span></div>${o.extra || ""}</div>`;
+      // A card; `slim` is the app's one-line row for an agent that needs nothing (title and its state word)
+      const LDC = (k, o) => `<div class="ld-c ${o.s || "wk"}${o.slim ? " slim" : ""}${o.hide ? " g-hide" : ""}"${K(k)}><div class="ld-ch"><span class="ld-ic">${LDI[o.icon]}</span><span class="ld-ref">#${o.n}</span><span class="ld-t">${o.title}</span><span class="ld-ss"${K(k + "-ss")}>${o.st || ""}</span><span class="ld-pg"><i><b${K(k + "-b")} style="width:${o.p || 0}%"></b></i><em${K(k + "-p")}>${o.p || 0}%</em></span><span class="ld-dot"></span></div><div class="ld-sub"><span class="l"${K(k + "-l")}>${o.line}</span><span class="ld-rv g-hide"${K(k + "-rv")}></span><span class="st"${K(k + "-st")}>${o.st || "Working"}</span><span class="br">${ic.branch}${o.branch}</span></div>${o.extra || ""}</div>`;
       const LDQ = "2.4 is in App Store review and has the same bug. Pull it and resubmit with the fix, or ship the fix as 2.4.1?";
       const LDASK = `<div class="ld-ask"><div><div class="ld-q"><p>${LDQ}</p><div class="ld-o"${K("o1")}>Pull and resubmit<span>back in review in about a day</span></div><div class="ld-o"${K("o2")}>Ship the fix in 2.4.1<span>2.4 goes out with the bug</span></div><div class="ld-o"${K("o3")}>Other…</div></div></div></div><div class="ld-ans">You chose <b>Pull and resubmit</b> · from your iPhone</div>`;
       // The list screen as the phone showed it: rows, and (before) the ones it would not scroll to
       const LDROWS = (n, cut = 99) => Array.from({ length: n }, (_, i) => `<span class="${i >= cut ? "x" : ""}"></span>`).join("");
       const LDSHOTS = `<div class="ld-shots"><div><div class="ld-sh">` +
-        `<figure class="ld-shot"><i class="ph bug">${LDROWS(8, 4)}</i><figcaption>Before<br>iPhone SE</figcaption></figure>` +
-        `<figure class="ld-shot"><i class="ph">${LDROWS(8)}</i><figcaption>After<br>iPhone SE</figcaption></figure>` +
-        `<figure class="ld-shot"><i class="pad"><i>${LDROWS(6)}</i><i>${LDROWS(6)}</i></i><figcaption>After<br>iPad</figcaption></figure>` +
+        `<figure class="ld-shot"><i class="ph bug">${LDROWS(8, 4)}</i><figcaption>Before<span class="dv"><br>iPhone SE</span></figcaption></figure>` +
+        `<figure class="ld-shot"><i class="ph">${LDROWS(8)}</i><figcaption>After<span class="dv"><br>iPhone SE</span></figcaption></figure>` +
+        `<figure class="ld-shot"><i class="pad"><i>${LDROWS(6)}</i><i>${LDROWS(6)}</i></i><figcaption>After<span class="dv"><br>iPad</span></figcaption></figure>` +
         `<span class="ld-ok">${ic.check}<span>Tested with 40 items on iPhone SE and iPad</span></span>` +
         `</div></div></div>`;
       // The person's iPhone, rising from the bottom edge with the question on its lock screen
@@ -4649,64 +4667,89 @@
         e.classList.remove("wk", "wt", "nd", "dn");
         e.classList.add(state);
         c.q(k + "-st").textContent = label;
+        c.q(k + "-ss").textContent = label;
         if (line) c.q(k + "-l").textContent = line;
       });
+      const ldZero = (t, k) => at(t, (c) => { c.q(k + "-b").style.width = "0%"; c.q(k + "-p").textContent = "0%"; });
       const ldLine = (t, k, line) => at(t, (c) => { c.q(k + "-l").textContent = line; });
       const ldSum = (t, parts) => html(t, "sum", parts.map(([n, col]) => `<i style="background:${col}"></i>${n}`).join(" · "));
       const WK = "#3b6fe0", WT = "#2f9aa8", ND = "#d4952f", DN = "#34a853";
+      const LDU = [
+        "add sharing a list by link. people keep asking how to send it to their partner",
+        "android widget still shows yesterday's list until you open the app",
+        "can we import a recipe from a url and put its ingredients on the list?",
+        "list stops scrolling after ~20 items on my phone. people are emailing about it",
+      ];
+      const LDSTART = (k, n, title, extra = "its own branch") => `<div class="ld-start g-hide"${K(k)}><b>✦ Started</b><span>#${n} ${title}</span><em>${extra}</em></div>`;
       const leadScene = (m) => ({
-        w: m ? 400 : 1200, h: m ? 850 : 680, end: 12800, hold: 3200, p0: m ? [330, 800] : [1100, 760],
+        w: m ? 400 : 1200, h: m ? 850 : 680, end: 17000, hold: 3200, p0: m ? [330, 800] : [1100, 760],
         html: () => `<div class="ld-win${m ? " ld-m" : ""}"><div class="ld-top"><div class="g-tl"><i></i><i></i><i></i></div>${PI("larder")}<span class="pj">larder</span><span class="ld-cd"><i></i>Conductor</span><span class="ld-need off"${K("need")}><i></i>1 needs you</span></div><div class="ld-body"><div class="ld-chat"><div class="ld-chh">Main</div><div class="g-stream">` +
-          `<div class="g-u ld-wimg"${K("u1")}><i class="ld-uimg">${LDROWS(6, 3)}</i><span>list stops scrolling after ~20 items on my phone. people are emailing about it</span></div>` +
-          A("That's the list screen #212 rebuilt for offline sync, so I sent it to #212 with your screenshot instead of starting a new agent.", "a1") +
+          U(LDU[0], "u1", false) + LDSTART("s1", 214, "Share lists by link") +
+          U(LDU[1], "u2") + LDSTART("s2", 215, "Widget shows an old list") +
+          U(LDU[2], "u3") + LDSTART("s3", 216, "Import a recipe") +
+          `<div class="g-u ld-wimg g-hide"${K("u4")}><i class="ld-uimg">${LDROWS(6, 3)}</i><span>${LDU[3]}</span></div>` +
+          A("That's the list screen #212 rebuilt for offline sync, so it goes to #212 with your screenshot, not to a new agent.", "a1") +
           `<div class="ld-start ld-to g-hide"${K("r1")}><b>↳ Sent to</b><span>#212 Offline sync</span><em>with 1 picture</em></div>` +
-          A("#214 says share links are ready. Before they land, a separate agent reviews them.", "a2") +
-          `<div class="ld-start g-hide"${K("s1")}><b>✦ Started</b><span>#215 Review: share links</span><em>its own branch</em></div>` +
+          A("#214 says share links are ready. A separate agent reviews them before they land.", "a2") +
+          LDSTART("s4", 217, "Review: share links", "checks #214") +
           `<div class="ld-esc g-hide"${K("esc")}><span><b>#212</b> asks about the 2.4 build in review.</span><em>Sent to your iPhone</em></div>` +
-          A("The review caught a hole: a revoked share link still opens the list. Sent back to #214; nothing lands until a re-review passes.", "a3") +
+          A("The review caught a hole: a revoked share link still opens the list. Back to #214; nothing lands until a re-review passes.", "a3") +
           A("Scroll fix done and tested on iPhone SE and iPad, before and after on #212's card. 2.4 is pulled and back in review as build 89.", "a4") +
-          `</div>${COMP("in")}</div><div class="ld-col"${K("col")}><i class="ld-wire"></i><i class="ld-hub"></i><div class="ld-colh">Agents<span class="n"${K("cnt")}>2</span><span class="s ld-hide-m"${K("sum")}><i style="background:${WK}"></i>1 working · <i style="background:${DN}"></i>1 done</span></div><div class="ld-list">` +
-          LDC("c1", { icon: "list", n: 212, title: "Offline sync", line: "Merged offline-sync", s: "dn", st: "Done · 2.4 in App Store review", branch: "offline-sync", extra: LDASK + LDSHOTS }) +
-          LDC("c2", { icon: "link", n: 214, title: "Share lists by link", line: "Revoking links from Settings", p: 62, branch: "share-links" }) +
-          LDC("c3", { icon: "shield", n: 215, title: "Review: share links", line: "Reading #214's diff", branch: "review-share-links", hide: true }) +
+          `</div>${COMP("in")}</div><div class="ld-col"${K("col")}><i class="ld-wire"></i><i class="ld-hub"></i><div class="ld-colh">Agents<span class="n"${K("cnt")}>1</span><span class="s ld-hide-m"${K("sum")}><i style="background:${DN}"></i>1 done</span></div><div class="ld-list">` +
+          LDC("c1", { icon: "list", n: 212, title: "Offline sync", line: "Merged offline-sync", s: "dn", slim: true, st: "Done · 2.4 in review", branch: "offline-sync", extra: LDASK + LDSHOTS }) +
+          LDC("c2", { icon: "link", n: 214, title: "Share lists by link", line: "Reading the lists API", branch: "share-links", hide: true }) +
+          LDC("c3", { icon: "widget", n: 215, title: "Widget shows an old list", line: "Reproducing on a Pixel 8", branch: "widget-refresh", hide: true }) +
+          LDC("c4", { icon: "recipe", n: 216, title: "Import a recipe", line: "Parsing recipe pages", branch: "recipe-import", hide: true }) +
+          LDC("c5", { icon: "shield", n: 217, title: "Review: share links", line: "Reading #214's diff", branch: "review-share-links", hide: true }) +
           `</div></div>${LDPHONE}</div></div>`,
         steps: () => [
-          cls(150, "col", "on"),
-          // the bug goes to the agent that already owns the list screen
-          stream(450, 800, "a1"),
-          show(1150, "r1"), cls(1150, "c1", "ping"), cls(2500, "c1", "ping", false),
-          ldState(1150, "c1", "wk", "Working", "Reproducing with 40 items on iPhone SE"), at(1150, (c) => { c.q("c1-b").style.width = "0%"; c.q("c1-p").textContent = "0%"; }),
-          ldSum(1150, [["2 working", WK]]),
-          ldPct(1250, 4300, "c1", 0, 45), ldLine(2700, "c1", "Found it: the list only loads its first page"),
+          cls(100, "col", "on"),
+          // three requests in a row, three new topics: each one starts its own agent
+          show(450, "s1"), show(450, "c2"), html(450, "cnt", "2"), ldSum(450, [["1 working", WK], ["1 done", DN]]),
+          ldPct(550, 8000, "c2", 0, 100), ldLine(3400, "c2", "Signed, revocable link per list"),
+          type(700, "in", LDU[1], 60), send(1900, "in", "u2"),
+          show(2250, "s2"), show(2250, "c3"), html(2250, "cnt", "3"), ldSum(2250, [["2 working", WK], ["1 done", DN]]),
+          ldPct(2350, 6300, "c3", 0, 100), ldLine(4300, "c3", "Refresh the widget when the list changes"),
+          type(2450, "in", LDU[2], 60), send(3700, "in", "u3"),
+          show(4050, "s3"), show(4050, "c4"), html(4050, "cnt", "4"), ldSum(4050, [["3 working", WK], ["1 done", DN]]),
+          ldPct(4150, 17000, "c4", 0, 72), ldLine(9000, "c4", "Matching ingredients to list items"),
+          // a follow-up with a screenshot: not a new topic, so it goes to the agent that owns that screen
+          type(4250, "in", LDU[3], 60), send(5650, "in", "u4"),
+          stream(6000, 800, "a1"),
+          ldState(6300, "c3", "dn", "Done · on main", "Merged widget-refresh"), cls(6300, "c3", "slim"),
+          show(6800, "r1"), cls(6800, "c1", "slim", false), cls(6800, "c1", "ping"), cls(8100, "c1", "ping", false),
+          ldState(6800, "c1", "wk", "Working", "Reproducing with 40 items on iPhone SE"), ldZero(6800, "c1"),
+          ldSum(6800, [["3 working", WK], ["1 done", DN]]),
+          ldPct(6900, 9300, "c1", 0, 45), ldLine(8000, "c1", "Found it: the list only loads its first page"),
           // a finished feature gets an independent review before it lands
-          ldPct(300, 2500, "c2", 62, 100), ldState(2500, "c2", "wt", "Waiting", "For review #215"),
-          stream(2700, 700, "a2"),
-          show(3300, "s1"), show(3300, "c3"), html(3300, "cnt", "3"),
-          html(3300, "c2-rv", "Reviewing"), show(3300, "c2-rv"),
-          ldSum(3300, [["2 working", WK], ["1 waiting", WT]]),
-          ldPct(3400, 7500, "c3", 0, 100), ldLine(5300, "c3", "Opening a link after revoking it"),
+          ldState(8000, "c2", "wt", "Waiting", "For review #217"),
+          stream(8100, 600, "a2"),
+          show(8700, "s4"), show(8700, "c5"), html(8700, "cnt", "5"),
+          html(8700, "c2-rv", "Reviewing"), show(8700, "c2-rv"),
+          ldSum(8700, [["3 working", WK], ["1 waiting", WT], ["1 done", DN]]),
+          ldPct(8800, 12300, "c5", 0, 100), ldLine(10500, "c5", "Opening a link after revoking it"),
           // one real decision: the release in review. It reaches the phone, answered with a tap
-          ldState(4300, "c1", "nd", "Needs you", "2.4 has the same bug"), cls(4300, "c1", "ask"),
-          cls(4300, "need", "off", false), show(4300, "esc"),
-          ldSum(4300, [["1 working", WK], ["1 waiting", WT], ["1 needs you", ND]]),
-          cls(4800, "ph", "up"),
-          cls(6000, "tap", "go"), cls(6050, "pb1", "pick"), cls(6050, "o1", "pick"),
-          cls(6650, "ph", "up", false),
-          cls(7000, "c1", "ask", false), cls(7050, "c1", "answered"), ldState(7050, "c1", "wk", "Working", "Pulling 2.4 from App Store review"),
-          cls(7050, "need", "off"), hide(7050, "esc"),
-          ldSum(7050, [["2 working", WK], ["1 waiting", WT]]),
-          ldPct(7150, 10600, "c1", 45, 100), ldLine(8700, "c1", "Testing on iPhone SE and iPad"),
+          ldState(9300, "c1", "nd", "Needs you", "2.4 has the same bug"), cls(9300, "c1", "ask"),
+          cls(9300, "need", "off", false), show(9300, "esc"),
+          ldSum(9300, [["2 working", WK], ["1 waiting", WT], ["1 needs you", ND], ["1 done", DN]]),
+          cls(9700, "ph", "up"),
+          cls(10800, "tap", "go"), cls(10850, "pb1", "pick"), cls(10850, "o1", "pick"),
+          cls(11400, "ph", "up", false),
+          cls(11700, "c1", "ask", false), cls(11750, "c1", "answered"), ldState(11750, "c1", "wk", "Working", "Pulling 2.4 from App Store review"),
+          cls(11750, "need", "off"), hide(11750, "esc"),
+          ldSum(11750, [["3 working", WK], ["1 waiting", WT], ["1 done", DN]]),
+          ldPct(11850, 14600, "c1", 45, 100), ldLine(13000, "c1", "Testing on iPhone SE and iPad"),
           // the review fails: back to its author, with the finding
-          ldState(7500, "c3", "dn", "Done · verdict: fail", "A revoked link still opens the list"),
-          html(7500, "c2-rv", "Review: fail"), cls(7500, "c2-rv", "bad"),
-          ldState(7650, "c2", "wk", "Working", "Fixing what the review found"), at(7650, (c) => { c.q("c2-b").style.width = "0%"; c.q("c2-p").textContent = "0%"; }),
-          ldSum(7650, [["2 working", WK], ["1 done", DN]]),
-          ldPct(7750, 12800, "c2", 0, 64), ldLine(10400, "c2", "Expiring links on revoke"),
-          stream(8000, 900, "a3"),
-          // the fix lands with its pictures; the share links are still being fixed
-          ldState(10600, "c1", "dn", "Done · 2.4 (89) in review", "2.4 resubmitted"), cls(10600, "c1", "shots"),
-          ldSum(10600, [["1 working", WK], ["2 done", DN]]),
-          stream(11200, 1100, "a4"),
+          ldState(12300, "c5", "dn", "Done · verdict: fail", "A revoked link still opens the list"), cls(12300, "c5", "slim"),
+          html(12300, "c2-rv", "Review: fail"), cls(12300, "c2-rv", "bad"),
+          ldState(12450, "c2", "wk", "Working", "Fixing what the review found"), ldZero(12450, "c2"),
+          ldSum(12450, [["3 working", WK], ["2 done", DN]]),
+          ldPct(12550, 17000, "c2", 0, 55), ldLine(15000, "c2", "Expiring links on revoke"),
+          stream(12600, 900, "a3"),
+          // the fix lands with its pictures; two agents are still working
+          ldState(14600, "c1", "dn", "Done · 2.4 (89) in review", "2.4 resubmitted"), cls(14600, "c1", "shots"),
+          ldSum(14600, [["2 working", WK], ["3 done", DN]]),
+          stream(15200, 1000, "a4"),
         ],
       });
       scenes.lead = leadScene(false);
