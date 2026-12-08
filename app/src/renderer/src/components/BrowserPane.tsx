@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { BrowserSourceMenu } from './BrowserSourceMenu'
 import type { BrowserState } from '../../../preload'
 import { useStore } from '../state'
 import { interpretOmnibox, topHit } from '../lib/omnibox'
@@ -1165,10 +1166,7 @@ export function BrowserPane({
         data-testid="browser-toolbar"
       >
         {state.loading && <span className="browser-loadbar" />}
-        <span className="pane-source" title="Superagent's built-in browser">
-          <span className="pane-source-dot" />
-          In app
-        </span>
+        <BrowserSourceMenu paneId={paneId} live={false} />
         <button
           className="browser-nav-btn"
           disabled={!state.canGoBack}

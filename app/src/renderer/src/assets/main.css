@@ -22049,4 +22049,33 @@ body.cd-resizing * {
 }
 [data-theme='dark'] .stats-figures .stats-fig-icon {
   background: color-mix(in srgb, var(--fig) 18%, transparent);
+
+/* The pane's browser label as a switch: same look, plus a chevron and a menu. */
+.pane-source-wrap {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+}
+button.pane-source {
+  border: none;
+  background: none;
+  font-family: inherit;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border-radius: 6px;
+}
+button.pane-source.switchable {
+  cursor: pointer;
+}
+button.pane-source.switchable:hover {
+  background: var(--hover);
+  color: var(--text-secondary);
+}
+.pane-source-menu {
+  left: 0;
+  right: auto;
+  top: calc(100% + 6px);
+  bottom: auto;
+  width: 270px;
+  z-index: 30;
 }

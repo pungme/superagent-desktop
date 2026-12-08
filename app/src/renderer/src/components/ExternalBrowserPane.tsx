@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { BrowserSourceMenu } from './BrowserSourceMenu'
 
 /**
  * The pane for a project whose agent browses in the user's real browser: that
@@ -53,13 +54,7 @@ export function ExternalBrowserPane({
   return (
     <div className="external-pane">
       <div className="external-pane-bar">
-        <span
-          className="pane-source live"
-          title={`Streamed live from ${browserName}. To click or type, use its window.`}
-        >
-          <span className="pane-source-dot" />
-          <span className="external-pane-badge">{browserName}</span>
-        </span>
+        <BrowserSourceMenu paneId={paneId} url={url} live />
         <span className="external-pane-url" title={url}>
           {!url ? 'Waiting for the agent to open a page' : url === 'about:blank' ? 'New tab' : url}
         </span>
