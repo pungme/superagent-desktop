@@ -37,7 +37,8 @@ export function BrowserSourceMenu({
     return () => document.removeEventListener('mousedown', away)
   }, [open])
   const name = options.find((o) => o.id === current)?.name
-  const label = current === 'builtin' ? 'In app' : name || 'Browser'
+  const label = current === 'builtin' ? 'Superagent' : name || 'Browser'
+  const icon = options.find((o) => o.id === current)?.icon
   const pick = async (id: BrowserChoice): Promise<void> => {
     setOpen(false)
     setError(null)
@@ -60,10 +61,27 @@ export function BrowserSourceMenu({
         className={`pane-source ${live ? 'live' : ''} ${canSwitch ? 'switchable' : ''}`}
         disabled={!canSwitch}
         onClick={() => setOpen((o) => !o)}
-        title={error ?? 'Switch which browser the agent uses in this chat'}
+        title={error ?? `Browser: ${label}. Click to switch`}
+        aria-label={`Browser: ${label}. Switch browser`}
+        aria-haspopup="menu"
+        aria-expanded={open}
       >
-        <span className="pane-source-dot" />
-        <span className="external-pane-badge">{label}</span>
+        <span className="pane-source-icon">
+          {icon ? (
+            <img src={icon} alt="" width={16} height={16} />
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+              <path
+                d="M1.9 8h12.2M8 1.8c1.9 1.7 2.9 3.8 2.9 6.2S9.9 12.5 8 14.2C6.1 12.5 5.1 10.4 5.1 8S6.1 3.5 8 1.8Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.1"
+              />
+            </svg>
+          )}
+          {live && <span className="pane-source-dot" />}
+        </span>
         {canSwitch && (
           <svg width="8" height="8" viewBox="0 0 10 10" aria-hidden="true">
             <path

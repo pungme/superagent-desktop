@@ -194,7 +194,9 @@ test("the agent moves to the user's browser once the user agrees, and back", asy
   )
   // Navigate says where it landed, since the user can switch mid-conversation.
   expect(await tool('browser_navigate', { url: siteUrl })).toContain('(in Brave)')
-  await expect(window.locator('.external-pane-badge')).toHaveText('Brave', { timeout: 10_000 })
+  await expect(window.locator('.pane-source:visible')).toHaveAttribute('aria-label', /Brave/, {
+    timeout: 10_000
+  })
   expect(await tool('browser_use', { which: 'built-in' })).toContain('built-in')
   expect(await window.evaluate((id) => window.cove.browsersGet(id), `${wsId}::${chatId}`)).toBe(
     'builtin'
@@ -303,7 +305,7 @@ test("the agent's navigate drives Brave, and the pane streams it live", async ()
   const out = await tool('browser_navigate', { url: siteUrl })
   expect(out).toContain('127.0.0.1')
   await expect(window.locator('.external-pane')).toBeVisible({ timeout: 10_000 })
-  await expect(window.locator('.external-pane-badge')).toHaveText('Brave')
+  await expect(window.locator('.pane-source:visible')).toHaveAttribute('aria-label', /Brave/)
   await expect(window.locator('.external-pane-view img')).toBeVisible({ timeout: 10_000 })
   await expect(window.locator('.external-pane-url')).toContainText('127.0.0.1')
   await expect(window.locator('.pane-source.live')).toHaveText('Brave')

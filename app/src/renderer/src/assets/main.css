@@ -22049,6 +22049,7 @@ body.cd-resizing * {
 }
 [data-theme='dark'] .stats-figures .stats-fig-icon {
   background: color-mix(in srgb, var(--fig) 18%, transparent);
+}
 
 /* The pane's browser label as a switch: same look, plus a chevron and a menu. */
 .pane-source-wrap {
@@ -22071,11 +22072,34 @@ button.pane-source.switchable:hover {
   background: var(--hover);
   color: var(--text-secondary);
 }
-.pane-source-menu {
+.easy-control-menu.pane-source-menu {
   left: 0;
   right: auto;
   top: calc(100% + 6px);
   bottom: auto;
   width: 270px;
   z-index: 30;
+}
+
+/* Icon-only browser switch: the browser's icon (or a globe), a live dot on its corner. */
+.pane-source-icon {
+  position: relative;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+}
+.pane-source-icon img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+.pane-source-icon .pane-source-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 1.5px var(--bg-content);
 }
