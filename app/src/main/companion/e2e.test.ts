@@ -299,6 +299,7 @@ vi.mock('../hooks', () => ({
   hookBus: h.hookBus,
   notifyPrefs: { done: true, needsYou: true },
   gateIsMacOnly: () => false,
+  gateIsLogin: () => false,
   onPhoneAllowedMac: () => {},
   resolveGate: (id: string, approve: boolean) => {
     if (!h.gates.has(id)) return false
