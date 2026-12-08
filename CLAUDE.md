@@ -128,6 +128,19 @@ The person: "default should be superagent browser", for agents and for links the
   setting; SHOTS=<dir>), `browser-ask.spec.ts` (the card); real data `link-open-real.spec.ts`
   (COVE_PERF_DATA on a clone, LINK_SHOTS, LINK_PROJECT; layers composed by `_compose-layers.py`).
 
+## Simulator handoff (2026-12-08, "it confuses that the simulator is occupied")
+
+#201 and #109 were finished yet held the iPhone simulator for ~8 h (owner kept 24 h, released only when the agent's
+state was exactly Done or after 30 min, idle shutdown skipped any device a pane mirrors), and #202 got a bare "occupied".
+Findings: `.superagent/sim-handoff/FINDINGS.md`. Now (`shared/sim-handoff.ts` the rules and words, `main/sim-handoff.ts` the work):
+a holder is working / running a test (never taken from: the asker waits in a visible queue, "waiting for the iPhone
+simulator, held by #201 (working)", also in the build-slot view as `simboot`) or idle / finished / closed (handed over at once,
+a pane showing it does not hold it). `ownSim` in mcp.ts runs `waitForSimulator` instead of the old busy error; a turn end
+with nothing running on the device releases it at once (`releaseAtTurnEnd`); `roomForBoot` no longer waits 3 minutes. Main's
+state block lists each simulator with its holder and who waits (`simHoldLines`, FREE TO TAKE for a finished/idle holder);
+`conductor_free_simulator` frees one now. Tests: `shared/sim-handoff.test.ts`, `main/sim-handoff-flow.test.ts` (3 agents, 1 iPhone;
+SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
+
 ## Computer use
 
 `src/main/computer-use.ts` (permissions, screenshots, consent, ⌥Esc),

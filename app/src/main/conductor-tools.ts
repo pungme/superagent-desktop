@@ -413,6 +413,10 @@ let reclaimInfo: {
   held: () => { chatId: string; procs: number; kinds: LeftoverKind[] }[]
   /** Booted simulators per chat (from the last simctl look). */
   simsHeldAll: () => Map<string, number>
+  /** Who holds which simulator and who waits (sim-handoff.ts), as state-block lines. */
+  simHoldLines: () => string[]
+  /** Free an idle or finished agent's simulators now; a working one's or one running a test is kept. */
+  freeSim: (chatId: string) => Promise<{ freed: string[]; kept: string[] }>
   /** What runs for these agents, and unclaimed servers under these folders (agent-reclaim.ts). */
   processes: (
     chats: Map<string, { name: string; finished: boolean; working: boolean }>,
@@ -427,6 +431,8 @@ let reclaimInfo: {
   freedOf: () => null,
   held: () => [],
   simsHeldAll: () => new Map(),
+  simHoldLines: () => [],
+  freeSim: async () => ({ freed: [], kept: [] }),
   processes: async () => [],
   stop: async () => []
 }
@@ -3386,7 +3392,8 @@ export function loadLinesFor(workspaceId: string, now = Date.now()): string[] {
       holdBack: holdBackOn(),
       now
     }),
-    ...leakLinesFor(namer)
+    ...leakLinesFor(namer),
+    ...reclaimInfo.simHoldLines()
   ]
 }
 
@@ -4586,6 +4593,23 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (t == null) return said('That chat is not in this project, or cannot be connected.', true)
       refresh()
       return said(`Connected as ${ticketLabel(t)}.`, false, chatId)
+    }
+  )
+
+  server.registerTool(
+    'conductor_free_simulator',
+    {
+      description:
+        "Free the iOS simulator an agent holds, so the agent waiting for it can start. Use it when the state block's simulator line says a holder is finished or idle (\"FREE TO TAKE\") and the waiting agent has not gone yet: Superagent hands it over by itself within seconds, this does it now. An agent that works or runs a test keeps its simulator (the reply says so): then wait, never ask the agent to shut it down by hand.",
+      inputSchema: { ...sessionRef }
+    },
+    async ({ ticket, key, chatId }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const r = await reclaimInfo.freeSim(s.chatId)
+      refresh()
+      if (r.freed.length) return said(`Freed the ${r.freed.join(' and ')} simulator${r.freed.length === 1 ? '' : 's'} of ${nameOf(s)}.${r.kept.length ? ` Kept: ${r.kept.join(', ')}.` : ''}`)
+      return said(r.kept.length ? `Not freed: ${r.kept.join(', ')}. Wait for it; it is handed over when it stops.` : `${nameOf(s)} holds no simulator.`)
     }
   )
 

@@ -50,19 +50,14 @@ describe('roomForBoot', () => {
     const c = ctx({ booted: [MINE, NEW], lastUsed: () => 0 })
     expect(roomForBoot(c, C)).toEqual({ shutDown: [], over: true })
   })
-  it('another agent between two turns keeps its simulator until it has left it alone for 3 minutes', () => {
+  it('another agent whose turn ended gives its simulator up at once, never one that works or runs a test', () => {
     const now = 10 * 60_000
-    const recent = ctx({ now, lastUsed: () => now - 60_000, selfChat: 'chat-c' })
-    expect(roomForBoot(recent, C)).toEqual({ shutDown: [], over: true })
-    const old = ctx({
-      now,
-      lastUsed: (u) => (u === B ? now - 4 * 60_000 : now - 60_000),
-      selfChat: 'chat-c'
-    })
-    expect(roomForBoot(old, C)).toEqual({ shutDown: [B], over: false })
-    // its own simulator the booting conversation may swap at once
-    const own = ctx({ now, lastUsed: () => now, selfChat: 'chat-a' })
-    expect(roomForBoot(own, C).shutDown).toEqual([A])
+    const recent = ctx({ now, lastUsed: (u) => (u === B ? now - 2_000 : now - 1_000), selfChat: 'chat-c' })
+    expect(roomForBoot(recent, C)).toEqual({ shutDown: [B], over: false })
+    const busy = ctx({ now, lastUsed: () => now, selfChat: 'chat-c', generating: () => true })
+    expect(roomForBoot(busy, C)).toEqual({ shutDown: [], over: true })
+    const testing = ctx({ now, selfChat: 'chat-c', inUse: new Set([A, B]) })
+    expect(roomForBoot(testing, C)).toEqual({ shutDown: [], over: true })
   })
   it('the default is one simulator booted at a time, across all agents', () => {
     expect(MAX_BOOTED).toBe(1)

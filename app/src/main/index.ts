@@ -768,6 +768,8 @@ app.whenReady().then(async () => {
     // Superagent frees what an agent leaves (processes it started, its simulators) when the agent is
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } = await import('./sim-cleanup')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf } = await import('./sim-handoff')
+    startSimHandoff(agentBus)
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
       approvalOpen: hasOpenApprovalFor,
@@ -782,6 +784,8 @@ app.whenReady().then(async () => {
       freedOf: (id) => reclaim?.freedOf(id) ?? null,
       held: () => reclaim?.held() ?? [],
       simsHeldAll: () => bootedByChat(),
+      simHoldLines,
+      freeSim: freeSimulatorOf,
       processes: processesFor,
       stop: (list, pids) => stopListed(list, pids),
       stopOthers

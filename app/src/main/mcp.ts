@@ -41,6 +41,8 @@ import {
 } from './simulator'
 import { withoutStealingFocus } from './browser'
 import { shutDownAllSimulators, deleteSimulatorsWithConsent, makeRoomForBoot } from './sim-cleanup'
+import { waitForSimulator } from './sim-handoff'
+import { deviceWord } from '../shared/sim-handoff'
 import { recordFileHandover } from './companion/log'
 import { nativeImage } from 'electron'
 import { readFileSync, unlinkSync } from 'fs'
@@ -403,7 +405,16 @@ function buildServer(
     const devices: SimDevice[] = Object.entries(data.devices).flatMap(([runtime, list]) =>
       list.map((d) => ({ ...d, runtime }))
     )
-    const choice = chooseSimulator(CHAT_ID, devices, { like, family })
+    let choice = chooseSimulator(CHAT_ID, devices, { like, family })
+    // The pool's device of that kind is held: take it over from a holder that runs nothing, or wait in a
+    // visible queue for one that works or runs a test (shared/sim-handoff.ts). Never a bare "occupied".
+    let handoffNote = ''
+    for (let tries = 0; choice && 'busy' in choice && tries < 3; tries++) {
+      const r = await waitForSimulator(CHAT_ID, choice.busy)
+      if (!r.took) return { error: r.text }
+      handoffNote = r.note || handoffNote
+      choice = chooseSimulator(CHAT_ID, devices, { like, family })
+    }
     if (!choice)
       return {
         error: devices.some((d) => d.state === 'Booted')
@@ -412,7 +423,7 @@ function buildServer(
       }
     if ('busy' in choice)
       return {
-        error: `The pool's ${choice.busy.name} is another agent's right now, and Superagent keeps one iPhone, one iPad Pro and one iPhone Duo, so it will not make a second. Wait for that agent to finish (its simulator is freed when it is done), or use a different kind of device.`
+        error: `The ${deviceWord(choice.busy.name)} simulator changed hands again while this agent waited for it. Call the tool again.`
       }
     if ('ambiguous' in choice)
       return {
@@ -458,13 +469,13 @@ function buildServer(
     if (guessed)
       return {
         udid,
-        note: `Several simulators are booted, so this conversation now has "${name}" (${udid}). If you meant another — ${guessed.map((d) => `${d.name} (${d.udid})`).join(', ') || 'none free'} — call sim_boot with its UDID.`
+        note: `${handoffNote ? handoffNote + ' ' : ''}Several simulators are booted, so this conversation now has "${name}" (${udid}). If you meant another — ${guessed.map((d) => `${d.name} (${d.udid})`).join(', ') || 'none free'} — call sim_boot with its UDID.`
       }
     return {
       udid,
       note: other
-        ? `"${other.name}" (${other.udid}) is in use by "${(holder && getChat(holder)?.title) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
-        : undefined
+        ? `${handoffNote ? handoffNote + ' ' : ''}"${other.name}" (${other.udid}) is in use by "${(holder && getChat(holder)?.title) || 'another conversation'}", so this conversation has its own: "${name}" — ${udid}${'create' in choice ? ', newly created, so nothing is installed on it yet' : ''}. Build, install and launch onto THIS UDID, also in xcodebuild -destination and any simctl you run yourself; never "booted".`
+        : handoffNote || undefined
     }
   }
 
@@ -557,7 +568,7 @@ function buildServer(
     'sim_boot',
     {
       description:
-        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another conversation is using is not handed over: this conversation gets a second device of the same model instead, and the reply says which. Pass share: true only when the user wants both conversations on the very same device.",
+        "Boot an iOS Simulator by UDID (from sim_list_devices) and show it in Superagent's own simulator pane, where the user is watching. Do NOT open Apple's Simulator app for this — the pane is the point. A device another agent holds goes to this one at once when that agent runs nothing; when it works or runs a test this call waits in a queue (never takes it) and the reply says who holds it. Pass share: true only when the user wants both conversations on the very same device.",
       inputSchema: { udid: z.string(), share: z.boolean().optional() }
     },
     async ({ udid: asked, share }) => {

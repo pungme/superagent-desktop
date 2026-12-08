@@ -8,7 +8,7 @@
  *    running names it (an xcodebuild test the agent left in the background);
  *  - a closed or deleted conversation's simulators go at once;
  *  - no more than MAX_BOOTED are booted: before booting another, the least recently used one
- *    whose agent is idle is shut down. If every owner is working it boots anyway, and says so.
+ *    whose agent is not working and runs no test is shut down at once. If every owner is working it boots anyway, and says so.
  *
  * A simulator the person started themselves (there at Superagent's first look, nobody's) is
  * never touched. Pure: no Electron, no simctl, so it is tested directly (sim-idle.test.ts).
@@ -65,12 +65,11 @@ export function roomForBoot(c: BootContext, udid: string): { shutDown: string[];
   if (booted.length < c.booted.length) return { shutDown: [], over: false } // already booted
   const need = booted.length + 1 - max
   if (need <= 0) return { shutDown: [], over: false }
-  const now = c.now ?? Date.now()
-  // Another agent's simulator goes only once that agent has left it alone for SIM_TURN_IDLE_MS: being
-  // between two turns is not being done with it.
+  // An agent whose turn ended and that runs nothing (no command names the device) gives its simulator
+  // up at once (2026-12-08: waiting three more minutes left #202 queued behind two finished agents).
+  // Never one whose agent works or runs a test: that is idleSimulator's rule.
   const candidates = booted
     .filter((u) => idleSimulator(c, u))
-    .filter((u) => c.ownerOf(u) === c.selfChat || now - c.lastUsed(u) > SIM_TURN_IDLE_MS)
     .sort((a, b) => c.lastUsed(a) - c.lastUsed(b))
   const shutDown = candidates.slice(0, need)
   return { shutDown, over: shutDown.length < need }

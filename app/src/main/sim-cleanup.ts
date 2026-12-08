@@ -234,9 +234,11 @@ let agentRunning: (chatId: string) => boolean = () => true
 export function setSimAgentProbe(fn: (chatId: string) => boolean): void {
   agentRunning = fn
 }
+/** The agent is in the middle of a turn (sim-handoff.ts asks the same question). A test it left running is found by `namedByCommands`. */
+export const isAgentBusy = (chatId: string): boolean => agentRunning(chatId)
 
 /** Not in a test run (COVE_USER_DATA) unless the test asks, and behind the clean-up switch. */
-function idleRulesOn(): boolean {
+export function idleRulesOn(): boolean {
   if (process.env.COVE_USER_DATA && process.env.COVE_E2E_SIM_IDLE !== '1') return false
   return autoCleanOn()
 }
@@ -261,7 +263,7 @@ async function simulatorAppOpen(): Promise<boolean> {
 }
 
 /** Simulators that a running command (an xcodebuild test left in the background) names. */
-async function namedByCommands(udids: string[]): Promise<Set<string>> {
+export async function namedByCommands(udids: string[]): Promise<Set<string>> {
   if (!udids.length) return new Set()
   try {
     const { stdout } = await run('ps', ['-Ao', 'args'], { maxBuffer: 16 * 1024 * 1024 })
@@ -272,7 +274,7 @@ async function namedByCommands(udids: string[]): Promise<Set<string>> {
   }
 }
 
-async function shutDown(udid: string, why: string, devices: SimInfo[]): Promise<void> {
+export async function shutDown(udid: string, why: string, devices: SimInfo[]): Promise<void> {
   releaseSimulatorHelpers(udid)
   await run('xcrun', ['simctl', 'shutdown', udid], { timeout: 60_000 }).catch(() => {})
   idleSince.delete(udid)
@@ -381,6 +383,13 @@ async function roomOnce(udid: string, chatId?: string): Promise<{ over: boolean;
 const BOOT_RECHECK_MS = 5_000
 /** Agents whose simulator boot waits for room: chatId → since. Shown in the gate's view. */
 const bootWaiters = new Map<string, number>()
+/** A simulator handoff waits for its holder (sim-handoff.ts): shown with the boot waits. */
+export function noteSimWaiting(chatId: string, since: number): void {
+  bootWaiters.set(chatId, bootWaiters.get(chatId) ?? since)
+}
+export function clearSimWaiting(chatId: string): void {
+  bootWaiters.delete(chatId)
+}
 export function bootWaiting(): { chatId: string; since: number }[] {
   return [...bootWaiters].map(([chatId, since]) => ({ chatId, since }))
 }
@@ -399,7 +408,7 @@ export function bootedCount(): number {
   return bootedNow.size
 }
 
-function chatFacts(chatId: string): { closed: boolean; done: boolean } {
+export function chatFacts(chatId: string): { closed: boolean; done: boolean } {
   try {
     const r = getDb()
       .prepare('SELECT conductorClosedAt AS c, conductorState AS s FROM chats WHERE id = ?')
