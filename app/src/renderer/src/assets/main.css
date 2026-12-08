@@ -21823,6 +21823,63 @@ body.cd-resizing * {
     visibility: hidden;
   }
 }
+/* Statistics in a wide window (2026-12-08, "we waste a lot of space left and right"): the page grows
+   to 1160px and its sections sit side by side, each row's cards one height. Under 760px of room it
+   is the single column it always was. Form pages keep the 620px column (.settings-content.wide is
+   set only for data pages, Settings.tsx WIDE_SECTIONS). */
+.settings-content.wide .settings-section-head,
+.settings-content.wide .settings-section {
+  max-width: 1160px;
+}
+.stats-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+@container settings-content (min-width: 760px) {
+  .stats-row {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    /* The tiles' gap, so the chart's edge lines up with the second tile. */
+    column-gap: 8px;
+  }
+  /* The summary is a few lines; the chart gets the room for its bars. */
+  .stats-row.stats-lead:has(> :nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  /* One label height per row, so the cards' tops line up (the range switch is the tallest). */
+  .stats-row > .stats-block > .settings-group-label {
+    min-height: 28px;
+    display: flex;
+    align-items: center;
+  }
+  .stats-row > .stats-block > .settings-stats-card,
+  .stats-row > .stats-block > .settings-stats-cols {
+    flex: 1;
+  }
+}
+/* Plan usage: two accounts a row once each half still fits three meters (at 1100 they wrapped). */
+@container settings-content (min-width: 1000px) {
+  .settings-stats-card.stats-accounts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .stats-accounts .settings-stats-account,
+  .stats-accounts .settings-stats-account + .settings-stats-account {
+    margin-top: 0;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--border);
+  }
+  .stats-accounts .settings-stats-account:nth-child(-n + 2) {
+    padding-top: 0;
+    border-top: none;
+  }
+  .stats-accounts .settings-stats-account:nth-child(n + 3) {
+    margin-top: 12px;
+  }
+}
 /* A narrow Settings keeps its sections as icons (their names as tooltips), and the content the room. */
 @container settings-page (max-width: 640px) {
   .settings-nav {

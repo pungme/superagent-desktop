@@ -1595,6 +1595,10 @@ function fmtBytes(b: number): string {
   return `${b} B`
 }
 
+/** Sections that are data to look at, not settings to read: they grow with the window (to
+ *  ~1160px) and lay their sections side by side (2026-12-08, "we waste a lot of space"). */
+const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics'])
+
 export function Settings({
   onClose,
   initialSection = 'general'
@@ -2066,7 +2070,9 @@ export function Settings({
           )}
         </nav>
 
-        <div className="settings-content">
+        {/* Data pages (Statistics) take the room a wide window gives; form pages keep their
+            readable column. */}
+        <div className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''}`}>
           {/* One heading for whichever section is showing: the list on the left
               says where you are, this says what it is for. */}
           <header className="settings-section-head">

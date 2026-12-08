@@ -339,68 +339,74 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         ))}
       </div>
 
-      {dash.conductor?.summary && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="calendar">This week</StatHead>
+      {/* Wide Settings: sections sit side by side in rows (stats-row); narrow, one column as before. */}
+      <div className="stats-row stats-lead">
+        {dash.conductor?.summary && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="calendar">This week</StatHead>
+            </div>
+            <div className="settings-stats-card">
+              <p className="settings-stats-summary">{dash.conductor.summary}</p>
+            </div>
+          </div>
+        )}
+
+        <div className="stats-block">
+          <div className="settings-group-label settings-stats-label">
+            <StatHead icon="chart">
+              Tokens processed
+              {!hasTokens && <span className="dash-note"> · counting from today</span>}
+            </StatHead>
+            <div className="mode-switch">
+              {[7, 14, 30, 90].map((r) => (
+                <button
+                  key={r}
+                  className={`mode-switch-btn ${range === r ? 'active' : ''}`}
+                  onClick={() => setRange(r)}
+                >
+                  {r} days
+                </button>
+              ))}
+            </div>
           </div>
           <div className="settings-stats-card">
-            <p className="settings-stats-summary">{dash.conductor.summary}</p>
-          </div>
-        </>
-      )}
-
-      <div className="settings-group-label settings-stats-label">
-        <StatHead icon="chart">
-          Tokens processed{!hasTokens && <span className="dash-note"> · counting from today</span>}
-        </StatHead>
-        <div className="mode-switch">
-          {[7, 14, 30, 90].map((r) => (
-            <button
-              key={r}
-              className={`mode-switch-btn ${range === r ? 'active' : ''}`}
-              onClick={() => setRange(r)}
-            >
-              {r} days
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="settings-stats-card">
-        <div className="dash-tok-row">
-          <div>
-            <b>{fmtTokens(dash.tokens.today)}</b> today
-          </div>
-          <div>
-            <b>{fmtTokens(dash.tokens.week)}</b> 7 days
-            <Trend cur={dash.trends.tokensWeek} prev={dash.trends.tokensPrevWeek} />
-          </div>
-          <div>
-            <b>{fmtTokens(dash.tokens.month)}</b> 30 days
-          </div>
-          <div>
-            <b>{fmtTokens(dash.totals.tokens)}</b> all time
-          </div>
-        </div>
-        <div className={`dash-spark ${range > 14 ? 'many' : ''}`}>
-          {dash.spark.map((s, i) => (
-            <div
-              key={i}
-              className="dash-spark-col dash-tip"
-              data-tip={`${s.date ? `${s.date} · ` : ''}${fmtTokens(s.tokens)} tokens · ${s.turns} turns`}
-            >
-              <span className="dash-spark-val">
-                {s.tokens > 0 && range <= 14 ? fmtTokens(s.tokens) : ''}
-              </span>
-              <div className="dash-spark-track">
-                <div
-                  className="dash-spark-bar"
-                  style={{ height: `${Math.max(3, (s.tokens / maxSpark) * 100)}%` }}
-                />
+            <div className="dash-tok-row">
+              <div>
+                <b>{fmtTokens(dash.tokens.today)}</b> today
               </div>
-              <span className="dash-spark-day">{s.day}</span>
+              <div>
+                <b>{fmtTokens(dash.tokens.week)}</b> 7 days
+                <Trend cur={dash.trends.tokensWeek} prev={dash.trends.tokensPrevWeek} />
+              </div>
+              <div>
+                <b>{fmtTokens(dash.tokens.month)}</b> 30 days
+              </div>
+              <div>
+                <b>{fmtTokens(dash.totals.tokens)}</b> all time
+              </div>
             </div>
-          ))}
+            <div className={`dash-spark ${range > 14 ? 'many' : ''}`}>
+              {dash.spark.map((s, i) => (
+                <div
+                  key={i}
+                  className="dash-spark-col dash-tip"
+                  data-tip={`${s.date ? `${s.date} · ` : ''}${fmtTokens(s.tokens)} tokens · ${s.turns} turns`}
+                >
+                  <span className="dash-spark-val">
+                    {s.tokens > 0 && range <= 14 ? fmtTokens(s.tokens) : ''}
+                  </span>
+                  <div className="dash-spark-track">
+                    <div
+                      className="dash-spark-bar"
+                      style={{ height: `${Math.max(3, (s.tokens / maxSpark) * 100)}%` }}
+                    />
+                  </div>
+                  <span className="dash-spark-day">{s.day}</span>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -410,7 +416,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
           Accounts in Agents
         </button>
       </div>
-      <div className="settings-stats-card">
+      <div className={`settings-stats-card ${metered.length > 1 ? 'stats-accounts' : ''}`}>
         {!accounts ? (
           <div className="settings-stats-empty">Reading your plans…</div>
         ) : metered.length === 0 ? (
@@ -430,258 +436,291 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
         )}
       </div>
 
-      {dash.tokensByProject.length > 0 && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="tokens">Tokens processed by project · 30 days</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            <Bars
-              items={dash.tokensByProject.map((p) => ({ id: p.id, name: p.name, n: p.tokens }))}
-              fmt={fmtTokens}
-              tone="dash-bar-site"
-            />
-          </div>
-        </>
-      )}
-
-      {dash.finishedByProject.length > 0 && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="finished">Finished by project · 7 days</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            <Bars items={dash.finishedByProject} tone="dash-bar-site" />
-          </div>
-        </>
-      )}
-
-      {dash.conductor && dash.conductor.needed.count > 0 && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="needed">You were needed · 7 days</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            <Figures
-              items={[
-                [String(dash.conductor.needed.count), 'questions and permissions', 'bubble'],
-                [
-                  dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.medianWaitMs) : '—',
-                  'typical wait for you',
-                  'hourglass'
-                ],
-                [
-                  dash.conductor.needed.answered ? fmtSpan(dash.conductor.needed.longestWaitMs) : '—',
-                  'longest wait',
-                  'timer'
-                ],
-                [
-                  dash.conductor.needed.answered ? `${dash.conductor.needed.within15}%` : '—',
-                  'answered within 15 min',
-                  'bolt'
-                ]
-              ]}
-              tone="amber"
-            />
-            <Bars
-              items={dash.conductor.needed.byProject}
-              fmt={(n) => `${n}×`}
-              tone="dash-bar-alt"
-            />
-            <div className="dash-since">
-              An ask block or a permission you answered. A wait runs to your next message or answer.
+      <div className="stats-row">
+        {dash.tokensByProject.length > 0 && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="tokens">Tokens processed by project · 30 days</StatHead>
+            </div>
+            <div className="settings-stats-card">
+              <Bars
+                items={dash.tokensByProject.map((p) => ({ id: p.id, name: p.name, n: p.tokens }))}
+                fmt={fmtTokens}
+                tone="dash-bar-site"
+              />
             </div>
           </div>
-        </>
-      )}
+        )}
 
-      {dash.conductor && dash.conductor.agentTime.hours > 0 && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="clock">Agent time · 7 days</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            <Figures
-              items={[
-                [`${Math.round(dash.conductor.agentTime.hours).toLocaleString()} h`, 'of agent work', 'agent'],
-                [
-                  dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.medianToDoneMs) : '—',
-                  'typical time to Done',
-                  'timer'
-                ],
-                [
-                  dash.conductor.agentTime.n ? fmtSpan(dash.conductor.agentTime.longestToDoneMs) : '—',
-                  'longest to Done',
-                  'flag'
-                ]
-              ]}
-              tone="blue"
-            />
-            <Bars
-              items={dash.conductor.agentTime.byProject.map((p) => ({ id: p.id, name: p.name, n: p.hours }))}
-              fmt={(n) => `${n < 10 ? n.toFixed(1) : Math.round(n)} h`}
-              tone="dash-bar-site"
-            />
-            <div className="dash-since">
-              Time from a message to the end of its turn, in every chat; agents run side by side, so
-              it can exceed a day. To Done runs from the agent&rsquo;s last message to its finish.
+        {dash.finishedByProject.length > 0 && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="finished">Finished by project · 7 days</StatHead>
+            </div>
+            <div className="settings-stats-card">
+              <Bars items={dash.finishedByProject} tone="dash-bar-site" />
             </div>
           </div>
-        </>
-      )}
+        )}
+      </div>
 
-      {dash.conductor && dash.conductor.perFinished.n > 0 && (
-        <>
-          <div className="settings-group-label">
-            <StatHead icon="flag">Per finished agent · 7 days</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            <Figures
-              items={[
-                [fmtTokens(dash.conductor.perFinished.tokensPer), 'tokens processed', 'tokens'],
-                [
-                  dash.conductor.perFinished.medianTurns
-                    ? String(dash.conductor.perFinished.medianTurns)
-                    : '—',
-                  'turns to Done (typical)',
-                  'loop'
-                ],
-                [String(dash.conductor.perFinished.n), 'agents finished', 'finished']
-              ]}
-              tone="green"
-            />
-            <div className="dash-spark">
-              {dash.conductor.finishedPerDay.map((d, i) => {
-                const max = Math.max(1, ...dash.conductor!.finishedPerDay.map((x) => x.n))
-                return (
-                  <div key={i} className="dash-spark-col">
-                    <span className="dash-spark-val">{d.n || ''}</span>
-                    <div className="dash-spark-track">
-                      <div
-                        className="dash-spark-bar"
-                        style={{ height: `${Math.max(3, (d.n / max) * 100)}%` }}
-                      />
-                    </div>
-                    <span className="dash-spark-day">{d.day}</span>
-                  </div>
-                )
-              })}
+      <div className="stats-row">
+        {dash.conductor && dash.conductor.needed.count > 0 && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="needed">You were needed · 7 days</StatHead>
             </div>
-            <div className="dash-since">Finished each day, agents and board items.</div>
+            <div className="settings-stats-card">
+              <Figures
+                items={[
+                  [String(dash.conductor.needed.count), 'questions and permissions', 'bubble'],
+                  [
+                    dash.conductor.needed.answered
+                      ? fmtSpan(dash.conductor.needed.medianWaitMs)
+                      : '—',
+                    'typical wait for you',
+                    'hourglass'
+                  ],
+                  [
+                    dash.conductor.needed.answered
+                      ? fmtSpan(dash.conductor.needed.longestWaitMs)
+                      : '—',
+                    'longest wait',
+                    'timer'
+                  ],
+                  [
+                    dash.conductor.needed.answered ? `${dash.conductor.needed.within15}%` : '—',
+                    'answered within 15 min',
+                    'bolt'
+                  ]
+                ]}
+                tone="amber"
+              />
+              <Bars
+                items={dash.conductor.needed.byProject}
+                fmt={(n) => `${n}×`}
+                tone="dash-bar-alt"
+              />
+              <div className="dash-since">
+                An ask block or a permission you answered. A wait runs to your next message or
+                answer.
+              </div>
+            </div>
           </div>
-        </>
-      )}
+        )}
 
-      <div className="settings-group-label">
+        {dash.conductor && dash.conductor.agentTime.hours > 0 && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="clock">Agent time · 7 days</StatHead>
+            </div>
+            <div className="settings-stats-card">
+              <Figures
+                items={[
+                  [
+                    `${Math.round(dash.conductor.agentTime.hours).toLocaleString()} h`,
+                    'of agent work',
+                    'agent'
+                  ],
+                  [
+                    dash.conductor.agentTime.n
+                      ? fmtSpan(dash.conductor.agentTime.medianToDoneMs)
+                      : '—',
+                    'typical time to Done',
+                    'timer'
+                  ],
+                  [
+                    dash.conductor.agentTime.n
+                      ? fmtSpan(dash.conductor.agentTime.longestToDoneMs)
+                      : '—',
+                    'longest to Done',
+                    'flag'
+                  ]
+                ]}
+                tone="blue"
+              />
+              <Bars
+                items={dash.conductor.agentTime.byProject.map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  n: p.hours
+                }))}
+                fmt={(n) => `${n < 10 ? n.toFixed(1) : Math.round(n)} h`}
+                tone="dash-bar-site"
+              />
+              <div className="dash-since">
+                Time from a message to the end of its turn, in every chat; agents run side by side,
+                so it can exceed a day. To Done runs from the agent&rsquo;s last message to its
+                finish.
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="stats-row">
+        <div className="stats-block">
+          <div className="settings-group-label">
             <StatHead icon="bubble">Turns by project · 7 days</StatHead>
           </div>
-      <div className="settings-stats-card">
-        {dash.attention.length === 0 ? (
-          <div className="settings-stats-empty">Nothing this week yet.</div>
-        ) : (
-          <Bars items={dash.attention.map((a) => ({ id: a.id, name: a.name, n: a.turns }))} />
-        )}
-      </div>
-
-      <div className="settings-group-label">
+          <div className="settings-stats-card">
+            {dash.attention.length === 0 ? (
+              <div className="settings-stats-empty">Nothing this week yet.</div>
+            ) : (
+              <Bars items={dash.attention.map((a) => ({ id: a.id, name: a.name, n: a.turns }))} />
+            )}
+          </div>
+        </div>
+        <div className="stats-block">
+          <div className="settings-group-label">
             <StatHead icon="bubble">Turns by project · all time</StatHead>
           </div>
-      <div className="settings-stats-card">
-        {dash.attentionAll.length === 0 ? (
-          <div className="settings-stats-empty">No activity recorded yet.</div>
-        ) : (
-          <Bars
-            items={dash.attentionAll.map((a) => ({ id: a.id, name: a.name, n: a.turns }))}
-            tone="dash-bar-alt"
-          />
-        )}
+          <div className="settings-stats-card">
+            {dash.attentionAll.length === 0 ? (
+              <div className="settings-stats-empty">No activity recorded yet.</div>
+            ) : (
+              <Bars
+                items={dash.attentionAll.map((a) => ({ id: a.id, name: a.name, n: a.turns }))}
+                tone="dash-bar-alt"
+              />
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="settings-group-label">
+      <div className="stats-row">
+        {dash.conductor && dash.conductor.perFinished.n > 0 && (
+          <div className="stats-block">
+            <div className="settings-group-label">
+              <StatHead icon="flag">Per finished agent · 7 days</StatHead>
+            </div>
+            <div className="settings-stats-card">
+              <Figures
+                items={[
+                  [fmtTokens(dash.conductor.perFinished.tokensPer), 'tokens processed', 'tokens'],
+                  [
+                    dash.conductor.perFinished.medianTurns
+                      ? String(dash.conductor.perFinished.medianTurns)
+                      : '—',
+                    'turns to Done (typical)',
+                    'loop'
+                  ],
+                  [String(dash.conductor.perFinished.n), 'agents finished', 'finished']
+                ]}
+                tone="green"
+              />
+              <div className="dash-spark">
+                {dash.conductor.finishedPerDay.map((d, i) => {
+                  const max = Math.max(1, ...dash.conductor!.finishedPerDay.map((x) => x.n))
+                  return (
+                    <div key={i} className="dash-spark-col">
+                      <span className="dash-spark-val">{d.n || ''}</span>
+                      <div className="dash-spark-track">
+                        <div
+                          className="dash-spark-bar"
+                          style={{ height: `${Math.max(3, (d.n / max) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="dash-spark-day">{d.day}</span>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="dash-since">Finished each day, agents and board items.</div>
+            </div>
+          </div>
+        )}
+
+        <div className="stats-block">
+          <div className="settings-group-label">
             <StatHead icon="pulse">Rhythm</StatHead>
           </div>
-      <div className="settings-stats-cols">
-        <div className="settings-stats-card">
-          <div className="settings-stats-card-title">Busiest hours · 30 days</div>
-          <div className="dash-hours">
-            {dash.hours.map((n, h) => (
-              <div
-                key={h}
-                className="dash-hour-wrap dash-tip"
-                data-tip={`${String(h).padStart(2, '0')}:00 · ${n} turns`}
-              >
-                <div
-                  className="dash-hour-bar"
-                  style={{ height: `${Math.max(6, (n / maxHour) * 100)}%` }}
-                />
+          <div className="settings-stats-cols">
+            <div className="settings-stats-card">
+              <div className="settings-stats-card-title">Busiest hours · 30 days</div>
+              <div className="dash-hours">
+                {dash.hours.map((n, h) => (
+                  <div
+                    key={h}
+                    className="dash-hour-wrap dash-tip"
+                    data-tip={`${String(h).padStart(2, '0')}:00 · ${n} turns`}
+                  >
+                    <div
+                      className="dash-hour-bar"
+                      style={{ height: `${Math.max(6, (n / maxHour) * 100)}%` }}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div className="dash-hours-axis">
-            <span>0</span>
-            <span>6</span>
-            <span>12</span>
-            <span>18</span>
-            <span>23</span>
-          </div>
-        </div>
-        <div className="settings-stats-card">
-          <div className="settings-stats-card-title">Average turns by weekday · 8 weeks</div>
-          <div className="dash-hours dash-weekdays">
-            {dash.weekdayAvg.map((n, i) => (
-              <div
-                key={i}
-                className="dash-hour-wrap dash-tip"
-                data-tip={`${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} · avg ${n} turns`}
-              >
-                <div
-                  className="dash-hour-bar"
-                  style={{ height: `${Math.max(6, (n / maxWeekday) * 100)}%` }}
-                />
+              <div className="dash-hours-axis">
+                <span>0</span>
+                <span>6</span>
+                <span>12</span>
+                <span>18</span>
+                <span>23</span>
               </div>
-            ))}
-          </div>
-          <div className="dash-hours-axis">
-            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
-              <span key={i}>{d}</span>
-            ))}
+            </div>
+            <div className="settings-stats-card">
+              <div className="settings-stats-card-title">Average turns by weekday · 8 weeks</div>
+              <div className="dash-hours dash-weekdays">
+                {dash.weekdayAvg.map((n, i) => (
+                  <div
+                    key={i}
+                    className="dash-hour-wrap dash-tip"
+                    data-tip={`${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]} · avg ${n} turns`}
+                  >
+                    <div
+                      className="dash-hour-bar"
+                      style={{ height: `${Math.max(6, (n / maxWeekday) * 100)}%` }}
+                    />
+                  </div>
+                ))}
+              </div>
+              <div className="dash-hours-axis">
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+                  <span key={i}>{d}</span>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="settings-group-label">
-            <StatHead icon="infinity">All time</StatHead>
-          </div>
-      <div className="settings-stats-card">
-        <div className="settings-stats-totals">
-          {(
-            [
-              [dash.totals.turns.toLocaleString(), 'turns'],
-              [dash.totals.messages.toLocaleString(), 'messages'],
-              [dash.totals.tasks.toLocaleString(), 'finished'],
-              [dash.totals.chats.toLocaleString(), 'chats'],
-              [dash.totals.projects.toLocaleString(), 'projects'],
-              [fmtTokens(dash.totals.tokens), 'tokens processed'],
-              [String(dash.avgTurns30), 'turns / active day · 30 d'],
-              [String(dash.avgMsgsPerChat), 'messages / chat']
-            ] as const
-          ).map(([n, l]) => (
-            <div key={l}>
-              <b>{n}</b>
-              <span>{l}</span>
-            </div>
-          ))}
+      <div className="stats-block stats-alltime">
+        <div className="settings-group-label">
+          <StatHead icon="infinity">All time</StatHead>
         </div>
-        {dash.firstTs && (
-          <div className="dash-since">
-            Since{' '}
-            {new Date(dash.firstTs).toLocaleDateString(undefined, {
-              month: 'long',
-              day: 'numeric',
-              year: 'numeric'
-            })}
+        <div className="settings-stats-card">
+          <div className="settings-stats-totals">
+            {(
+              [
+                [dash.totals.turns.toLocaleString(), 'turns'],
+                [dash.totals.messages.toLocaleString(), 'messages'],
+                [dash.totals.tasks.toLocaleString(), 'finished'],
+                [dash.totals.chats.toLocaleString(), 'chats'],
+                [dash.totals.projects.toLocaleString(), 'projects'],
+                [fmtTokens(dash.totals.tokens), 'tokens processed'],
+                [String(dash.avgTurns30), 'turns / active day · 30 d'],
+                [String(dash.avgMsgsPerChat), 'messages / chat']
+              ] as const
+            ).map(([n, l]) => (
+              <div key={l}>
+                <b>{n}</b>
+                <span>{l}</span>
+              </div>
+            ))}
           </div>
-        )}
+          {dash.firstTs && (
+            <div className="dash-since">
+              Since{' '}
+              {new Date(dash.firstTs).toLocaleDateString(undefined, {
+                month: 'long',
+                day: 'numeric',
+                year: 'numeric'
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </section>
   )
