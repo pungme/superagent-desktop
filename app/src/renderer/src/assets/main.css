@@ -1704,6 +1704,24 @@ button {
   margin-right: 5px;
   color: var(--text-secondary);
 }
+.usage-popover-name {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+.usage-popover-name .usage-popover-default {
+  flex: none;
+}
+.usage-popover-email {
+  margin-left: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
 .usage-popover-row.on .usage-popover-name {
   font-weight: 600;
 }

@@ -5,6 +5,13 @@ import { AGENT_PROVIDERS, PROVIDER_LABEL, type AgentProvider } from '../../../sh
 import { ProviderLogo } from './ProviderLogo'
 import { resetLabel, resetShort } from '../../../shared/usage-reset'
 
+/** Who a CLI login is: the email `claude auth status` gave, from its "email · plan" detail. */
+function loginEmail(a: Account): string {
+  if (a.kind !== 'login') return ''
+  const first = a.detail.split(' · ')[0]?.trim() ?? ''
+  return first.includes('@') ? first : ''
+}
+
 /** Asked of a chat's own view: move it to this account (EasyChat restarts its agent). */
 export const PICK_ACCOUNT_EVENT = 'cove:pick-account'
 
@@ -147,6 +154,11 @@ export function UsageFooter(): React.JSX.Element | null {
                     <span className="usage-popover-name">
                       {here && <span className="usage-popover-tick">✓</span>}
                       {a.name}
+                      {loginEmail(a) && (
+                        <span className="usage-popover-email" title={loginEmail(a)}>
+                          {loginEmail(a)}
+                        </span>
+                      )}
                       {/* Where new chats start, once there is a choice. */}
                       {a.isDefault && lists[p].length > 1 && (
                         <span className="usage-popover-default">Default</span>
