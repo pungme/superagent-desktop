@@ -21,7 +21,9 @@ import { descendants } from '../shared/agent-leftovers'
 import { agentBus, agentPidsOf, listSessions } from './agent'
 import { backgroundOfChat } from './companion/reaper'
 import { gate } from './governor'
-import { getDb } from './store'
+import { chatCwd, getDb } from './store'
+import { macMemory } from './conductor-load'
+import { QuietClock, decideIdleStops, stoppedLine, underPressure } from '../shared/idle-sweep'
 import { healthLog } from './health'
 import { simOwners } from './simulator'
 
@@ -187,6 +189,7 @@ export function startReclaim(
       void r
         .tick()
         .then(() => idleSweep(p.generating))
+        .then(() => autoStopIdle())
         .catch(() => undefined)
     else if (listSessions().length) void r.sample().catch(() => undefined)
   }, TICK_MS)
@@ -365,4 +368,66 @@ export async function stopOthers(
     })
   }
   return gone
+}
+
+const quietClock = new QuietClock()
+let sweeping = false
+
+/**
+ * Idle Android emulators and idle dev servers in agent worktrees nobody works in, stopped with no ask
+ * (shared/idle-sweep.ts has the rules). One quiet line in memory.log says what went and what it freed.
+ */
+export async function autoStopIdle(): Promise<void> {
+  if (!reclaimer || sweeping) return
+  sweeping = true
+  try {
+    const { rows, listeners } = await snapshot()
+    quietClock.update(rows, Date.now())
+    const ledger = reclaimer._ledger
+    const ours = new Set<number>([process.pid])
+    for (const d of descendants(rows.map((x) => ({ ...x, pgid: 0 })), process.pid)) ours.add(d.pid)
+    const unowned = rows
+      .filter((x) => !ledger.ownerOf(x) && !ours.has(x.pid) && devRuntime(x.args) && listeners.has(x.pid))
+      .map((x) => x.pid)
+    const cwd = await cwdsOf(unowned)
+    // Folders any live agent session works in (any project).
+    const busy: string[] = []
+    for (const c of new Set(listSessions().map((s) => s.chatId).filter((c): c is string => !!c))) {
+      const f = chatCwd(c)
+      if (f) busy.push(f, safeReal(f))
+    }
+    const mem = macMemory()
+    const due = decideIdleStops({
+      rows,
+      now: Date.now(),
+      clock: quietClock,
+      ownerOf: (x) => ledger.ownerOf(x),
+      ours,
+      listeners,
+      cwdOf: (pid) => cwd.get(pid) ?? null,
+      busyFolders: busy,
+      pressure: underPressure(mem),
+      selfPid: process.pid
+    })
+    if (!due.length) return
+    const same = (x: ProcRow, s: { pid: number; start: string }): boolean => x.pid === s.pid && x.start === s.start
+    const kill = (pid: number, sig: NodeJS.Signals): void => {
+      try {
+        process.kill(pid, sig)
+      } catch {
+        // gone
+      }
+    }
+    for (const s of due) kill(s.pid, 'SIGTERM')
+    await new Promise((r) => setTimeout(r, 2500))
+    const mid = await snapshot()
+    for (const s of due) if (mid.rows.some((x) => same(x, s))) kill(s.pid, 'SIGKILL')
+    await new Promise((r) => setTimeout(r, 300))
+    const after = await snapshot()
+    const gone = due.filter((s) => !after.rows.some((x) => same(x, s)))
+    const line = stoppedLine(gone)
+    if (line) healthLog(`${line} (${gone.map((g) => `${g.pid} ${g.kind} quiet ${g.quietMin}min${g.folder ? ' ' + g.folder : ''}`).join(' | ')})`)
+  } finally {
+    sweeping = false
+  }
 }
