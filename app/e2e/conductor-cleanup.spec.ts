@@ -43,7 +43,7 @@ const git = (cwd: string, ...a: string[]): string =>
   execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' })
 const DAY = 86_400_000
 
-test('old closed agents: asked first, only the safe one goes, the rest are kept and said so', async () => {
+test('old closed agents: asked first, every closed one goes (work saved first), none is kept', async () => {
   test.setTimeout(180_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-clean-data-'))
   const proj = realpathSync(mkdtempSync(join(tmpdir(), 'cove-clean-proj-')))
@@ -135,11 +135,10 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   await expect(page.getByTestId('conductor-panel')).toBeVisible({ timeout: 15_000 })
   const first = page.getByTestId('cleanup-first')
   await expect(first).toBeVisible({ timeout: 20_000 })
-  await expect(first).toContainText('1 agent has been closed')
+  await expect(first).toContainText('4 agents have been closed')
   await expect(first).toContainText('Clean up now')
   await expect(first).toContainText('Keep everything')
   await expect(first).toContainText('Change days')
-  await expect(first).toContainText('Staying: 2')
   for (const f of Object.values(folders)) expect(existsSync(f)).toBe(true)
   // The folder count moved from its own row into the Mac status popover (and Settings → Agents).
   await expect(page.getByTestId('folders-line')).toHaveCount(0)
@@ -154,59 +153,39 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   if (process.env.SHOT)
     await page.screenshot({ path: join(process.env.SHOT, 'cleanup-first-run.png') })
 
-  // 4. Say yes: only the clean one goes, folder, branch and record.
+  // 4. Say yes (2026-12-09: nothing in Closed is ever kept): the clean one, the one with an unmerged
+  //    commit and the one with uncommitted work all go, folder and record; the last two are saved to a
+  //    rescue branch first. The agent that worked in the project folder loses only its record.
   await page.getByTestId('cleanup-first-now').click()
   await expect.poll(() => existsSync(folders.clean), { timeout: 20_000 }).toBe(false)
+  await expect.poll(() => existsSync(folders.unmerged), { timeout: 30_000 }).toBe(false)
+  await expect.poll(() => existsSync(folders.dirty), { timeout: 30_000 }).toBe(false)
   expect(git(proj, 'branch', '--list', 'clean-one').trim()).toBe('')
-  for (const keep of [folders.unmerged, folders.dirty, folders.young, proj])
-    expect(existsSync(keep)).toBe(true)
-  expect(git(proj, 'branch', '--list', 'unmerged-one').trim()).toContain('unmerged-one')
-  // 5. The quiet notice with Review / Discard / Keep, and the card labels.
-  await expect(page.locator('.cc-kept-row')).toHaveCount(2)
-  const notice = page.getByTestId('cleanup-kept')
-  await expect(notice).toBeVisible()
-  await expect(notice).toContainText('folder kept: unmerged work')
-  await expect(notice.getByRole('button', { name: 'Review' }).first()).toBeVisible()
-  await expect(notice.getByRole('button', { name: 'Discard' }).first()).toBeVisible()
-  await expect(notice.getByRole('button', { name: 'Keep' }).first()).toBeVisible()
-  // The run goes on after the folder is gone (the others are judged too): wait for its line.
+  expect(existsSync(folders.young)).toBe(true)
+  expect(existsSync(proj)).toBe(true)
+  const rescued = git(proj, 'branch', '--format=%(refname:short)')
+    .split('\n')
+    .filter((b) => b.startsWith('rescue/'))
+  expect(rescued.length).toBeGreaterThanOrEqual(2)
+  expect(rescued.some((b) => git(proj, 'ls-tree', '-r', '--name-only', b).includes('wip.txt'))).toBe(true)
+  // 5. No "kept" anywhere: no notice, no card word, only countdowns.
+  await expect(page.getByTestId('cleanup-kept')).toHaveCount(0)
   await expect
     .poll(() =>
-      page.evaluate((ws) => window.cove.conductorCleanupView(ws).then((v) => v.line), made.ws)
+      page.evaluate((ws) => window.cove.conductorGet(ws).then((s) => s!.sessions.length), made.ws)
     )
-    .toMatch(
-      /^Cleaned up 1 agent older than 30 days; kept 1 with unmerged work, 1 with unsaved work$/
-    )
+    .toBeLessThanOrEqual(3)
   const state = await page.evaluate((ws) => window.cove.conductorGet(ws), made.ws)
   const left = state!.sessions.map((s) => s.title)
   expect(left).not.toContain(titles[0])
-  expect(left).toHaveLength(5)
+  expect(left).not.toContain(titles[1])
+  expect(left).not.toContain(titles[2])
+  for (const sess of state!.sessions) expect(sess.keptReason).toBeUndefined()
   const byTitle = Object.fromEntries(state!.sessions.map((s) => [s.title, s]))
-  expect(byTitle[titles[1]].keptReason).toBe('folder kept: unmerged work')
-  expect(byTitle[titles[2]].keptReason).toBe('folder kept: unsaved work')
-  // Worked in the project folder: never touched, and not nagged about (it may be the person's own chat).
-  expect(byTitle[titles[3]].keptReason).toBeUndefined()
-  expect(byTitle[titles[3]].removesInDays).toBeUndefined()
   expect(byTitle[titles[4]].removesInDays).toBe(25)
-  expect(byTitle[titles[4]].keptReason).toBeUndefined()
-
-  await expect(page.locator('.cr-when', { hasText: 'removes in 25 days' })).toBeVisible()
-  await expect(page.locator('.cr-when', { hasText: 'folder kept: unmerged work' })).toBeVisible()
+  await expect(page.locator('.cr-gone', { hasText: /deletes in 25 days/ })).toBeVisible()
+  await expect(page.locator('.cr-gone', { hasText: /kept/ })).toHaveCount(0)
   await expectCleanupStyled(page, 'Conductor view after the cleanup')
-
-  // 6. Keep the unmerged one for good; discard the dirty one on purpose. The project folder stays.
-  await notice
-    .locator('.cc-kept-row', { hasText: 'unmerged commit' })
-    .getByTestId('cleanup-keep')
-    .click()
-  await notice
-    .locator('.cc-kept-row', { hasText: 'uncommitted work' })
-    .getByTestId('cleanup-discard')
-    .click()
-  await notice.getByTestId('cleanup-discard-confirm').click()
-  await expect.poll(() => existsSync(folders.dirty), { timeout: 20_000 }).toBe(false)
-  expect(existsSync(folders.unmerged)).toBe(true)
-  expect(existsSync(proj)).toBe(true)
 
   // 7. The manual preview works with auto Off: at 7 days the agent closed 5 days ago is not in it.
   await page.evaluate(() => window.cove.conductorCleanupSetDays(0))
@@ -220,12 +199,10 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   expect(dryBy[titles[5]].safe).toBe(true)
   // The unmerged one was Kept by the person: no layer touches it, so it is not even listed.
   expect(dryBy[titles[1]]).toBeUndefined()
-  for (const f of Object.values(folders).filter((f) => f !== folders.clean && f !== folders.dirty))
-    expect(existsSync(f)).toBe(true)
+  for (const f of [folders.young, folders.fast]) expect(existsSync(f)).toBe(true)
   await page.evaluate(() => window.cove.conductorFoldersSet('now'))
   await expect.poll(() => existsSync(folders.fast), { timeout: 30_000 }).toBe(false)
   await expect.poll(() => existsSync(folders.young), { timeout: 30_000 }).toBe(false)
-  expect(existsSync(folders.unmerged)).toBe(true)
   expect(git(proj, 'branch', '--list', 'fast-one').trim()).toBe('')
   const after = await page.evaluate((ws) => window.cove.conductorGet(ws), made.ws)
   const fastOne = after!.sessions.find((s) => s.title === titles[5])!

@@ -83,6 +83,11 @@ export interface Deps {
   deleteChat: (chatId: string) => void
   /** After a folder went: forget what is cached about it. */
   forgetGit?: (cwd: string) => void
+  /**
+   * Saves what a closed agent's folder still holds to a rescue branch (and settings copies) so the
+   * folder can go with it. false: it could not be saved, so nothing is removed now (retried later).
+   */
+  rescue?: (c: Candidate) => Promise<boolean>
   /** The fast layer took this agent's folder (its work was merged then). */
   wasCleaned?: (chatId: string) => boolean
   /** The fast layer took the folder: the next message must cut a fresh one. */
@@ -491,8 +496,9 @@ export function candidates(
     .all() as Row[]
   const out: Candidate[] = []
   for (const r of rows) {
-    if (exempt.has(r.id) || r.pinned) continue
     const closed = r.conductorClosedAt != null
+    // Closed agents are never exempt (2026-12-09): no pin, no "keep" holds one back.
+    if (!closed && (exempt.has(r.id) || r.pinned)) continue
     const done = !closed && !!r.conductorSummary?.trim() && !isRunning(r.id)
     if (!closed && !done) continue
     if (!isDue(clockStart({ closedAt: r.conductorClosedAt, updatedAt: r.updatedAt }), days, now))
@@ -554,7 +560,7 @@ async function judge(
   const out: { c: Candidate; verdict: Verdict }[] = []
   for (const c of list) {
     const facts = await readFacts(c, { projects, cwds, stays, isRunning: deps.isRunning })
-    let verdict = judgeWorktree(facts)
+    let verdict = judgeWorktree(facts, c.state === 'closed')
     // A Done agent is only cleaned when its work is known to be merged: no folder to check, no go.
     // (Its folder already went in the fast layer, which only removes merged work: that is known.)
     if (c.state === 'done' && verdict.safe && !verdict.remove && !deps.wasCleaned?.(c.chatId))
@@ -653,40 +659,18 @@ export async function applyCleanup(
   for (const c of list) {
     // One at a time, so the app never waits on a long run.
     const [{ verdict }] = await judge(db, [c], deps)
-    if (!verdict.safe) {
-      if (c.state === 'closed')
-        result.kept.push({
-          chatId: c.chatId,
-          workspaceId: c.workspaceId,
-          title: c.title,
-          reason: verdict.reason
-        })
-      continue
-    }
+    // A closed agent is never shown as kept: what stops it now (a process in its folder, a failed
+    // save) is retried by the next run, and its card keeps reading its countdown.
+    if (!verdict.safe) continue
     let bytes = 0
     if (verdict.remove && c.cwd) {
+      if (verdict.rescue && !(await deps.rescue?.(c))) continue
       bytes = await deps.sizeOf(c.cwd)
       const rescue = rescueSuperagent(c.cwd, c.projectPath)
-      if (!rescue.ok) {
-        result.kept.push({
-          chatId: c.chatId,
-          workspaceId: c.workspaceId,
-          title: c.title,
-          reason: 'failed'
-        })
-        continue
-      }
+      if (!rescue.ok) continue
       writeHistory(db, c, true, now)
       const ok = await deps.removeCopy(c.projectPath, c.cwd)
-      if (!ok || existsSync(c.cwd)) {
-        result.kept.push({
-          chatId: c.chatId,
-          workspaceId: c.workspaceId,
-          title: c.title,
-          reason: 'failed'
-        })
-        continue
-      }
+      if (!ok || existsSync(c.cwd)) continue
       deps.forgetGit?.(c.cwd)
     } else {
       writeHistory(db, c, null, now)
@@ -908,7 +892,7 @@ export async function lookBulk(
   if (!allowed(c, deps))
     return { verdict: { safe: false, reason: 'outside-worktrees' }, facts: null }
   const facts = await readFacts(c, { ...ctx, isRunning: deps.isRunning })
-  const verdict = judgeWorktree(facts)
+  const verdict = judgeWorktree(facts, c.closedAt != null)
   return {
     verdict,
     facts,
@@ -1045,6 +1029,10 @@ export async function applyBulk(
     // A folder that is not the agent's own (the project's checkout, shared by every read-only agent)
     // is never removed, reset or cleaned, whatever the verdict said.
     if (sharesProjectFolder(c, ctx.projects) || keepFolder.has(c.chatId)) folder = false
+    if (folder && verdict.safe && verdict.rescue && !(await deps.rescue?.(c))) {
+      keep(c, 'failed')
+      continue
+    }
     if (folder) {
       if (
         !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
@@ -1352,6 +1340,8 @@ export async function applyFolderCleanup(
     let branch: string | null = null
     let rescued: string | null = null
     if (verdict.remove && c.cwd) {
+      // A closed agent's folder that still holds work: saved to a rescue branch first, else it stays now.
+      if (verdict.rescue && !(await deps.rescue?.(c))) continue
       bytes = await deps.sizeOf(c.cwd)
       branch = await branchOf(c.cwd)
       const r = rescueSuperagent(c.cwd, c.projectPath)

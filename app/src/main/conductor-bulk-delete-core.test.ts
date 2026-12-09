@@ -175,8 +175,8 @@ describe('refusal rules', () => {
   })
 
   it('unmerged commits need a tick, and are flagged', async () => {
-    const id = agent(worktree('ahead', true))
-    const p = await plan()
+    const id = agent(worktree('ahead', true), { closedDaysAgo: null })
+    const p = await plan({ kind: 'numbers', tickets: [101] } as BulkFilter)
     expect(p.items[0]).toMatchObject({ chatId: id, outcome: 'tick', reason: 'unmerged' })
     expect(p.items[0].flag).toContain('not on main')
   })
@@ -184,8 +184,8 @@ describe('refusal rules', () => {
   it('unsaved files need a tick', async () => {
     const wt = worktree('dirty')
     writeFileSync(join(wt, 'note.txt'), 'x')
-    const id = agent(wt)
-    expect((await plan()).items[0]).toMatchObject({ chatId: id, outcome: 'tick', reason: 'dirty' })
+    const id = agent(wt, { closedDaysAgo: null })
+    expect((await plan({ kind: 'numbers', tickets: [101] } as BulkFilter)).items[0]).toMatchObject({ chatId: id, outcome: 'tick', reason: 'dirty' })
   })
 
   it('a running agent is refused, even when listed by number', async () => {
@@ -214,11 +214,23 @@ describe('refusal rules', () => {
   })
 
   it('go first, then tick, then refused', async () => {
-    const ahead = agent(worktree('ahead2', true))
-    const ok = agent(null)
-    const busy = agent(null)
+    const ahead = agent(worktree('ahead2', true), { closedDaysAgo: null })
+    const ok = agent(null, { closedDaysAgo: null })
+    const busy = agent(null, { closedDaysAgo: null })
     running.add(busy)
-    expect((await plan()).items.map((i) => i.chatId)).toEqual([ok, ahead, busy])
+    expect((await plan({ kind: 'numbers', tickets: [101, 102, 103] })).items.map((i) => i.chatId)).toEqual([ok, ahead, busy])
+  })
+})
+
+describe('closed agents are never held back (2026-12-09)', () => {
+  it('a closed agent with unmerged commits or unsaved files goes without a tick, and nothing is flagged', async () => {
+    const a = agent(worktree('c-ahead', true))
+    const wt = worktree('c-dirty')
+    writeFileSync(join(wt, 'note.txt'), 'x')
+    const b = agent(wt)
+    const p = await plan()
+    expect(Object.fromEntries(p.items.map((i) => [i.chatId, i.outcome]))).toEqual({ [a]: 'go', [b]: 'go' })
+    expect(p.items.every((i) => !i.flag && !i.reason)).toBe(true)
   })
 })
 
@@ -236,7 +248,7 @@ describe('deleting', () => {
 
   it('keeps an unmerged one that was not ticked: folder, branch and record stay', async () => {
     const wt = worktree('ahead3', true)
-    const id = agent(wt)
+    const id = agent(wt, { closedDaysAgo: null })
     const r = await applyBulk(db, 'w1', [id], new Set(), deps())
     expect(r.removed).toEqual([])
     expect(r.kept).toMatchObject([{ chatId: id, reason: 'unmerged' }])
@@ -246,7 +258,7 @@ describe('deleting', () => {
 
   it('deletes an unmerged one that was ticked, folder and branch included', async () => {
     const wt = worktree('ahead4', true)
-    const id = agent(wt)
+    const id = agent(wt, { closedDaysAgo: null })
     const r = await applyBulk(db, 'w1', [id], new Set([id]), deps())
     expect(r.removed.map((x) => x.chatId)).toEqual([id])
     expect(existsSync(wt)).toBe(false)
@@ -462,8 +474,8 @@ describe('an agent with its own worktree', () => {
   it('unsaved work is held as before, and the card names the file', async () => {
     const wt = worktree('own-dirty')
     writeFileSync(join(wt, 'draft.md'), 'x')
-    const id = agent(wt)
-    const item = (await plan()).items[0]
+    const id = agent(wt, { closedDaysAgo: null })
+    const item = (await plan({ kind: 'numbers', tickets: [101] } as BulkFilter)).items[0]
     expect(item).toMatchObject({
       chatId: id,
       outcome: 'tick',

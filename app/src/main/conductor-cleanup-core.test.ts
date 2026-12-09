@@ -29,6 +29,7 @@ vi.mock('./store', () => ({
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 
 import { removeCopy } from './chat-copy'
+import { settleForClose } from './close-guard-core'
 import {
   applyCleanup,
   applyFolderCleanup,
@@ -64,6 +65,13 @@ const deps = (): Deps => ({
     removed.push(w)
     return removeCopy(p, w)
   },
+  rescue: async (c) =>
+    (
+      await settleForClose(
+        { cwd: c.cwd, projectPath: c.projectPath, title: c.title, ticket: c.ticket, reviewer: false },
+        { write: true }
+      )
+    ).verdict === 'close',
   deleteChat: (id) => {
     deleted.push(id)
     db.prepare('DELETE FROM chats WHERE id = ?').run(id)
@@ -195,90 +203,80 @@ describe('cleaning up an old closed agent', () => {
   })
 })
 
-describe('what is NEVER removed', () => {
-  async function kept(id: string, reason: string, wt: string | null): Promise<void> {
-    const r = await run()
-    expect(r.removed).toEqual([])
-    expect(r.kept).toEqual([expect.objectContaining({ chatId: id, reason })])
-    expect(deleted).toEqual([])
-    expect(removed).toEqual([])
-    if (wt) expect(existsSync(wt)).toBe(true)
-    expect(db.prepare('SELECT id FROM chats WHERE id = ?').get(id)).toBeTruthy()
-  }
+describe('a closed agent is ALWAYS removed at the end of its countdown (2026-12-09)', () => {
+  const branches = (): string => git(proj, 'branch', '--format=%(refname:short)')
 
-  it('a dirty tree (changed or untracked files)', async () => {
+  it('a dirty tree: saved to a rescue branch first, then folder and agent go; nothing "kept"', async () => {
     const wt = worktree('dirty')
     const id = agent(wt)
     writeFileSync(join(wt, 'wip.txt'), 'not committed')
-    await kept(id, 'dirty', wt)
+    const r = await run()
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(r.kept).toEqual([])
+    expect(existsSync(wt)).toBe(false)
+    expect(deleted).toEqual([id])
+    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    expect(git(proj, 'show', `${rescue}:wip.txt`)).toBe('not committed')
   })
 
-  it('a modified tracked file', async () => {
+  it('a modified tracked file is saved the same way', async () => {
     const wt = worktree('mod')
     const id = agent(wt)
     writeFileSync(join(wt, 'a.txt'), 'changed')
-    await kept(id, 'dirty', wt)
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([id])
+    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    expect(git(proj, 'show', `${rescue}:a.txt`)).toBe('changed')
   })
 
-  it('unmerged commits', async () => {
+  it('unmerged commits stay reachable on a rescue branch; the folder and agent go', async () => {
     const wt = worktree('ahead', true)
     const id = agent(wt)
-    await kept(id, 'unmerged', wt)
-    expect(git(proj, 'branch', '--list', 'ahead').trim()).toContain('ahead')
+    const r = await run()
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(r.kept).toEqual([])
+    expect(existsSync(wt)).toBe(false)
+    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    expect(git(proj, 'show', `${rescue}:ahead.txt`)).toBe('ahead')
   })
 
-  it("the project's own folder", async () => {
+  it('when the work cannot be saved the folder is not touched now and the next run tries again; never "kept"', async () => {
+    const wt = worktree('unsavable')
+    const id = agent(wt)
+    writeFileSync(join(wt, 'wip.txt'), 'x')
+    const d = { ...deps(), rescue: async () => false }
+    const r = await applyCleanup(db, 30, d, null)
+    expect(r.removed).toEqual([])
+    expect(r.kept).toEqual([])
+    expect(existsSync(wt)).toBe(true)
+    const again = await run()
+    expect(again.removed.map((x) => x.chatId)).toEqual([id])
+  })
+
+  it("the project's own folder: only the record goes, the folder is never touched", async () => {
     const id = agent(proj)
-    await kept(id, 'project-folder', proj)
+    const r = await run()
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(r.kept).toEqual([])
+    expect(removed).toEqual([])
+    expect(existsSync(proj)).toBe(true)
   })
 
-  it('a folder that holds a project, or sits above it', async () => {
+  it('a folder that holds a project, or sits above it: record only', async () => {
     const id = agent(root)
-    await kept(id, 'project-folder', root)
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([id])
+    expect(existsSync(root)).toBe(true)
   })
 
-  it('a folder some process works in', async () => {
-    const wt = worktree('busy')
-    const id = agent(wt)
-    busyCwds = [join(wt, 'sub')]
-    await kept(id, 'running', wt)
-  })
-
-  it('an agent that is still running', async () => {
-    const wt = worktree('alive')
-    const id = agent(wt)
-    running.add(id)
-    await kept(id, 'running', wt)
-  })
-
-  it('when it cannot look at the processes', async () => {
-    const wt = worktree('blind')
-    const id = agent(wt)
-    busyCwds = null
-    await kept(id, 'unknown', wt)
-  })
-
-  it('a worktree path outside .worktrees', async () => {
+  it('a worktree outside .worktrees or in another project: record only, folder untouched', async () => {
     const wt = join(root, 'elsewhere')
     git(proj, 'worktree', 'add', '-q', '-b', 'elsewhere', wt)
     const id = agent(wt)
-    await kept(id, 'outside-worktrees', wt)
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(true)
+    expect(removed).toEqual([])
   })
 
-  it("another project's .worktrees", async () => {
-    const other = join(root, 'other')
-    mkdirSync(other)
-    git(other, 'init', '-q', '-b', 'main')
-    writeFileSync(join(other, 'b'), 'b')
-    git(other, 'add', '.')
-    git(other, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'i')
-    const wt = join(other, '.worktrees', 'theirs')
-    git(other, 'worktree', 'add', '-q', '-b', 'theirs', wt)
-    const id = agent(wt)
-    await kept(id, 'outside-worktrees', wt)
-  })
-
-  it('a link in .worktrees (nothing behind it is followed)', async () => {
+  it('a link in .worktrees: record only, nothing behind the link is followed', async () => {
     const target = join(root, 'precious')
     mkdirSync(target)
     writeFileSync(join(target, 'keep.txt'), 'mine')
@@ -287,39 +285,47 @@ describe('what is NEVER removed', () => {
     symlinkSync(target, link)
     const id = agent(link)
     const r = await run()
-    expect(r.removed).toEqual([])
-    expect(r.kept[0]).toMatchObject({ chatId: id, reason: 'link' })
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
     expect(existsSync(join(target, 'keep.txt'))).toBe(true)
     expect(removed).toEqual([])
   })
 
-  it('a folder another chat that stays also uses', async () => {
+  it('a folder another chat that stays also uses: the record goes, the folder stays for that chat', async () => {
     const wt = worktree('shared')
     const id = agent(wt)
     agent(wt, { closedDaysAgo: 1 })
-    await kept(id, 'shared', wt)
+    expect((await run()).removed.map((x) => x.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(true)
   })
 
-  it('a folder that is not a git worktree at all', async () => {
-    const wt = join(proj, '.worktrees', 'plain')
-    mkdirSync(wt, { recursive: true })
-    writeFileSync(join(wt, 'x'), 'x')
-    const id = agent(wt)
-    await kept(id, 'unknown', wt)
-  })
-
-  it('a pinned agent, Main, and one the person chose to Keep are not even candidates', async () => {
+  it('a pinned agent and one the person chose to Keep are no exception once closed', async () => {
     const wt = worktree('pinned')
-    agent(wt, { pinned: 1 })
+    const p = agent(wt, { pinned: 1 })
     const wt2 = worktree('exempt')
     const ex = agent(wt2)
     const r = await applyCleanup(db, 30, deps(), null, new Set([ex]))
+    expect(r.removed.map((x) => x.chatId).sort()).toEqual([p, ex].sort())
+    expect(r.kept).toEqual([])
+  })
+})
+
+describe('what waits without being shown as kept', () => {
+  it('a folder some process works in, or a running agent: not removed now, no "kept" result', async () => {
+    const wt = worktree('busy')
+    agent(wt)
+    busyCwds = [join(wt, 'sub')]
+    const r = await run()
     expect(r.removed).toEqual([])
     expect(r.kept).toEqual([])
-    expect(existsSync(wt) && existsSync(wt2)).toBe(true)
+    expect(existsSync(wt)).toBe(true)
+    busyCwds = []
+    const alive = worktree('alive')
+    const id = agent(alive)
+    running.add(id)
+    expect((await run()).removed.map((x) => x.chatId)).not.toContain(id)
   })
 
-  it('a Done agent with unmerged work is left alone without a fuss', async () => {
+  it('a Done agent (not closed) with unmerged work is left alone without a fuss', async () => {
     const wt = worktree('done-ahead', true)
     agent(wt, { closedDaysAgo: null, idleDaysAgo: 60 })
     const r = await run()
@@ -328,16 +334,16 @@ describe('what is NEVER removed', () => {
     expect(existsSync(wt)).toBe(true)
   })
 
-  it('judges again at the moment of removal: a plan never authorises more than is safe now', async () => {
+  it('judges again at the moment of removal: work written after the preview is saved first, never lost', async () => {
     const wt = worktree('late')
     const id = agent(wt)
     const plan = await planCleanup(db, 30, deps())
     expect(plan[0].verdict.safe).toBe(true)
     writeFileSync(join(wt, 'surprise.txt'), 'written after the preview')
     const r = await run(30, [id])
-    expect(r.removed).toEqual([])
-    expect(r.kept[0].reason).toBe('dirty')
-    expect(existsSync(wt)).toBe(true)
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    const rescue = git(proj, 'branch', '--format=%(refname:short)').split('\n').find((b) => b.startsWith('rescue/'))!
+    expect(git(proj, 'show', `${rescue}:surprise.txt`)).toBe('written after the preview')
   })
 })
 
@@ -349,7 +355,7 @@ describe('the preview', () => {
     expect(plan.map((p) => [p.chatId, p.verdict.safe, p.bytes]).sort()).toEqual(
       [
         [ok, true, 1024 * 1024],
-        [bad, false, 1024 * 1024]
+        [bad, true, 1024 * 1024]
       ].sort()
     )
     expect(deleted).toEqual([])
@@ -358,7 +364,7 @@ describe('the preview', () => {
 })
 
 describe('a repo set (a folder of repos)', () => {
-  it('is not removed while a repo in it has uncommitted work', async () => {
+  it('a repo in it with uncommitted work is saved to a rescue branch, then the copy goes', async () => {
     const set = join(root, 'multi')
     mkdirSync(set)
     const repo = join(set, 'api')
@@ -374,9 +380,11 @@ describe('a repo set (a folder of repos)', () => {
     writeFileSync(join(wt, 'api', 'wip'), 'wip')
     const id = agent(wt)
     const r = await run()
-    expect(r.removed).toEqual([])
-    expect(r.kept[0]).toMatchObject({ chatId: id, reason: 'dirty' })
-    expect(existsSync(join(wt, 'api', 'wip'))).toBe(true)
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(r.kept).toEqual([])
+    expect(existsSync(wt)).toBe(false)
+    const rescue = git(repo, 'branch', '--format=%(refname:short)').split('\n').find((b) => b.startsWith('rescue/'))
+    expect(rescue).toBeTruthy()
   })
 })
 
@@ -509,39 +517,43 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     expect(existsSync(wt)).toBe(true)
   })
 
-  async function stays(id: string, wt: string, reason: string): Promise<void> {
-    const r = await folders()
-    expect(r.cleaned).toEqual([])
-    expect(r.kept).toEqual([expect.objectContaining({ chatId: id, reason })])
-    expect(existsSync(wt)).toBe(true)
-    expect(cwdOf(id)).toBe(wt)
-    expect(removed).toEqual([])
-  }
+  const rescueBranch = (): string | undefined =>
+    git(proj, 'branch', '--format=%(refname:short)').split('\n').find((x) => x.startsWith('rescue/'))
 
-  it('never: uncommitted changes ("kept: unsaved work")', async () => {
+  // 2026-12-09: a closed agent's folder always goes; what it holds is saved first.
+  it('uncommitted changes of a closed agent are saved to a rescue branch, then the folder goes', async () => {
     const wt = worktree('wip')
     const id = agent(wt, { closedDaysAgo: 0 })
     writeFileSync(join(wt, 'a.txt'), 'edited')
-    await stays(id, wt, 'dirty')
+    const r = await folders()
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(r.kept).toEqual([])
+    expect(existsSync(wt)).toBe(false)
+    expect(git(proj, 'show', `${rescueBranch()}:a.txt`)).toBe('edited')
   })
 
-  it('never: an ignored file that is not rebuildable (a .env)', async () => {
+  it('an ignored file that is not rebuildable (a .env) is copied into the project, then the folder goes', async () => {
     const wt = worktree('env')
     const id = agent(wt, { closedDaysAgo: 0 })
-    writeFileSync(join(wt, '.git-info-exclude-test'), '')
     const ex = join(git(wt, 'rev-parse', '--git-common-dir').trim(), 'info', 'exclude')
-    writeFileSync(ex, readFileSync(ex, 'utf8') + '\n.env\n.git-info-exclude-test\n')
+    writeFileSync(ex, readFileSync(ex, 'utf8') + '\n.env\n')
     writeFileSync(join(wt, '.env'), 'SECRET=1')
-    await stays(id, wt, 'dirty')
+    const r = await folders()
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
+    expect(readFileSync(join(proj, '.superagent', 'from-agents', 'env-unsaved', '.env'), 'utf8')).toBe('SECRET=1')
   })
 
-  it('never: commits not in main', async () => {
+  it('commits not in main stay on a rescue branch; the folder goes', async () => {
     const wt = worktree('ahead-one', true)
     const id = agent(wt, { closedDaysAgo: 0 })
-    await stays(id, wt, 'unmerged')
+    const r = await folders()
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
+    expect(git(proj, 'show', `${rescueBranch()}:ahead-one.txt`)).toBe('ahead-one')
   })
 
-  it("ignored files the repo's .gitignore documents as compiled go; an undocumented one stays", async () => {
+  it("ignored files the repo's .gitignore documents as compiled go; an undocumented one is saved, then goes", async () => {
     writeFileSync(join(proj, '.gitignore'), '# compiled by build.sh\nbin/tool\n\nlocal.txt\n')
     git(proj, 'add', '.gitignore')
     git(proj, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'ignore')
@@ -553,9 +565,9 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     writeFileSync(join(mine, 'local.txt'), 'something of mine')
     const b = agent(mine, { closedDaysAgo: 0 })
     const r = await folders()
-    expect(r.cleaned.map((c) => c.chatId)).toEqual([a])
-    expect(r.kept).toEqual([expect.objectContaining({ chatId: b, reason: 'dirty' })])
-    expect(existsSync(join(mine, 'local.txt'))).toBe(true)
+    expect(r.cleaned.map((c) => c.chatId).sort()).toEqual([a, b].sort())
+    expect(r.kept).toEqual([])
+    expect(readFileSync(join(proj, '.superagent', 'from-agents', 'mine-unsaved', 'local.txt'), 'utf8')).toBe('something of mine')
   })
 
   it('a commit landed by a rebase/cherry-pick counts as merged', async () => {
@@ -567,27 +579,29 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     expect((await folders()).cleaned.map((c) => c.chatId)).toEqual([id])
   })
 
-  it('never: a process working in it', async () => {
+  it('a process working in it: not touched now, never reported as kept', async () => {
     const wt = worktree('lsof')
     const id = agent(wt, { closedDaysAgo: 0 })
     busyCwds = [wt]
-    await stays(id, wt, 'running')
+    const r = await folders()
+    expect(r.cleaned).toEqual([])
+    expect(existsSync(wt)).toBe(true)
+    expect(cwdOf(id)).toBe(wt)
+    expect(removed).toEqual([])
   })
 
-  it("never: the project's own folder, a link, or a folder outside .worktrees", async () => {
-    const a = agent(proj, { closedDaysAgo: 0 })
+  it("the project's own folder, a link, or a folder outside .worktrees: never removed or touched", async () => {
+    agent(proj, { closedDaysAgo: 0 })
     const target = join(root, 'mine')
     mkdirSync(target)
     mkdirSync(join(proj, '.worktrees'), { recursive: true })
     symlinkSync(target, join(proj, '.worktrees', 'ln'))
-    const b = agent(join(proj, '.worktrees', 'ln'), { closedDaysAgo: 0 })
+    agent(join(proj, '.worktrees', 'ln'), { closedDaysAgo: 0 })
     const out = join(root, 'out-wt')
     git(proj, 'worktree', 'add', '-q', '-b', 'out-wt', out)
-    const c = agent(out, { closedDaysAgo: 0 })
+    agent(out, { closedDaysAgo: 0 })
     const r = await folders()
-    expect(r.cleaned).toEqual([])
-    const why = Object.fromEntries(r.kept.map((k) => [k.chatId, k.reason]))
-    expect(why).toEqual({ [a]: 'project-folder', [b]: 'link', [c]: 'outside-worktrees' })
+    expect(r.kept).toEqual([])
     expect(existsSync(proj) && existsSync(target) && existsSync(out)).toBe(true)
     expect(removed).toEqual([])
   })
@@ -615,7 +629,7 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     const plan = await planFolders(db, null, deps())
     expect(Object.fromEntries(plan.map((p) => [p.chatId, p.verdict.safe]))).toEqual({
       [ok]: true,
-      [bad]: false
+      [bad]: true
     })
     expect(removed).toEqual([])
     expect(detached).toEqual([])

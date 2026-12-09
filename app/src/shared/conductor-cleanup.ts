@@ -397,6 +397,11 @@ export type Verdict =
   | {
       safe: true
       /** There is a folder to remove (false: only the record goes). */ remove: boolean
+      /**
+       * Closed agents only (2026-12-09): its folder still holds work, so it is saved to a rescue
+       * branch first, then the folder goes with the agent. Nothing in Closed is ever "kept".
+       */
+      rescue?: boolean
     }
   | { safe: false; reason: RefuseReason }
 
@@ -425,7 +430,19 @@ export const keptLabel = (r: RefuseReason): string =>
  * May this agent's folder and branch be removed? Every doubt refuses. The order is the order of
  * seriousness, so the reason shown is the worst one.
  */
-export function judgeWorktree(f: WorktreeFacts): Verdict {
+export function judgeWorktree(f: WorktreeFacts, closed = false): Verdict {
+  // 2026-12-09, "the one in closed should all be automatically deleted, no kept state is allowed in
+  // closed": a closed agent always goes at its countdown. What it still holds is saved to a rescue
+  // branch first (`rescue`); a folder that is not its own copy is never touched (only the record goes).
+  if (closed) {
+    if (f.isProjectFolder || f.path == null) return { safe: true, remove: false }
+    if (!f.exists) return f.running ? { safe: false, reason: 'running' } : { safe: true, remove: false }
+    if (!f.inWorktreesDir || !f.belongsToProject || f.isLink || f.resolved == null)
+      return { safe: true, remove: false }
+    if (f.running !== false) return { safe: false, reason: f.running ? 'running' : 'unknown' }
+    if (f.sharedWithOther) return { safe: true, remove: false }
+    return { safe: true, remove: true, ...(f.dirty === false && f.merged === true ? {} : { rescue: true }) }
+  }
   // The user's own folder: never removed, whatever else is true of it.
   if (f.isProjectFolder) return { safe: false, reason: 'project-folder' }
   if (f.path == null) return { safe: true, remove: false }

@@ -232,15 +232,19 @@ describe('every closed card says something while auto-delete is on', () => {
     h.getDb.mockImplementation(() => db(false))
     expect(cardInfo('a', now - 40 * day, now - 50 * day, null).deletesAt).toBeLessThan(now)
   })
-  it('pinned, kept by the person, and working in the project folder say why they stay', () => {
+  it('a closed card reads only its countdown: pinned, kept by the person, in the project folder, or holding work', () => {
     h.getDb.mockImplementation(() => db(true))
-    expect(cardInfo('a', now - day, now, null).keptReason).toBe('kept: pinned')
+    const pinned = cardInfo('a', now - day, now, null)
+    expect(pinned.keptReason).toBeUndefined()
+    expect(pinned.removesInDays).toBeGreaterThan(0)
     h.getDb.mockImplementation(() => db(false))
-    expect(cardInfo('a', now - day, now, '/Users/x/project').keptReason).toBe(
-      'kept: works in your project folder'
-    )
+    const inProject = cardInfo('a', now - day, now, '/Users/x/project')
+    expect(inProject.keptReason).toBeUndefined()
+    expect(inProject.deletesAt).toBeGreaterThan(now)
     keepForever('a')
-    expect(cardInfo('a', now - day, now, null).keptReason).toBe('kept: you chose to keep it')
+    const kept = cardInfo('a', now - day, now, null)
+    expect(kept.keptReason).toBeUndefined()
+    expect(kept.deletesAt).toBeGreaterThan(now)
   })
   it('Off keeps no word', () => {
     h.kv.set('conductor.cleanupDays', '0')

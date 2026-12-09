@@ -155,8 +155,9 @@ test('real data: closed agents say when they are deleted', async () => {
       for (const c of on) {
         expect(c.meta, `${c.title} has no word`).not.toBe('')
         expect(c.seen, `${c.title}: "${c.meta}" is not visible`).toBe(true)
-        const n = [/deletes |waits for your OK/.test(c.meta), /kept: /.test(c.meta)].filter(Boolean)
-        expect(n.length, `${c.title}: ${c.meta}`).toBeLessThanOrEqual(1)
+        // 2026-12-09: a closed card reads only its countdown, never a "kept" word of any kind.
+        expect(c.meta, `${c.title}: ${c.meta}`).toMatch(/^(deletes |waits for your OK)/)
+        expect(c.meta, c.title).not.toMatch(/kept/i)
       }
       // The same words the main process computes from its own rule.
       const state = await page.evaluate((w) => window.cove.conductorGet(w), wsId)

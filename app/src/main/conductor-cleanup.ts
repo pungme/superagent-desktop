@@ -60,7 +60,6 @@ import {
   folderGraceMs,
   formatBytes,
   keptLabel,
-  REFUSE_LABEL,
   normalizeDays,
   normalizeFolderChoice,
   type ConductorFolderItem,
@@ -322,6 +321,18 @@ function realDeps(measure: boolean): Deps {
     },
     deleteChat,
     forgetGit,
+    // A closed agent's folder that still holds work: committed to a rescue branch, settings copied,
+    // before the folder goes with the agent (never in a test instance, never outside a sandbox).
+    rescue: async (c) => {
+      if (off() || !c.cwd || (allowPath && !(allowPath(c.cwd) && allowPath(c.projectPath)))) return false
+      const { settleForClose } = await import('./close-guard-core')
+      const r = await settleForClose(
+        { cwd: c.cwd, projectPath: c.projectPath, title: c.title, ticket: c.ticket, reviewer: false },
+        { write: true }
+      ).catch(() => null)
+      logLine(`rescue before delete ${c.cwd}: ${r?.verdict ?? 'error'} ${r?.words ?? ''}`)
+      return r?.verdict === 'close'
+    },
     wasCleaned: (id) => !!read().folderGone[id],
     detached: (id) => {
       // The next message, from the window or the phone, cuts a fresh folder from main.
@@ -355,41 +366,17 @@ const toPreview = (i: PlanItem): PreviewItem => ({
 
 let running = false
 
-function titleOf(chatId: string): string {
-  const r = getDb().prepare('SELECT title FROM chats WHERE id = ?').get(chatId) as
-    { title: string | null } | undefined
-  return r?.title ?? ''
-}
-
-function stillClosed(chatId: string): boolean {
-  const r = getDb().prepare('SELECT conductorClosedAt AS c FROM chats WHERE id = ?').get(chatId) as
-    { c: number | null } | undefined
-  return r?.c != null
-}
-
 export function cleanupView(workspaceId: string): CleanupView {
   const s = read()
   return {
     days: cleanupDays(),
     first: s.first,
     proposal: s.proposal,
-    keptNotice: Object.entries(s.kept)
-      .filter(([id, k]) => !k.told && stillClosed(id))
-      .map(([chatId, k]) => ({
-        chatId,
-        workspaceId: k.workspaceId,
-        title: titleOf(chatId),
-        label: keptLabel(k.reason)
-      })),
+    // Nothing in Closed is ever kept (2026-12-09): no banner about kept agents.
+    keptNotice: [],
     line: s.lines[workspaceId]?.text ?? null,
     running
   }
-}
-
-function isPinned(chatId: string): boolean {
-  const r = getDb().prepare('SELECT pinned AS p FROM chats WHERE id = ?').get(chatId) as
-    { p: number | null } | undefined
-  return !!r?.p
 }
 
 /** Closed cards: "deletes in N days", or why it is kept. Absent when auto is Off. */
@@ -401,30 +388,17 @@ export function cardInfo(
 ): { removesInDays?: number; deletesAt?: number; keptReason?: string; folderGone?: boolean } {
   const s = read()
   const gone = s.folderGone[chatId] ? { folderGone: true } : {}
-  const k = s.kept[chatId]
-  if (k && closedAt != null) return { keptReason: keptLabel(k.reason), ...gone }
-  // The fast layer kept its folder: shown on a finished agent, closed or Done.
-  const fk = s.folderKept[chatId]
-  const folder = fk ? { keptReason: keptLabel(fk) } : {}
   const days = cleanupRule().days
   // Off keeps no word: nothing is deleted by itself. Not closed: no word of this kind.
-  if (days <= 0 || closedAt == null) return { ...folder, ...gone }
-  // Every closed card says something (2026-12-04: a list of silent cards looked broken). The runs
-  // skip these agents (`candidates`, `judgeWorktree`), so the word says why, never a countdown.
-  const stays = (reason: string): ReturnType<typeof cardInfo> => ({
-    ...folder,
-    keptReason: `kept: ${reason}`,
-    ...gone
-  })
-  if (s.exempt.includes(chatId)) return stays('you chose to keep it')
-  if (isPinned(chatId)) return stays('pinned')
-  // Working somewhere that is not a copy of its own: the record may go, never that folder.
-  if (cwd && !cwd.includes('/.worktrees/')) return stays(REFUSE_LABEL['project-folder'])
+  if (days <= 0 || closedAt == null) return { ...gone }
+  // 2026-12-09, "no 'kept' state is allowed in closed": a closed card reads only its countdown. No pin,
+  // no "keep", no unsaved or unmerged work holds it back (such an agent is never closed: it stays open
+  // as Not finished); its folder is saved to a rescue branch and goes with it.
+  void cwd
   const start = clockStart({ closedAt, updatedAt })
   return {
     removesInDays: daysLeft(start, days, Date.now()),
     deletesAt: deletesAt(start, days),
-    ...folder,
     ...gone
   }
 }
