@@ -228,6 +228,8 @@ import { accountForChat, isLimitReply, listAccounts, setFollowProbe } from './ac
 import { setAttachmentSink } from './attachment-log'
 import { judgeIdle } from '../shared/conductor-keepgoing'
 import { projectRepos, refreshShip, shipOf, shipStale } from './ship-facts'
+import { refreshUnreleased, unreleasedOf } from './release-overview'
+import { unreleasedBlock } from '../shared/release-overview'
 import {
   WAIT_TICK_MS,
   checkWaits,
@@ -3929,6 +3931,16 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     if (g.branch)
       git = `Project git: ${g.branch}${g.files?.length ? `, ${g.files.length} file(s) changed against main` : ', nothing changed against main'}.`
   }
+  // What is on main but in no build yet: read in the background, never in front of this message.
+  let unreleased: string | undefined
+  if (ws?.path) {
+    try {
+      refreshUnreleased(ws.path)
+      unreleased = unreleasedBlock(unreleasedOf(ws.path)) || undefined
+    } catch {
+      // a help, never a blocker
+    }
+  }
   let todos: string[] = []
   try {
     todos = openCardsFor(info.workspaceId)
@@ -3963,6 +3975,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
     groups: groupLines,
     load,
     git,
+    unreleased,
     todos,
     message,
     memory: recall(getDb(), info.workspaceId, { limit: 500 }),

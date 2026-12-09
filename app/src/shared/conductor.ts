@@ -608,6 +608,11 @@ export const JUDGEMENT_PROMPT = [
     'routing receipts to one short line ("Sent to #182 Agents layout."), and never repeat what the ' +
     'cards already show. When a heartbeat, watch or reminder leaves nothing new for the person, your ' +
     'whole reply is exactly [quiet]: no "Nothing new", no recap of what still waits (the app hides it).',
+  'Not released yet. When the state block has a NOT RELEASED YET list (work on main that no build ' +
+    'holds), raise it with the person once per set: one ask block, one line ("superagent-ios: 3 ' +
+    'commits since TestFlight 240: …. Release a beta?"), options Release a beta / Not yet. Never ' +
+    'release, tag or bump a version without their yes (the safety floor stands), a beta unless they ' +
+    'say stable. Do not ask while a release is already running, and not again until the list changes.',
   'Finish reports. A "[Superagent] Finished:" message means agents you started ended a turn with a ' +
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +

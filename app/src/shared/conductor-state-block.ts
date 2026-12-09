@@ -52,6 +52,8 @@ export interface StateBlockInput {
   liveRecordKeys?: Set<string>
   promises?: string
   watches?: string
+  /** What is on main but in no build yet (shared/release-overview.ts `unreleasedBlock`); '' for none. */
+  unreleased?: string
   /** Waits that already happened or can no longer happen (main/conductor-waits.ts), one line each. */
   staleWaits?: string[]
   /** Saved picture lines that still exist, newest last. */
@@ -263,6 +265,15 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
   }
 
   if (input.git) parts.push(input.git)
+  // Not released yet: whole when new or changed, else one line (it was asked about already).
+  if (input.unreleased)
+    parts.push(
+      maybe(
+        'unreleased',
+        input.unreleased,
+        'Not released yet: unchanged since your last message (already raised; ask again only when the list changes).'
+      )
+    )
   // What changes from message to message comes last, nearest the message itself.
   parts.push(input.manifest)
   // Custom groups in the agents list (shared/agent-groups.ts): small, so always whole.
