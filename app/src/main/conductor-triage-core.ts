@@ -410,7 +410,7 @@ async function triageOne(
   deps: Deps,
   opts: TriageOptions
 ): Promise<TriageItem> {
-  const look = await lookBulk(db, c, ctx, deps)
+  const look = await lookBulk(db, c, ctx, deps, true)
   const v = look.verdict
   if (v.safe) return item(c, 'clear', 'Nothing is lost.')
   if (v.reason === 'running') return item(c, 'keep', keepWords('running'))

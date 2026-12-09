@@ -873,7 +873,9 @@ export async function lookBulk(
   db: Db,
   c: BulkCandidate,
   ctx: BulkCtx,
-  deps: Deps
+  deps: Deps,
+  /** The triage (conductor_triage) saves work itself and needs to SEE it: judged as an open agent. */
+  plain = false
 ): Promise<BulkLook> {
   // Running beats everything, a folder or not.
   if (deps.isRunning(c.chatId)) return { verdict: { safe: false, reason: 'running' }, facts: null }
@@ -892,7 +894,7 @@ export async function lookBulk(
   if (!allowed(c, deps))
     return { verdict: { safe: false, reason: 'outside-worktrees' }, facts: null }
   const facts = await readFacts(c, { ...ctx, isRunning: deps.isRunning })
-  const verdict = judgeWorktree(facts, c.closedAt != null)
+  const verdict = judgeWorktree(facts, c.closedAt != null && !plain)
   return {
     verdict,
     facts,
