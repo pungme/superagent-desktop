@@ -165,7 +165,7 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   await expect(page.locator('.cc-kept-row')).toHaveCount(2)
   const notice = page.getByTestId('cleanup-kept')
   await expect(notice).toBeVisible()
-  await expect(notice).toContainText('kept: unmerged work')
+  await expect(notice).toContainText('folder kept: unmerged work')
   await expect(notice.getByRole('button', { name: 'Review' }).first()).toBeVisible()
   await expect(notice.getByRole('button', { name: 'Discard' }).first()).toBeVisible()
   await expect(notice.getByRole('button', { name: 'Keep' }).first()).toBeVisible()
@@ -182,8 +182,8 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   expect(left).not.toContain(titles[0])
   expect(left).toHaveLength(5)
   const byTitle = Object.fromEntries(state!.sessions.map((s) => [s.title, s]))
-  expect(byTitle[titles[1]].keptReason).toBe('kept: unmerged work')
-  expect(byTitle[titles[2]].keptReason).toBe('kept: unsaved work')
+  expect(byTitle[titles[1]].keptReason).toBe('folder kept: unmerged work')
+  expect(byTitle[titles[2]].keptReason).toBe('folder kept: unsaved work')
   // Worked in the project folder: never touched, and not nagged about (it may be the person's own chat).
   expect(byTitle[titles[3]].keptReason).toBeUndefined()
   expect(byTitle[titles[3]].removesInDays).toBeUndefined()
@@ -191,7 +191,7 @@ test('old closed agents: asked first, only the safe one goes, the rest are kept 
   expect(byTitle[titles[4]].keptReason).toBeUndefined()
 
   await expect(page.locator('.cr-when', { hasText: 'removes in 25 days' })).toBeVisible()
-  await expect(page.locator('.cr-when', { hasText: 'kept: unmerged work' })).toBeVisible()
+  await expect(page.locator('.cr-when', { hasText: 'folder kept: unmerged work' })).toBeVisible()
   await expectCleanupStyled(page, 'Conductor view after the cleanup')
 
   // 6. Keep the unmerged one for good; discard the dirty one on purpose. The project folder stays.

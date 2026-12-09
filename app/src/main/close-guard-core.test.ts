@@ -251,3 +251,76 @@ describe('the words', () => {
     )
   })
 })
+
+describe('strict: work of its own keeps the agent open and writes nothing (2026-12-09)', () => {
+  const strict = { write: true, strict: true }
+
+  it('uncommitted edits: keep, kind unsaved, the one line names the repo, nothing saved or committed', async () => {
+    const wt = copy('s-edits')
+    writeFileSync(join(wt, 'a.txt'), 'changed\n')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.verdict).toBe('keep')
+    expect(s.kept).toBe('unsaved')
+    expect(s.words).toMatch(/^Not finished: unsaved work \(/)
+    expect(git(wt, 'status', '--porcelain')).toMatch(/a\.txt/)
+    expect(branches().filter((b) => b.startsWith('rescue'))).toEqual([])
+  })
+
+  it('a new file that is not junk or a picture: keep', async () => {
+    const wt = copy('s-new')
+    writeFileSync(join(wt, 'notes-for-later.md'), 'half a plan\n')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.kept).toBe('unsaved')
+    expect(existsSync(join(wt, 'notes-for-later.md'))).toBe(true)
+  })
+
+  it('commits not on main: keep, kind unmerged', async () => {
+    const wt = copy('s-ahead')
+    writeFileSync(join(wt, 'b.txt'), 'b\n')
+    commit(wt, 'mine')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.verdict).toBe('keep')
+    expect(s.kept).toBe('unmerged')
+    expect(s.words).toMatch(/^Not finished: unmerged work/)
+  })
+
+  it('a settings file that differs from the project\'s own: keep; the same as the project\'s: closes', async () => {
+    const wt = copy('s-env')
+    writeFileSync(join(wt, '.env'), 'KEY=2\n')
+    expect((await settleForClose(target(wt), strict)).kept).toBe('unsaved')
+    writeFileSync(join(wt, '.env'), 'KEY=1\n')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.verdict).toBe('close')
+  })
+
+  it('what the copy only inherited from the project\'s own edits is not the agent\'s work', async () => {
+    writeFileSync(join(proj, 'a.txt'), 'the project folder edit\n')
+    const wt = copy('s-inherited')
+    writeFileSync(join(wt, 'a.txt'), 'the project folder edit\n')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.verdict).toBe('close')
+  })
+
+  it('junk and pictures alone still settle and close', async () => {
+    const wt = copy('s-junk')
+    writeFileSync(join(wt, 'run.log'), 'x\n')
+    writeFileSync(join(wt, 'shot.png'), 'png\n')
+    const s = await settleForClose(target(wt), strict)
+    expect(s.verdict).toBe('close')
+    expect(s.acted).toBe(true)
+  })
+
+  it('a folder that cannot be read still asks (never closes)', async () => {
+    const wt = copy('s-merge')
+    writeFileSync(join(wt, 'a.txt'), 'theirs\n')
+    commit(wt, 'theirs')
+    writeFileSync(join(proj, 'a.txt'), 'ours\n')
+    commit(proj, 'ours')
+    try {
+      git(wt, '-c', 'user.email=t@t', '-c', 'user.name=t', 'merge', 'main')
+    } catch {
+      // the conflict is the point
+    }
+    expect((await settleForClose(target(wt), strict)).verdict).toBe('ask')
+  })
+})

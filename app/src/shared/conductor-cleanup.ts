@@ -414,7 +414,12 @@ export const REFUSE_LABEL: Record<RefuseReason, string> = {
 }
 
 /** The label on a kept agent's card: "kept: unmerged work". */
-export const keptLabel = (r: RefuseReason): string => `kept: ${REFUSE_LABEL[r]}`
+export const keptLabel = (r: RefuseReason): string =>
+  // 2026-12-09: "kept: unsaved work" on a Closed card read as "closed with unsaved work". It only says
+  // the clean-up kept the agent's FOLDER; the agent itself is a closed record (Reopen brings it back).
+  r === 'dirty' || r === 'unmerged' || r === 'edited-shared'
+    ? `folder kept: ${REFUSE_LABEL[r]}`
+    : `kept: ${REFUSE_LABEL[r]}`
 
 /**
  * May this agent's folder and branch be removed? Every doubt refuses. The order is the order of

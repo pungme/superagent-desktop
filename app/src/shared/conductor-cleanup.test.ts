@@ -167,7 +167,7 @@ describe('judging a worktree: every unsafe case refuses', () => {
     })
   })
   it('labels what is kept', () => {
-    expect(keptLabel('unmerged')).toBe('kept: unmerged work')
+    expect(keptLabel('unmerged')).toBe('folder kept: unmerged work')
   })
 })
 

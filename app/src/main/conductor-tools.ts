@@ -253,6 +253,9 @@ import {
   RECHECK_AFTER_MS,
   closeAskNotice,
   closeQuestion,
+  closeAnywayConfirm,
+  isNotFinishedNote,
+  type KeptKind,
   type AskWhy,
   type CloseSettle
 } from '../shared/close-guard'
@@ -801,14 +804,97 @@ let closeWrite: (cwd: string) => boolean = () => false
 export function setCloseGuardWrite(fn: (cwd: string) => boolean): void {
   closeWrite = fn
 }
+/**
+ * The person's confirm before closing an agent that still holds work (a native dialog from index.ts).
+ * Unset (unit tests, a quiet test run): not confirmed, so the agent stays open.
+ */
+let confirmCloseProbe: (c: { title: string; detail: string; keep: string; close: string }) => Promise<boolean> =
+  async () => false
+export function setConfirmCloseProbe(
+  fn: (c: { title: string; detail: string; keep: string; close: string }) => Promise<boolean>
+): void {
+  confirmCloseProbe = fn
+}
+function nameOfChat(chatId: string): string {
+  const r = getDb().prepare('SELECT title, ticketNumber t FROM chats WHERE id = ?').get(chatId) as
+    | { title: string | null; t: number | null }
+    | undefined
+  return r ? `${r.t != null ? `#${r.t} ` : ''}${r.title || 'this agent'}`.trim() : 'this agent'
+}
 /** One settle per agent at a time; a folder that could not be settled is left alone a while. */
 const settling = new Map<string, Promise<CloseSettle>>()
 const unsettledAt = new Map<string, number>()
+/** When a "Not finished" agent was last looked at for release. */
+const releaseLooked = new Map<string, number>()
 
 function closeGuardLog(chatId: string, what: string): void {
   void import('./agent-log')
     .then(({ agentLog }) => agentLog('close-guard', chatId.slice(0, 8), what))
     .catch(() => undefined)
+}
+
+/**
+ * "Not finished: unsaved work (…)" on the card of an agent the close gate kept open (the card's own
+ * Not finished mark, written by Conductor, so it also keeps the auto-close away). A later clean look
+ * takes it off again (`releaseNotFinished`); the agent's next turn clears it like any mark.
+ */
+export function markNotFinished(chatId: string, words: string): void {
+  try {
+    const db = getDb()
+    const cur = getHandMark(db, chatId)
+    // A mark the person set stays theirs.
+    if (cur && cur.by === 'person') return
+    if (cur && cur.by === 'conductor' && cur.note === words) return
+    setHandState(chatId, 'idle', 'conductor', words, 'kept open: work of its own is left')
+    const ws = conductorOfWorker(db, chatId)?.workspaceId
+    if (ws) broadcastToWindows('conductor:changed', { workspaceId: ws })
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+
+/** The work is saved or merged now: the card's guard note goes, and the agent is judged again. */
+export function releaseNotFinished(chatId: string): void {
+  try {
+    const db = getDb()
+    const cur = getHandMark(db, chatId)
+    if (!cur || cur.by !== 'conductor' || !isNotFinishedNote(cur.note)) return
+    unsettledAt.delete(chatId)
+    const j = judgeLatest(chatId)
+    setState(db, chatId, { state: j.state, why: j.why, by: 'agent', version: STATE_RULES_VERSION })
+    const ws = conductorOfWorker(db, chatId)?.workspaceId
+    if (ws) broadcastToWindows('conductor:changed', { workspaceId: ws })
+  } catch {
+    // the store is gone (quitting)
+  }
+}
+
+/** What an agent still holds that closing would leave behind, read now (nothing is written); null = nothing. */
+export async function heldWork(
+  chatId: string
+): Promise<{ kind: KeptKind; reason: string; words: string } | null> {
+  const row = getDb()
+    .prepare(
+      `SELECT c.cwd, c.title, c.ticketNumber AS ticket, c.conductorReviewOf AS reviewOf, w.path AS projectPath
+         FROM chats c LEFT JOIN workspaces w ON w.id = c.workspaceId WHERE c.id = ?`
+    )
+    .get(chatId) as
+    | { cwd: string | null; title: string | null; ticket: number | null; reviewOf: string | null; projectPath: string | null }
+    | undefined
+  if (!row) return null
+  const cwd = (getChat(chatId)?.cwd ?? row.cwd) || null
+  const s = await settleForClose(
+    {
+      cwd,
+      projectPath: row.projectPath ?? '',
+      title: row.title ?? '',
+      ticket: row.ticket,
+      reviewer: !!row.reviewOf || /^review\s*:/i.test(row.title ?? '')
+    },
+    { write: false, strict: true }
+  ).catch(() => null)
+  if (!s?.kept) return null
+  return { kind: s.kept, reason: s.details[0] ?? '', words: s.words }
 }
 
 /**
@@ -860,7 +946,7 @@ export async function closeIfSafe(
         ticket: row.ticket,
         reviewer: !!row.reviewOf || /^review\s*:/i.test(row.title ?? '')
       },
-      { write: !!cwd && closeWrite(cwd) }
+      { write: !!cwd && closeWrite(cwd), strict: true }
     ).finally(() => settling.delete(chatId))
   settling.set(chatId, run)
   const s = await run
@@ -883,6 +969,8 @@ export async function closeIfSafe(
   }
   unsettledAt.set(chatId, now)
   closeGuardLog(chatId, `${s.verdict}: ${s.words} ${s.details.join(' | ')}`)
+  // Real work of its own is left: the agent stays open and its card says so, in one line.
+  if (s.verdict === 'keep' && s.kept) markNotFinished(chatId, s.words)
   if (s.verdict === 'ask' && !opts.quietAsk) void askAboutUnsaved(chatId, row.ws, s)
   return s
 }
@@ -927,6 +1015,14 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
     if (!info) continue
     promoteReadyDone(w.id)
     const rowsOfProject = listSessions(db, w.id, { includeClosed: true })
+    // An agent kept open as "Not finished: unsaved work" is looked at again now and then: once its
+    // work is saved or merged the note goes and it is judged like any other (it may close then).
+    for (const r of rowsOfProject) {
+      if (r.closedAt != null || r.saved?.by !== 'conductor' || !isNotFinishedNote(r.saved.note)) continue
+      if (activeNow(r.chatId) || now - (releaseLooked.get(r.chatId) ?? 0) < RECHECK_AFTER_MS) continue
+      releaseLooked.set(r.chatId, now)
+      if (!(await heldWork(r.chatId))) releaseNotFinished(r.chatId)
+    }
     for (const r of rowsOfProject) {
       if (r.closedAt != null) continue
       if (r.saved?.state !== 'done') continue
@@ -4685,6 +4781,26 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
               : `Could not read ${label}'s git state, so it is not closed. If its work is safe, close it with how 'keep'; otherwise ask the person.`,
           true
         )
+      // 2026-12-09: Main never closes an agent that still holds work of its own (edits, or commits not
+      // on main) on its own say. `keep` and `discard` close it only after the person's own "Close it".
+      const personsGo = unsaved_ok === true && !!mainId && personAskedCloseNow(mainId)
+      if (how === 'discard' && !personsGo)
+        return said(
+          `Not closed: discard throws the work away, so it needs the person's own "Close it" first.`,
+          true,
+          s.chatId
+        )
+      if (how !== 'merge' && !personsGo && chat?.cwd && existsSync(chat.cwd)) {
+        const held = await heldWork(s.chatId)
+        if (held) {
+          const q = closeAnywayConfirm(label, held.kind, held.reason)
+          return said(
+            `Not closed: ${held.words}. Ask the person exactly this, as an ask block, and only on "Close anyway" call this again with unsaved_ok: true:\n${JSON.stringify({ question: `${q.title} ${q.detail}`, multiple: false, options: [{ label: q.keep, hint: 'It stays open as Not finished' }, { label: q.close, hint: 'Its folder and branch stay for now' }] })}`,
+            true,
+            s.chatId
+          )
+        }
+      }
       if (how === 'merge' && chat?.cwd) {
         const wsRow = getWorkspace(ws)
         if (!wsRow) return said('That project is gone.', true)
@@ -4709,7 +4825,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       // Never with unsaved work in its folder: settled first, or it stays open (closeIfSafe). The
       // person's "Close it" to that question (unsaved_ok, a fresh answer in Main) and discard skip it.
-      const override = unsaved_ok === true && !!mainId && personAnsweredRecently(mainId)
+      const override = personsGo
       if (unsaved_ok === true && !override)
         return said(
           `Not closed: unsaved_ok needs the person's answer in this chat first. Ask them the question you were given.`,
@@ -5715,11 +5831,11 @@ export function conductorEnableFor(workspaceId: string, adopt: string[]): Conduc
 }
 
 /** Close, reopen, connect or disconnect a session, from the phone. */
-export function conductorSessionAction(
+export async function conductorSessionAction(
   workspaceId: string,
   chatId: string,
   action: 'close' | 'reopen' | 'connect' | 'disconnect'
-): boolean {
+): Promise<boolean> {
   const db = getDb()
   if (!getConductor(db, workspaceId)) return false
   if (action === 'connect') {
@@ -5728,6 +5844,13 @@ export function conductorSessionAction(
   } else {
     if (!conductorOfWorker(db, chatId)) return false
     if (action === 'close') {
+      // The phone cannot show the confirm: an agent that holds work stays open until it is closed on the Mac.
+      const held = await heldWork(chatId)
+      if (held) {
+        markNotFinished(chatId, held.words)
+        changed(workspaceId)
+        return false
+      }
       closeSession(db, chatId)
       forgetHeld(chatId)
       void shutDownSimulatorsOf(chatId).catch(() => undefined)
@@ -6244,7 +6367,19 @@ export function registerConductorIpc(): void {
   })
   // "Start now" on a card held for the load.
   ipcMain.handle('conductor:start-held', (_e, chatId: string) => spawnQueue.release(String(chatId)))
-  ipcMain.handle('conductor:close', (_e, ws: string, chatId: string) => {
+  ipcMain.handle('conductor:close', async (_e, ws: string, chatId: string) => {
+    // The person's own click closes it, but not over work it still holds without their say: the
+    // confirm names what would be left behind (2026-12-09). No way to ask (a test run): it stays.
+    const held = await heldWork(String(chatId))
+    if (held) {
+      const name = nameOfChat(String(chatId))
+      const ok = await confirmCloseProbe(closeAnywayConfirm(name, held.kind, held.reason))
+      if (!ok) {
+        markNotFinished(String(chatId), held.words)
+        changed(String(ws))
+        return
+      }
+    }
     closeSession(getDb(), String(chatId))
     void shutDownSimulatorsOf(String(chatId)).catch(() => undefined)
     forgetHeld(String(chatId))

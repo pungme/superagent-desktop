@@ -19,11 +19,14 @@ import { unsavedIgnored } from '../shared/conductor-cleanup'
 import { rescueName } from '../shared/conductor-triage'
 import {
   askWords,
+  keptReason,
+  notFinishedWords,
   leftoverKind,
   saveCommitMessage,
   settledWords,
   type AskWhy,
-  type CloseSettle
+  type CloseSettle,
+  type KeptKind
 } from '../shared/close-guard'
 
 /**
@@ -47,6 +50,12 @@ export interface CloseTarget {
 
 export interface CloseOptions {
   write: boolean
+  /**
+   * Never close over work of the agent's own (2026-12-09): edits not saved anywhere, or commits not on
+   * main, in any repo of its folder, answers 'keep' (kept: 'unsaved' | 'unmerged') and writes nothing.
+   * Only junk, pictures and what the project's own checkout has too are settled as before.
+   */
+  strict?: boolean
 }
 
 const GIT_TIMEOUT = 30_000
@@ -225,6 +234,47 @@ interface Tally {
   details: string[]
 }
 
+/**
+ * What is the agent's own in one repo: tracked edits and new files the project's own checkout does not
+ * have in the same form (a copy starts as the project's folder, edits and all: those are the project's,
+ * not the agent's), settings files that differ from the project's, and commits not on main. Reads only.
+ */
+export async function ownWork(path: string): Promise<{ files: number; unmerged: boolean }> {
+  const l = await look(path)
+  const main = await mainCheckoutOf(path)
+  const differs = async (rel: string): Promise<boolean> => {
+    if (!main) return true
+    const clean = rel.replace(/\/+$/, '')
+    const mine = join(path, clean)
+    const theirs = join(main, clean)
+    const haveMine = existsSync(mine)
+    const haveTheirs = existsSync(theirs)
+    if (!haveMine && !haveTheirs) return false
+    if (haveMine !== haveTheirs) return true
+    return !(await sameFile(mine, theirs))
+  }
+  let files = 0
+  for (const rel of l.tracked) if (safeRel(rel) && (await differs(rel))) files++
+  for (const u of l.untracked) {
+    if (!safeRel(u.replace(/\/+$/, '')) || u.split('/').includes('.superagent')) continue
+    if (leftoverKind(u, false) !== 'work') continue
+    if (await differs(u)) files++
+  }
+  if (l.ignored.length) {
+    const budget = { files: 0, bytes: 0 }
+    for (const rel of l.ignored) {
+      if (!safeRel(rel.replace(/\/+$/, ''))) continue
+      try {
+        const r = await saveIgnored(path, rel.replace(/\/+$/, ''), main, '', false, budget, async () => undefined)
+        if (r === 'copied') files++
+      } catch {
+        files++
+      }
+    }
+  }
+  return { files, unmerged: !l.merged }
+}
+
 async function hasIdentity(path: string): Promise<boolean> {
   const r = await git(path, ['config', 'user.email'])
   return r.code === 0 && !!r.out.trim()
@@ -383,6 +433,10 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
     const set = isRepoSet(cwd)
     const members = set ? setMembers(cwd) : [{ name: '', path: cwd }]
     if (!members.length) throw new CannotTell('unreadable')
+    if (opts.strict) {
+      const kept = await keptWork(members)
+      if (kept) return kept
+    }
     for (const m of members) await settleMember(t, m.name, m.path, rescueDir, opts, tally)
     if (set) {
       // Loose things at the top of a copy of several repos: kept in its .superagent.
@@ -419,4 +473,26 @@ export async function settleForClose(t: CloseTarget, opts: CloseOptions): Promis
       acted: true
     }
   return ok(settledWords(tally), tally.details, tally.acted)
+}
+
+
+/** The strict look over all repos of a folder: 'keep' with the words when real work of its own is left. */
+async function keptWork(members: { name: string; path: string }[]): Promise<CloseSettle | null> {
+  const unsaved: { name: string; n: number }[] = []
+  const unmerged: { name: string; n: number }[] = []
+  for (const m of members) {
+    const w = await ownWork(m.path)
+    if (w.files) unsaved.push({ name: m.name, n: w.files })
+    else if (w.unmerged) unmerged.push({ name: m.name, n: 0 })
+  }
+  const kind: KeptKind | null = unsaved.length ? 'unsaved' : unmerged.length ? 'unmerged' : null
+  if (!kind) return null
+  const repos = kind === 'unsaved' ? unsaved : unmerged
+  return {
+    verdict: 'keep',
+    kept: kind,
+    words: notFinishedWords(kind, keptReason(kind, repos)),
+    details: repos.map((r) => `${kind}: ${r.name || 'folder'}${r.n ? ` (${r.n} files)` : ''}`),
+    acted: false
+  }
 }

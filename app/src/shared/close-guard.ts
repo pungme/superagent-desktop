@@ -20,7 +20,12 @@ export type CloseVerdict =
   /** It must stay as it is for now (it runs, or this instance may not write): no question. */
   | 'keep'
 
+/** What an agent still holds that closing would leave behind: its own edits, or commits not on main. */
+export type KeptKind = 'unsaved' | 'unmerged'
+
 export interface CloseSettle {
+  /** Set with verdict 'keep' when real work is left (2026-12-09): the agent stays open, "Not finished". */
+  kept?: KeptKind
   verdict: CloseVerdict
   /** One plain sentence for the person (no commit / branch / file-type words). */
   words: string
@@ -136,3 +141,53 @@ export function closeAskNotice(name: string, why: AskWhy): string {
 
 /** How long a folder that could not be settled is left alone before it is looked at again. */
 export const RECHECK_AFTER_MS = 10 * 60_000
+
+
+/**
+ * 2026-12-09 ("why would unsaved work be closed?", a repeat of 2026-12-06): saving the work first and
+ * closing anyway was still a close the person did not choose. Now an agent whose folder holds work of
+ * its own (edits not saved anywhere, or commits not on main) is NEVER closed by anything automatic or
+ * by Main: it stays open as "Not finished: <what>" with one line of reason. Only the person's own
+ * choice, in a confirm that says what would be left behind, closes it.
+ */
+export const NOT_FINISHED = 'Not finished: '
+
+export function notFinishedWords(kind: KeptKind, reason: string): string {
+  return `${NOT_FINISHED}${kind === 'unsaved' ? 'unsaved work' : 'unmerged work'}${reason ? ` (${reason})` : ''}`
+}
+
+/** A card note written by the guard (so a later clean look may take it off again). */
+export const isNotFinishedNote = (note: string | null | undefined): boolean =>
+  !!note && note.startsWith(NOT_FINISHED + 'unsaved work') ||
+  !!note && note.startsWith(NOT_FINISHED + 'unmerged work')
+
+/** The one line of reason: which repo and how much, never a file list. */
+export function keptReason(kind: KeptKind, repos: { name: string; n: number }[]): string {
+  const where = repos
+    .slice(0, 2)
+    .map((r) => (r.name || 'its folder') + (r.n > 0 ? ` ${r.n}` : ''))
+    .join(', ')
+  const more = repos.length > 2 ? ` and ${repos.length - 2} more` : ''
+  return kind === 'unsaved'
+    ? `files changed and not saved anywhere: ${where}${more}`
+    : `commits that are not on main yet: ${where}${more}`
+}
+
+/** The confirm the person gets before closing an agent that still holds work: what would be left. */
+export function closeAnywayConfirm(
+  name: string,
+  kind: KeptKind,
+  reason: string
+): { title: string; detail: string; keep: string; close: string } {
+  return {
+    title: `Close ${name}?`,
+    detail:
+      (kind === 'unsaved'
+        ? 'It has unsaved work: changes in its folder that are not saved to a branch or merged.'
+        : 'It has unmerged work: commits that are not on main yet.') +
+      (reason ? ` (${reason}.)` : '') +
+      ' Closing keeps its folder and branch for now, but the folder is deleted by the clean-up after the days you set.',
+    keep: 'Keep it open',
+    close: 'Close anyway'
+  }
+}

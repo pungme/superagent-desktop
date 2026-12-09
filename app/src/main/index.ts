@@ -123,6 +123,7 @@ import {
   setBackgroundProbe,
   setCleanupProbes,
   setCloseGuardWrite,
+  setConfirmCloseProbe,
   setBulkDeleteProbe,
   setReclaimInfo,
   hasOpenApprovalFor,
@@ -555,6 +556,21 @@ app.whenReady().then(async () => {
   setCleanupProbes({ cardInfo: cleanupCardInfo, poke: pokeFolderCleanup, rule: cleanupRuleNow })
   // Nothing automatic closes an agent with unsaved work: its folder is settled first (close-guard).
   setCloseGuardWrite(closeGuardMayWrite)
+  // The person's own Close on a card that still holds work asks first, naming what would be left.
+  setConfirmCloseProbe(async (c) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !isDotWindow(w)) ?? null
+    if (!win) return false
+    const opts = {
+      type: 'warning' as const,
+      buttons: [c.keep, c.close],
+      defaultId: 0,
+      cancelId: 0,
+      message: c.title,
+      detail: c.detail
+    }
+    const { response } = await dialog.showMessageBox(win, opts)
+    return response === 1
+  })
   setBulkDeleteProbe(startBulkDelete)
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)

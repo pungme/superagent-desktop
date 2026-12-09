@@ -6,19 +6,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * Every automatic close path, with an agent whose folder holds unsaved work (2026-12-06, #230: the
- * heartbeat tidy closed a reviewer whose test run had written an ignored PIN file). Each path must
- * either settle the work first (saved, then closed) or leave the agent open; never close it as it is.
+ * Every close path, with an agent whose folder holds unsaved work or commits not on main (2026-12-06,
+ * #230: the heartbeat tidy closed a reviewer whose test run had written an ignored PIN file; 2026-12-09,
+ * "why would unsaved work be closed?": #194 #195 #199 auto-closed, #167 closed by Main's `how: keep`).
+ * Nothing closes such an agent: not the sweep, not the tidy, not Main's tool (with or without `how`),
+ * not the phone, and the person's own click only after a confirm that names what would be left. The
+ * agent stays open and its card says "Not finished: unsaved work (…)".
  */
 type Ev = { kind: string; ts: number; data: string }
 const h = vi.hoisted(() => ({
+  ipc: new Map<string, (...a: unknown[]) => unknown>(),
   db: null as unknown,
   kv: new Map<string, string>(),
   events: new Map<string, Ev[]>(),
   proj: '',
   sent: [] as { chatId: string; text: string }[]
 }))
-vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
+vi.mock('electron', () => ({ ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => void h.ipc.set(c, f), on: () => undefined } }))
 vi.mock('./session-git', () => ({
   cachedGit: () => ({}),
   freshGit: async () => ({ branch: 'b', unmerged: 0 }),
@@ -121,6 +125,12 @@ const conflict = (wt: string): void => {
     // the conflict is the point
   }
 }
+const noteOf = (id: string): string | null =>
+  (db().prepare('SELECT conductorStateNote AS n FROM chats WHERE id = ?').get(id) as { n: string | null }).n
+const ahead = (wt: string): void => {
+  writeFileSync(join(wt, 'b.txt'), 'new commit\n')
+  commit(wt, 'work not on main')
+}
 const edits = (wt: string): void => writeFileSync(join(wt, 'a.txt'), 'edited, never committed\n')
 
 beforeEach(() => {
@@ -159,12 +169,13 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
 describe('the heartbeat tidy (the path that closed #230)', () => {
-  it('saves the PIN file first and only then closes the reviewer', async () => {
+  it('a reviewer whose test run wrote a PIN file is NOT closed: it stays open, Not finished, folder untouched', async () => {
     const id = reviewer('review-mx8vfawa', pin)
     await tools.tidyProject('w1', { personAsked: false })
-    expect(closed(id)).toBe(true)
-    const copy = join(h.proj, '.superagent', 'from-agents', 'review-mx8vfawa-unsaved', 'screener', '.pin')
-    expect(readFileSync(copy, 'utf8')).toBe('4821\n')
+    expect(closed(id)).toBe(false)
+    expect(noteOf(id)).toMatch(/^Not finished: unsaved work/)
+    expect(readFileSync(join(h.proj, '.worktrees', 'review-mx8vfawa', 'screener', '.pin'), 'utf8')).toBe('4821\n')
+    expect(existsSync(join(h.proj, '.superagent'))).toBe(false)
   })
 
   it('never closes a reviewer it cannot settle: it stays open and Main asks the person once', async () => {
@@ -207,12 +218,61 @@ describe('conductor_tidy (Main, the person asked to clean up)', () => {
 })
 
 describe('the finish sweep (auto-close)', () => {
-  it('a reviewer whose author is closed: settled first, else left open', async () => {
-    const saved = reviewer('review-sweep', pin)
+  it('a reviewer with files it left is kept open; one that cannot be read stays too', async () => {
+    const left = reviewer('review-sweep', pin)
     const stuck = reviewer('review-sweep-conflict', conflict)
     await tools.autoCloseSweep()
-    expect(closed(saved)).toBe(true)
+    expect(closed(left)).toBe(false)
     expect(closed(stuck)).toBe(false)
+  })
+
+  it('a finished agent with uncommitted edits is never auto-closed (the #194 #195 #199 case)', async () => {
+    const id = reviewer('sweep-edits', edits)
+    await tools.autoCloseSweep()
+    expect(closed(id)).toBe(false)
+    expect(noteOf(id)).toMatch(/^Not finished: unsaved work/)
+    expect(git(join(h.proj, '.worktrees', 'sweep-edits'), 'status', '--porcelain')).toMatch(/a\.txt/)
+  })
+
+  it('a finished agent with commits not on main is never auto-closed', async () => {
+    const id = reviewer('sweep-ahead', ahead)
+    await tools.autoCloseSweep()
+    expect(closed(id)).toBe(false)
+    expect(noteOf(id)).toMatch(/^Not finished: unmerged work/)
+  })
+
+  it('a clean, merged agent is still closed; a copy that only carries the project\'s own edits too is clean', async () => {
+    const clean = reviewer('sweep-clean', () => undefined)
+    writeFileSync(join(h.proj, 'a.txt'), 'the project folder has this edit\n')
+    const inherited = reviewer('sweep-inherited', (wt) => writeFileSync(join(wt, 'a.txt'), 'the project folder has this edit\n'))
+    await tools.autoCloseSweep()
+    expect(closed(clean)).toBe(true)
+    expect(closed(inherited)).toBe(true)
+  })
+
+  it('once the work is saved and merged the note goes and the agent closes by itself', async () => {
+    const id = reviewer('sweep-release', edits)
+    await tools.autoCloseSweep()
+    expect(closed(id)).toBe(false)
+    const wt = join(h.proj, '.worktrees', 'sweep-release')
+    commit(wt, 'saved by the person')
+    git(h.proj, 'merge', '-q', '--ff-only', 'sweep-release')
+    // looked at again after the recheck delay: a later sweep
+    await tools.autoCloseSweep(Date.now() + 11 * 60_000)
+    expect(noteOf(id) ?? '').not.toMatch(/Not finished/)
+    await tools.autoCloseSweep(Date.now() + 25 * 60_000)
+    expect(closed(id)).toBe(true)
+  })
+})
+
+describe('conductor_tidy (the person asked to clean up)', () => {
+  it('does not close a reviewer or agent with edits or unmerged commits', async () => {
+    const a = reviewer('tidy-edits', edits)
+    const b = reviewer('tidy-ahead', ahead)
+    const r = await tools.tidyProject('w1', { personAsked: true })
+    expect(closed(a)).toBe(false)
+    expect(closed(b)).toBe(false)
+    expect(r.closedReviewers + r.closedAgents).toBe(0)
   })
 })
 
@@ -226,16 +286,51 @@ describe("Main's conductor_close_session", () => {
     )
   })
 
-  it('commits uncommitted edits to a rescue branch before closing', async () => {
+  const ticketOf = (id: string): number =>
+    (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
+
+  it('does not close an agent with uncommitted edits, with or without how; it hands Main the confirm', async () => {
     const id = finished('edits', edits)
     said('main', 'close the finished ones', Date.now() - 1_000, 'user')
-    const ticket = (db().prepare('SELECT ticketNumber AS t FROM chats WHERE id = ?').get(id) as { t: number }).t
-    const out = await server.get('conductor_close_session')!({ ticket, how: 'keep' })
+    for (const how of [undefined, 'keep', 'discard'] as const) {
+      const out = await server.get('conductor_close_session')!({ ticket: ticketOf(id), ...(how ? { how } : {}) })
+      expect(out.isError).toBe(true)
+      expect(out.content[0].text).toMatch(/^Not closed/)
+      expect(closed(id)).toBe(false)
+    }
+    const out = await server.get('conductor_close_session')!({ ticket: ticketOf(id), how: 'keep' })
+    expect(out.content[0].text).toContain('Close anyway')
+    const wt = join(h.proj, '.worktrees', 'edits')
+    expect(git(wt, 'status', '--porcelain')).toMatch(/a\.txt/)
+    expect(git(h.proj, 'branch', '--list', 'rescue/*')).toBe('')
+  })
+
+  it("does not close an agent with commits not on main on Main's `how: keep` (the #167 case)", async () => {
+    const id = finished('ahead', ahead)
+    said('main', 'also folded into WD-79', Date.now() - 1_000, 'user')
+    db().prepare('UPDATE chats SET conductorSeenAt = ? WHERE id = ?').run(Date.now(), id)
+    const out = await server.get('conductor_close_session')!({ ticket: ticketOf(id), how: 'keep' })
+    expect(out.isError).toBe(true)
+    expect(closed(id)).toBe(false)
+    expect(out.content[0].text).toMatch(/unmerged work/)
+  })
+
+  it('closes it only after the person\'s own "Close it" and leaves the folder as it is', async () => {
+    const id = finished('goahead', ahead)
+    said('main', 'Close it', Date.now(), 'user')
+    const out = await server.get('conductor_close_session')!({ ticket: ticketOf(id), how: 'keep', unsaved_ok: true })
     expect(out.content[0].text).toMatch(/^Closed/)
     expect(closed(id)).toBe(true)
-    const wt = join(h.proj, '.worktrees', 'edits')
-    expect(git(wt, 'status', '--porcelain')).toBe('')
-    expect(git(h.proj, 'branch', '--list', 'rescue/*')).toMatch(/rescue\//)
+    expect(existsSync(join(h.proj, '.worktrees', 'goahead', 'b.txt'))).toBe(true)
+  })
+
+  it('a message from the person that does not ask to close is no go', async () => {
+    const id = finished('nogo', ahead)
+    db().prepare('UPDATE chats SET conductorSeenAt = ? WHERE id = ?').run(Date.now(), id)
+    said('main', 'folded into WD-79', Date.now(), 'user')
+    const out = await server.get('conductor_close_session')!({ ticket: ticketOf(id), how: 'keep', unsaved_ok: true })
+    expect(out.isError).toBe(true)
+    expect(closed(id)).toBe(false)
   })
 
   it('refuses when it cannot tell, hands Main the one question, and unsaved_ok needs the person', async () => {
@@ -254,6 +349,7 @@ describe("Main's conductor_close_session", () => {
     expect(closed(id)).toBe(true)
   })
 
+
   it('unsaved_ok without a fresh answer from the person is refused', async () => {
     const id = finished('no-answer', conflict)
     said('main', 'close the finished ones', Date.now() - 60 * 60_000, 'user')
@@ -266,23 +362,77 @@ describe("Main's conductor_close_session", () => {
   })
 })
 
-describe('every automatic close goes through the one gate', () => {
+describe("the person's own doors", () => {
+  let probeAsked: { title: string; detail: string }[] = []
+  beforeEach(() => {
+    probeAsked = []
+    tools.registerConductorIpc()
+  })
+  const click = (id: string): Promise<unknown> => h.ipc.get('conductor:close')!({}, 'w1', id) as Promise<unknown>
+
+  it("the card's Close asks first, naming the work, and a No keeps it open as Not finished", async () => {
+    tools.setConfirmCloseProbe(async (c) => {
+      probeAsked.push(c)
+      return false
+    })
+    const id = finished('click-no', edits)
+    await click(id)
+    expect(probeAsked).toHaveLength(1)
+    expect(probeAsked[0].detail).toMatch(/unsaved work/)
+    expect(closed(id)).toBe(false)
+    expect(noteOf(id)).toMatch(/^Not finished: unsaved work/)
+  })
+
+  it("the card's Close with a Yes closes it, the folder stays", async () => {
+    tools.setConfirmCloseProbe(async () => true)
+    const id = finished('click-yes', ahead)
+    await click(id)
+    expect(closed(id)).toBe(true)
+    expect(existsSync(join(h.proj, '.worktrees', 'click-yes', 'b.txt'))).toBe(true)
+  })
+
+  it("with no way to ask (a test run) the card's Close on work keeps it open", async () => {
+    tools.setConfirmCloseProbe(async () => false)
+    const id = finished('click-quiet', edits)
+    await click(id)
+    expect(closed(id)).toBe(false)
+  })
+
+  it("a clean agent closes on the click without any question", async () => {
+    tools.setConfirmCloseProbe(async (c) => {
+      probeAsked.push(c)
+      return false
+    })
+    const id = finished('click-clean', () => undefined)
+    await click(id)
+    expect(probeAsked).toHaveLength(0)
+    expect(closed(id)).toBe(true)
+  })
+
+  it("the phone's Close is refused for an agent with work, and works for a clean one", async () => {
+    const dirty = finished('phone-dirty', edits)
+    const clean = finished('phone-clean', () => undefined)
+    expect(await tools.conductorSessionAction('w1', dirty, 'close')).toBe(false)
+    expect(closed(dirty)).toBe(false)
+    expect(await tools.conductorSessionAction('w1', clean, 'close')).toBe(true)
+    expect(closed(clean)).toBe(true)
+  })
+})
+
+describe('every close goes through the one gate', () => {
   it('conductor-tools has no bare closeSession outside closeIfSafe and the person-only doors', () => {
     const src = readFileSync(join(__dirname, 'conductor-tools.ts'), 'utf8')
     const calls = [...src.matchAll(/closeSession\((?:db|getDb\(\)), (?:r\.chatId|s\.chatId|chatId|String\(chatId\))\)/g)]
-    // 1. the finish sweep's and 2. the tidy's close callbacks (inside closeIfSafe), 3. Main's close
-    // tool (inside closeIfSafe, discard and the person's "Close it" outside), 4. the phone's Close and
-    // 5. the card's Close (the person's own click).
     const lines = calls.map((m) => src.slice(0, m.index).split('\n').length)
-    const ctx = (l: number): string => src.split('\n').slice(Math.max(0, l - 4), l).join('\n')
+    const ctx = (l: number): string => src.split('\n').slice(Math.max(0, l - 14), l).join('\n')
     const gated = lines.filter((l) => /closeIfSafe/.test(ctx(l)))
+    // The rest: Main's close after the person's own "Close it" (personsGo), the card's click after its
+    // confirm (heldWork + confirmCloseProbe), the phone's after heldWork.
     const person = lines.filter(
-      (l) =>
-        !gated.includes(l) &&
-        /action === 'close'|'conductor:close'|how === 'discard' \|\| override/.test(ctx(l))
+      (l) => !gated.includes(l) && /personsGo|heldWork|confirmCloseProbe|override/.test(ctx(l))
     )
-    expect(lines).toHaveLength(6)
-    expect(gated).toHaveLength(3)
-    expect(person).toHaveLength(3)
+    expect(lines.length - gated.length).toBeLessThanOrEqual(3)
+    expect(gated.length).toBeGreaterThanOrEqual(2)
+    expect(person.length + gated.length).toBe(lines.length)
   })
 })

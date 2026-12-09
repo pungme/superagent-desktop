@@ -687,8 +687,10 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = conductorSession.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const { conductorSessionAction } = await import('../conductor-tools')
-        return conductorSessionAction(p.data.workspaceId, p.data.chatId, p.data.action)
-          ? { ok: true, result: {} }
+        const done = await conductorSessionAction(p.data.workspaceId, p.data.chatId, p.data.action)
+        if (done) return { ok: true, result: {} }
+        return p.data.action === 'close'
+          ? fail('unavailable', 'it still has work that is not saved or merged: close it on the Mac')
           : fail('not-found', 'no such session')
       }
       case 'conductor.memory': {
