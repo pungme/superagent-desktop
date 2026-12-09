@@ -5226,12 +5226,13 @@ export const EasyChat = memo(function EasyChat({
     id: string,
     text: string,
     images: { mediaType: string; data: string }[],
-    replyTo?: { role: 'user' | 'assistant'; text: string }
+    replyTo?: { role: 'user' | 'assistant'; text: string },
+    standalone?: boolean
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo)
+    window.cove.agentSend(id, text, images, replyTo, standalone)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -6110,6 +6111,15 @@ export const EasyChat = memo(function EasyChat({
     if (!interjecting) {
       inFlightSendRef.current = { text: agentText, images: payload, replyTo: reply ?? undefined }
       retriedEmptyTurnRef.current = false
+    } else if (inFlightSendRef.current && !streamedThisTurnRef.current) {
+      // Part of the same burst: nothing has come back yet, so an empty-turn
+      // retry must carry this message too, not just the first.
+      const cur = inFlightSendRef.current
+      inFlightSendRef.current = {
+        ...cur,
+        text: [cur.text, agentText].filter(Boolean).join('\n\n'),
+        images: [...cur.images, ...payload]
+      }
     }
     // A better account is free again: take it now, at the start of a new turn,
     // unless anything still runs in the background (a restart would end it).
@@ -6119,7 +6129,7 @@ export const EasyChat = memo(function EasyChat({
       pendingSwitchBackRef.current = null
       applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined })
     } else if (id) {
-      sendToAgent(id, agentText, payload, reply ?? undefined)
+      sendToAgent(id, agentText, payload, reply ?? undefined, !!opts?.keepComposer)
     } else {
       // First message of a dormant chat: this is the moment the session starts.
       pendingSendsRef.current.push({

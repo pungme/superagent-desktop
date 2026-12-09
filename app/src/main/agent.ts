@@ -76,6 +76,7 @@ import type {
 } from './agent-backend'
 import { shellGapReason } from '../shared/computer-use'
 import { setShellGapProbe } from './computer-tools'
+import { decideFold, mergeParts, stripInterjection, FOLD_WINDOW_MS, type FoldPart } from './fold-sends'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../shared/agent-provider'
 
 export type { AgentBackend, AgentImage, AgentStartOptions } from './agent-backend'
@@ -1255,6 +1256,8 @@ export function sendToAgent(
     glance?: boolean
     /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
     source?: 'superagent'
+    /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
+    standalone?: boolean
   } = { from: 'desktop' }
 ): boolean {
   const session = sessions.get(id)
@@ -1264,7 +1267,28 @@ export function sendToAgent(
   if (session.chatId && origin.source !== 'superagent' && authWaitOf(session.chatId))
     clearAuthWait(session.chatId)
   const blocked = limitedAccountOf(session)
-  session.lastSend = { text, images, midTurn: !!session.inTurn }
+  // Read before this message marks the turn as running.
+  const turnRunning = !!session.inTurn
+  const held = heldSends.get(id)
+  const action = blocked
+    ? 'write-now'
+    : decideFold({
+        // A choice answer, a Conductor notice and a bare /compact each stand alone.
+        standalone: !!origin.standalone || origin.source === 'superagent' || isBareCompact(text),
+        turnRunning,
+        held: !!held,
+        heldForMs: held ? Date.now() - held.firstAt : 0
+      })
+  // A folded message adds to what a limit would have to send again.
+  const prior = session.lastSend
+  session.lastSend =
+    action === 'fold' && prior
+      ? {
+          text: [prior.text, text].filter(Boolean).join('\n\n'),
+          images: [...prior.images, ...images],
+          midTurn: prior.midTurn
+        }
+      : { text, images, midTurn: turnRunning }
   if (!blocked) session.inTurn = true
   const origText = text
   // One id for the durable event, its saved thumbnails, and the live renderer
@@ -1316,10 +1340,13 @@ export function sendToAgent(
   // on every screen — is what the person typed and nothing else.
   // A bare /compact is a command for the CLI: anything in front of it (quote, recap, the
   // Conductor's state block) turns it into ordinary text the model answers in words.
+  // A message that starts or joins a held burst is not mid-turn, whatever the window thought.
+  if (action !== 'write-now') text = stripInterjection(text)
   const bareCompact = isBareCompact(text)
   if (origin.replyTo && !bareCompact) text = replyPrefix(origin.replyTo) + text
   if (!bareCompact) text = takeRecap(session.chatId) + text
-  if (session.chatId && !bareCompact) {
+  // A message joining a held burst rides on the first one's state block.
+  if (session.chatId && !bareCompact && action !== 'fold') {
     try {
       text = turnPrefix(session.chatId, origText) + text
     } catch {
@@ -1338,11 +1365,50 @@ export function sendToAgent(
       text = `${text}${text ? '\n\n' : ''}${imageNote(paths, !!origin.glance)}`
     }
   }
-  return session.backend.send(text, images, paths)
+  if (action === 'write-now') {
+    flushHeld(id)
+    return session.backend.send(text, images, paths)
+  }
+  if (action === 'flush-then-hold') flushHeld(id)
+  const part: FoldPart = { text, images, paths }
+  const cur = heldSends.get(id)
+  if (cur) {
+    cur.parts.push(part)
+    clearTimeout(cur.timer)
+    cur.timer = setTimeout(() => flushHeld(id), FOLD_WINDOW_MS)
+  } else {
+    heldSends.set(id, {
+      parts: [part],
+      firstAt: Date.now(),
+      timer: setTimeout(() => flushHeld(id), FOLD_WINDOW_MS)
+    })
+  }
+  return true
+}
+
+/** Messages held for a burst to finish, per session (see fold-sends.ts). */
+const heldSends = new Map<string, { parts: FoldPart[]; firstAt: number; timer: NodeJS.Timeout }>()
+
+/** Write what is held as one message. Safe to call with nothing held. */
+function flushHeld(id: string): void {
+  const h = heldSends.get(id)
+  if (!h) return
+  clearTimeout(h.timer)
+  heldSends.delete(id)
+  const merged = mergeParts(h.parts)
+  sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
+}
+
+/** Forget what is held without sending — the session is going away. */
+function dropHeld(id: string): void {
+  const h = heldSends.get(id)
+  if (h) clearTimeout(h.timer)
+  heldSends.delete(id)
 }
 
 /** Interrupt the current generation without ending the session (keeps context). */
 export function interruptAgent(id: string): void {
+  flushHeld(id)
   sessions.get(id)?.backend.interrupt()
 }
 
@@ -1353,6 +1419,7 @@ export function interruptAgent(id: string): void {
 export async function hardInterruptAgent(id: string): Promise<boolean> {
   const session = sessions.get(id)
   if (!session) return true
+  dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
   agentLog('interrupt', id, `chat=${session.chatId ?? '-'}`)
   agentBus.emit('interrupted', { chatId: session.chatId })
@@ -1381,6 +1448,7 @@ const quietStops = new Set<string>()
 
 export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boolean } = {}): void {
   const session = sessions.get(id)
+  dropHeld(id)
   if (session) {
     agentLog('stop', id, `chat=${session.chatId ?? '-'} why=${why}`)
     session.killed = true // don't trigger the resume→fresh fallback on a deliberate stop
@@ -1467,8 +1535,9 @@ export function registerAgentIpc(): void {
       id: string,
       text: string,
       images?: AgentImage[],
-      replyTo?: { role: 'user' | 'assistant'; text: string }
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo })
+      replyTo?: { role: 'user' | 'assistant'; text: string },
+      standalone?: boolean
+    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent

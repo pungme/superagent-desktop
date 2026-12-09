@@ -1,0 +1,85 @@
+/**
+ * Folding a quick burst of messages into one turn.
+ *
+ * Two messages sent back to back used to reach the agent as two separate user
+ * messages on its stdin, and it answered each — two replies to what the person
+ * meant as one thought. The fix lives here, in main, on the single path the
+ * Mac window, the phone, and its held-until-idle queue all take (sendToAgent).
+ *
+ * The rule:
+ *  - A message to a chat that is idle is HELD for FOLD_WINDOW_MS. Another
+ *    message arriving inside that window joins it, and each join restarts the
+ *    window, up to FOLD_MAX_MS from the first. When the window ends, the agent
+ *    gets everything held as ONE message.
+ *  - A message to a chat whose turn is already running is written at once (the
+ *    agent picks it up at its next step, as before).
+ *  - A message that answers a question the agent asked (a choice button, a card)
+ *    is never held and never folded: whatever is held goes out first, then it.
+ *
+ * Each message still announces itself (its own bubble, its own log entry) the
+ * moment it is sent; only the write to the agent is shared. Nothing is
+ * reordered or dropped: parts stay in arrival order.
+ */
+
+/** Quiet time after the latest message before the held ones go out. */
+export const FOLD_WINDOW_MS = 1000
+/** The longest the first message of a burst is held, however many follow. */
+export const FOLD_MAX_MS = 3000
+
+export type FoldAction =
+  /** Write this message now, with whatever is held flushed ahead of it. */
+  | 'write-now'
+  /** Start holding: nothing is held yet and the chat is idle. */
+  | 'hold'
+  /** Join what is held and restart the window. */
+  | 'fold'
+  /** The held burst has reached its cap: flush it, then hold this one fresh. */
+  | 'flush-then-hold'
+
+export function decideFold(input: {
+  /** An answer to an ask, or any send that must stand alone. */
+  standalone: boolean
+  /** The chat's turn is running (read BEFORE this message announces itself). */
+  turnRunning: boolean
+  /** Something is already held for this chat. */
+  held: boolean
+  /** How long the oldest held message has waited. */
+  heldForMs: number
+}): FoldAction {
+  if (input.standalone) return 'write-now'
+  if (input.held) return input.heldForMs >= FOLD_MAX_MS ? 'flush-then-hold' : 'fold'
+  if (input.turnRunning) return 'write-now'
+  return 'hold'
+}
+
+export interface FoldPart {
+  text: string
+  images: { mediaType: string; data: string }[]
+  paths: string[]
+}
+
+/** Several held messages as the single one the agent receives. */
+export function mergeParts(parts: FoldPart[]): FoldPart {
+  return {
+    text: parts
+      .map((p) => p.text)
+      .filter((t) => t.length > 0)
+      .join('\n\n'),
+    images: parts.flatMap((p) => p.images),
+    paths: parts.flatMap((p) => p.paths)
+  }
+}
+
+const INTERJECTION_OPENING = '[The user sent this WHILE you are still working on the previous request.'
+
+/**
+ * The window wraps a message sent while it believes a turn is running in a
+ * "this is a course-correction" note. A message that main folds into a held
+ * burst is not mid-turn — it is part of the turn about to start — so the note
+ * would only mislead the agent. Takes it off; any other text is returned as is.
+ */
+export function stripInterjection(text: string): string {
+  if (!text.startsWith(INTERJECTION_OPENING)) return text
+  const end = text.indexOf(']\n\n')
+  return end === -1 ? text : text.slice(end + 3)
+}
