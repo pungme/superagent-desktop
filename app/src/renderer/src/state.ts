@@ -333,6 +333,8 @@ interface CoveState {
    * slot of the Conductor panel. `rect` is in the coordinates of the desks' container, as a split's
    * tiles are; `focused` says keys and paste go to it rather than to Main.
    */
+  /** A project's Conductor chat kept mounted, hidden, before it is ever opened (lib/prewarm.ts). */
+  warmChat: Record<string, string>
   dock: {
     ws: string
     chatId: string
@@ -878,6 +880,7 @@ export const useStore = create<CoveState>((set, get) => ({
     const c = get().splitCanvas
     if (c.w !== w || c.h !== h) set({ splitCanvas: { w, h } })
   },
+  warmChat: {},
   dock: null,
   setDock: (d) => {
     const cur = get().dock

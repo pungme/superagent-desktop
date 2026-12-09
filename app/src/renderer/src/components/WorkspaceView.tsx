@@ -74,13 +74,16 @@ export function WorkspaceView({
   if (dockedNow && dockedRecent[0] !== dockedNow) {
     setDockedRecent([dockedNow, ...dockedRecent.filter((id) => id !== dockedNow)].slice(0, 3))
   }
+  // Main of a Conductor the sidebar warmed: mounted hidden, so the first click on it is a switch.
+  const warm = useStore((s) => s.warmChat[ws.id])
   const mounted = useMemo(() => {
     const keep = new Set(recent.map((c) => c.id))
+    if (warm) keep.add(warm)
     for (const id of tileOf.keys()) keep.add(id)
     for (const id of dockedRecent) keep.add(id)
     if (dock) keep.add(dock.chatId)
     return (chats ?? []).filter((c) => keep.has(c.id))
-  }, [chats, recent, tileOf, dock, dockedRecent])
+  }, [chats, recent, tileOf, dock, dockedRecent, warm])
   // Keys and paste go to the docked agent after a click in it, back to Main after a click outside.
   const dockId = dock?.chatId
   useEffect(() => {

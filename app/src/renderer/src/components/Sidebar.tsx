@@ -42,6 +42,7 @@ import { useStore, normalizeCwd, movedSinceSeen, chatIsUnread, WorkspaceStatus }
 import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
 import { when } from '../lib/relative-time'
+import { warmConductor } from '../lib/prewarm'
 import { openConductor } from '../lib/open-conductor'
 import {
   addFolderProject,
@@ -2785,6 +2786,7 @@ function ConductorRow({
       data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
+      onPointerEnter={() => void warmConductor(row.workspaceId)}
       onContextMenu={(e) => {
         // Open Conductor · Remove Conductor… (drawn by ContextMenu, built in main).
         e.preventDefault()

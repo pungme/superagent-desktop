@@ -411,7 +411,7 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
 
     // Open the Conductor once and let start-up reads finish.
     await sidebarRow.click({ timeout: 30_000 })
-    await expect(page.locator(panel).first()).toBeVisible({ timeout: 60_000 })
+    await expect(page.locator(`${panel}:visible`).first()).toBeVisible({ timeout: 60_000 })
     await page.waitForTimeout(Number(process.env.PERF_SETTLE_MS || 10_000))
     // A plain chat of another project (for "project → Conductor") and one of this project.
     const otherChat = plainRows.filter({ hasNotText: '§' }).first()
@@ -422,7 +422,83 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
         `.workspace-toolbar:visible .toolbar-btn:has(.toolbar-label:text-is("${label}"))`
       )
 
-    for (let i = 0; i < RUNS; i++) {
+    // Conductor → another project's Conductor, from the sidebar (the click the person reported as slow).
+    // The first pass over a project is cold (its view is not mounted yet); the next ones are warm.
+    const switchTo = process.env.PERF_CLICK_SWITCH === '1'
+    const switchWs: { id: string; name: string }[] = await page.evaluate(async () => {
+      const over = await window.cove.conductorOverview()
+      return [...over]
+        .sort((a, b) => b.total - a.total)
+        .slice(0, 5)
+        .map((o) => ({ id: o.workspaceId, name: o.name }))
+    })
+    const wsRow = (id: string): Locator =>
+      page.locator(`[data-testid=sidebar-conductor-row][data-ws="${id}"] .sidebar-conductor-name`)
+    const wsShown = (id: string): { sel: string } => ({
+      sel: `.workspace-host[data-ws="${id}"] [data-testid=conductor-panel] .cd-tree .cr`
+    })
+    if (switchTo && switchWs.length >= 2) {
+      console.log('PERFCLICK switch projects', JSON.stringify(switchWs))
+      // First pass: cold. Each project once, in order.
+      // The app warms the other Conductors by itself when idle (lib/prewarm.ts); give it the time it
+      // takes at start-up (PERF_PREWARM_WAIT=0 with localStorage cove.noPrewarm for the old behaviour).
+      await page.waitForTimeout(Number(process.env.PERF_PREWARM_WAIT || 16_000))
+      let prev = switchWs[0]
+      await wsRow(prev.id).click()
+      await expect(page.locator(wsShown(prev.id).sel).first()).toBeVisible({ timeout: 60_000 })
+      await settle()
+      for (const t of switchWs.slice(1)) {
+        // PERF_CLICK_PROFILE_COLD=1: profile the cold visits too (their files get the cold name).
+        profiling = !!profDir && process.env.PERF_CLICK_PROFILE_COLD === '1'
+        await add(
+          'Conductor A → B (cold, first visit)',
+          await measure(() => wsRow(t.id).click(), wsShown(t.id))
+        )
+        await settle()
+        prev = t
+      }
+      for (let i = 0; i < RUNS; i++) {
+        profiling = !!profDir && (process.env.PERF_CLICK_PROFILE_RUN === 'all' || i === profRun)
+        // Round trips between warm projects: the biggest one and the others, both ways.
+        for (let k = 0; k < switchWs.length; k++) {
+          const t = switchWs[(k + 1) % switchWs.length]
+          await add(
+            k === 0 || (k + 1) % switchWs.length === 0
+              ? 'Conductor A → B (warm, largest project involved)'
+              : 'Conductor A → B (warm)',
+            await measure(() => wsRow(t.id).click(), wsShown(t.id))
+          )
+          await settle()
+        }
+      }
+    }
+    // PERF_SWITCH_SHOTS=<folder>: the Conductor each switch lands on, light and dark.
+    if (switchTo && process.env.PERF_SWITCH_SHOTS) {
+      mkdirSync(process.env.PERF_SWITCH_SHOTS, { recursive: true })
+      for (const dark of [false, true]) {
+        await page.evaluate((d) => {
+          const t = d ? 'dark' : 'light'
+          localStorage.setItem('cove.theme', t)
+          window.cove.setTheme?.(t)
+          document.documentElement.setAttribute('data-theme', t)
+        }, dark)
+        // Reload so every surface reads the theme as at start-up.
+        await page.reload()
+        await page.waitForSelector('.sidebar', { timeout: 90_000 })
+        for (const [n, t] of switchWs.slice(0, 2).entries()) {
+          await wsRow(t.id).click()
+          await expect(page.locator(wsShown(t.id).sel).first()).toBeVisible()
+          await page.waitForTimeout(800)
+          await page.screenshot({
+            path: join(
+              process.env.PERF_SWITCH_SHOTS,
+              `switch-${n + 1}-${dark ? 'dark' : 'light'}.png`
+            )
+          })
+        }
+      }
+    }
+    for (let i = 0; i < (process.env.PERF_CLICK_ONLY === 'switch' ? 0 : RUNS); i++) {
       profiling = !!profDir && (process.env.PERF_CLICK_PROFILE_RUN === 'all' || i === profRun)
       // 1. A chat of another project → this project's Conductor (sidebar).
       await otherChat.click()
@@ -549,8 +625,14 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
       writeFileSync(process.env.PERF_CLICK_REPORT, JSON.stringify(report, null, 2))
     if (process.env.PERF_CLICK_ASSERT !== '0') {
       for (const r of table) {
-        expect.soft(r.paintMedian as number, `${r.click}: median paint`).toBeLessThan(MEDIAN_MS)
-        expect.soft(r.paintWorst as number, `${r.click}: worst paint`).toBeLessThan(WORST_MS)
+        // Conductor → Conductor: the person's "switching is super slow". Budgets for a Mac that is
+        // busy with other agents (load > cores/2 is normal here); idle numbers are about 40% lower.
+        const sw = String(r.click).startsWith('Conductor A → B')
+        const cold = String(r.click).includes('cold')
+        const med = sw ? Number(process.env.PERF_SWITCH_MEDIAN || (cold ? 250 : 150)) : MEDIAN_MS
+        const worst = sw ? Number(process.env.PERF_SWITCH_WORST || 500) : WORST_MS
+        expect.soft(r.paintMedian as number, `${r.click}: median paint`).toBeLessThan(med)
+        expect.soft(r.paintWorst as number, `${r.click}: worst paint`).toBeLessThan(worst)
       }
     }
   } finally {

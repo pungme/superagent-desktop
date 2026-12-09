@@ -34,6 +34,7 @@ import { BulkDeleteLayer } from './components/BulkDelete'
 import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
+import { startPrewarm } from './lib/prewarm'
 import { installLinkClicks } from './lib/link-clicks'
 import { installKeyTips } from './lib/key-tip'
 import './components/key-tip.css'
@@ -368,6 +369,19 @@ function App(): React.JSX.Element {
     // workspace becomes active — it's re-rendered immediately.
     setOpened([...opened, activeId])
   }
+  // Projects the sidebar warms (lib/prewarm.ts): mounted hidden so a first click is a warm switch.
+  useEffect(() => {
+    const on = (e: Event): void => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id
+      if (id) setOpened((o) => (o.includes(id) ? o : [...o, id]))
+    }
+    window.addEventListener('cove:warm-workspace', on)
+    const stop = startPrewarm()
+    return () => {
+      window.removeEventListener('cove:warm-workspace', on)
+      stop()
+    }
+  }, [])
   // Every project with a window in the split is on screen too.
   const split = useStore((s) => s.split)
   const missing = split?.tiles
@@ -935,6 +949,7 @@ function App(): React.JSX.Element {
           return (
             <div
               key={ws.id}
+              data-ws={ws.id}
               className={`workspace-host${splitOn ? ' in-split' : ''}${isHome ? ' chats-host' : ''}`}
               style={
                 splitOn
