@@ -83,3 +83,26 @@ export function stripInterjection(text: string): string {
   const end = text.indexOf(']\n\n')
   return end === -1 ? text : text.slice(end + 3)
 }
+
+/**
+ * Whether a message is a pick from an open ask block: the text is one of its option labels, or
+ * several of them joined the way a multi-choice sends them (", ", " · ", newlines). The phone
+ * sends a tapped option as plain `chat.send` text, so this is how main knows it must stand alone.
+ * Free text typed under "Other…" cannot be told from any typed message and may fold.
+ */
+export function answersAsk(
+  spec: { options: { label: string }[] } | null | undefined,
+  text: string
+): boolean {
+  if (!spec?.options?.length) return false
+  const norm = (t: string): string => t.trim().replace(/\s+/g, ' ').toLowerCase()
+  const labels = new Set(spec.options.map((o) => norm(o.label)).filter(Boolean))
+  const whole = norm(text)
+  if (!whole) return false
+  if (labels.has(whole)) return true
+  const pieces = text
+    .split(/\s*(?:,|·|\n)\s*/)
+    .map(norm)
+    .filter(Boolean)
+  return pieces.length > 1 && pieces.every((x) => labels.has(x))
+}

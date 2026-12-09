@@ -1,7 +1,7 @@
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
 import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../shared/conductor-slash'
-import { addPersonWaitApprovalProbe, nudgeBlocked } from '../person-wait'
+import { addPersonWaitApprovalProbe, nudgeBlocked, pickOfOpenAsk } from '../person-wait'
 import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatTexts } from '../store'
 import { handCard, todayAsk as todayAsk_ } from '../today'
@@ -1846,6 +1846,8 @@ async function sendToChatOnce(
     from: 'ios',
     localId: p.localId,
     replyTo: p.replyTo,
+    // A tapped option (it arrives as plain text) or a quoted late pick is an answer: never folded.
+    standalone: !!p.replyTo || pickOfOpenAsk(chat.id, p.text),
     glance: p.glance,
     ...(p.source ? { source: p.source } : {})
   })

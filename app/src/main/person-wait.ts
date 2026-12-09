@@ -5,7 +5,8 @@
  * later cannot forget it. The probes keep this file free of Electron and of conductor-tools (the
  * import cycle broke start-up once): conductor-tools hands in the open-approval check.
  */
-import { awaitsPerson, selfAnswer, type PersonWait, type TailRow } from '../shared/awaits-person'
+import { awaitsPerson, openAskOf, selfAnswer, type PersonWait, type TailRow } from '../shared/awaits-person'
+import { answersAsk } from './fold-sends'
 import { conductorOfMain, conductorOfWorker } from './conductor-store'
 import { getDb, tailChatTexts } from './store'
 
@@ -118,5 +119,18 @@ export function answeredItself(
     return selfAnswer(d.tail(chatId), reply)
   } catch {
     return null
+  }
+}
+
+/**
+ * The text picks an option of the chat's open ask block (see fold-sends.ts `answersAsk`). Any
+ * failure to look says no, so a message is then treated as ordinary text.
+ */
+export function pickOfOpenAsk(chatId: string, text: string): boolean {
+  try {
+    const d = deps ?? realDeps()
+    return answersAsk(openAskOf(d.tail(chatId)), text)
+  } catch {
+    return false
   }
 }

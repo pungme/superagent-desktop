@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { decideFold, mergeParts, stripInterjection, FOLD_MAX_MS, FOLD_WINDOW_MS, type FoldPart } from './fold-sends'
+import { openAskOf } from '../shared/awaits-person'
+import { decideFold, mergeParts, stripInterjection, answersAsk, FOLD_MAX_MS, FOLD_WINDOW_MS, type FoldPart } from './fold-sends'
 
 const idle = { standalone: false, turnRunning: false, held: false, heldForMs: 0 }
 
@@ -131,5 +132,36 @@ describe('stripInterjection', () => {
   it('leaves ordinary text alone', () => {
     expect(stripInterjection('[a note] hello')).toBe('[a note] hello')
     expect(stripInterjection('plain')).toBe('plain')
+  })
+})
+
+describe('answersAsk: a phone’s tapped option arrives as plain text', () => {
+  const reply =
+    'Which build?\n\n```ask\n{"question":"Which build?","options":[{"label":"Beta"},{"label":"Stable, later"},{"label":"Skip"}]}\n```'
+  const rows = [
+    { kind: 'user', text: 'ship it' },
+    { kind: 'assistant', text: reply }
+  ]
+  const spec = openAskOf(rows)
+  it('reads the open ask from the chat tail', () => {
+    expect(spec?.options.map((o) => o.label)).toEqual(['Beta', 'Stable, later', 'Skip'])
+  })
+  it('knows a tapped option, whatever its case or spacing', () => {
+    expect(answersAsk(spec, 'Beta')).toBe(true)
+    expect(answersAsk(spec, '  skip ')).toBe(true)
+    expect(answersAsk(spec, 'Stable, later')).toBe(true)
+  })
+  it('knows several picks of a multi-choice', () => {
+    expect(answersAsk(spec, 'Beta, Skip')).toBe(true)
+    expect(answersAsk(spec, 'Beta · Skip')).toBe(true)
+  })
+  it('does not take typed text for a pick', () => {
+    expect(answersAsk(spec, 'Beta please, and also fix the header')).toBe(false)
+    expect(answersAsk(spec, 'Beta, Nope')).toBe(false)
+    expect(answersAsk(spec, '')).toBe(false)
+  })
+  it('says no when nothing is open: no ask, or already answered', () => {
+    expect(answersAsk(null, 'Beta')).toBe(false)
+    expect(answersAsk(openAskOf([...rows, { kind: 'user', text: 'Beta' }]), 'Beta')).toBe(false)
   })
 })
