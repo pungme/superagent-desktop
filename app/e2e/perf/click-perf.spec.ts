@@ -55,7 +55,9 @@ const HOOK = (): void => {
     commits: 0,
     fibers: 0,
     byName: {} as Record<string, number>,
-    origins: {} as Record<string, number>
+    origins: {} as Record<string, number>,
+    byWs: {} as Record<string, Record<string, number>>,
+    unmounted: {} as Record<string, number>
   }
   w.__clickPerf = st
   const nameOf = (t: unknown): string => {
@@ -78,7 +80,10 @@ const HOOK = (): void => {
     },
     checkDCE: (): void => undefined,
     onScheduleFiberRoot: (): void => undefined,
-    onCommitFiberUnmount: (): void => undefined,
+    onCommitFiberUnmount: (_id: number, f: { type: unknown }): void => {
+      const n = nameOf(f.type)
+      if (n) st.unmounted[n] = (st.unmounted[n] ?? 0) + 1
+    },
     onPostCommitFiberRoot: (): void => undefined,
     onCommitFiberRoot(_id: number, root: { current: unknown }) {
       st.commits++
@@ -96,21 +101,34 @@ const HOOK = (): void => {
       }
       const isComp = (f: F): boolean =>
         f.tag === 0 || f.tag === 1 || f.tag === 11 || f.tag === 14 || f.tag === 15
-      const stack: [F, boolean][] = [[root.current as F, false]]
+      const stack: [F, boolean, string][] = [[root.current as F, false, '']]
       while (stack.length) {
-        const [f, parentRan] = stack.pop()!
+        const [f, parentRan, ws0] = stack.pop()!
         let ran = parentRan
+        let ws = ws0
+        if (f.tag === 5) {
+          const w = (f as unknown as { memoizedProps?: Record<string, string> }).memoizedProps?.[
+            'data-ws'
+          ]
+          if (w && f.type === 'div') ws = w
+        }
         if (isComp(f)) {
           ran = (f.flags & 1) === 1
           if (ran) {
             st.fibers++
+            if (ws) {
+              const b = (st.byWs[ws] ??= {})
+              const nm = nameOf(f.type) || '?'
+              b[nm] = (b[nm] ?? 0) + 1
+            }
             const n = nameOf(f.type) || '?'
             st.byName[n] = (st.byName[n] ?? 0) + 1
             if (!parentRan) st.origins[n] = (st.origins[n] ?? 0) + 1
           }
         }
-        if (f.sibling) stack.push([f.sibling, parentRan])
-        if (f.child && (!f.alternate || f.child !== f.alternate.child)) stack.push([f.child, ran])
+        if (f.sibling) stack.push([f.sibling, parentRan, ws0])
+        if (f.child && (!f.alternate || f.child !== f.alternate.child))
+          stack.push([f.child, ran, ws])
       }
     }
   }
@@ -154,6 +172,7 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.e2e', '1')
     })
     await ev(app, ({ BrowserWindow }) => {
       const w = BrowserWindow.getAllWindows().find((x) => !x.isAlwaysOnTop())!
@@ -437,6 +456,90 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
     const wsShown = (id: string): { sel: string } => ({
       sel: `.workspace-host[data-ws="${id}"] [data-testid=conductor-panel] .cd-tree .cr`
     })
+    // PERF_CLICK_CHURN=1: live updates as on a Mac with agents streaming in every project: a step
+    // change in a few chats ten times a second (the store's busy), a pushed conductor:changed per
+    // project every 1.5 s. Then 10 s on the first Conductor counting which project's tree re-renders.
+    const churn = process.env.PERF_CLICK_CHURN === '1'
+    if (churn && switchWs.length >= 2) {
+      await page.evaluate(
+        (ms) => ((window as unknown as { __churnMs: number }).__churnMs = ms),
+        Number(process.env.PERF_CHURN_MS || 100)
+      )
+      await page.evaluate(
+        async (wss) => {
+          const ids: string[] = []
+          for (const w of wss) {
+            const st = await window.cove.conductorGet(w)
+            // Only each project's Main: a chat that is not mounted has no busy entry (an EasyChat sets
+            // it), and inventing one mounts the chat, which clears it, which unmounts it...
+            if (st?.chatId) ids.push(st.chatId)
+          }
+          const store = (
+            window as unknown as {
+              __store: { getState: () => { setBusy: (id: string, v: object) => void } }
+            }
+          ).__store
+          let n = 0
+          setInterval(
+            () => {
+              for (let k = 0; k < 3; k++) {
+                const id = ids[Math.floor(Math.random() * ids.length)]
+                store.getState().setBusy(id, {
+                  generating: true,
+                  turnActive: true,
+                  background: 0,
+                  step: `step ${n++}`
+                })
+              }
+            },
+            (window as unknown as { __churnMs: number }).__churnMs
+          )
+        },
+        switchWs.map((w) => w.id)
+      )
+      await ev(
+        app,
+        ({ BrowserWindow }, wss) => {
+          const w = BrowserWindow.getAllWindows().find((x) => !x.isAlwaysOnTop())!
+          setInterval(() => {
+            for (const id of wss) w.webContents.send('conductor:changed', { workspaceId: id })
+          }, 1500)
+        },
+        switchWs.map((w) => w.id)
+      )
+      await wsRow(switchWs[0].id).click()
+      await page.waitForTimeout(Number(process.env.PERF_PREWARM_WAIT || 16_000))
+      await page.evaluate(() => {
+        ;(window as unknown as { __clickPerf: { byWs: object } }).__clickPerf.byWs = {}
+      })
+      await page.waitForTimeout(10_000)
+      const byWs = await page.evaluate(
+        () =>
+          (window as unknown as { __clickPerf: { byWs: Record<string, Record<string, number>> } })
+            .__clickPerf.byWs
+      )
+      const rows = Object.entries(byWs).map(([ws, names]) => ({
+        ws: ws === switchWs[0].id ? `${ws} (ON SCREEN)` : ws,
+        renders: Object.values(names).reduce((a, b) => a + b, 0),
+        top: Object.entries(names)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 6)
+          .map(([k, v]) => `${k}×${v}`)
+          .join(' ')
+      }))
+      report.idleRenders10s = rows
+      // Hidden Conductors take nothing from live updates: before the freeze the hidden trees did
+      // three times the work of the one on screen (188k renders in 10 s against 99k).
+      const hidden = Object.entries(byWs)
+        .filter(([ws]) => ws !== switchWs[0].id)
+        .reduce((n, [, names]) => n + Object.values(names).reduce((a, b) => a + b, 0), 0)
+      console.log('PERFCLICK hidden renders in 10 s', hidden)
+      if (process.env.PERF_CLICK_ASSERT !== '0')
+        expect(hidden, 'renders of hidden projects in 10 s of live updates').toBeLessThan(
+          Number(process.env.PERF_HIDDEN_RENDERS || 20_000)
+        )
+      console.log('PERFCLICK renders in 10 s of live updates', JSON.stringify(rows, null, 1))
+    }
     if (switchTo && switchWs.length >= 2) {
       console.log('PERFCLICK switch projects', JSON.stringify(switchWs))
       // First pass: cold. Each project once, in order.
@@ -452,12 +555,25 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
         profiling = !!profDir && process.env.PERF_CLICK_PROFILE_COLD === '1'
         await add(
           'Conductor A → B (cold, first visit)',
-          await measure(() => wsRow(t.id).click(), wsShown(t.id))
+          await measure(() => wsRow(t.id).click({ force: churn, timeout: 60_000 }), wsShown(t.id))
         )
         await settle()
         prev = t
       }
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('HeapProfiler.enable')
+      const sample = async (label: string): Promise<Record<string, number>> => {
+        await cdp.send('HeapProfiler.collectGarbage')
+        const h = (await cdp.send('Runtime.getHeapUsage')) as { usedSize: number }
+        const nodes = await page.evaluate(() => document.getElementsByTagName('*').length)
+        const m = { heapMB: Math.round(h.usedSize / 1e5) / 10, domNodes: nodes }
+        console.log('PERFCLICK memory', label, JSON.stringify(m))
+        return m
+      }
+      const drift: Record<string, number>[] = [{ run: 0, ...(await sample('start')) }]
+      report.drift = drift
       for (let i = 0; i < RUNS; i++) {
+        if (i > 0) drift.push({ run: i, ...(await sample(`after ${i} round trips`)) })
         profiling = !!profDir && (process.env.PERF_CLICK_PROFILE_RUN === 'all' || i === profRun)
         // Round trips between warm projects: the biggest one and the others, both ways.
         for (let k = 0; k < switchWs.length; k++) {
@@ -466,11 +582,30 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
             k === 0 || (k + 1) % switchWs.length === 0
               ? 'Conductor A → B (warm, largest project involved)'
               : 'Conductor A → B (warm)',
-            await measure(() => wsRow(t.id).click(), wsShown(t.id))
+            await measure(() => wsRow(t.id).click({ force: churn, timeout: 60_000 }), wsShown(t.id))
           )
           await settle()
         }
       }
+    }
+    if (switchTo) {
+      const un = await page.evaluate(
+        () =>
+          (window as unknown as { __clickPerf: { unmounted: Record<string, number> } }).__clickPerf
+            .unmounted
+      )
+      report.unmountedDuringRun = Object.entries(un)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 12)
+      console.log('PERFCLICK unmounted components', JSON.stringify(report.unmountedDuringRun))
+    }
+    if (switchTo && process.env.PERF_HEAP_SNAPSHOT) {
+      const cdp2 = await page.context().newCDPSession(page)
+      const chunks: string[] = []
+      cdp2.on('HeapProfiler.addHeapSnapshotChunk', (e: { chunk: string }) => chunks.push(e.chunk))
+      await cdp2.send('HeapProfiler.collectGarbage')
+      await cdp2.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false })
+      writeFileSync(process.env.PERF_HEAP_SNAPSHOT, chunks.join(''))
     }
     // PERF_SWITCH_SHOTS=<folder>: the Conductor each switch lands on, light and dark.
     if (switchTo && process.env.PERF_SWITCH_SHOTS) {

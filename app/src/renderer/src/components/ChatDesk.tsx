@@ -291,7 +291,7 @@ export const ChatDesk = memo(function ChatDesk({
       className={slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : 'cd-full-pane'}
       data-testid={slimAgents ? 'conductor-slim-pane' : 'conductor-full-pane'}
     >
-      <ConductorPanel workspaceId={ws.id} mini={slimAgents} />
+      <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
     </div>
   ) : boardOpen ? (
     boardEl

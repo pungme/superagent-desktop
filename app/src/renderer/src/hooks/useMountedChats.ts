@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../state'
+import { busyKey } from '../lib/use-live-store'
 
 /**
  * Which of a list's chats stay mounted: the one on screen, the last few you
@@ -18,18 +19,16 @@ export function useMountedChats<T extends { id: string }>(
   activeChatId: string | undefined,
   keep = 3
 ): T[] {
-  const busy = useStore((s) => s.busy)
+  // Only WHICH chats are busy decides what stays mounted, so only that is subscribed to: every step
+  // of every agent used to re-render every mounted project's view.
+  const busyIds = useStore(busyKey)
+  const busyNow = new Set(busyIds.split(',').filter(Boolean))
   // React's adjust-state-in-render idiom: no effect, no extra frame.
   const [recent, setRecent] = useState<string[]>(() => (activeChatId ? [activeChatId] : []))
   if (activeChatId && recent[0] !== activeChatId) {
     setRecent([activeChatId, ...recent.filter((id) => id !== activeChatId)].slice(0, keep))
   }
   return (chats ?? []).filter(
-    (c) =>
-      c.id === activeChatId ||
-      recent.includes(c.id) ||
-      busy[c.id]?.generating ||
-      busy[c.id]?.turnActive ||
-      (busy[c.id]?.background ?? 0) > 0
+    (c) => c.id === activeChatId || recent.includes(c.id) || busyNow.has(c.id)
   )
 }

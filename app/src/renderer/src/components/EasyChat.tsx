@@ -1987,12 +1987,24 @@ function toRows(items: Item[]): Row[] {
 /** Pictures already fetched for a message id, newest kept; see RemoteImages. */
 const remoteImageCache = new Map<string, { src: string; index: number }[]>()
 const REMOTE_IMAGE_CACHE_MAX = 150
+/** And in bytes: each entry is a whole picture as base64 (1-4 MB), so 150 of them were hundreds of
+ *  MB of the window's heap on a long-lived run. */
+const REMOTE_IMAGE_CACHE_BYTES = 24_000_000
+let remoteImageBytes = 0
+const bytesOf = (urls: { src: string }[]): number => urls.reduce((n, u) => n + u.src.length, 0)
 function rememberRemoteImages(id: string, urls: { src: string; index: number }[]): void {
+  const old = remoteImageCache.get(id)
+  if (old) remoteImageBytes -= bytesOf(old)
   remoteImageCache.delete(id)
   remoteImageCache.set(id, urls)
-  while (remoteImageCache.size > REMOTE_IMAGE_CACHE_MAX) {
+  remoteImageBytes += bytesOf(urls)
+  while (
+    remoteImageCache.size > 1 &&
+    (remoteImageCache.size > REMOTE_IMAGE_CACHE_MAX || remoteImageBytes > REMOTE_IMAGE_CACHE_BYTES)
+  ) {
     const oldest = remoteImageCache.keys().next().value
     if (oldest === undefined) break
+    remoteImageBytes -= bytesOf(remoteImageCache.get(oldest) ?? [])
     remoteImageCache.delete(oldest)
   }
 }
@@ -6660,7 +6672,18 @@ export const EasyChat = memo(function EasyChat({
   // chat / Keep / Throw" header sits above it. scrollMargin tells the
   // virtualizer that offset so row positions and scroll math stay correct.
   const [listMargin, setListMargin] = useState(0)
+  // The virtualizer redraws its rows synchronously while you scroll, so none shows blank. A view
+  // that was hidden and is shown again re-measures for the first time (its scroller had no size):
+  // that burst is not a scroll, and drawn synchronously it was 28 ms of the click. Not for 400 ms
+  // after it appears.
+  const shownAt = useRef(0)
+  const wasVisible = useRef(visible)
+  if (visible !== wasVisible.current) {
+    wasVisible.current = visible
+    if (visible) shownAt.current = performance.now()
+  }
   const virtualizer = useVirtualizer({
+    useFlushSync: performance.now() - shownAt.current > 400,
     count: vrows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 88,

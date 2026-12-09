@@ -14,17 +14,33 @@ export function takePendingInspect(workspaceId: string): string | null {
   return Date.now() - p.at < 5000 ? p.chatId : null
 }
 
+/** Each project's Main chat as last read, so a click never waits for main to say which it is. */
+const mainOf = new Map<string, string>()
+export function rememberMain(workspaceId: string, chatId: string): void {
+  mainOf.set(workspaceId, chatId)
+}
+
 /**
  * Open a project's Conductor: its Main chat, which shows as the Conductor view. Used by the
  * sidebar's Conductor section and right after a Conductor is started. With `chatId`, that agent
  * opens in it (the sidebar row's agent rectangles).
  */
 export async function openConductor(workspaceId: string, chatId?: string): Promise<void> {
+  // Show it at once from what is known (the chat id never changes while the Conductor exists);
+  // the read from main (50+ ms with hundreds of agents) only confirms it afterwards.
+  const known = mainOf.get(workspaceId) ?? useStore.getState().warmChat[workspaceId]
+  const show = (id: string): void => {
+    const st = useStore.getState()
+    st.setActive(workspaceId)
+    // Main's desk shows as the Conductor view by itself: Main on the left, the sessions on the right.
+    st.selectChat(workspaceId, id)
+  }
+  if (known) show(known)
   const state = await window.cove.conductorGet(workspaceId)
-  const st = useStore.getState()
-  st.setActive(workspaceId)
-  // Main's desk shows as the Conductor view by itself: Main on the left, the sessions on the right.
-  if (state) st.selectChat(workspaceId, state.chatId)
+  if (state) {
+    rememberMain(workspaceId, state.chatId)
+    if (state.chatId !== known) show(state.chatId)
+  } else if (!known) useStore.getState().setActive(workspaceId)
   if (!chatId) {
     // Its message box takes the keyboard (EasyChat), also when it was already on screen.
     window.dispatchEvent(new CustomEvent('cove:conductor-opened', { detail: { workspaceId } }))

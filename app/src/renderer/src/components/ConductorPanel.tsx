@@ -1,4 +1,5 @@
 import { visiblePoll } from '../lib/sight'
+import { pickOf, useLiveStore, useLiveStoreShallow } from '../lib/use-live-store'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
@@ -170,9 +171,13 @@ const STOPPED_KEY = 'cove.stoppedOpen'
 
 export function ConductorPanel({
   workspaceId,
-  mini = false
+  mini = false,
+  live = true
 }: {
   workspaceId: string
+  /** On screen. A hidden panel keeps what it drew and takes nothing from live updates, then
+   *  catches up when it is shown (lib/use-live-store.ts). */
+  live?: boolean
   /** Compact cards in the column right of the chat (a page, To-dos or Files are open). */
   mini?: boolean
 }): React.JSX.Element {
@@ -289,9 +294,14 @@ export function ConductorPanel({
     return n
   }
   // What the app already knows about each chat: its step right now, background work, to-dos, a page.
-  const busy = useStore((s) => s.busy)
-  const todos = useStore((s) => s.todos)
-  const browserOpen = useStore((s) => s.browserOpen)
+  // Only this project's chats, and not at all while hidden (see lib/use-live-store.ts).
+  const mineIds = useMemo(
+    () => (loaded ? [loaded.chatId, ...loaded.sessions.map((x) => x.chatId)] : []),
+    [loaded]
+  )
+  const busy = useLiveStoreShallow((s) => pickOf(s.busy, mineIds), live)
+  const todos = useLiveStoreShallow((s) => pickOf(s.todos, mineIds), live)
+  const browserOpen = useLiveStore((s) => s.browserOpen, live)
   const [picked, setPicked] = useState<string | null>(null)
   // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
   const folds = useAskFolds()
@@ -851,7 +861,15 @@ export function ConductorPanel({
   // it reads the same).
   const cachedState = useRef(state)
   const statusRevision = useRef(0)
+  // What happened while hidden is read once, when it is shown again.
+  const liveRef = useRef(live)
+  liveRef.current = live
+  const stale = useRef(false)
   const load = useCallback(() => {
+    if (!liveRef.current) {
+      stale.current = true
+      return
+    }
     const revision = ++statusRevision.current
     void window.cove.conductorGet(workspaceId).then((next) => {
       if (revision !== statusRevision.current) return
@@ -875,6 +893,12 @@ export function ConductorPanel({
       stop()
     }
   }, [workspaceId, load])
+  useEffect(() => {
+    if (live && stale.current) {
+      stale.current = false
+      load()
+    }
+  }, [live, load])
 
   useEffect(() => {
     if (!state || state === cachedState.current) return
@@ -1030,7 +1054,7 @@ export function ConductorPanel({
     isSpawn: (id) => seen.current !== null && !seen.current.has(id)
   })
   // The wires on whole device pixels (lib/wire-snap.ts).
-  useWireSnap(treeRef)
+  useWireSnap(treeRef, live)
   // Height of the tree, so the light on the spine runs its whole length.
   useLayoutEffect(() => {
     const t = treeRef.current

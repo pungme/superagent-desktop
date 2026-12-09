@@ -59,7 +59,8 @@ export function snapWires(tree: HTMLElement): void {
   }
 }
 
-export function useWireSnap(ref: RefObject<HTMLElement | null>): void {
+/** `live` false (a hidden view): nothing is measured; the first pass after it is shown does it. */
+export function useWireSnap(ref: RefObject<HTMLElement | null>, live = true): void {
   const watch = useRef<{
     el: HTMLElement
     ro: ResizeObserver
@@ -70,7 +71,7 @@ export function useWireSnap(ref: RefObject<HTMLElement | null>): void {
   // divider dragged, a window resized, a card growing. The tree mounts only once there are agents,
   // so the observer follows whichever tree is there.
   useLayoutEffect(() => {
-    const tree = ref.current
+    const tree = live ? ref.current : null
     if (watch.current && watch.current.el !== tree) {
       watch.current.ro.disconnect()
       watch.current.mo?.disconnect()

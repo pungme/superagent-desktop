@@ -1,4 +1,5 @@
 import { useStore } from '../state'
+import { rememberMain } from './open-conductor'
 
 /**
  * Warm the Conductors the person has not opened yet. The first visit to a project's Conductor
@@ -21,6 +22,7 @@ export async function warmConductor(workspaceId: string): Promise<void> {
   try {
     const state = await window.cove.conductorGet(workspaceId)
     if (!state) return
+    rememberMain(workspaceId, state.chatId)
     useStore.setState((s) => ({ warmChat: { ...s.warmChat, [workspaceId]: state.chatId } }))
     window.dispatchEvent(new CustomEvent('cove:warm-workspace', { detail: { id: workspaceId } }))
   } catch {
