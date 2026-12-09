@@ -281,9 +281,11 @@ for (const [label, count] of [
       // A state's label in the strip opens the list on that state.
       await page.getByTestId('conductor-session').first().locator('.cr-open').click()
       await expect(page.locator('.cd-out')).toHaveCount(0, { timeout: 5000 })
-      const lab = page.locator(
-        '.cd-view:not(.cd-out) [data-testid=fleet-group][data-group=waiting]'
-      )
+      // The fixture's agents have no reports, so they are Stopped (rules v10), not Waiting: any
+      // state's label does the job.
+      const lab = page
+        .locator('.cd-view:not(.cd-out) [data-testid=fleet-group]')
+        .first()
       const waiting = Number(await lab.locator('b').textContent())
       await lab.click()
       await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)

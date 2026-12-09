@@ -652,7 +652,9 @@ export function ConductorPanel({
   useEffect(() => {
     selNow.current = sel
   }, [sel])
+  const lastBackAt = useRef(-1e9)
   const back = useCallback((): void => {
+    lastBackAt.current = performance.now()
     setInspecting((id) => {
       if (id) setSel(id)
       return null
@@ -682,8 +684,16 @@ export function ConductorPanel({
   )
   const forward = useCallback((): void => {
     const id = lastOpenRef.current ?? selNow.current ?? shownOrder()[0] ?? null
-    if (id && shownOrder().includes(id)) switchTo(id)
-    else if (shownOrder()[0]) switchTo(shownOrder()[0])
+    const shown = shownOrder()
+    // Right after leaving an agent the list is still sliding in and only its first cards are on
+    // the page: ⌘] then goes by the agents the Conductor has, not by what is drawn yet (it opened
+    // the first agent instead of the one you had just left).
+    const sliding = performance.now() - lastBackAt.current < 600
+    const known =
+      id !== null &&
+      (shown.includes(id) || (sliding && orderRef.current.includes(id)))
+    if (id && known) switchTo(id)
+    else if (shown[0]) switchTo(shown[0])
   }, [switchTo, shownOrder])
   useEffect(() => {
     const live = (): boolean => {
@@ -1100,8 +1110,15 @@ export function ConductorPanel({
   // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
   // unless the person opens it, picks the Stopped segment or searches (rules v10).
   const stoppedAll = flatAll.filter((x) => groupOf(placeOfEarly(placed, x)) === 'idle')
+  // Collapsed only while something else is listed: the fold keeps stopped clutter from burying
+  // real work, and with nothing else it would leave a lone "Stopped 9" row and no card at all (a
+  // Conductor that has just connected the person's existing chats).
   const stoppedCollapsed =
-    !stoppedOpen && filter === 'active' && !query.trim() && stoppedAll.length > 0
+    !stoppedOpen &&
+    filter === 'active' &&
+    !query.trim() &&
+    stoppedAll.length > 0 &&
+    flatAll.length > stoppedAll.length
   const flat = stoppedCollapsed ? flatAll.filter((x) => !stoppedAll.includes(x)) : flatAll
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
