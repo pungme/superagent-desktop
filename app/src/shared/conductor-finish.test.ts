@@ -86,7 +86,7 @@ describe('finishReportText', () => {
     expect(t).toContain('/wt/.superagent/wd231/build2/04-how-calculated.png')
     expect(t).toMatch(/Advertisers now see reliability as a word/)
     // The image syntax itself is not repeated inside the excerpt.
-    expect(t.split('01-list.png').length).toBe(2)
+    expect(t.split('](/wt/.superagent/wd231/build2/01-list.png)').length).toBe(2)
   })
 
   it('folds a promise in, so there is one message instead of two', () => {

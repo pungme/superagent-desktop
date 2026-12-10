@@ -1,0 +1,92 @@
+import { hasRealDataEvidence, isUiWork } from './conductor'
+
+/**
+ * What Main checks on a finished agent before it tells the person (2026-12-10, the person: "conductor
+ * should also check work and screenshot that agent sent back"). The facts that can be read from the
+ * report and the picture files are read here, so the `[Superagent] Finished:` message hands Main a
+ * checklist with the findings already in it; Main then LOOKS at each picture and runs the checks that
+ * need tools (conductor_verify, git). Pure.
+ */
+
+export interface ImageFact {
+  path: string
+  /** File size in bytes; null when the file is not on disk (or it is a URL). */
+  bytes: number | null
+}
+
+/** Under this a PNG/JPG is a stub or a blank, not a screenshot of a screen. */
+export const TINY_IMAGE_BYTES = 6_000
+
+/** Sentences in which the agent says it did not (or could not) check something. */
+const NOT_DONE =
+  /\b(?:not (?:verified|tested|checked|run|measured|proven|confirmed)|unverified|untested|(?:could not|couldn['’]t|can(?:not|['’]t)|did not|didn['’]t|was(?:n['’]t| not) able to|unable to) (?:run|test|verify|check|reproduce|open|build|measure|see|confirm|screenshot)|skipped|no real[- ]data|not tested with real data|left open|still open)\b/i
+
+/** "Tests pass", "42 passed", "typecheck clean": claims Main can check against the run. */
+const TEST_CLAIM =
+  /\b(?:all )?(?:tests?|specs?|vitest|e2e|typecheck|lint|build)\b[^.\n]{0,40}\b(?:pass(?:es|ed|ing)?|green|clean|ok|succeed(?:s|ed)?)\b|\b\d[\d,]* (?:tests? )?pass(?:ed|ing)?\b/i
+
+const DARK = /\b(?:dark(?: mode)?|light and dark|light\/dark)\b/i
+
+const plainSentences = (t: string): string[] =>
+  t
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/^[-*•\d.)\s]+/, '').replace(/\*\*/g, '').trim())
+    .filter((s) => s.length > 6)
+
+export interface FinishAudit {
+  /** Lines of the report that admit a gap: repeat them to the person plainly, never softened. */
+  notVerified: string[]
+  testClaims: string[]
+  /** Problems found without opening a picture (missing file, stub, none for a visible change, no dark, no real data). */
+  problems: string[]
+  /** Pictures Main must open with Read, one by one. */
+  toView: string[]
+}
+
+export function auditFinish(reply: string, images: string[], facts: ImageFact[] = []): FinishAudit {
+  const sentences = plainSentences(reply)
+  const notVerified = [...new Set(sentences.filter((s) => NOT_DONE.test(s)))].slice(0, 6).map((s) => s.slice(0, 240))
+  const testClaims = [...new Set(sentences.filter((s) => TEST_CLAIM.test(s)))].slice(0, 3).map((s) => s.slice(0, 200))
+  const problems: string[] = []
+  const ui = isUiWork(reply)
+  const local = images.filter((p) => !/^https?:/i.test(p))
+  if (ui && images.length === 0)
+    problems.push('The report describes a visible change but attaches no screenshot.')
+  for (const f of facts) {
+    if (f.bytes === null && !/^https?:/i.test(f.path)) problems.push(`${f.path} is named in the report but is not on disk.`)
+    else if (f.bytes !== null && f.bytes < TINY_IMAGE_BYTES)
+      problems.push(`${f.path} is only ${f.bytes} bytes: a blank or a stub, not a screenshot of a screen.`)
+  }
+  if (ui || images.length > 0) {
+    // Pictures mean a visible result: light and dark, and real data, are expected of them.
+    if (!DARK.test(reply)) problems.push('A visible change with no mention of dark mode: ask for light AND dark pictures.')
+    if (!hasRealDataEvidence(reply)) problems.push('A visible change with no real-data evidence (fixtures prove little).')
+  }
+  return { notVerified, testClaims, problems, toView: local.slice(0, 6) }
+}
+
+/** The checklist block for one agent in the finish message (empty only when there is nothing to check). */
+export function auditText(a: FinishAudit): string {
+  const lines: string[] = []
+  if (a.problems.length) lines.push('Found before you look: ' + a.problems.join(' '))
+  if (a.notVerified.length)
+    lines.push(
+      'The report itself says this was not done or not checked. Repeat it to the person plainly, word for word, never softened: ' +
+        a.notVerified.map((s) => `"${s}"`).join(' ')
+    )
+  if (a.testClaims.length)
+    lines.push('It claims checks passed: ' + a.testClaims.map((s) => `"${s}"`).join(' ') + ' (say you did not re-run them unless you did).')
+  if (a.toView.length) lines.push('Open with Read before you answer: ' + a.toView.join(' '))
+  return lines.length ? `Check list:\n${lines.join('\n')}` : ''
+}
+
+/** What Main is told to do with every finish, ahead of the per-agent blocks. */
+export const CHECK_BEFORE_REPORTING =
+  'Check the work BEFORE you tell the person, for each agent: ' +
+  '(1) Open every screenshot listed with Read and compare it with the person\'s original ask (conductor_recall or conductor_inspect_session) and the agent\'s own claims: the right screen and state, light AND dark when the UI changed, real-shaped data not an empty fixture, no error dialog, no cut-off text, the number or word the person cares about. ' +
+  '(2) Check the work itself: conductor_verify (honest Done, commit on main), the changed files against the ask, the tests it says passed, and the "not verified / could not run" lines of its report. ' +
+  '(3) Tell the person in each report what you checked and what you did not ("Checked: its 4 screenshots (light and dark), conductor_verify. Not checked: the tests, I did not re-run them."), and one line on what the pictures show. ' +
+  'A gap the agent admits goes to the person plainly, never softened. ' +
+  'If a check fails (a picture that does not show what it says, a missing picture for a visible change, a picture that proves nothing, work not on main, something unmet from the ask): do NOT report success. Send the finding back to that agent with conductor_send_to_session as a correction in the person\'s own words, and tell the person in two lines what is wrong and that you sent it back. No ask for permission to do that.'

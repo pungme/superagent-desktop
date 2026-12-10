@@ -331,7 +331,7 @@ import {
 } from './conductor-watches'
 import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
 import { screenText } from './screen-text'
 import { isPastedImagePath, routedImages } from '../shared/routed-images'
@@ -1457,7 +1457,15 @@ function finishItemOf(
   } catch {
     // no promise store in this run
   }
-  return { chatId, title, ticket, kind, reply, images, at, promises }
+  const imageFacts = images.slice(0, 8).map((path) => {
+    if (/^https?:/i.test(path)) return { path, bytes: null }
+    try {
+      return { path, bytes: statSync(path.replace(/^file:\/\//, '')).size }
+    } catch {
+      return { path, bytes: null }
+    }
+  })
+  return { chatId, title, ticket, kind, reply, images, at, promises, imageFacts }
 }
 
 /**

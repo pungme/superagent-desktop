@@ -2,6 +2,7 @@ import { judgeReply, endsMidWork, statusLine, waitsOnPerson } from './conductor-
 import { judgeIdle } from './conductor-keepgoing'
 import { imagesInText } from './agent-images'
 import { withAskRef } from './ask-link'
+import { CHECK_BEFORE_REPORTING, auditFinish, auditText, type ImageFact } from './finish-audit'
 
 /**
  * Finish reports (2026-11-30, WD-231): the Conductor told the person "#123 is still making the
@@ -116,6 +117,8 @@ export interface FinishItem {
   at: number
   /** Promises that waited on it ("what" (done when: …)). */
   promises?: string[]
+  /** Its picture files as read from disk (size), so a missing or blank one is found without opening it. */
+  imageFacts?: ImageFact[]
 }
 
 /** One finish, as a key: a second turn_end of the same words is the same finish. */
@@ -188,7 +191,8 @@ export function finishReportText(items: FinishItem[]): string {
     'Show its screenshots inline by copying the image lines below as they are. If its report ends with an ' +
     'ask block AND nothing after it in the report settles it, relay that block word for word as your own ask block; ' +
     'a question the report or the state block shows as answered, withdrawn or no longer mattering is never relayed: say where the agent stands in one line. Before you say done or on main, ' +
-    'call conductor_verify for it. Leave out Superagent internals and anything the person already knows.'
+    'call conductor_verify for it. Leave out Superagent internals and anything the person already knows. ' +
+    CHECK_BEFORE_REPORTING
   const blocks = items.map((i) => {
     // Its ask block carries the hidden reference Main copies into its relay (shared/ask-link.ts).
     const lines = [
@@ -202,6 +206,8 @@ export function finishReportText(items: FinishItem[]): string {
       if (i.images.length > imgs.length)
         lines.push(`(${i.images.length - imgs.length} more in conductor_inspect_session)`)
     }
+    const audit = auditText(auditFinish(i.reply, i.images, i.imageFacts))
+    if (audit) lines.push(audit)
     if (i.promises?.length)
       lines.push(
         `You promised: ${i.promises.join('; ')}. If that is now true, do the follow-up and close the promise.`
@@ -235,5 +241,6 @@ export function plainFinishLine(i: FinishItem): string {
     i.kind === 'needs-you' ? 'needs you' : i.kind === 'done' ? 'is done' : 'finished'
   const lines = [`${label(i)} ${what}${first ? `: ${first}` : '.'}`]
   for (const p of i.images.slice(0, 4)) lines.push(`![${label(i).replace(/"/g, '')}](${p})`)
+  lines.push('(Not checked by the Conductor: this is the agent\'s own report, unread and unverified.)')
   return lines.join('\n\n')
 }

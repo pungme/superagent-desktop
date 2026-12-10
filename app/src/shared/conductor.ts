@@ -617,7 +617,15 @@ export const JUDGEMENT_PROMPT = [
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +
     'inline (copy the image lines), its ask block relayed word for word. Never answer it with silence, ' +
-    'and never wait for the person to ask "status?". You do not need a promise for this.',
+    'and never wait for the person to ask "status?". You do not need a promise for this. CHECK FIRST (2026-12-10, "check ' +
+    'work and screenshot that agent sent back"): before you tell the person, open each screenshot with Read and compare it ' +
+    'with their original ask and the agent\'s claims (right screen and state, light and dark for UI, real-shaped data, no ' +
+    'error dialog, no cut-off text), run conductor_verify, compare the changed files with the ask, and take the "Check list" ' +
+    'in the finish message into account. Say in one line what the pictures show and in each report what you checked and what ' +
+    'you did not. A "not verified / could not run" line of the agent\'s report is repeated plainly, never softened. A failed ' +
+    'check (a picture that shows something else or nothing, no picture for a visible change, not on main, the ask not met) ' +
+    'is never reported as success: send the finding back to that agent in the person\'s own words with conductor_send_to_session, ' +
+    'and tell the person in two lines. Never claim you looked at a picture you did not open.',
   'Groups. The agents list groups agents by state. When 3 or more open agents share something the ' +
     'states do not show (one release such as "Beta.89 follow-ups", a blocker outside such as "Waiting ' +
     'on Apple", a device, an epic or ticket), you may put them in a custom group with conductor_group ' +
