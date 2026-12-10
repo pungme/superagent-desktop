@@ -14574,6 +14574,8 @@ button {
 /* While the first launch checks for Claude and Codex. */
 .onboarding-waiting {
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 18px;
   color: var(--text-tertiary);
   font-size: 13px;
