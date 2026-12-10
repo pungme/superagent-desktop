@@ -73,6 +73,6 @@ describe('the finish message', () => {
   })
 
   it('auditText is empty when there is nothing to check', () => {
-    expect(auditText({ notVerified: [], testClaims: [], problems: [], toView: [] })).toBe('')
+    expect(auditText({ notVerified: [], testClaims: [], problems: [], handoffs: [], toView: [] })).toBe('')
   })
 })

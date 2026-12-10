@@ -119,6 +119,8 @@ export interface FinishItem {
   promises?: string[]
   /** Its picture files as read from disk (size), so a missing or blank one is found without opening it. */
   imageFacts?: ImageFact[]
+  /** Names of the tools the agent called in its turn (for the hand-off check); absent = unknown. */
+  tools?: string[]
 }
 
 /** One finish, as a key: a second turn_end of the same words is the same finish. */
@@ -206,7 +208,7 @@ export function finishReportText(items: FinishItem[]): string {
       if (i.images.length > imgs.length)
         lines.push(`(${i.images.length - imgs.length} more in conductor_inspect_session)`)
     }
-    const audit = auditText(auditFinish(i.reply, i.images, i.imageFacts))
+    const audit = auditText(auditFinish(i.reply, i.images, i.imageFacts, i.tools))
     if (audit) lines.push(audit)
     if (i.promises?.length)
       lines.push(

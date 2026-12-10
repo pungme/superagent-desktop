@@ -1,4 +1,5 @@
 import { hasRealDataEvidence, isUiWork } from './conductor'
+import { handoffNote, handoffsIn } from './do-it-yourself'
 
 /**
  * What Main checks on a finished agent before it tells the person (2026-12-10, the person: "conductor
@@ -41,11 +42,13 @@ export interface FinishAudit {
   testClaims: string[]
   /** Problems found without opening a picture (missing file, stub, none for a visible change, no dark, no real data). */
   problems: string[]
+  /** Sentences that hand a step to the person with no attempt in the transcript: send it back to try. */
+  handoffs: string[]
   /** Pictures Main must open with Read, one by one. */
   toView: string[]
 }
 
-export function auditFinish(reply: string, images: string[], facts: ImageFact[] = []): FinishAudit {
+export function auditFinish(reply: string, images: string[], facts: ImageFact[] = [], tools?: string[]): FinishAudit {
   const sentences = plainSentences(reply)
   const notVerified = [...new Set(sentences.filter((s) => NOT_DONE.test(s)))].slice(0, 6).map((s) => s.slice(0, 240))
   const testClaims = [...new Set(sentences.filter((s) => TEST_CLAIM.test(s)))].slice(0, 3).map((s) => s.slice(0, 200))
@@ -64,12 +67,15 @@ export function auditFinish(reply: string, images: string[], facts: ImageFact[] 
     if (!DARK.test(reply)) problems.push('A visible change with no mention of dark mode: ask for light AND dark pictures.')
     if (!hasRealDataEvidence(reply)) problems.push('A visible change with no real-data evidence (fixtures prove little).')
   }
-  return { notVerified, testClaims, problems, toView: local.slice(0, 6) }
+  // Only judged when the turn's tool calls are known (an unknown transcript proves nothing).
+  const handoffs = tools ? handoffsIn(reply, tools) : []
+  return { notVerified, testClaims, problems, handoffs, toView: local.slice(0, 6) }
 }
 
 /** The checklist block for one agent in the finish message (empty only when there is nothing to check). */
 export function auditText(a: FinishAudit): string {
   const lines: string[] = []
+  if (a.handoffs.length) lines.push(handoffNote(a.handoffs))
   if (a.problems.length) lines.push('Found before you look: ' + a.problems.join(' '))
   if (a.notVerified.length)
     lines.push(
@@ -90,4 +96,5 @@ export const CHECK_BEFORE_REPORTING =
   '(3) Tell the person in each report what you checked and what you did not ("Checked: its 4 screenshots (light and dark), conductor_verify. Not checked: the tests, I did not re-run them."), and one line on what the pictures show. ' +
   '(4) End the turn with the NEXT step done or asked, not a recap: route the fix, merge or review what is yours to do, or ask the person for the go to land or release it now with an ask block (those stay ask-first, but you ask immediately); for a Ready to check agent with nothing pending from the person, say what is left and do what can be done now. ' +
   'A gap the agent admits goes to the person plainly, never softened. ' +
+  'A report that hands the person a step the agent never tried ("you\'ll need to log in", "please delete it") is sent back to try it itself, never relayed. ' +
   'If a check fails (a picture that does not show what it says, a missing picture for a visible change, a picture that proves nothing, work not on main, something unmet from the ask): do NOT report success. Send the finding back to that agent with conductor_send_to_session as a correction in the person\'s own words, and tell the person in two lines what is wrong and that you sent it back. No ask for permission to do that.'

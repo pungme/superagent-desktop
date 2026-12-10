@@ -1465,7 +1465,7 @@ function finishItemOf(
       return { path, bytes: null }
     }
   })
-  return { chatId, title, ticket, kind, reply, images, at, promises, imageFacts }
+  return { chatId, title, ticket, kind, reply, images, at, promises, imageFacts, tools: allTools.get(chatId) }
 }
 
 /**
@@ -4008,6 +4008,7 @@ export function workerProtocol(): string {
     "You are an agent of this project's Conductor. The Conductor sends you work and the person answers your questions from its list or their phone. These rules hold for every message, whoever sends it:",
     STATUS_TOOL_RULE,
     STATUS_LINE_RULE,
+    DO_IT_YOURSELF_RULE,
     ASK_RULE,
     PROGRESS_BRIEF,
     LIGHT_CHECKS_BRIEF
@@ -5934,6 +5935,7 @@ import {
   withPersonWords
 } from '../shared/person-words'
 import { refKey, unverifiedNote } from '../shared/claim-check'
+import { DO_IT_YOURSELF_RULE } from '../shared/do-it-yourself'
 import { ESCALATION_NOTE, actNote, escalationIn, offerNote, pushForwardNote } from '../shared/act-now'
 
 export interface ConductorState {
