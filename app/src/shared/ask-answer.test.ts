@@ -1,0 +1,240 @@
+import { describe, expect, it } from 'vitest'
+import type { ChoiceSpec } from './ask-block'
+import {
+  allowsFreeText,
+  askRisk,
+  basisPick,
+  clickText,
+  findProof,
+  matchPick,
+  selfDecision,
+  SELF_MIN_AGE_MS,
+  type Basis,
+  type SelfFacts
+} from './ask-answer'
+
+// Real-shaped asks (labels, hints and `next` as agents write them).
+const RERUN: ChoiceSpec = {
+  question:
+    '#214 Re-run the e2e suite: the first run hit a flaky timeout. Continue with the re-run?',
+  multiple: false,
+  options: [
+    { label: 'Yes, re-run the suite', hint: 'Runs the same specs again' },
+    { label: 'No, skip it', hint: 'Report with the one failure' }
+  ],
+  next: 'After you choose, it re-runs the specs.'
+}
+const THEME: ChoiceSpec = {
+  question: '#220 Which of the two equal layouts for the sidebar row?',
+  multiple: false,
+  options: [{ label: 'Compact row' }, { label: 'Two-line row' }]
+}
+const DHCP: ChoiceSpec = {
+  question: "#124 NEEDS YOU: OK to switch the Mac's Wi-Fi to DHCP?",
+  multiple: false,
+  options: [{ label: 'Yes, switch to DHCP' }, { label: 'No, leave it' }]
+}
+const MULTI: ChoiceSpec = {
+  question: '#231 Which screens should I capture?',
+  multiple: true,
+  options: [{ label: 'Home' }, { label: 'Settings' }, { label: 'Conductor list' }]
+}
+const OTHERASK: ChoiceSpec = {
+  question: '#240 What should the file be called?',
+  multiple: false,
+  options: [{ label: 'notes.md' }, { label: 'Other…', hint: 'Type your own' }]
+}
+
+describe('matchPick: the person picked in words', () => {
+  it('a clear match: the label, yes, the second one, an option number', () => {
+    expect(matchPick('Yes, re-run the suite', RERUN)).toEqual({
+      ok: true,
+      labels: ['Yes, re-run the suite']
+    })
+    expect(matchPick('yes', RERUN)).toEqual({ ok: true, labels: ['Yes, re-run the suite'] })
+    expect(matchPick('no', RERUN)).toEqual({ ok: true, labels: ['No, skip it'] })
+    expect(matchPick('the second one', THEME)).toEqual({ ok: true, labels: ['Two-line row'] })
+    expect(matchPick('option 1 please', THEME)).toEqual({ ok: true, labels: ['Compact row'] })
+    expect(matchPick('go with the compact row', THEME)).toEqual({
+      ok: true,
+      labels: ['Compact row']
+    })
+  })
+
+  it('ambiguous or no match: refused', () => {
+    expect(matchPick('the first and the second', THEME).ok).toBe(false)
+    expect(matchPick('compact row or two-line row', THEME).ok).toBe(false)
+    expect(matchPick("I'll click it myself", RERUN).ok).toBe(false)
+    expect(matchPick('whatever is fine', THEME).ok).toBe(false)
+    expect(matchPick('the fifth one', THEME).ok).toBe(false)
+    expect(matchPick('', THEME).ok).toBe(false)
+  })
+
+  it('a question back, a negation or a hedge is never a pick', () => {
+    expect(matchPick('yes? what does it cost', RERUN).ok).toBe(false)
+    expect(matchPick('not the first one', THEME).ok).toBe(false)
+    expect(matchPick("yes but don't touch the settings", RERUN).ok).toBe(false)
+    expect(matchPick('actually the second', THEME).ok).toBe(false)
+  })
+
+  it('multiple choice: several picks, joined the way a click sends them', () => {
+    const r = matchPick('Home and Conductor list', MULTI)
+    expect(r).toEqual({ ok: true, labels: ['Home', 'Conductor list'] })
+    expect(clickText((r as { labels: string[] }).labels)).toBe('Home, Conductor list')
+    expect(matchPick('the first and the third', MULTI)).toEqual({
+      ok: true,
+      labels: ['Home', 'Conductor list']
+    })
+    expect(matchPick('Home, Settings', MULTI)).toEqual({ ok: true, labels: ['Home', 'Settings'] })
+    expect(matchPick('Home and the dashboard', MULTI).ok).toBe(false)
+  })
+
+  it('single choice never takes two options', () => {
+    expect(matchPick('Home, Settings', { ...MULTI, multiple: false }).ok).toBe(false)
+  })
+
+  it('free text is only for an ask that offers it', () => {
+    expect(allowsFreeText(OTHERASK)).toBe(true)
+    expect(allowsFreeText(RERUN)).toBe(false)
+  })
+})
+
+describe("findProof: the quote must be the person's own words", () => {
+  const msgs = [
+    { text: 'status?', at: 1000 },
+    { text: 'yes, re-run it', at: 5000 }
+  ]
+  it("finds the person's message holding the quote", () => {
+    const r = findProof('yes, re-run it', msgs, { after: 2000, ticket: 214 })
+    expect(r.ok).toBe(true)
+  })
+  it('refuses without any quote, or one the person never wrote', () => {
+    expect(findProof('', msgs).ok).toBe(false)
+    expect(findProof('go ahead with the re-run', msgs).ok).toBe(false)
+  })
+  it('refuses with no person message at all (an automatic nudge turn)', () => {
+    expect(findProof('yes', []).ok).toBe(false)
+  })
+  it('refuses what the person wrote before the agent asked', () => {
+    expect(findProof('yes, re-run it', msgs, { after: 9000 }).ok).toBe(false)
+  })
+  it('refuses a cherry-picked piece of a longer message', () => {
+    const m = [{ text: 'yes?? no wait, let me check the log first and come back to you', at: 5000 }]
+    expect(findProof('yes', m).ok).toBe(false)
+  })
+  it('refuses a message that is about another agent', () => {
+    const m = [{ text: 'yes for #300', at: 5000 }]
+    expect(findProof('yes for #300', m, { ticket: 214 }).ok).toBe(false)
+    expect(findProof('yes for #300', m, { ticket: 300 }).ok).toBe(true)
+  })
+})
+
+describe('askRisk: what is never answered for the person', () => {
+  const ask = (q: string, ...labels: string[]): ChoiceSpec => ({
+    question: q,
+    options: labels.map((label) => ({ label }))
+  })
+  it.each([
+    ['Ship beta.12 now?', 'Yes', 'No'],
+    ['Merge to main?', 'Yes', 'No'],
+    ['Delete the old worktree?', 'Yes', 'No'],
+    ["OK to switch the Mac's Wi-Fi to DHCP?", 'Yes', 'No'],
+    ['Send the mail to Laci?', 'Yes', 'No'],
+    ["Move the ticket's status to Done?", 'Yes', 'No'],
+    ['Use the saved login?', 'Yes', 'No'],
+    ['Continue?', 'Yes, push to main', 'No'],
+    ['Run it?', 'Yes', 'No, discard the changes'],
+    ['Pay for the plan?', 'Yes', 'No'],
+    ['Allow the tool?', 'Yes', 'No']
+  ])('%s is refused', (q, a, b) => {
+    expect(askRisk(ask(q, a, b))).not.toBeNull()
+  })
+  it('a plain low-risk question passes', () => {
+    expect(askRisk(RERUN)).toBeNull()
+    expect(askRisk(THEME)).toBeNull()
+  })
+  it('the real #124 ask is refused', () => {
+    expect(askRisk(DHCP)).not.toBeNull()
+  })
+})
+
+describe('basisPick: a saved decision names the option', () => {
+  it('names exactly one option', () => {
+    expect(basisPick('Re-run the e2e suite when a run is flaky', RERUN)).toEqual({
+      ok: true,
+      label: 'Yes, re-run the suite'
+    })
+    expect(basisPick('Use the compact row for the sidebar', THEME)).toEqual({
+      ok: true,
+      label: 'Compact row'
+    })
+  })
+  it('a coin flip is refused: nothing in the decision names an option', () => {
+    expect(basisPick('keep the sidebar tidy', THEME).ok).toBe(false)
+  })
+  it('a decision fitting two options is refused', () => {
+    expect(basisPick('compact row and two-line row are both fine', THEME).ok).toBe(false)
+  })
+  it('"Yes" alone is not nameable', () => {
+    expect(
+      basisPick('yes continue', {
+        question: 'Continue?',
+        options: [{ label: 'Yes' }, { label: 'No' }]
+      }).ok
+    ).toBe(false)
+  })
+  it('a negated decision is no basis', () => {
+    expect(basisPick("don't re-run the suite", RERUN).ok).toBe(false)
+  })
+})
+
+describe('selfDecision', () => {
+  const basis: Basis = { kind: 'rule', text: 'Re-run the e2e suite when a run is flaky', ref: 'r1' }
+  const facts: SelfFacts = {
+    enabled: true,
+    askedAt: 0,
+    now: SELF_MIN_AGE_MS + 1,
+    seenAfterAsk: false,
+    mentionedAfterAsk: false,
+    recentSelf: 0,
+    askedAgain: false
+  }
+  it('answers a low-risk ask a saved decision settles', () => {
+    const d = selfDecision(RERUN, basis, facts)
+    expect(d).toMatchObject({ ok: true, label: 'Yes, re-run the suite' })
+    expect((d as { reason: string }).reason).toContain('rule')
+  })
+  it('refuses with the setting off', () => {
+    expect(selfDecision(RERUN, basis, { ...facts, enabled: false }).ok).toBe(false)
+  })
+  it('refuses with no saved decision', () => {
+    expect(selfDecision(RERUN, null, facts).ok).toBe(false)
+  })
+  it('refuses every risky class, whatever the decision says', () => {
+    const b: Basis = {
+      kind: 'rule',
+      text: 'switch the wi-fi to DHCP, yes, switch to dhcp',
+      ref: 'r2'
+    }
+    expect(selfDecision(DHCP, b, facts).ok).toBe(false)
+    const rel: ChoiceSpec = {
+      question: 'Release beta.5?',
+      options: [{ label: 'Yes, release it' }, { label: 'No' }]
+    }
+    expect(selfDecision(rel, { kind: 'memory', text: 'release it', ref: 'k' }, facts).ok).toBe(
+      false
+    )
+  })
+  it('refuses a multiple-choice ask', () => {
+    expect(selfDecision(MULTI, { kind: 'rule', text: 'home settings', ref: 'r' }, facts).ok).toBe(
+      false
+    )
+  })
+  it('refuses a question just asked, one the person looks at or wrote about, a repeat and a flood', () => {
+    expect(selfDecision(RERUN, basis, { ...facts, now: 5_000 }).ok).toBe(false)
+    expect(selfDecision(RERUN, basis, { ...facts, seenAfterAsk: true }).ok).toBe(false)
+    expect(selfDecision(RERUN, basis, { ...facts, mentionedAfterAsk: true }).ok).toBe(false)
+    expect(selfDecision(RERUN, basis, { ...facts, askedAgain: true }).ok).toBe(false)
+    expect(selfDecision(RERUN, basis, { ...facts, recentSelf: 3 }).ok).toBe(false)
+  })
+})

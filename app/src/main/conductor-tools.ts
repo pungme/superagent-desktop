@@ -149,7 +149,10 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows } from './util'
+import { createAnswerer, type AnswerDeps } from './ask-answerer'
+import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
 import {
+  asksInChat,
   forgetAsksOf,
   threadRows,
   ledger as askLedger,
@@ -212,7 +215,7 @@ import { ORDER_KEY, applyOrder, parseOrder } from '../shared/conductor-order'
 import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor'
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
-import { askThread, withAskRef } from '../shared/ask-link'
+import { askSig, askThread, withAskRef } from '../shared/ask-link'
 import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
@@ -328,7 +331,7 @@ import {
 } from './conductor-watches'
 import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCond } from '../shared/conductor-watch'
 import { sleepingHint } from '../shared/agent-sleep'
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { loadRouted } from './routed-images'
 import { screenText } from './screen-text'
 import { isPastedImagePath, routedImages } from '../shared/routed-images'
@@ -665,6 +668,104 @@ export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] 
     }
   }
   return pending
+}
+
+
+/** The deps of `conductor_answer_ask` (main/ask-answerer.ts has the rules; this is the looking-up). */
+function answerDeps(ws: string): AnswerDeps {
+  const SELF_LOG = 'conductor.selfAnswers'
+  const readLog = (): { at: number; chatId: string; sig: string }[] => {
+    try {
+      return JSON.parse(kvGet(SELF_LOG) || '[]') as { at: number; chatId: string; sig: string }[]
+    } catch {
+      return []
+    }
+  }
+  const shortQ = (q: string | undefined): string => {
+    const t = (q ?? '').replace(/\s+/g, ' ').trim()
+    return t.length > 140 ? t.slice(0, 137) + '…' : t
+  }
+  return {
+    openAsk: (chatId) => pendingAskOf(chatId),
+    askedAt: (chatId, spec) => {
+      const sig = askSig(spec)
+      const hit = asksInChat(chatId)
+        .filter((a) => askSig(a.spec) === sig)
+        .pop()
+      return hit ? hit.at : null
+    },
+    hasPermission: (chatId) => hasOpenApprovalFor(chatId) || signInAskOf(chatId) !== undefined,
+    view: (chatId, spec) => askLedger.viewOf({ chatId, at: null, spec, open: true }),
+    turnPersonMessages: (mainChatId) =>
+      pendingPersonMessages(mainChatId).map((m) => ({ text: m.text, at: m.at ?? 0 })),
+    personMessages: (mainChatId) => personMessages(mainChatId).map((m) => ({ text: m.text, at: m.ts })),
+    seenAt: (chatId) => seenOf(chatId),
+    answer: async (chatId, spec, text, how) => {
+      const r = await askLedger.answer({ chatId, at: null, spec, open: true }, text, {
+        via: how.via,
+        deliver: true,
+        ...(how.why ? { why: how.why } : {})
+      })
+      if (r.ok) {
+        cue(ws, chatId, 'send')
+        changed(ws)
+        return { ok: true }
+      }
+      return { ok: false, error: r.error ?? 'not open' }
+    },
+    selfEnabled: () => selfAnswerOn(),
+    rule: (id) => {
+      const r = listRules(getDb(), ws).find((x) => x.id === id)
+      return r ? { text: r.text, enabled: r.enabled } : null
+    },
+    memory: (key) => {
+      const m = recall(getDb(), ws, { limit: 500 }).find((r) => r.key === key)
+      return m ? { text: m.text, kind: m.kind, updatedAt: m.updatedAt } : null
+    },
+    earlierAnswer: (spec) => {
+      const chats = listSessions(getDb(), ws, { includeClosed: true }).map((r) => r.chatId)
+      const want = shortQ(spec.question)
+      const labels = spec.options.map((o) => o.label)
+      const hit = askLedger
+        .answeredIn(chats, Date.now() - 60 * 86400_000)
+        .find(
+          (r) =>
+            r.via !== 'auto' &&
+            r.q === want &&
+            r.choice?.length === 1 &&
+            labels.includes(r.choice[0])
+        )
+      return hit ? { choice: hit.choice![0], q: want, at: hit.at } : null
+    },
+    selfLog: (chatId) => readLog().filter((x) => x.chatId === chatId),
+    logSelf: (e) => {
+      const all = readLog()
+      all.push({ at: e.at, chatId: e.chatId, sig: e.sig })
+      kvSet(SELF_LOG, JSON.stringify(all.slice(-200)))
+      // The full record, with the reason and the saved decision relied on, for the person to read.
+      try {
+        const line = JSON.stringify(e)
+        const dir = join(app.getPath('userData'), 'self-answers.log')
+        appendFileSync(dir, line + '\n')
+      } catch {
+        // a log that cannot be written does not undo the answer
+      }
+    },
+    notice: (mainChatId, line) => {
+      broadcastToWindows('chat:notice', { chatId: mainChatId, text: line })
+      void import('./companion/log').then(({ record }) => record(mainChatId, { kind: 'notice', text: line }))
+    },
+    now: () => Date.now()
+  }
+}
+
+/** The person wrote in Main about this agent (its #number or key) after `after`. */
+function personMentioned(mainChatId: string, ref: { ticket: number | null; key?: string | null }, after: number): boolean {
+  const res = [
+    ref.ticket != null ? new RegExp(`#${ref.ticket}(?!\\d)`) : null,
+    ref.key ? new RegExp(`\\b${ref.key.replace(/[^\w-]/g, '')}\\b`, 'i') : null
+  ].filter((x): x is RegExp => !!x)
+  return personMessages(mainChatId).some((m) => m.ts > after && res.some((re) => re.test(m.text)))
 }
 
 /** When Main's chat relayed a finish report naming an agent (a reply that names it and says it finished). */
@@ -4626,6 +4727,67 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_answer_ask',
+    {
+      description:
+        "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). Two modes. " +
+        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent. ' +
+        'mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, or "earlier_answer"). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip, never your own recommendation.',
+      inputSchema: {
+        ...sessionRef,
+        mode: z.enum(['relay', 'self']),
+        ask: z
+          .string()
+          .max(40)
+          .optional()
+          .describe('The ask id as shown in the state block ("ASKS THE PERSON", "N/xxxxxxxx"): checked against the open question'),
+        quote: z
+          .string()
+          .max(400)
+          .optional()
+          .describe('relay: the person\'s words, verbatim, from their message in this turn'),
+        free_text: z
+          .boolean()
+          .optional()
+          .describe('relay: the person answered in their own words and the ask offers "Other…": send their quote as is'),
+        basis: z
+          .object({
+            kind: z.enum(['rule', 'memory', 'person_message', 'earlier_answer']),
+            ref: z
+              .string()
+              .max(300)
+              .describe('rule id, memory key, a verbatim person message, or the question for earlier_answer')
+          })
+          .optional()
+          .describe('self: the saved decision that settles it (looked up by Superagent, not taken on your word)')
+      }
+    },
+    async ({ ticket, key, chatId, mode, ask, quote, free_text, basis }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const agent = { chatId: s.chatId, ticket: s.ticket, name: nameOf(s) || s.title }
+      const answerer = createAnswerer(answerDeps(ws))
+      const mainChat = now().chatId
+      let out
+      if (mode === 'relay') {
+        out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
+      } else {
+        if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
+        const spec = pendingAskOf(s.chatId)
+        const at = spec ? (asksInChat(s.chatId).filter((a) => askSig(a.spec) === askSig(spec)).pop()?.at ?? 0) : 0
+        out = await answerer.self({
+          mainChatId: mainChat,
+          agent,
+          ask,
+          basis,
+          mentioned: personMentioned(mainChat, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, at)
+        })
+      }
+      return out.ok ? said(out.line, false, s.chatId) : said(out.refused, true, s.chatId)
+    }
+  )
+
+  server.registerTool(
     'conductor_send_to_session',
     {
       description:
@@ -6263,6 +6425,12 @@ export function registerConductorIpc(): void {
       default:
         return { ok: false, error: 'unknown action' }
     }
+  })
+  // Settings → Conductor: may the Conductor answer low-risk asks from the person's saved decisions?
+  ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
+  ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
+    kvSet(SELF_ANSWER_KEY, on === false ? '0' : '1')
+    return selfAnswerOn()
   })
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
   ipcMain.handle('conductor:cancel-watch', (_e, ws: string, id: string) => {

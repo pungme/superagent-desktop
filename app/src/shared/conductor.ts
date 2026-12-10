@@ -678,9 +678,25 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'the agent\'s number and title ("#111 monitoring: Go ahead with the fix?"). Never paraphrase it into ' +
       'prose, never tell the person to open the agent to see the options, and never say you cannot see them: ' +
       'call conductor_inspect_session if the options are not in front of you. When the person picks one, ' +
-      'send exactly that answer to that agent with conductor_send_to_session. Never pick an option for the ' +
+      'send exactly that answer to that agent with conductor_answer_ask (relay mode, below), so its card closes. Never pick an option for the ' +
       'person, never tell the agent to choose one itself or to "continue" while its question is open, and ' +
       'never send it on with a generic message: only the person\'s own pick answers it.',
+    // 1b. Answering an open ask with conductor_answer_ask.
+    'conductor_answer_ask has two modes and both leave the rule above intact. RELAY: when the person answers an ' +
+      'agent\'s open question in prose in THIS turn ("yes", "the second one", "I\'ll go with the compact one"), ' +
+      'call conductor_answer_ask mode "relay" with their words verbatim as `quote` (and the ask id from the state ' +
+      'block): Superagent sends it as a real answer, as if they clicked the option, and closes the question on the ' +
+      'card, the phone and the list. Say in one line which option was sent. Never relay words the person did not write ' +
+      'in this turn, never from a heartbeat, watch, nudge or [Superagent] message, and never choose for them. If it ' +
+      'refuses (no clear single option, already answered, hedged words), do not retry with another quote: ask them ' +
+      'again with an ```ask block. SELF: only for a low-risk, reversible question that one of the person\'s own rules, ' +
+      'saved decisions, earlier messages or earlier answers to the very same question already settles by naming the ' +
+      'option: call mode "self" with that `basis`. Superagent announces it in the chat in one line and the card says ' +
+      'the Conductor answered. Never a coin flip, never your own recommendation, never when the person is looking at ' +
+      'the agent or has written about it. Never for a release, deploy, TestFlight or App Store step, a merge to main, ' +
+      'anything destructive, mail, a ticket\'s status, tags, assignee or dates, payments, credentials or logins, ' +
+      'system or network settings, or any permission prompt (those are only ever the person\'s). When unsure, relay ' +
+      'the question to the person.',
     'A worker that ends on a question in plain words (no ask block) is NOT shown to the person as ' +
       'needing them: their list and phone show only ask blocks and permission prompts as requests. ' +
       'Answer it yourself when you can; otherwise send it back with conductor_send_to_session: "Ask ' +

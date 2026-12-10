@@ -1325,6 +1325,32 @@ function DictationSettings(): React.JSX.Element {
   )
 }
 
+/** The Conductor may answer an agent's simple question itself when a saved decision of yours settles it. */
+function ConductorSelfAnswerSetting(): React.JSX.Element {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    void window.cove.conductorSelfAnswerGet?.().then(setOn)
+  }, [])
+  if (on === null) return <></>
+  return (
+    <>
+      <GroupLabel>Questions from agents</GroupLabel>
+      <Row
+        title="Answer simple questions for me"
+        desc="When an agent asks a low-risk question that one of your rules, saved decisions or earlier answers already settles, the Conductor answers it as if you clicked, tells you in one line, and the card says it was answered by the Conductor. Never for releases, merges, deleting, mail, tickets, payments, logins, system settings or permissions. Turn off to answer every question yourself."
+      >
+        <Toggle
+          checked={on}
+          onChange={(v) => {
+            setOn(v)
+            void window.cove.conductorSelfAnswerSet(v)
+          }}
+        />
+      </Row>
+    </>
+  )
+}
+
 /** Old finished Conductor agents: how long they stay (per Mac), and a preview before a manual clean-up. */
 function ConductorCleanupSetting(): React.JSX.Element {
   const [days, setDays] = useState<number | null>(null)
@@ -2616,6 +2642,7 @@ export function Settings({
               <GroupLabel>Rules</GroupLabel>
               <ConductorRules activeWorkspaceId={skillsProject?.id} />
               <GroupLabel>Finished agents</GroupLabel>
+              <ConductorSelfAnswerSetting />
               <ConductorCleanupSetting />
             </section>
           )}

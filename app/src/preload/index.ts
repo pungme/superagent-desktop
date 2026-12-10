@@ -1520,6 +1520,9 @@ export interface CoveApi {
   conductorRules: (
     workspaceId?: string
   ) => Promise<import('../shared/conductor-rules').ConductorRule[]>
+  /** Settings → Conductor: may it answer low-risk asks from the person's saved decisions (default on). */
+  conductorSelfAnswerGet: () => Promise<boolean>
+  conductorSelfAnswerSet: (on: boolean) => Promise<boolean>
   conductorRuleAction: (
     a: import('../main/conductor-tools').RuleAction
   ) => Promise<{ ok: boolean; rule?: import('../shared/conductor-rules').ConductorRule; error?: string }>
@@ -2513,6 +2516,8 @@ const cove: CoveApi = {
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
+  conductorSelfAnswerGet: () => ipcRenderer.invoke('conductor:self-answer-get'),
+  conductorSelfAnswerSet: (on) => ipcRenderer.invoke('conductor:self-answer-set', on),
   onConductorRulesChanged: (cb) =>
     subscribe('conductor:rules-changed', (p) => cb(p as { scope: string })),
   governorLoad: () => ipcRenderer.invoke('governor:load'),

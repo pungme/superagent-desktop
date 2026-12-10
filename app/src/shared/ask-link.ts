@@ -419,14 +419,17 @@ export interface AskRecord {
   via?: AskVia
   /** The question, short: what Main's state block names. */
   q?: string
+  /** For `via: 'auto'`: why the Conductor answered (the person's saved decision it relied on). */
+  why?: string
 }
 
-export type AskVia = 'card' | 'chat' | 'conductor' | 'phone'
+/** `auto`: the Conductor answered by itself from a saved decision of the person (never a click). */
+export type AskVia = 'card' | 'chat' | 'conductor' | 'phone' | 'auto'
 
 /** What one copy of a question shows. */
 export type AskView =
   | { state: 'open'; agent?: AgentRef }
-  | { state: 'answered'; choice: string[]; via?: AskVia | 'agent'; agent?: AgentRef }
+  | { state: 'answered'; choice: string[]; via?: AskVia | 'agent'; why?: string; agent?: AgentRef }
   | { state: 'aside'; agent?: AgentRef }
   /** The agent moved on without an answer from the person (a new message, closed). */
   | { state: 'gone'; agent?: AgentRef }
@@ -472,7 +475,13 @@ export function askView(args: {
   const told = (r: AskRecord): AskView =>
     r.aside
       ? { state: 'aside', ...(agent ? { agent } : {}) }
-      : { state: 'answered', choice: r.choice ?? [], via: r.via, ...(agent ? { agent } : {}) }
+      : {
+          state: 'answered',
+          choice: r.choice ?? [],
+          via: r.via,
+          ...(r.why ? { why: r.why } : {}),
+          ...(agent ? { agent } : {})
+        }
   // An answer beats "set aside" wherever each was made.
   const recs = [
     fresh(own, at) ? own : undefined,
@@ -513,6 +522,11 @@ export function settledLine(view: AskView): string {
       ? `#${view.agent.ticket}`
       : view.agent.title || 'the agent'
     : ''
+  if (view.state === 'answered' && view.via === 'auto') {
+    // Answered by the Conductor, not by a click: say so, with the reason, so it can be corrected.
+    const base = view.choice.length ? `Answered by the Conductor: ${view.choice.join(', ')}` : 'Answered by the Conductor'
+    return view.why ? `${base}, because ${view.why}` : base
+  }
   if (view.state === 'answered') {
     const where =
       view.via === 'card'

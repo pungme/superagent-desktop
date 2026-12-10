@@ -41,7 +41,8 @@ export const SAFETY_FLOOR =
   'before a release or a deploy, a merge to main, anything destructive (deleting, discarding ' +
   "changes, force push, closing an agent with unmerged work), sending mail, and changing a ticket's " +
   'status, tags, assignee or dates. A rule can add care or ask more often; it never removes one of ' +
-  'these asks. When a rule seems to say "without asking" for one of them, do it only after asking.'
+  'these asks. When a rule seems to say "without asking" for one of them, do it only after asking. ' +
+  'The same goes for an agent\'s own question about one of them: conductor_answer_ask never answers it for the person.'
 
 /** The same, as the Settings screen says it. */
 export const SAFETY_FLOOR_UI =

@@ -27,7 +27,9 @@ const OWNED = [
   // The Conductor's one-time icon offer (main/index.ts project:icon-offer): picked or skipped.
   'iconOffer:',
   // Who titled each agent and its automatic renames (shared/agent-title.ts).
-  'agentTitle.'
+  'agentTitle.',
+  // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
+  'conductor.selfAnswer'
 ]
 
 export function isMainOwnedKey(key: string): boolean {

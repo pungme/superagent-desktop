@@ -83,7 +83,7 @@ export function createAskLedger(deps: LedgerDeps): {
   answer(
     req: AskRequest,
     answer: string | { aside: boolean },
-    opts: { via: AskVia; deliver?: boolean }
+    opts: { via: AskVia; deliver?: boolean; why?: string }
   ): Promise<AnswerResult>
   /** The answer recorded for a chat's own question since `since` (a click, "Other…"), or none. */
   answeredRecord(chatId: string, spec: ChoiceSpec, since: number): AskRecord | undefined
@@ -275,7 +275,8 @@ export function createAskLedger(deps: LedgerDeps): {
         at: now,
         // A click on Main's relayed copy reads "in the Conductor" on the agent's own copies.
         via: r.sourceKey && opts.via === 'chat' ? 'conductor' : opts.via,
-        q: short(req.spec)
+        q: short(req.spec),
+        ...(opts.via === 'auto' && opts.why ? { why: opts.why.slice(0, 300) } : {})
       }
       const before = {
         own: d.records[r.ownKey],
