@@ -2,6 +2,7 @@ import { anySealed } from './sign-in-seal'
 import { execFile } from 'child_process'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { createHash } from 'crypto'
 import {
   appApproved,
   appNamed,
@@ -63,7 +64,8 @@ import {
   menuLevels,
   stepText,
   shownText,
-  validKeyCombo
+  validKeyCombo,
+  unchangedNote
 } from '../shared/computer-use'
 
 /**
@@ -265,6 +267,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
   }
 
   /** The screen as it is now, with what the agent needs to know to point at it. */
+  let lastFrame: string | null = null
   const look = async (note: string, display?: number): Promise<Result> => {
     const s = await within(
       takeScreenshot(owner, display),
@@ -272,12 +275,16 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       'Taking the screenshot timed out. Try computer_read_ui to inspect the controls without a picture, or try the screenshot again.'
     )
     const others = s.displays.filter((d) => !d.current)
+    // After an action only: a plain screenshot has nothing to compare against.
+    const frame = createHash('sha1').update(s.jpeg).digest('hex')
+    const same = note ? unchangedNote(lastFrame, frame) : ''
+    lastFrame = frame
     return {
       content: [
         {
           type: 'text',
           text:
-            `${note}${note ? ' ' : ''}Screen: ${s.shot.width}×${s.shot.height} pixels, top left 0,0. ` +
+            `${note}${same}${note ? ' ' : ''}Screen: ${s.shot.width}×${s.shot.height} pixels, top left 0,0. ` +
             'Coordinates you pass are in these pixels.' +
             (s.hidden.length
               ? ` The user shows you only the apps they allowed: the grey parts are covered, not empty. Covered here: ${s.hidden.slice(0, 12).join(', ')}. To work in one of them, open it with computer_open_mac_app or act in it, and the user is asked.`

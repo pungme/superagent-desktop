@@ -274,6 +274,30 @@ export const OFF_LIMITS_NAMES = [...new Set(OFF_LIMITS.map(([, name]) => name))]
   (n) => !/lock screen|password prompt/.test(n)
 )
 
+/**
+ * Whether an off-limits name is a macOS prompt or the lock screen: something
+ * that waits on the user right now, not an app the user chose to keep out.
+ * They get different words: "answer or close it" versus "the user put it out
+ * of bounds in Settings". An unbundled system prompt is named "a macOS
+ * password or permission prompt" and used to get the Settings wording, which
+ * told the agent a setting was at fault when a dialog was simply open.
+ */
+export function waitsOnUser(name: string): boolean {
+  return /\bprompt\b|lock screen/i.test(name)
+}
+
+/**
+ * The same screen as before an action: the action may not have landed, or the
+ * app has not reacted yet. Said once, so the agent checks instead of repeating
+ * blindly (OpenClaw's "screen unchanged since previous frame", but the picture
+ * is still sent so a trimmed context never loses it).
+ */
+export function unchangedNote(before: string | null, after: string): string {
+  return before !== null && before === after
+    ? ' The screen looks exactly the same as before this action: it may not have landed, or the app has not reacted yet. Wait a moment (computer_wait_for) or check with computer_read_ui before doing it again.'
+    : ''
+}
+
 /** Superagent itself, packaged and when run from source. */
 const SELF_APPS = ['dev.superagent.app', 'com.github.electron']
 

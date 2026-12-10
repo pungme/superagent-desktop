@@ -21,6 +21,8 @@ import {
   focusMoved,
   normalKeyCombo,
   offLimitsApp,
+  waitsOnUser,
+  unchangedNote,
   ringLabel,
   SETTINGS_PANES,
   settingsUrl,
@@ -602,5 +604,24 @@ describe('coverApps', () => {
       coverApps(p, shot, [win('com.apple.Passwords', 'Passwords', 500, 0, 30, 20)], () => true)
     ).toEqual([])
     expect(p.every((v) => v === 200)).toBe(true)
+  })
+})
+
+describe('refusal words and unchanged screens', () => {
+  it('an unbundled system prompt waits on the user, it is not a Settings choice', () => {
+    const name = offLimitsApp('name:SecurityAgent')
+    expect(name).toBe('a macOS password or permission prompt')
+    expect(waitsOnUser(name!)).toBe(true)
+    expect(waitsOnUser('a macOS permission prompt')).toBe(true)
+    expect(waitsOnUser('the lock screen')).toBe(true)
+  })
+  it('an app the user keeps out is not a prompt', () => {
+    expect(waitsOnUser('1Password')).toBe(false)
+    expect(waitsOnUser('Promptly Notes')).toBe(false)
+  })
+  it('says so when the screen did not change after an action', () => {
+    expect(unchangedNote('a', 'a')).toMatch(/exactly the same/)
+    expect(unchangedNote('a', 'b')).toBe('')
+    expect(unchangedNote(null, 'b')).toBe('')
   })
 })

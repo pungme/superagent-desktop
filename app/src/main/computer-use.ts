@@ -43,6 +43,7 @@ import {
   heldByAnother,
   isSelfApp,
   OFF_LIMITS_NAMES,
+  waitsOnUser,
   type AppRef,
   COMPUTER_STOP_HOTKEY,
   consentStands,
@@ -1675,7 +1676,7 @@ function offLimitsMessage(app: AppRef | null, acting = false): string | null {
   if (!name) return null
   if (name === 'the lock screen')
     return 'This Mac is locked. Nothing can be done on it until the user unlocks it; do not try to.'
-  return OFF_LIMITS_NAMES.includes(name) || name === 'a macOS password prompt'
+  return OFF_LIMITS_NAMES.includes(name) || waitsOnUser(name)
     ? `${name} is in the way, and computer use does not operate in it: it holds the user's secrets. Ask the user to do that part themselves, or to bring another app to the front.`
     : `The user has put ${name} out of bounds for computer use (Settings → General → Computer use). Do not look for a way round it; say which part they have to do themselves.`
 }
