@@ -556,6 +556,7 @@ export type RpcMethod =
   | 'files.list'
   | 'files.read'
   | 'files.chunk'
+  | 'files.pdfinfo'
   | 'chat.image'
   | 'chat.upload'
   | 'project.icon'
@@ -871,6 +872,22 @@ export interface WireBackgroundTask {
   startedAt: number
   output?: string
   manual?: boolean
+}
+
+/**
+ * `files.pdfinfo`: what a chat card for a PDF shows before anything is opened.
+ * `invalid` is a file named .pdf that is not one; `locked` needs a password the
+ * phone cannot give; `too-big` is past what `files.chunk` will carry.
+ */
+export interface WirePdfInfo {
+  path: string
+  size: number
+  state: 'ok' | 'invalid' | 'locked' | 'too-big'
+  pages?: number
+  /** Modified time, ms: what a phone keys its cached copy on. */
+  mtime: number
+  /** First page, JPEG, base64. */
+  thumb?: string
 }
 
 /** `files.chunk`: one slice of a file's bytes, base64, indexed from 0. */

@@ -129,6 +129,7 @@ import {
   resolveInside
 } from '../files'
 import { keptShownImage } from '../shown-images'
+import { pdfInfo } from '../pdf-info'
 import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
 import { gateIsLogin, gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
 import { LOGIN_PHONE_LINE } from '../../shared/logins'
@@ -1168,6 +1169,17 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         if (!stopBackgroundTask(p.data.chatId, p.data.toolUseId))
           return fail('not-found', 'that background process is no longer running')
         return { ok: true }
+      }
+      case 'files.pdfinfo': {
+        const p = fileRead.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const root = rootFor(p.data)
+        if (!root) return fail('not-found', 'no such project')
+        const abs = resolveInside(root, p.data.path)
+        if (!abs) return fail('bad-params', 'that path is outside the project')
+        const info = await pdfInfo(abs, p.data.path)
+        if (!info) return fail('not-found', 'that file is not there')
+        return { ok: true, result: info }
       }
       case 'files.chunk': {
         const p = fileChunk.safeParse(params)

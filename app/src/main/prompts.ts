@@ -194,7 +194,12 @@ const INLINE_IMAGE_PROMPT =
   'And whenever your work made something to look at — a mockup, a design, a generated image, a ' +
   'screenshot of a result, a chart, a page you changed — put it in the reply this way without ' +
   'being asked, before you describe it. Never only say where the file is, that it is open in ' +
-  'the pane beside the chat, or ask whether the user wants to see it: show it.'
+  'the pane beside the chat, or ask whether the user wants to see it: show it. ' +
+  'The same works for a PDF: put a Markdown link or image line whose target is the .pdf ' +
+  "file's absolute path — `[Report](/absolute/path/report.pdf)` — and the chat shows a card " +
+  '(first page, name, page count, size) that opens the PDF inside Superagent, on the Mac and ' +
+  "on the user's phone. When the user asks to see or be sent a PDF, do this rather than just " +
+  'naming the path. Keep the PDF inside the project folder so the phone can fetch it.'
 
 const APP_PROMPT =
   'You can drive Superagent itself with the app_* tools, so the user can ask for things rather than click for ' +

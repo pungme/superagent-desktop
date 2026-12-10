@@ -1,6 +1,8 @@
 import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
+import { pdfInfo } from './pdf-info'
+import type { WirePdfInfo } from '../shared/companion-protocol'
 import { execFile, execFileSync } from 'child_process'
 import {
   readdirSync,
@@ -1506,6 +1508,21 @@ export function registerFilesIpc(): void {
       } catch {
         return null
       }
+    }
+  )
+  // A PDF a reply points at: its first page, page count and size for the chat
+  // card. `missing` when nothing is there; `invalid` when it is not a PDF.
+  ipcMain.handle(
+    'files:pdfInfo',
+    async (
+      _e,
+      given: string,
+      base?: string
+    ): Promise<({ abs: string } & WirePdfInfo) | { missing: true }> => {
+      const abs = localImagePath(given, base)
+      if (!abs) return { missing: true }
+      const info = await pdfInfo(abs, abs)
+      return info ? { abs, ...info } : { missing: true }
     }
   )
   // Save edits from the in-app editor. Returns true on success.

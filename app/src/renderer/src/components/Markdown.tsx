@@ -4,6 +4,8 @@ import { rehypeStreamWords } from '../lib/stream-words'
 import { createContext, useContext, useEffect, useState, useMemo, memo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { PdfCard } from './PdfCard'
+import { isPdfTarget } from './pdf-target'
 // Core + a curated language set keeps the bundle small vs. the full 190-language build.
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
@@ -182,6 +184,7 @@ interface MdOptions {
   streaming?: boolean
   baseDir?: string
   onImage?: (src: string, origin?: string) => void
+  onPdf?: (absPath: string) => void
 }
 const MdContext = createContext<MdOptions>({})
 
@@ -218,12 +221,19 @@ function MdCode({
 // the text around it apart. In the chat it is a preview; the click
 // opens it full size.
 function MdImg({ src, alt }: React.ComponentPropsWithoutRef<'img'>): React.JSX.Element | null {
-  const { baseDir, onImage } = useContext(MdContext)
+  const { baseDir, onImage, onPdf } = useContext(MdContext)
   if (typeof src !== 'string' || !src) return null
+  if (isPdfTarget(src)) return <PdfCard src={src} label={alt} baseDir={baseDir} onOpen={onPdf} />
   return <MdImage src={src} alt={alt ?? ''} baseDir={baseDir} onImage={onImage} />
 }
 
 function MdLink({ children, href }: React.ComponentPropsWithoutRef<'a'>): React.JSX.Element {
+  const { baseDir, onPdf } = useContext(MdContext)
+  // A link to a PDF on this Mac is a card that opens it, not a link to nowhere.
+  if (href && isPdfTarget(href)) {
+    const label = typeof children === 'string' ? children : undefined
+    return <PdfCard src={href} label={label} baseDir={baseDir} onOpen={onPdf} />
+  }
   return (
     <a href={href} target="_blank" rel="noreferrer">
       {children}
@@ -235,15 +245,18 @@ const COMPONENTS: Components = { code: MdCode as never, img: MdImg as never, a: 
 // The default drops file:// and bare paths from image sources; those are
 // exactly the ones MdImage reads from disk. Links keep the safe default.
 const URL_TRANSFORM = (url: string, key: string): string =>
-  key === 'src' ? url : defaultUrlTransform(url)
+  key === 'src' || (key === 'href' && isPdfTarget(url)) ? url : defaultUrlTransform(url)
 
 export const Markdown = memo(function Markdown({
   text,
   streaming,
   arriving,
   onImage,
+  onPdf,
   baseDir
 }: {
+  /** Open a PDF a reply links to (shown as a card). Without it the card only shows. */
+  onPdf?: (absPath: string) => void
   /** The chat's folder: where a relative image path in a reply is looked for. */
   baseDir?: string
   text: string
@@ -256,7 +269,10 @@ export const Markdown = memo(function Markdown({
    *  the chat's lightbox. Without it (a file viewer) they render full width. */
   onImage?: (src: string, origin?: string) => void
 }): React.JSX.Element {
-  const options = useMemo(() => ({ streaming, baseDir, onImage }), [streaming, baseDir, onImage])
+  const options = useMemo(
+    () => ({ streaming, baseDir, onImage, onPdf }),
+    [streaming, baseDir, onImage, onPdf]
+  )
   return (
     <div className={arriving ? 'md md-arriving' : 'md'}>
       <MdContext.Provider value={options}>

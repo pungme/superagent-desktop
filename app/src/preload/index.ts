@@ -1489,6 +1489,13 @@ export interface CoveApi {
     path: string,
     opts?: { base?: string; width?: number }
   ) => Promise<{ mediaType: string; data: string } | { missing: true } | null>
+  /** What a chat card for a PDF shows: page count, size, first page. */
+  filePdfInfo: (
+    path: string,
+    base?: string
+  ) => Promise<
+    { missing: true } | ({ abs: string } & import('../shared/companion-protocol').WirePdfInfo)
+  >
   fileWrite: (path: string, content: string) => Promise<boolean>
   gitBranch: (cwd: string) => Promise<string | null>
   /** Ahead/behind vs upstream from local refs (no fetch); null if no upstream. */
@@ -2494,6 +2501,7 @@ const cove: CoveApi = {
   fileThumbnail: (path, opts) => ipcRenderer.invoke('files:thumbnail', path, opts),
   imageSave: (req) => ipcRenderer.invoke('image:save', req),
   imageReveal: (path) => ipcRenderer.send('image:reveal', path),
+  filePdfInfo: (path, base) => ipcRenderer.invoke('files:pdfInfo', path, base),
   fileWrite: (path, content) => ipcRenderer.invoke('files:write', path, content),
   gitBranch: (cwd) => ipcRenderer.invoke('git:branch', cwd),
   gitAheadBehind: (cwd) => ipcRenderer.invoke('git:aheadBehind', cwd),

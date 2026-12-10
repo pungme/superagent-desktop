@@ -22138,3 +22138,82 @@ button.pane-source.switchable:hover {
   height: 6px;
   box-shadow: 0 0 0 1.5px var(--bg-content);
 }
+
+/* A PDF in a reply: first page, name, pages and size. Same frame as the
+   picture thumbnails (.md-img-thumb); click opens it beside the chat. */
+.md-pdf {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(360px, 100%);
+  margin: 6px 0;
+  padding: 8px 12px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.md-pdf:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+.md-pdf:disabled {
+  cursor: default;
+}
+.md-pdf.is-unavailable {
+  opacity: 0.7;
+}
+.md-pdf-thumb {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 68px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: #fff;
+  overflow: hidden;
+}
+.md-pdf-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.md-pdf-glyph {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-tertiary);
+  letter-spacing: 0.04em;
+}
+.md-pdf-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.md-pdf-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.md-pdf-sub {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.md-pdf-open {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent, inherit);
+}
+.md-pdf-thumb:has(.md-pdf-glyph) {
+  background: var(--hover);
+}
