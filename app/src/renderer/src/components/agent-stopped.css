@@ -48,3 +48,24 @@
 .cd-list .cd-tree.cards:not(.compact) .cr[data-state='idle'] {
   --bar-w: calc(var(--bar-n, 5) * 30px - 2px + 150px);
 }
+
+/* The words, or in a narrow column (where words and five icons are wider than the card and ran
+   off its left edge) an icon like the others, the words in the tooltip. */
+.cr-actions .cr-act.txt .cr-act-glyph {
+  display: none;
+}
+@container cdcol (max-width: 420px) {
+  .cr-actions .cr-act.txt {
+    width: 28px;
+    padding: 0;
+  }
+  .cr-actions .cr-act.txt .cr-act-word {
+    display: none;
+  }
+  .cr-actions .cr-act.txt .cr-act-glyph {
+    display: block;
+  }
+  .cd-list .cd-tree.cards:not(.compact) .cr[data-state='idle'] {
+    --bar-w: calc((var(--bar-n, 5) + 2) * 30px - 2px);
+  }
+}

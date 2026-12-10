@@ -156,7 +156,9 @@ function slimReason(s: ConductorSession): string | null {
   const g = groupOf(s)
   if (g === 'idle') {
     const w = s.stateWhy?.trim()
-    return !w || /^(?:not finished|no report(?: yet)?)$/i.test(w) ? 'No report' : w[0].toUpperCase() + w.slice(1)
+    return !w || /^(?:not finished|no report(?: yet)?)$/i.test(w)
+      ? 'No report'
+      : w[0].toUpperCase() + w.slice(1)
   }
   const why = g === 'waiting' || g === 'done' || g === 'ready' ? s.stateWhy?.trim() : ''
   return why ? why[0].toUpperCase() + why.slice(1) : null
@@ -288,7 +290,7 @@ export function ConductorPanel({
     peekBy.current = 'pointer'
     rowPeek.enter(chatId)
   }
-  const toggle =(set: Set<string>, id: string): Set<string> => {
+  const toggle = (set: Set<string>, id: string): Set<string> => {
     const n = new Set(set)
     if (!n.delete(id)) n.add(id)
     return n
@@ -689,9 +691,7 @@ export function ConductorPanel({
     // the page: ⌘] then goes by the agents the Conductor has, not by what is drawn yet (it opened
     // the first agent instead of the one you had just left).
     const sliding = performance.now() - lastBackAt.current < 600
-    const known =
-      id !== null &&
-      (shown.includes(id) || (sliding && orderRef.current.includes(id)))
+    const known = id !== null && (shown.includes(id) || (sliding && orderRef.current.includes(id)))
     if (id && known) switchTo(id)
     else if (shown[0]) switchTo(shown[0])
   }, [switchTo, shownOrder])
@@ -1131,15 +1131,18 @@ export function ConductorPanel({
     sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id)
   const inCustom = (x: ConductorSession): boolean => sectionAt(x).startsWith('group:')
   // Right-click on a card: Move to group… / New group… (never on a closed agent), and Delete Agent….
-  const cardMenu = (s: ConductorSession) => (e: React.MouseEvent): void => {
-    e.preventDefault()
-    e.stopPropagation()
-    const running =
-      groupSessions([s])[0]?.key === 'working' || !!busy[s.chatId]?.turnActive
-    setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY, running })
-  }
+  const cardMenu =
+    (s: ConductorSession) =>
+    (e: React.MouseEvent): void => {
+      e.preventDefault()
+      e.stopPropagation()
+      const running = groupSessions([s])[0]?.key === 'working' || !!busy[s.chatId]?.turnActive
+      setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY, running })
+    }
   // A card's row is a drag source onto a group header (or a state header: out of its group).
-  const dragProps = (s: ConductorSession): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } =>
+  const dragProps = (
+    s: ConductorSession
+  ): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } =>
     s.status === 'closed'
       ? {}
       : {
@@ -1155,11 +1158,13 @@ export function ConductorPanel({
           }
         }
   // Where a dragged card may land: any other custom group, or a state header when it is in one.
-  const dropFor = (sec: ListSection): ((chatId: string) => boolean) => (chatId) => {
-    if (sec === 'needs-you' || sec === 'closed') return false
-    const now = memberOf.get(chatId)?.id
-    return sec.startsWith('group:') ? sec.slice(6) !== now : !!now
-  }
+  const dropFor =
+    (sec: ListSection): ((chatId: string) => boolean) =>
+    (chatId) => {
+      if (sec === 'needs-you' || sec === 'closed') return false
+      const now = memberOf.get(chatId)?.id
+      return sec.startsWith('group:') ? sec.slice(6) !== now : !!now
+    }
   const dropProps = (sec: ListSection): React.HTMLAttributes<HTMLElement> => {
     const ok = dropFor(sec)
     return {
@@ -1212,7 +1217,7 @@ export function ConductorPanel({
       : state.cleanupDays === 0
         ? ''
         : (s.keptReason ??
-        (s.deletesAt != null ? deletesLabel(s.deletesAt, Date.now(), !!state.cleanupAsks) : ''))
+          (s.deletesAt != null ? deletesLabel(s.deletesAt, Date.now(), !!state.cleanupAsks) : ''))
   const compactRow = (s: ConductorSession): React.JSX.Element => {
     const grp = groupOf(s)
     const del = s.status === 'closed' ? cleanupWord(s) : ''
@@ -1283,20 +1288,24 @@ export function ConductorPanel({
               <AgentRef s={s} />
               <span className="cr-title">{title}</span>
               {s.sleeping && <SleepHint />}
-              {s.status !== 'closed' && <BrowsingHint chatId={s.chatId} working={grp === 'working'} />}
+              {s.status !== 'closed' && (
+                <BrowsingHint chatId={s.chatId} working={grp === 'working'} />
+              )}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
               {linger.lingers.has(s.chatId) ? (
-                <span
-                  className="cr-linger-pill"
-                  data-testid="conductor-linger"
-                  aria-hidden="true"
-                >
+                <span className="cr-linger-pill" data-testid="conductor-linger" aria-hidden="true">
                   → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
                 </span>
               ) : prog ? (
                 <ProgressPill
                   progress={prog}
-                  word={s.queued ? 'Queued' : s.slot?.state === 'waiting' ? 'Build slot' : GROUP_LABEL[grp]}
+                  word={
+                    s.queued
+                      ? 'Queued'
+                      : s.slot?.state === 'waiting'
+                        ? 'Build slot'
+                        : GROUP_LABEL[grp]
+                  }
                   group={grp}
                   title={stateLabel(s)}
                 />
@@ -1324,7 +1333,9 @@ export function ConductorPanel({
               data-testid="conductor-compact-state"
               title={slotPill(s) ?? stateLabel(s)}
             >
-              {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done' ? stateLabel(s) : GROUP_LABEL[grp]}
+              {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
+                ? stateLabel(s)
+                : GROUP_LABEL[grp]}
             </span>
             {(line || del) && (
               <span className="cr-sub">
@@ -1462,7 +1473,8 @@ export function ConductorPanel({
     // is the group's, so the word is what tells its state (the reason is the tooltip).
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
     const pillWords =
-      groupWord ?? (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabel(s)))
+      groupWord ??
+      (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabel(s)))
     // An open card's pill is its progress meter (2026-12-01): one width on every card, so every
     // card's progress sits at the same place, whatever the title or the state's words. It says the
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
@@ -1603,7 +1615,9 @@ export function ConductorPanel({
                 <MatchText text={titleWithoutKey(s.title) || 'Untitled'} query={searchQuery} />
               </span>
               {s.sleeping && <SleepHint />}
-              {slim && s.status !== 'closed' && <BrowsingHint chatId={s.chatId} working={working} />}
+              {slim && s.status !== 'closed' && (
+                <BrowsingHint chatId={s.chatId} working={working} />
+              )}
               {slim && <RunningCount items={running} />}
               {runN > 0 && (
                 <span className="rm-count" data-testid="running-mini-count" title={s.stateWhy}>
@@ -1612,11 +1626,7 @@ export function ConductorPanel({
                 </span>
               )}
               {linger.lingers.has(s.chatId) ? (
-                <span
-                  className="cr-linger-pill"
-                  data-testid="conductor-linger"
-                  aria-hidden="true"
-                >
+                <span className="cr-linger-pill" data-testid="conductor-linger" aria-hidden="true">
                   → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
                 </span>
               ) : meter ? (
@@ -1626,16 +1636,18 @@ export function ConductorPanel({
                   group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
                   title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
                 />
-              ) : pillWords && (
-                <span
-                  className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
-                  data-testid="conductor-pill"
-                  // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
-                  title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
-                >
-                  <i />
-                  {pillWords}
-                </span>
+              ) : (
+                pillWords && (
+                  <span
+                    className={`cd-pill cr-pill ${groupSessions([s])[0]?.key}${slotPill(s) ? ' slot-wait' : ''}${(slim && stateShown && !inCustom(s)) || groupWord ? ' reason' : ''}${groupWord ? ' in-group' : ''}`}
+                    data-testid="conductor-pill"
+                    // In a narrow column a hero's pill is only its dot: the words live on as its tooltip.
+                    title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                  >
+                    <i />
+                    {pillWords}
+                  </span>
+                )
               )}
             </span>
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}
@@ -1913,18 +1925,57 @@ export function ConductorPanel({
               <button
                 className="cr-act txt"
                 data-testid="stopped-ask-report"
-                data-tip="Send it a short note: end with your status"
+                data-tip="Ask for a report: send it a short note to end with its status"
+                aria-label="Ask for a report"
                 onClick={() => void window.cove.conductorAskReport(workspaceId, s.chatId)}
               >
-                Ask for a report
+                <span className="cr-act-word">Ask for a report</span>
+                <svg
+                  className="cr-act-glyph"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
               <button
                 className="cr-act txt"
                 data-testid="stopped-close"
                 data-tip="Close this agent (a follow-up reopens it)"
+                aria-label="Close"
                 onClick={() => void window.cove.conductorClose(workspaceId, s.chatId)}
               >
-                Close
+                <span className="cr-act-word">Close</span>
+                <svg
+                  className="cr-act-glyph"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="8"
+                    cy="8"
+                    r="5.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                  />
+                  <path
+                    d="M6 6l4 4M10 6l-4 4"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                </svg>
               </button>
             </>
           )}
@@ -2296,12 +2347,26 @@ export function ConductorPanel({
                         setGroupMenu({ kind: 'group', g: custom, x: e.clientX, y: e.clientY })
                       }}
                       onDoubleClick={() => {
-                        const r = (document.querySelector(`[data-group="${custom.id}"].cr-grp-label`) as HTMLElement | null)?.getBoundingClientRect()
-                        setGroupMenu({ kind: 'group', g: custom, x: r?.left ?? 0, y: r?.bottom ?? 0, rename: true })
+                        const r = (
+                          document.querySelector(
+                            `[data-group="${custom.id}"].cr-grp-label`
+                          ) as HTMLElement | null
+                        )?.getBoundingClientRect()
+                        setGroupMenu({
+                          kind: 'group',
+                          g: custom,
+                          x: r?.left ?? 0,
+                          y: r?.bottom ?? 0,
+                          rename: true
+                        })
                       }}
                       {...(mini ? {} : dropProps(g))}
                     >
-                      <AgentIcon topic={isAgentTopic(custom.icon) ? custom.icon : 'default'} size={mini ? 14 : 16} named={false} />
+                      <AgentIcon
+                        topic={isAgentTopic(custom.icon) ? custom.icon : 'default'}
+                        size={mini ? 14 : 16}
+                        named={false}
+                      />
                       <span className="cgl-name">{custom.name}</span>
                       <em>{n}</em>
                       {!mini && (
@@ -2313,10 +2378,21 @@ export function ConductorPanel({
                           onClick={(e) => {
                             e.stopPropagation()
                             const r = e.currentTarget.getBoundingClientRect()
-                            setGroupMenu({ kind: 'group', g: custom, x: r.right - 220, y: r.bottom + 4 })
+                            setGroupMenu({
+                              kind: 'group',
+                              g: custom,
+                              x: r.right - 220,
+                              y: r.bottom + 4
+                            })
                           }}
                         >
-                          <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+                          <svg
+                            viewBox="0 0 16 16"
+                            width="13"
+                            height="13"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          >
                             <circle cx="3.5" cy="8" r="1.2" />
                             <circle cx="8" cy="8" r="1.2" />
                             <circle cx="12.5" cy="8" r="1.2" />
@@ -2338,7 +2414,11 @@ export function ConductorPanel({
                       : {})}
                     {...(mini ? {} : dropProps(g))}
                   >
-                    {st === 'idle' && filter === 'active' && <span className="cr-fold open" aria-hidden="true">▾</span>}
+                    {st === 'idle' && filter === 'active' && (
+                      <span className="cr-fold open" aria-hidden="true">
+                        ▾
+                      </span>
+                    )}
                     {GROUP_LABEL[st]}
                     <em>{n}</em>
                   </div>,
@@ -2355,7 +2435,9 @@ export function ConductorPanel({
                   title="Agents that stopped without a report and wait on nothing. Open the list to ask for a report or close them."
                   onClick={() => setStoppedOpen(true)}
                 >
-                  <span className="cr-fold" aria-hidden="true">▸</span>
+                  <span className="cr-fold" aria-hidden="true">
+                    ▸
+                  </span>
                   {GROUP_LABEL.idle}
                   <em>{stoppedAll.length}</em>
                 </button>

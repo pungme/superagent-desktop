@@ -16115,6 +16115,14 @@ button {
   margin: 4px 6px;
   background: var(--border);
 }
+/* In the transcript's corner (an opened agent, which has no toolbar) the ⋯ sits over the text, so
+   it shows only while the pointer is on the chat, it has keyboard focus or its menu is open. */
+.easy-more:not(.in-toolbar) {
+  transition: opacity 0.15s ease;
+}
+.easy-transcript:not(:hover) .easy-more:not(.in-toolbar):not(:focus-within):not(:has(.open)) {
+  opacity: 0;
+}
 .easy-more.in-toolbar {
   position: relative;
   top: auto;
