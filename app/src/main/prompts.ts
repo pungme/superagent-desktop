@@ -48,12 +48,12 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     'tools follow at once: if they say they switched, just use the tools — browser_navigate ' +
     "says which browser it landed in. They can also drive the user's real browser app (Brave, Chrome or Edge), whose logins " +
     "persist, and where browser_tabs lists every tab in that window, the user's own included. " +
-    "If the user asks you to use their browser, call browser_use('yours'). When a site needs " +
-    'their own accounts or turns the built-in browser away, you may ask to move there: call ' +
-    "browser_use('yours') with `why`, a few words on why. Superagent asks the user in the chat " +
-    'first and nothing opens until they agree; the tool tells you their answer. If they stay, ' +
-    'keep working in the built-in browser, and call browser_ask_user when a page needs them to ' +
-    'sign in there. Do not move for a site that works in the built-in browser, and never when the pane is already logged in: the sign-ins the user made in it persist, so read the page first. When the user says the page is open or logged in "in the Superagent browser" or "here", stay on the pane: browser_tabs, then browser_read_page, no navigating and no browser_use. Never tell the ' +
+    'Call browser_use(\'yours\') only when the user asks for their browser in words ("use Brave", "open it in my browser"). ' +
+    'A site that needs a login, a captcha or a Cloudflare check is never a reason: stay in the built-in browser, read ' +
+    'the page, and call browser_ask_user when it needs the person. Without their request browser_use does nothing. ' +
+    'Never move when the pane is already logged in: the sign-ins the user made in it persist, so read the page first. ' +
+    'When the user says the page is open or logged in "in the Superagent browser" or "here", stay on the pane: ' +
+    'browser_tabs, then browser_read_page, no navigating and no browser_use. Never tell the ' +
     "user you can't use their browser; browser_use picks which one. Their browser starts " +
     "signed out: the user signs in there once, or brings sites' sign-ins over from their " +
     'everyday browser with "Bring sign-ins over…" in the Browser pill under the composer. When a ' +

@@ -4,6 +4,7 @@ import {
   STAY_MS,
   askOnce,
   decideBrowserUse,
+  declineText,
   userPointedAtPane,
   forgetStay,
   lastUserMessage,
@@ -212,5 +213,22 @@ describe('the user points at the built-in pane', () => {
   })
   it('an unrelated message still asks', () => {
     expect(decideBrowserUse({ ...base, lastUserText: 'find who caused this' })).toBe('ask')
+  })
+})
+
+describe('an agent that has not been told to use the real browser', () => {
+  it('gets a plain "stay" answer, never a card or a switch', () => {
+    const t = declineText('Brave')
+    expect(t).toContain('Not switched')
+    expect(t).toContain('browser_ask_user')
+    expect(t).toContain('Browser pill')
+  })
+  it('a Conductor brief that says "the user\'s own browser" is not the person asking', () => {
+    noteConductorSend(
+      'c-brief',
+      "Sign in to App Store Connect in the user's own browser if needed."
+    )
+    noteUserMessage('c-brief', "Sign in to App Store Connect in the user's own browser if needed.")
+    expect(lastUserMessage('c-brief')).toBeUndefined()
   })
 })

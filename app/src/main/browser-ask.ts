@@ -221,3 +221,18 @@ export function paneText(): string {
     'blocks you, call browser_ask_user.'
   )
 }
+
+/**
+ * browser_use('yours') without the person having asked: no card, no switch. The default is the
+ * built-in browser; the person moves it in the Browser pill or says so (the person, 2026-12-10:
+ * "agent always go to brave first. why?").
+ */
+export function declineText(name: string): string {
+  return (
+    `Not switched: the user has not asked for ${name}, and Superagent's built-in browser is the ` +
+    'default. Keep working in the built-in browser. A sign-in the user made in it persists, so read ' +
+    'the page first; if a login, captcha or check blocks you, call browser_ask_user. The user can ' +
+    `move you to ${name} themselves with the Browser pill; do not call browser_use('yours') again ` +
+    'unless they ask for their browser in words.'
+  )
+}

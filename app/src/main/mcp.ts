@@ -92,17 +92,14 @@ import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
 import { requestApproval } from './hooks'
 import {
-  askOnce,
   decideBrowserUse,
+  declineText,
   forgetStay,
   lastUserMessage,
   paneText,
-  rememberStay,
-  stayText,
   stayUntil,
   stayedText,
-  switchedText,
-  whyLine
+  switchedText
 } from './browser-ask'
 import { toolPreview } from './guardrail'
 import { readJsonBody, workspaceIdFromPane, broadcastToWindows } from './util'
@@ -1084,25 +1081,18 @@ function buildServer(
         description:
           "Choose which browser this project's browser tools drive. 'yours' is the user's real " +
           "browser app (their default if it's Brave, Chrome or Edge, otherwise one of those that's " +
-          'installed) with a Superagent profile of its own. Call it when the user asks you to use ' +
-          'their browser (it switches at once), or when a site needs their own logins or turns the ' +
-          "built-in browser away (Google sign-in, Cloudflare checks, 'browser not supported'): then " +
-          'Superagent first asks the user in the chat, nothing opens until they agree, and the ' +
-          'answer tells you whether to switch or stay. Give `why` in a few words. ' +
+          'installed) with a Superagent profile of its own. Call it ONLY when the user asked for their own ' +
+          'browser in words ("use Brave", "open it in my browser"). Never because a site needs a login, a ' +
+          "captcha, a Cloudflare check or 'browser not supported': the built-in pane keeps the user's " +
+          'sign-ins, so read the page first and call browser_ask_user if something blocks you. Without their ' +
+          'request this does nothing and tells you to stay. ' +
           "'built-in' is Superagent's pane beside the chat, the default. The user can also switch " +
           'with the Browser pill under the composer.',
         inputSchema: {
-          which: z.enum(['yours', 'built-in']),
-          why: z
-            .string()
-            .optional()
-            .describe(
-              'For \'yours\': a few plain words that finish "Claude wants to use your Brave: …", ' +
-                "e.g. 'this site needs your own logins'"
-            )
+          which: z.enum(['yours', 'built-in'])
         }
       },
-      async ({ which, why }) => {
+      async ({ which }) => {
         const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
           content: [{ type: 'text', text: t }]
         })
@@ -1130,22 +1120,8 @@ function buildServer(
         })
         if (decision === 'pane') return text(paneText())
         if (decision === 'stayed') return text(stayedText(name, (stayUntil(scope) ?? now) - now))
-        if (decision === 'ask') {
-          const yes = await askOnce(scope, () =>
-            requestApproval(
-              workspaceIdFromPane(PANE_ID),
-              CHAT_ID ?? PANE_ID,
-              name,
-              whyLine(why),
-              'browser'
-            )
-          )
-          // Unanswered counts as no (ASK_TIMEOUT_MS).
-          if (!yes) {
-            rememberStay(scope, Date.now())
-            return text(stayText(name))
-          }
-        }
+        // No card: an agent that needs a login stays in the pane and calls browser_ask_user.
+        if (decision === 'ask') return text(declineText(name))
         forgetStay(scope)
         if (id !== current) {
           const r = await switchBrowser(scope, id)

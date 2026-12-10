@@ -35,13 +35,10 @@ describe('the browser briefing', () => {
     expect(p).toContain("Never tell the user you can't use their browser")
   })
 
-  it('lets the agent ask for the user’s browser, and no longer tells it to switch silently', () => {
+  it('moves to the user’s browser only when they asked in words, with no card to offer', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
-    expect(p).toContain("If the user asks you to use their browser, call browser_use('yours')")
-    expect(p).toContain('Superagent asks the user in the chat first')
-    expect(p).toContain('nothing opens until they agree')
-    expect(p).toContain('`why`')
-    expect(p).toContain('If they stay, keep working in the built-in browser')
+    expect(p).toContain("Call browser_use('yours') only when the user asks for their browser in words")
+    expect(p).not.toContain('Superagent asks the user in the chat first')
     // Only the browser part: other blocks have their own "never ask".
     const browser = p.slice(p.indexOf('When this conversation started'))
     expect(browser).not.toMatch(/never ask/i)
@@ -199,7 +196,16 @@ describe('the browser briefing keeps agents on the pane', () => {
 
   it('says a logged-in pane or "in the Superagent browser" means stay', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
-    expect(p).toContain('never when the pane is already logged in')
+    expect(p).toContain('Never move when the pane is already logged in')
     expect(p).toContain('stay on the pane')
+  })
+})
+
+describe('no first move to the real browser', () => {
+  it('names no reason to switch, and says a login is never one', () => {
+    const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
+    expect(p).not.toContain('needs their own accounts')
+    expect(p).toContain('only when the user asks for their browser in words')
+    expect(p).toContain('is never a reason: stay in the built-in browser')
   })
 })

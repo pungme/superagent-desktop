@@ -1,6 +1,11 @@
 import { frameWanted, mirrorShotWidth } from '../../shared/mirror-shot'
+import { noteConductorSend } from '../browser-ask'
 import { conductorMarks, conductorOfMain } from '../conductor-store'
-import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../shared/conductor-slash'
+import {
+  COMPACT_QUEUED_NOTICE,
+  compactText,
+  parseConductorSlash
+} from '../../shared/conductor-slash'
 import { addPersonWaitApprovalProbe, nudgeBlocked, pickOfOpenAsk } from '../person-wait'
 import { agentLog } from '../agent-log'
 import { listCalendarEvents, openCards, tailChatTexts } from '../store'
@@ -227,7 +232,10 @@ const conductorEnable = z.object({
 })
 const conductorMessages = z.object({ chatId: z.string().min(1) })
 const conductorSeen = z.object({ chatId: z.string().min(1) })
-const conductorGroup = z.object({ workspaceId: z.string().min(1), action: z.record(z.string(), z.unknown()) })
+const conductorGroup = z.object({
+  workspaceId: z.string().min(1),
+  action: z.record(z.string(), z.unknown())
+})
 const conductorSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
 const conductorSession = z.object({
   workspaceId: z.string().min(1),
@@ -611,10 +619,12 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = conductorGroup.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         // The person's own change from the phone (Move to group, New group, Rename, Delete).
-        const { changeGroups, parseGroupAction, conductorStateFor } = await import('../conductor-tools')
+        const { changeGroups, parseGroupAction, conductorStateFor } =
+          await import('../conductor-tools')
         const a = parseGroupAction(p.data.action)
         if (!a) return fail('bad-params', 'unknown group action')
-        if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
+        if (!conductorStateFor(p.data.workspaceId))
+          return fail('not-found', 'no Conductor in this project')
         const r = changeGroups(p.data.workspaceId, a, 'person')
         return r.ok ? { ok: true, result: { groups: r.groups } } : fail('bad-params', r.why)
       }
@@ -633,10 +643,14 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const open = pendingAskOf(p.data.chatId)
         if (open) {
           const { ledger } = await import('../asks')
-          const a = await ledger.answer({ chatId: p.data.chatId, at: null, spec: open, open: true }, p.data.text, {
-            via: 'phone',
-            deliver: true
-          })
+          const a = await ledger.answer(
+            { chatId: p.data.chatId, at: null, spec: open, open: true },
+            p.data.text,
+            {
+              via: 'phone',
+              deliver: true
+            }
+          )
           if (a.ok) return { ok: true, result: {} }
           return a.error
             ? fail('unavailable', a.error)
@@ -676,7 +690,8 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const text = (params as { text?: unknown })?.text
         if (!req || typeof text !== 'string' || !text.trim())
           return fail('bad-params', 'chatId, spec and text')
-        if (await phoneSignIn(req.chatId, text)) return { ok: true, result: { view: { state: 'open' } } }
+        if (await phoneSignIn(req.chatId, text))
+          return { ok: true, result: { view: { state: 'open' } } }
         const a = await ledger.answer(req, text.slice(0, 20_000), { via: 'phone' })
         if (a.ok) return { ok: true, result: { route: a.route, view: a.view } }
         return a.error
@@ -690,7 +705,10 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const done = await conductorSessionAction(p.data.workspaceId, p.data.chatId, p.data.action)
         if (done) return { ok: true, result: {} }
         return p.data.action === 'close'
-          ? fail('unavailable', 'it still has work that is not saved or merged: close it on the Mac')
+          ? fail(
+              'unavailable',
+              'it still has work that is not saved or merged: close it on the Mac'
+            )
           : fail('not-found', 'no such session')
       }
       case 'conductor.memory': {
@@ -712,11 +730,18 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           const r =
             d.action === 'add'
               ? conductorRuleAction(
-                  { action: 'add', scope: d.scope === 'global' ? '' : d.workspaceId, text: d.text ?? '' },
+                  {
+                    action: 'add',
+                    scope: d.scope === 'global' ? '' : d.workspaceId,
+                    text: d.text ?? ''
+                  },
                   'phone'
                 )
               : d.action === 'update'
-                ? conductorRuleAction({ action: 'update', id: d.id ?? '', text: d.text, enabled: d.enabled }, 'phone')
+                ? conductorRuleAction(
+                    { action: 'update', id: d.id ?? '', text: d.text, enabled: d.enabled },
+                    'phone'
+                  )
                 : conductorRuleAction({ action: d.action, id: d.id ?? '' }, 'phone')
           if (!r.ok) return fail('bad-params', r.error ?? 'could not change the rule')
         }
@@ -1698,7 +1723,10 @@ async function sendToChat(
       return { ok: true, result: { queued: true } }
     }
   }
-  if (p.localId && (seenSendIds.has(p.localId) || sendingIds.has(p.localId) || inLog(chat.id, p.localId))) {
+  if (
+    p.localId &&
+    (seenSendIds.has(p.localId) || sendingIds.has(p.localId) || inLog(chat.id, p.localId))
+  ) {
     // Already accepted (or being accepted right now); the phone just never heard the ack, or
     // its link dropped mid-send and it sent again under the same id. Say yes, do nothing.
     return { ok: true, result: { duplicate: true } }
@@ -1742,7 +1770,11 @@ async function sendToChatOnce(
   // the Wi-Fi to DHCP?" after a nudge). One gate here, so no path can skip it (person-wait.ts).
   const waiting = nudgeBlocked(chat.id, p.source)
   if (waiting) {
-    agentLog('nudge-held', chat.id.slice(0, 8), `waits on the person (${waiting}): ${p.text.slice(0, 80).replace(/\s+/g, ' ')}`)
+    agentLog(
+      'nudge-held',
+      chat.id.slice(0, 8),
+      `waits on the person (${waiting}): ${p.text.slice(0, 80).replace(/\s+/g, ' ')}`
+    )
     return fail('unavailable', `not sent: it waits on the person (${waiting})`)
   }
   // First message on a git project, or a folder of them: cut this chat its own
@@ -1757,7 +1789,9 @@ async function sendToChatOnce(
   // about to write (copy-on-write.ts). Only Claude and Antigravity have the hook that sees a write
   // coming; any other agent gets its copy now, as before.
   const lazyWait =
-    !chat.cwd && lazyState(chat.id) === 'wait' && ['claude', 'antigravity'].includes(getChatProvider(chat.id))
+    !chat.cwd &&
+    lazyState(chat.id) === 'wait' &&
+    ['claude', 'antigravity'].includes(getChatProvider(chat.id))
   if (!chat.cwd && !lazyWait && lazyState(chat.id) === 'wait') clearLazyCopy(chat.id)
   if (lazyWait) {
     const ws = getWorkspace(chat.workspaceId)
@@ -1908,6 +1942,9 @@ export async function askFromDot(
   images: { mediaType: string; data: string }[] = [],
   source?: 'superagent'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Every send of the Conductor's is its own words, never the person asking for their browser
+  // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
+  noteConductorSend(chatId, text)
   const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
@@ -1994,7 +2031,9 @@ async function phoneSignIn(chatId: string, text: string): Promise<boolean> {
   const { BrowserWindow } = await import('electron')
   const { isDotWindow } = await import('../dot')
   const win =
-    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && !isDotWindow(b) && b.isVisible()) ?? null
+    BrowserWindow.getAllWindows().find(
+      (b) => !b.isDestroyed() && !isDotWindow(b) && b.isVisible()
+    ) ?? null
   void signInAccount(w.accountId, win).catch(() => undefined)
   return true
 }
