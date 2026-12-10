@@ -1126,13 +1126,19 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
       case 'chat.upload': {
         const p = chatUpload.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
+        // A slice sent again (the phone's link fell, or the answer was lost) after the
+        // file was already whole gets the same answer, not a new upload that never ends.
+        const again = finishedUploads.get(p.data.uploadId)
+        if (again) return { ok: true, result: await again.result }
         const done = takeUploadChunk(p.data)
-        return {
-          ok: true,
-          result: done
-            ? { path: done, size: statSync(done).size, frames: await extractVideoFrames(done) }
-            : {}
-        }
+        if (!done) return { ok: true, result: {} }
+        const result = extractVideoFrames(done).then((frames) => ({
+          path: done,
+          size: statSync(done).size,
+          frames
+        }))
+        finishedUploads.set(p.data.uploadId, { at: Date.now(), result })
+        return { ok: true, result: await result }
       }
       case 'chat.image': {
         const p = chatImage.safeParse(params)
@@ -1487,6 +1493,15 @@ const pendingUploads = new Map<
   { name: string; at: number; dir: string; seen: Set<number> }
 >()
 
+/** Uploads made whole in the last 10 minutes, by id, with what the phone was told. */
+const finishedUploads = new Map<
+  string,
+  { at: number; result: Promise<{ path: string; size: number; frames: string[] }> }
+>()
+function forgetOldUploads(now: number): void {
+  for (const [id, f] of finishedUploads) if (now - f.at > 600_000) finishedUploads.delete(id)
+}
+
 /** A video the agent cannot watch: a few frames it can look at, when ffmpeg
  *  is on this Mac. Never throws and never takes long; no ffmpeg means none. */
 const VIDEO_EXT = /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i
@@ -1535,6 +1550,7 @@ function takeUploadChunk(c: {
 }): string | null {
   // Age out anything a phone walked away from.
   const now = Date.now()
+  forgetOldUploads(now)
   for (const [id, u] of pendingUploads)
     if (now - u.at > 120_000) {
       pendingUploads.delete(id)
@@ -2091,7 +2107,12 @@ function permissionModeSetting(): AgentStartOptions['permissionMode'] {
 }
 
 /** Internals the companion tests reach for; not part of the RPC surface. */
-export const __testing = { readForPhone, readChunk, takeUploadChunk }
+export const __testing = {
+  finishedUploads,
+  readForPhone,
+  readChunk,
+  takeUploadChunk
+}
 
 /**
  * The phone answered an agent's "sign-in expired" ask with Sign in: open the app's sign-in for that

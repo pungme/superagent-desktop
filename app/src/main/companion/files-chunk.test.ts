@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { FILE_CHUNK_BYTES, FILE_CHUNK_MAX_BYTES } from '../../shared/companion-protocol'
-import { __testing } from './rpc'
+import { __testing, handleRpc } from './rpc'
 
 const { readForPhone, readChunk } = __testing
 
@@ -99,6 +99,28 @@ describe('chat.upload', () => {
     const body = readFileSyncSafe(path!)
     expect(body.length).toBe(n * 3)
     expect(body.startsWith('000001002')).toBe(true)
+  })
+
+  it('answers a final slice sent twice (link fell mid-answer) with the same path', async () => {
+    const slice = (index: number): Record<string, unknown> => ({
+      uploadId: 'again',
+      name: 'clip.mp4',
+      index,
+      chunks: 2,
+      data: Buffer.from(index ? 'b' : 'a').toString('base64')
+    })
+    await handleRpc('chat.upload', slice(0))
+    const first = (await handleRpc('chat.upload', slice(1))) as {
+      ok: true
+      result: { path?: string; size?: number }
+    }
+    const again = (await handleRpc('chat.upload', slice(1))) as {
+      ok: true
+      result: { path?: string }
+    }
+    expect(first.result.path).toBeTruthy()
+    expect(first.result.size).toBe(2)
+    expect(again.result.path).toBe(first.result.path)
   })
 
   it('never lets a name walk the path', () => {
