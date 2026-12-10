@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { actNote, deferralsIn, escalationIn, isActTool, pushForwardNote } from './act-now'
+import { actNote, deferralsIn, escalationIn, isActTool, offerNote, pushForwardNote } from './act-now'
 import { JUDGEMENT_PROMPT, conductorPrompt } from './conductor'
 import { finishReportText } from './conductor-finish'
 
@@ -59,5 +59,27 @@ describe('a finish report must push forward', () => {
     const p = conductorPrompt('confirm')
     expect(p).toContain('start its own agent now, never park it behind the busy one')
     expect(p).toContain('production release')
+  })
+})
+
+describe('offering instead of doing (WD-323, 2026-12-10 15:43)', () => {
+  const reply =
+    "I can't confirm that. WD-323 isn't in my memory, my agent list or the board, and I have no record of any agent working on it. Saying \"done\" now would be a guess.\n\nIf you want, I'll have an agent read the ticket in the portal and tell you what it says and what has shipped."
+  it('flags the offer and the missing lookups', () => {
+    const n = offerNote(reply, ['mcp__x__conductor_recall', 'mcp__x__board_list', 'Terminal'.replace('Terminal', 'x__Terminal')])
+    expect(n).toMatch(/OFFERED INSTEAD OF DOING/)
+    expect(n).toMatch(/if you want, I'll have an agent read the ticket/)
+  })
+  it('flags "can\'t confirm" with only recall + board_list', () => {
+    const n = offerNote("I can't confirm that. WD-323 isn't in my memory.", ['x__conductor_recall', 'x__board_list'])
+    expect(n).toMatch(/COULD NOT CONFIRM WITHOUT LOOKING FURTHER/)
+  })
+  it('fine after real lookups, or when asking with an ask block', () => {
+    expect(offerNote('WD-323 is in Doing; #301 has it, 2 commits not on main.', ['x__browser_navigate'])).toBe('')
+    expect(offerNote('Release?\n```ask\n{"question":"Release v1?"}\n```\nShall I go on?', [])).toBe('')
+  })
+  it('prompt carries the rule', () => {
+    expect(JUDGEMENT_PROMPT).toContain('WD-323 is done right?')
+    expect(JUDGEMENT_PROMPT).toContain('Ask only for the ask-first actions')
   })
 })

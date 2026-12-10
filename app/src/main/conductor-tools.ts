@@ -2498,6 +2498,7 @@ export function watchConductor(
     // stall watcher), ahead of the words. A turn without a call is read from its words as before.
     if (data.kind === 'tool') {
       const tn = (data as { name?: string }).name
+      if (tn) allTools.set(chatId, [...(allTools.get(chatId) ?? []), tn])
       if (tn && /conductor_/.test(tn)) turnTools.set(chatId, [...(turnTools.get(chatId) ?? []), tn])
     }
     if (data.kind === 'tool') {
@@ -2507,6 +2508,7 @@ export function watchConductor(
     if (data.kind === 'user') {
       turnStatus.delete(chatId)
       turnTools.delete(chatId)
+      allTools.delete(chatId)
       if (/^\s*\[Superagent\] Finished:/.test(data.text ?? '')) finishTurn.add(chatId)
       else finishTurn.delete(chatId)
     }
@@ -2634,6 +2636,7 @@ export function watchConductor(
           const joined = turnTexts.join('\n')
           const an = [
             actNote(joined, turnTools.get(chatId) ?? []),
+            offerNote(joined, allTools.get(chatId) ?? []),
             pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId))
           ]
             .filter(Boolean)
@@ -2642,6 +2645,7 @@ export function watchConductor(
           else actNotes.delete(chatId)
         }
         turnTools.delete(chatId)
+        allTools.delete(chatId)
         finishTurn.delete(chatId)
       } catch {
         // the store is gone (quitting)
@@ -3878,6 +3882,8 @@ const VERIFIED_FOR_MS = 10 * 60_000
 
 /** Tools Main called in its current turn, and the note about work it put off without doing (shared/act-now.ts). */
 const turnTools = new Map<string, string[]>()
+/** Every tool (any server) Main called this turn, for the look-further check. */
+const allTools = new Map<string, string[]>()
 const actNotes = new Map<string, string>()
 /** Main chats whose current turn answers a `[Superagent] Finished:` message. */
 const finishTurn = new Set<string>()
@@ -5928,7 +5934,7 @@ import {
   withPersonWords
 } from '../shared/person-words'
 import { refKey, unverifiedNote } from '../shared/claim-check'
-import { ESCALATION_NOTE, actNote, escalationIn, pushForwardNote } from '../shared/act-now'
+import { ESCALATION_NOTE, actNote, escalationIn, offerNote, pushForwardNote } from '../shared/act-now'
 
 export interface ConductorState {
   chatId: string

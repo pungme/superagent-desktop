@@ -84,3 +84,42 @@ export function pushForwardNote(text: string, tools: string[], wasFinish: boolea
   if (/\bnothing (?:is |else |more )?(?:left|to do|pending)\b/i.test(text)) return ''
   return 'YOUR FINISH REPORT ONLY REPORTED: that turn ended with no next step done and no ask. After an agent finishes, a turn ends with the NEXT step already done or asked: verify (conductor_verify, open the screenshots), route a fix back to the agent, or ask the person for the go to land or release, now, with an ask block. Landing on main, a release, a deploy, anything destructive, mail and ticket changes stay ask-first, but you ask immediately. For Ready to check agents with nothing pending from the person, say what is left and do what can be done now. Do that now, then say in the report what you did.'
 }
+
+/** A reply that ends by offering a read-only or implied step instead of doing it ("if you want, I'll…"). */
+const OFFER =
+  /\b(?:if you(?:'d)? (?:want|like|wish|prefer)[^.?!\n]{0,40}\b(?:i['’]?ll|i can|i could|i will)\b|(?:do you )?want me to\b|shall i\b|should i\b|would you like me to\b|let me know if you(?:'d)? like|i can (?:have|get|ask|start|send)\b[^.?!\n]{0,60}\b(?:if you|, if))/i
+
+/** "I can't confirm / not in my memory / I have no record": an answer that must be followed by lookups. */
+const CANT_CONFIRM =
+  /\b(?:i can['’]?t (?:confirm|tell|say|find)|cannot confirm|not in my (?:memory|notes|list)|isn['’]t in my (?:memory|notes|agent list)|i have no record|no record of|would be a guess|i don['’]?t (?:know|have)\b[^.]{0,40}\b(?:yet|record|memory))/i
+
+/** Read-only lookups that count as going to find the answer. */
+const LOOKUP =
+  /(?:conductor_(?:inspect_session|verify|recall|list_sessions)|board_list|browser_|mail_search|contacts_list|Read|Grep|Glob|Bash|Terminal|WebFetch|WebSearch|app_find_chats)$/
+
+export function offerIn(text: string): string | null {
+  const tail = text.replace(/```[\s\S]*?```/g, ' ').trim().split(/\n{2,}/).slice(-2).join(' ')
+  const m = OFFER.exec(tail)
+  return m ? tail.slice(m.index, m.index + 140).trim() : null
+}
+
+/**
+ * Note for Main's next turn: the reply offered a step instead of doing it, or said it could not
+ * confirm without looking further than `lookups` (the number of read-only tool calls it made after
+ * recall and board_list). An ask block is the legitimate way to ask, so one silences the offer check.
+ */
+export function offerNote(text: string, tools: string[]): string {
+  const hasAsk = /```ask\b/.test(text)
+  const out: string[] = []
+  const offer = hasAsk ? null : offerIn(text)
+  if (offer)
+    out.push(
+      `YOU OFFERED INSTEAD OF DOING: your last reply ended "${offer}". A read-only or clearly implied step is never offered: do it, then answer with what you found. Ask (with an ask block) only for ask-first actions (release, deploy, landing on main, destructive, mail, ticket changes) and a genuinely ambiguous target.`
+    )
+  const looked = tools.filter((t) => LOOKUP.test(t) && !/conductor_recall$|board_list$/.test(t)).length
+  if (CANT_CONFIRM.test(text) && looked === 0)
+    out.push(
+      `YOU SAID YOU COULD NOT CONFIRM WITHOUT LOOKING FURTHER: memory and the board are not the end. In the same turn read the ticket (portal or tracker tools), the agent list, the branches and the commits on main, then answer with what you found. Start a worker only if the lookup is really big, and say so in one line.`
+    )
+  return out.join('\n\n')
+}

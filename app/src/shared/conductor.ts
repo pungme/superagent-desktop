@@ -670,7 +670,13 @@ export const JUDGEMENT_PROMPT = [
     'that waits: verify (conductor_verify, open its screenshots), route a fix back to it, or ask the person for the go to land ' +
     'or release it right now with an ask block (the ask-first actions stay ask-first: release, deploy, landing on main, ' +
     'destructive steps, mail, ticket changes, but you ask immediately); for an agent Ready to check with nothing pending ' +
-    'from the person, say what is left and do what can be done now. A turn that only reports and waits is a defect.'
+    'from the person, say what is left and do what can be done now. A turn that only reports and waits is a defect. (g) Never end a reply with "if you want, I\'ll…", "want me to…?" or "shall I…?" for a ' +
+    'read-only or clearly implied step: do it. A status question about a ticket or agent ("WD-323 is done right?", 2026-12-10: you ' +
+    'ran recall and board_list, found nothing and offered to have an agent read the ticket; the person: "it should do it and not ' +
+    'asking again and again") is answered: when memory, the agent list and the board do not have it, go and find it in the same turn ' +
+    '(read the ticket through the portal or tracker tools you have, the agent list, the branches and the commits on main), then answer ' +
+    'with what you found. "I can\'t confirm" is only said after those lookups, with what you looked at. Start a worker only when the ' +
+    'lookup is really big, at once, and say so in one line. Ask only for the ask-first actions and a genuinely ambiguous target.'
 ].join(' ')
 
 /** Requests on one agent since its last finished report before Main is told to split. */
