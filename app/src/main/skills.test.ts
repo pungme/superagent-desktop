@@ -37,6 +37,16 @@ This runs the thing.`
     const long = 'x'.repeat(300)
     expect(parseDescription(`---\ndescription: ${long}\n---`).length).toBe(140)
   })
+
+  it('cuts a long description at a word and says so with an ellipsis', () => {
+    const words =
+      'See a page, slide deck or design canvas artifact you made, close to how a person will see it: open its files in the real artifact viewer instead of guessing'
+    const out = parseDescription(`---\ndescription: ${words}\n---`)
+    expect(out.endsWith('…')).toBe(true)
+    expect(out.length).toBeLessThanOrEqual(140)
+    expect(words.startsWith(out.slice(0, -1))).toBe(true)
+    expect(words[out.length - 1]).toBe(' ')
+  })
 })
 
 describe('skills from the claude.ai account', () => {

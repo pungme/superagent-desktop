@@ -50,25 +50,29 @@ export interface Skill {
   kind: 'skill' | 'command'
 }
 
+/** At most 140 characters, cut at a word with an ellipsis, never mid-word with nothing to say it was cut. */
+function clip(text: string, max = 140): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max - 1)
+  const space = cut.lastIndexOf(' ')
+  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`
+}
+
 /** Pull the first sentence of a SKILL.md/command body, skipping frontmatter, for a description. */
 export function parseDescription(content: string): string {
   let body = content
   const fm = content.match(/^---\n([\s\S]*?)\n---\n?/)
   if (fm) {
     const desc = fm[1].match(/^description:\s*(.+)$/m)
-    if (desc)
-      return desc[1]
-        .trim()
-        .replace(/^["']|["']$/g, '')
-        .slice(0, 140)
+    if (desc) return clip(desc[1].trim().replace(/^["']|["']$/g, ''))
     body = content.slice(fm[0].length)
   }
   const lines = body.split('\n').map((l) => l.trim())
   // Prefer the first real prose line; a lone "# Title" heading is a weak description.
   const prose = lines.find((l) => l.length > 0 && !l.startsWith('#'))
-  if (prose) return prose.slice(0, 140)
+  if (prose) return clip(prose)
   const heading = lines.find((l) => l.length > 0)
-  return (heading ?? '').replace(/^#+\s*/, '').slice(0, 140)
+  return clip((heading ?? '').replace(/^#+\s*/, ''))
 }
 
 function readSkillsDir(dir: string, scope: Skill['scope']): Skill[] {
