@@ -26,6 +26,8 @@ import {
 } from './page-scripts'
 import {
   ensureBackgroundPane,
+  ensureCompositing,
+  releaseCompositing,
   getPaneWebContents,
   paneLog,
   withoutStealingFocus,
@@ -728,13 +730,39 @@ async function navigateInner(paneId: string, url: string, opts: Quiet = {}): Pro
   return contents.getURL()
 }
 
+/** How long a screenshot may take before the agent is told instead of left waiting. */
+export const SCREENSHOT_TIMEOUT_MS = 15_000
+
 export async function screenshot(paneId: string, opts: Quiet = {}): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId, opts)
-    const { data } = await page.sendCommand<{ data: string }>('Page.captureScreenshot', {
-      format: 'png'
-    })
-    return data
+    // A pane the window is not showing (the chat's own pane while another view,
+    // such as the Conductor, is on screen) is outside the view tree and never
+    // paints, so a capture of it never returns. Park it under the app view so it
+    // composites, and put it back afterwards.
+    const parked = !externalBrowserForPane(paneId)
+    if (parked) ensureCompositing(paneId)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const { data } = await Promise.race([
+        page.sendCommand<{ data: string }>('Page.captureScreenshot', { format: 'png' }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new Error(
+                  'The screenshot timed out: the browser did not paint. The pane is open for the person, so do not ask them to open it. Try browser_read_page, or browser_navigate again.'
+                )
+              ),
+            SCREENSHOT_TIMEOUT_MS
+          )
+        })
+      ])
+      return data
+    } finally {
+      if (timer) clearTimeout(timer)
+      if (parked) releaseCompositing(paneId)
+    }
   })
 }
 

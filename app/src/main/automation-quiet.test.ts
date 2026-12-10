@@ -20,9 +20,12 @@ const pane = {
   getURL: () => 'https://example.com/'
 }
 const sent: string[] = []
+const calls: string[] = []
 vi.mock('electron', () => ({ ipcMain: { on: vi.fn(), handle: vi.fn() } }))
 vi.mock('./browser', () => ({
   getPaneWebContents: () => pane,
+  ensureCompositing: (id: string) => calls.push('park:' + id),
+  releaseCompositing: (id: string) => calls.push('release:' + id),
   paneLog: vi.fn(),
   withoutStealingFocus: <T>(fn: () => T) => fn(),
   markAgentLoad: vi.fn()
@@ -37,7 +40,7 @@ vi.mock('./external-browser', () => ({
   externalPage: vi.fn()
 }))
 
-import { screenshot, navigate } from './automation'
+import { screenshot, navigate, SCREENSHOT_TIMEOUT_MS } from './automation'
 
 beforeEach(() => {
   sent.length = 0
@@ -61,5 +64,27 @@ describe('the phone watching the browser', () => {
     sent.length = 0
     await navigate('ws::chat', 'https://example.com')
     expect(sent).toContain('browser:request-open')
+  })
+})
+
+describe('a screenshot of a pane the window is not showing', () => {
+  it('parks the pane so it paints, and puts it back', async () => {
+    calls.length = 0
+    await screenshot('ws::chat')
+    expect(calls).toEqual(['park:ws::chat', 'release:ws::chat'])
+  })
+
+  it('fails fast with a clear message instead of hanging', async () => {
+    vi.useFakeTimers()
+    calls.length = 0
+    pane.debugger.sendCommand.mockImplementationOnce(() => new Promise(() => {}))
+    const p = screenshot('ws::chat').then(
+      () => 'ok',
+      (e: Error) => e.message
+    )
+    await vi.advanceTimersByTimeAsync(SCREENSHOT_TIMEOUT_MS + 10)
+    expect(await p).toMatch(/timed out/)
+    expect(calls).toContain('release:ws::chat')
+    vi.useRealTimers()
   })
 })
