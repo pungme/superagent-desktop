@@ -32,13 +32,18 @@ const BROWSER_SYSTEM_PROMPT =
  * Without this an agent on the built-in pane told the user it "can't control
  * Brave" — the feature existed, but nothing had said so.
  */
-function realBrowserPrompt(current: string): string {
+function realBrowserPrompt(current: string, openPage?: { url: string; title: string }): string {
   const now =
     current === 'Superagent'
       ? "When this conversation started, your browser tools drove Superagent's built-in browser pane."
       : `When this conversation started, your browser tools drove the user's own ${current}, with a Superagent profile of its own.`
+  const page =
+    current === 'Superagent' && openPage?.url
+      ? ` The pane has this page open right now: ${openPage.title ? openPage.title + ' — ' : ''}${openPage.url}. Read it with browser_read_page straight away; do not navigate away or switch browsers.`
+      : ''
   return (
     now +
+    page +
     ' The user can switch that at any time with the Browser pill under the composer, and your ' +
     'tools follow at once: if they say they switched, just use the tools — browser_navigate ' +
     "says which browser it landed in. They can also drive the user's real browser app (Brave, Chrome or Edge), whose logins " +
@@ -48,7 +53,7 @@ function realBrowserPrompt(current: string): string {
     "browser_use('yours') with `why`, a few words on why. Superagent asks the user in the chat " +
     'first and nothing opens until they agree; the tool tells you their answer. If they stay, ' +
     'keep working in the built-in browser, and call browser_ask_user when a page needs them to ' +
-    'sign in there. Do not move for a site that works in the built-in browser. Never tell the ' +
+    'sign in there. Do not move for a site that works in the built-in browser, and never when the pane is already logged in: the sign-ins the user made in it persist, so read the page first. When the user says the page is open or logged in "in the Superagent browser" or "here", stay on the pane: browser_tabs, then browser_read_page, no navigating and no browser_use. Never tell the ' +
     "user you can't use their browser; browser_use picks which one. Their browser starts " +
     "signed out: the user signs in there once, or brings sites' sign-ins over from their " +
     'everyday browser with "Bring sign-ins over…" in the Browser pill under the composer. When a ' +
@@ -460,6 +465,8 @@ export interface PromptContext {
   workspaceId?: string
   /** The browser this project's tools drive at spawn, by name ('Superagent' = built-in). */
   browser?: string
+  /** The page the built-in pane shows at spawn, so the agent can read it at once. */
+  openPage?: { url: string; title: string }
   provider: AgentProvider
   /** The copy of a folder of repos this chat works in, when it has one. */
   repoSet?: { root: string; repos: string[]; linked?: string[] } | null
@@ -503,7 +510,9 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     ctx.browserProject || ctx.workspaceId === DESKTOP_WORKSPACE_ID ? '' : WORKTREE_PROMPT,
     ctx.repoSet ? repoSetPrompt(ctx.repoSet) : '',
     ctx.browserProject ? BROWSER_SYSTEM_PROMPT : '',
-    ctx.browser && ctx.workspaceId !== DESKTOP_WORKSPACE_ID ? realBrowserPrompt(ctx.browser) : '',
+    ctx.browser && ctx.workspaceId !== DESKTOP_WORKSPACE_ID
+      ? realBrowserPrompt(ctx.browser, ctx.openPage)
+      : '',
     // The desktop chat has no project, no board and no repository — it has a
     // computer, and a different set of tools for driving it.
     ctx.workspaceId === DESKTOP_WORKSPACE_ID ? DESKTOP_PROMPT : ''

@@ -96,6 +96,7 @@ import {
   decideBrowserUse,
   forgetStay,
   lastUserMessage,
+  paneText,
   rememberStay,
   stayText,
   stayUntil,
@@ -167,7 +168,8 @@ function scrubOutputs(server: McpServer): void {
         throw e
       }
       if (out && Array.isArray(out.content))
-        for (const c of out.content) if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
+        for (const c of out.content)
+          if (c.type === 'text' && typeof c.text === 'string') c.text = scrubForAgent(c.text)
       return out
     }
     return register(...args.slice(0, -1), wrapped)
@@ -1126,6 +1128,7 @@ function buildServer(
           stayUntil: stayUntil(scope),
           now
         })
+        if (decision === 'pane') return text(paneText())
         if (decision === 'stayed') return text(stayedText(name, (stayUntil(scope) ?? now) - now))
         if (decision === 'ask') {
           const yes = await askOnce(scope, () =>
@@ -1254,10 +1257,16 @@ function buildServer(
     },
     async ({ fresh }) => {
       try {
-        return { content: [{ type: 'text', text: await dataCopyText(fresh === true, CHAT_ID ?? undefined) }] }
+        return {
+          content: [
+            { type: 'text', text: await dataCopyText(fresh === true, CHAT_ID ?? undefined) }
+          ]
+        }
       } catch (e) {
         return {
-          content: [{ type: 'text', text: `Could not copy the data: ${(e as Error)?.message ?? e}` }],
+          content: [
+            { type: 'text', text: `Could not copy the data: ${(e as Error)?.message ?? e}` }
+          ],
           isError: true
         }
       }
@@ -2117,7 +2126,7 @@ function buildServer(
           const marks = [t.id === mine ? 'yours' : '', t.active ? 'user is looking at it' : '']
             .filter(Boolean)
             .join(', ')
-          return `${i}: ${t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
+          return `${i}: ${t.title && t.url ? `${t.title} — ${t.url}` : t.title || t.url || 'New tab'}${marks ? `  <-- ${marks}` : ''}`
         })
         return { content: [{ type: 'text', text: lines.join('\n') }] }
       }

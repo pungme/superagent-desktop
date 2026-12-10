@@ -184,3 +184,22 @@ describe('where an agent keeps what it makes', () => {
     ).not.toContain('macOS empties /tmp')
   })
 })
+
+describe('the browser briefing keeps agents on the pane', () => {
+  it('tells the agent the page the pane has open, to read at once', () => {
+    const p = buildAppendedPrompt({
+      provider: 'claude',
+      workspaceId: 'w1',
+      browser: 'Superagent',
+      openPage: { url: 'https://fly.customer.io/x', title: 'Failed changes' }
+    })
+    expect(p).toContain('Failed changes — https://fly.customer.io/x')
+    expect(p).toContain('do not navigate away')
+  })
+
+  it('says a logged-in pane or "in the Superagent browser" means stay', () => {
+    const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
+    expect(p).toContain('never when the pane is already logged in')
+    expect(p).toContain('stay on the pane')
+  })
+})

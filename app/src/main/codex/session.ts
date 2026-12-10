@@ -8,6 +8,7 @@ import { CodexClient, type CodexServerRequest, type CodexThreadOptions } from '.
 import { CodexTranslator, unwrapShellCommand } from './translate'
 import { codexExec } from './exec'
 import { buildAppendedPrompt } from '../prompts'
+import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { workspaceMcpUrl } from '../mcp'
 import { requestApproval, reportAgentLifecycle } from '../hooks'
@@ -81,6 +82,9 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
         workspaceId: opts.workspaceId,
         browser: opts.workspaceId
           ? browserName(browserFor(browserScope(opts.workspaceId, opts.chatId)))
+          : undefined,
+        openPage: opts.workspaceId
+          ? paneOpenPage(browserScope(opts.workspaceId, opts.chatId))
           : undefined,
         provider: 'codex',
         repoSet: describeRepoSet(opts.cwd)

@@ -10,7 +10,8 @@ import {
   registerChatBrowserTabsIpc,
   agentChatTab,
   setAgentChatTab,
-  activeChatTab
+  activeChatTab,
+  paneOpenPage
 } from './chat-browser-tabs'
 
 const report = (base: string, tabs: { id: string; active: boolean }[]): void =>
@@ -61,5 +62,21 @@ describe('agentChatTab', () => {
 
   it('is the base pane before any tab has reported', () => {
     expect(agentChatTab(base)).toBe(base)
+  })
+})
+
+describe('paneOpenPage', () => {
+  it('gives the URL and title of the page the pane has open, nothing for a blank one', () => {
+    handlers['browser:tabs-report']({}, base, [
+      { id: base, active: true, url: 'https://fly.customer.io/x', title: 'Failed changes' }
+    ])
+    expect(paneOpenPage(base)).toEqual({
+      url: 'https://fly.customer.io/x',
+      title: 'Failed changes'
+    })
+    handlers['browser:tabs-report']({}, `${base}b`, [
+      { id: `${base}b`, active: true, url: 'about:blank', title: '' }
+    ])
+    expect(paneOpenPage(`${base}b`)).toBeUndefined()
   })
 })

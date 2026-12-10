@@ -11,6 +11,7 @@ import os from 'os'
 import { getHookUrl, reportAgentLifecycle } from '../hooks'
 import { getMcpUrl, workspaceMcpUrl } from '../mcp'
 import { buildAppendedPrompt } from '../prompts'
+import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
 import { findAgy } from '../claude-cli'
 import { clearTurn } from '../guardrail'
@@ -142,6 +143,9 @@ export function agyBriefing(opts: AgentStartOptions): string {
       workspaceId: opts.workspaceId,
       browser: opts.workspaceId
         ? browserName(browserFor(browserScope(opts.workspaceId, opts.chatId)))
+        : undefined,
+      openPage: opts.workspaceId
+        ? paneOpenPage(browserScope(opts.workspaceId, opts.chatId))
         : undefined,
       provider: 'antigravity',
       repoSet: describeRepoSet(opts.cwd)

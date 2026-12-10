@@ -4,6 +4,7 @@ import {
   STAY_MS,
   askOnce,
   decideBrowserUse,
+  userPointedAtPane,
   forgetStay,
   lastUserMessage,
   noteConductorSend,
@@ -192,5 +193,24 @@ describe('the words', () => {
     expect(SIGN_IN_REFUSED_MESSAGE).toContain("browser_use('yours')")
     expect(SIGN_IN_REFUSED_MESSAGE).toContain('asks the user first')
     expect(SIGN_IN_REFUSED_MESSAGE).not.toMatch(/without asking/i)
+  })
+})
+
+describe('the user points at the built-in pane', () => {
+  const base = { current: 'builtin', stayUntil: undefined, now: 1000 }
+  it.each([
+    'in superagent browser',
+    'you are logged in here!!!',
+    "it's open here",
+    'the page is open in the Superagent browser'
+  ])('"%s" stays on the pane, with no card', (t) => {
+    expect(userPointedAtPane(t)).toBe(true)
+    expect(decideBrowserUse({ ...base, lastUserText: t })).toBe('pane')
+  })
+  it('asking for their browser by name still wins', () => {
+    expect(decideBrowserUse({ ...base, lastUserText: 'open it in Brave, not here' })).toBe('asked')
+  })
+  it('an unrelated message still asks', () => {
+    expect(decideBrowserUse({ ...base, lastUserText: 'find who caused this' })).toBe('ask')
   })
 })

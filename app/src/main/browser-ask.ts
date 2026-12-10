@@ -25,6 +25,8 @@ export type BrowserUseDecision =
   | 'asked'
   /** The user said "Stay here" a short while ago: do not ask again yet. */
   | 'stayed'
+  /** The user pointed at the built-in pane ("it's open in the superagent browser"): stay, no card. */
+  | 'pane'
   /** Show the card and wait for the answer. */
   | 'ask'
 
@@ -40,6 +42,8 @@ export function decideBrowserUse(o: {
   if (o.current !== 'builtin') return 'already'
   // Asking outright beats an earlier "Stay here": they changed their mind.
   if (o.lastUserText && userAskedForTheirBrowser(o.lastUserText)) return 'asked'
+  // "It's open in the superagent browser", "you are logged in here": the pane has it.
+  if (o.lastUserText && userPointedAtPane(o.lastUserText)) return 'pane'
   if (o.stayUntil !== undefined && o.now < o.stayUntil) return 'stayed'
   return 'ask'
 }
@@ -61,6 +65,18 @@ const REFUSES =
 export function userAskedForTheirBrowser(text: string): boolean {
   if (!ASKS_FOR.test(text)) return false
   return !REFUSES.test(text)
+}
+
+const POINTS_AT_PANE =
+  /\bsuper\s?agent\s+browser\b|\bbuilt-?in\s+browser\b|\b(open|logged\s+in|signed\s+in)\b[^.!?\n]{0,20}\b(here|in\s+the\s+(pane|app))\b|\b(here|in\s+the\s+pane)\b[^.!?\n]{0,20}\b(open|logged\s+in|signed\s+in)\b/i
+
+/**
+ * Whether the user's message says the page is in Superagent's own pane: "in superagent browser",
+ * "you are logged in here", "it's open here". Then the agent reads the pane's tab (browser_tabs,
+ * browser_read_page) instead of moving to their Brave. Asking for their browser by name wins.
+ */
+export function userPointedAtPane(text: string): boolean {
+  return POINTS_AT_PANE.test(text) && !userAskedForTheirBrowser(text)
 }
 
 // --- What the conversation remembers (in memory, until the app quits) -------
@@ -193,5 +209,15 @@ export function stayedText(name: string, leftMs: number): string {
     `${name} a little while ago. Keep working there, and call browser_ask_user if a page ` +
     'needs them to sign in. You can ask again in about ' +
     `${minutes(leftMs)} minutes, or at once if the user asks for their browser.`
+  )
+}
+
+/** The agent asked for their browser while the user had just said the pane has the page. */
+export function paneText(): string {
+  return (
+    "Not switched: the user said the page is open or logged in here, in Superagent's built-in " +
+    'browser pane. Stay in it: browser_tabs shows the page it has open, browser_read_page reads it ' +
+    'at once (no navigating), and a sign-in the user made in the pane persists. If a login or check ' +
+    'blocks you, call browser_ask_user.'
   )
 }

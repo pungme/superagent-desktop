@@ -67,3 +67,11 @@ export function registerChatBrowserTabsIpc(): void {
     else tabsByChat.delete(basePaneId)
   })
 }
+
+/** The page the built-in pane shows for a chat (the agent's tab, else the one in front), if any. */
+export function paneOpenPage(basePaneId: string): { url: string; title: string } | undefined {
+  const tabs = chatTabs(basePaneId)
+  const tab = tabs.find((t) => t.id === agentChatTab(basePaneId)) ?? tabs.find((t) => t.active)
+  const url = tab?.url ?? ''
+  return url && url !== 'about:blank' ? { url, title: tab?.title ?? '' } : undefined
+}

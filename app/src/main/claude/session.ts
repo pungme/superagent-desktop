@@ -9,6 +9,7 @@ import os from 'os'
 import { getHookUrl } from '../hooks'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt } from '../prompts'
+import { paneOpenPage } from '../chat-browser-tabs'
 import { promptAsFile } from './prompt-file'
 import { describeRepoSet, projectMemoryDir } from '../repo-set'
 import { findClaude } from '../claude-cli'
@@ -101,6 +102,9 @@ export function buildAgentArgs(
       workspaceId: opts.workspaceId,
       browser: opts.workspaceId
         ? browserName(browserFor(browserScope(opts.workspaceId, opts.chatId)))
+        : undefined,
+      openPage: opts.workspaceId
+        ? paneOpenPage(browserScope(opts.workspaceId, opts.chatId))
         : undefined,
       provider: 'claude',
       repoSet: describeRepoSet(opts.cwd)
@@ -348,7 +352,11 @@ export function suggestTitleWithClaude(cwd: string, excerpt: string): Promise<st
  * The same one-shot run with the whole prompt given (an agent's retitle, main/agent-retitle.ts):
  * tools off, 20 s at most, null on any failure.
  */
-export function titleOneShotClaude(cwd: string, prompt: string, model?: string): Promise<string | null> {
+export function titleOneShotClaude(
+  cwd: string,
+  prompt: string,
+  model?: string
+): Promise<string | null> {
   return new Promise((resolve) => {
     const proc = spawn(
       findClaude(),
