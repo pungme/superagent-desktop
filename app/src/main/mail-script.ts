@@ -111,6 +111,7 @@ function run(argv) {
  * arrives as argv strings, never as source: op, subject, plain body, HTML
  * body, newline-separated to, cc, bcc and attachment paths, and the from address. The HTML is
  * set before the attachments, which setting it would otherwise replace.
+ * A draft is created invisible and saved: no compose window ever opens.
  */
 export const COMPOSE_SCRIPT = String.raw`
 on splitLines(t)
@@ -131,19 +132,17 @@ on run argv
 	set filePaths to my splitLines(item 8 of argv)
 	set fromAddr to item 9 of argv
 	tell application "Mail"
-		set m to make new outgoing message with properties {subject:subj, content:plainBody, visible:false}
 		if fromAddr is not "" then
-			-- Only an address of a connected account; the draft then lands in that account's Drafts.
+			-- Only an address of a connected account; checked before any message exists.
 			set found to false
 			repeat with acc in accounts
 				if (email addresses of acc) contains fromAddr then set found to true
 			end repeat
-			if not found then
-				delete m
-				error "No Mail account has the address " & fromAddr & ". Use an email from mail_accounts."
-			end if
-			set sender of m to fromAddr
+			if not found then error "No Mail account has the address " & fromAddr & ". Use an email from mail_accounts."
 		end if
+		-- Never visible: a visible message opens a compose window on the person's screen.
+		set m to make new outgoing message with properties {subject:subj, content:plainBody, visible:false}
+		if fromAddr is not "" then set sender of m to fromAddr
 		repeat with a in toList
 			make new to recipient at end of to recipients of m with properties {address:(a as text)}
 		end repeat
@@ -165,54 +164,6 @@ on run argv
 		end if
 		save m
 		return "{\"saved\":true,\"sent\":false,\"attachments\":" & (count of filePaths) & "}"
-	end tell
-end run
-`
-
-/**
- * A plain draft (no HTML, no files), written the way Mail itself writes one.
- * A message made by script and given a body is wrapped by Mail 16 in
- * <div class="Apple-Mail-URLShareWrapperClass"><blockquote type="cite">, which
- * the iPhone shows as the whole mail in purple behind a quote bar. A mailto:
- * compose window has no wrapper, so the draft is made through one and saved.
- * Input is argv, never source: the subject, the mailto URL, and the from address
- * (an account's, whose inbox is selected first so its Drafts takes the message).
- */
-export const MAILTO_DRAFT_SCRIPT = String.raw`
-on run argv
-	set subj to item 1 of argv
-	set theUrl to item 2 of argv
-	set fromAddr to item 3 of argv
-	tell application "Mail"
-		if fromAddr is not "" then
-			set theAcc to missing value
-			repeat with acc in accounts
-				if (email addresses of acc) contains fromAddr then set theAcc to contents of acc
-			end repeat
-			if theAcc is missing value then error "No Mail account has the address " & fromAddr & ". Use an email from mail_accounts."
-			try
-				set selected mailboxes of message viewer 1 to {first mailbox of theAcc whose name is "INBOX"}
-			end try
-		end if
-		set winCount to count of windows
-		open location theUrl
-		-- The new compose window is named for the subject; wait for it rather than trust the front one.
-		set theName to subj
-		if theName is "" then set theName to "New Message"
-		set composeWin to missing value
-		repeat 20 times
-			repeat with w in windows
-				if (name of w) is theName and (count of windows) > winCount then
-					set composeWin to contents of w
-					exit repeat
-				end if
-			end repeat
-			if composeWin is not missing value then exit repeat
-			delay 0.25
-		end repeat
-		if composeWin is missing value then error "Mail did not open the draft."
-		close composeWin saving yes
-		return "{\"saved\":true,\"sent\":false,\"attachments\":0}"
 	end tell
 end run
 `

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { runInNewContext } from 'vm'
 import { readFileSync } from 'fs'
 import { createRequire } from 'module'
-import { MAIL_SCRIPT } from './mail-script'
+import { COMPOSE_SCRIPT, MAIL_SCRIPT } from './mail-script'
 
 // Model Mail's two observed quirks, not a stub of the TypeScript call result:
 // the synthetic account container and JXA rejecting a one-element _and.
@@ -109,4 +109,15 @@ it('places macOS privacy usage strings at the top level of extendInfo', () => {
   expect(Array.isArray(config.mac.extendInfo)).toBe(false)
   expect(config.mac.extendInfo.NSAppleEventsUsageDescription).toContain('Apple Mail')
   expect(config.mac.extendInfo.NSMicrophoneUsageDescription).toContain('voice')
+})
+
+describe('compose script', () => {
+  it('never makes a visible message, so no compose window opens', () => {
+    expect(COMPOSE_SCRIPT).toContain('visible:false')
+    expect(COMPOSE_SCRIPT).not.toMatch(/visible:true|visible:\(|open location|\bclose\b/)
+  })
+  it('sends nothing from a draft', () => {
+    const draftPath = COMPOSE_SCRIPT.split('if op is "send"')[1].split('end if')[1]
+    expect(draftPath).not.toContain('send m')
+  })
 })
