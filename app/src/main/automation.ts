@@ -283,7 +283,33 @@ function wc(paneId: string, opts: Quiet = {}): WebContents {
   }
   if (!contents) throw new Error(`No browser pane "${paneId}" — is the browser open?`)
   if (!opts.quiet) signalActivity(paneId)
+  keepPainting(paneId)
   return contents
+}
+
+/** How long a pane the window is not showing stays parked after the last tool call. */
+export const PARK_IDLE_MS = 20_000
+const parkTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+/**
+ * Every tool call, not only screenshots: a pane outside the window's view tree
+ * reports a hidden 0x0 page (document.hidden, innerWidth 0), so reads, clicks
+ * and scrolls saw a page that "could not render". Park it under the app view
+ * so it has a real size and visible state, and put it back once the agent has
+ * been idle a while. A pane the person has open is untouched (a no-op).
+ */
+function keepPainting(paneId: string): void {
+  if (externalBrowserForPane(paneId)) return
+  ensureCompositing(paneId)
+  const old = parkTimers.get(paneId)
+  if (old) clearTimeout(old)
+  parkTimers.set(
+    paneId,
+    setTimeout(() => {
+      parkTimers.delete(paneId)
+      releaseCompositing(paneId)
+    }, PARK_IDLE_MS)
+  )
 }
 
 /**
@@ -736,12 +762,7 @@ export const SCREENSHOT_TIMEOUT_MS = 15_000
 export async function screenshot(paneId: string, opts: Quiet = {}): Promise<string> {
   return withoutStealingFocus(async () => {
     const page = await driver(paneId, opts)
-    // A pane the window is not showing (the chat's own pane while another view,
-    // such as the Conductor, is on screen) is outside the view tree and never
-    // paints, so a capture of it never returns. Park it under the app view so it
-    // composites, and put it back afterwards.
-    const parked = !externalBrowserForPane(paneId)
-    if (parked) ensureCompositing(paneId)
+    // driver() parks a pane the window is not showing, so it paints (see keepPainting).
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const { data } = await Promise.race([
@@ -761,7 +782,6 @@ export async function screenshot(paneId: string, opts: Quiet = {}): Promise<stri
       return data
     } finally {
       if (timer) clearTimeout(timer)
-      if (parked) releaseCompositing(paneId)
     }
   })
 }

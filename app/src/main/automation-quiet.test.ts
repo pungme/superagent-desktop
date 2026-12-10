@@ -40,7 +40,7 @@ vi.mock('./external-browser', () => ({
   externalPage: vi.fn()
 }))
 
-import { screenshot, navigate, SCREENSHOT_TIMEOUT_MS } from './automation'
+import { screenshot, navigate, SCREENSHOT_TIMEOUT_MS, PARK_IDLE_MS } from './automation'
 
 beforeEach(() => {
   sent.length = 0
@@ -68,10 +68,20 @@ describe('the phone watching the browser', () => {
 })
 
 describe('a screenshot of a pane the window is not showing', () => {
-  it('parks the pane so it paints, and puts it back', async () => {
+  it('parks the pane so it paints, and puts it back once the agent is idle', async () => {
+    vi.useFakeTimers()
     calls.length = 0
     await screenshot('ws::chat')
-    expect(calls).toEqual(['park:ws::chat', 'release:ws::chat'])
+    expect(new Set(calls)).toEqual(new Set(['park:ws::chat']))
+    await vi.advanceTimersByTimeAsync(PARK_IDLE_MS + 10)
+    expect(calls.filter((c) => c.startsWith('release'))).toEqual(['release:ws::chat'])
+    vi.useRealTimers()
+  })
+
+  it('parks it for reads and navigation too, not only screenshots', async () => {
+    calls.length = 0
+    await navigate('ws::chat2', 'https://example.com')
+    expect(calls).toContain('park:ws::chat2')
   })
 
   it('fails fast with a clear message instead of hanging', async () => {
@@ -84,7 +94,6 @@ describe('a screenshot of a pane the window is not showing', () => {
     )
     await vi.advanceTimersByTimeAsync(SCREENSHOT_TIMEOUT_MS + 10)
     expect(await p).toMatch(/timed out/)
-    expect(calls).toContain('release:ws::chat')
     vi.useRealTimers()
   })
 })
