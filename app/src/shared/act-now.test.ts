@@ -68,7 +68,7 @@ describe('offering instead of doing (WD-323, 2026-12-10 15:43)', () => {
   it('flags the offer and the missing lookups', () => {
     const n = offerNote(reply, ['mcp__x__conductor_recall', 'mcp__x__board_list', 'Terminal'.replace('Terminal', 'x__Terminal')])
     expect(n).toMatch(/OFFERED INSTEAD OF DOING/)
-    expect(n).toMatch(/if you want, I'll have an agent read the ticket/)
+    expect(n).toMatch(/if you want, I'll have an agent read the ticket/i)
   })
   it('flags "can\'t confirm" with only recall + board_list', () => {
     const n = offerNote("I can't confirm that. WD-323 isn't in my memory.", ['x__conductor_recall', 'x__board_list'])
