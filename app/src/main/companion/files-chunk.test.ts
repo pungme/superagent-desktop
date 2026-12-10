@@ -74,16 +74,39 @@ describe('chat.upload', () => {
   it('assembles slices in any order and hands back a path once whole', () => {
     const a = Buffer.from('hello ').toString('base64')
     const b = Buffer.from('world').toString('base64')
-    expect(takeUploadChunk({ uploadId: 'u1', name: 'note.txt', index: 1, chunks: 2, data: b })).toBeNull()
+    expect(
+      takeUploadChunk({ uploadId: 'u1', name: 'note.txt', index: 1, chunks: 2, data: b })
+    ).toBeNull()
     const path = takeUploadChunk({ uploadId: 'u1', name: 'note.txt', index: 0, chunks: 2, data: a })
     expect(path).toBeTruthy()
     expect(readFileSyncSafe(path!)).toBe('hello world')
     expect(path).toContain('note.txt')
   })
 
+  it('takes a video-sized upload (hundreds of slices) and joins it in order', () => {
+    const n = 300
+    let path: string | null = null
+    for (let i = n - 1; i >= 0; i--) {
+      path = takeUploadChunk({
+        uploadId: 'big',
+        name: 'clip.mp4',
+        index: i,
+        chunks: n,
+        data: Buffer.from(String(i).padStart(3, '0')).toString('base64')
+      })
+    }
+    expect(path).toBeTruthy()
+    const body = readFileSyncSafe(path!)
+    expect(body.length).toBe(n * 3)
+    expect(body.startsWith('000001002')).toBe(true)
+  })
+
   it('never lets a name walk the path', () => {
     const p = takeUploadChunk({
-      uploadId: 'u2', name: '../../etc/passwd', index: 0, chunks: 1,
+      uploadId: 'u2',
+      name: '../../etc/passwd',
+      index: 0,
+      chunks: 1,
       data: Buffer.from('x').toString('base64')
     })
     expect(p).toBeTruthy()

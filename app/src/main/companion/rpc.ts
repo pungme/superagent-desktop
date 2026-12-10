@@ -73,8 +73,14 @@ import {
   readSync,
   closeSync,
   writeFileSync,
-  mkdirSync
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  readFileSync,
+  writeSync
 } from 'fs'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
 import * as auto from '../automation'
 import {
   browserFor,
@@ -327,11 +333,17 @@ const projectIcon = z.object({
   workspaceId: z.string().min(1),
   path: z.string().min(1).max(4000)
 })
+// 480 kB a slice: 2000 of them is a ~900 MB video, the ceiling the phone states.
+const UPLOAD_MAX_CHUNKS = 2000
 const chatUpload = z.object({
   uploadId: z.string().min(1).max(64),
   name: z.string().min(1).max(200),
-  index: z.number().int().min(0).max(63),
-  chunks: z.number().int().min(1).max(64),
+  index: z
+    .number()
+    .int()
+    .min(0)
+    .max(UPLOAD_MAX_CHUNKS - 1),
+  chunks: z.number().int().min(1).max(UPLOAD_MAX_CHUNKS),
   data: z.string().max(700_000)
 })
 const fileChunk = z.object({
@@ -1115,7 +1127,12 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatUpload.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const done = takeUploadChunk(p.data)
-        return { ok: true, result: done ? { path: done } : {} }
+        return {
+          ok: true,
+          result: done
+            ? { path: done, size: statSync(done).size, frames: await extractVideoFrames(done) }
+            : {}
+        }
       }
       case 'chat.image': {
         const p = chatImage.safeParse(params)
@@ -1465,7 +1482,49 @@ function readForPhone(abs: string, rel: string): WireFileContent {
  * the same tmp home the desktop's own pasted attachments get. Anything a
  * phone abandons mid-upload ages out rather than accumulating.
  */
-const pendingUploads = new Map<string, { name: string; at: number; parts: (Buffer | null)[] }>()
+const pendingUploads = new Map<
+  string,
+  { name: string; at: number; dir: string; seen: Set<number> }
+>()
+
+/** A video the agent cannot watch: a few frames it can look at, when ffmpeg
+ *  is on this Mac. Never throws and never takes long; no ffmpeg means none. */
+const VIDEO_EXT = /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i
+async function extractVideoFrames(path: string): Promise<string[]> {
+  if (!VIDEO_EXT.test(path)) return []
+  const bin = ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg'].find((b) =>
+    existsSync(b)
+  )
+  if (!bin) return []
+  const out = path.replace(/\.[^.]+$/, '') + '-frames'
+  try {
+    mkdirSync(out, { recursive: true })
+    // One frame every ~N seconds, at most 6, scaled so the agent can read them.
+    await promisify(execFile)(
+      bin,
+      [
+        '-v',
+        'error',
+        '-i',
+        path,
+        '-vf',
+        'fps=1/5,scale=768:-2',
+        '-frames:v',
+        '6',
+        '-q:v',
+        '4',
+        join(out, 'frame-%02d.jpg')
+      ],
+      { timeout: 20_000 }
+    )
+    return readdirSync(out)
+      .filter((f) => f.endsWith('.jpg'))
+      .sort()
+      .map((f) => join(out, f))
+  } catch {
+    return []
+  }
+}
 
 function takeUploadChunk(c: {
   uploadId: string
@@ -1476,27 +1535,43 @@ function takeUploadChunk(c: {
 }): string | null {
   // Age out anything a phone walked away from.
   const now = Date.now()
-  for (const [id, u] of pendingUploads) if (now - u.at > 120_000) pendingUploads.delete(id)
+  for (const [id, u] of pendingUploads)
+    if (now - u.at > 120_000) {
+      pendingUploads.delete(id)
+      rmSync(u.dir, { recursive: true, force: true })
+    }
 
+  // Slices go to disk as they arrive (a video is hundreds of them): memory
+  // holds one slice at a time, whatever the file's size.
   let u = pendingUploads.get(c.uploadId)
   if (!u) {
-    u = { name: c.name, at: now, parts: new Array(c.chunks).fill(null) }
+    const dir = mkdtempSync(join(tmpdir(), 'superagent-upload-'))
+    u = { name: c.name, at: now, dir, seen: new Set() }
     pendingUploads.set(c.uploadId, u)
   }
   u.at = now
-  if (c.index < u.parts.length) u.parts[c.index] = Buffer.from(c.data, 'base64')
-  if (u.parts.some((p) => p === null)) return null
+  if (c.index < c.chunks && !u.seen.has(c.index)) {
+    writeFileSync(join(u.dir, `${c.index}.part`), Buffer.from(c.data, 'base64'))
+    u.seen.add(c.index)
+  }
+  if (u.seen.size < c.chunks) return null
   pendingUploads.delete(c.uploadId)
   const dir = join(tmpdir(), 'superagent-uploads')
   mkdirSync(dir, { recursive: true })
   // The name is the phone's; the directory entry is ours.
   const safe =
     c.name
-      .replace(/[\/\\:\0]/g, '_')
+      .replace(/[/\\:\0]/g, '_')
       .replace(/\.\.+/g, '_')
       .slice(0, 120) || 'file'
   const path = join(dir, `${Date.now().toString(36)}-${safe}`)
-  writeFileSync(path, Buffer.concat(u.parts as Buffer[]))
+  const fd = openSync(path, 'w')
+  try {
+    for (let i = 0; i < c.chunks; i++) writeSync(fd, readFileSync(join(u.dir, `${i}.part`)))
+  } finally {
+    closeSync(fd)
+    rmSync(u.dir, { recursive: true, force: true })
+  }
   return path
 }
 
@@ -1705,7 +1780,7 @@ function noteSent(localId: string): void {
 async function sendToChat(
   p: ChatSendParams & { source?: 'superagent' }
 ): Promise<Awaited<RpcResult>> {
-  let chat = getChat(p.chatId)
+  const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
   // A slash command typed into a Conductor's box from the phone: /compact goes on bare (agent.ts);
   // the other built-ins are answered here and never reach the model (shared/conductor-slash.ts).
