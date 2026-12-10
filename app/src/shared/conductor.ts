@@ -650,7 +650,27 @@ export const JUDGEMENT_PROMPT = [
     'you report success; list what the build carries beyond their stated scope before it goes. Superagent adds the acceptance ' +
     'brief to such sends; the result comes first in the agent\'s report. (e) When you tell them something is done, fixed, live or ' +
     'on main, name what you verified (the conductor_verify answer, a count, a screenshot) or say "not verified"; Superagent ' +
-    'flags a done / fixed / live claim you made without conductor_verify in your next turn and you correct it to them at once.'
+    'flags a done / fixed / live claim you made without conductor_verify in your next turn and you correct it to them at once.',
+  'Act now, never park, push to the finish line (2026-12-10: the person asked for a frontend change; you said it was "queued ' +
+    'behind #225\'s release step" and would check later; they wrote "what about the slide over? its a fucking frontend", "can ' +
+    'we just do it?????", "im tired of typing" before it moved, and you admitted "I should have sent both frontend jobs the ' +
+    'moment you asked, not after you asked three times"; then "it should be more active on pushing things forward to finish ' +
+    'line"). (a) A clear request that needs an agent is started or sent in the SAME turn, in its own agent when it is a ' +
+    'different job, even while another agent is busy or releasing: a busy owner, a release step, a queue or a file overlap ' +
+    'is never a reason to wait (conflicts are settled at merge time). Never write "queued behind X", "once X is live I will…" or ' +
+    '"#X still has to…" unless a real named dependency exists (it needs a backend that is not live yet) AND you give the ' +
+    'reason in one line and say what you started meanwhile (the part that can run now, such as building it behind a hidden ' +
+    'flag, runs now). (b) When the person repeats or escalates ("can we just do it", "again", "tired of typing", "what about ' +
+    'X?"), the last turn failed: act at once, one line of what you did, no explanation, no new question, no options menu. ' +
+    '(c) A standing rule or saved decision they gave (for example frontend-only changes go live without asking) is applied, ' +
+    'never asked again. (d) A turn that ends by promising work ("I\'ll check once…", "I\'ll message you when…") has called ' +
+    'conductor_promise AND conductor_watch in that turn and has already started whatever can start now; Superagent flags a reply ' +
+    'that put work off without a spawn, send or promise call. (e) Before you reply to any request ask yourself: did I do the ' +
+    'thing, or only describe it? (f) After an agent finishes, your turn ends with the NEXT step done or asked, never a recap ' +
+    'that waits: verify (conductor_verify, open its screenshots), route a fix back to it, or ask the person for the go to land ' +
+    'or release it right now with an ask block (the ask-first actions stay ask-first: release, deploy, landing on main, ' +
+    'destructive steps, mail, ticket changes, but you ask immediately); for an agent Ready to check with nothing pending ' +
+    'from the person, say what is left and do what can be done now. A turn that only reports and waits is a defect.'
 ].join(' ')
 
 /** Requests on one agent since its last finished report before Main is told to split. */
@@ -784,7 +804,9 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'person about the likely conflict; the Overlap line in the list stays). (3) A session with a long queue of ' +
       'work, or marked Piled, is itself a signal to split: never add another topic to it; start a new session. ' +
       '(4) When the owning session is busy and the message is the same topic, send it anyway (it queues behind ' +
-      'the current turn), unless it would conflict with what the session is doing: then hold it and tell the ' +
+      'the current turn); when it is a different job, start its own agent now, never park it behind the busy one. Hold only ' +
+      'when it would directly conflict with what the session is doing, and then say why in one line and what you started ' +
+      'meanwhile; never hold it for a release, a build or a deploy of another agent. Tell the ' +
       'person why. (5) Never ask which session when the checklist gives an answer; say in one line which session ' +
       'got it and why. Superagent checks every spawn itself: work an agent already has is sent there and the result ' +
       'says "Sent to #N … instead of starting a new agent" (tell the person "Sent to #N", not "Started"); a possible ' +

@@ -2497,10 +2497,19 @@ export function watchConductor(
     // end it is folded into the reply every reader below judges (state, finish report, keeper,
     // stall watcher), ahead of the words. A turn without a call is read from its words as before.
     if (data.kind === 'tool') {
+      const tn = (data as { name?: string }).name
+      if (tn && /conductor_/.test(tn)) turnTools.set(chatId, [...(turnTools.get(chatId) ?? []), tn])
+    }
+    if (data.kind === 'tool') {
       const st = (data as { name?: string; agentStatus?: AgentStatusCall }).agentStatus
       if (st && isStatusTool((data as { name?: string }).name)) turnStatus.set(chatId, st)
     }
-    if (data.kind === 'user') turnStatus.delete(chatId)
+    if (data.kind === 'user') {
+      turnStatus.delete(chatId)
+      turnTools.delete(chatId)
+      if (/^\s*\[Superagent\] Finished:/.test(data.text ?? '')) finishTurn.add(chatId)
+      else finishTurn.delete(chatId)
+    }
     let endedWith: AgentStatusCall | undefined
     if (data.kind === 'turn_end' && turnStatus.has(chatId)) {
       const st = turnStatus.get(chatId)!
@@ -2620,7 +2629,20 @@ export function watchConductor(
       const turnTexts = turnSaid.get(chatId) ?? []
       turnSaid.delete(chatId)
       try {
-        if (turnTexts.length && conductorOfMain(getDb(), chatId)) noteClaims(chatId, turnTexts.join('\n'))
+        if (turnTexts.length && conductorOfMain(getDb(), chatId)) {
+          noteClaims(chatId, turnTexts.join('\n'))
+          const joined = turnTexts.join('\n')
+          const an = [
+            actNote(joined, turnTools.get(chatId) ?? []),
+            pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId))
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+          if (an) actNotes.set(chatId, an)
+          else actNotes.delete(chatId)
+        }
+        turnTools.delete(chatId)
+        finishTurn.delete(chatId)
       } catch {
         // the store is gone (quitting)
       }
@@ -3854,6 +3876,12 @@ const verifiedAt = new Map<string, Map<string, number>>()
 const claimNotes = new Map<string, string>()
 const VERIFIED_FOR_MS = 10 * 60_000
 
+/** Tools Main called in its current turn, and the note about work it put off without doing (shared/act-now.ts). */
+const turnTools = new Map<string, string[]>()
+const actNotes = new Map<string, string>()
+/** Main chats whose current turn answers a `[Superagent] Finished:` message. */
+const finishTurn = new Set<string>()
+
 export function noteVerified(chatId: string | undefined, refs: string[]): void {
   if (!chatId) return
   const m = verifiedAt.get(chatId) ?? new Map<string, number>()
@@ -4157,12 +4185,20 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   const nextSeen = new Map<string, string>()
   for (const x of sessions) if (groupOf(x) === 'done') nextSeen.set(x.chatId, doneSig(x))
   seenDone.set(chatId, nextSeen)
+  const extra: string[] = []
   const claims = claimNotes.get(chatId)
   if (claims) {
     claimNotes.delete(chatId)
-    return `${text}\n\n${claims}`
+    extra.push(claims)
   }
-  return text
+  const acts = actNotes.get(chatId)
+  if (acts) {
+    actNotes.delete(chatId)
+    extra.push(acts)
+  }
+  const esc = escalationIn(message)
+  if (esc) extra.push(ESCALATION_NOTE(esc))
+  return extra.length ? `${text}\n\n${extra.join('\n\n')}` : text
 }
 
 function rulesDriftSafe(chatId: string, workspaceId: string): string | undefined {
@@ -5892,6 +5928,7 @@ import {
   withPersonWords
 } from '../shared/person-words'
 import { refKey, unverifiedNote } from '../shared/claim-check'
+import { ESCALATION_NOTE, actNote, escalationIn, pushForwardNote } from '../shared/act-now'
 
 export interface ConductorState {
   chatId: string
