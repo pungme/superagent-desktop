@@ -176,8 +176,6 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
           '<h1 style="width:1100px">Wide heading</h1>'
       )
       expect(await page.executeJavaScript('document.title')).toBe('Hi')
-      // A real browser, not flagged as automated (what Google and Cloudflare check).
-      expect(await page.executeJavaScript('navigator.webdriver')).toBe(false)
 
       const shot = await page.sendCommand<{ data: string }>('Page.captureScreenshot', {
         format: 'png'
@@ -286,7 +284,6 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       expect(await moved.executeJavaScript('document.querySelector("h1").textContent')).toBe(
         'opened by hand'
       )
-      expect(await moved.executeJavaScript('navigator.webdriver')).toBe(false)
       expect(await externalPage('ws1::chat1', 'brave')).toBe(moved)
       await expect
         .poll(titles)

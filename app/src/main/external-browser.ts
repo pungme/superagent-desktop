@@ -1,4 +1,6 @@
 import {
+  CLOUDFLARE_COOKIE,
+  isCloudflareChallenge,
   isGoogleSignInRejected,
   sessionCookieTime,
   signInRetryUrl,
@@ -454,7 +456,7 @@ const finishers = new Map<BrowserId, (why: string) => void>()
 export async function signInYourself(
   id: BrowserId,
   url = 'https://accounts.google.com',
-  opts: { cookieHost?: string; saveMs?: number; idleMs?: number } = {}
+  opts: { cookieHost?: string; cookieNames?: readonly string[]; saveMs?: number; idleMs?: number } = {}
 ): Promise<void> {
   const bin = executablePath(id)
   if (!bin) throw new Error(`${browserName(id)} isn't installed.`)
@@ -471,7 +473,7 @@ export async function signInYourself(
   const profile = profileDir(id)
   mkdirSync(profile, { recursive: true })
   const cookies = join(profile, 'Default')
-  const before = sessionCookieTime(cookies, opts.cookieHost)
+  const before = sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames)
   const proc = spawn(
     bin,
     [
@@ -525,7 +527,7 @@ export async function signInYourself(
   let noneSeen = 0
   let polling = false
   const poll = setInterval(() => {
-    if (sessionCookieTime(cookies, opts.cookieHost) > before) return finish(true)
+    if (sessionCookieTime(cookies, opts.cookieHost, opts.cookieNames) > before) return finish(true)
     if (polling || !proc.pid) return
     polling = true
     void windowCount(proc.pid).then((n) => {
@@ -739,8 +741,65 @@ function watchTabs(id: BrowserId, conn: BrowserConnection): void {
     else refused.delete(info.targetId)
     if (now && !was && method === 'Target.targetInfoChanged')
       void signInYourself(id, signInRetryUrl(url)).catch(() => undefined)
+    watchChallenge(id, conn, info.targetId, url, info.title ?? '')
   })
   conn.send('Target.setDiscoverTargets', { discover: true }).catch(() => undefined)
+}
+
+// --- Cloudflare's "verify you are human" ---------------------------------------
+//
+// A browser started with remote control tells every page it is automated
+// (navigator.webdriver, for as long as it runs), and Cloudflare's check then
+// fails a human's own click: seen by hand on Brave — the same profile passes
+// when opened without remote control, and fails with it, with the debugger
+// detached from the tab too. Nothing is faked here. A challenge that is still
+// up after a moment is handed to the person: the browser reopens with remote
+// control OFF on the same page, they click, and once Cloudflare's clearance
+// cookie is in the profile the agent gets its browser back with it.
+
+/** A challenge that clears by itself does so within this; later it needs a person. */
+const CHALLENGE_GRACE_MS = process.env.COVE_E2E_QUIET === '1' ? 1000 : 8000
+/** Don't hand the same site over again at once if the last time didn't clear it. */
+const CHALLENGE_AGAIN_MS = 3 * 60_000
+const challengeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const challengeHandedOver = new Map<string, number>()
+
+function watchChallenge(
+  id: BrowserId,
+  conn: BrowserConnection,
+  targetId: string,
+  url: string,
+  title: string
+): void {
+  const key = `${id}:${targetId}`
+  const pending = challengeTimers.get(key)
+  if (pending) clearTimeout(pending)
+  challengeTimers.delete(key)
+  if (!isCloudflareChallenge(url, title)) return
+  let host = ''
+  let site = ''
+  try {
+    const u = new URL(url)
+    host = u.hostname
+    site = u.origin
+  } catch {
+    return
+  }
+  challengeTimers.set(
+    key,
+    setTimeout(() => {
+      challengeTimers.delete(key)
+      const tab = conn.tabs.get(targetId)
+      // Gone, or moved on: it cleared by itself.
+      if (conn.closed || !tab || !isCloudflareChallenge(tab.url, tab.title)) return
+      if (Date.now() - (challengeHandedOver.get(`${id}:${host}`) ?? 0) < CHALLENGE_AGAIN_MS) return
+      challengeHandedOver.set(`${id}:${host}`, Date.now())
+      void signInYourself(id, tab.url || site, {
+        cookieHost: host.replace(/^www\./, ''),
+        cookieNames: CLOUDFLARE_COOKIE
+      }).catch(() => undefined)
+    }, CHALLENGE_GRACE_MS)
+  )
 }
 
 /**
@@ -806,9 +865,6 @@ export async function showBrowserWindow(id: BrowserId, paneId?: string): Promise
 }
 
 // --- Talking to a tab ----------------------------------------------------------
-
-const WEBDRIVER_MASK =
-  "Object.defineProperty(Navigator.prototype,'webdriver',{get:()=>false,configurable:true});"
 
 type CdpEvent = (method: string, params: Record<string, unknown>) => void
 
@@ -970,12 +1026,9 @@ async function attach(
     session.send('Page.enable'),
     session.send('Runtime.enable'),
     session.send('Network.enable'),
-    // Pipe control marks the browser as automated (navigator.webdriver is
-    // true), which is what Google sign-in and Cloudflare turn away. Set it back
-    // before any page script runs, as the built-in pane does. (The launch flag
-    // that avoids it shows an "unsupported command-line flag" warning bar.)
-    session.send('Page.addScriptToEvaluateOnNewDocument', { source: WEBDRIVER_MASK }),
-    session.send('Runtime.evaluate', { expression: WEBDRIVER_MASK })
+    // Nothing is injected into pages. Pipe control marks the browser as
+    // automated (navigator.webdriver is true) and a human check is handed to
+    // the person in a browser without remote control (watchTabs), not hidden.
   ])
   const page = new ExternalPage(id, session, targetId, conn)
   pages.set(paneId, page)

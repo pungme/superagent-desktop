@@ -29,3 +29,12 @@ describe("Google's sign-in refusal", () => {
     expect(isGoogleSignIn('https://ads.google.com/aw/overview')).toBe(false)
   })
 })
+
+import { isCloudflareChallenge } from './google-signin'
+describe('isCloudflareChallenge', () => {
+  it('spots the interstitial by title or URL marker', () => {
+    expect(isCloudflareChallenge('https://x.test/', 'Just a moment...')).toBe(true)
+    expect(isCloudflareChallenge('https://x.test/?__cf_chl_rt_tk=abc', '')).toBe(true)
+    expect(isCloudflareChallenge('https://x.test/', 'Home')).toBe(false)
+  })
+})

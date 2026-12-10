@@ -55,7 +55,11 @@ const SESSION_COOKIES = ['SID', '__Secure-1PSID', '__Secure-3PSID']
  * with: the browser saves its cookies to the profile within ~30 seconds.
  * Read through a copy, as the running browser holds the file.
  */
-export function sessionCookieTime(profile: string, host = 'google.com'): bigint {
+export function sessionCookieTime(
+  profile: string,
+  host = 'google.com',
+  names: readonly string[] = SESSION_COOKIES
+): bigint {
   const tmp = mkdtempSync(join(tmpdir(), 'sa-signin-'))
   try {
     copyFileSync(join(profile, 'Cookies'), join(tmp, 'Cookies'))
@@ -66,11 +70,11 @@ export function sessionCookieTime(profile: string, host = 'google.com'): bigint 
           // Created or refreshed: signing in again while already signed in
           // rewrites them rather than making new ones.
           `SELECT MAX(MAX(creation_utc), MAX(last_update_utc)) AS at FROM cookies
-           WHERE name IN (${SESSION_COOKIES.map(() => '?').join(', ')})
+           WHERE name IN (${names.map(() => '?').join(', ')})
              AND (host_key = ? OR host_key = ? OR host_key LIKE ?)`
         )
         .safeIntegers(true)
-        .get(...SESSION_COOKIES, host, '.' + host, '%.' + host) as { at: bigint | null }
+        .get(...names, host, '.' + host, '%.' + host) as { at: bigint | null }
       return row.at ?? 0n
     } finally {
       db.close()
@@ -127,3 +131,16 @@ export const HANDS_OFF_MESSAGE =
   'The user is signing in to Google in the browser and has not finished. Google refuses sign-in ' +
   'while an agent drives it, so your browser tools are paused until they are through. Ask them ' +
   'to finish signing in, then wait for their reply before trying again.'
+
+/**
+ * A Cloudflare "verify you are human" page. Seen from the tab's title or the
+ * challenge's own URL markers; the English title is what Cloudflare serves
+ * whatever the language of the interstitial's text, with the URL as backup.
+ */
+export function isCloudflareChallenge(url: string, title: string): boolean {
+  if (/^just a moment/i.test(title.trim())) return true
+  return /[?&]__cf_chl_(rt_tk|f_tk|tk)=|\/cdn-cgi\/challenge-platform\//.test(url)
+}
+
+/** The cookie Cloudflare sets once a visitor has passed its check. */
+export const CLOUDFLARE_COOKIE = ['cf_clearance'] as const
