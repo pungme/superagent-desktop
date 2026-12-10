@@ -1,0 +1,135 @@
+import { describe, expect, it } from 'vitest'
+import {
+  decisionsOnTopic,
+  isReleaseWork,
+  overlappingDecisions,
+  pickPersonWords,
+  priorityChange,
+  withPersonWords
+} from './person-words'
+import { claimsIn, unverifiedNote } from './claim-check'
+import { JUDGEMENT_PROMPT, conductorPrompt } from './conductor'
+import type { MemoryRow } from './conductor-state-block'
+
+// The real cases of the wepush Conductor chat, 2026-12-01 .. 2026-12-10 (data_copy 2026-12-10).
+describe('the person\'s own words lead the brief', () => {
+  it('quotes the message verbatim, above the brief', () => {
+    const msg = 'i want it for test ingenia for fuck sake'
+    const out = withPersonWords('Put WD-79 on Ingenia test after the compatibility check.', [msg])
+    expect(out.startsWith("The person's own words (verbatim)")).toBe(true)
+    expect(out).toContain(`> ${msg}`)
+    expect(out.indexOf(msg)).toBeLessThan(out.indexOf('after the compatibility check'))
+  })
+
+  it('does not double a message the brief already quotes', () => {
+    const msg = 'put ticket number for creator discovery session please'
+    const brief = `The person said: "${msg}". Rename it.`
+    expect(withPersonWords(brief, [msg])).toBe(brief)
+  })
+
+  it('quotes nothing for a bare yes or when the person wrote nothing', () => {
+    expect(withPersonWords('Merge it.', ['yes'])).toBe('Merge it.')
+    expect(withPersonWords('Merge it.', [])).toBe('Merge it.')
+  })
+
+  it('picks the messages that belong to the brief when several are pending', () => {
+    const got = pickPersonWords(
+      ['the +2 tile on releases is broken', 'ios 8.4.0 ready to submit?'],
+      'Fix the +2 tile on the Releases page'
+    )
+    expect(got).toEqual(['the +2 tile on releases is broken'])
+  })
+
+  it('a priority change is the first line', () => {
+    const msg = 'drop the log analysis, remove the cover gate so every harvester creator shows'
+    expect(priorityChange(msg)).toBeTruthy()
+    const out = withPersonWords('Remove the cover gate.', [msg])
+    expect(out.split('\n')[0]).toMatch(/^PRIORITY CHANGE from the person: "drop the log analysis/)
+    expect(out).toContain("The person's own words")
+  })
+
+  it('an ordinary request is not a priority change', () => {
+    expect(priorityChange('status of 231?')).toBeNull()
+    expect(withPersonWords('Report.', ['status of 231?']).startsWith('PRIORITY')).toBe(false)
+  })
+})
+
+describe('release work carries an acceptance check', () => {
+  it('detects releases, deploys and submissions', () => {
+    for (const t of ['cut rc16 for Ingenia test', 'deploy v8.13.16 to prod', 'submit 8.4.0 to the App Store', 'merge it into main'])
+      expect(isReleaseWork(t), t).toBe(true)
+    expect(isReleaseWork('rename the session')).toBe(false)
+  })
+})
+
+const row = (key: string, text: string, at: string, kind = 'decision'): MemoryRow => ({
+  key,
+  kind,
+  text,
+  updatedAt: Date.parse(at)
+})
+const decisions: MemoryRow[] = [
+  row(
+    'discovery-harvester-covers',
+    'Pung on grey Discovery cards (Harvester creators had no video covers): chose "Fetch covers on demand, list only creators with covers until then".',
+    '2026-12-07'
+  ),
+  row(
+    'discovery-show-all-harvester-covers-on-demand',
+    'Pung: Creator Discovery shows ALL Harvester creators; covers load ON DEMAND. No cover gate in the search list.',
+    '2026-12-10'
+  ),
+  row('dev-smp-key-separate', 'never put a prod secret on the Hetzner dev box', '2026-12-03')
+]
+
+describe('saved decisions on the topic', () => {
+  it('lists the matching decisions newest first, with dates', () => {
+    const out = decisionsOnTopic(decisions, 'Fix the Harvester creators covers in Discovery')
+    expect(out).toContain('2026-12-10 discovery-show-all-harvester-covers-on-demand')
+    expect(out.indexOf('2026-12-10')).toBeLessThan(out.indexOf('2026-12-07'))
+    expect(out).not.toContain('dev-smp-key')
+  })
+
+  it('names the older decision a new one overlaps (the cover-gate contradiction)', () => {
+    const near = overlappingDecisions(
+      decisions.slice(0, 1),
+      'discovery-show-all-harvester',
+      'Creator Discovery shows ALL Harvester creators, covers load on demand'
+    )
+    expect(near.map((r) => r.key)).toEqual(['discovery-harvester-covers'])
+  })
+
+  it('stays silent for an unrelated topic', () => {
+    expect(decisionsOnTopic(decisions, 'rename the sidebar')).toBe('')
+  })
+})
+
+describe('claims without verification', () => {
+  const said =
+    "#222 (the TikTok video fix) is done. It's on main as 4d40f5c68 and deployed to manager.wepush.com. I couldn't read git for it myself."
+  it('finds the unchecked done claim', () => {
+    expect(claimsIn(said).map((c) => c.ref)).toEqual(['#222'])
+  })
+  it('does not flag hedged or negative sentences', () => {
+    expect(claimsIn("#222 isn't done yet. #109 says the fix is live, per its own word.")).toEqual([])
+    expect(claimsIn('The fix is on main as abc123 once #217 merges.')).toEqual([])
+    expect(claimsIn('**#123 (WD-231) is still working.** It runs the numbers.')).toEqual([])
+    expect(claimsIn('WD-255 (reference videos) is partly live and partly open.')).toEqual([])
+    expect(claimsIn('The security audit (#133) is almost finished: 8 of its 9 parts are done.')).toEqual([])
+  })
+  it('asks Main to verify, and is silent once conductor_verify ran for that agent', () => {
+    expect(unverifiedNote(said, new Set(), false)).toMatch(/CHECK YOUR LAST MESSAGE[\s\S]*#222/)
+    expect(unverifiedNote(said, new Set(['#222']), true)).toBe('')
+  })
+})
+
+describe("Main's prompt", () => {
+  it('carries the follow-the-person rules and keeps the safety rules', () => {
+    expect(JUDGEMENT_PROMPT).toContain('Do what the person said, in their order')
+    expect(JUDGEMENT_PROMPT).toContain('acceptance check')
+    expect(JUDGEMENT_PROMPT).toContain('"not verified"')
+    const p = conductorPrompt('confirm')
+    expect(p).toContain('production release')
+    expect(p).toContain('Never pick an option')
+  })
+})

@@ -2611,6 +2611,11 @@ export function watchConductor(
       lastReply.delete(chatId)
       const turnTexts = turnSaid.get(chatId) ?? []
       turnSaid.delete(chatId)
+      try {
+        if (turnTexts.length && conductorOfMain(getDb(), chatId)) noteClaims(chatId, turnTexts.join('\n'))
+      } catch {
+        // the store is gone (quitting)
+      }
       imageCache.delete(chatId)
       // Its last word changed: the card's preview (and whether it stopped on a limit) with it.
       previews.delete(chatId)
@@ -3834,6 +3839,34 @@ function personMessagesOf(mainChatId: string): string[] {
 }
 
 /**
+ * What Main has verified lately (conductor_verify), per Main chat, and the note about claims it made
+ * without that (shared/claim-check.ts). The note rides on Main's next turn prefix.
+ */
+const verifiedAt = new Map<string, Map<string, number>>()
+const claimNotes = new Map<string, string>()
+const VERIFIED_FOR_MS = 10 * 60_000
+
+export function noteVerified(chatId: string | undefined, refs: string[]): void {
+  if (!chatId) return
+  const m = verifiedAt.get(chatId) ?? new Map<string, number>()
+  const t = Date.now()
+  for (const r of refs) m.set(r, t)
+  m.set('*', t)
+  verifiedAt.set(chatId, m)
+}
+
+/** Main's turn ended with `text`: remember which of its done / fixed / live claims were not checked. */
+export function noteClaims(chatId: string, text: string, now = Date.now()): string {
+  const fresh = new Set(
+    [...(verifiedAt.get(chatId) ?? [])].filter(([, t]) => now - t < VERIFIED_FOR_MS).map(([k]) => k)
+  )
+  const note = unverifiedNote(text, fresh, fresh.has('*'))
+  if (note) claimNotes.set(chatId, note)
+  else claimNotes.delete(chatId)
+  return note
+}
+
+/**
  * A message to a session must not change anything outside Superagent unless the person asked for it
  * (in Main, lately). Returns the refusal, or the text to send (with a hands-off line when it touches a
  * ticket the person did not ask to change).
@@ -3874,7 +3907,25 @@ export function guardDelegation(
   // UI work and reviews carry the real-data verification brief, once.
   if (isUiWork(text) && !/real-shaped data/i.test(text) && !had('real-shaped data'))
     hidden.push(VERIFY_BRIEF)
-  return { ok: true, text, hidden: hidden.join('\n\n') }
+  // The person's own words go at the top of the brief, verbatim, and a priority change first
+  // (2026-12-10: briefs Main wrote had softened, reordered or widened what the person said). A
+  // release carries how its success is read, and the person's saved decisions on the topic ride
+  // along, so the agent re-reads them instead of acting on its own reading.
+  let out = text
+  try {
+    const pending = pendingPersonMessages(mainChatId).map((m) => m.text)
+    out = withPersonWords(text, pending)
+    const words = pending.join('\n')
+    if (isReleaseWork(`${text}\n${words}`)) hidden.push(ACCEPTANCE_BRIEF)
+    const ws = conductorOfMain(getDb(), mainChatId)?.workspaceId
+    if (ws) {
+      const d = decisionsOnTopic(recall(getDb(), ws, { limit: 500 }), `${text}\n${words}`)
+      if (d) hidden.push(d)
+    }
+  } catch {
+    // no store (a unit test, quitting): the brief goes as it is
+  }
+  return { ok: true, text: out, hidden: hidden.join('\n\n') }
 }
 
 /** kv: this agent was given the verification brief (hidden, so its transcript does not say). */
@@ -4098,6 +4149,11 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   const nextSeen = new Map<string, string>()
   for (const x of sessions) if (groupOf(x) === 'done') nextSeen.set(x.chatId, doneSig(x))
   seenDone.set(chatId, nextSeen)
+  const claims = claimNotes.get(chatId)
+  if (claims) {
+    claimNotes.delete(chatId)
+    return `${text}\n\n${claims}`
+  }
   return text
 }
 
@@ -4830,7 +4886,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       )
       if (!rows.length) return said('No such open agent.', true)
       const lines: string[] = []
-      for (const r of rows.slice(0, 40)) lines.push(`- ${await verifyAgent(r)}`)
+      for (const r of rows.slice(0, 40)) {
+        lines.push(`- ${await verifyAgent(r)}`)
+        noteVerified(ctx.chatId ?? undefined, refKey(r.ticket, keyOf(r.chatId, r.title ?? '')))
+      }
       return said(lines.join('\n'))
     }
   )
@@ -5125,8 +5184,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
     },
     async ({ key, kind, text }) => {
+      const near =
+        kind === 'decision' || kind === 'preference'
+          ? overlappingDecisions(recall(getDb(), ws, { limit: 500 }), key, text)
+          : []
       remember(getDb(), ws, key, kind, text)
-      return said(`Remembered "${key}".`)
+      return said(`Remembered "${key}".${overlapNote(near)}`)
     }
   )
 
@@ -5812,6 +5875,15 @@ import {
   parseFormerMains,
   type RemovePreview
 } from '../shared/conductor-remove'
+import {
+  ACCEPTANCE_BRIEF,
+  decisionsOnTopic,
+  isReleaseWork,
+  overlapNote,
+  overlappingDecisions,
+  withPersonWords
+} from '../shared/person-words'
+import { refKey, unverifiedNote } from '../shared/claim-check'
 
 export interface ConductorState {
   chatId: string

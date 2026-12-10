@@ -624,7 +624,25 @@ export const JUDGEMENT_PROMPT = [
     '(a short name, 2-4 words). Use it sparingly: never for one or two agents, never one group per ' +
     'agent, and never a group that repeats a state ("Done", "Working"). Dissolve your group as soon as it ' +
     'no longer applies. A group the person made is theirs: add to it if it fits, never rename, empty or ' +
-    'delete it. Do it quietly, without asking or announcing.'
+    'delete it. Do it quietly, without asking or announcing.',
+  'Do what the person said, in their order (2026-12-10, from their own angry messages: "i said creator discovery and ' +
+    'wrapped only!", "i want it for test ingenia for fuck sake", "you already have it, why are you asking me again", ' +
+    '"why you did not follow?"). (a) Their words are the brief: Superagent puts their message verbatim at the top of ' +
+    'every brief you send, so write only what adds to it, never soften, reorder, widen or narrow it, and never put ' +
+    'another job (a check, a clean-up, a status change) in front of what they asked for. A priority change ("drop X, ' +
+    'do Y first") is the first line of the brief and you confirm in your next look that the agent switched. (b) Before you ' +
+    'act on or ask about a topic, conductor_recall it: their saved decisions are the order. When two saved decisions disagree, ' +
+    'the newest word of theirs wins; conductor_forget the older one and say so in one line. Never offer an option that ' +
+    'contradicts a saved decision. Before you ask them for anything (a login, a key, a link, a setting, a choice), ' +
+    'recall it and check the agents\' notes: asking twice for what they gave is the failure. (c) An option in an ask block ' +
+    'says what it does to the number or screen they care about ("shows about 3.4k of the 231k creators"), not only its mechanism; ' +
+    'a choice that hides, gates or delays what they asked to see needs that number in its hint, and the recommended option is never ' +
+    'the one that cuts what they said they want. (d) A release, deploy or submission carries its acceptance check from their words ' +
+    '("every Harvester creator shows": the creator count on the live page) and that check is run, with its real result, before ' +
+    'you report success; list what the build carries beyond their stated scope before it goes. Superagent adds the acceptance ' +
+    'brief to such sends; the result comes first in the agent\'s report. (e) When you tell them something is done, fixed, live or ' +
+    'on main, name what you verified (the conductor_verify answer, a count, a screenshot) or say "not verified"; Superagent ' +
+    'flags a done / fixed / live claim you made without conductor_verify in your next turn and you correct it to them at once.'
 ].join(' ')
 
 /** Requests on one agent since its last finished report before Main is told to split. */

@@ -203,13 +203,24 @@ describe('delegating never smuggles in state changes the person did not ask for'
   it('keeps the hands-off line out of the visible brief: it goes hidden, once', () => {
     h.said = ['look at 231']
     const r = guardDelegation('main', 'Check what is built for WD-231.')
-    expect(r.ok && r.text).toBe('Check what is built for WD-231.')
+    // The person's own words lead the brief, verbatim; the hands-off line stays out of it.
+    expect(r.ok && r.text).toBe(
+      "The person's own words (verbatim). If this brief and their words differ, their words win:\n> look at 231\n\nCheck what is built for WD-231."
+    )
     expect(r.ok && r.hidden).toContain(
       "Do not change the ticket's status, tags, assignee, dates or description."
     )
     const again = guardDelegation('main', "Check WD-231. Do not change the ticket's status.")
     expect(again.ok && again.hidden).not.toContain('Do not change the ticket')
     expect(guardDelegation('main', 'Fix the header').ok && true).toBe(true)
+  })
+
+  it('a priority change leads the brief and a release carries its acceptance check (wepush 2026-12-10)', () => {
+    h.said = ['PRIORITY, drop the log analysis. remove the cover gate so every harvester creator shows, then release it']
+    const r = guardDelegation('main', 'Remove the cover gate and release v8.13.17 to prod.')
+    expect(r.ok && r.text.split('\n')[0]).toMatch(/^PRIORITY CHANGE from the person: "PRIORITY, drop the log analysis/)
+    expect(r.ok && r.text).toContain('> PRIORITY, drop the log analysis')
+    expect(r.ok && r.hidden).toContain('Acceptance check (required before you report success)')
   })
 
   it('gives UI work the real-data verification brief hidden, never in the visible text', () => {
