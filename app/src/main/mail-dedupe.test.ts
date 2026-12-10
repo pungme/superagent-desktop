@@ -48,7 +48,7 @@ describe('draft dedupe', () => {
     await expect(once('k1', fail)).rejects.toThrow()
     expect(fail).toHaveBeenCalledTimes(2)
     const slow = vi.fn(async () => {
-      throw new Error('Mail took too long to respond.')
+      throw new Error('Mail did not respond within 45 s (timeout).')
     })
     await expect(once('k2', slow)).rejects.toThrow()
     await expect(once('k2', slow)).rejects.toThrow()

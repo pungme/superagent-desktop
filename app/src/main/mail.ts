@@ -7,6 +7,16 @@ import { z } from 'zod'
 import { kvGet, kvSet } from './store'
 import { COMPOSE_SCRIPT, MAIL_SCRIPT } from './mail-script'
 import { createDraftDeduper, draftKey } from './mail-dedupe'
+import {
+  classifyFailure,
+  draftMany,
+  draftWithProof,
+  MailError,
+  validateRecipients,
+  type DraftDeps,
+  type DraftRequest,
+  type Found
+} from './mail-draft'
 import type { MailConnectionStatus } from '../shared/mail'
 
 const KEY = 'connections.appleMail'
@@ -27,24 +37,29 @@ export const mailSchemas = {
   }),
   read: z.object({ ...locator, maxChars: z.number().int().min(1).max(30000).default(12000) }),
   draft: z.object(compose()),
+  /** Several drafts in one call; each is checked and reported on its own. */
+  draftMany: z.object({ drafts: z.array(z.object(compose())).min(1).max(25) }),
   send: z.object(compose())
 }
 
 /** A message to save or send: recipients, subject, body, and files to attach. */
 function compose(): {
-  to: z.ZodArray<z.ZodEmail>
-  cc: z.ZodDefault<z.ZodArray<z.ZodEmail>>
-  bcc: z.ZodDefault<z.ZodArray<z.ZodEmail>>
+  to: z.ZodArray<z.ZodString>
+  cc: z.ZodDefault<z.ZodArray<z.ZodString>>
+  bcc: z.ZodDefault<z.ZodArray<z.ZodString>>
   subject: z.ZodString
   body: z.ZodString
   html: z.ZodDefault<z.ZodString>
   attachments: z.ZodDefault<z.ZodArray<z.ZodString>>
-  from: z.ZodOptional<z.ZodEmail>
+  from: z.ZodOptional<z.ZodString>
+  signature: z.ZodOptional<z.ZodString>
 } {
   return {
-    to: z.array(z.email().max(320)).min(1).max(50),
-    cc: z.array(z.email().max(320)).max(50).default([]),
-    bcc: z.array(z.email().max(320)).max(50).default([]),
+    // Addresses are checked by validateRecipients, which says which one is wrong and
+    // that nothing was created; a bare schema error would not.
+    to: z.array(z.string().max(320)).max(50),
+    cc: z.array(z.string().max(320)).max(50).default([]),
+    bcc: z.array(z.string().max(320)).max(50).default([]),
     subject: z.string().max(1000),
     /** Plain text: the whole message, or the fallback beside the HTML. */
     body: z.string().max(50000),
@@ -53,7 +68,9 @@ function compose(): {
     /** Absolute paths of files on this Mac. */
     attachments: z.array(z.string().min(1).max(2000)).max(20).default([]),
     /** The address to send or save from: one of mail_accounts' emails. Default: Mail's default account. */
-    from: z.email().max(320).optional()
+    from: z.string().max(320).optional(),
+    /** Name of a Mail signature (see mail_accounts) to apply; checked in the read-back. */
+    signature: z.string().max(200).optional()
   }
 }
 
@@ -104,33 +121,37 @@ function scriptArgs(input: { op: string } & Record<string, unknown>): string[] {
   ]
 }
 
-function runMail(input: { op: string } & Record<string, unknown>): Promise<unknown> {
+const READ_TIMEOUT_MS = 30_000
+
+function runMail(
+  input: { op: string } & Record<string, unknown>,
+  timeoutMs = input.op === 'connect' ? 120_000 : READ_TIMEOUT_MS
+): Promise<unknown> {
   const startedGeneration = generation
   return new Promise((resolve, reject) => {
     execFile(
       '/usr/bin/osascript',
       scriptArgs(input),
-      { timeout: input.op === 'connect' ? 120_000 : 30_000, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (error) {
           // Never echo the command: it contains draft text and recipient addresses.
-          const denied = /-1743|not authorized|not permitted/i.test(stderr)
-          if (denied && startedGeneration === generation) kvSet(KEY, '0')
-          reject(
-            new Error(
-              denied
-                ? 'Mail permission was denied. Enable Superagent → Mail in System Settings → Privacy & Security → Automation, then Connect again.'
-                : error.killed
-                  ? input.op === 'connect'
-                    ? 'Mail did not respond. Check for a macOS permission prompt or open Mail, then try Connect again.'
-                    : input.op === 'draft'
-                      ? 'Mail took too long to respond. A draft may already have been saved; check Drafts before retrying.'
-                      : input.op === 'send'
-                        ? 'Mail took too long to respond. The message may already have been sent; check Sent before retrying.'
-                        : 'Mail took too long to respond. Check Mail and try again.'
-                  : 'Mail could not complete the request. Check the account and mailbox in Mail, then try again.'
+          const failure = classifyFailure(error, stderr, timeoutMs)
+          if (failure.kind === 'permission' && startedGeneration === generation) kvSet(KEY, '0')
+          if (failure.kind === 'timeout') {
+            reject(
+              new MailError(
+                'timeout',
+                input.op === 'connect'
+                  ? 'Mail did not respond. Check for a macOS permission prompt or open Mail, then try Connect again.'
+                  : input.op === 'send'
+                    ? `${failure.message} The message may already have been sent; check Sent before retrying.`
+                    : failure.message
+              )
             )
-          )
+            return
+          }
+          reject(failure)
           return
         }
         try {
@@ -141,6 +162,23 @@ function runMail(input: { op: string } & Record<string, unknown>): Promise<unkno
       }
     )
   })
+}
+
+/** Reads change nothing, so a slow Mail gets one more try with twice the time. */
+async function runRead(input: { op: string } & Record<string, unknown>): Promise<unknown> {
+  try {
+    return await runMail(input)
+  } catch (e) {
+    if (!(e instanceof MailError) || e.kind !== 'timeout') throw e
+    return runMail(input, READ_TIMEOUT_MS * 2)
+  }
+}
+
+const draftDeps: DraftDeps = {
+  findDrafts: async (subject, signature) =>
+    (await runRead({ op: 'findDrafts', subject, signature: signature ?? '' })) as Found,
+  compose: (req, timeoutMs) => runMail({ ...req, op: 'draft' }, timeoutMs),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms))
 }
 
 // Disconnect invalidates a connect probe that is still awaiting the macOS dialog.
@@ -177,17 +215,31 @@ export async function callMail(op: keyof typeof mailSchemas, input: unknown): Pr
     if (!!search.accountId !== !!search.mailboxPath)
       throw new Error('Provide both accountId and mailboxPath, or neither to search all inboxes.')
   }
-  if (op === 'draft' || op === 'send') {
-    const msg = data as z.infer<typeof mailSchemas.send>
-    msg.attachments = resolveAttachments(msg.attachments)
-  }
   const current = generation
-  const result = await (op === 'draft'
-    ? draftOnce(draftKey(data), () => runMail({ ...data, op }))
-    : runMail({ ...data, op }))
-  if (current !== generation || !mailConnected())
-    throw new Error('Apple Mail was disconnected during this request. Its result was discarded.')
-  return result
+  const guard = <T>(result: T): T => {
+    if (current !== generation || !mailConnected())
+      throw new Error('Apple Mail was disconnected during this request. Its result was discarded.')
+    return result
+  }
+  if (op === 'draft' || op === 'draftMany') {
+    const one = (msg: z.infer<typeof mailSchemas.send>): Promise<unknown> => {
+      validateRecipients(msg)
+      const req = { ...msg, attachments: resolveAttachments(msg.attachments) } as DraftRequest
+      return draftOnce(draftKey(req as unknown as Record<string, unknown>), () =>
+        draftWithProof(req, draftDeps)
+      )
+    }
+    if (op === 'draft') return guard(await one(data as z.infer<typeof mailSchemas.send>))
+    const batch = data as z.infer<typeof mailSchemas.draftMany>
+    return guard(await draftMany(batch.drafts as DraftRequest[], one as never))
+  }
+  if (op === 'send') {
+    const msg = data as z.infer<typeof mailSchemas.send>
+    validateRecipients(msg)
+    msg.attachments = resolveAttachments(msg.attachments)
+    return guard(await runMail({ ...data, op }))
+  }
+  return guard(await runRead({ ...data, op }))
 }
 
 export function registerMailIpc(): void {

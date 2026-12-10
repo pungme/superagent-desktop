@@ -41,7 +41,11 @@ export function classifyTool(toolName: string): ToolClass {
   if (UNTRUSTED_READ_TOOLS.has(toolName)) return 'taint'
   // mail_send is not gated here: it asks the user itself, every time, so the
   // gate would only ask a second time.
-  if (toolName === 'mcp__cove-browser__mail_draft') return 'gate'
+  if (
+    toolName === 'mcp__cove-browser__mail_draft' ||
+    toolName === 'mcp__cove-browser__mail_draft_many'
+  )
+    return 'gate'
   // Sends a file from this Mac to whatever page is open: after reading a page,
   // that is exactly what a planted instruction would ask for.
   if (toolName === 'mcp__cove-browser__browser_upload_file') return 'gate'
@@ -123,6 +127,13 @@ export function toolPreview(toolName: string, input: unknown): string {
       0,
       400
     )
+  if (toolName === 'mcp__cove-browser__mail_draft_many') {
+    const list = Array.isArray(o.drafts) ? (o.drafts as Record<string, unknown>[]) : []
+    return `Save ${list.length} unsent drafts:\n${list
+      .slice(0, 8)
+      .map((d) => `${Array.isArray(d.to) ? d.to.join(', ') : '(no recipient)'}: ${s(d.subject)}`)
+      .join('\n')}`.slice(0, 600)
+  }
   // Ask mode can prompt for any tool; show the most telling argument.
   const pick =
     o.command ?? o.url ?? o.query ?? o.pattern ?? o.prompt ?? o.description ?? o.file_path

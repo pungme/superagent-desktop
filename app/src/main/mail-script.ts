@@ -100,6 +100,26 @@ function run(argv) {
     result.truncated = body.length > req.maxChars;
     return JSON.stringify(result);
   }
+  if (req.op === 'findDrafts') {
+    // Read back from the global Drafts mailbox (every account's): the proof for mail_draft.
+    var d = mail.draftsMailbox.messages.whose({ subject: req.subject });
+    var n = Math.min(d.length, 30), drafts = [];
+    for (var i = 0; i < n; i++) {
+      var dm = d[i];
+      var mb = dm.mailbox(), acc = mb.account(), recips = [];
+      var rs = dm.toRecipients();
+      for (var j = 0; j < rs.length; j++) recips.push(String(rs[j].address()).toLowerCase());
+      drafts.push({ id: dm.id(), subject: clip(dm.subject(), 1000), sender: clip(dm.sender(), 1000), to: recips,
+        mailbox: clip(mb.name(), 200), account: clip(acc.name(), 200), accountEmails: acc.emailAddresses(),
+        content: clip(dm.content(), 20000) });
+    }
+    var sig = null;
+    if (req.signature) {
+      var sg = mail.signatures.byName(req.signature);
+      sig = sg.exists() ? clip(sg.content(), 5000) : null;
+    }
+    return JSON.stringify({ drafts: drafts, signature: sig });
+  }
   throw new Error('Unknown Mail operation.');
 }
 `
@@ -109,7 +129,7 @@ function run(argv) {
  * rather than JXA because only AppleScript's Mail dictionary attaches a file
  * and sets an HTML body: the JXA forms fail with "Can't get object". Input
  * arrives as argv strings, never as source: op, subject, plain body, HTML
- * body, newline-separated to, cc, bcc and attachment paths, and the from address. The HTML is
+ * body, newline-separated to, cc, bcc and attachment paths, and the from address. A signature is not applied here: Mail adds one only when a compose window loads, so mail.ts appends the signature's text to the body. The HTML is
  * set before the attachments, which setting it would otherwise replace.
  * A draft is created invisible and saved: no compose window ever opens.
  */
@@ -132,14 +152,21 @@ on run argv
 	set filePaths to my splitLines(item 8 of argv)
 	set fromAddr to item 9 of argv
 	tell application "Mail"
+		-- Checked before any message exists, so a bad request leaves nothing behind.
 		if fromAddr is not "" then
-			-- Only an address of a connected account; checked before any message exists.
 			set found to false
+			set valid to ""
 			repeat with acc in accounts
-				if (email addresses of acc) contains fromAddr then set found to true
+				set eaList to email addresses of acc
+				repeat with i from 1 to (count of eaList)
+					set ea to (item i of eaList) as text
+					set valid to valid & ea & ", "
+					if ea is fromAddr then set found to true
+				end repeat
 			end repeat
-			if not found then error "No Mail account has the address " & fromAddr & ". Use an email from mail_accounts."
+			if not found then error "No Mail account has the address " & fromAddr & ". Valid From addresses: " & valid number 9001
 		end if
+		set windowsBefore to id of every window
 		-- Never visible: a visible message opens a compose window on the person's screen.
 		set m to make new outgoing message with properties {subject:subj, content:plainBody, visible:false}
 		if fromAddr is not "" then set sender of m to fromAddr
@@ -159,11 +186,23 @@ on run argv
 		-- Attachments are added asynchronously.
 		if (count of filePaths) > 0 then delay 2
 		if op is "send" then
-			if not (send m) then error "Mail did not send the message."
-			return "{\"sent\":true,\"attachments\":" & (count of filePaths) & "}"
+			if not (send m) then error "Mail did not send the message." number 9003
+		else
+			save m
 		end if
-		save m
-		return "{\"saved\":true,\"sent\":false,\"attachments\":" & (count of filePaths) & "}"
+		-- Close only a compose window this call opened (found by id), never another.
+		set strays to 0
+		set windowsAfter to id of every window
+		repeat with wid in windowsAfter
+			if windowsBefore does not contain (wid as integer) then
+				try
+					close (first window whose id is (wid as integer)) saving no
+					set strays to strays + 1
+				end try
+			end if
+		end repeat
+		if op is "send" then return "{\"sent\":true,\"attachments\":" & (count of filePaths) & ",\"strayWindowsClosed\":" & strays & "}"
+		return "{\"saved\":true,\"sent\":false,\"attachments\":" & (count of filePaths) & ",\"strayWindowsClosed\":" & strays & "}"
 	end tell
 end run
 `

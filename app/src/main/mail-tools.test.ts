@@ -50,6 +50,7 @@ it('only exposes the tools after connection', async () => {
       'mail_search',
       'mail_read',
       'mail_draft',
+      'mail_draft_many',
       'mail_send'
     ])
   })

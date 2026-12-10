@@ -114,10 +114,21 @@ it('places macOS privacy usage strings at the top level of extendInfo', () => {
 describe('compose script', () => {
   it('never makes a visible message, so no compose window opens', () => {
     expect(COMPOSE_SCRIPT).toContain('visible:false')
-    expect(COMPOSE_SCRIPT).not.toMatch(/visible:true|visible:\(|open location|\bclose\b/)
+    expect(COMPOSE_SCRIPT).not.toMatch(/visible:true|visible:\(|open location/)
+  })
+  it('closes only a window opened during its own call, by id', () => {
+    expect(COMPOSE_SCRIPT).toContain('windowsBefore does not contain')
+    expect(COMPOSE_SCRIPT).not.toMatch(/close every window|close windows|close window 1/)
+  })
+  it('checks From before it makes any message', () => {
+    const before = COMPOSE_SCRIPT.split('make new outgoing message')[0]
+    expect(before).toContain('number 9001')
+    expect(before).toContain('Valid From addresses')
   })
   it('sends nothing from a draft', () => {
-    const draftPath = COMPOSE_SCRIPT.split('if op is "send"')[1].split('end if')[1]
-    expect(draftPath).not.toContain('send m')
+    const afterIf = COMPOSE_SCRIPT.split('if op is "send" then\n')[1]
+    const [sendBranch, draftBranch] = afterIf.split('\t\telse\n')
+    expect(sendBranch).toContain('send m')
+    expect(draftBranch.split('end if')[0]).not.toContain('send m')
   })
 })

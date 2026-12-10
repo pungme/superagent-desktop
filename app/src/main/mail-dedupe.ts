@@ -22,7 +22,8 @@ export function draftKey(msg: Record<string, unknown>): string {
     msg.body,
     msg.html,
     msg.attachments,
-    msg.from
+    msg.from,
+    msg.signature
   ])
 }
 
@@ -37,7 +38,7 @@ export function createDraftDeduper(now: () => number = Date.now) {
     // A plain failure made no draft, so a retry may run. A timeout may have
     // saved one: keep the entry so a retry does not make a second.
     result.catch((e: Error) => {
-      if (!/too long/i.test(e.message)) seen.delete(key)
+      if (!/timeout/i.test(e.message)) seen.delete(key)
     })
     return result
   }

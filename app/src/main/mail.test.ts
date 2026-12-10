@@ -12,6 +12,40 @@ vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() }, shell: { openExternal
 import { callMail, connectMail, disconnectMail, mailConnected, mailStatus } from './mail'
 import { COMPOSE_SCRIPT, MAIL_SCRIPT } from './mail-script'
 
+/** A stand-in for Mail: composing stores a draft, findDrafts reads them back. */
+function fakeMail(opts: { drop?: boolean } = {}): { drafts: Record<string, unknown>[] } {
+  const state = { drafts: [] as Record<string, unknown>[] }
+  h.exec.mockImplementation((_p, args: string[], _o, cb) => {
+    if (args[1] === COMPOSE_SCRIPT) {
+      if (!opts.drop)
+        state.drafts.push({
+          id: state.drafts.length + 100,
+          subject: args[3],
+          sender: args[10] ? `Name <${args[10]}>` : 'Default <default@example.invalid>',
+          to: args[6].split('\n').map((a) => a.toLowerCase()),
+          mailbox: 'Drafts',
+          account: 'Acct',
+          accountEmails: [args[10] || 'default@example.invalid'],
+          content: args[4]
+        })
+      return cb(null, '{"saved":true,"sent":false,"attachments":0,"strayWindowsClosed":0}', '')
+    }
+    if (args[3] === MAIL_SCRIPT && JSON.parse(args[4]).op === 'findDrafts')
+      return cb(
+        null,
+        JSON.stringify({
+          drafts: state.drafts,
+          signature: JSON.parse(args[4]).signature ? '-- Sig text' : null
+        }),
+        ''
+      )
+    return cb(null, '{"ok":true}', '')
+  })
+  return state
+}
+const composeCalls = (): string[][] =>
+  h.exec.mock.calls.map((c) => c[1] as string[]).filter((a) => a[1] === COMPOSE_SCRIPT)
+
 beforeEach(() => {
   vi.stubGlobal('process', { ...process, platform: 'darwin' })
   h.kv.clear()
@@ -64,6 +98,7 @@ describe('Apple Mail access', () => {
     ).rejects.toThrow()
   })
   it('validates drafts and sends, and attaches only real files', async () => {
+    fakeMail()
     await connectMail()
     await callMail('draft', {
       to: ['a@example.com', 'b@example.com'],
@@ -74,7 +109,7 @@ describe('Apple Mail access', () => {
     })
     // Written through the AppleScript, its input as plain argv strings:
     // op, subject, body, html, then newline-separated to, cc, bcc, files, then the from address.
-    const args = h.exec.mock.calls.at(-1)![1] as string[]
+    const args = composeCalls().at(-1)!
     expect(args[0]).toBe('-e')
     expect(args[1]).toBe(COMPOSE_SCRIPT)
     expect(args.slice(2)).toEqual([
@@ -95,7 +130,7 @@ describe('Apple Mail access', () => {
       body: 'b',
       from: 'work@example.com'
     })
-    expect((h.exec.mock.calls.at(-1)![1] as string[]).at(-1)).toBe('work@example.com')
+    expect(composeCalls().at(-1)![10]).toBe('work@example.com')
     await expect(callMail('draft', { to: ['bad'], subject: '', body: '' })).rejects.toThrow()
     // Sending is its own operation, whose approval is asked in mail-tools.
     const file = join(mkdtempSync(join(tmpdir(), 'mail-att-')), 'signature.html')
@@ -122,20 +157,22 @@ describe('Apple Mail access', () => {
     ).rejects.toThrow('absolute path')
   })
   it('writes every draft with the invisible-message script, so no compose window opens', async () => {
+    fakeMail()
     await connectMail()
     await callMail('draft', {
       to: ['a@example.com'],
       cc: ['c@example.com'],
       subject: 'Hi & bye',
       body: 'line one\nline two',
-      from: 'work@example.com'
+      from: 'work@example.com',
+      signature: 'Sig'
     })
-    const args = h.exec.mock.calls.at(-1)![1] as string[]
+    const args = composeCalls().at(-1)!
     expect(args[1]).toBe(COMPOSE_SCRIPT)
     expect(args.slice(2)).toEqual([
       'draft',
       'Hi & bye',
-      'line one\nline two',
+      'line one\nline two\n\n-- Sig text',
       '',
       'a@example.com',
       'c@example.com',
@@ -144,14 +181,64 @@ describe('Apple Mail access', () => {
       'work@example.com'
     ])
   })
-  it('makes one draft for a repeated identical draft request', async () => {
+  it('returns the proof read back from Drafts, and one draft for a repeated request', async () => {
+    const mail = fakeMail()
     await connectMail()
     const msg = { to: ['dup@example.com'], subject: 'Dup', body: 'same' }
-    const before = h.exec.mock.calls.length
-    const [a, b] = await Promise.all([callMail('draft', msg), callMail('draft', msg)])
+    const [a, b] = (await Promise.all([callMail('draft', msg), callMail('draft', msg)])) as {
+      verified: boolean
+      draft: { id: number }
+      duplicate?: boolean
+    }[]
     await callMail('draft', msg)
-    expect(h.exec.mock.calls.length - before).toBe(1)
-    expect(a).toEqual(b ? { ...(a as object) } : a)
+    expect(composeCalls().length).toBe(1)
+    expect(mail.drafts.length).toBe(1)
+    expect(a).toMatchObject({ saved: true, verified: true, draft: { id: 100, mailbox: 'Drafts' } })
+    expect(b.duplicate).toBe(true)
+  })
+  it('creates nothing for a missing or invalid recipient, and names the problem', async () => {
+    fakeMail()
+    await connectMail()
+    await expect(callMail('draft', { to: [], subject: 'x', body: 'y' })).rejects.toThrow(
+      'No recipient'
+    )
+    await expect(callMail('draft', { to: ['nobody'], subject: 'x', body: 'y' })).rejects.toThrow(
+      'not a valid email'
+    )
+    await expect(callMail('send', { to: [''], subject: 'x', body: 'y' })).rejects.toThrow(
+      'No recipient'
+    )
+    expect(composeCalls().length).toBe(0)
+  })
+  it('says NOT SAVED when Mail reports success but the draft is not in Drafts', async () => {
+    fakeMail({ drop: true })
+    await connectMail()
+    vi.useFakeTimers()
+    const p = callMail('draft', { to: ['a@example.invalid'], subject: 'Lost', body: 'b' })
+    const check = expect(p).rejects.toThrow('NOT SAVED')
+    await vi.runAllTimersAsync()
+    await check
+    vi.useRealTimers()
+  })
+  it('reports a batch per draft: some ok, some failed', async () => {
+    fakeMail()
+    await connectMail()
+    const r = (await callMail('draftMany', {
+      drafts: [
+        { to: ['a@example.invalid'], subject: 'One', body: 'b' },
+        { to: [], subject: 'Two', body: 'b' },
+        { to: ['c@example.invalid'], subject: 'Three', body: 'b', attachments: ['/no/such/file'] }
+      ]
+    })) as {
+      total: number
+      saved: number
+      failed: number
+      items: { ok: boolean; error?: string }[]
+    }
+    expect([r.total, r.saved, r.failed]).toEqual([3, 1, 2])
+    expect(r.items.map((i) => i.ok)).toEqual([true, false, false])
+    expect(r.items[1].error).toContain('No recipient')
+    expect(r.items[2].error).toContain('No such file')
   })
   it('does not reconnect when a pending permission probe finishes after disconnect', async () => {
     let finish!: (error: null, stdout: string, stderr: string) => void
@@ -206,14 +293,17 @@ it('gives a person time to answer the native prompt, without claiming a draft wa
   expect(status.error).not.toContain('draft')
 })
 
-it('warns about a possibly saved draft only when draft creation times out', async () => {
+it('retries a slow read once with a longer limit, and names the timeout', async () => {
   await connectMail()
+  const limits: number[] = []
   h.exec.mockImplementation((_p, _a, options, cb) => {
-    expect(options.timeout).toBe(30000)
+    limits.push(options.timeout)
     cb(Object.assign(new Error('timeout'), { killed: true }), '', '')
   })
-  await expect(callMail('accounts', {})).rejects.not.toThrow('draft')
+  await expect(callMail('accounts', {})).rejects.toThrow('timeout')
+  expect(limits).toEqual([30000, 60000])
+  // A draft whose read-back cannot run is not reported saved.
   await expect(
     callMail('draft', { to: ['test@example.invalid'], subject: 'test', body: 'test' })
-  ).rejects.toThrow('check Drafts')
+  ).rejects.toThrow('NOT SAVED')
 })
