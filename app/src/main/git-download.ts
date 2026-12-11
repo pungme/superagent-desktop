@@ -108,7 +108,7 @@ export async function downloadGit(
     for await (const chunk of res.body) {
       hash.update(chunk)
       got += chunk.length
-      if (!out.write(chunk)) await new Promise((r) => out.once('drain', r))
+      if (!out.write(chunk)) await new Promise((r) => out.once('drain', () => r(undefined)))
       if (res.total)
         set({ state: 'downloading', percent: Math.min(99, Math.floor((got / res.total) * 100)) })
     }
