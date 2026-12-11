@@ -115,11 +115,18 @@ jobs:
         run: |
           npm run copy-ort
           npx electron-vite build
-          npx electron-builder --win --publish never
+          node scripts/fetch-git-windows.mjs
+          node scripts/win-build.mjs
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_SIGN_ENDPOINT: ${{ vars.AZ_SIGN_ENDPOINT }}
+          AZ_SIGN_ACCOUNT: ${{ vars.AZ_SIGN_ACCOUNT }}
+          AZ_SIGN_PROFILE: ${{ vars.AZ_SIGN_PROFILE }}
+          AZ_SIGN_PUBLISHER: ${{ vars.AZ_SIGN_PUBLISHER }}
       - name: Add it to the release
         shell: bash
         run: |

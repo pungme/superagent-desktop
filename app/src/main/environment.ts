@@ -3,6 +3,7 @@ import { cancelAgentSignIn, signInAgent } from './agent-signin'
 import { spawn } from 'child_process'
 import { loginShellExec, loginShellExecAsync } from './claude-cli'
 import { installCommand, posixShell } from './platform-shell'
+import { findGitBash } from './git-bash'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 
 /**
@@ -213,15 +214,12 @@ export async function detectEnvironment(): Promise<EnvStatus> {
           }
         }
       }
-      // Claude Code on Windows runs its shell commands in Git Bash: without Git for
-      // Windows every Bash step fails. Say so here, where it can be fixed.
+      // Claude Code on Windows runs its shell commands in Git Bash. The installer carries
+      // one (git-bash.ts); this only speaks up when neither it nor the PC's own is there.
       if (process.platform === 'win32' && provider === 'claude' && installed && !issue) {
-        try {
-          await loginShellExecAsync('command -v git')
-        } catch {
+        if (!findGitBash(process.env, process.resourcesPath))
           issue =
-            'Claude Code on Windows needs Git for Windows (git-scm.com) for its shell commands. Install it, then choose Check again.'
-        }
+            'Claude Code on Windows needs Git for Windows, and this copy of SuperAgent has none. Reinstall SuperAgent from superagent.computer, or install Git from git-scm.com, then choose Check again.'
       }
       statuses[provider] = { installed, version, loggedIn, issue, setupBlocked }
     })

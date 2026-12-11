@@ -94,6 +94,11 @@ dmg:
 # The update feed is latest.yml, next to latest-mac.yml on the same GitHub release.
 win:
   executableName: SuperAgent
+  # Git for Windows (PortableGit), because Claude Code on Windows needs its bash.
+  # Fetched by scripts/fetch-git-windows.mjs; found at <resources>/git (git-bash.ts).
+  extraResources:
+    - from: native/git-windows
+      to: git
   target:
     - target: nsis
       arch:

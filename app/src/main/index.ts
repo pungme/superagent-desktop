@@ -155,6 +155,7 @@ import { registerFloatChatIpc } from './float-chat'
 import { registerSkillsIpc } from './skills'
 import { startRoutines, stopRoutines, registerRoutinesIpc } from './routines'
 import { registerEnvironmentIpc } from './environment'
+import { useBundledGit } from './git-bash'
 import { registerClaudeModelsIpc } from './claude/models'
 import { registerPromptLinks, promptLinksReady } from './prompt-links'
 import { agyModels } from './antigravity/exec'
@@ -478,6 +479,8 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
 }
 
 app.whenReady().then(async () => {
+  // Windows: the installer's own Git (git-bash for Claude Code) before any agent or probe starts.
+  useBundledGit()
   electronApp.setAppUserModelId('dev.cove.app')
   // A compaction asked for in Settings runs now, before anything opens the stores.
   await runPendingCompact(app.getPath('userData'))

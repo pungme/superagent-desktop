@@ -34,3 +34,6 @@ native/dictate
 
 # Incremental TypeScript caches (seeded into new agent copies by Superagent: main/build-cache.ts)
 .cache
+
+# Git for Windows, fetched in Windows CI by scripts/fetch-git-windows.mjs
+/native/git-windows/

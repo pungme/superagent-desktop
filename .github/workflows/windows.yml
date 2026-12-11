@@ -62,11 +62,19 @@ jobs:
       - name: Build the installer
         # Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set (a code-signing
         # certificate); unsigned otherwise, which SmartScreen warns about.
-        run: npx electron-builder --win --publish never
+        run: |
+          node scripts/fetch-git-windows.mjs
+          node scripts/win-build.mjs
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZ_SIGN_ENDPOINT: ${{ vars.AZ_SIGN_ENDPOINT }}
+          AZ_SIGN_ACCOUNT: ${{ vars.AZ_SIGN_ACCOUNT }}
+          AZ_SIGN_PROFILE: ${{ vars.AZ_SIGN_PROFILE }}
+          AZ_SIGN_PUBLISHER: ${{ vars.AZ_SIGN_PUBLISHER }}
 
       - name: Install it and start it
         shell: pwsh
@@ -78,6 +86,12 @@ jobs:
           if (-not (Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter SuperAgent.exe | Select-Object -First 1).FullName }
           if (-not $exe) { throw 'SuperAgent.exe was not installed' }
           Write-Host "installed: $exe"
+          # Git is inside the install: bash.exe is there and runs, with no Git installed by hand.
+          $bash = Join-Path (Split-Path $exe) 'resources\git\bin\bash.exe'
+          if (-not (Test-Path $bash)) { throw "bundled git-bash missing: $bash" }
+          $said = & $bash -c 'echo bundled-bash-ok'
+          if ($said -ne 'bundled-bash-ok') { throw "bundled bash did not run: $said" }
+          Write-Host "bundled git-bash runs: $bash"
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 25
           if ($p.HasExited) { throw "SuperAgent exited with code $($p.ExitCode)" }

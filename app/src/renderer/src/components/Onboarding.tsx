@@ -1,4 +1,4 @@
-import { cmdKey, ctrlKey, THIS_COMPUTER } from '../lib/platform'
+import { cmdKey, ctrlKey, isWindows, THIS_COMPUTER } from '../lib/platform'
 import { CONDUCTOR_STEP_KEY, useConductorStep } from './OnboardingConductor'
 import { useEffect, useRef, useState } from 'react'
 import { OnboardingExample } from './OnboardingExample'
@@ -56,7 +56,9 @@ type EnvStatus = {
 const COPY: Record<AgentProvider, { plan: string; manual: string }> = {
   claude: {
     plan: 'Anthropic · a Claude Pro or Max plan',
-    manual: 'curl -fsSL https://claude.ai/install.sh | bash'
+    manual: isWindows
+      ? 'irm https://claude.ai/install.ps1 | iex'
+      : 'curl -fsSL https://claude.ai/install.sh | bash'
   },
   codex: {
     plan: 'OpenAI · a ChatGPT Plus or Pro plan',

@@ -1,6 +1,7 @@
 import { execFileSync, execFile } from 'child_process'
 import { existsSync } from 'fs'
 import type { AgentProvider } from '../shared/agent-provider'
+import { withGitBash } from './git-bash'
 import {
   binDir,
   joinPath,
@@ -124,7 +125,8 @@ export function agentEnv(bin: string, env: NodeJS.ProcessEnv = process.env): Nod
   const next: NodeJS.ProcessEnv = { ...env, PATH: path, SUPERAGENT_AGENT_RUN: '1' }
   // Windows keeps it as `Path`; two spellings in one block would leave the child the old one.
   if (process.platform === 'win32') delete next.Path
-  return next
+  // Windows: Claude Code's git-bash (the installer's own Git, else one on the PC).
+  return withGitBash(next, process.resourcesPath)
 }
 
 /** Absolute path to `claude`. */
