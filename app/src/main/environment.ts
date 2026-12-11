@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain, WebContents } from 'electron'
 import { cancelAgentSignIn, signInAgent } from './agent-signin'
 import { spawn } from 'child_process'
 import { loginShellExec, loginShellExecAsync } from './claude-cli'
-import { installCommand, posixShell } from './platform-shell'
+import { installCommand, posixShell, useCliDirs } from './platform-shell'
 import { findGitBash } from './git-bash'
 import { ensureGit, gitLine, gitState, onGitState } from './git-download'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
@@ -284,6 +284,7 @@ export function installProvider(
       proc.on('exit', (code) => {
         // Force a fresh probe so the onboarding re-check sees the new binary.
         versionCache = null
+      useCliDirs() // Windows: the new CLI's folder, for the probes that follow
         resolve(
           code === 0
             ? { ok: true }

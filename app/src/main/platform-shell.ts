@@ -80,6 +80,33 @@ export function windowsBinaryCandidates(name: string, env: NodeJS.ProcessEnv): s
   return out
 }
 
+/** The folders agent CLIs install into on Windows (Claude: ~\\.local\\bin, npm's globals: %APPDATA%\\npm). */
+export function windowsCliDirs(env: NodeJS.ProcessEnv): string[] {
+  const home = env.USERPROFILE || env.HOME || ''
+  const appData = env.APPDATA || (home ? win32.join(home, 'AppData', 'Roaming') : '')
+  return [home && win32.join(home, '.local', 'bin'), appData && win32.join(appData, 'npm')].filter(
+    Boolean
+  ) as string[]
+}
+
+/**
+ * `env` with those folders on PATH. A CLI installed while the app runs (Claude's
+ * installer edits the user's PATH in the registry, not this process) is then found by
+ * the version and sign-in probes, which run through cmd.exe with this PATH.
+ */
+export function withCliDirs(
+  env: NodeJS.ProcessEnv,
+  platform: Platform = process.platform
+): NodeJS.ProcessEnv {
+  if (platform !== 'win32') return env
+  const next: NodeJS.ProcessEnv = {
+    ...env,
+    PATH: joinPath([...windowsCliDirs(env), env.PATH ?? env.Path ?? ''], 'win32')
+  }
+  delete next.Path
+  return next
+}
+
 /**
  * npm installs Codex as `codex.cmd`, which Node cannot spawn without a shell
  * (and a shell would re-parse the prompt). The package ships the real
@@ -194,4 +221,12 @@ export function linkPath(target: string, path: string): void {
 /** linkPath for promise code. */
 export async function linkPathAsync(target: string, path: string): Promise<void> {
   linkPath(target, path)
+}
+
+/** Puts the CLI folders on this process's own PATH (Windows only). Safe to call again after an install. */
+export function useCliDirs(): void {
+  if (process.platform !== 'win32') return
+  const next = withCliDirs(process.env)
+  process.env.PATH = next.PATH
+  delete (process.env as Record<string, string | undefined>).Path
 }

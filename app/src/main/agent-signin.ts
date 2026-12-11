@@ -7,6 +7,7 @@ import { openAuthWindow, type AuthWindow } from './auth-window'
 import { applyBrowserIdentity } from './browser'
 import { isGoogleSignInRejected } from './google-signin'
 import { agentEnv, findAgy, findClaude, findCodex } from './claude-cli'
+import { joinPath } from './platform-shell'
 import { PROVIDER_PRODUCT, type AgentProvider } from '../shared/agent-provider'
 
 /**
@@ -82,6 +83,16 @@ function shim(): { dir: string; file: string } {
   const dir = join(app.getPath('userData'), 'signin-shim')
   const file = join(dir, `link-${process.pid}-${Date.now()}`)
   mkdirSync(dir, { recursive: true })
+  if (process.platform === 'win32') {
+    // Windows has no `open` and no /bin/sh: a .cmd the CLI can start as its BROWSER.
+    const cmd = join(dir, 'open.cmd')
+    if (!existsSync(cmd))
+      writeFileSync(
+        cmd,
+        '@echo off\r\nif defined SUPERAGENT_LINK_FILE echo %~1>>"%SUPERAGENT_LINK_FILE%"\r\nexit /b 0\r\n'
+      )
+    return { dir, file }
+  }
   const bin = join(dir, 'open')
   if (!existsSync(bin)) {
     writeFileSync(
@@ -196,8 +207,13 @@ export function signInAgent(
       ...opts.env,
       // Our `open` first, to catch the sign-in link; then what the CLI needs to
       // run (node, for one installed with npm).
-      PATH: `${dir}:${agentEnv(provider === 'codex' ? findCodex() : provider === 'antigravity' ? findAgy() : findClaude()).PATH ?? ''}`,
-      BROWSER: join(dir, 'open'),
+      PATH: joinPath([
+        dir,
+        agentEnv(
+          provider === 'codex' ? findCodex() : provider === 'antigravity' ? findAgy() : findClaude()
+        ).PATH ?? ''
+      ]),
+      BROWSER: join(dir, process.platform === 'win32' ? 'open.cmd' : 'open'),
       SUPERAGENT_LINK_FILE: file
     }
     // A sign-in into a config folder of its own must not be overruled by a
