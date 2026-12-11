@@ -218,7 +218,7 @@ export function findProof(
 const RISK: [string, RegExp][] = [
   [
     'a release or deploy',
-    /\b(?:release|releas\w*|deploy\w*|testflight|app\s*store|publish\w*|ship(?:s|ped|ping)?|rollout|roll\s*out|go\s*live|prod|production|beta|tag\s+v?\d|submit)\b/i
+    /\b(?:release|releas\w*|deploy\w*|testflight|app\s*store|publish\w*|ship(?:s|ped|ping)?|rollout|roll\s*out|go\s*live|prod|production|beta|cut|stable|\d+\.\d+\.\d+|tag\s+v?\d|submit)\b/i
   ],
   [
     'a merge or push to main',
@@ -357,13 +357,68 @@ export function releaseGoPick(
 
 /** A person's saved decision and where it comes from (verified by main, never taken on trust). */
 export interface Basis {
-  kind: 'rule' | 'memory' | 'person_message' | 'earlier_answer'
-  /** The decision's own words. */
+  kind: 'rule' | 'memory' | 'person_message' | 'earlier_answer' | 'obvious'
+  /** The decision's own words (for `obvious`: the Conductor's one-line reason). */
   text: string
   /** Rule id, memory key, message time or the earlier question: for the log. */
   ref: string
   /** An earlier answer to this very question: the option the person picked then. */
   label?: string
+  /** `obvious`: the option the Conductor recommends. */
+  pick?: string
+}
+
+/** An option that does nothing: leaving things as they are can always be undone by the person. */
+const INACTION =
+  /^\s*(?:leave|do nothing|nothing|skip|no change|keep|carry on|continue|not now|no\b|don'?t|wait|later)/i
+/** The kinds of ask that must reach the person even when the pick would do nothing (it could block them). */
+const QUESTION_FLOOR = new Set([
+  'a release or deploy',
+  'something destructive',
+  'mail',
+  'a payment',
+  'a credential or login',
+  'a system or network setting',
+  'a permission'
+])
+
+/** The first risk class named by one piece of text. */
+function riskOfText(text: string): string | null {
+  return askRisk({ question: text, options: [{ label: 'x' }] })
+}
+
+/**
+ * An obvious answer: the Conductor recommends one option and says why. Only the PICK is checked
+ * (its own label and hint), plus the question for the hard floor, never the other options: in
+ * "Update main to prod / Just fix the links / Leave it" the other two touch main and prod, and
+ * "Leave it" does not. Allowed when the whole ask is low-risk (a cosmetic or reversible choice), or
+ * when the pick does nothing (leave it, skip, carry on) and the question itself is no release,
+ * deploy, destructive, mail, payment, login, system or permission matter.
+ */
+export function obviousPick(
+  spec: ChoiceSpec,
+  pick: string | undefined,
+  reason: string
+): { ok: true; label: string } | { ok: false; why: string } {
+  if (reason.trim().length < 12)
+    return { ok: false, why: 'say in one line why the answer is obvious' }
+  const opt = spec.options.find((o) => norm(o.label) === norm(pick))
+  if (!opt) return { ok: false, why: "the recommended option is not one of the ask's options" }
+  const own = riskOfText(`${opt.label}\n${opt.hint ?? ''}`)
+  if (own) return { ok: false, why: `the option itself touches ${own}: only the person answers it` }
+  if (!askRisk(spec)) return { ok: true, label: opt.label }
+  if (!INACTION.test(opt.label))
+    return {
+      ok: false,
+      why: 'the ask touches a risky class and the pick is not a do-nothing option'
+    }
+  const q = [spec.question ?? '', spec.next ?? '']
+  for (const t of q) {
+    const r = riskOfText(t)
+    if (r && QUESTION_FLOOR.has(r))
+      return { ok: false, why: `this question touches ${r}: only the person answers it` }
+  }
+  return { ok: true, label: opt.label }
 }
 
 export const SELF_MIN_AGE_MS = 60_000
@@ -395,8 +450,10 @@ export function selfDecision(
   if (spec.multiple)
     return { ok: false, why: "a multiple-choice question is the person's to answer" }
   if (!basis) return { ok: false, why: 'no saved decision of the person settles it: ask them' }
-  const goPick = basis.label == null ? releaseGoPick(spec, basis.text) : null
-  const risk = goPick?.ok ? null : askRisk(spec)
+  const obvious = basis.kind === 'obvious' ? obviousPick(spec, basis.pick, basis.text) : null
+  if (obvious && !obvious.ok) return obvious
+  const goPick = basis.label == null && !obvious ? releaseGoPick(spec, basis.text) : null
+  const risk = goPick?.ok || obvious?.ok ? null : askRisk(spec)
   if (risk) return { ok: false, why: `this question touches ${risk}: only the person answers it` }
   if (f.now - f.askedAt < SELF_MIN_AGE_MS)
     return { ok: false, why: 'it was just asked: the person may answer it on the card first' }
@@ -410,6 +467,12 @@ export function selfDecision(
     return {
       ok: false,
       why: 'this agent already got several self-answers this hour: ask the person'
+    }
+  if (obvious?.ok)
+    return {
+      ok: true,
+      label: obvious.label,
+      reason: `it is the obvious answer (${basis.text.slice(0, 140)})`
     }
   if (basis.label != null) {
     const same = spec.options.find((o) => norm(o.label) === norm(basis.label))

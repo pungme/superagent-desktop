@@ -4895,7 +4895,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       description:
         "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). Two modes. " +
         'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent. ' +
-        'mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, or "earlier_answer"). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip, never your own recommendation.',
+        'mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.',
       inputSchema: {
         ...sessionRef,
         mode: z.enum(['relay', 'self']),
@@ -4915,11 +4915,16 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .describe('relay: the person answered in their own words and the ask offers "Other…": send their quote as is'),
         basis: z
           .object({
-            kind: z.enum(['rule', 'memory', 'person_message', 'earlier_answer']),
+            kind: z.enum(['rule', 'memory', 'person_message', 'earlier_answer', 'obvious']),
             ref: z
               .string()
               .max(300)
-              .describe('rule id, memory key, a verbatim person message, or the question for earlier_answer')
+              .describe('rule id, memory key, a verbatim person message, the question for earlier_answer, or for obvious the label of the option you recommend'),
+            reason: z
+              .string()
+              .max(300)
+              .optional()
+              .describe('obvious: one line on why the answer is obvious (what you would have said to the person)')
           })
           .optional()
           .describe('self: the saved decision that settles it (looked up by Superagent, not taken on your word)')

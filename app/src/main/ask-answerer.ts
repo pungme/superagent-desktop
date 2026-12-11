@@ -118,7 +118,7 @@ export function createAnswerer(d: AnswerDeps): {
     mainChatId: string
     agent: Agent
     ask?: string
-    basis: { kind: Basis['kind']; ref: string }
+    basis: { kind: Basis['kind']; ref: string; reason?: string }
     mentioned: boolean
   }): Promise<Outcome>
 } {
@@ -183,6 +183,8 @@ export function createAnswerer(d: AnswerDeps): {
           .find((m) => m.text.includes(b.ref) && b.ref.trim().length >= 6)
         if (!hit) return no('that is not something the person wrote in this conversation')
         basis = { kind: 'person_message', text: hit.text.slice(0, 500), ref: b.ref.slice(0, 80) }
+      } else if (b.kind === 'obvious') {
+        basis = { kind: 'obvious', text: (b.reason ?? '').slice(0, 300), ref: b.ref, pick: b.ref }
       } else {
         const e = d.earlierAnswer(t.spec)
         if (!e) return no('the person has not answered this question before')

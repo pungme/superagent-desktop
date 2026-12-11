@@ -279,3 +279,75 @@ describe('a saved release go covers the small fixes the release needs', () => {
     expect(selfDecision(spec, basis, facts).ok).toBe(false)
   })
 })
+
+describe('an obvious answer (the real #239 ask)', () => {
+  const facts: SelfFacts = {
+    enabled: true,
+    askedAt: 0,
+    now: SELF_MIN_AGE_MS + 1,
+    seenAfterAsk: false,
+    mentionedAfterAsk: false,
+    recentSelf: 0,
+    askedAgain: false
+  }
+  const ask239: ChoiceSpec = {
+    question: 'WD-464 is live and in Ingenia master. Should I make the portal show it as merged?',
+    options: [
+      { label: 'Update wepush-backend main to prod', hint: 'Merges prod into main' },
+      { label: "Just fix the ticket's links" },
+      { label: 'Leave it', hint: 'Nothing changes' }
+    ]
+  }
+  const obvious = (pick: string, reason = "It is only a label; I'd leave it."): Basis => ({
+    kind: 'obvious',
+    text: reason,
+    ref: pick,
+    pick
+  })
+  it('"Leave it" is answered even though the other options touch main and prod', () => {
+    const d = selfDecision(ask239, obvious('Leave it'), facts)
+    expect(d).toMatchObject({ ok: true, label: 'Leave it' })
+    expect((d as { reason: string }).reason).toContain('obvious')
+  })
+  it('the risky options are never picked as obvious', () => {
+    expect(selfDecision(ask239, obvious('Update wepush-backend main to prod'), facts).ok).toBe(
+      false
+    )
+    expect(selfDecision(ask239, obvious("Just fix the ticket's links"), facts).ok).toBe(false)
+  })
+  it('needs a reason and a real option', () => {
+    expect(selfDecision(ask239, obvious('Leave it', 'ok'), facts).ok).toBe(false)
+    expect(selfDecision(ask239, obvious('Ignore it'), facts).ok).toBe(false)
+  })
+  it('a do-nothing answer to a release or deploy question still reaches the person', () => {
+    const rel: ChoiceSpec = {
+      question: 'Cut stable 2.1.5 now?',
+      options: [{ label: 'Yes, release it' }, { label: 'Leave it' }]
+    }
+    expect(selfDecision(rel, obvious('Leave it'), facts).ok).toBe(false)
+    const del: ChoiceSpec = {
+      question: 'Delete the old worktree?',
+      options: [{ label: 'Yes, delete it' }, { label: 'Skip it' }]
+    }
+    expect(selfDecision(del, obvious('Skip it'), facts).ok).toBe(false)
+  })
+  it('a plain low-risk choice can take the recommended option', () => {
+    const spec: ChoiceSpec = {
+      question: 'Which of the two equal layouts?',
+      options: [{ label: 'Compact row' }, { label: 'Two-line row' }]
+    }
+    expect(
+      selfDecision(spec, obvious('Compact row', 'Both equal; compact matches the list.'), facts)
+    ).toMatchObject({
+      ok: true,
+      label: 'Compact row'
+    })
+  })
+  it('the other guards still hold', () => {
+    expect(selfDecision(ask239, obvious('Leave it'), { ...facts, seenAfterAsk: true }).ok).toBe(
+      false
+    )
+    expect(selfDecision(ask239, obvious('Leave it'), { ...facts, enabled: false }).ok).toBe(false)
+    expect(selfDecision(ask239, obvious('Leave it'), { ...facts, now: 1000 }).ok).toBe(false)
+  })
+})

@@ -745,7 +745,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'person, never tell the agent to choose one itself or to "continue" while its question is open, and ' +
       'never send it on with a generic message: only the person\'s own pick answers it.',
     // 1a. A saved go already covers it.
-    'Before you relay ANY agent ask, check whether a saved go or rule already covers it. After a release go ' +
+    'Before you relay ANY agent ask, check whether a saved go or rule already covers it, or whether the answer is obvious and low-risk (you would write "I\'d leave it" above the buttons yourself): if so answer it with conductor_answer_ask mode "self" and tell the person in one line afterwards, never put it to them. After a release go ' +
       '(the person\'s words or a saved rule), a small fix that release needs (a syntax slip, a missing brace, a ' +
       're-run, a flaky test, a setting they already okayed) is not a question for them: answer it with ' +
       'conductor_answer_ask mode "self" with that rule (or their go) as `basis`, and say so in one line. Still relay a ' +
@@ -761,7 +761,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'again with an ```ask block. SELF: only for a low-risk, reversible question that one of the person\'s own rules, ' +
       'saved decisions, earlier messages or earlier answers to the very same question already settles by naming the ' +
       'option: call mode "self" with that `basis`. Superagent announces it in the chat in one line and the card says ' +
-      'the Conductor answered. Never a coin flip, never your own recommendation, never when the person is looking at ' +
+      'the Conductor answered. Never a coin flip; when YOU would simply recommend one option ("I\'d leave it", a do-nothing or carry-on option, a cosmetic or reversible choice), that is an obvious answer: use basis kind "obvious" with that option and one line of why, instead of relaying it. Never when the person is looking at ' +
       'the agent or has written about it. Never for a release, deploy, TestFlight or App Store step, a merge to main, ' +
       'anything destructive, mail, a ticket\'s status, tags, assignee or dates, payments, credentials or logins, ' +
       'system or network settings, or any permission prompt (those are only ever the person\'s). When unsure, relay ' +
