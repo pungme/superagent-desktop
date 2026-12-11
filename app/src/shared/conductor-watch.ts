@@ -283,7 +283,7 @@ export function heartbeatDecision(
         : '') +
       (i.tidied ? `Superagent already tidied: ${i.tidied} ` : '') +
       'Waiting means a real wait; an agent that only stopped sits in Stopped, and if the person asks about clutter you call conductor_tidy and act, never just explain. ' +
-      'Check whether what they wait on is true now and send them on if it is; if it is not, set a conductor_watch for it. ' +
+      'Check whether what they wait on is true now and send them on with that fact if it is (a stale wait is settled by sending the agent on, never by [quiet]); if it is not, set a conductor_watch for it. ' +
       'If nothing changed for the person, reply with exactly [quiet] and nothing else (the app hides it).'
   }
 }

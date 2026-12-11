@@ -159,6 +159,6 @@ export function silentMessage(list: SilentAgent[]): string {
     `[Superagent] stalled: ${list.length === 1 ? 'work' : `${list.length} pieces of work`} went quiet with something unfinished.\n${lines.join('\n')}\n` +
     'Look now, do not wait for the person to ask: call conductor_inspect_session, read what it ran (its log, the process or the page behind the work) and whether it is still making progress. ' +
     'If the work stopped, restart it or send the agent on with conductor_send_to_session (a standing go from the person covers the restart), then tell the person in one short line what stopped and that it runs again. ' +
-    'If it is running fine, or a network outage is still on, set a conductor_watch if one helps and reply with exactly [quiet] and nothing else (the app hides it).'
+    'If a wait it names is already settled (what it waited for happened, or its question has a checkable answer), send it on with that fact now: [quiet] is only for after you acted, or when it truly runs fine or a network outage is still on (then set a conductor_watch if one helps and reply with exactly [quiet] and nothing else; the app hides it).'
   )
 }

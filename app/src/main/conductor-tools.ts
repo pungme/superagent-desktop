@@ -2708,6 +2708,7 @@ export function watchConductor(
             delegatedOnlyNote(joined, allTools.get(chatId) ?? [], pressedTurn.has(chatId)),
             unseenStateNote(joined, allTools.get(chatId) ?? []),
             relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId)),
+            settleFirstNote(joined, allTools.get(chatId) ?? []),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
@@ -6134,7 +6135,7 @@ import { staleTitleLines } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
-import { conciseNote, isAgentEvent, relayOnlyNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
+import { conciseNote, isAgentEvent, relayOnlyNote, settleFirstNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
   chatId: string

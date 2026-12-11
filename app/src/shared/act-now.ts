@@ -1,3 +1,6 @@
+import { extractAsk } from './ask-block'
+import { isStepMenu } from './settle-first'
+
 /**
  * Acting, not describing (2026-12-10, wepush: the person asked for a frontend change; Main said it
  * was "queued behind #225's release step" and would check later; the person had to write "what
@@ -106,7 +109,13 @@ export function pushForwardNote(text: string, tools: string[], wasFinish: boolea
     // Verified or routed: still needs to end on the next step, not on a recap, when nothing was acted on.
     if (tools.some((t) => ACT_TOOLS.test(t))) return ''
   }
-  if (/```ask\b/.test(text)) return ''
+  if (/```ask\b/.test(text)) {
+    // An ask is the legitimate end only when it is the person's (release, deploy, merge, taste, ...). A menu of
+    // low-risk next steps ("Start the review?") is an offer: the next step is DONE, not offered.
+    const spec = extractAsk(text)
+    if (!spec || !isStepMenu(spec)) return ''
+    return 'YOUR FINISH REPORT OFFERED THE NEXT STEP INSTEAD OF DOING IT: it ended on buttons for a step that is yours (start the review, verify, route the fix, build the follow-up, run the check). Next steps after a finish report are done, not offered: do it now with the tools (conductor_review, conductor_send_to_session, conductor_spawn_session, conductor_verify) and report in one line what you started. Only a release, deploy, merge to main, delete, mail, ticket change or a real choice of taste or money gets an ask block.'
+  }
   if (/\bnothing (?:is |else |more )?(?:left|to do|pending)\b/i.test(text)) return ''
   return 'YOUR FINISH REPORT ONLY REPORTED: that turn ended with no next step done and no ask. After an agent finishes, a turn ends with the NEXT step already done or asked: verify (conductor_verify, open the screenshots), route a fix back to the agent, or ask the person for the go to land or release, now, with an ask block. Landing on main, a release, a deploy, anything destructive, mail and ticket changes stay ask-first, but you ask immediately. For Ready to check agents with nothing pending from the person, say what is left and do what can be done now. Do that now, then say in the report what you did.'
 }
@@ -131,7 +140,7 @@ export function unjudgedNote(text: string, allTools: string[], wasFinish: boolea
 
 /** A reply that ends by offering a read-only or implied step instead of doing it ("if you want, I'll…"). */
 const OFFER =
-  /\b(?:if you(?:'d)? (?:want|like|wish|prefer)[^.?!\n]{0,40}\b(?:i['’]?ll|i can|i could|i will)\b|(?:do you )?want me to\b|shall i\b|should i\b|would you like me to\b|let me know if you(?:'d)? like|i can (?:have|get|ask|start|send)\b[^.?!\n]{0,60}\b(?:if you|, if))/i
+  /\b(?:if you(?:'d)? (?:want|like|wish|prefer)[^.?!\n]{0,40}\b(?:i['’]?ll|i can|i could|i will)\b|(?:do you )?want me to\b|shall i\b|should i\b|would you like me to\b|let me know if you(?:'d)? like|(?:just |simply )?(?:say|reply|tell me|type|answer|send me|give me the go)\b[^.?!\n]{0,50}\b(?:and )?(?:i['’]?ll|i will|i can)\s+(?:start|do|run|kick|send|begin|take|build|fix|go)\b|i can (?:have|get|ask|start|send)\b[^.?!\n]{0,60}\b(?:if you|, if))/i
 
 /** "I can't confirm / not in my memory / I have no record": an answer that must be followed by lookups. */
 const CANT_CONFIRM =

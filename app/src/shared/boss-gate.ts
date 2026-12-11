@@ -15,6 +15,7 @@
 import { isActTool } from './act-now'
 import { extractAsk } from './ask-block'
 import { askRisk } from './ask-answer'
+import { PERSON_ONLY, isStepMenu } from './settle-first'
 
 const STOP = new Set(
   'a an the and or to of in on for it is are was be do does did you your i me my we us this that these those can could please pls plz just now again so at as with from by but not no yes ok okay what why how when where who which there here have has had will would should lets let me u r'.split(
@@ -234,9 +235,6 @@ export const isAgentEvent = (notice: string): boolean => AGENT_EVENT_RE.test(not
 
 const SETTLED_WORDS = /\b(?:carried on|carrying on|working again|still working|no change|nothing (?:is |else |more )?(?:left|to do|pending)|no longer matters)\b/i
 
-/** Questions only the person can settle by being there: a click, a sign-in, a code, a device. */
-const PERSON_ONLY = /\b(?:click|tap|sign[- ]?in|log[- ]?in|password|captcha|cloudflare|checkbox|passkey|one-time|code|your (?:phone|device|screen|mac))\b/i
-
 export function relayOnlyNote(text: string, tools: string[], wasEvent: boolean): string {
   if (!wasEvent) return ''
   const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
@@ -252,4 +250,24 @@ export function relayOnlyNote(text: string, tools: string[], wasEvent: boolean):
   }
   if (SETTLED_WORDS.test(said)) return ''
   return 'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, answer its question from their saved decisions, restart or close it, route the fix) and report ONE line of what you did. Only a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or real ambiguity goes to them, as an ask block.'
+}
+
+/** Looks that settle a question with facts: git, files, the agent's own log, release state. */
+const FACT_TOOLS = /(?:conductor_(?:check|inspect_session|verify)|(?:^|__)(?:Read|Grep|Glob|Bash))$/
+
+/**
+ * Settle before you relay (2026-12-11, the person: "Conductor is so passive and ask everything all the
+ * time"; #390's iOS agent asked "build a Conductor view?" from a stale checkout and Main relayed it).
+ * A turn that puts an AGENT's question to the person (an ask block carrying an "agent" field) as a menu
+ * of low-risk next steps, without a single fact look (conductor_check, inspect, git, files) and without
+ * answering anything, gets a note: check the facts, then answer the agent (correcting a wrong premise)
+ * or decide. Risky asks (release, deploy, merge, delete, mail, tickets...) and ones that need the
+ * person there are never touched: they stay theirs.
+ */
+export function settleFirstNote(text: string, tools: string[]): string {
+  if (!/"agent"\s*:/.test(text)) return ''
+  const spec = extractAsk(text)
+  if (!spec || !isStepMenu(spec)) return ''
+  if (tools.some((t) => isActTool(t) || FACT_TOOLS.test(t))) return ''
+  return "YOU RELAYED AN AGENT'S QUESTION WITHOUT CHECKING THE FACTS: that turn put a low-risk question of an agent to the person and looked at nothing. Before you relay any agent question, settle it with what is checkable: conductor_check (is it on origin/main, what is released, does the page answer), git fetch and grep in the repo, the files, the agent's own log (conductor_inspect_session). A question built on a stale checkout or a wrong premise (\"build X?\" when X is already on origin/main) is CORRECTED: send the agent the facts with conductor_send_to_session and tell it to carry on. A step that is plainly the next one is decided: send it. Keep the buttons only for a real decision of the person (taste, money, or a release, deploy, merge, delete, mail or ticket step), and then say in the ask what you checked."
 }
