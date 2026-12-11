@@ -2699,6 +2699,7 @@ export function watchConductor(
             offerNote(joined, allTools.get(chatId) ?? []),
             pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId)),
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
+            conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
             .filter(Boolean)
@@ -6083,7 +6084,7 @@ import {
 } from '../shared/act-now'
 import { staleTitleLines } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
-import { STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
+import { conciseNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
   chatId: string

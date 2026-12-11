@@ -107,3 +107,20 @@ describe('the finish gate', () => {
     expect(finishGateNote(notice, '[quiet]', [])).toBe('')
   })
 })
+
+import { conciseNote, tooLong } from './boss-gate'
+describe('concise replies', () => {
+  it('flags the long finish relays of the real day, not the short ones', () => {
+    expect(conciseNote('Done: #5 is on main. Checked its 2 pictures.')).toBe('')
+    const long = 'The fix is on main as 9cb4039d, and I confirmed the commit is on origin/main. '.repeat(8)
+    expect(conciseNote(long)).toMatch(/TOO LONG/)
+    expect(tooLong('Result:\n- one\n- two')?.formatted).toBe(true)
+    expect(tooLong('Four\nshort\nlines\nof\ntext here')).not.toBeNull()
+  })
+  it('does not count an ask block, code, pictures or [quiet]', () => {
+    const ask = 'Release 2.1.6?\n```ask\n{"question":"x","options":[{"label":"Yes","hint":"' + 'a'.repeat(600) + '"},{"label":"No"}]}\n```'
+    expect(conciseNote(ask)).toBe('')
+    expect(conciseNote('[quiet]')).toBe('')
+    expect(conciseNote('Fixed.\n![shot](/a/b.png)\n```\n' + 'x\n'.repeat(50) + '```')).toBe('')
+  })
+})

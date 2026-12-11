@@ -183,3 +183,35 @@ export function finishGateNote(notice: string, reply: string, tools: string[]): 
   if (!out.length) return ''
   return `YOUR SIGN-OFF OF A FINISHED AGENT HAD GAPS:\n- ${out.join('\n- ')}\nA corrected message goes to the person only if something you said was wrong or missing; otherwise [quiet].`
 }
+
+/**
+ * "conductor should generally be super concise" (2026-12-11): 28 of 53 finish relays in a day were
+ * over 900 characters. A reply to the person over `MAX_CHARS` characters or `MAX_LINES` lines, or
+ * with headers, bullets or a table, gets a note on Main's next turn. The ask block, code and
+ * picture lines do not count (a question needs its options; pictures are shown).
+ */
+export const MAX_CHARS = 420
+export const MAX_LINES = 3
+
+export function plainReply(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/^\s*\/[^\s]+\.(?:png|jpe?g|gif|webp|pdf)\s*$/gim, ' ')
+    .trim()
+}
+
+export function tooLong(text: string): { chars: number; lines: number; formatted: boolean } | null {
+  const t = plainReply(text)
+  if (!t || /^\[quiet\]/.test(t)) return null
+  const lines = t.split(/\n+/).filter((l) => l.trim()).length
+  const formatted = /^\s*(?:#{1,6}\s|[-*•]\s|\d+[.)]\s|\|.*\|)/m.test(t)
+  if (t.length > MAX_CHARS || lines > MAX_LINES + 1 || formatted) return { chars: t.length, lines, formatted }
+  return null
+}
+
+export function conciseNote(text: string): string {
+  const l = tooLong(text)
+  if (!l) return ''
+  return `YOUR LAST REPLY WAS TOO LONG (${l.chars} characters, ${l.lines} lines${l.formatted ? ', with a list or headers' : ''}). The person asked you to be super concise: agents are verbose, you are not. From now on every reply is 1 to 3 short plain lines: the verdict or the one thing you need, then stop. No recap, no checklist of what you did, no bullets, no ids or hashes unless asked.`
+}

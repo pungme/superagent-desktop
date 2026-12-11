@@ -1,3 +1,4 @@
+import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
@@ -974,17 +975,34 @@ function StepNow({
 function StepWaiting({
   step,
   count,
+  waitingSince,
+  autoCut,
   onStop
 }: {
   step: { name: string; detail: string; since: number }
   count: number
+  /** When the oldest message waiting for this step was sent. */
+  waitingSince: number
+  /** Main only: the step is cut by itself once the person has waited (shared/queued-interrupt.ts). */
+  autoCut?: boolean
   onStop: () => void
 }): React.JSX.Element {
   const [now, setNow] = useState(() => Date.now())
+  const fired = useRef(false)
   useEffect(() => {
     const t = visiblePoll(() => setNow(Date.now()), 1000)
     return t
   }, [])
+  useEffect(() => {
+    if (
+      !fired.current &&
+      mayCutStep(step.name) &&
+      shouldAutoInterrupt({ conductorMain: !!autoCut, waitedMs: now - waitingSince, waiting: count, fired: false })
+    ) {
+      fired.current = true
+      onStop()
+    }
+  })
   const secs = Math.max(0, Math.floor((now - step.since) / 1000))
   const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`
   const { verb } = toolLabel(step.name)
@@ -8008,6 +8026,8 @@ export const EasyChat = memo(function EasyChat({
                 <StepWaiting
                   step={step}
                   count={waiting.length}
+                  waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}
+                  autoCut={conductorMain}
                   onStop={() =>
                     void interruptNow({
                       text: waiting
