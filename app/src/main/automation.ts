@@ -35,6 +35,7 @@ import {
   holdCompositing
 } from './browser'
 import { broadcastToWindows, pushBounded, normalizeUrl } from './util'
+import { peekClip, type PeekViewport } from '../shared/mini-browser'
 import {
   externalBrowserForPane,
   externalPage,
@@ -218,30 +219,20 @@ async function snap(
 ): Promise<Buffer | undefined> {
   const m = await withTimeout(
     page.sendCommand<{
-      cssVisualViewport?: {
-        pageX: number
-        pageY: number
-        clientWidth: number
-        clientHeight: number
-      }
+      cssVisualViewport?: PeekViewport
+      visualViewport?: { clientWidth: number }
     }>('Page.getLayoutMetrics'),
     PEEK_TIMEOUT_MS,
     'peek'
   )
-  const vp = m.cssVisualViewport
-  if (!vp || vp.clientWidth < 1 || vp.clientHeight < 1) return undefined
+  const clip = peekClip(m.cssVisualViewport, m.visualViewport?.clientWidth, width)
+  if (!clip) return undefined
   const { data } = await withTimeout(
     page.sendCommand<{ data: string }>('Page.captureScreenshot', {
       format: 'jpeg',
       quality: 70,
       optimizeForSpeed: true,
-      clip: {
-        x: vp.pageX,
-        y: vp.pageY,
-        width: vp.clientWidth,
-        height: vp.clientHeight,
-        scale: Math.min(1, width / vp.clientWidth)
-      }
+      clip
     }),
     PEEK_TIMEOUT_MS,
     'peek'

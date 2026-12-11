@@ -200,6 +200,7 @@ exec "${join(tmp, 'fake')}" "$@"
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.removeItem('cove.miniBrowser.folded')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
       for (const k of Object.keys(localStorage))
         if (k.startsWith('cove.conductor.filter:')) localStorage.removeItem(k)
     })
@@ -351,6 +352,44 @@ exec "${join(tmp, 'fake')}" "$@"
       }
     }
     await page.waitForTimeout(800)
+
+    // A zoomed page fills the picture (2026-12-11, "why mini browser show like this? weird
+    // sizing": App Store Connect, zoomed out, sat shrunk in the top-left of a white picture). The
+    // pages' header band is coloured edge to edge: the picture's top-right pixel must be that
+    // colour, not white (zoomed out) and the bottom-right must not be cut (zoomed in).
+    if (!LIVE) {
+      const edges = (): Promise<{ w: number; h: number; tr: number[]; br: number[] } | null> =>
+        mini.locator('[data-testid=mini-browser-shot]').evaluate(async (img: HTMLImageElement) => {
+          await img.decode().catch(() => {})
+          const c = document.createElement('canvas')
+          c.width = img.naturalWidth
+          c.height = img.naturalHeight
+          const g = c.getContext('2d')!
+          g.drawImage(img, 0, 0)
+          const px = (x: number, y: number): number[] => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)
+          return {
+            w: c.width,
+            h: c.height,
+            tr: px(c.width - 3, 3),
+            br: px(c.width - 3, c.height - 3)
+          }
+        })
+      const zoomTo = (f: number): Promise<void> =>
+        app.evaluate(({ webContents }, [b, z]) => {
+          for (const w of webContents.getAllWebContents())
+            if (w.getURL().startsWith(b as string)) w.setZoomFactor(z as number)
+        }, [base, f] as [string, number])
+      for (const z of [0.67, 1.5, 1]) {
+        await zoomTo(z)
+        await page.waitForTimeout(4000)
+        const e = await edges()
+        report[`zoom${z}`] = e
+        console.log('ZOOM', z, JSON.stringify(e))
+        const white = (p: number[]): boolean => p.every((v) => v > 235)
+        expect(e && !white(e.tr), `zoom ${z}: the header reaches the picture's right edge`).toBe(true)
+        if (z === 0.67) await shot('1440-zoomed-out-page')
+      }
+    }
 
     // The newest message is never under it: scrolled to the bottom, the last message ends above it.
     const clear = async (): Promise<{ lastBottom: number; miniTop: number }> =>

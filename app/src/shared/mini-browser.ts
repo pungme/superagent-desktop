@@ -153,3 +153,40 @@ export function browseAction(toolName: string | undefined): string {
 export function isActingNow(at: number | undefined, now: number, working: boolean): boolean {
   return !!at && working && now - at >= 0 && now - at < ACTIVE_WINDOW_MS
 }
+
+/** The page's visible part as `Page.getLayoutMetrics` gives it (`cssVisualViewport`), in CSS px. */
+export interface PeekViewport {
+  pageX: number
+  pageY: number
+  clientWidth: number
+  clientHeight: number
+  /** The page's zoom (⌘+/-, or an origin's remembered zoom); 1 when absent. */
+  zoom?: number
+}
+
+/**
+ * The `Page.captureScreenshot` clip for a picture of the visible page `width` device pixels wide.
+ * The clip is NOT in CSS px: it is in the view's own points (CSS px × page zoom), and the picture
+ * comes out at clip × scale × the screen's scale. Clipping in CSS px drew a zoomed-out page
+ * (App Store Connect at 67 %) into the top-left two thirds of a white picture, and cut off a
+ * zoomed-in one (2026-12-11, "why mini browser show like this? weird sizing").
+ * `deviceWidth`: `visualViewport.clientWidth`, the same width in device pixels.
+ */
+export function peekClip(
+  vp: PeekViewport | undefined,
+  deviceWidth: number | undefined,
+  width: number
+): { x: number; y: number; width: number; height: number; scale: number } | null {
+  if (!vp || !(vp.clientWidth >= 1) || !(vp.clientHeight >= 1)) return null
+  const zoom = vp.zoom && vp.zoom > 0 ? vp.zoom : 1
+  const w = vp.clientWidth * zoom
+  const h = vp.clientHeight * zoom
+  const dsf = deviceWidth && deviceWidth > 0 ? deviceWidth / w : 1
+  return {
+    x: vp.pageX * zoom,
+    y: vp.pageY * zoom,
+    width: w,
+    height: h,
+    scale: Math.min(1, width / (w * dsf))
+  }
+}

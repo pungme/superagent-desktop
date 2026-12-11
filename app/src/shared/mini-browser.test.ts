@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   BROWSING_IDLE_MS,
+  peekClip,
   BROWSING_WORKING_MS,
   PEEK_ACTIVE_MS,
   PEEK_QUIET_MS,
@@ -90,5 +91,29 @@ describe('the live browsing signal', () => {
     expect(isActingNow(1000, 1000 + ACTIVE_WINDOW_MS, true)).toBe(false)
     expect(isActingNow(1000, 1000 + 2000, false)).toBe(false)
     expect(isActingNow(undefined, 5000, true)).toBe(false)
+  })
+})
+
+describe('peekClip (2026-12-11, the mini showed a zoomed-out page shrunk in a white frame)', () => {
+  it('clips in the view’s points: CSS px times the page zoom', () => {
+    // App Store Connect at 67 % in a 900-point pane on a 2x screen.
+    const c = peekClip({ pageX: 0, pageY: 300, clientWidth: 1343, clientHeight: 1045, zoom: 0.67 }, 1800, 496)!
+    expect(c.width).toBeCloseTo(900, 0)
+    expect(c.height).toBeCloseTo(700, 0)
+    expect(c.y).toBeCloseTo(201, 0)
+    // The picture: 900 × scale × 2 = 496 device px.
+    expect(c.width * c.scale * 2).toBeCloseTo(496, 0)
+  })
+  it('a zoomed-in page is not cut off', () => {
+    const c = peekClip({ pageX: 0, pageY: 0, clientWidth: 600, clientHeight: 466, zoom: 1.5 }, 1800, 496)!
+    expect(c.width).toBeCloseTo(900, 0)
+  })
+  it('no zoom, no device width: CSS px as before', () => {
+    const c = peekClip({ pageX: 0, pageY: 0, clientWidth: 1440, clientHeight: 900 }, undefined, 480)!
+    expect(c).toEqual({ x: 0, y: 0, width: 1440, height: 900, scale: 480 / 1440 })
+  })
+  it('nothing to take', () => {
+    expect(peekClip(undefined, 100, 400)).toBeNull()
+    expect(peekClip({ pageX: 0, pageY: 0, clientWidth: 0, clientHeight: 10 }, 0, 400)).toBeNull()
   })
 })
