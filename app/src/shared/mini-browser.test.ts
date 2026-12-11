@@ -4,11 +4,14 @@ import {
   BROWSING_WORKING_MS,
   PEEK_ACTIVE_MS,
   PEEK_QUIET_MS,
+  ACTIVE_WINDOW_MS,
+  browseAction,
   browserLabel,
   browsingEndsIn,
   browsingTitle,
   chatOfPane,
   hostOf,
+  isActingNow,
   isBrowsing,
   pageLine,
   peekDelay,
@@ -66,5 +69,26 @@ describe('mini browser rules', () => {
     expect([...readFolded(one)]).toEqual(['a'])
     const two = writeFolded(readFolded(one), 'b', true)
     expect([...readFolded(writeFolded(readFolded(two), 'a', false))]).toEqual(['b'])
+  })
+})
+
+describe('the live browsing signal', () => {
+  it('names the action from the latest browser tool call', () => {
+    expect(browseAction('mcp__cove-browser__browser_click')).toBe('Clicking')
+    expect(browseAction('mcp__cove-browser__browser_navigate')).toBe('Opening a page')
+    expect(browseAction('mcp__cove-browser__browser_read_page')).toBe('Reading the page')
+    expect(browseAction('mcp__cove-browser__browser_screenshot')).toBe('Taking a screenshot')
+    expect(browseAction('browser_scroll')).toBe('Scrolling')
+  })
+  it('falls back to "Browsing" for other tools, unknown actions and none', () => {
+    expect(browseAction('Bash')).toBe('Browsing')
+    expect(browseAction('mcp__cove-browser__browser_frobnicate')).toBe('Browsing')
+    expect(browseAction(undefined)).toBe('Browsing')
+  })
+  it('is live only while the turn runs and a call is recent, then goes quiet', () => {
+    expect(isActingNow(1000, 1000 + 2000, true)).toBe(true)
+    expect(isActingNow(1000, 1000 + ACTIVE_WINDOW_MS, true)).toBe(false)
+    expect(isActingNow(1000, 1000 + 2000, false)).toBe(false)
+    expect(isActingNow(undefined, 5000, true)).toBe(false)
   })
 })

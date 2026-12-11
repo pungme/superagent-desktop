@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import {
+  ACTIVE_WINDOW_MS,
   FADE_MS,
+  browseAction,
   browserLabel,
   browsingEndsIn,
   hostOf,
+  isActingNow,
   isBrowsing,
   pageLine,
   peekDelay,
@@ -32,10 +35,13 @@ const SHOT_CSS_W = 248
  */
 export function MiniBrowser({
   workspaceId,
-  chatId
+  chatId,
+  toolName
 }: {
   workspaceId: string
   chatId: string
+  /** The agent's latest tool call, for the live line ("Clicking"). */
+  toolName?: string
 }): React.JSX.Element | null {
   const rec = useStore((s) => s.browsingAt[chatId])
   // Its turn runs, or it waits on a permission mid-browse (the web-content guard pauses right
@@ -56,6 +62,15 @@ export function MiniBrowser({
       clearTimeout(t0)
       clearTimeout(t)
     }
+  }, [rec, working])
+
+  // The live signal ends on its own a few seconds after the last call: one more timer for it.
+  useEffect(() => {
+    if (!rec || !working) return
+    const left = rec.at + ACTIVE_WINDOW_MS - Date.now()
+    if (left <= 0) return
+    const t = setTimeout(() => setNow(Date.now()), left + 20)
+    return () => clearTimeout(t)
   }, [rec, working])
 
   // Drawn while browsing and for the fade after it.
@@ -194,7 +209,8 @@ export function MiniBrowser({
   const host = hostOf(url)
   const title = page ? pageLine(page.title, url) : 'Opening the page…'
   const where = browserLabel(page?.external)
-  const acting = !!rec && now - rec.at < 8000
+  const acting = isActingNow(rec?.at, now, working)
+  const doing = browseAction(toolName)
   const openFull = (): void => {
     const st = useStore.getState()
     // The browser shows in its full chat; opening it from here is the person's choice, so it
@@ -239,6 +255,7 @@ export function MiniBrowser({
       className={`mb${on ? ' on' : ''}${small ? ' mb-small' : ''}`}
       data-testid="mini-browser"
       data-working={working ? '' : undefined}
+      data-acting={acting ? '' : undefined}
     >
       <button
         className="mb-open"
@@ -253,7 +270,12 @@ export function MiniBrowser({
           ) : (
             <span className="mb-wait">{host || 'Loading'}</span>
           )}
-          {acting && <i className="mb-live" title="The agent is using this page" />}
+          {acting && (
+            <span className="mb-live" data-testid="mini-browser-live" role="status">
+              <i className="mb-live-dot" />
+              <span className="mb-live-t">{doing}…</span>
+            </span>
+          )}
         </span>
         <span className="mb-meta">
           <span className="mb-title" data-testid="mini-browser-title">

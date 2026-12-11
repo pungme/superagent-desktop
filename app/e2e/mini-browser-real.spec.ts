@@ -52,7 +52,8 @@ const say = (t) => out({ type: 'assistant', session_id: sid, message: { id: 'a' 
 const log = (o) => { if (process.env.FAKE_LOG) fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\\n') }
 log({ start: sid, url })
 let rpcId = 0
-const tool = (name, input) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: input } }) }).then((r) => r.text()).then((t) => { log({ name, t: t.slice(0, 200) }); return t }).catch((e) => { log({ name, e: String(e) }); return String(e) })
+const tool = (name, input) => { out({ type: 'assistant', session_id: sid, message: { id: 'a' + Math.random(), role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 'tu' + rpcId, name: 'mcp__cove-browser__' + name, input }] } }); return call(name, input) }
+const call = (name, input) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: ++rpcId, method: 'tools/call', params: { name, arguments: input } }) }).then((r) => r.text()).then((t) => { log({ name, t: t.slice(0, 200) }); return t }).catch((e) => { log({ name, e: String(e) }); return String(e) })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 let buf = ''
 process.stdin.on('data', async (c) => {
@@ -332,6 +333,23 @@ exec "${join(tmp, 'fake')}" "$@"
       { timeout: 20_000 }
     )
     report.title = await mini.locator('[data-testid=mini-browser-title]').innerText()
+    // The live signal: "browsing" pill with what the agent does now, gone once it stops.
+    const livePill = mini.locator('[data-testid=mini-browser-live]')
+    if (!LIVE) {
+      await expect(livePill).toBeVisible({ timeout: 10_000 })
+      report.liveText = await livePill.innerText()
+      expect(report.liveText).toMatch(/Opening a page|Reading the page/)
+      await shot('1440-live-signal-active')
+      if (process.env.MINI_SIGNAL_ONLY === '1') {
+        // Idle: the agent's turn ended, the card is up for a few seconds more, the pill is gone.
+        const idle = docked.locator('[data-testid=mini-browser]:not([data-acting])')
+        await expect(idle).toHaveCount(1, { timeout: 120_000 })
+        await expect(livePill).toHaveCount(0)
+        report.idleNoPill = true
+        await shot('1440-live-signal-idle')
+        return
+      }
+    }
     await page.waitForTimeout(800)
 
     // The newest message is never under it: scrolled to the bottom, the last message ends above it.

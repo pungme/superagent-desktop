@@ -1058,6 +1058,15 @@ function MicIcon(): React.JSX.Element {
   )
 }
 
+/** The name of the newest tool call in a chat's items (the mini browser's live line). */
+function lastToolName(items: ReadonlyArray<{ kind: string }>): string | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i] as { kind: string; tool?: { name: string } }
+    if (it.kind === 'tool') return it.tool?.name
+  }
+  return undefined
+}
+
 // Short verb + icon for the noisy internal tool names.
 function toolLabel(name: string): { icon: string; verb: string } {
   if (name.startsWith('mcp__cove-browser__browser_')) {
@@ -7969,7 +7978,13 @@ export const EasyChat = memo(function EasyChat({
           </div>
         )}
         {/* An agent opened in the Conductor: its page in a small live picture while it browses. */}
-        {inDock && <MiniBrowser workspaceId={workspaceId} chatId={chatId} />}
+        {inDock && (
+          <MiniBrowser
+            workspaceId={workspaceId}
+            chatId={chatId}
+            toolName={lastToolName(items)}
+          />
+        )}
       </div>
       {dictationUndo && (
         <div className="easy-dictation-undo" role="status">

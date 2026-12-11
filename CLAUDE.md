@@ -491,6 +491,7 @@ only when docked (`inDock`).
   toolbar covers row 1's end), a globe beside the title on a slim row and in the compact column.
 - Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the
   mini shown than folded (main ~1.5 %, renderers 1–2 %, GPU 1–3 %), nothing when folded or not browsing.
+- **Live signal** (2026-12-11, "show that it is browsing"): while the turn runs and a call was in the last 8 s (`isActingNow`), a pill over the picture's bottom left with a pulsing green dot and what the agent does (`browseAction` of its newest tool call: "Clicking…", "Reading the page…"), the picture's border turns green; gone when it stops. e2e `MINI_SIGNAL_ONLY=1` (active + idle shots).
 - The phone does not mirror it yet (on the board).
 - **The opened agent fits its column** (2026-12-07, "why does the browser cut?"): Main's dragged width
   (`chatPx`) was capped by CSS at `100% - 360px` (the list's room), but an opened agent keeps

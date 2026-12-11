@@ -112,3 +112,44 @@ export function writeFolded(prev: Set<string>, chatId: string, folded: boolean):
   if (folded) list.push(chatId)
   return JSON.stringify(list.slice(-200))
 }
+
+const BROWSE_ACTIONS: Record<string, string> = {
+  navigate: 'Opening a page',
+  back: 'Going back',
+  forward: 'Going forward',
+  reload: 'Reloading',
+  click: 'Clicking',
+  hover: 'Hovering',
+  type: 'Typing',
+  press_key: 'Pressing a key',
+  select_option: 'Choosing an option',
+  scroll: 'Scrolling',
+  drag: 'Dragging',
+  upload_file: 'Uploading a file',
+  read_page: 'Reading the page',
+  screenshot: 'Taking a screenshot',
+  evaluate: 'Reading the page',
+  console: 'Checking the console',
+  network: 'Checking the network',
+  wait_for: 'Waiting for the page',
+  open_tab: 'Opening a tab',
+  switch_tab: 'Switching tab',
+  close_tab: 'Closing a tab',
+  tabs: 'Looking at the tabs',
+  set_viewport: 'Resizing the view',
+  dialog: 'Answering a dialog'
+}
+
+/**
+ * What the agent is doing on the page right now, in two or three words, from its latest tool
+ * call (`mcp__cove-browser__browser_click` → "Clicking"). Any other tool, or none: "Browsing".
+ */
+export function browseAction(toolName: string | undefined): string {
+  const m = /(?:^|__)browser_([a-z_]+)$/.exec(toolName ?? '')
+  return (m && BROWSE_ACTIONS[m[1]]) || 'Browsing'
+}
+
+/** Whether the card shows its live signal: the agent's turn runs and it touched the page lately. */
+export function isActingNow(at: number | undefined, now: number, working: boolean): boolean {
+  return !!at && working && now - at >= 0 && now - at < ACTIVE_WINDOW_MS
+}

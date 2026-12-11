@@ -87,16 +87,72 @@
   font-size: 11px;
   color: var(--text-tertiary);
 }
-/* The agent touched the page in the last few seconds: a small still dot, no endless animation. */
+/* The agent is using the page right now (MiniBrowser `acting`): a pill over the picture's bottom
+   left with a pulsing dot and what it does ("Clicking…"). It goes when the agent stops. */
 .mb-live {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  left: 6px;
+  bottom: 6px;
+  max-width: calc(100% - 12px);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 18px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  background: rgba(20, 20, 22, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 550;
+  backdrop-filter: blur(6px);
+  animation: mb-live-in 0.2s ease;
+}
+.mb-live-t {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mb-live-dot {
+  position: relative;
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: #45b46a;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85);
+}
+.mb-live-dot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #45b46a;
+  animation: mb-pulse 1.4s ease-out infinite;
+}
+/* A thin glow on the card's picture while it acts. */
+.mb[data-acting] .mb-shot {
+  border-color: color-mix(in srgb, #45b46a 60%, var(--border));
+}
+@keyframes mb-pulse {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+@keyframes mb-live-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mb-live-dot::after {
+    animation: none;
+    opacity: 0.35;
+  }
 }
 
 .mb-meta {
