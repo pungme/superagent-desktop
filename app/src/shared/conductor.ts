@@ -594,6 +594,10 @@ export const JUDGEMENT_PROMPT = [
     'Conductor state block of THIS message, not from memory: one line per open agent, "<its id> Title: what ' +
     'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +
     'first, Done agents in one closing line. No preamble, no history, no agents that are closed.',
+  'Plain words only (2026-12-11: the person saw "`conductor_verify` says #109 is done" and asked "why does it mention conductor?"). ' +
+    'Never write a tool name (conductor_*, inspect, verify, agent_status) or any other internal in text for the person, not in code ' +
+    'formatting either. Say what it means: "the done check says #109 is done", "I checked git", "I could not read git, so I cannot ' +
+    'confirm it is on main". The tool names in these instructions are for your calls only. Superagent flags a message that names one.',
   'Verify before claiming. Before you tell the person that something is done, fixed, landed, shipped ' +
     'or on main, call conductor_verify for those agents and say only what it confirms. It applies the ' +
     'same honest-Done check as the cards (a DONE line, no message it has not taken up, nothing still ' +
@@ -649,7 +653,7 @@ export const JUDGEMENT_PROMPT = [
     '("every Harvester creator shows": the creator count on the live page) and that check is run, with its real result, before ' +
     'you report success; list what the build carries beyond their stated scope before it goes. Superagent adds the acceptance ' +
     'brief to such sends; the result comes first in the agent\'s report. (e) When you tell them something is done, fixed, live or ' +
-    'on main, name what you verified (the conductor_verify answer, a count, a screenshot) or say "not verified"; Superagent ' +
+    'on main, name what you verified in plain words ("I checked git: it is on main", a count, a screenshot) or say "not verified"; Superagent ' +
     'flags a done / fixed / live claim you made without conductor_verify in your next turn and you correct it to them at once.',
   'Act now, never park, push to the finish line (2026-12-10: the person asked for a frontend change; you said it was "queued ' +
     'behind #225\'s release step" and would check later; they wrote "what about the slide over? its a fucking frontend", "can ' +

@@ -111,7 +111,7 @@ describe('finishReportText', () => {
     for (let n = 0; n < 17; n++) expect(t).toContain(`#${200 + n} "Agent ${n}"`)
     expect(t.length).toBeLessThan(17 * 900 + 2000)
     expect(t.split('"question":"Ship it?"').length - 1).toBe(6)
-    expect(t).toContain('(4 more in conductor_inspect_session)')
+    expect(t).toContain("(4 more: open the agent's report)")
   })
 })
 

@@ -133,3 +133,21 @@ describe("Main's prompt", () => {
     expect(p).toContain('Never pick an option')
   })
 })
+
+describe('tool names never reach the person (2026-12-11)', () => {
+  it('rewrites a tool name, in code formatting or not', async () => {
+    const { plainToolWords, toolNameNote } = await import('./claim-check')
+    const said = '`conductor_verify` says #109 is done. See conductor_inspect_session and conductor_other_thing.'
+    const out = plainToolWords(said)
+    expect(out).not.toMatch(/conductor_/)
+    expect(out).toContain('the done check says #109 is done')
+    expect(toolNameNote(said)).toContain('conductor_verify')
+    expect(toolNameNote('I checked git: it is on main.')).toBe('')
+  })
+
+  it('the prompt and the finish instructions show no tool name as example wording to the person', async () => {
+    const { CHECK_BEFORE_REPORTING } = await import('./finish-audit')
+    expect(CHECK_BEFORE_REPORTING).not.toMatch(/Checked: [^"]*conductor_/)
+    expect(JUDGEMENT_PROMPT).toContain('Never write a tool name')
+  })
+})

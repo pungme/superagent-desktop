@@ -206,7 +206,7 @@ export function finishReportText(items: FinishItem[]): string {
       lines.push('Screenshots:')
       for (const p of imgs) lines.push(`![${label(i).replace(/"/g, '')}](${p})`)
       if (i.images.length > imgs.length)
-        lines.push(`(${i.images.length - imgs.length} more in conductor_inspect_session)`)
+        lines.push(`(${i.images.length - imgs.length} more: open the agent's report)`)
     }
     const audit = auditText(auditFinish(i.reply, i.images, i.imageFacts, i.tools))
     if (audit) lines.push(audit)

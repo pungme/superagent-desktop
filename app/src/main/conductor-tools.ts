@@ -3957,7 +3957,7 @@ export function noteClaims(chatId: string, text: string, now = Date.now()): stri
   const fresh = new Set(
     [...(verifiedAt.get(chatId) ?? [])].filter(([, t]) => now - t < VERIFIED_FOR_MS).map(([k]) => k)
   )
-  const note = unverifiedNote(text, fresh, fresh.has('*'))
+  const note = [unverifiedNote(text, fresh, fresh.has('*')), toolNameNote(text)].filter(Boolean).join('\n\n')
   if (note) claimNotes.set(chatId, note)
   else claimNotes.delete(chatId)
   return note
@@ -5989,7 +5989,7 @@ import {
   overlappingDecisions,
   withPersonWords
 } from '../shared/person-words'
-import { refKey, unverifiedNote } from '../shared/claim-check'
+import { refKey, toolNameNote, unverifiedNote } from '../shared/claim-check'
 import { DO_IT_YOURSELF_RULE } from '../shared/do-it-yourself'
 import { ESCALATION_NOTE, actNote, escalationIn, offerNote, pushForwardNote } from '../shared/act-now'
 

@@ -1,3 +1,4 @@
+import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
 import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
@@ -2200,9 +2201,12 @@ const MessageRow = memo(function MessageRow({
   cwd,
   answersTo,
   workspaceId,
-  chatId
+  chatId,
+  plain
 }: {
   workspaceId?: string
+  /** The Conductor's own chat: tool names never show (plainToolWords). */
+  plain?: boolean
   /** The chat this row is in: an ask block is one question across its copies (lib/ask-views.ts). */
   chatId?: string
   msg: ChatMessage
@@ -2248,9 +2252,15 @@ const MessageRow = memo(function MessageRow({
   const segments = useMemo(
     () =>
       isAssistant
-        ? liftAskImages(splitAssistant(withoutAgentNudge(answering ? answering.rest : said)))
+        ? liftAskImages(
+            splitAssistant(
+              withoutAgentNudge(
+                plain ? plainToolWords(answering ? answering.rest : said) : answering ? answering.rest : said
+              )
+            )
+          )
         : null,
-    [isAssistant, said, answering]
+    [isAssistant, said, answering, plain]
   )
   // The /loop skill appends a mechanical reminder ("run sleep as your last
   // action…") to every round's prompt, in the same plain-text bubble as
@@ -6856,6 +6866,7 @@ export const EasyChat = memo(function EasyChat({
           answersTo={answersTo}
           workspaceId={workspaceId}
           chatId={chatId}
+          plain={conductorMain}
         />
       )
     }

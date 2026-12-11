@@ -74,6 +74,46 @@ export function unverifiedNote(
   return (
     'CHECK YOUR LAST MESSAGE: it said work was done, fixed, live or on main without a conductor_verify call for it in that turn:\n' +
     [...new Set(lines)].slice(0, 5).join('\n') +
-    '\nCall conductor_verify now. If what it says differs from what you told the person, correct it to them in one line first ("I said #N was live; it is not: …"). When you report something verified, name what you verified (the conductor_verify answer, the count, the screenshot); when you did not verify it, say "not verified".'
+    '\nCall conductor_verify now. If what it says differs from what you told the person, correct it to them in one line first ("I said #N was live; it is not: …"). When you report something verified, name what you verified in plain words ("I checked git", "the done check passed", the count, the screenshot), never a tool name; when you did not verify it, say "not verified".'
   )
+}
+
+/** Tool names are internals: `conductor_verify`, `inspect`-style calls never belong in a message to the person. */
+const TOOL_NAME = /\bconductor_[a-z][a-z_]*\b/g
+
+export function toolNamesIn(text: string): string[] {
+  return [...new Set(text.match(TOOL_NAME) ?? [])]
+}
+
+/** A correction for Main when its message to the person named a tool; '' when clean. */
+export function toolNameNote(text: string): string {
+  const names = toolNamesIn(text)
+  if (!names.length) return ''
+  return (
+    `CHECK YOUR LAST MESSAGE: it named an internal tool (${names.join(', ')}) to the person. They never see tool names. ` +
+    'Say the same thing in plain words ("the done check", "I checked git"), and do not repeat the tool name.'
+  )
+}
+
+const PLAIN: Record<string, string> = {
+  conductor_verify: 'the done check',
+  conductor_inspect_session: "the agent's report",
+  conductor_recall: 'the earlier messages',
+  conductor_send_to_session: 'a message to the agent',
+  conductor_spawn_session: 'a new agent',
+  conductor_promise: 'a reminder',
+  conductor_watch: 'a watch',
+  conductor_tidy: 'the clean-up'
+}
+
+/**
+ * Last line of defence for text shown to the person: a tool name (in code formatting or not) is
+ * replaced by what it means. The prompts say never to write one; this catches the slip.
+ */
+export function plainToolWords(text: string): string {
+  if (!text.includes('conductor_')) return text
+  return text.replace(/`?\bconductor_[a-z][a-z_]*\b`?/g, (m) => {
+    const name = m.replace(/`/g, '')
+    return PLAIN[name] ?? 'an internal check'
+  })
 }
