@@ -6,12 +6,13 @@
 
 <p align="center"><b>A home for your agent.</b></p>
 
-<p align="center">A free, open-source Mac app for <b>Claude Code</b>, <b>OpenAI Codex</b> and <b>Google Antigravity</b>: a desktop GUI where your AI coding agent works next to a real browser it drives, an iOS Simulator in the window, and your iPhone in the loop. One <b>Conductor</b> chat runs a whole team of agents in parallel, each on its own git branch. No API key: it runs on the subscription you already have.</p>
+<p align="center">A free, open-source Mac and Windows app for <b>Claude Code</b>, <b>OpenAI Codex</b> and <b>Google Antigravity</b>: a desktop GUI where your AI coding agent works next to a real browser it drives, an iOS Simulator in the window, and your iPhone in the loop. One <b>Conductor</b> chat runs a whole team of agents in parallel, each on its own git branch. No API key: it runs on the subscription you already have.</p>
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/pungme/superagent-desktop?label=release&color=1c1d1a" alt="Latest release"></a>
   <a href="https://github.com/pungme/superagent-desktop/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpungme%2Fsuperagent-desktop%2Fbadges%2Fdownloads.json" alt="Downloads"></a>
   <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1c1d1a" alt="macOS, Apple Silicon">
+  <img src="https://img.shields.io/badge/Windows-10%20%26%2011-1c1d1a" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/iOS-iPhone%20%26%20iPad-1c1d1a" alt="iPhone and iPad">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c1d1a" alt="MIT licensed"></a>
 </p>
@@ -20,8 +21,9 @@
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><b>⬇ Download for Mac</b></a> ·
+  <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe"><b>⬇ Download for Windows</b></a> ·
   <a href="https://superagent.computer/">Website</a> ·
-  Apple Silicon · free &amp; open source
+  Apple Silicon or Windows 10/11 · free &amp; open source
 </p>
 
 <p align="center">
@@ -425,14 +427,37 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
   in Settings, or [run your own relay](https://github.com/pungme/superagent-relay#self-host)
   (Settings → Phone).
 
+## Platforms
+
+| | macOS (Apple Silicon) | Windows 10 / 11 (64-bit) |
+|---|---|---|
+| Download | `SuperAgent.dmg` | `SuperAgent-Setup.exe` |
+| Signing | Developer ID, notarized by Apple | **Not code-signed yet** |
+| Chats, Conductor, split view, worktrees | ✓ | ✓ |
+| Built-in browser | ✓ | ✓ |
+| Phone pairing (encrypted relay) | ✓ | ✓ |
+| Auto-update | ✓ | ✓ |
+| iOS Simulator in the window | ✓ | Mac only |
+| Apple Mail connection | ✓ | Mac only |
+| Computer use (drive other apps) | ✓ | Mac only |
+
+Linux is not supported.
+
+### Installing on Windows
+
+1. Download [`SuperAgent-Setup.exe`](https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe) from the latest release.
+2. Run it. Because the installer isn't code-signed yet, Windows SmartScreen shows
+   "Windows protected your PC": choose **More info**, then **Run anyway**.
+3. Install and sign in to your agent ([Claude Code](https://claude.com/claude-code), Codex or Antigravity), then add a project folder.
+
 ## What it needs — and what it talks to
 
-- A Mac with Apple Silicon.
+- A Mac with Apple Silicon, or a 64-bit PC with Windows 10 or 11 (see [Platforms](#platforms)).
 - One coding agent, installed and signed in: [Claude Code](https://claude.com/claude-code),
   [Codex](https://github.com/openai/codex) or Antigravity (`agy`). Superagent can
   install them for you on first launch. Your subscription is the only thing it
   runs on: nothing extra to buy, no key to paste.
-- Xcode, only if you want the simulator.
+- Xcode (Mac only), only if you want the simulator.
 - An iPhone with the companion app, only if you want your phone in the loop.
 
 Network, in full: Claude Code's own connection to Anthropic; a check of this
@@ -460,6 +485,10 @@ cd app
 npm install
 npm run dev
 ```
+
+On Windows, use PowerShell or Git Bash with Node 20+ and Git installed; the
+same `npm install` and `npm run dev` work, and `npm run build:win` builds the
+installer into `app/dist`. (The Mac-only native helpers are skipped there.)
 
 `npm test` runs the unit tests, `npm run test:e2e` builds the app and drives it
 with Playwright. Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -519,7 +548,7 @@ No. Everything runs locally. The only traffic is your agent's own connection to
 its provider, update checks, and, if you pair a phone, an encrypted relay.
 
 **Does it work on Windows or Linux?**
-Not yet. It is a Mac app for Apple Silicon.
+Windows 10 and 11, yes: see [Platforms](#platforms) for what is Mac-only for now (the iOS Simulator, Apple Mail, computer use). Linux, not yet.
 
 ## License
 

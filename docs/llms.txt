@@ -6,7 +6,7 @@ Superagent is not a browser-automation framework or a headless cloud sandbox. It
 
 ## Key facts
 
-- Platform: macOS (Apple Silicon)
+- Platform: macOS (Apple Silicon) and Windows 10/11 (64-bit; the installer is not code-signed yet). The iOS Simulator, Apple Mail and computer use are macOS-only for now.
 - Works with: Claude Code, Codex, Antigravity
 - License: MIT, fully open source
 - Repository: https://github.com/pungme/superagent-desktop

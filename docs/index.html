@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Superagent — Free Mac app for Claude Code, Codex, and Antigravity</title>
-  <meta name="description" content="Superagent is a free, open-source Mac app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, isolated git branches, and an iPhone app. No API key." />
+  <title>Superagent — Free Mac and Windows app for Claude Code, Codex, and Antigravity</title>
+  <meta name="description" content="Superagent is a free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, isolated git branches, and an iPhone app. No API key." />
   <link rel="canonical" href="https://superagent.computer/" />
   <link rel="icon" href="logo.png" />
   <link rel="apple-touch-icon" href="logo.png" />
   <meta name="color-scheme" content="light" />
   <meta name="theme-color" content="#ffffff" />
   <meta property="og:title" content="Superagent — A home for your agent." />
-  <meta property="og:description" content="Free, open-source Mac app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, isolated git branches, and an iPhone app. No API key." />
+  <meta property="og:description" content="Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, isolated git branches, and an iPhone app. No API key." />
   <meta property="og:image" content="https://superagent.computer/hero.png" />
   <meta property="og:url" content="https://superagent.computer/" />
   <meta property="og:type" content="website" />
@@ -22,7 +22,7 @@
   <meta property="og:image:height" content="1800" />
   <meta property="og:image:alt" content="Superagent on a Mac: four coding agents working side by side in split view, with a website open in the built-in browser" />
   <meta name="twitter:title" content="Superagent — A home for your agent." />
-  <meta name="twitter:description" content="Free, open-source Mac app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, parallel chats, and an iPhone app. No API key." />
+  <meta name="twitter:description" content="Free, open-source Mac and Windows app for Claude Code, Codex, and Antigravity. A real browser, an iOS Simulator, parallel chats, and an iPhone app. No API key." />
   <meta name="twitter:image" content="https://superagent.computer/hero.png" />
   <meta name="keywords" content="Claude Code GUI, Claude Code desktop app, Codex desktop app, Antigravity, AI coding agent, Mac app, browser automation, iOS Simulator, git worktree, parallel agents" />
   <script type="application/ld+json">
@@ -34,11 +34,11 @@
       "name": "Superagent",
       "alternateName": "スーパーエージェント",
       "url": "https://superagent.computer/",
-      "description": "Superagent is a free, open-source macOS app for Claude Code, OpenAI Codex, and Google Antigravity. It gives your coding agent a real browser, an iOS Simulator in the window, isolated git worktree branches per chat, split view for up to eight agents, scheduled routines, and an end-to-end encrypted iPhone and iPad app.",
+      "description": "Superagent is a free, open-source macOS and Windows app for Claude Code, OpenAI Codex, and Google Antigravity. It gives your coding agent a real browser, an iOS Simulator in the window, isolated git worktree branches per chat, split view for up to eight agents, scheduled routines, and an end-to-end encrypted iPhone and iPad app.",
       "image": "https://superagent.computer/hero.png",
       "screenshot": "https://superagent.computer/hero.png",
       "applicationCategory": "DeveloperApplication",
-      "operatingSystem": "macOS (Apple Silicon)",
+      "operatingSystem": "macOS (Apple Silicon), Windows 10 and 11",
       "offers": {
         "@type": "Offer",
         "price": "0",
@@ -201,7 +201,7 @@
           "name": "Does it work on Windows or Linux?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Not yet. Superagent is built for macOS on Apple Silicon."
+            "text": "Windows, yes. Superagent runs on Windows 10 and 11 (64-bit) with the browser, split view, the Conductor, and the encrypted phone app. The iOS Simulator, Apple Mail, and computer use are Mac-only for now, and the Windows installer isn't code-signed yet. Linux isn't supported."
           }
         }
       ]
@@ -250,6 +250,11 @@
     .pill:hover { background: var(--blue-hover); }
     .pill.alt { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
     .pill.alt:hover { background: var(--blue); color: #fff; }
+    /* Windows download: sits beside the Mac one; on a Windows PC it leads */
+    .pill.win-dl .ph { width: 17px; height: 17px; }
+    .win .pill.win-dl { background: var(--blue); color: #fff; box-shadow: none; order: -1; }
+    .win .pill.win-dl:hover { filter: brightness(1.08); }
+    .win .ctas .pill:not(.win-dl):not(.alt) { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
     .pill .ph { width: 1.05em; height: 1.05em; margin-top: -1px; }
     .pill.sm { font-size: 12px; line-height: 1.33337; letter-spacing: -0.01em; padding: 4px 11px; }
     .pill .apple { font-size: 1.06em; line-height: 1; margin-top: -2px; }
@@ -3590,7 +3595,7 @@
       <a class="hide-sm" href="docs/">Docs</a>
       <a class="hide-sm" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">GitHub</a>
       <a class="hide-sm" href="https://github.com/pungme/superagent-desktop/releases" target="_blank" rel="noopener">Releases</a>
-      <a class="pill sm" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg">Download</a>
+      <a id="nav-dl" class="pill sm" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg">Download</a>
     </div>
   </nav>
 
@@ -3617,6 +3622,7 @@
         <p class="intro">Talk to Main. It starts agents in parallel, each on its own branch, tells you only when it needs you, and lands their work.</p>
         <div class="ctas">
           <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
+          <a class="pill alt win-dl" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v6.7H3zM11.6 4.4L21 3v8.2h-9.4zM3 12.3h7.5V19L3 18zM11.6 12.3H21V21l-9.4-1.3z"/></svg>Download for Windows</a>
           <a class="pill alt" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.75" y="2" width="10.5" height="20" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10.5" y1="18.6" x2="13.5" y2="18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Get the iPhone app</a>
         </div>
         <ul class="agents">
@@ -3634,7 +3640,7 @@
     <section class="statement" id="about">
       <div class="content">
         <p class="big">Your agent can already write code. Superagent gives it a browser, an iPhone to test on, and a workspace where you can see the work.</p>
-        <ul class="spec"><li>Runs locally on Mac</li><li>No account</li><li>Open source</li></ul>
+        <ul class="spec"><li>Runs locally on Mac and Windows</li><li>No account</li><li>Open source</li></ul>
         <div class="ctas">
           <a class="link" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener">Get the iPhone app</a>
           <a class="link" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener">View on GitHub</a>
@@ -3944,11 +3950,13 @@
         <p class="intro how-line">Install it. Open a project. Say what you want, and watch it happen.</p>
         <div class="ctas">
           <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
+          <a class="pill alt win-dl" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v6.7H3zM11.6 4.4L21 3v8.2h-9.4zM3 12.3h7.5V19L3 18zM11.6 12.3H21V21l-9.4-1.3z"/></svg>Download for Windows</a>
           <a class="pill alt" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.75" y="2" width="10.5" height="20" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><line x1="10.5" y1="18.6" x2="13.5" y2="18.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>Get the iPhone app</a>
           <a class="link" href="https://github.com/pungme/superagent-desktop/releases" target="_blank" rel="noopener">All releases</a>
         </div>
         <p class="fine">Works with Claude Code, Codex, and Antigravity.</p>
-        <p class="fine">Free and open source &middot; Apple Silicon &middot; Notarized by Apple &middot; Auto-updates</p>
+        <p class="fine">Free and open source &middot; Mac: Apple Silicon, notarized by Apple &middot; Windows 10 and 11, 64-bit &middot; Auto-updates</p>
+        <p class="fine">The Windows installer isn&rsquo;t code-signed yet, so SmartScreen asks once: choose &ldquo;More info&rdquo;, then &ldquo;Run anyway&rdquo;. The iOS Simulator, Apple Mail, and computer use stay Mac-only for now.</p>
       </div>
     </section>
   </main>
@@ -4852,6 +4860,17 @@
       document.addEventListener("pointerleave", () => { if (near) { near = false; update(); } });
       addEventListener("resize", update, { passive: true });
       update();
+    })();
+  </script>
+  <script>
+    /* On Windows, lead with the Windows installer; everywhere else nothing changes. */
+    (function () {
+      var ua = navigator.userAgent || "";
+      var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+      if (!/Win/i.test(plat) && !/Windows/i.test(ua)) return;
+      document.documentElement.classList.add("win");
+      var n = document.getElementById("nav-dl");
+      if (n) n.href = "https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe";
     })();
   </script>
 </body>

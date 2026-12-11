@@ -294,9 +294,9 @@
       <h3>What you need</h3>
       <table class="t">
         <tbody>
-          <tr><th>A Mac</th><td>Apple Silicon (M1 or later). Intel Macs aren't supported.</td></tr>
+          <tr><th>A Mac or a PC</th><td>A Mac with Apple Silicon (M1 or later; Intel Macs aren't supported), or a 64-bit PC with Windows 10 or 11.</td></tr>
           <tr><th>Claude Code</th><td><b>Required.</b> Installed and signed in. Your Claude subscription is the only thing Superagent runs on &mdash; nothing extra to buy, no key to paste. <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Get Claude Code</a>.</td></tr>
-          <tr><th>Xcode</th><td>Optional. Only if you want the iPhone simulator in the window.</td></tr>
+          <tr><th>Xcode</th><td>Optional, Mac only. Only if you want the iPhone simulator in the window.</td></tr>
           <tr><th>An iPhone</th><td>Optional. Only if you want the companion app in your pocket.</td></tr>
         </tbody>
       </table>
@@ -307,7 +307,8 @@
           Superagent drives it, so if it isn't working there, it won't work here.</li>
         <li><b>Download Superagent.</b> <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg">the .dmg</a>
           &mdash; signed and notarized by Apple, so it opens without arguing.</li>
-        <li><b>Drag it to Applications</b> and open it. macOS will ask once whether you're sure.</li>
+        <li><b>Drag it to Applications</b> and open it. macOS will ask once whether you're sure.
+          <br><b>On Windows,</b> download <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe">the installer (.exe)</a> instead and run it. It isn't code-signed yet, so SmartScreen asks once: choose &ldquo;More info&rdquo;, then &ldquo;Run anyway&rdquo;.</li>
         <li><b>Add a project.</b> Point it at any folder on your disk &mdash; a git repo, a
           website, a pile of documents. It doesn't have to be code.</li>
         <li><b>Say what you want.</b> That's the whole interface.</li>
@@ -709,8 +710,9 @@ npm run dev</code></pre>
           board, a scheduler and a phone in your pocket. The agent can finally do things rather
           than print them.</p></details>
       <details class="qa"><summary>Windows or Linux?</summary>
-        <p>Not today &mdash; it's a Mac app, Apple Silicon, and the simulator is a macOS thing.
-          If cross-platform matters more to you than the browser and the phone, use
+        <p>Windows 10 and 11 (64-bit), yes. The browser, split view, the Conductor and the phone app all work there.
+          The iOS Simulator, Apple Mail and computer use are Mac-only for now, and the Windows installer isn't
+          code-signed yet. Linux isn't supported; if you need it, try
           <a href="https://www.onorca.dev/" target="_blank" rel="noopener">Orca</a>.</p></details>
       <details class="qa"><summary>Can it use agents other than Claude Code?</summary>
         <p>Yes. Claude Code, Codex and Antigravity are supported, and you can switch
