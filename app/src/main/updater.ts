@@ -1,5 +1,7 @@
 import { allowQuit, flushAllTranscripts } from './transcripts'
 import { autoUpdater } from 'electron-updater'
+import { GitHubProvider } from 'electron-updater/out/providers/GitHubProvider'
+import { filterNonVersionEntries } from './update-feed'
 import { BrowserWindow, Notification, app, ipcMain, session } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { appendFileSync } from 'fs'
@@ -93,6 +95,18 @@ const OFFLINE_MARKERS = [
 ]
 function isOfflineError(message: string): boolean {
   return OFFLINE_MARKERS.some((m) => message.includes(m))
+}
+
+// GitHub provider that ignores releases whose tag is not a version (e.g. the
+// "windows-beta" installer host) so they can never become "the newest release".
+class VersionTagsOnlyProvider extends GitHubProvider {
+  // httpRequest is protected in the base class; same signature.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  protected httpRequest(url: any, headers: any, token: any): Promise<string | null> {
+    return super.httpRequest(url, headers, token).then((body) =>
+      body && String(url).endsWith('.atom') ? filterNonVersionEntries(body) : body
+    )
+  }
 }
 
 export function startAutoUpdate(): void {
@@ -254,6 +268,12 @@ export function startAutoUpdate(): void {
   // Only pre-releases when the user asked for them; false is the default and
   // keeps a stable install on the "Latest" line.
   autoUpdater.allowPrerelease = betaUpdatesEnabled()
+  autoUpdater.setFeedURL({
+    provider: 'custom',
+    updateProvider: VersionTagsOnlyProvider,
+    owner: 'pungme',
+    repo: 'superagent-desktop'
+  } as never)
   // Silence was the problem: "Restart to update" doing nothing left no trace at
   // all, so the same report came back release after release with nothing to go
   // on. Log to userData/updater.log — small, local, and the first thing to read
