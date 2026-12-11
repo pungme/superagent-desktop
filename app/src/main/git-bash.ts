@@ -4,15 +4,33 @@
  * (PortableGit, unpacked to <resources>/git by scripts/fetch-git-windows.mjs and
  * electron-builder's win.extraResources), so nobody has to install Git first.
  *
- * Order: a bash the person pointed CLAUDE_CODE_GIT_BASH_PATH at, then the bundled
- * one, then a Git for Windows already on this PC. Pure apart from `exists`, so it is
+ * Order: a bash the person pointed CLAUDE_CODE_GIT_BASH_PATH at, then one inside the
+ * app (bundled, or downloaded on first run into the app data folder: git-download.ts),
+ * then a Git for Windows already on this PC. Pure apart from `exists`, so it is
  * unit-tested on every OS; it only does anything on Windows.
  */
 import { existsSync } from 'fs'
 import { win32 } from 'path'
 import { joinPath } from './platform-shell'
 
-/** Where the installer puts the bundled Git, under the app's resources folder. */
+let downloadedRoot: string | null = null
+/** The folder first-run setup downloads Git into (set once at start-up). */
+export function setDownloadedGitRoot(root: string | null): void {
+  downloadedRoot = root
+}
+export function getDownloadedGitRoot(): string | null {
+  return downloadedRoot
+}
+
+/** Folders of a Git that belongs to the app itself, best first. */
+export function ownGitRoots(resourcesPath: string | undefined): string[] {
+  return [
+    ...(resourcesPath ? [bundledGitRoot(resourcesPath)] : []),
+    ...(downloadedRoot ? [downloadedRoot] : [])
+  ]
+}
+
+/** Where a Git bundled in the installer would sit, under the app's resources folder. */
 export function bundledGitRoot(resourcesPath: string): string {
   return win32.join(resourcesPath, 'git')
 }
@@ -45,7 +63,7 @@ export function findGitBash(
 ): string | null {
   const own = env.CLAUDE_CODE_GIT_BASH_PATH
   if (own && exists(own)) return own
-  const roots = [...(resourcesPath ? [bundledGitRoot(resourcesPath)] : []), ...installedGitRoots(env)]
+  const roots = [...ownGitRoots(resourcesPath), ...installedGitRoots(env)]
   for (const root of roots) for (const bash of bashIn(root)) if (exists(bash)) return bash
   return null
 }
@@ -64,8 +82,10 @@ export function withGitBash(
   const bash = findGitBash(env, resourcesPath, exists)
   if (!bash) return env
   const next: NodeJS.ProcessEnv = { ...env, CLAUDE_CODE_GIT_BASH_PATH: bash }
-  const cmd = resourcesPath ? win32.join(bundledGitRoot(resourcesPath), 'cmd') : ''
-  if (cmd && exists(win32.join(cmd, 'git.exe'))) {
+  const cmd = ownGitRoots(resourcesPath)
+    .map((r) => win32.join(r, 'cmd'))
+    .find((c) => exists(win32.join(c, 'git.exe')))
+  if (cmd) {
     next.PATH = joinPath([cmd, env.PATH ?? env.Path ?? ''], 'win32')
     delete next.Path
   }

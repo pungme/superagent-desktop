@@ -4,6 +4,7 @@ import { spawn } from 'child_process'
 import { loginShellExec, loginShellExecAsync } from './claude-cli'
 import { installCommand, posixShell } from './platform-shell'
 import { findGitBash } from './git-bash'
+import { ensureGit, gitLine, gitState, onGitState } from './git-download'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 
 /**
@@ -214,12 +215,15 @@ export async function detectEnvironment(): Promise<EnvStatus> {
           }
         }
       }
-      // Claude Code on Windows runs its shell commands in Git Bash. The installer carries
-      // one (git-bash.ts); this only speaks up when neither it nor the PC's own is there.
+      // Claude Code on Windows runs its shell commands in Git Bash. Setup downloads one
+      // when the PC has none (git-download.ts); this shows where that stands.
       if (process.platform === 'win32' && provider === 'claude' && installed && !issue) {
-        if (!findGitBash(process.env, process.resourcesPath))
-          issue =
-            'Claude Code on Windows needs Git for Windows, and this copy of SuperAgent has none. Reinstall SuperAgent from superagent.computer, or install Git from git-scm.com, then choose Check again.'
+        if (!findGitBash(process.env, process.resourcesPath)) {
+          void ensureGit() // starts it, or retries after a failure; shared while running
+          const g = gitState()
+          issue = gitLine(g) || 'Setting up Git for Windows…'
+          if (g.state === 'failed') setupBlocked = true
+        }
       }
       statuses[provider] = { installed, version, loggedIn, issue, setupBlocked }
     })
@@ -254,22 +258,39 @@ export function installProvider(
       resolve({ ok: false, error: `${provider} has no installer for this computer yet.` })
       return
     }
-    const proc = spawn(call.file || posixShell(), call.args, { env: process.env, windowsHide: true })
-    let err = ''
-    proc.stdout.on('data', (d) => onLine(d.toString()))
-    proc.stderr.on('data', (d) => {
-      const t = d.toString()
-      err += t
-      onLine(t)
-    })
-    proc.on('error', (e) => resolve({ ok: false, error: e.message }))
-    proc.on('exit', (code) => {
-      // Force a fresh probe so the onboarding re-check sees the new binary.
-      versionCache = null
-      resolve(
-        code === 0 ? { ok: true } : { ok: false, error: err.slice(-400).trim() || `exited ${code}` }
-      )
-    })
+    void (async () => {
+      if (process.platform === 'win32' && provider === 'claude') {
+        // Claude Code needs Git on Windows: get it first, showing its progress.
+        const off = onGitState((g) => onLine(gitLine(g)))
+        const g = await ensureGit()
+        off()
+        if (g.state === 'failed') {
+          resolve({ ok: false, error: g.error })
+          return
+        }
+      }
+      const proc = spawn(call.file || posixShell(), call.args, {
+        env: process.env,
+        windowsHide: true
+      })
+      let err = ''
+      proc.stdout.on('data', (d) => onLine(d.toString()))
+      proc.stderr.on('data', (d) => {
+        const t = d.toString()
+        err += t
+        onLine(t)
+      })
+      proc.on('error', (e) => resolve({ ok: false, error: e.message }))
+      proc.on('exit', (code) => {
+        // Force a fresh probe so the onboarding re-check sees the new binary.
+        versionCache = null
+        resolve(
+          code === 0
+            ? { ok: true }
+            : { ok: false, error: err.slice(-400).trim() || `exited ${code}` }
+        )
+      })
+    })()
   })
 }
 

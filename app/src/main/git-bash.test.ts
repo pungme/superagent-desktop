@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { bundledGitRoot, findGitBash, installedGitRoots, withGitBash } from './git-bash'
 
 const RES = 'C:\\Users\\Ann\\AppData\\Local\\Programs\\superagent\\resources'
-const has = (...files: string[]) => (p: string) => files.includes(p)
+const has =
+  (...files: string[]) =>
+  (p: string) =>
+    files.includes(p)
 const BUNDLED_BASH = `${RES}\\git\\bin\\bash.exe`
 const BUNDLED_RAW = `${RES}\\git\\usr\\bin\\bash.exe`
 const SYSTEM_BASH = 'C:\\Program Files\\Git\\bin\\bash.exe'
@@ -19,19 +22,29 @@ describe('finding git-bash', () => {
     expect(findGitBash({}, RES, has(BUNDLED_RAW))).toBe(BUNDLED_RAW)
   })
   it('falls back to Git for Windows already on the PC', () => {
-    expect(findGitBash({ ProgramFiles: 'C:\\Program Files' }, RES, has(SYSTEM_BASH))).toBe(SYSTEM_BASH)
+    expect(findGitBash({ ProgramFiles: 'C:\\Program Files' }, RES, has(SYSTEM_BASH))).toBe(
+      SYSTEM_BASH
+    )
     const local = 'D:\\Users\\Ann\\AppData\\Local\\Programs\\Git\\bin\\bash.exe'
-    expect(findGitBash({ LOCALAPPDATA: 'D:\\Users\\Ann\\AppData\\Local' }, RES, has(local))).toBe(local)
+    expect(findGitBash({ LOCALAPPDATA: 'D:\\Users\\Ann\\AppData\\Local' }, RES, has(local))).toBe(
+      local
+    )
   })
   it('finds a Git that is only on PATH', () => {
     const env = { Path: 'C:\\Windows;E:\\tools\\Git\\cmd' }
     expect(installedGitRoots(env)).toContain('E:\\tools\\Git')
-    expect(findGitBash(env, RES, has('E:\\tools\\Git\\bin\\bash.exe'))).toBe('E:\\tools\\Git\\bin\\bash.exe')
+    expect(findGitBash(env, RES, has('E:\\tools\\Git\\bin\\bash.exe'))).toBe(
+      'E:\\tools\\Git\\bin\\bash.exe'
+    )
   })
   it('keeps a CLAUDE_CODE_GIT_BASH_PATH that exists, and ignores one that does not', () => {
     const mine = 'Z:\\mybash\\bash.exe'
-    expect(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: mine }, RES, has(mine, BUNDLED_BASH))).toBe(mine)
-    expect(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: mine }, RES, has(BUNDLED_BASH))).toBe(BUNDLED_BASH)
+    expect(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: mine }, RES, has(mine, BUNDLED_BASH))).toBe(
+      mine
+    )
+    expect(findGitBash({ CLAUDE_CODE_GIT_BASH_PATH: mine }, RES, has(BUNDLED_BASH))).toBe(
+      BUNDLED_BASH
+    )
   })
   it('is null when there is no Git anywhere', () => {
     expect(findGitBash({}, RES, () => false)).toBeNull()
@@ -52,9 +65,14 @@ describe('handing Git to agents', () => {
     expect(withGitBash(once, RES, 'win32', exists).PATH).toBe(once.PATH)
   })
   it('only sets the bash for a Git the person installed (nothing bundled)', () => {
-    const env = withGitBash({ Path: 'C:\\Windows' }, RES, 'win32', has(SYSTEM_BASH, ))
+    const env = withGitBash({ Path: 'C:\\Windows' }, RES, 'win32', has(SYSTEM_BASH))
     expect(env.CLAUDE_CODE_GIT_BASH_PATH).toBeUndefined()
-    const sys = withGitBash({ Path: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' }, RES, 'win32', has(SYSTEM_BASH))
+    const sys = withGitBash(
+      { Path: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+      RES,
+      'win32',
+      has(SYSTEM_BASH)
+    )
     expect(sys.CLAUDE_CODE_GIT_BASH_PATH).toBe(SYSTEM_BASH)
     expect(sys.Path).toBe('C:\\Windows')
   })

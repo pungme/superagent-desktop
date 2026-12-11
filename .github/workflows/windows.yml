@@ -59,12 +59,16 @@ jobs:
         continue-on-error: true
         run: npx playwright test e2e/onboarding.spec.ts e2e/onboarding-frame.spec.ts e2e/conductor-focus.spec.ts e2e/link-open.spec.ts
 
+      - name: First-run Git download (real network, real PortableGit)
+        # The code setup runs when a PC has no Git: download, SHA-256, unpack, bash starts.
+        run: npx vitest run src/main/git-download-real.test.ts
+        env:
+          REAL_GIT_DOWNLOAD: "1"
+
       - name: Build the installer
         # Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set (a code-signing
         # certificate); unsigned otherwise, which SmartScreen warns about.
-        run: |
-          node scripts/fetch-git-windows.mjs
-          node scripts/win-build.mjs
+        run: node scripts/win-build.mjs
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
@@ -86,12 +90,10 @@ jobs:
           if (-not (Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter SuperAgent.exe | Select-Object -First 1).FullName }
           if (-not $exe) { throw 'SuperAgent.exe was not installed' }
           Write-Host "installed: $exe"
-          # Git is inside the install: bash.exe is there and runs, with no Git installed by hand.
-          $bash = Join-Path (Split-Path $exe) 'resources\git\bin\bash.exe'
-          if (-not (Test-Path $bash)) { throw "bundled git-bash missing: $bash" }
-          $said = & $bash -c 'echo bundled-bash-ok'
-          if ($said -ne 'bundled-bash-ok') { throw "bundled bash did not run: $said" }
-          Write-Host "bundled git-bash runs: $bash"
+          # No Git inside the installer (first-run setup downloads it); the size is the point.
+          $size = [math]::Round((Get-Item $setup).Length / 1MB, 1)
+          Write-Host "installer size: $size MB"
+          if (Test-Path (Join-Path (Split-Path $exe) 'resources\git')) { throw 'Git is bundled in the installer again' }
           $p = Start-Process -FilePath $exe -PassThru
           Start-Sleep -Seconds 25
           if ($p.HasExited) { throw "SuperAgent exited with code $($p.ExitCode)" }

@@ -70,6 +70,20 @@ const COPY: Record<AgentProvider, { plan: string; manual: string }> = {
   }
 }
 
+/** A thin bar for a line that carries a percentage ("Downloading Git for Windows… 34%"). */
+function PercentBar({ text }: { text: string }): React.JSX.Element | null {
+  const m = /(\d{1,3})%/.exec(text)
+  if (!m) return null
+  return (
+    <progress
+      className="onboarding-progress"
+      value={Math.min(100, Number(m[1]))}
+      max={100}
+      style={{ display: 'block', width: '100%', height: 4, marginTop: 4 }}
+    />
+  )
+}
+
 /** What a row is in the middle of, in the words shown under its name. */
 type Busy = { provider: AgentProvider; what: 'install' | 'signin'; line: string }
 
@@ -152,6 +166,22 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
       setBusy(null)
     }
   }
+
+  // Windows: Git downloads by itself in the background. Look again until it has landed,
+  // so the person clicks nothing (a failure stops the polling; Check again retries).
+  const gettingGit = /^(Downloading|Setting up) Git for Windows/.test(env?.claude?.issue ?? '')
+  useEffect(() => {
+    if (!gettingGit) return
+    const t = setInterval(
+      () =>
+        void window.cove
+          .envDetect()
+          .then(setEnv)
+          .catch(() => undefined),
+      5000
+    )
+    return () => clearInterval(t)
+  }, [gettingGit])
 
   const next = (): void => {
     if (afterAgents() === 'done') onDone()
@@ -293,11 +323,13 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                     <span className="onboarding-agent-plan busy">
                       <span className="onboarding-spinner" />
                       {mine.what === 'install' ? `Installing… ${mine.line}` : mine.line}
+                      <PercentBar text={mine.line} />
                     </span>
                   ) : (
                     <span className="onboarding-agent-plan">
                       {COPY[provider].plan}
                       <br />
+                      <PercentBar text={status?.issue ?? ''} />
                       {(status?.issue && shortIssue(status.issue)) ||
                         (!status
                           ? 'Could not check this agent.'
