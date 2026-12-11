@@ -13,6 +13,7 @@ import { useWireSnap } from '../lib/wire-snap'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ConductorState } from '../../../preload'
 import { AgentIcon } from './AgentIcon'
+import { AGENT_REF_MIME, agentChip, setDraggedAgent } from '../lib/agent-chips'
 import { AgentRef, refColumn } from './AgentRef'
 import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
@@ -1141,23 +1142,36 @@ export function ConductorPanel({
       setGroupMenu({ kind: 'card', s, x: e.clientX, y: e.clientY, running })
     }
   // A card's row is a drag source onto a group header (or a state header: out of its group).
+  // It also carries the agent's chip for the Conductor's message box (lib/agent-chips), so a closed
+  // agent drags too: onto the box only, never into a group.
   const dragProps = (
     s: ConductorSession
-  ): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } =>
-    s.status === 'closed'
-      ? {}
-      : {
-          draggable: true,
-          onDragStart: (e) => {
-            e.dataTransfer.setData('application/x-superagent-agent', s.chatId)
-            e.dataTransfer.effectAllowed = 'move'
-            setDragging(s.chatId)
-          },
-          onDragEnd: () => {
-            setDragging(null)
-            setDropOver(null)
-          }
+  ): React.HTMLAttributes<HTMLElement> & { draggable?: boolean } => {
+    const chip = agentChip(s)
+    if (s.status === 'closed' && !chip) return {}
+    return {
+      draggable: true,
+      onDragStart: (e) => {
+        if (chip) e.dataTransfer.setData(AGENT_REF_MIME, JSON.stringify(chip))
+        setDraggedAgent(chip)
+        // A card in hand: no peek or toolbar popping up over where it is going.
+        rowPeek.clear()
+        hover.clear()
+        if (s.status === 'closed') {
+          e.dataTransfer.effectAllowed = 'copy'
+          return
         }
+        e.dataTransfer.setData('application/x-superagent-agent', s.chatId)
+        e.dataTransfer.effectAllowed = 'copyMove'
+        setDragging(s.chatId)
+      },
+      onDragEnd: () => {
+        setDraggedAgent(null)
+        setDragging(null)
+        setDropOver(null)
+      }
+    }
+  }
   // Where a dragged card may land: any other custom group, or a state header when it is in one.
   const dropFor =
     (sec: ListSection): ((chatId: string) => boolean) =>

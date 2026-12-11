@@ -155,6 +155,7 @@ import {
   registerMention,
   type MentionMap
 } from '../lib/mention-pills'
+import { AGENT_REF_MIME, draggedAgent, insertChip, type AgentChip } from '../lib/agent-chips'
 import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
 import type { LoginOffer } from '../../../preload'
@@ -2939,6 +2940,11 @@ export const EasyChat = memo(function EasyChat({
   // can retire the right task.
   const pollTargets = useRef(new Map<string, string>())
   const [dragOver, setDragOver] = useState(false)
+  // An agent card from the list is in hand (lit only on the Conductor's Main): 'ready' anywhere
+  // in the window, 'over' while it is above this chat, where a drop puts its chip in the box.
+  const [agentDrag, setAgentDrag] = useState<{ chip: AgentChip | null; over: boolean } | null>(null)
+  const conductorMainRef = useRef(conductorMain)
+  conductorMainRef.current = conductorMain
   // A thumbnail was clicked — show it full-size in a dismissible overlay. The lock
   // hides the native browser view while it's open (a WebContentsView isn't part of
   // the DOM, so it would otherwise draw straight over the HTML lightbox).
@@ -3722,7 +3728,32 @@ export const EasyChat = memo(function EasyChat({
     }
   }
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // An agent card dropped on the Conductor: its chip goes in the box at the caret (or the end),
+  // to be talked about ("what is this one doing?"). Never sent by itself.
+  const dropAgent = (chip: AgentChip): void => {
+    const el = inputRef.current
+    const at = el && document.activeElement === el ? el.selectionStart : input.length
+    mentionMap.set(chip.label, chip.sent)
+    const next = insertChip(input, at, chip.label)
+    caretAfterRef.current = next.caret
+    setInput(next.text)
+    setMentionQuery(null)
+    autoResize()
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }
   const onDrop = (e: React.DragEvent): void => {
+    const agent = conductorMain ? e.dataTransfer?.getData(AGENT_REF_MIME) : ''
+    if (agent) {
+      e.preventDefault()
+      setAgentDrag(null)
+      try {
+        const chip = JSON.parse(agent) as AgentChip
+        if (chip?.label && chip.sent) dropAgent(chip)
+      } catch {
+        // Not ours after all: nothing to drop.
+      }
+      return
+    }
     // A card dragged out of Todo: put what it says in the composer rather than
     // sending it. The panel's own "work on this" sends immediately, which is
     // right when the card is the whole instruction and wrong when you want to
@@ -3750,20 +3781,32 @@ export const EasyChat = memo(function EasyChat({
       const carrying =
         !!e.dataTransfer?.types.includes('Files') || !!e.dataTransfer?.types.includes(CARD_MIME)
       setDragOver(!!overChat && carrying)
+      if (conductorMainRef.current && e.dataTransfer?.types.includes(AGENT_REF_MIME)) {
+        const over = !!overChat
+        setAgentDrag((d) => (d && d.over === over ? d : { chip: draggedAgent(), over }))
+      }
     }
-    const clear = (): void => setDragOver(false)
+    const clear = (): void => {
+      setDragOver(false)
+      setAgentDrag(null)
+    }
     const onLeave = (e: DragEvent): void => {
-      if (e.relatedTarget === null) setDragOver(false) // pointer left the window
+      if (e.relatedTarget === null) {
+        setDragOver(false) // pointer left the window
+        setAgentDrag((d) => (d ? { ...d, over: false } : d))
+      }
     }
-    window.addEventListener('dragover', onOver)
-    window.addEventListener('drop', clear)
-    window.addEventListener('dragend', clear)
-    window.addEventListener('dragleave', onLeave)
+    // Capture: the agents list stops its own dragover (a card over a group header), and the hint
+    // must still hear it.
+    window.addEventListener('dragover', onOver, true)
+    window.addEventListener('drop', clear, true)
+    window.addEventListener('dragend', clear, true)
+    window.addEventListener('dragleave', onLeave, true)
     return () => {
-      window.removeEventListener('dragover', onOver)
-      window.removeEventListener('drop', clear)
-      window.removeEventListener('dragend', clear)
-      window.removeEventListener('dragleave', onLeave)
+      window.removeEventListener('dragover', onOver, true)
+      window.removeEventListener('drop', clear, true)
+      window.removeEventListener('dragend', clear, true)
+      window.removeEventListener('dragleave', onLeave, true)
     }
   }, [])
 
@@ -7735,13 +7778,19 @@ export const EasyChat = memo(function EasyChat({
   return (
     <div
       ref={chatRef}
-      className={`easy-chat ${dragOver ? 'drag-over' : ''} ${narrowComposer ? 'narrow' : ''}`}
+      className={`easy-chat ${dragOver ? 'drag-over' : ''} ${narrowComposer ? 'narrow' : ''}${
+        agentDrag ? ` agent-drag${agentDrag.over ? ' agent-drag-over' : ''}` : ''
+      }`}
       data-chat-view={chatId}
       data-conductor-main={conductorMain ? '' : undefined}
       onDragOver={(e) => {
         // Allow the drop (default would block it); the window effect shows the hint.
         if (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes(CARD_MIME))
           e.preventDefault()
+        else if (conductorMain && e.dataTransfer.types.includes(AGENT_REF_MIME)) {
+          e.preventDefault()
+          e.dataTransfer.dropEffect = 'copy'
+        }
       }}
       onDrop={onDrop}
     >
@@ -8471,6 +8520,12 @@ export const EasyChat = memo(function EasyChat({
           </div>
         )}
         <div className="easy-input-box">
+          {agentDrag && (
+            <div className="easy-agent-drop" data-testid="agent-drop-hint" aria-hidden="true">
+              <span>{agentDrag.over ? 'Drop to mention' : 'Drop on the chat to mention'}</span>
+              <b>{agentDrag.chip?.label ?? 'this agent'}</b>
+            </div>
+          )}
           {/* Narrow (a split window, a column beside a page): the chat's
               settings are this logo at the front of the box, not a line of
               their own under it. Pressing it lays them out below. */}
@@ -8686,7 +8741,11 @@ export const EasyChat = memo(function EasyChat({
             <div ref={mirrorRef} className="easy-input-mirror" aria-hidden="true">
               {pillRuns.map((r, i) =>
                 r.pill ? (
-                  <span key={i} className="easy-input-pill">
+                  <span
+                    key={i}
+                    className={`easy-input-pill${r.agent ? ' agent' : ''}`}
+                    data-testid={r.agent ? 'agent-chip' : undefined}
+                  >
                     {r.text}
                   </span>
                 ) : (

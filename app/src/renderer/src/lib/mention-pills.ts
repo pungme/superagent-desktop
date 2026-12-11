@@ -11,8 +11,41 @@
  * the drawing never disagree about where anything is.
  */
 
-/** token (without the @) → the full path it stands for. */
+/**
+ * token (without the @) → the full path it stands for. A key with a space in it is a chip held as
+ * its literal text (an agent dropped on the Conductor's box, lib/agent-chips): it has no @, is
+ * matched as written and is replaced by its value when sent.
+ */
 export type MentionMap = Map<string, string>
+
+const literalKeys = (map: MentionMap): string[] =>
+  [...map.keys()].filter((k) => /\s/.test(k)).sort((a, b) => b.length - a.length)
+
+/** Where each literal chip stands in the text: [start, end) ranges, in order, never overlapping. */
+function literalRanges(text: string, map: MentionMap): Array<[number, number, string]> {
+  const out: Array<[number, number, string]> = []
+  for (const key of literalKeys(map)) {
+    for (let i = text.indexOf(key); i !== -1; i = text.indexOf(key, i + key.length)) {
+      const end = i + key.length
+      if (out.some(([a, b]) => i < b && end > a)) continue
+      out.push([i, end, key])
+    }
+  }
+  return out.sort((a, b) => a[0] - b[0])
+}
+
+/** Put each literal chip's value in its place (before the @tokens are expanded). */
+function expandLiterals(text: string, map: MentionMap): string {
+  const ranges = literalRanges(text, map)
+  if (ranges.length === 0) return text
+  let out = ''
+  let last = 0
+  for (const [a, b, key] of ranges) {
+    out += text.slice(last, a) + map.get(key)
+    last = b
+  }
+  return out + text.slice(last)
+}
 
 const isAbsolute = (p: string): boolean => /^[~/]/.test(p)
 
@@ -72,28 +105,47 @@ const TOKEN = /(^|\s)@(\S+?)([.,;:!?)\]]*)(?=\s|$)/g
 /** Put each token's full path back, for the message that is actually sent. */
 export function expandMentions(text: string, map: MentionMap): string {
   if (map.size === 0) return text
-  return text.replace(TOKEN, (whole, pre: string, token: string, tail: string) => {
-    const path = map.get(token)
-    return path === undefined ? whole : `${pre}@${path}${tail}`
-  })
+  return expandLiterals(text, map).replace(
+    TOKEN,
+    (whole, pre: string, token: string, tail: string) => {
+      const path = map.get(token)
+      return path === undefined ? whole : `${pre}@${path}${tail}`
+    }
+  )
 }
 
 export interface PillSegment {
   text: string
   pill: boolean
+  /** A dropped agent's chip rather than an @file. */
+  agent?: boolean
 }
 
 /** The text cut into plain runs and pills — same characters, in order. */
 export function pillSegments(text: string, map: MentionMap): PillSegment[] {
   const out: PillSegment[] = []
-  let last = 0
+  const ranges: Array<[number, number, boolean]> = literalRanges(text, map).map(([a, b]) => [
+    a,
+    b,
+    true
+  ])
   TOKEN.lastIndex = 0
   for (let m = TOKEN.exec(text); m; m = TOKEN.exec(text)) {
     if (!map.has(m[2])) continue
     const start = m.index + m[1].length
     const end = start + 1 + m[2].length
+    if (ranges.some(([a, b]) => start < b && end > a)) continue
+    ranges.push([start, end, false])
+  }
+  ranges.sort((x, y) => x[0] - y[0])
+  let last = 0
+  for (const [start, end, literal] of ranges) {
     if (start > last) out.push({ text: text.slice(last, start), pill: false })
-    out.push({ text: text.slice(start, end), pill: true })
+    out.push(
+      literal
+        ? { text: text.slice(start, end), pill: true, agent: true }
+        : { text: text.slice(start, end), pill: true }
+    )
     last = end
   }
   if (last < text.length) out.push({ text: text.slice(last), pill: false })
@@ -106,7 +158,12 @@ export function pillSegments(text: string, map: MentionMap): PillSegment[] {
  * mention of anything.
  */
 export function pillBefore(text: string, caret: number, map: MentionMap): number | null {
-  const m = /(^|\s)@(\S+)$/.exec(text.slice(0, caret))
+  const head = text.slice(0, caret)
+  // A whole agent chip right before the caret.
+  for (const key of literalKeys(map)) {
+    if (head.endsWith(key)) return caret - key.length
+  }
+  const m = /(^|\s)@(\S+)$/.exec(head)
   if (!m || !map.has(m[2])) return null
   return m.index + m[1].length
 }

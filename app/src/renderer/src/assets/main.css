@@ -22396,3 +22396,63 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .sidebar-light-projects .sidebar-flat-add {
   flex: 1;
 }
+
+/* An agent card in hand over the Conductor (lib/agent-chips): the message box is where it lands.
+   Ready: a quiet accent ring says where to go. Over the chat: the box lights, and a label above
+   it names the agent. The chip itself is a mention pill with an accent tint. */
+.easy-chat.agent-drag .easy-input {
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent);
+  transition:
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+.easy-chat.agent-drag-over .easy-input {
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.easy-agent-drop {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px);
+  transform: translate(-50%, 2px);
+  z-index: 9;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--card, var(--bg-content));
+  color: var(--text-secondary);
+  box-shadow:
+    0 0 0 0.5px var(--border-strong),
+    0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0.9;
+  transition:
+    transform 0.15s ease,
+    opacity 0.15s ease;
+}
+.easy-chat.agent-drag-over .easy-agent-drop {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  transform: translate(-50%, 0);
+  opacity: 1;
+}
+.easy-agent-drop {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: calc(100% - 24px);
+}
+.easy-agent-drop b {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.easy-input-pill.agent {
+  background: var(--accent-soft);
+  box-shadow:
+    0 0 0 2px var(--accent-soft),
+    0 0 0 2.5px color-mix(in srgb, var(--accent) 40%, transparent);
+}
