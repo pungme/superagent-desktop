@@ -2692,7 +2692,8 @@ export function watchConductor(
           const an = [
             actNote(joined, turnTools.get(chatId) ?? []),
             offerNote(joined, allTools.get(chatId) ?? []),
-            pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId))
+            pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId)),
+            unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId))
           ]
             .filter(Boolean)
             .join('\n\n')
@@ -6005,6 +6006,7 @@ import {
   escalationIn,
   offerNote,
   pushForwardNote,
+  unjudgedNote,
   releaseOrderIn,
   releaseOrderNote
 } from '../shared/act-now'

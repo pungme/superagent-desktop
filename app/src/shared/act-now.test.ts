@@ -134,3 +134,23 @@ describe('a release order is followed now, with the newest kind (2026-12-11)', (
     expect(JUDGEMENT_PROMPT).toMatch(/NEWEST words win/)
   })
 })
+
+import { unjudgedNote } from './act-now'
+describe('the Conductor judges before it forwards (boss, 2026-12-11)', () => {
+  const said = '#112 finished the book. It is 133 pages. Screenshots attached.'
+  it('a finish answer with no look at the work is sent back to be judged', () => {
+    expect(unjudgedNote(said, [], true)).toMatch(/NOT JUDGED/)
+    expect(unjudgedNote(said, [], true)).toMatch(/That's on me/)
+  })
+  it('fine after a done check, a read of the pictures or a send-back; quiet and non-finish turns are fine', () => {
+    expect(unjudgedNote(said, ['mcp__x__conductor_verify'], true)).toBe('')
+    expect(unjudgedNote(said, ['Read'], true)).toBe('')
+    expect(unjudgedNote(said, ['mcp__x__conductor_send_to_session'], true)).toBe('')
+    expect(unjudgedNote('[quiet]', [], true)).toBe('')
+    expect(unjudgedNote(said, [], false)).toBe('')
+  })
+  it('the prompt carries the boss rule', () => {
+    expect(JUDGEMENT_PROMPT).toMatch(/boss, not the messenger/)
+    expect(JUDGEMENT_PROMPT).toMatch(/Never forward a report you have not judged/)
+  })
+})

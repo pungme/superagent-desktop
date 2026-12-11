@@ -111,6 +111,24 @@ export function pushForwardNote(text: string, tools: string[], wasFinish: boolea
   return 'YOUR FINISH REPORT ONLY REPORTED: that turn ended with no next step done and no ask. After an agent finishes, a turn ends with the NEXT step already done or asked: verify (conductor_verify, open the screenshots), route a fix back to the agent, or ask the person for the go to land or release, now, with an ask block. Landing on main, a release, a deploy, anything destructive, mail and ticket changes stay ask-first, but you ask immediately. For Ready to check agents with nothing pending from the person, say what is left and do what can be done now. Do that now, then say in the report what you did.'
 }
 
+/**
+ * The Conductor is the boss, not the messenger (2026-12-11, the person with another project's Conductor
+ * as the model: "133 pages? are you insane?" -> "You're right, that's on me… the book grew from 103 to
+ * 133 pages… I'm sending #112 back to cut it hard"). A turn that answers a `[Superagent] Finished:`
+ * message must have LOOKED at the result (done check, the agent's session, a picture, a review) before
+ * it tells the person anything; a report forwarded unjudged is sent back to be judged.
+ */
+const JUDGING_TOOLS =
+  /(?:conductor_(?:verify|inspect_session|review|recall|send_to_session|spawn_session)|(?:^|__)(?:Read|Bash|Grep)$|browser_screenshot)$/
+
+export function unjudgedNote(text: string, allTools: string[], wasFinish: boolean): string {
+  if (!wasFinish) return ''
+  const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
+  if (!said || /^\[quiet\]/.test(said)) return ''
+  if (allTools.some((t) => JUDGING_TOOLS.test(t))) return ''
+  return "YOU FORWARDED A REPORT YOU HAD NOT JUDGED: that turn answered a finished agent but looked at nothing (no done check, no read of its work or pictures). You are the boss, not the messenger. Now: compare the RESULT with the person's own words (size, scope, quality, what they asked, what the pictures really show), and if it falls short send it back to that agent yourself with the person's words and take the blame in ONE line to the person (\"That's on me: it grew from 103 to 133 pages; I sent #112 back to cut it.\"); if it meets the ask, say in one line what you checked. Never relay a report you have not judged."
+}
+
 /** A reply that ends by offering a read-only or implied step instead of doing it ("if you want, I'll…"). */
 const OFFER =
   /\b(?:if you(?:'d)? (?:want|like|wish|prefer)[^.?!\n]{0,40}\b(?:i['’]?ll|i can|i could|i will)\b|(?:do you )?want me to\b|shall i\b|should i\b|would you like me to\b|let me know if you(?:'d)? like|i can (?:have|get|ask|start|send)\b[^.?!\n]{0,60}\b(?:if you|, if))/i
