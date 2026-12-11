@@ -474,3 +474,12 @@
 .cr-sub .cr-gone + .cr-img-dot {
   margin-left: 0;
 }
+
+/* The summary lines up with the title. The title has a full-width line of its own (above), so
+   its left edge is the card's, not the icon's right edge: the 30px offset these lines kept from
+   when the title sat beside the icon pushed them under nothing (2026-12-11, "why there's an
+   indent?" on WD-464's "Reworking…"). */
+.cd-tree.cards.compact .cr-sub,
+.cd-compact-col.slim .cr-state-t {
+  margin-left: 0;
+}
