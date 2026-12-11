@@ -219,15 +219,9 @@
   background: linear-gradient(to bottom, rgba(27, 28, 32, 0), #1b1c20);
 }
 
-/* The calm sidebar's way in: one line and one quiet sentence (QuietConductorStart). */
-.sidebar-quiet-conductor {
-  display: flex;
-  flex-direction: column;
-}
-.sidebar-quiet-conductor .scs-line {
-  margin-bottom: 0;
-}
+/* The empty sidebar keeps every section; each one reads as a quiet invitation (Sidebar.tsx). */
 .sqc-hint {
+  display: block;
   margin: 0 6px 6px;
   padding: 0 10px;
   font-size: 11px;
@@ -235,16 +229,44 @@
   color: var(--text-tertiary);
   opacity: 0.85;
 }
-.sidebar-welcome .sidebar-quiet-conductor {
-  align-items: center;
-  text-align: center;
+.sidebar-empty-line {
+  margin: 2px 6px 4px;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-align: left;
 }
-.sidebar-welcome .sidebar-quiet-conductor .scs-line {
-  margin: 0;
+.sidebar-empty-line:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.sidebar-empty-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: calc(100% - 12px);
+  margin: 4px 6px 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: none;
   color: var(--text-secondary);
-  text-align: center;
+  text-align: left;
 }
-.sidebar-welcome .sqc-hint {
-  margin: 0;
-  padding: 0 4px;
+.sidebar-empty-tile b {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.sidebar-empty-tile span {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+}
+.sidebar-empty-tile:hover {
+  background: var(--hover);
+  border-color: var(--text-tertiary);
 }

@@ -73,25 +73,29 @@ test('empty sidebar is calm, and everything returns with the first project', asy
   writeFileSync(join(pick, 'README.md'), '# demo\n')
   const { app, page } = await launch(data, { COVE_E2E_PICK_FOLDER: pick })
   try {
-    await expect(page.getByTestId('sidebar-welcome')).toBeVisible({ timeout: 20_000 })
-    // A Conductor needs a project, but the way to one is never missing: one quiet line.
-    await expect(page.getByTestId('sidebar-conductor-quiet')).toBeVisible()
-    await expect(page.getByTestId('sidebar-welcome-add')).toBeVisible()
-    await expect(page.getByTestId('sidebar-welcome-chat')).toBeVisible()
-    await expect(page.locator('.sidebar .sidebar-group-title')).toHaveCount(0)
-    await expect(page.getByTestId('sidebar-conductor-empty')).toHaveCount(0)
+    // Nothing yet: every section is there, each a quiet invitation, none a dead end.
+    await expect(page.getByTestId('sidebar-conductor-empty')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('sidebar-conductor-hint')).toHaveCount(0)
+    await expect(page.getByTestId('sidebar-conductor-start')).toBeVisible()
+    await expect(page.getByTestId('sidebar-chats-empty')).toBeVisible()
+    await expect(page.getByTestId('sidebar-add-project')).toBeVisible()
+    for (const t of ['Conductor', 'Chats', 'Projects'])
+      await expect(page.locator('.sidebar .sidebar-group-title', { hasText: t })).toBeVisible()
+    await expect(
+      page.getByTitle('New incognito chat — deleted when it ends, never on your phone')
+    ).toBeVisible()
+    await expect(page.getByTitle('New tab')).toBeVisible()
+    await expect(page.getByTitle('New group')).toBeVisible()
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true })
       for (const w of [1100, 1440])
         for (const d of [false, true]) await shoot(app, page, 'fresh', w, d)
     }
-    // A chat appears: the welcome gives way to Chats.
-    await page.getByTestId('sidebar-welcome-chat').click()
-    await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0, { timeout: 20_000 })
-    await expect(page.locator('.sidebar .sidebar-group-title', { hasText: 'Chats' })).toBeVisible()
-    // No project yet: Projects is one quiet line, not a header (start-box.spec.ts has the rest).
-    await expect(page.getByTestId('sidebar-light-projects')).toBeVisible()
-    await expect(page.getByTestId('sidebar-conductor-quiet')).toBeVisible()
+    // A chat appears: its row replaces the invitation, the rest stays.
+    await page.getByTestId('sidebar-chats-empty').click()
+    await expect(page.getByTestId('sidebar-chats-empty')).toHaveCount(0, { timeout: 20_000 })
+    await expect(page.getByTestId('sidebar-add-project')).toBeVisible()
+    await expect(page.getByTestId('sidebar-conductor-start')).toBeVisible()
     if (SHOTS) {
       await shoot(app, page, 'first-chat', 1440, false)
       await shoot(app, page, 'first-chat', 1440, true)
@@ -115,7 +119,7 @@ test('real data: the populated sidebar', async () => {
     await expect(page.locator('.sidebar .sidebar-group-title').first()).toBeVisible({
       timeout: 30_000
     })
-    await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0)
+    await expect(page.getByTestId('sidebar-add-project')).toHaveCount(0)
     mkdirSync(SHOTS!, { recursive: true })
     for (const w of [1100, 1440])
       for (const d of [false, true]) await shoot(app, page, process.env.SIDEBAR_TAG ?? 'real', w, d)

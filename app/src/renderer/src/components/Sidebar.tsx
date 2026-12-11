@@ -1775,6 +1775,7 @@ function FlatProjects({
   group: ReturnType<typeof useStore.getState>['tree'][number]
 }): React.JSX.Element {
   const addWorkspace = useStore((s) => s.addWorkspace)
+  const noProject = useNoProject()
   const { setNodeRef, isOver, active } = useDroppable({ id: `group:${group.id}` })
   const wanted = Boolean(active) && !String(active?.id ?? '').startsWith('chat:')
   return (
@@ -1786,8 +1787,19 @@ function FlatProjects({
         <WorkspaceRow key={ws.id} ws={ws} index={i} />
       ))}
       {group.workspaces.length === 0 && (
-        <button className="sidebar-flat-add" onClick={() => addWorkspace(group.id)}>
-          + Add a project
+        <button
+          className={noProject ? 'sidebar-empty-tile' : 'sidebar-flat-add'}
+          onClick={() => addWorkspace(group.id)}
+          data-testid="sidebar-add-project"
+        >
+          {noProject ? (
+            <>
+              <b>Add a project</b>
+              <span>A folder on your Mac. Chats, agents and a Conductor work inside it.</span>
+            </>
+          ) : (
+            '+ Add a project'
+          )}
         </button>
       )}
     </div>
@@ -1870,7 +1882,7 @@ const CHATS_SHOWN = 6
  * a second list in the content area, so reaching a chat took two lists. Its
  * header is also where a conversation dragged out of a project lands.
  */
-function ChatsSection({ light = false }: { light?: boolean }): React.JSX.Element {
+function ChatsSection(): React.JSX.Element {
   const [home, setHome] = useState<string | null>(null)
   const loadChats = useStore((s) => s.loadChats)
   useEffect(() => {
@@ -1922,7 +1934,7 @@ function ChatsSection({ light = false }: { light?: boolean }): React.JSX.Element
 
   return (
     <ChatsDropZone>
-      <div className={`sidebar-group-head tabs-head sidebar-chats-head${light ? ' light' : ''}`}>
+      <div className={`sidebar-group-head tabs-head sidebar-chats-head`}>
         <button
           className="sidebar-chats-toggle"
           onClick={toggleCollapsed}
@@ -1962,7 +1974,7 @@ function ChatsSection({ light = false }: { light?: boolean }): React.JSX.Element
             </svg>
           </button>
           <button
-            className={`group-add${light ? ' on-hover' : ''}`}
+            className="group-add"
             title="New incognito chat — deleted when it ends, never on your phone"
             aria-label="New incognito chat"
             data-testid="new-incognito-chat"
@@ -2046,6 +2058,15 @@ function ChatsSection({ light = false }: { light?: boolean }): React.JSX.Element
             </div>
           )
         })}
+      {!collapsed && list.length === 0 && home && (
+        <button
+          className="sidebar-empty-line"
+          data-testid="sidebar-chats-empty"
+          onClick={() => window.dispatchEvent(new CustomEvent('cove:new-chat'))}
+        >
+          + New chat, no project needed
+        </button>
+      )}
       {!collapsed && list.length > CHATS_SHOWN && (
         <button className="sidebar-chats-more" onClick={() => setAll((v) => !v)}>
           {all ? 'Show fewer' : `Show all ${list.length}`}
@@ -2964,6 +2985,14 @@ function ConductorMark(): React.JSX.Element {
  * who has never started one this is a small card, shown until they dismiss it (×) or start one;
  * after that a single quiet "Start Conductor" line, so the way in is still where it lives.
  */
+/** True while there is no project, tab or group to work in yet: the sidebar's sections read as calm invitations. */
+function useNoProject(): boolean {
+  const tree = useStore((s) => s.tree)
+  return tree.every(
+    (g) => (g.name === FLAT_GROUP || g.name === TABS_GROUP) && g.workspaces.length === 0
+  )
+}
+
 function useStartConductor(): {
   start: () => Promise<void>
   busy: boolean
@@ -2995,30 +3024,11 @@ function useStartConductor(): {
   return { start, busy, choosing, setChoosing, projects, activeId }
 }
 
-/**
- * The way to a Conductor in the calm sidebar (no project yet): one quiet line and one short
- * sentence of why it asks for a folder. The click picks the folder and starts the Conductor for it
- * in the same step, so it is never a dead end.
- */
-function QuietConductorStart(): React.JSX.Element {
-  const { start, busy } = useStartConductor()
-  return (
-    <div className="sidebar-quiet-conductor" data-testid="sidebar-conductor-quiet">
-      <button
-        className="scs-line"
-        onClick={() => void start()}
-        disabled={busy}
-        data-testid="sidebar-conductor-start"
-      >
-        + Start a Conductor
-      </button>
-      <span className="sqc-hint">A team of agents for one project: you pick its folder first.</span>
-    </div>
-  )
-}
-
 function ConductorEmpty(): React.JSX.Element {
-  const [card, setCard] = useState(() => conductorHintOpen())
+  const noProject = useNoProject()
+  // With no project yet the hint card is a quiet line and one sentence instead (calm, complete).
+  const [cardOpen, setCard] = useState(() => conductorHintOpen())
+  const card = cardOpen && !noProject
   const { start, busy, choosing, setChoosing, projects, activeId } = useStartConductor()
   const startButton = (cls: string): React.JSX.Element => (
     <button
@@ -3069,7 +3079,14 @@ function ConductorEmpty(): React.JSX.Element {
           {startButton('scs-start')}
         </div>
       ) : (
-        startButton('scs-line')
+        <>
+          {startButton('scs-line')}
+          {noProject && (
+            <span className="sqc-hint">
+              A team of agents for one project: you pick its folder first.
+            </span>
+          )}
+        </>
       )}
       {choosing && (
         <ul className="scs-choose" aria-label="Start a Conductor for">
@@ -3220,67 +3237,6 @@ function ConductorSection(): React.JSX.Element | null {
   )
 }
 
-/**
- * True only for someone who has nothing yet: no project, no tab, no group and no chat anywhere.
- * Null until main has answered, so the full sidebar never flashes first. It turns false the moment
- * anything exists, which brings every section (and its buttons) back in place.
- */
-function useNothingYet(): boolean {
-  const tree = useStore((s) => s.tree)
-  const storeChats = useStore((s) => s.chats)
-  const [all, setAll] = useState<number | null>(null)
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .chatListAll()
-        .then((l) => alive && setAll(l.length))
-        .catch(() => alive && setAll(null))
-    }
-    load()
-    window.addEventListener('cove:workspace-idle', load)
-    const stop = visiblePoll(load, 5000)
-    return () => {
-      alive = false
-      window.removeEventListener('cove:workspace-idle', load)
-      stop()
-    }
-  }, [])
-  const anyChat = Object.values(storeChats).some((l) => l.length > 0)
-  const anyThing = tree.some(
-    (g) => (g.name !== FLAT_GROUP && g.name !== TABS_GROUP) || g.workspaces.length > 0
-  )
-  return all === 0 && !anyChat && !anyThing
-}
-
-/**
- * What the sidebar shows before anything exists: one primary action and one quiet alternative,
- * instead of four empty headers and a row of unlabeled icons.
- */
-function SidebarWelcome({ groupId }: { groupId: string }): React.JSX.Element {
-  const addWorkspace = useStore((s) => s.addWorkspace)
-  return (
-    <div className="sidebar-welcome" data-testid="sidebar-welcome">
-      <button
-        className="sidebar-welcome-primary"
-        data-testid="sidebar-welcome-add"
-        onClick={() => addWorkspace(groupId)}
-      >
-        Add a project
-      </button>
-      <p className="sidebar-welcome-hint">A project is a folder on your Mac.</p>
-      <button
-        className="sidebar-welcome-link"
-        data-testid="sidebar-welcome-chat"
-        onClick={() => window.dispatchEvent(new CustomEvent('cove:new-chat'))}
-      >
-        or start a chat, no project needed
-      </button>
-      <QuietConductorStart />
-    </div>
-  )
-}
-
 export function Sidebar(): React.JSX.Element {
   const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
@@ -3316,14 +3272,6 @@ export function Sidebar(): React.JSX.Element {
   }, [mode])
 
   const [namingGroup, setNamingGroup] = useState(false)
-  const nothingYet = useNothingYet()
-  // Someone with chats but no project, tab or group yet: no Conductor section (it needs a
-  // project), and Projects is one quiet line instead of a header with three icons over nothing.
-  // The moment a project exists the full sidebar is back, unchanged.
-  const light =
-    !nothingYet &&
-    tree.every((g) => (g.name === FLAT_GROUP || g.name === TABS_GROUP) && g.workspaces.length === 0)
-
   const newTab = async (): Promise<void> => {
     // Opening a tab shouldn't require choosing a project type first — that's
     // the whole point of the section.
@@ -3603,44 +3551,13 @@ export function Sidebar(): React.JSX.Element {
               <span className="sidebar-dash-badge">{failedRoutines} failed</span>
             )}
           </button>
-          {nothingYet && <SidebarWelcome groupId={flatGroup.id} />}
-          {!nothingYet && !light && <ConductorSection />}
+          <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
-          {!nothingYet && (
-            <>
-              <SplitsSection />
-              <PinnedShortcuts />
-              <FavoritesSection />
-              <ChatsSection light={light} />
-            </>
-          )}
-          {light && <QuietConductorStart />}
-          {light && (
-            <div className="sidebar-light-projects" data-testid="sidebar-light-projects">
-              <button className="sidebar-flat-add" onClick={() => addWorkspace(flatGroup.id)}>
-                + Add a project
-              </button>
-              <button
-                className="group-add on-hover"
-                title="New tab"
-                aria-label="New tab"
-                onClick={() => void newTab()}
-              >
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                >
-                  <circle cx="8" cy="8" r="6.2" />
-                  <path d="M1.8 8h12.4M8 1.8c1.7 1.8 2.5 3.9 2.5 6.2S9.7 12.4 8 14.2M8 1.8C6.3 3.6 5.5 5.7 5.5 8s.8 4.4 2.5 6.2" />
-                </svg>
-              </button>
-            </div>
-          )}
-          {!nothingYet && !light && (
+          <SplitsSection />
+          <PinnedShortcuts />
+          <FavoritesSection />
+          <ChatsSection />
+          {
             <>
               {/* One section for everything you work in: open tabs first (their
               favicons set them apart), then projects. It used to be two — a
@@ -3722,7 +3639,7 @@ export function Sidebar(): React.JSX.Element {
                 <FlatProjects group={flatGroup} />
               </div>
             </>
-          )}
+          }
         </div>
       </DndContext>
       {namingGroup && (

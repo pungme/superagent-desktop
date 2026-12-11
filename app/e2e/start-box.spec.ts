@@ -77,7 +77,7 @@ type Store = {
 const blank = async (page: Page): Promise<boolean> =>
   (await page.locator('main.content').innerText()).trim().length === 0
 
-test('nothing open shows the box; one chat keeps the sidebar calm', async () => {
+test('nothing open shows the box; one chat keeps every sidebar section', async () => {
   test.setTimeout(180_000)
   const { app, page } = await launch(mkdtempSync(join(tmpdir(), 'cove-sb-data-')))
   try {
@@ -99,14 +99,14 @@ test('nothing open shows the box; one chat keeps the sidebar calm', async () => 
     await expect(page.getByTestId('start-ask')).toBeVisible({ timeout: 20_000 })
     expect(await blank(page)).toBe(false)
 
-    // One chat: Chats is the main thing, no Conductor, Projects is one quiet line.
-    await page.getByTestId('sidebar-welcome-chat').click()
-    await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0, { timeout: 20_000 })
-    await expect(page.getByTestId('sidebar-light-projects')).toBeVisible()
-    await expect(page.getByTestId('sidebar-conductor-empty')).toHaveCount(0)
+    // One chat: every section is still there, each one a quiet invitation (never a dead end).
+    await page.getByTestId('sidebar-chats-empty').click()
+    await expect(page.getByTestId('sidebar-chats-empty')).toHaveCount(0, { timeout: 20_000 })
+    await expect(page.getByTestId('sidebar-add-project')).toBeVisible()
+    await expect(page.getByTestId('sidebar-conductor-empty')).toBeVisible()
     await expect(
       page.locator('.sidebar .sidebar-group-title', { hasText: 'Projects' })
-    ).toHaveCount(0)
+    ).toBeVisible()
     await expect(page.getByTestId('start-screen')).toHaveCount(0)
     await shoot(app, page, 'one-chat')
 
@@ -139,7 +139,7 @@ test('one project: the full sidebar is back', async () => {
     ).toBeVisible({
       timeout: 20_000
     })
-    await expect(page.getByTestId('sidebar-light-projects')).toHaveCount(0)
+    await expect(page.getByTestId('sidebar-add-project')).toHaveCount(0)
     await page.waitForTimeout(1500)
     await shoot(app, page, 'one-project')
   } finally {
@@ -177,7 +177,7 @@ test('captures', async () => {
     await shoot(app, page, 'chats-empty')
     await page.evaluate(() => localStorage.setItem('cove.overlay', ''))
     await page.reload()
-    await page.getByTestId('sidebar-welcome-chat').click({ timeout: 20_000 })
+    await page.getByTestId('sidebar-chats-empty').click({ timeout: 20_000 })
     await page.waitForTimeout(1500)
     await shoot(app, page, 'one-chat')
     await page.evaluate(async () => {

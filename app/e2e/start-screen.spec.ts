@@ -113,8 +113,9 @@ test('pick a folder: added here, then a Conductor is offered for it', async () =
   const card = window.getByTestId('start-conductor-card')
   await expect(card).toContainText('One conversation. A whole team.')
   await expect(window.getByTestId('start-conductor-pick')).toBeVisible()
-  // No project yet: the sidebar has no Conductor section (it needs a project).
-  await expect(window.getByTestId('sidebar-conductor-empty')).toHaveCount(0)
+  // No project yet: the sidebar's Conductor section is one quiet line (no hint card).
+  await expect(window.getByTestId('sidebar-conductor-empty')).toBeVisible()
+  await expect(window.getByTestId('sidebar-conductor-hint')).toHaveCount(0)
 
   await window.getByTestId('start-pick').click()
   await expect(window.getByTestId('start-added')).toContainText('my-app added')
