@@ -12,7 +12,7 @@
 import type { AgentState } from './conductor-state'
 
 /** A close request in the person's latest message counts for this long. */
-export const CLOSE_ASK_WINDOW_MS = 10 * 60_000
+export const CLOSE_ASK_WINDOW_MS = 30 * 60_000
 /**
  * Looking at Main counts as seeing an agent's finish report only shortly after the report was posted
  * there (it opens at the newest message): opening Main hours later shows other things, and counting it
@@ -35,13 +35,30 @@ export function personAsksToClose(text: string): boolean {
   if (!t.trim()) return false
   if (/^\s*(?:why|how come|what|who|when|did|does|is|are)\b[^.\n]*\?/i.test(t)) return false
   return (
-    /\b(?:clean\s*up|clean\s+(?:the\s+)?(?:finished|done|closed|old)|tidy(?:\s+up)?|wrap\s+up\s+the\s+(?:finished|done))\b/i.test(
+    /\b(?:clean\s*up|clean\s+(?:the\s+)?(?:finished|done|closed|old)|tidy(?:\s+up)?|wrap\s+up\s+the\s+(?:finished|done)|mark\s+(?:down|done|as done)\b[^.\n?]{0,30}\b(?:or|and)\s+close)\b/i.test(
       t
     ) ||
-    /\b(?:close|dismiss|archive|get rid of)\b(?!d\b)[^.\n?]{0,40}?(?:\b(?:it|them|those|these|that|this|all|every|finished|done|agents?|sessions?|the rest|everything|[A-Z][A-Z0-9]{1,9}-\d+)\b|#\d+)/i.test(
+    /\b(?:close|dismiss|archive|get rid of)\b(?!d\b)[^.\n?]{0,40}?(?:\b(?:it|them|those|these|that|this|all|every|finished|done|agents?|sessions?|the rest|everything|whatever|whichever|anything|any|the ones|old ones|stuff|[A-Z][A-Z0-9]{1,9}-\d+)\b|#\d+)/i.test(
       t
     )
   )
+}
+
+/**
+ * Is a close or clean-up request of the person still standing? Not only their LATEST message: after
+ * "check for me and mark down or close whatever" the next thing they wrote was "why is it about a person
+ * see the report? this is such a stupid rule" about the very refusal, and that latest message asked
+ * nothing, so the refusals went on (2026-12-11, 14 closes). Any of their messages in the last
+ * `CLOSE_ASK_WINDOW_MS` that asks counts, unless a later one takes it back ("don't close").
+ */
+export function closeAskStanding(messages: { text: string; ts: number }[], now: number): boolean {
+  const recent = messages.filter((m) => now - m.ts <= CLOSE_ASK_WINDOW_MS)
+  for (let i = recent.length - 1; i >= 0; i--) {
+    const t = recent[i].text
+    if (personAsksToClose(t)) return true
+    if (new RegExp(NEGATED.source, 'i').test(t)) return false
+  }
+  return false
 }
 
 /**
@@ -80,8 +97,9 @@ export function mayCloseNow(
   return {
     ok: false,
     why:
-      `Not closed: the person hasn't seen ${label}'s report yet. It closes by itself once they have ` +
-      `(or after 24 h). Close it yourself only when the person asks you to ("close it", "clean up").`
+      `Not closed: ${label} is finished and the person has not seen its report, and they have not asked to close or clean up. ` +
+      `Superagent closes it by itself once they have seen it. If their words ask for a close or a clean-up, call conductor_tidy ` +
+      `or this again: their ask lifts this check.`
   }
 }
 

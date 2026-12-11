@@ -247,10 +247,9 @@ import {
 import { describeWait, type WaitFacts } from '../shared/agent-wait'
 import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
 import {
-  CLOSE_ASK_WINDOW_MS,
+  closeAskStanding,
   mainSeenCounts,
   mayCloseNow,
-  personAsksToClose,
   relayedAndAnswered
 } from '../shared/conductor-close'
 import { readySatisfied } from '../shared/conductor-ready'
@@ -789,8 +788,7 @@ function relayTimes(mainChatId: string, refs: RegExp[]): number[] {
 
 /** Does the person's LATEST message in Main ask to close or clean up, and is it recent? */
 export function personAskedCloseNow(mainChatId: string, now = Date.now()): boolean {
-  const last = personMessages(mainChatId).pop()
-  return !!last && now - last.ts <= CLOSE_ASK_WINDOW_MS && personAsksToClose(last.text)
+  return closeAskStanding(personMessages(mainChatId), now)
 }
 
 /**
@@ -1099,7 +1097,7 @@ async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSett
 /** The person answered the close question (or wrote) in Main within the last 10 minutes. */
 export function personAnsweredRecently(mainChatId: string, now = Date.now()): boolean {
   const last = personMessages(mainChatId).pop()
-  return !!last && now - last.ts <= CLOSE_ASK_WINDOW_MS
+  return !!last && now - last.ts <= 10 * 60_000
 }
 
 /**

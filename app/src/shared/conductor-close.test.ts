@@ -4,6 +4,7 @@ import {
   MAIN_SEEN_WINDOW_MS,
   mainSeenCounts,
   mayCloseNow,
+  closeAskStanding,
   personAsksToClose
 } from './conductor-close'
 
@@ -44,10 +45,7 @@ describe('Main may close a finished agent only after the person saw it, or on th
   it('a close right after the finish report is refused, in words Main can pass on', () => {
     const r = mayCloseNow(done, '#228')
     expect(r.ok).toBe(false)
-    expect((r as { why: string }).why).toBe(
-      "Not closed: the person hasn't seen #228's report yet. It closes by itself once they have (or after 24 h). " +
-        'Close it yourself only when the person asks you to ("close it", "clean up").'
-    )
+    expect((r as { why: string }).why).toMatch(/^Not closed: #228 is finished and the person has not seen its report/)
     expect(mayCloseNow({ ...done, state: 'ready' }, '#228').ok).toBe(false)
   })
 
@@ -66,8 +64,8 @@ describe('Main may close a finished agent only after the person saw it, or on th
       expect(mayCloseNow({ ...done, state }, '#1').ok).toBe(true)
   })
 
-  it("the window the person's words count for is ten minutes", () => {
-    expect(CLOSE_ASK_WINDOW_MS).toBe(600_000)
+  it("the window the person's words count for is thirty minutes", () => {
+    expect(CLOSE_ASK_WINDOW_MS).toBe(1_800_000)
   })
 })
 
@@ -90,5 +88,29 @@ describe('looking at Main counts as seeing a report only shortly after it landed
   it('without a known report time it assumes the sweep posted it 90 s after the agent finished', () => {
     expect(mainSeenCounts([finished + 80_000], finished, null)).toBeNull()
     expect(mainSeenCounts([finished + 100_000], finished, null)).toBe(finished + 100_000)
+  })
+})
+
+describe('a close request stands after the person complains about the refusal (2026-12-11)', () => {
+  const t0 = 1_000_000_000_000
+  const ask = { text: 'check for me and mark down or close whatever', ts: t0 }
+  const rant = { text: 'why is it about a person see the report? this is such a stupid rule', ts: t0 + 60_000 }
+  it('reads the real words as a close ask', () => {
+    expect(personAsksToClose(ask.text)).toBe(true)
+    expect(personAsksToClose(rant.text)).toBe(false)
+  })
+  it('the ask still counts when the latest message is the complaint', () => {
+    expect(closeAskStanding([ask, rant], t0 + 120_000)).toBe(true)
+  })
+  it('lapses after the window and when taken back', () => {
+    expect(closeAskStanding([ask, rant], t0 + CLOSE_ASK_WINDOW_MS + 61_000)).toBe(false)
+    expect(closeAskStanding([ask, { text: "don't close anything", ts: t0 + 1000 }], t0 + 5000)).toBe(false)
+    expect(closeAskStanding([rant], t0 + 5000)).toBe(false)
+  })
+  it('the refusal no longer says to wait for 24 h', () => {
+    const r = mayCloseNow({ state: 'done', finishedAt: 10, seenAt: null, personAskedClose: false }, '#300')
+    expect(r.ok).toBe(false)
+    expect(JSON.stringify(r)).not.toMatch(/24 h/)
+    expect(mayCloseNow({ state: 'done', finishedAt: 10, seenAt: null, personAskedClose: true }, '#300').ok).toBe(true)
   })
 })
