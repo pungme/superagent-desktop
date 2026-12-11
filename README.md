@@ -450,7 +450,7 @@ Linux is not supported.
 1. Download [`SuperAgent-Setup.exe`](https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe) from the latest release.
 2. Run it. Because the installer isn't code-signed yet, Windows SmartScreen shows
    "Windows protected your PC": choose **More info**, then **Run anyway**.
-3. Install [Git for Windows](https://git-scm.com/download/win) (Claude Code needs it), then sign in to your agent ([Claude Code](https://claude.com/claude-code), Codex or Antigravity), then add a project folder.
+3. Open it. On first run it downloads Git automatically (Claude Code needs it; this needs an internet connection). Then sign in to your agent ([Claude Code](https://claude.com/claude-code), Codex or Antigravity), then add a project folder.
 
 ## What it needs — and what it talks to
 
