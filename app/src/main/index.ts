@@ -42,11 +42,22 @@ import {
 } from 'electron'
 import { setBatteryProbe } from './session-git'
 import { startGovernor, setGovernorExtras, macIsLoaded, setAgentRootsProbe, gate } from './governor'
-import { notePersonMessage, processesFor, startReclaim, stopListed, stopOthers } from './agent-reclaim'
+import {
+  notePersonMessage,
+  processesFor,
+  startReclaim,
+  stopListed,
+  stopOthers
+} from './agent-reclaim'
 import { startTempCleanup } from './temp-cleanup'
 import { startFavorites, chatIsFavorite, toggleFavorite } from './favorites-schedule'
 import { copyRoot } from './live-data'
-import { lastStoreCopies, ownerLookup, startStoreCopyCleanup, type ScheduleDeps } from './store-copy-schedule'
+import {
+  lastStoreCopies,
+  ownerLookup,
+  startStoreCopyCleanup,
+  type ScheduleDeps
+} from './store-copy-schedule'
 import { loadSample } from './conductor-load'
 import { simBootCap } from '../shared/load-policy'
 import { registerPerfIpc } from './perf-watch'
@@ -175,6 +186,9 @@ import { registerDrafts, draftBus, draftOf } from './drafts'
 import { watchScreenshots } from './screenshots'
 import { signInBus } from './google-signin'
 import { registerFilesIpc } from './files'
+import { registerPdfScheme, handlePdfScheme } from './pdf-scheme'
+
+registerPdfScheme()
 import { registerImageSaveIpc } from './image-save'
 import { registerChatCopyIpc, copyStatus, setChatCutProbe } from './chat-copy'
 import {
@@ -245,7 +259,6 @@ import {
 } from './companion/reaper'
 import { chatOnScreen, registerOnScreenIpc } from './on-screen'
 import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
-
 
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
@@ -481,6 +494,7 @@ function saidInChat(chatId: string, role: 'user' | 'assistant', text: string): v
 }
 
 app.whenReady().then(async () => {
+  handlePdfScheme()
   // Windows: the installer's own Git (git-bash for Claude Code) before any agent or probe starts.
   initGitDownload(app.getPath('userData'))
   useCliDirs() // Windows: Claude's and npm's folders on PATH
@@ -552,7 +566,7 @@ app.whenReady().then(async () => {
           : dialog.showMessageBoxSync({
               type: held ? 'warning' : 'error',
               message: held
-                ? 'Another program is holding Superagent\'s data file'
+                ? "Another program is holding Superagent's data file"
                 : 'Superagent could not open its data',
               detail: held
                 ? 'Something else has cove.db open right now (for example a backup or a copy tool), ' +
@@ -564,7 +578,8 @@ app.whenReady().then(async () => {
               defaultId: 0
             })
       if (buttons[choice] === 'Try again') continue
-      if (buttons[choice] === 'Show the data folder') shell.showItemInFolder(app.getPath('userData'))
+      if (buttons[choice] === 'Show the data folder')
+        shell.showItemInFolder(app.getPath('userData'))
       app.exit(1)
       return
     }
@@ -595,7 +610,8 @@ app.whenReady().then(async () => {
   // Heavy work an agent runs without a slot (a script's xcodebuild, a render) counts against the limits.
   setAgentRootsProbe(() => {
     const m = new Map<string, number[]>()
-    for (const s of listAgentSessions()) if (s.chatId && !m.has(s.chatId)) m.set(s.chatId, agentPidsOf(s.chatId))
+    for (const s of listAgentSessions())
+      if (s.chatId && !m.has(s.chatId)) m.set(s.chatId, agentPidsOf(s.chatId))
     return m
   })
   // Settings → Advanced: what Superagent costs; a dev warning when timers or watchers keep growing.
@@ -629,9 +645,12 @@ app.whenReady().then(async () => {
   // Main gets the Conductor's state and its memory index in front of every message.
   setTurnPrefixProbe(conductorTurnPrefix)
   // A compacted Main gets its state in full again and one quiet line (shared/conductor-slash.ts).
-  agentBus.on('compacted', ({ chatId, pre, post }: { chatId?: string; pre?: number; post?: number }) => {
-    if (chatId) afterCompact(chatId, pre, post)
-  })
+  agentBus.on(
+    'compacted',
+    ({ chatId, pre, post }: { chatId?: string; pre?: number; post?: number }) => {
+      if (chatId) afterCompact(chatId, pre, post)
+    }
+  )
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
@@ -746,11 +765,14 @@ app.whenReady().then(async () => {
   })
   // What the user last said in each chat: their own "use my Brave" lets the
   // agent's browser_use switch without asking first (browser-ask.ts).
-  agentBus.on('user', ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
-    noteUserMessage(chatId, text, source)
-    // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
-    if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
-  })
+  agentBus.on(
+    'user',
+    ({ chatId, text, source }: { chatId?: string; text?: string; source?: string }) => {
+      noteUserMessage(chatId, text, source)
+      // The person's own words (not a Conductor send or a [Superagent] notice): their click on "Stop".
+      if (chatId) notePersonMessage(chatId, String(text ?? ''), source)
+    }
+  )
   registerSignInsIpc()
   registerResetIpc()
   registerAccountsIpc()
@@ -802,7 +824,9 @@ app.whenReady().then(async () => {
   startTempCleanup({
     memory: () => {
       try {
-        return (getDb().prepare('SELECT text FROM conductor_memory').all() as { text: string }[]).map((r) => r.text)
+        return (
+          getDb().prepare('SELECT text FROM conductor_memory').all() as { text: string }[]
+        ).map((r) => r.text)
       } catch {
         return []
       }
@@ -816,7 +840,9 @@ app.whenReady().then(async () => {
     const copyDeps: ScheduleDeps = {
       projects: () => {
         try {
-          return (getDb().prepare('SELECT path FROM workspaces').all() as { path: string }[]).map((r) => r.path)
+          return (getDb().prepare('SELECT path FROM workspaces').all() as { path: string }[]).map(
+            (r) => r.path
+          )
         } catch {
           return []
         }
@@ -825,11 +851,17 @@ app.whenReady().then(async () => {
       extraRoots: [copyRoot()],
       ownerOf: ownerLookup({
         byId: (id) =>
-          (getDb().prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE id = ?').all(id) as { closedAt: number | null }[]),
+          getDb()
+            .prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE id = ?')
+            .all(id) as { closedAt: number | null }[],
         byCopy: (name) =>
-          (getDb()
-            .prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE cwd LIKE ? OR cwd LIKE ?')
-            .all(`%/.worktrees/${name}%`, `%\\.worktrees\\${name}%`) as { closedAt: number | null }[])
+          getDb()
+            .prepare(
+              'SELECT conductorClosedAt AS closedAt FROM chats WHERE cwd LIKE ? OR cwd LIKE ?'
+            )
+            .all(`%/.worktrees/${name}%`, `%\\.worktrees\\${name}%`) as {
+            closedAt: number | null
+          }[]
       }),
       busy: () => loadSample().busy === true,
       kv: { get: kvGet, set: kvSet },
@@ -841,7 +873,8 @@ app.whenReady().then(async () => {
   {
     // Superagent frees what an agent leaves (processes it started, its simulators) when the agent is
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
-    const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } = await import('./sim-cleanup')
+    const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
+      await import('./sim-cleanup')
     const { startSimHandoff, simHoldLines, freeSimulatorOf } = await import('./sim-handoff')
     startSimHandoff(agentBus)
     const reclaim = startReclaim(agentBus, {
@@ -1150,13 +1183,17 @@ app.whenReady().then(async () => {
     if (!win || typeof wsId !== 'string' || !getConductor(getDb(), wsId)) return
     const send = (action: string): void =>
       win.webContents.send('workspace:menu-action', { action, id: wsId, path: '' })
-    popupMenu(win, [
-      { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
-      { label: 'Conductor Settings…', click: () => send('conductor-settings') },
-      { label: 'Name and Icon…', click: () => send('look') },
-      { type: 'separator' },
-      { label: 'Remove Conductor…', click: () => send('remove-conductor') }
-    ], at)
+    popupMenu(
+      win,
+      [
+        { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
+        { label: 'Conductor Settings…', click: () => send('conductor-settings') },
+        { label: 'Name and Icon…', click: () => send('look') },
+        { type: 'separator' },
+        { label: 'Remove Conductor…', click: () => send('remove-conductor') }
+      ],
+      at
+    )
   })
 
   // Right-click a project row in the sidebar. Worktree chats are the point —
@@ -1166,7 +1203,13 @@ app.whenReady().then(async () => {
     'workspace:menu',
     (
       e,
-      ws: { id: string; path: string; isRepo: boolean; chatId?: string | null; at?: { x?: unknown; y?: unknown } }
+      ws: {
+        id: string
+        path: string
+        isRepo: boolean
+        chatId?: string | null
+        at?: { x?: unknown; y?: unknown }
+      }
     ) => {
       const win = BrowserWindow.fromWebContents(e.sender)
       if (!win) return
@@ -1749,8 +1792,7 @@ ipcMain.handle('project:icon-offer', (_e, workspaceId: string) => {
   if (!getConductor(db, workspaceId)) return null
   if (kvGet(iconOfferKey(workspaceId)) || kvGet(iconKvKey(workspaceId))) return null
   const ws = db.prepare('SELECT name, path FROM workspaces WHERE id = ?').get(workspaceId) as
-    | { name: string; path: string }
-    | undefined
+    { name: string; path: string } | undefined
   if (!ws) return null
   const found = detectProjectIcon(ws.path)
   if (!isGenericIcon(found)) return null

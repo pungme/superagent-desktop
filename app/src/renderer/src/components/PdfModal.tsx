@@ -29,19 +29,16 @@ export function PdfModal(): React.JSX.Element | null {
   useEffect(() => {
     if (!open) return
     let alive = true
-    let url: string | null = null
     void window.cove
       .fileReadPdf(open.path, open.base)
       .then((r) => {
         if (!alive) return
         if (!r.ok) return setLoaded({ state: 'failed', reason: r.reason })
-        url = URL.createObjectURL(new Blob([r.data as BlobPart], { type: 'application/pdf' }))
-        setLoaded({ state: 'ready', url, name: r.name })
+        setLoaded({ state: 'ready', url: r.url, name: r.name })
       })
       .catch(() => alive && setLoaded({ state: 'failed', reason: 'missing' }))
     return () => {
       alive = false
-      if (url) URL.revokeObjectURL(url)
       setLoaded({ state: 'loading' }) // the next file starts from "Opening…"
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

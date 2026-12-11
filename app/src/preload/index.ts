@@ -1551,12 +1551,12 @@ export interface CoveApi {
   ) => Promise<
     { missing: true } | ({ abs: string } & import('../shared/companion-protocol').WirePdfInfo)
   >
-  /** A PDF's bytes for the in-app viewer. */
+  /** An address for a PDF the in-app viewer can load, ending in its file name. */
   fileReadPdf: (
     path: string,
     base?: string
   ) => Promise<
-    | { ok: true; data: Uint8Array; name: string }
+    | { ok: true; url: string; name: string }
     | { ok: false; reason: 'missing' | 'invalid' | 'too-big' }
   >
   fileWrite: (path: string, content: string) => Promise<boolean>

@@ -3,6 +3,7 @@ import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
 import { pdfInfo, looksLikePdf } from './pdf-info'
+import { pdfViewUrl } from './pdf-scheme'
 
 /** The largest PDF the in-app viewer reads whole into memory. */
 const PDF_VIEW_MAX_BYTES = 250 * 1024 * 1024
@@ -1562,7 +1563,7 @@ export function registerFilesIpc(): void {
       given: string,
       base?: string
     ):
-      | { ok: true; data: Uint8Array; name: string }
+      | { ok: true; url: string; name: string }
       | { ok: false; reason: 'missing' | 'invalid' | 'too-big' } => {
       try {
         const abs = localImagePath(given, base)
@@ -1571,7 +1572,7 @@ export function registerFilesIpc(): void {
         if (!st.isFile()) return { ok: false, reason: 'missing' }
         if (st.size > PDF_VIEW_MAX_BYTES) return { ok: false, reason: 'too-big' }
         if (st.size === 0 || !looksLikePdf(abs)) return { ok: false, reason: 'invalid' }
-        return { ok: true, data: new Uint8Array(readFileSync(abs)), name: basename(abs) }
+        return { ok: true, url: pdfViewUrl(abs), name: basename(abs) }
       } catch {
         return { ok: false, reason: 'missing' }
       }

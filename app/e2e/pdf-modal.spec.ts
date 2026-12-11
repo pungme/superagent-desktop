@@ -145,7 +145,7 @@ test('a PDF card in a chat opens a modal viewer, not the browser pane', async ()
       await card.click()
       await expect(modal).toBeVisible({ timeout: 10_000 })
       await expect
-        .poll(() => page.frames().some((f) => f.url().startsWith('blob:')), { timeout: 10_000 })
+        .poll(() => page.frames().some((f) => f.url().startsWith('cove-pdf:')), { timeout: 10_000 })
         .toBe(true)
     }
     const escCloses = async (): Promise<void> => {
@@ -170,6 +170,8 @@ test('a PDF card in a chat opens a modal viewer, not the browser pane', async ()
     const headBox = (await modal.locator('.pdf-modal-head').boundingBox())!
     expect(nameBox.x + nameBox.width).toBeLessThanOrEqual(headBox.x + headBox.width)
     await expect(modal.locator('.pdf-modal-name')).toHaveAttribute('title', new RegExp(LONG))
+    // The viewer names the document after its address: the file's real name, not an id.
+    expect(page.frames().some((f) => f.url().endsWith('/' + encodeURIComponent(LONG)))).toBe(true)
     await shot(page, 'modal-long-name')
     await modal.locator('.pdf-modal-close').click()
     await expect(modal).toHaveCount(0)
