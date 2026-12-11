@@ -81,10 +81,10 @@ import {
   storageByProject,
   clearWorkspaceChats,
   kvGet,
-  kvSet,
-  kvDel
+  kvSet
 } from './store'
-import { detectProjectIcon, iconFromPickedFile, iconKvKey, DetectedIcon } from './project-icon'
+import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
+import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
 import { registerDesktopIpc } from './desktop'
@@ -1099,6 +1099,7 @@ app.whenReady().then(async () => {
     popupMenu(win, [
       { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
       { label: 'Conductor Settings…', click: () => send('conductor-settings') },
+      { label: 'Name and Icon…', click: () => send('look') },
       { type: 'separator' },
       { label: 'Remove Conductor…', click: () => send('remove-conductor') }
     ], at)
@@ -1109,7 +1110,10 @@ app.whenReady().then(async () => {
   // of work don't step on each other's files. Only offered for a real repo.
   ipcMain.on(
     'workspace:menu',
-    (e, ws: { id: string; path: string; isRepo: boolean; chatId?: string | null }) => {
+    (
+      e,
+      ws: { id: string; path: string; isRepo: boolean; chatId?: string | null; at?: { x?: unknown; y?: unknown } }
+    ) => {
       const win = BrowserWindow.fromWebContents(e.sender)
       if (!win) return
       const send = (action: string): void =>
@@ -1180,39 +1184,22 @@ app.whenReady().then(async () => {
         { label: 'Copy Path', click: () => clipboard.writeText(ws.path) },
         { type: 'separator' },
         {
-          label: 'Change icon…',
-          click: async () => {
-            const res = await dialog.showOpenDialog(win, {
-              title: 'Choose a project icon',
-              filters: [
-                { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'ico', 'svg', 'gif'] }
-              ],
-              properties: ['openFile']
-            })
-            if (res.canceled || !res.filePaths[0]) return
-            const dataUri = iconFromPickedFile(res.filePaths[0])
-            if (!dataUri) return
-            kvSet(iconKvKey(ws.id), dataUri)
-            win.webContents.send('projects:changed', {})
-          }
+          // The sheet (ProjectLookSheet): the name, a picture, an emoji or letters, Reset, Undo.
+          label: 'Name and Icon…',
+          click: () => send('look')
         },
-        ...(kvGet(iconKvKey(ws.id))
-          ? [
-              {
-                label: 'Use detected icon',
-                click: (): void => {
-                  kvDel(iconKvKey(ws.id))
-                  win.webContents.send('projects:changed', {})
-                }
-              }
-            ]
-          : []),
         { type: 'separator' },
         // The row's hover × was removed (it sat where the repos caret had been);
         // this is the one place a project comes off the list now.
         { label: 'Remove from Superagent', click: () => send('remove') }
       )
-      popupMenu(win, template)
+      popupMenu(
+        win,
+        template,
+        ws.at && Number.isFinite(ws.at.x) && Number.isFinite(ws.at.y)
+          ? { x: Number(ws.at.x), y: Number(ws.at.y) }
+          : undefined
+      )
     }
   )
 
@@ -1678,15 +1665,15 @@ ipcMain.handle('project:set-icon', async (e, workspaceId: string) => {
     properties: ['openFile']
   })
   if (res.canceled || !res.filePaths[0]) return null
-  const dataUri = iconFromPickedFile(res.filePaths[0])
+  const dataUri = await imageFileToPng(res.filePaths[0])
   if (!dataUri) return null
-  kvSet(iconKvKey(workspaceId), dataUri)
-  return dataUri
+  return setProjectLook(workspaceId, { icon: dataUri }).ok ? dataUri : null
 })
 
 ipcMain.handle('project:clear-icon-override', (_e, workspaceId: string) => {
-  kvDel(iconKvKey(workspaceId))
+  setProjectLook(workspaceId, { icon: null })
 })
+registerProjectLookIpc()
 
 /**
  * The Conductor's offer of an icon for a project that only has the generic folder (shared/
@@ -1731,9 +1718,8 @@ ipcMain.handle('project:icon-offer-pick', (_e, workspaceId: string, dataUri: unk
   if (typeof workspaceId !== 'string' || !okIconPng(dataUri)) return false
   // An icon the person set (or an earlier pick) is never replaced.
   if (kvGet(iconKvKey(workspaceId))) return false
-  kvSet(iconKvKey(workspaceId), dataUri)
+  if (!setProjectLook(workspaceId, { icon: dataUri }).ok) return false
   kvSet(iconOfferKey(workspaceId), 'picked')
-  broadcastToWindows('projects:changed', {})
   return true
 })
 

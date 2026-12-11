@@ -472,6 +472,8 @@ export interface CoveApi {
     isRepo: boolean
     /** The conversation this row opens, so the menu can act on it. */
     chatId?: string | null
+    /** Opened from the row's ⋯: the menu hangs under it instead of at the pointer. */
+    at?: { x: number; y: number }
   }) => void
   onWorkspaceMenuAction: (
     cb: (p: { action: string; id: string; path: string }) => void
@@ -651,6 +653,33 @@ export interface CoveApi {
   ) => () => void
   /** The project list changed in main (e.g. the agent cloned a repo) — refresh. */
   onProjectsChanged: (cb: (p: { activate?: string }) => void) => () => void
+  /** A project's name and icon (shared/project-look.ts): what it is now, its folder's name, whether Undo has something. */
+  projectLookGet: (
+    id: string
+  ) => Promise<{
+    name: string
+    icon: string | null
+    folder: string
+    canUndo: boolean
+    path: string
+    /** What "Folder's own" shows. */
+    detected: DetectedIcon | null
+  } | null>
+  /** Change the name (null = the folder's) and/or icon (a PNG data URI; null = the folder's own). */
+  projectLookSet: (
+    id: string,
+    change: { name?: string | null; icon?: string | null }
+  ) => Promise<{ ok: true; line: string | null; name: string; icon: string | null } | { ok: false; why: string }>
+  projectLookUndo: (
+    id: string
+  ) => Promise<{ ok: true; line: string | null; name: string; icon: string | null } | { ok: false; why: string }>
+  /** A picture chosen in a file dialog, as a PNG to preview (not stored yet). */
+  projectLookPick: () => Promise<string | { error: string } | null>
+  /** A dropped file the window could not draw itself, as a PNG. */
+  projectLookFile: (path: string) => Promise<string | null>
+  onProjectLookChanged: (
+    cb: (p: { workspaceId: string; path: string; icon: string | null; name: string }) => void
+  ) => () => void
   /** A chat's stored transcript grew while no window owned it (the phone). */
   onChatAppended: (cb: (p: { chatId: string }) => void) => () => void
   /** The worktrees a chat has, and how many repos it only reads through a link. */
@@ -2128,6 +2157,15 @@ const cove: CoveApi = {
       cb(p as { workspaceId: string; path: string; chatId?: string | null })
     ),
   onProjectsChanged: (cb) => subscribe('projects:changed', (p) => cb(p as { activate?: string })),
+  projectLookGet: (id) => ipcRenderer.invoke('project:look-get', id),
+  projectLookSet: (id, change) => ipcRenderer.invoke('project:look-set', id, change),
+  projectLookUndo: (id) => ipcRenderer.invoke('project:look-undo', id),
+  projectLookPick: () => ipcRenderer.invoke('project:look-pick'),
+  projectLookFile: (path) => ipcRenderer.invoke('project:look-file', path),
+  onProjectLookChanged: (cb) =>
+    subscribe('project:look-changed', (p) =>
+      cb(p as { workspaceId: string; path: string; icon: string | null; name: string })
+    ),
   onChatAppended: (cb) => subscribe('chat:appended', (p) => cb(p as { chatId: string })),
   worktreeCopies: (cwd) => ipcRenderer.invoke('worktree:copies', cwd),
   onWorktreeCopied: (cb) =>

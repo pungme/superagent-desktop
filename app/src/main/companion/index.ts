@@ -47,7 +47,7 @@ import {
 import { prettyHostname } from './pairing'
 import { EventEmitter } from 'events'
 import { loadedMachineId, machineId } from './identity'
-import { listChats, registerResendWithoutWindow } from './rpc'
+import { listChats, listTree, registerResendWithoutWindow } from './rpc'
 import { loopsBus } from '../loops'
 import { bindRemoteTransport } from '../remote-control'
 import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
@@ -458,6 +458,13 @@ async function nameIfNeeded(chatId: string): Promise<void> {
 }
 
 let pushChatsTimer: ReturnType<typeof setTimeout> | null = null
+
+/** The project list to every phone, after a name or icon changed (main/project-look-ipc.ts). */
+export function pushTree(): void {
+  if (![...conns.values()].some((c) => c.authenticated)) return
+  const tree = listTree()
+  for (const c of conns.values()) if (c.authenticated) c.send({ t: 'tree', tree })
+}
 
 export function pushChats(): void {
   if (pushChatsTimer) {

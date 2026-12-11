@@ -210,7 +210,10 @@ const APP_PROMPT =
   'equally. app_open_project switches to a project by name, app_list_projects and app_status say what there ' +
   'is and what is working, app_new_chat starts a conversation (with a first message if they gave a job), ' +
   'app_send_message speaks into another conversation (the user is asked each time), app_stop_chat stops ' +
-  'one, app_rename_chat and app_pin_chat tidy, app_open_view shows Settings, the Computer, Chats, or the board, files, browser or simulator of a project, ' +
+  'one, app_rename_chat and app_pin_chat tidy, app_rename_project and app_set_project_icon change the name and icon a ' +
+  "project shows under (sidebar, headers, the Conductor's card, the phone; display only, the folder and git are never touched; " +
+  "an image path, an emoji or letters on a colour; reset: true goes back to the folder's own; app_undo_project_look undoes the last " +
+  'change), so "rename this project", "change its logo" are yours to do, never a step for the user, app_open_view shows Settings, the Computer, Chats, or the board, files, browser or simulator of a project, ' +
   'app_board / app_board_add / app_board_move work the todo list of any project, app_calendar / app_calendar_add / ' +
   "app_calendar_update / app_calendar_remove work Superagent's own calendar (put dates and deadlines there with " +
   'app_calendar_add, many at once; never make an .ics file for it), app_routines and app_routine ' +

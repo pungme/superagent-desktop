@@ -39,6 +39,8 @@ import { installLinkClicks } from './lib/link-clicks'
 import { installKeyTips } from './lib/key-tip'
 import './components/key-tip.css'
 import { StartConductorModal } from './components/StartConductorModal'
+import { ProjectLookSheet } from './components/ProjectLookSheet'
+import { projectLookChanged } from './hooks/useProjectIcon'
 import { PENDING_CONDUCTOR_KEY } from './lib/start-surface'
 import { RemoveConductorLayer } from './components/RemoveConductor'
 import { askRemoveConductor } from './lib/remove-conductor'
@@ -150,6 +152,23 @@ function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
 function App(): React.JSX.Element {
   // The project a Conductor is being started for (the right-click menu's Start Conductor…).
   const [startConductorFor, setStartConductorFor] = useState<string | null>(null)
+  // A project's Name and Icon sheet (its right-click / ⋯ menu, the Conductor's card and header menus).
+  const [lookFor, setLookFor] = useState<string | null>(null)
+  useEffect(() => {
+    const open = (e: Event): void => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id
+      if (id) setLookFor(id)
+    }
+    window.addEventListener('cove:project-look', open)
+    // Changed anywhere (this sheet, an agent, the phone): every tile of it follows at once.
+    const off = window.cove.onProjectLookChanged(({ workspaceId, path, icon }) =>
+      projectLookChanged(workspaceId, path, icon)
+    )
+    return () => {
+      window.removeEventListener('cove:project-look', open)
+      off()
+    }
+  }, [])
   // Asked for elsewhere (the start surface, the sidebar's empty Conductor section, setting up).
   useEffect(() => {
     const on = (e: Event): void => {
@@ -350,6 +369,7 @@ function App(): React.JSX.Element {
       // Conductor: show the project, then its Sessions tab (main has started or found the Main chat).
       if (action === 'open-sessions') void openConductor(id)
       if (action === 'start-conductor') setStartConductorFor(id)
+      if (action === 'look') setLookFor(id)
       if (action === 'remove-conductor') askRemoveConductor(id)
       if (action === 'conductor-settings')
         window.dispatchEvent(
@@ -1023,6 +1043,7 @@ function App(): React.JSX.Element {
       <RemoveConductorLayer />
       <UpdateBanner />
       <ContextMenu />
+      {lookFor && <ProjectLookSheet workspaceId={lookFor} onClose={() => setLookFor(null)} />}
       {startConductorFor && (
         <StartConductorModal
           workspaceId={startConductorFor}

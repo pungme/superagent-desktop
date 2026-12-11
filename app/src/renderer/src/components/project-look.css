@@ -1,0 +1,282 @@
+/* A project's Name and Icon sheet (ProjectLookSheet.tsx). The scrim and card are .sc-scrim / .sc-modal (main.css). */
+
+.pl-modal {
+  width: min(500px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+.pl-modal.dragging {
+  border-color: var(--accent, #3e63dd);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #3e63dd) 30%, transparent), 0 24px 60px rgba(0, 0, 0, 0.3);
+}
+.pl-modal h2 {
+  margin: 0 0 6px;
+}
+.pl-top {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+.pl-preview {
+  flex: none;
+  width: 72px;
+  height: 72px;
+}
+.pl-preview .pl-tile {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+  font-size: 34px;
+}
+.pl-name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pl-name label,
+.pl-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.pl-name input,
+.pl-row input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-content, transparent);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.pl-name input:focus,
+.pl-row input:focus {
+  border-color: var(--accent, #3e63dd);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent, #3e63dd) 22%, transparent);
+}
+.pl-folder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  min-width: 0;
+}
+.pl-folder span {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.pl-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--text-secondary) 45%, transparent);
+  font: inherit;
+  cursor: pointer;
+}
+.pl-link:hover {
+  color: var(--text-primary);
+}
+
+.pl-seg {
+  display: flex;
+  gap: 2px;
+  margin: 6px 0 10px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.pl-seg button {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pl-seg button.on {
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.pl-pane {
+  min-height: 92px;
+}
+.pl-drop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border: 1.5px dashed var(--border);
+  border-radius: 12px;
+  cursor: pointer;
+}
+.pl-modal.dragging .pl-drop,
+.pl-drop:hover {
+  border-color: var(--accent, #3e63dd);
+  background: color-mix(in srgb, var(--accent, #3e63dd) 6%, transparent);
+}
+.pl-drop img,
+.pl-drop-icon {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  object-fit: cover;
+}
+.pl-drop-icon {
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  color: var(--text-tertiary);
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.pl-drop div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pl-drop b {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.pl-drop span {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.pl-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.pl-emoji-input {
+  flex: none;
+  width: 52px;
+  text-align: center;
+  font-size: 20px !important;
+}
+.pl-letters-input {
+  flex: none;
+  width: 80px;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.pl-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+.pl-quick button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 17px;
+  cursor: pointer;
+}
+.pl-quick button:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.pl-quick button.on {
+  background: color-mix(in srgb, var(--accent, #3e63dd) 18%, transparent);
+}
+.pl-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pl-swatches button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.pl-swatches button.on {
+  box-shadow:
+    0 0 0 2px var(--bg-panel),
+    0 0 0 4px var(--text-primary);
+}
+.pl-hint {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.pl-folder-note {
+  margin: 4px 0 0;
+}
+.pl-error {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: #e5484d;
+}
+.pl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+}
+.pl-spacer {
+  flex: 1;
+}
+.pl-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pl-btn:hover:not(:disabled) {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.pl-btn.primary {
+  border-color: transparent;
+  background: var(--text-primary);
+  color: var(--bg-panel);
+  font-weight: 600;
+}
+.pl-btn.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 86%, var(--bg-panel));
+}
+.pl-btn.ghost {
+  border-color: transparent;
+  color: var(--text-secondary);
+  padding: 0 8px;
+}
+.pl-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

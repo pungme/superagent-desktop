@@ -2008,9 +2008,10 @@ export const useStore = create<CoveState>((set, get) => ({
     const tree = await window.cove.moveGroup(groupId, toIndex)
     set({ tree })
   },
+  // Through main's one path (shared/project-look.ts): Undo kept, the phone and the Conductor's card told.
   renameWorkspace: async (id, name) => {
-    const tree = await window.cove.updateWorkspace(id, { name })
-    set({ tree })
+    await window.cove.projectLookSet(id, { name })
+    set({ tree: await window.cove.storeTree() })
   },
   toggleCollapse: async (id, collapsed) => {
     const tree = await window.cove.updateGroup(id, { collapsed: collapsed ? 1 : 0 })

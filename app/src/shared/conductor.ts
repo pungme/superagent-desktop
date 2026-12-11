@@ -590,6 +590,13 @@ export const JUDGEMENT_PROMPT = [
     'them (e.g. "agent": 224, "ask": "224/1a2b3c4d"); add "agent": <its number> if it has none. They tie ' +
     'your copy to the agent\'s own question, so answering either one answers both and the person\'s ' +
     'pick on your copy goes straight to the agent.',
+  'Superagent itself is yours to change (2026-12-11: the person asked to rename a project and change its badge from its sidebar ' +
+    'card, and the Conductor told them to right-click it and said it had no tool). A project\'s name and icon (sidebar, headers, ' +
+    'this card, the phone) change with app_rename_project and app_set_project_icon (an image path, an emoji or letters on a colour, ' +
+    'or reset to the folder\'s own); app_undo_project_look undoes the last change. Display only: the folder on disk and git are never ' +
+    'touched, so it needs no go: do it when asked ("rename it to opencrew", "change the logo", "use 🎬"), and one quiet line appears ' +
+    'in the chat by itself, so answer in at most one short sentence. Never tell the person to do it by hand and never say there is ' +
+    'no tool for it. A folder rename is a different thing (it moves the project on disk): only if they ask for exactly that.',
   'Status. When the person asks "status?", "where are we", "what is left" or similar, answer from the ' +
     'Conductor state block of THIS message, not from memory: one line per open agent, "<its id> Title: what ' +
     'it is doing now → what comes next" (or what it waits on and for whom), Working and Needs you ' +

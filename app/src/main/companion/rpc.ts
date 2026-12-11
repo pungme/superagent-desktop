@@ -46,7 +46,6 @@ import {
   takePendingBranch,
   createGroup,
   updateGroup,
-  renameWorkspace,
   moveChatToWorkspace,
   deleteGroup,
   createWorkspace,
@@ -1290,8 +1289,11 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
       case 'workspace.rename': {
         const p = workspaceRename.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
-        if (!renameWorkspace(p.data.id, p.data.name)) return fail('not-found', 'no such project')
-        broadcastToWindows('projects:changed', {})
+        // The same path as the Mac's sheet and the agents' tool: undo kept, every screen told.
+        // Loaded when used: it pulls in Electron's window code, which the companion's tests do not have.
+        const { setProjectLook } = await import('../project-look-ipc')
+        const res = setProjectLook(p.data.id, { name: p.data.name })
+        if (!res.ok) return fail(getWorkspace(p.data.id) ? 'bad-params' : 'not-found', res.why)
         return { ok: true, result: { tree: listTree() } }
       }
       case 'chat.move': {
@@ -1709,6 +1711,14 @@ export function listSplits(): {
   return out
 }
 
+/** A short stamp of a project's icon override, so the phone knows when to fetch it again. */
+export function iconRev(dataUri: string | null | undefined): string {
+  if (!dataUri) return ''
+  let h = 2166136261
+  for (let i = 0; i < dataUri.length; i += 7) h = Math.imul(h ^ dataUri.charCodeAt(i), 16777619)
+  return `${(h >>> 0).toString(36)}${dataUri.length.toString(36)}`
+}
+
 export function listTree(): WireGroup[] {
   const statuses = workspaceStatuses()
   const groups: WireGroup[] = getTree().map((g) => ({
@@ -1723,7 +1733,8 @@ export function listTree(): WireGroup[] {
       status: statuses.get(w.id) ?? 'idle',
       branch: w.kind === 'app' ? gitBranch(w.path) : null,
       browserUrl: w.browserUrl ?? null,
-      subrepos: w.kind === 'app' ? gitSubrepos(w.path) : []
+      subrepos: w.kind === 'app' ? gitSubrepos(w.path) : [],
+      iconRev: iconRev(kvGet(iconKvKey(w.id)))
     }))
   }))
   // The Computer row exists on the Mac from its first click; a phone may be first.

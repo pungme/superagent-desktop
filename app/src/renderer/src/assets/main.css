@@ -1061,6 +1061,33 @@ button {
   display: inline-flex;
   transition: transform 0.12s ease;
 }
+/* A project row's hover ⋯ (Sidebar.tsx): the project's menu, Name and Icon… first among its own.
+   Takes no room at rest, so the row's name and badges never move; shown on hover or keyboard focus. */
+.sidebar-item-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar-item:hover .sidebar-item-more,
+.sidebar-item:focus-within .sidebar-item-more,
+.sidebar-item-more:focus-visible {
+  display: inline-flex;
+}
+.sidebar-item-more:hover {
+  color: var(--text-primary);
+  background: var(--hover);
+}
 
 .repo-tree-row {
   cursor: pointer;

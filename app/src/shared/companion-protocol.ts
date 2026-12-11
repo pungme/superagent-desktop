@@ -184,6 +184,11 @@ export interface WireWorkspace {
   /** Git repos one level inside a code project (a folder of repos), as the sidebar's tree. */
   /** `cloning`: a clone still in progress, with no branch yet. */
   subrepos?: { name: string; path: string; branch: string | null; cloning?: boolean }[]
+  /**
+   * Changes whenever the project's icon is set or reset on the Mac (a short hash of it; '' for the
+   * icon found in the folder). The phone keys its icon cache on it, so a new icon shows at once.
+   */
+  iconRev?: string
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */
@@ -410,6 +415,8 @@ export type ServerFrame =
   | { t: 'draft'; chatId: string; text: string }
   | { t: 'status'; workspaceId: string; status: 'idle' | 'working' | 'needs-you' }
   | { t: 'chats'; chats: WireChat[] }
+  /** The project list again, after a project's name or icon changed on the Mac (shared/project-look.ts). */
+  | { t: 'tree'; tree: WireGroup[] }
   /**
    * The agent called `open_file` and wants the user to see a file. `chatId`
    * scopes it to the conversation that asked, so a background chat's file does

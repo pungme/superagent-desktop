@@ -100,6 +100,26 @@ export function applyProjectIcon(workspaceId: string, path: string, dataUri: str
   )
 }
 
+/**
+ * A project's icon changed in main (shared/project-look.ts: the sheet, an agent's tool, the phone):
+ * a new picture shows everywhere at once; a reset forgets what was kept and reads the folder again.
+ */
+export function projectLookChanged(workspaceId: string, path: string, icon: string | null): void {
+  if (icon) return applyProjectIcon(workspaceId, path, icon)
+  const prefix = `${workspaceId}|`
+  for (const k of [...memory.keys()]) if (k.startsWith(prefix)) memory.delete(k)
+  for (const k of [...fetched]) if (k.startsWith(prefix)) fetched.delete(k)
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith(STORE + prefix)) localStorage.removeItem(k)
+    }
+  } catch {
+    /* nothing kept */
+  }
+  window.dispatchEvent(new CustomEvent('cove:project-icon-refetch', { detail: { workspaceId } }))
+}
+
 export function useProjectIcon(workspaceId: string, path: string, kind: string): ProjectIconState {
   const key = `${workspaceId}|${path}`
   const [icon, setIcon] = useState<ProjectIconState>(() =>
@@ -131,7 +151,12 @@ export function useProjectIcon(workspaceId: string, path: string, kind: string):
       if (alive && d.workspaceId === workspaceId) setIcon(d.icon)
     }
     window.addEventListener('cove:project-icon-set', onSet)
+    const onRefetch = (e: Event): void => {
+      if ((e as CustomEvent<{ workspaceId: string }>).detail?.workspaceId === workspaceId) refresh(false)
+    }
+    window.addEventListener('cove:project-icon-refetch', onRefetch)
     return () => {
+      window.removeEventListener('cove:project-icon-refetch', onRefetch)
       window.removeEventListener('cove:project-icon-set', onSet)
       alive = false
       window.removeEventListener('cove:workspace-idle', onIdle)

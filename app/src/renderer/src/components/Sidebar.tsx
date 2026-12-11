@@ -1198,6 +1198,31 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
             under every project even when collapsed. Last on the row, after the
             unread dot, branch and ↓/↑ badges, so it stays put while those come
             and go. */}
+        {/* The project's menu by hover too (Name and Icon…, Rename…, Reveal…): the same native
+            menu as a right-click, hung under the button. Shown on hover only, left of the caret,
+            so the caret keeps its place at the row's end. */}
+        {ws.kind !== 'browser' && (
+          <button
+            className="sidebar-item-more"
+            title="More"
+            aria-label={`More for ${displayName}`}
+            data-testid="project-row-more"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation()
+              const r = e.currentTarget.getBoundingClientRect()
+              window.cove.workspaceMenu({
+                id: ws.id,
+                path: ws.path,
+                isRepo: selfBranch !== null,
+                chatId: folderChatId,
+                at: { x: Math.round(r.left), y: Math.round(r.bottom + 4) }
+              })
+            }}
+          >
+            ⋯
+          </button>
+        )}
         {hasTree && (
           <button
             className="sidebar-item-caret"
@@ -2771,6 +2796,8 @@ function ConductorRow({
     s.tree.flatMap((g) => g.workspaces).find((w) => w.id === row.workspaceId)
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
+  // The project's name as the tree has it now: a rename shows here at once, not at the next overview.
+  const name = ws?.name ?? row.name
   const line = leadLine(row)
   // An orchestration summary, not a chat row: the name and total, the agents themselves as small
   // rectangles tinted by state (amber only for needs you; each opens its agent), and one line on
@@ -2784,7 +2811,7 @@ function ConductorRow({
       data-testid="sidebar-conductor-row"
       data-ws={row.workspaceId}
       data-needs={row.needsYou > 0 ? '1' : undefined}
-      title={`${row.name}: ${overviewText(row)}${progressHover(row.progress)}`}
+      title={`${name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
       onPointerEnter={() => void warmConductor(row.workspaceId)}
       onContextMenu={(e) => {
@@ -2803,7 +2830,7 @@ function ConductorRow({
       <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="sidebar-conductor-icon" />
       <span className="sidebar-conductor-text">
         <span className="sidebar-conductor-top">
-          <span className="sidebar-conductor-name">{row.name}</span>
+          <span className="sidebar-conductor-name">{name}</span>
           <span className="sidebar-conductor-total" data-testid="sidebar-conductor-total">
             {row.total}
           </span>
@@ -2811,7 +2838,7 @@ function ConductorRow({
             type="button"
             className="sidebar-conductor-more"
             data-testid="sidebar-conductor-more"
-            aria-label={`More for ${row.name}'s Conductor`}
+            aria-label={`More for ${name}'s Conductor`}
             title="More"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {

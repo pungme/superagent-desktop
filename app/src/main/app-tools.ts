@@ -30,6 +30,7 @@ import {
   updateCalendarEvent
 } from './store'
 import { isChatActive } from './companion/reaper'
+import type { LookResult } from './project-look'
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 const said = (text: string, isError = false): Result => ({
@@ -340,6 +341,91 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       )
     )
   }
+
+  // Loaded when used: it pulls in Electron's dialogs and windows, which tests of these tools do not have.
+  const lookIpc = (): Promise<typeof import('./project-look-ipc')> => import('./project-look-ipc')
+  /** The project a look tool is about: the one named, else this conversation's own. */
+  const lookTarget = (project?: string): { id: string; name: string } | Result => {
+    if (project && project.trim()) return projectNamed(project)
+    const ws = getWorkspace(ctx.workspaceId)
+    if (!ws || ws.id === DESKTOP_WORKSPACE_ID)
+      return said('Say which project: this conversation is not in one.', true)
+    return { id: ws.id, name: ws.name }
+  }
+  const lookAnswer = (r: LookResult, what: string): Result =>
+    !r.ok ? said(r.why, true) : said(r.line ? `${r.line}.${what ? ` ${what}` : ''}` : 'Nothing changed: it already looks like that.')
+
+  server.registerTool(
+    'app_rename_project',
+    {
+      description:
+        "Change the name a project shows under in Superagent: the sidebar, headers, the Conductor's card, the phone and the iPad. " +
+        'Display only: the folder on disk and git are never renamed. `name` null (or reset: true) puts back the folder\'s own name. ' +
+        'The person can undo it (app_undo_project_look). Omit `project` for this conversation\'s own project.',
+      inputSchema: {
+        project: z.string().max(200).optional(),
+        name: z.string().max(200).nullable().optional(),
+        reset: z.boolean().optional()
+      }
+    },
+    async ({ project, name, reset }) => {
+      const p = lookTarget(project)
+      if ('content' in p) return p
+      if (!reset && (name === undefined || name === null || !name.trim()))
+        return said('Give the new name, or reset: true for the folder\'s own name.', true)
+      const { setProjectLook } = await lookIpc()
+      return lookAnswer(
+        setProjectLook(p.id, { name: reset || name == null ? null : name }, ctx.chatId),
+        'The folder on disk keeps its name; the phone shows the new one too.'
+      )
+    }
+  )
+
+  server.registerTool(
+    'app_set_project_icon',
+    {
+      description:
+        "Set a project's icon (its badge in the sidebar, headers, the Conductor's card, the phone and the iPad). Exactly one of: " +
+        '`image` (an absolute path to a png, jpg, svg, gif, webp, heic or icns on this Mac), `emoji` (one emoji on a colour), ' +
+        '`letters` (1-3 letters on a colour), or reset: true (back to the icon found in the folder). `color`: red, orange, yellow, ' +
+        'green, teal, blue, indigo, purple, pink, brown, gray, black or a #hex (default blue). Omit `project` for this ' +
+        "conversation's own project. The person can undo it (app_undo_project_look).",
+      inputSchema: {
+        project: z.string().max(200).optional(),
+        image: z.string().max(2000).optional(),
+        emoji: z.string().max(40).optional(),
+        letters: z.string().max(10).optional(),
+        color: z.string().max(40).optional(),
+        reset: z.boolean().optional()
+      }
+    },
+    async ({ project, image, emoji, letters, color, reset }) => {
+      const p = lookTarget(project)
+      if ('content' in p) return p
+      const given = [image, emoji, letters].filter((x) => x && x.trim()).length + (reset ? 1 : 0)
+      if (given !== 1) return said('Give exactly one of image, emoji, letters or reset: true.', true)
+      const { iconFromRequest, setProjectLook } = await lookIpc()
+      if (reset) return lookAnswer(setProjectLook(p.id, { icon: null }, ctx.chatId), '')
+      const icon = await iconFromRequest({ image, emoji, letters, color })
+      if (!icon.ok) return said(icon.why, true)
+      return lookAnswer(setProjectLook(p.id, { icon: icon.png }, ctx.chatId), 'It shows on the phone too.')
+    }
+  )
+
+  server.registerTool(
+    'app_undo_project_look',
+    {
+      description:
+        "Undo the last change to a project's name or icon (made by the person or an agent). Omit `project` for this conversation's own project.",
+      inputSchema: { project: z.string().max(200).optional() }
+    },
+    async ({ project }) => {
+      const p = lookTarget(project)
+      if ('content' in p) return p
+      const { undoLook } = await lookIpc()
+      return lookAnswer(undoLook(p.id, ctx.chatId), '')
+    }
+  )
 
   server.registerTool(
     'app_board',

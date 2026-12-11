@@ -26,6 +26,9 @@ const OWNED = [
   'browser:',
   // The Conductor's one-time icon offer (main/index.ts project:icon-offer): picked or skipped.
   'iconOffer:',
+  // A project's icon and the look before its last change, for Undo (main/project-look.ts).
+  'icon:',
+  'projectLook.',
   // Who titled each agent and its automatic renames (shared/agent-title.ts).
   'agentTitle.',
   // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
