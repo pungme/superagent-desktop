@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-function-return-type -- plain JS */
 // Builds the Windows installer, signed when signing is set up, unsigned (and green) when not.
-// No secret is ever printed. Setup steps: .superagent/windows-signing.md
+// No secret is ever printed. Setup steps: app/WINDOWS-SIGNING.md
 //   1. Azure Trusted Signing: AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (secrets) and
 //      AZ_SIGN_ENDPOINT, AZ_SIGN_ACCOUNT, AZ_SIGN_PROFILE, AZ_SIGN_PUBLISHER (variables).
 //   2. A .pfx: WIN_CSC_LINK (base64 of the file) and WIN_CSC_KEY_PASSWORD.
