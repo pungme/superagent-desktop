@@ -14,6 +14,7 @@ import { fieldKey, isDue, sortContacts, toStatus, ymd, type Contact } from '../s
 import { chatToken, chatTokenValid } from './mcp-token'
 import { registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
+import { registerCloudTools } from './cloud-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
 import { peerPid } from './peer-pid'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
@@ -183,6 +184,7 @@ function buildServer(
   const CHAT_ID = chatId
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
   scrubOutputs(server)
+  registerCloudTools(server)
   registerMailTools(server, {
     workspaceId: workspaceIdFromPane(paneId),
     sessionId: chatId ?? paneId

@@ -25,6 +25,7 @@ import { resetLabel } from '../../../shared/usage-reset'
 import { AccountUsage } from './AccountUsage'
 import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
+import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
 import {
   APP_SHORTCUTS,
@@ -2577,6 +2578,7 @@ export function Settings({
           {section === 'connections' && (
             <section className="settings-section">
               <MailConnection />
+              <CloudConnections />
             </section>
           )}
 

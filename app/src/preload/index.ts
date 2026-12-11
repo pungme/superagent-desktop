@@ -19,6 +19,7 @@ import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
 import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
 import type { MailConnectionStatus } from '../shared/mail'
+import type { CloudChoice, CloudInstallRoute, CloudProvider, CloudState } from '../shared/cloud-cli'
 import type {
   FloatAction,
   FloatCommand,
@@ -654,9 +655,7 @@ export interface CoveApi {
   /** The project list changed in main (e.g. the agent cloned a repo) — refresh. */
   onProjectsChanged: (cb: (p: { activate?: string }) => void) => () => void
   /** A project's name and icon (shared/project-look.ts): what it is now, its folder's name, whether Undo has something. */
-  projectLookGet: (
-    id: string
-  ) => Promise<{
+  projectLookGet: (id: string) => Promise<{
     name: string
     icon: string | null
     folder: string
@@ -669,10 +668,16 @@ export interface CoveApi {
   projectLookSet: (
     id: string,
     change: { name?: string | null; icon?: string | null }
-  ) => Promise<{ ok: true; line: string | null; name: string; icon: string | null } | { ok: false; why: string }>
+  ) => Promise<
+    | { ok: true; line: string | null; name: string; icon: string | null }
+    | { ok: false; why: string }
+  >
   projectLookUndo: (
     id: string
-  ) => Promise<{ ok: true; line: string | null; name: string; icon: string | null } | { ok: false; why: string }>
+  ) => Promise<
+    | { ok: true; line: string | null; name: string; icon: string | null }
+    | { ok: false; why: string }
+  >
   /** A picture chosen in a file dialog, as a PNG to preview (not stored yet). */
   projectLookPick: () => Promise<string | { error: string } | null>
   /** A dropped file the window could not draw itself, as a PNG. */
@@ -700,7 +705,9 @@ export interface CoveApi {
     /** guarded: an older copy of the file can be told apart; rolledBackAt: one was refused. */
     guard: { guarded: boolean; rolledBackAt: number | null }
   }>
-  loginsSave: (input: LoginInput) => Promise<{ ok: true; login: LoginMeta } | { ok: false; error: string }>
+  loginsSave: (
+    input: LoginInput
+  ) => Promise<{ ok: true; login: LoginMeta } | { ok: false; error: string }>
   loginsRemove: (id: string) => Promise<boolean>
   loginsDisallow: (id: string, projectId: string) => Promise<boolean>
   loginsNever: (origin: string, never: boolean) => Promise<boolean>
@@ -1077,7 +1084,13 @@ export interface CoveApi {
   storageCompact: () => Promise<boolean>
   /** What the automatic cleanup of agents' copies of the stores last freed, and in total. */
   storageStoreCopies: () => Promise<{
-    last: { at: number; copies: number; bytes: number; derivedFolders: number; derivedBytes: number } | null
+    last: {
+      at: number
+      copies: number
+      bytes: number
+      derivedFolders: number
+      derivedBytes: number
+    } | null
     total: number
   }>
   storageCompactResult: () => Promise<{
@@ -1125,6 +1138,18 @@ export interface CoveApi {
   closeCtxMenu: () => void
 
   /** Is each agent installed and signed in? `loggedIn` means at least one is ready. */
+  cloudStatus: () => Promise<CloudState[]>
+  cloudInstallRoutes: (provider: CloudProvider) => Promise<CloudInstallRoute[]>
+  cloudInstall: (
+    provider: CloudProvider,
+    kind: CloudInstallRoute['kind']
+  ) => Promise<{ ok: boolean; error?: string }>
+  cloudSignIn: (
+    provider: CloudProvider
+  ) => Promise<{ ok: boolean; error?: string; terminal?: boolean }>
+  cloudSignOut: (provider: CloudProvider) => Promise<{ ok: boolean; error?: string }>
+  cloudChoices: (provider: CloudProvider) => Promise<CloudChoice[]>
+  cloudSwitch: (provider: CloudProvider, id: string) => Promise<{ ok: boolean; error?: string }>
   mailStatus: () => Promise<MailConnectionStatus>
   mailConnect: () => Promise<MailConnectionStatus>
   mailDisconnect: () => Promise<MailConnectionStatus>
@@ -1562,7 +1587,11 @@ export interface CoveApi {
   conductorSelfAnswerSet: (on: boolean) => Promise<boolean>
   conductorRuleAction: (
     a: import('../main/conductor-tools').RuleAction
-  ) => Promise<{ ok: boolean; rule?: import('../shared/conductor-rules').ConductorRule; error?: string }>
+  ) => Promise<{
+    ok: boolean
+    rule?: import('../shared/conductor-rules').ConductorRule
+    error?: string
+  }>
   onConductorRulesChanged: (cb: (p: { scope: string }) => void) => () => void
   /** The Mac's load and the heavy-job slots, for the Conductor view's "Mac load" line. */
   governorLoad: () => Promise<import('../shared/heavy-jobs').MacLoad>
@@ -1689,7 +1718,10 @@ export interface CoveApi {
   conductorSetRouting: (workspaceId: string, mode: 'confirm' | 'auto') => Promise<void>
   conductorConnect: (workspaceId: string, chatId: string) => Promise<number | null>
   conductorClose: (workspaceId: string, chatId: string) => Promise<void>
-  conductorAskReport: (workspaceId: string, chatId: string) => Promise<{ ok: boolean; error?: string }>
+  conductorAskReport: (
+    workspaceId: string,
+    chatId: string
+  ) => Promise<{ ok: boolean; error?: string }>
   /** Conductor keeps the session going (true) or leaves it alone (false). */
   conductorSetKeepGoing: (workspaceId: string, chatId: string, on: boolean) => Promise<boolean>
   /** The person marks an agent done, or not done (Idle), from its card. */
@@ -2340,6 +2372,13 @@ const cove: CoveApi = {
     return () => listeners.forEach(([action, l]) => ipcRenderer.removeListener(action, l))
   },
 
+  cloudStatus: () => ipcRenderer.invoke('cloud:status'),
+  cloudInstallRoutes: (provider) => ipcRenderer.invoke('cloud:install-routes', provider),
+  cloudInstall: (provider, kind) => ipcRenderer.invoke('cloud:install', provider, kind),
+  cloudSignIn: (provider) => ipcRenderer.invoke('cloud:sign-in', provider),
+  cloudSignOut: (provider) => ipcRenderer.invoke('cloud:sign-out', provider),
+  cloudChoices: (provider) => ipcRenderer.invoke('cloud:choices', provider),
+  cloudSwitch: (provider, id) => ipcRenderer.invoke('cloud:switch', provider, id),
   mailStatus: () => ipcRenderer.invoke('mail:status'),
   mailConnect: () => ipcRenderer.invoke('mail:connect'),
   mailDisconnect: () => ipcRenderer.invoke('mail:disconnect'),

@@ -24,6 +24,7 @@ import { registerMicIpc } from './mic'
 import { registerDictationIpc } from './dictation'
 import { afterLastWindow } from '../shared/last-window'
 import { registerMailIpc } from './mail'
+import { registerCloudIpc } from './cloud-cli'
 import { registerLidAwakeIpc, releaseLidAwake } from './lid-awake'
 import { QUIET } from './quiet'
 import {
@@ -675,6 +676,7 @@ app.whenReady().then(async () => {
   startRemoteControl()
   registerLidAwakeIpc()
   registerMailIpc()
+  registerCloudIpc()
   registerClaudeModelsIpc()
   // Antigravity's line-up, asked of `agy models` up front like Claude's: the
   // session only waits 1.5 s for it at start, and the CLI is often slower, so a
