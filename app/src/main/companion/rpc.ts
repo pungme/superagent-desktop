@@ -158,6 +158,7 @@ import { FILE_CHUNK_BYTES, FILE_CHUNK_MAX_BYTES } from '../../shared/companion-p
 import { readThumbnail } from './attachments'
 import { detectProjectIcon, iconKvKey } from '../project-icon'
 import { listBackgroundTasks, stopBackgroundTask } from '../files'
+import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
 /**
  * What the phone may ask the Mac to do. Every method is a thin adapter onto a
@@ -2042,8 +2043,8 @@ export async function deleteChatFully(chatId: string, why: string): Promise<bool
   if (!dying) return false
   const s = findSessionByChat(chatId)
   if (s) stopAgent(s.id, why)
-  if (dying.cwd && dying.cwd.includes('/.worktrees/'))
-    await removeCopy(dying.cwd.split('/.worktrees/')[0], dying.cwd)
+  if (dying.cwd && inWorktree(dying.cwd))
+    await removeCopy(worktreeProject(dying.cwd), dying.cwd)
   deleteChat(chatId)
   broadcastToWindows('projects:changed', {})
   pushChats()

@@ -38,6 +38,7 @@ import { extraStats, weeklySummary, type StatRow } from '../shared/stats-extra'
 import { withTurnEndTokens, type TokenRow } from '../shared/token-sources'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
+import { inWorktree } from '../shared/worktree-path'
 
 /**
  * Superagent persistence: groups → workspaces → tabs.
@@ -1285,7 +1286,7 @@ export function moveChat(chatId: string, toIndex: number): void {
 export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): boolean {
   const chat = getChat(chatId)
   if (!chat || chat.workspaceId === toWorkspaceId) return false
-  if (chat.cwd && chat.cwd.includes('/.worktrees/')) return false
+  if (chat.cwd && inWorktree(chat.cwd)) return false
   const position =
     ((
       db

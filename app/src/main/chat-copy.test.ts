@@ -12,7 +12,7 @@ import {
   writeFileSync
 } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, sep } from 'path'
 
 vi.mock('electron', () => ({
   ipcMain: { handle: () => undefined, on: () => undefined },
@@ -157,7 +157,7 @@ describe('a copy of a folder of repos', () => {
     const set = await createWorktreeSet(root, { newBranch: 'add-login', autoName: true })
     expect(set).not.toBeNull()
     const dir = set!.path
-    expect(dir.startsWith(join(root, '.worktrees') + '/')).toBe(true)
+    expect(dir.startsWith(join(root, '.worktrees') + sep)).toBe(true)
     expect(set!.branch).toBe('add-login')
     expect(isRepoSet(dir)).toBe(true)
 

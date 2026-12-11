@@ -41,6 +41,7 @@ import { removeMetaOf, removeShellFolder } from './leftover-folder'
 import { noteLazyCut } from './lazy-copy'
 import { chatIdByCwd, getChat, setChatCwd, takePendingBranch } from './store'
 import { broadcastToWindows } from './util'
+import { inWorktree, worktreeProject } from '../shared/worktree-path'
 
 /**
  * A chat's own copy of its project: making it, asking what is in it, keeping
@@ -220,7 +221,7 @@ export interface ChatCopy {
  * worktree of a single repo, that one. Empty for a chat in the folder itself.
  */
 export function chatCopies(cwd: string): { copies: ChatCopy[]; linked: number } {
-  if (!cwd.includes('/.worktrees/') || !existsSync(cwd)) return { copies: [], linked: 0 }
+  if (!inWorktree(cwd) || !existsSync(cwd)) return { copies: [], linked: 0 }
   if (isRepoSet(cwd))
     return {
       copies: setMembers(cwd).map((m) => ({
@@ -232,7 +233,7 @@ export function chatCopies(cwd: string): { copies: ChatCopy[]; linked: number } 
     }
   return {
     copies: [
-      { name: basename(cwd.split('/.worktrees/')[0]), branch: gitBranch(cwd) ?? '', path: cwd }
+      { name: basename(worktreeProject(cwd)), branch: gitBranch(cwd) ?? '', path: cwd }
     ],
     linked: 0
   }

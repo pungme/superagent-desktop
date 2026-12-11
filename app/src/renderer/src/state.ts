@@ -16,6 +16,7 @@ import { useEffect } from 'react'
 import type { TreeGroup, Routine, Chat, GuardrailAsk } from '../../preload'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
+import { inWorktree, worktreeProject } from '../../shared/worktree-path'
 
 export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
 
@@ -1754,10 +1755,10 @@ export const useStore = create<CoveState>((set, get) => ({
   },
   keepWorktreeChat: async (workspaceId, chatId) => {
     const chat = get().chats[workspaceId]?.find((c) => c.id === chatId)
-    if (!chat?.cwd || !chat.cwd.includes('/.worktrees/')) {
+    if (!chat?.cwd || !inWorktree(chat.cwd)) {
       return { ok: false as const, reason: 'not-worktree' as const }
     }
-    const projectPath = chat.cwd.split('/.worktrees/')[0]
+    const projectPath = worktreeProject(chat.cwd)
     const title = chat.title?.trim()
     const message = title && title !== 'New chat' ? title : 'Keep chat changes'
     let res = await window.cove.worktreeMerge(projectPath, chat.cwd, message)
@@ -1779,8 +1780,8 @@ export const useStore = create<CoveState>((set, get) => ({
     // A worktree chat with unkept work must not vanish on a stray click: ask
     // Keep / Throw away / Cancel first.
     let asked = false
-    if (!force && dying0?.cwd && dying0.cwd.includes('/.worktrees/')) {
-      const projectPath = dying0.cwd.split('/.worktrees/')[0]
+    if (!force && dying0?.cwd && inWorktree(dying0.cwd)) {
+      const projectPath = worktreeProject(dying0.cwd)
       const st = await window.cove.worktreeStatus(projectPath, dying0.cwd).catch(() => null)
       if (st && (st.dirty || st.ahead > 0)) {
         asked = true
@@ -1816,8 +1817,8 @@ export const useStore = create<CoveState>((set, get) => ({
     const dying =
       (await window.cove.chatList(workspaceId)).find((c) => c.id === chatId) ??
       get().chats[workspaceId]?.find((c) => c.id === chatId)
-    if (dying?.cwd && dying.cwd.includes('/.worktrees/')) {
-      const projectPath = dying.cwd.split('/.worktrees/')[0]
+    if (dying?.cwd && inWorktree(dying.cwd)) {
+      const projectPath = worktreeProject(dying.cwd)
       // Await it, then tell the sidebar. Firing and forgetting left the branch
       // row on screen after its worktree was gone — the list is read from git,
       // and nothing had asked git again.
@@ -1849,7 +1850,7 @@ export const useStore = create<CoveState>((set, get) => ({
     // guard), so a branch the user asked for by name is never touched. Renaming
     // never moves files — safe mid-session.
     const chat = get().chats[workspaceId]?.find((c) => c.id === chatId)
-    if (chat?.cwd && chat.cwd.includes('/.worktrees/')) {
+    if (chat?.cwd && inWorktree(chat.cwd)) {
       const slug = branchSlug(title)
       if (slug) {
         void window.cove.worktreeRename(chat.cwd, slug).then(() => {

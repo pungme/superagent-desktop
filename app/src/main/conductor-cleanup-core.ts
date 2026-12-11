@@ -149,7 +149,8 @@ function git(cwd: string, args: string[]): Promise<{ code: number | null; out: s
 
 export const real = (p: string): string | null => {
   try {
-    return realpathSync(p)
+    // Windows: the native call expands 8.3 short names (RUNNER~1) the way git prints them.
+    return process.platform === 'win32' ? realpathSync.native(p) : realpathSync(p)
   } catch {
     return null
   }
@@ -1246,7 +1247,7 @@ export function agentFolders(db: Db): { chatId: string; workspaceId: string; cwd
     .prepare(
       `SELECT c.id, c.workspaceId, c.cwd FROM chats c JOIN workspaces w ON w.id = c.workspaceId
        WHERE c.conductorParentId IS NOT NULL AND c.conductorParentId = w.conductorChatId
-         AND c.cwd IS NOT NULL AND c.cwd LIKE '%/.worktrees/%'`
+         AND c.cwd IS NOT NULL AND (c.cwd LIKE '%/.worktrees/%' OR c.cwd LIKE '%\\.worktrees\\%')`
     )
     .all() as { id: string; workspaceId: string; cwd: string }[]
   return rows

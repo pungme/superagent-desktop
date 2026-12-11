@@ -198,6 +198,7 @@ import {
   restartPending
 } from './restart-resume'
 import { restartMessage } from '../shared/restart-resume'
+import { inWorktree, worktreeProject } from '../shared/worktree-path'
 import { waitsOnPerson } from './person-wait'
 import { agentLog } from './agent-log'
 import { startAutoUpdate, isUpdateDownloaded, installUpdateNow } from './updater'
@@ -818,8 +819,8 @@ app.whenReady().then(async () => {
           (getDb().prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE id = ?').all(id) as { closedAt: number | null }[]),
         byCopy: (name) =>
           (getDb()
-            .prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE cwd LIKE ?')
-            .all(`%/.worktrees/${name}%`) as { closedAt: number | null }[])
+            .prepare('SELECT conductorClosedAt AS closedAt FROM chats WHERE cwd LIKE ? OR cwd LIKE ?')
+            .all(`%/.worktrees/${name}%`, `%\\.worktrees\\${name}%`) as { closedAt: number | null }[])
       }),
       busy: () => loadSample().busy === true,
       kv: { get: kvGet, set: kvSet },
@@ -1017,7 +1018,7 @@ app.whenReady().then(async () => {
       )
       // Put it under another project, or out into Chats. A chat working in its
       // own copy of a project (a branch) stays with that project.
-      const ownCopy = Boolean(cwd && cwd.includes('/.worktrees/'))
+      const ownCopy = Boolean(cwd && inWorktree(cwd))
       const targets = [
         ...(workspaceId === DESKTOP_WORKSPACE_ID
           ? []
@@ -1062,8 +1063,8 @@ app.whenReady().then(async () => {
       template.push({ type: 'separator' })
       // A worktree chat's changes can be kept (squashed into the project) or
       // thrown away when you're done.
-      if (cwd && cwd.includes('/.worktrees/')) {
-        const projectPath = cwd.split('/.worktrees/')[0]
+      if (cwd && inWorktree(cwd)) {
+        const projectPath = worktreeProject(cwd)
         template.push(
           {
             label: 'Keep changes…',

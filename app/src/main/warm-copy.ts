@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'fs'
 import { isAbsolute, join } from 'path'
 import { fastForwardDecision } from '../shared/conductor-cleanup'
 import { isRepoSet, setMembers } from './repo-set'
+import { inWorktree } from '../shared/worktree-path'
 
 /**
  * A chat keeps its copy (worktree) between messages: the folder cleanup no longer takes an open
@@ -129,7 +130,7 @@ export async function refreshKeptCopy(
   opts: { fetch?: boolean } = {}
 ): Promise<RefreshResult[]> {
   try {
-    if (!cwd || !cwd.includes('/.worktrees/') || !existsSync(cwd)) return []
+    if (!cwd || !inWorktree(cwd) || !existsSync(cwd)) return []
     const targets = isRepoSet(cwd) ? setMembers(cwd).map((m) => m.path) : [cwd]
     const out: RefreshResult[] = []
     for (const t of targets) out.push(await refreshWorktree(t, opts))

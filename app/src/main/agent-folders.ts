@@ -31,6 +31,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { prefixOf, shellParts } from '../shared/shell-parts'
 
 import { sizeCommand } from '../shared/conductor-cleanup'
+import { inWorktree, worktreeRoot } from '../shared/worktree-path'
 const DEPENDENCY = 'node_modules'
 const LOCKS = ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock']
 /** Build outputs a kept copy can lose: only removed when git ignores them (never tracked work). */
@@ -230,10 +231,7 @@ function linkedDeps(copyRoot: string, also: string): string[] {
 
 /** The copy an agent works in: <project>/.worktrees/<slug> (or a repo inside a folder-of-repos copy). */
 function copyRootOf(dir: string): string | null {
-  const i = dir.indexOf('/.worktrees/')
-  if (i < 0) return null
-  const rest = dir.slice(i + '/.worktrees/'.length).split('/')
-  return dir.slice(0, i) + '/.worktrees/' + rest[0]
+  return worktreeRoot(dir)
 }
 
 /** One clone at a time per node_modules: two installs in one copy wait for each other. */
@@ -345,7 +343,7 @@ export async function installBeforeShell(
  * ignores, and a node_modules that is the copy's own rather than the link. Returns what was removed.
  */
 export async function pruneBuildOutputs(copy: string): Promise<string[]> {
-  if (!copy.includes('/.worktrees/') || !existsSync(copy)) return []
+  if (!inWorktree(copy) || !existsSync(copy)) return []
   const candidates: string[] = []
   const add = (dir: string): void => {
     for (const name of [...BUILD_OUTPUTS, DEPENDENCY]) {

@@ -70,6 +70,7 @@ import {
   type ConductorCleanupView as CleanupView,
   type RefuseReason
 } from '../shared/conductor-cleanup'
+import { worktreeRest } from '../shared/worktree-path'
 
 /**
  * Cleaning up old finished Conductor agents (2.1.3): the wiring. The rules are in
@@ -782,7 +783,7 @@ export function freshFolderCut(chatId: string, cwd: string): void {
   const name = `${r?.ticketNumber != null ? `#${r.ticketNumber} ` : ''}${r?.title || 'An agent'}`
   sayInMain(
     gone.workspaceId,
-    `${name} got a fresh folder from current main (${cwd.split('/.worktrees/')[1] ?? cwd}); its old one was cleaned up after it finished.`
+    `${name} got a fresh folder from current main (${worktreeRest(cwd) ?? cwd}); its old one was cleaned up after it finished.`
   )
   changedAll([gone.workspaceId])
 }

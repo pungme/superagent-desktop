@@ -159,6 +159,7 @@ import { AGENT_REF_MIME, draggedAgent, insertChip, type AgentChip } from '../lib
 import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
 import type { LoginOffer } from '../../../preload'
+import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
 interface ChatMessage {
   id: string
@@ -2620,7 +2621,7 @@ export const EasyChat = memo(function EasyChat({
   // thing you meant was the levantto project next door. Picking one inserts
   // its absolute path and keeps the menu open on its top level.
   const tree = useStore((s) => s.tree)
-  const projectRoot = cwd.split('/.worktrees/')[0]
+  const projectRoot = worktreeProject(cwd)
   const otherProjects = useMemo(
     () =>
       tree
@@ -2657,10 +2658,10 @@ export const EasyChat = memo(function EasyChat({
   // In a folder of repos: the ones this chat changed, so Keep can say where
   // its work will land rather than "the project", which is several places.
   const [wtRepos, setWtRepos] = useState<string[]>([])
-  const isWorktreeChat = cwd.includes('/.worktrees/')
+  const isWorktreeChat = inWorktree(cwd)
   useEffect(() => {
     if (!isWorktreeChat) return
-    const projectPath = cwd.split('/.worktrees/')[0]
+    const projectPath = worktreeProject(cwd)
     let alive = true
     const check = (): void => {
       window.cove
@@ -7745,7 +7746,7 @@ export const EasyChat = memo(function EasyChat({
                     window.cove.chatKeepRequest({
                       chatId,
                       workspaceId,
-                      projectPath: cwd.split('/.worktrees/')[0],
+                      projectPath: worktreeProject(cwd),
                       wtPath: cwd
                     })
                   }}
