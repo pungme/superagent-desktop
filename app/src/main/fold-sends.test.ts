@@ -165,3 +165,35 @@ describe('answersAsk: a phone’s tapped option arrives as plain text', () => {
     expect(answersAsk(openAskOf([...rows, { kind: 'user', text: 'Beta' }]), 'Beta')).toBe(false)
   })
 })
+
+import { isFoldableNotice, windowsFor, NOTICE_WINDOW_MS, NOTICE_MAX_MS, FOLDED_NOTICES_NOTE } from './fold-sends'
+describe('Superagent notices to the Conductor fold into one turn (2026-12-11, Windows work)', () => {
+  // The real 15:04-15:14 events: three agents, five notices inside ten minutes, each answered alone.
+  const stalled = '[Superagent] stalled: work went quiet with something unfinished.\n- #372 "Windows version of Superagent": silent for 20 min.'
+  const finished = '[Superagent] Finished: #377 "Seamless Windows first run" done.'
+  const watch = '[Superagent] Watch "#373 idle 2 min" fired: #373 has been idle for 2 min. You said: check the live page.'
+  it('agent-event notices are foldable, other notices and the person are not', () => {
+    for (const t of [stalled, finished, watch]) expect(isFoldableNotice(t)).toBe(true)
+    expect(isFoldableNotice('what the fuck?')).toBe(false)
+  })
+  it('notices wait longer than the person\'s words, and a person joining shortens it', () => {
+    expect(windowsFor(true)).toEqual({ windowMs: NOTICE_WINDOW_MS, maxMs: NOTICE_MAX_MS })
+    expect(windowsFor(false).windowMs).toBeLessThan(NOTICE_WINDOW_MS)
+  })
+  it('three notices 2 s apart on an idle Main are held and folded, not three turns', () => {
+    const w = windowsFor(true)
+    const acts: string[] = []
+    let first = 0
+    ;[0, 2000, 4000].forEach((at, i) => {
+      acts.push(
+        decideFold({ standalone: false, turnRunning: false, held: i > 0, heldForMs: i > 0 ? at - first : 0, maxMs: w.maxMs })
+      )
+    })
+    expect(acts).toEqual(['hold', 'fold', 'fold'])
+    expect(FOLDED_NOTICES_NOTE).toMatch(/ONE reply/)
+    expect(FOLDED_NOTICES_NOTE).toMatch(/\[quiet\]/)
+  })
+  it('the cap flushes a long run of notices', () => {
+    expect(decideFold({ standalone: false, turnRunning: false, held: true, heldForMs: NOTICE_MAX_MS, maxMs: NOTICE_MAX_MS })).toBe('flush-then-hold')
+  })
+})

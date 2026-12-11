@@ -49,3 +49,17 @@ describe('in the finish report', () => {
     expect(DO_IT_YOURSELF_RULE).toMatch(/OWN test data/)
   })
 })
+
+import { cantNote, cantsIn } from './do-it-yourself'
+describe('an agent that says it cannot (2026-12-11, rename supercrew)', () => {
+  it('finds the cannot and tells Main to route it, not relay it', () => {
+    const c = cantsIn("I can't rename the project from here. There is no tool for that, so you'll have to do it yourself in the sidebar.")
+    expect(c.length).toBeGreaterThan(0)
+    expect(cantNote(c)).toMatch(/Do NOT relay/)
+    expect(cantNote(c)).toMatch(/owner/)
+  })
+  it('a real blocker or a normal report is not a cannot', () => {
+    expect(cantsIn("I can't type your password; please enter it.")).toEqual([])
+    expect(cantsIn('Renamed the project and checked the sidebar.')).toEqual([])
+  })
+})

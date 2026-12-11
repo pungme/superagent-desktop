@@ -12,6 +12,7 @@ import { agentLog } from './agent-log'
 import { forgetStuckSamples, stepStuck, stopStep } from './stuck-step-watch'
 import {
   clearChatSession,
+  getDb as getStoreDb,
   getChat,
   swapAgentSession,
   takeCatchUp,
@@ -76,7 +77,16 @@ import type {
 } from './agent-backend'
 import { shellGapReason } from '../shared/computer-use'
 import { setShellGapProbe } from './computer-tools'
-import { decideFold, mergeParts, stripInterjection, FOLD_WINDOW_MS, type FoldPart } from './fold-sends'
+import { conductorOfMain } from './conductor-store'
+import {
+  decideFold,
+  mergeParts,
+  stripInterjection,
+  windowsFor,
+  isFoldableNotice,
+  FOLDED_NOTICES_NOTE,
+  type FoldPart
+} from './fold-sends'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../shared/agent-provider'
 
 export type { AgentBackend, AgentImage, AgentStartOptions } from './agent-backend'
@@ -1270,14 +1280,19 @@ export function sendToAgent(
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn
   const held = heldSends.get(id)
+  // A routine agent-event notice to a Conductor's Main folds with the ones next to it.
+  const foldNotice =
+    origin.source === 'superagent' && !origin.standalone && isFoldableNotice(text) && isMainChat(session.chatId)
+  const heldWins = windowsFor(!!held && held.notices)
   const action = blocked
     ? 'write-now'
     : decideFold({
         // A choice answer, a Conductor notice and a bare /compact each stand alone.
-        standalone: !!origin.standalone || origin.source === 'superagent' || isBareCompact(text),
+        standalone: !!origin.standalone || (origin.source === 'superagent' && !foldNotice) || isBareCompact(text),
         turnRunning,
         held: !!held,
-        heldForMs: held ? Date.now() - held.firstAt : 0
+        heldForMs: held ? Date.now() - held.firstAt : 0,
+        maxMs: heldWins.maxMs
       })
   // A folded message adds to what a limit would have to send again.
   const prior = session.lastSend
@@ -1374,20 +1389,35 @@ export function sendToAgent(
   const cur = heldSends.get(id)
   if (cur) {
     cur.parts.push(part)
+    cur.notices = cur.notices && foldNotice
     clearTimeout(cur.timer)
-    cur.timer = setTimeout(() => flushHeld(id), FOLD_WINDOW_MS)
+    cur.timer = setTimeout(() => flushHeld(id), windowsFor(cur.notices).windowMs)
   } else {
     heldSends.set(id, {
       parts: [part],
+      notices: foldNotice,
       firstAt: Date.now(),
-      timer: setTimeout(() => flushHeld(id), FOLD_WINDOW_MS)
+      timer: setTimeout(() => flushHeld(id), windowsFor(foldNotice).windowMs)
     })
   }
   return true
 }
 
+/** Whether this chat is a project's Conductor (Main). A store that cannot be read says no. */
+function isMainChat(chatId: string | undefined): boolean {
+  if (!chatId) return false
+  try {
+    return !!conductorOfMain(getStoreDb(), chatId)
+  } catch {
+    return false
+  }
+}
+
 /** Messages held for a burst to finish, per session (see fold-sends.ts). */
-const heldSends = new Map<string, { parts: FoldPart[]; firstAt: number; timer: NodeJS.Timeout }>()
+const heldSends = new Map<
+  string,
+  { parts: FoldPart[]; notices: boolean; firstAt: number; timer: NodeJS.Timeout }
+>()
 
 /** Write what is held as one message. Safe to call with nothing held. */
 function flushHeld(id: string): void {
@@ -1396,6 +1426,7 @@ function flushHeld(id: string): void {
   clearTimeout(h.timer)
   heldSends.delete(id)
   const merged = mergeParts(h.parts)
+  if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
 }
 

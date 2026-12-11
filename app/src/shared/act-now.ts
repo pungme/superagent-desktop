@@ -12,7 +12,7 @@ export function escalationIn(message: string): string | null {
   const t = message.trim()
   if (!t || /^\[(?:Superagent|Conductor)\]/.test(t)) return null
   const m =
-    /\b(?:can we just|just (?:do|send|start|fix|make|merge|ship|put)\b|tired of (?:typing|asking|saying|repeating)|i (?:already |just )?(?:said|told you|asked)|how many times|again\b|still (?:not|nothing|no|broken|doesn)|why (?:didn['’]?t|don['’]?t|haven['’]?t|won['’]?t|is(?:n['’]?t)? it not|have i to)|what about (?:the|that|this)\b|for fuck|wtf|what the (?:fuck|hell)|fucking hell|oh my god|come on|do it now)\b/i.exec(
+    /\b(?:can we just|just (?:do|send|start|fix|make|merge|ship|put)\b|tired of (?:typing|asking|saying|repeating)|i (?:already |just )?(?:said|told you|asked)|how many times|again\b|still (?:not|nothing|no|broken|doesn)|why (?:didn['’]?t|don['’]?t|haven['’]?t|won['’]?t|is(?:n['’]?t)? it not|have i to)|what about (?:the|that|this)\b|so many times|why are you (?:ignoring|so (?:bad|useless|slow))|you(?:['’]re| are) (?:ignoring|useless)|i hate (?:the )?conductor|useless|for fuck|wtf|what the (?:fuck|hell)|fucking hell|oh my god|come on|do it now)\b/i.exec(
       t
     )
   const marks = /\?{3,}|!{3,}/.test(t)
@@ -24,7 +24,28 @@ export function escalationIn(message: string): string | null {
 }
 
 export const ESCALATION_NOTE = (why: string): string =>
-  `THE PERSON IS REPEATING OR ESCALATING ("${why}"): your last turn did not do what they asked. This turn: act first. Start or send the job NOW (conductor_spawn_session / conductor_send_to_session), apply any standing rule or saved decision they already gave instead of asking again, and make your reply one line of what you did. No explanation, no new question, no options menu, no "queued behind" or "once X is live".`
+  `THE PERSON IS REPEATING OR ESCALATING ("${why}"): your last turn did not do what they asked. This turn: act first. Start or send the job NOW (conductor_spawn_session / conductor_send_to_session), apply any standing rule or saved decision they already gave instead of asking again, and make your reply one line of what you did. Anything an agent is waiting to be told that their words settle (an open ask, a release kind) is answered or sent now (if the job already runs, one line with what you just looked at that proves it). No explanation, no new question, no options menu, no "queued behind" or "once X is live".`
+
+/**
+ * A release order in the person's own words (2026-12-11: "Release a beta", then "just cut the stable
+ * release", then "i told you to always release it why are you ignoring me": Main kept the beta, asked
+ * again, and did not start it). The NEWEST kind word in the message wins (stable beats beta only when
+ * it comes last); a message with a release word but no kind ("always release it") keeps the kind of
+ * their last order. Returns null when the message is not a release order.
+ */
+export function releaseOrderIn(message: string): { kind: 'stable' | 'beta' | null } | null {
+  const t = message.trim()
+  if (!t || /^\[(?:Superagent|Conductor)\]/.test(t)) return null
+  if (t.length > 400) return null
+  if (!/\b(?:release|ship it|cut (?:a |the |it)|stable|beta|testflight|go live|publish)\b/i.test(t)) return null
+  if (/\b(?:don['’]?t|do not|no|never|not yet|hold|wait)\b[^.?!]{0,20}\b(?:release|ship|cut|publish)\b/i.test(t)) return null
+  const hits = [...t.matchAll(/\b(stable|beta)\b/gi)]
+  const last = hits.length ? hits[hits.length - 1][1].toLowerCase() : null
+  return { kind: last === 'stable' ? 'stable' : last === 'beta' ? 'beta' : null }
+}
+
+export const releaseOrderNote = (o: { kind: 'stable' | 'beta' | null }): string =>
+  `THE PERSON GAVE A RELEASE ORDER${o.kind ? ` (kind: ${o.kind.toUpperCase()}, the newest kind they named)` : ' (no kind named: use the kind of their last release order; if none, a beta)'}. That order IS the go for ONE release of exactly that kind from main: start it in THIS turn (send it to the agent that owns the release, or spawn one), do not ask what kind or whether, do not keep an older kind, and answer in one line of what you started. Only a scope you cannot see (commits the person did not know of) may be mentioned, after it is running.`
 
 /** Tools that DO something for the person's request (start, send, answer, merge, review, free…). */
 const ACT_TOOLS =
@@ -57,15 +78,20 @@ export function actNote(text: string, tools: string[]): string {
   const planned = tools.filter((t) => PLAN_TOOLS.test(t))
   const hasPromise = planned.some((t) => /promise$/.test(t))
   const hasWatch = planned.some((t) => /watch$/.test(t))
+  // 2026-12-11: "I'll check the live page myself when #373 reports" after a watch (and a look) was
+  // flagged "described instead of doing" three times in ten minutes, and each flag forced another
+  // visible reply that repeated the status. A recorded watch or promise IS the doing for a wait; a
+  // lookup (inspect / verify) in the same turn is the doing for "I'll check".
+  const looked = tools.some((t) => /conductor_(?:inspect_session|verify)$/.test(t))
+  const recorded = hasPromise || hasWatch
   const quote = defer
     .slice(0, 2)
     .map((s) => `"${s}"`)
     .join(' ')
-  if (!acted)
-    return `YOU DESCRIBED INSTEAD OF DOING: your last reply put work off (${quote}) but that turn made no spawn / send / start call. Do it now: whatever can start now starts now, in its own agent if it is a different job (conflicts are settled at merge time). Only a real named dependency (a file conflict, a live backend it needs) may wait, with the reason in one line and what you did meanwhile. Self-check before every reply: did I do the thing, or only describe it?`
-  if (!hasPromise || !hasWatch)
-    return `YOU PROMISED LATER WORK WITHOUT RECORDING IT: your last reply said ${quote} but that turn did not call both conductor_promise and conductor_watch. Do both now, next to the work you already started.`
-  return ''
+  if (recorded) return ''
+  if (!acted && !looked)
+    return `YOU DESCRIBED INSTEAD OF DOING: your last reply put work off (${quote}) but that turn made no spawn / send / start call and set no watch. Do it now: whatever can start now starts now, in its own agent if it is a different job (conflicts are settled at merge time). Only a real named dependency (a file conflict, a live backend it needs) may wait, with the reason in one line and what you did meanwhile, and then you set the watch in the same call. Self-check before every reply: did I do the thing, or only describe it? Reply with only what is NEW since your last message; if nothing is new, reply exactly [quiet].`
+  return `YOU PROMISED LATER WORK WITHOUT RECORDING IT: your last reply said ${quote} but that turn set no conductor_watch or conductor_promise. Set the watch now, next to the work you already did. Say nothing new to the person unless something changed: reply exactly [quiet] when the watch is all that was missing.`
 }
 
 /**

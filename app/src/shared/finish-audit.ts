@@ -1,5 +1,5 @@
 import { hasRealDataEvidence, isUiWork } from './conductor'
-import { handoffNote, handoffsIn } from './do-it-yourself'
+import { cantNote, cantsIn, handoffNote, handoffsIn } from './do-it-yourself'
 
 /**
  * What Main checks on a finished agent before it tells the person (2026-12-10, the person: "conductor
@@ -44,6 +44,8 @@ export interface FinishAudit {
   problems: string[]
   /** Sentences that hand a step to the person with no attempt in the transcript: send it back to try. */
   handoffs: string[]
+  /** Sentences in which the agent says it cannot do the job: route to the owner, never relay. */
+  cants?: string[]
   /** Pictures Main must open with Read, one by one. */
   toView: string[]
 }
@@ -69,13 +71,15 @@ export function auditFinish(reply: string, images: string[], facts: ImageFact[] 
   }
   // Only judged when the turn's tool calls are known (an unknown transcript proves nothing).
   const handoffs = tools ? handoffsIn(reply, tools) : []
-  return { notVerified, testClaims, problems, handoffs, toView: local.slice(0, 6) }
+  const cants = cantsIn(reply)
+  return { notVerified, testClaims, problems, handoffs, cants, toView: local.slice(0, 6) }
 }
 
 /** The checklist block for one agent in the finish message (empty only when there is nothing to check). */
 export function auditText(a: FinishAudit): string {
   const lines: string[] = []
   if (a.handoffs.length) lines.push(handoffNote(a.handoffs))
+  if (a.cants?.length) lines.push(cantNote(a.cants))
   if (a.problems.length) lines.push('Found before you look: ' + a.problems.join(' '))
   if (a.notVerified.length)
     lines.push(

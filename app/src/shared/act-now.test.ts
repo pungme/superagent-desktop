@@ -10,7 +10,10 @@ describe('escalation', () => {
     'can we just do it?????',
     'im tired of typing',
     'oh my god you fucking deep shit',
-    'again, preview is not working'
+    'again, preview is not working',
+    'i said this so many times why are you ignoring it',
+    'i hate conductor so much why is it so bad',
+    'why are you such a useless piece of shit ?'
   ])('%s', (m) => expect(escalationIn(m)).not.toBeNull())
   it('a plain request or a notice is not', () => {
     expect(escalationIn('put the slide over profile live please')).toBeNull()
@@ -26,11 +29,33 @@ describe('describing instead of doing', () => {
     expect(deferralsIn("It's queued behind #225's release step, and once it's live I'll check the filter bar.").length).toBeGreaterThan(0)
   })
   it('flags a deferral with no spawn / send call', () => {
-    expect(actNote(said, ['mcp__x__conductor_inspect_session', 'mcp__x__conductor_promise'])).toMatch(/DESCRIBED INSTEAD OF DOING/)
+    expect(actNote(said, ['mcp__x__conductor_inspect_session'])).toMatch(/WITHOUT RECORDING/)
+    expect(actNote(said, [])).toMatch(/DESCRIBED INSTEAD OF DOING/)
+  })
+  // The real Conductor turns of 2026-12-11 15:06-15:11 (#373 / #377, Windows): each set a watch and
+  // looked (verify / inspect), said "I'll check the live page myself when #373 reports", and was
+  // flagged "described instead of doing", which forced another visible reply repeating the status.
+  describe('a recorded watch is the doing (2026-12-11)', () => {
+    const real = [
+      "- Report: I'll check the live page and the download myself and tell you when it's up.",
+      "I checked both agents again just now. I've set a check on the Windows landing page agent (#373), so I'll look at the live page and the download myself as soon as it reports.",
+      "I also set a check on the independent reviewer (#378). I'll check the live download size myself when #373 reports."
+    ]
+    it.each(real)('watch alone is fine: %s', (t) => {
+      expect(actNote(t, ['mcp__x__conductor_verify', 'mcp__x__conductor_watch'])).toBe('')
+      expect(actNote(t, ['mcp__x__conductor_watch'])).toBe('')
+      expect(actNote(t, ['mcp__x__conductor_promise'])).toBe('')
+    })
+    it('a look alone, without a watch, asks for the watch only and may stay quiet', () => {
+      const n = actNote(real[0], ['mcp__x__conductor_inspect_session'])
+      expect(n).toMatch(/set no conductor_watch/)
+      expect(n).toMatch(/\[quiet\]/)
+    })
   })
   it('flags work started but later work not recorded (no promise + watch)', () => {
     expect(actNote(said, ['mcp__x__conductor_send_to_session'])).toMatch(/WITHOUT RECORDING/)
     expect(actNote(said, ['mcp__x__conductor_send_to_session', 'mcp__x__conductor_promise', 'mcp__x__conductor_watch'])).toBe('')
+    expect(actNote(said, ['mcp__x__conductor_send_to_session', 'mcp__x__conductor_watch'])).toBe('')
   })
   it('a reply that defers nothing is fine', () => {
     expect(actNote('Sent #227 the order to go live.', ['mcp__x__conductor_send_to_session'])).toBe('')
@@ -81,5 +106,31 @@ describe('offering instead of doing (WD-323, 2026-12-10 15:43)', () => {
   it('prompt carries the rule', () => {
     expect(JUDGEMENT_PROMPT).toContain('WD-323 is done right?')
     expect(JUDGEMENT_PROMPT).toContain('Ask only for the ask-first actions')
+  })
+})
+
+import { releaseOrderIn, releaseOrderNote } from './act-now'
+describe('a release order is followed now, with the newest kind (2026-12-11)', () => {
+  it.each([
+    ['Release a beta', 'beta'],
+    ['just cut the stable release', 'stable'],
+    ['stable release plaese', 'stable'],
+    ['not a beta, stable please, release it', 'stable'],
+    ['i told you to always release it why are you ignoring me', null]
+  ])('%s', (m, kind) => expect(releaseOrderIn(m)).toEqual({ kind }))
+  it('not an order: a notice, a question about releases, a hold', () => {
+    expect(releaseOrderIn('[Superagent] Finished: #347 release done')).toBeNull()
+    expect(releaseOrderIn("don't release yet")).toBeNull()
+    expect(releaseOrderIn('how is the weather')).toBeNull()
+  })
+  it('the note starts it in this turn and never re-asks', () => {
+    const n = releaseOrderNote({ kind: 'stable' })
+    expect(n).toMatch(/STABLE/)
+    expect(n).toMatch(/THIS turn/)
+    expect(n).toMatch(/do not ask what kind/)
+  })
+  it('the prompt carries follow-up as mechanical', () => {
+    expect(JUDGEMENT_PROMPT).toMatch(/conductor_watch AND a conductor_promise/)
+    expect(JUDGEMENT_PROMPT).toMatch(/NEWEST words win/)
   })
 })

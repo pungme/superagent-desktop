@@ -4261,6 +4261,8 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   }
   const esc = escalationIn(message)
   if (esc) extra.push(ESCALATION_NOTE(esc))
+  const rel = releaseOrderIn(message)
+  if (rel) extra.push(releaseOrderNote(rel))
   return extra.length ? `${text}\n\n${extra.join('\n\n')}` : text
 }
 
@@ -5997,7 +5999,15 @@ import {
 } from '../shared/person-words'
 import { refKey, toolNameNote, unverifiedNote } from '../shared/claim-check'
 import { DO_IT_YOURSELF_RULE } from '../shared/do-it-yourself'
-import { ESCALATION_NOTE, actNote, escalationIn, offerNote, pushForwardNote } from '../shared/act-now'
+import {
+  ESCALATION_NOTE,
+  actNote,
+  escalationIn,
+  offerNote,
+  pushForwardNote,
+  releaseOrderIn,
+  releaseOrderNote
+} from '../shared/act-now'
 
 export interface ConductorState {
   chatId: string

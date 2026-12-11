@@ -1,3 +1,5 @@
+import { describeNotice, isSystemNotice, type NoticeKind } from '../shared/system-notice'
+
 /**
  * Folding a quick burst of messages into one turn.
  *
@@ -26,6 +28,48 @@ export const FOLD_WINDOW_MS = 1000
 /** The longest the first message of a burst is held, however many follow. */
 export const FOLD_MAX_MS = 3000
 
+/**
+ * Superagent's own agent-event notices to the Conductor (finished, ready, needs-you, watch, stalled,
+ * promise, heartbeat…) used to stand alone: five events in a minute were five separate turns and five
+ * separate messages, each repeating the others (2026-12-11, the Windows work: installer, Git, landing
+ * page, review). They now fold into one turn with a longer quiet window.
+ */
+export const NOTICE_WINDOW_MS = 4000
+export const NOTICE_MAX_MS = 15000
+
+const FOLDABLE_NOTICE_KINDS: ReadonlySet<NoticeKind> = new Set([
+  'needs-you',
+  'stopped',
+  'ready',
+  'no-evidence',
+  'review-needed',
+  'verdict',
+  'overlap',
+  'promise',
+  'finished',
+  'keep-going',
+  'watch',
+  'heartbeat',
+  'stalled-work'
+])
+
+/** A routine agent-event notice that may wait a few seconds to join the next one. */
+export function isFoldableNotice(text: string): boolean {
+  if (!isSystemNotice({ text, source: 'superagent' })) return false
+  return FOLDABLE_NOTICE_KINDS.has(describeNotice(text).kind)
+}
+
+/** The quiet window and the cap for what is held: notices alone wait longer than the person's words. */
+export function windowsFor(allNotices: boolean): { windowMs: number; maxMs: number } {
+  return allNotices
+    ? { windowMs: NOTICE_WINDOW_MS, maxMs: NOTICE_MAX_MS }
+    : { windowMs: FOLD_WINDOW_MS, maxMs: FOLD_MAX_MS }
+}
+
+/** Added after several notices folded into one turn. */
+export const FOLDED_NOTICES_NOTE =
+  '[Superagent] The updates above arrived together. Answer them in ONE reply: group by topic (one short status per topic, related agents together, what happens next), never one paragraph per update, nothing repeated from your last message. Reply exactly [quiet] if nothing is new for the person.'
+
 export type FoldAction =
   /** Write this message now, with whatever is held flushed ahead of it. */
   | 'write-now'
@@ -45,9 +89,11 @@ export function decideFold(input: {
   held: boolean
   /** How long the oldest held message has waited. */
   heldForMs: number
+  /** The cap that applies to what is held (default: the person's burst cap). */
+  maxMs?: number
 }): FoldAction {
   if (input.standalone) return 'write-now'
-  if (input.held) return input.heldForMs >= FOLD_MAX_MS ? 'flush-then-hold' : 'fold'
+  if (input.held) return input.heldForMs >= (input.maxMs ?? FOLD_MAX_MS) ? 'flush-then-hold' : 'fold'
   if (input.turnRunning) return 'write-now'
   return 'hold'
 }
