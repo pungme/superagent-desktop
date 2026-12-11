@@ -4101,7 +4101,8 @@ export function openPromises(workspaceId: string): Promise_[] {
 export function attachmentLines(workspaceId: string): string[] {
   const row = recall(getDb(), workspaceId, { limit: 500 }).find((r) => r.key === ATTACH_KEY)
   return (row?.text.split('\n') ?? []).filter((l) => {
-    const paths = l.match(/\/\S+/g) ?? []
+    // `/…` on the Mac, `C:\…` on Windows.
+    const paths = l.match(/(?:^|(?<=\s))(?:[A-Za-z]:[\\/]|\/)\S+/g) ?? []
     return paths.length > 0 && paths.every((p) => existsSync(p))
   })
 }
