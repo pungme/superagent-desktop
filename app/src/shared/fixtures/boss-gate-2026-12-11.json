@@ -1,0 +1,653 @@
+{
+"person": [
+{
+"at": 1796912005243,
+"text": "why suddently superagent cannot access apple mail?"
+},
+{
+"at": 1796912017890,
+"text": "Start an agent to diagnose it"
+},
+{
+"at": 1796912448027,
+"text": "the fuck"
+},
+{
+"at": 1796912451725,
+"text": "why is it all so stupid"
+},
+{
+"at": 1796912828322,
+"text": "why is this the case?"
+},
+{
+"at": 1796912830746,
+"text": "fucking hell"
+},
+{
+"at": 1796912836613,
+"text": "clean up session please"
+},
+{
+"at": 1796912882890,
+"text": "agent cannot see it when controling from conductor mode?"
+},
+{
+"at": 1796912896626,
+"text": "what about floating browser in desktop? we have it right?"
+},
+{
+"at": 1796913011228,
+"text": "I thought this should not be possible anymore?"
+},
+{
+"at": 1796913104142,
+"text": "the sending email is so not rebust at all"
+},
+{
+"at": 1796913109183,
+"text": "are you fixing?"
+},
+{
+"at": 1796913114129,
+"text": "why are you not fixing?"
+},
+{
+"at": 1796913243835,
+"text": "often time the conductor is so fucking retarded and dont do things ?"
+},
+{
+"at": 1796913253014,
+"text": "it should be more active on pushing things forward to finish line"
+},
+{
+"at": 1796913397736,
+"text": "?"
+},
+{
+"at": 1796914148438,
+"text": "it should do it and not asking again and aagin"
+},
+{
+"at": 1796914316167,
+"text": "agent always go to brave first. why>"
+},
+{
+"at": 1796914338509,
+"text": "the default should be that the agent trying to do it for the user!"
+},
+{
+"at": 1796914343507,
+"text": "not asking all the fucking time!"
+},
+{
+"at": 1796928544607,
+"text": "We fixed 2 no?"
+},
+{
+"at": 1796928565685,
+"text": "Summarise th issue 3 please"
+},
+{
+"at": 1796928612342,
+"text": "Uh so his issue is fixed?"
+},
+{
+"at": 1796928615563,
+"text": "Both"
+},
+{
+"at": 1796928627963,
+"text": "Shoulndt we tell user to use appstore?"
+},
+{
+"at": 1796928630847,
+"text": "I mean"
+},
+{
+"at": 1796928638968,
+"text": "Can we submit ios latest please"
+},
+{
+"at": 1796928921903,
+"text": "I thiught i should get an email when someone create an issue"
+},
+{
+"at": 1796928949207,
+"text": "Lets check openclaw. Lets copy all computer use feature please"
+},
+{
+"at": 1796928953840,
+"text": "Plan it first"
+},
+{
+"at": 1796928955964,
+"text": "Is it hard"
+},
+{
+"at": 1796928961201,
+"text": "Like keep it simple please"
+},
+{
+"at": 1796928974329,
+"text": "Not just computer use but all the stuff"
+},
+{
+"at": 1796928986830,
+"text": "Take the thing that u think it would be important please"
+},
+{
+"at": 1796929165997,
+"text": "Computer use is already on par? U r kidding me"
+},
+{
+"at": 1796929174429,
+"text": "Ours is so bad"
+},
+{
+"at": 1796930946549,
+"text": "When i open the conduxtor on ios iphone duo portrait unfolded. It goesto agent lis first. Why? It should go to conductor first"
+},
+{
+"at": 1796930970075,
+"text": "Also the conductor view on ios. Can we show all agent mini version somehow? On the top or on thr right. Redesgin please"
+},
+{
+"at": 1796930978052,
+"text": "Did u submit the new ios?"
+},
+{
+"at": 1796932419049,
+"text": "Maybe show the agents as a small rectangle at the top. Like the one on the left side"
+},
+{
+"at": 1796932497613,
+"text": "Can superagent directly connect to apple mail? Also calendar? Like basic stuff"
+},
+{
+"at": 1796936058078,
+"text": "Cool. What about in duo? When folded"
+},
+{
+"at": 1796936627199,
+"text": "did you do the thing with local pcc model support (from apple)"
+},
+{
+"at": 1796937278414,
+"text": "theres still like a black gap there on ipados wtf"
+},
+{
+"at": 1796937732083,
+"text": "did u fix it?"
+},
+{
+"at": 1796937908830,
+"text": "something weird is happening htere"
+},
+{
+"at": 1796938138070,
+"text": "also i tried to send video from ios to conductor and it doesnt work"
+},
+{
+"at": 1796938345419,
+"text": "why"
+},
+{
+"at": 1796938347383,
+"text": "TestFlight and App Store review"
+},
+{
+"at": 1796938500945,
+"text": "commit and push to main from itime to time please"
+},
+{
+"at": 1796938736987,
+"text": "a lot of things are not so polish ui ux wise"
+},
+{
+"at": 1796938939341,
+"text": "iPhone / iPad app, Mac app"
+},
+{
+"at": 1796938957641,
+"text": "can the agent send pdf file in the caht and i can open the pdf and look at it here for example. both platform please"
+},
+{
+"at": 1796939019439,
+"text": "i think in desktop we put % in the pill?"
+},
+{
+"at": 1796971720555,
+"text": "i cannot connect from ios again why?"
+},
+{
+"at": 1796974167735,
+"text": "allgood"
+},
+{
+"at": 1796974510436,
+"text": "sometimes this happens (where the browser just overlay evertyhing)"
+},
+{
+"at": 1796975122351,
+"text": "i answered it by typing and its still there"
+},
+{
+"at": 1796975178046,
+"text": "the conductor doesnt do its job"
+},
+{
+"at": 1796976353273,
+"text": "did you fix this??????"
+},
+{
+"at": 1796976372517,
+"text": "fuxking hell"
+},
+{
+"at": 1796976374265,
+"text": "Release a beta"
+},
+{
+"at": 1796976384187,
+"text": "fix it now its unusable"
+},
+{
+"at": 1796976397641,
+"text": "what was the problem"
+},
+{
+"at": 1796976427267,
+"text": "fuck you"
+},
+{
+"at": 1796976470795,
+"text": "it looks like the agent is using it or something and it sgone at some point"
+},
+{
+"at": 1796976493538,
+"text": "you fixed something about browser use before, maybe that?"
+},
+{
+"at": 1796976799685,
+"text": "happening again and again"
+},
+{
+"at": 1796976803196,
+"text": "is it really fix now"
+},
+{
+"at": 1796976827292,
+"text": "cut beta please"
+},
+{
+"at": 1796976838971,
+"text": "but agent can still see the browser after the fix right?"
+},
+{
+"at": 1796977392469,
+"text": "beta is there?"
+},
+{
+"at": 1796990922051,
+"text": "why does it mention conductor?"
+},
+{
+"at": 1796990949134,
+"text": "this should be invisible to the user"
+},
+{
+"at": 1796992099884,
+"text": "mini browsing is cool but can u also show that it is browsing or something"
+},
+{
+"at": 1796992105413,
+"text": "can u clean up ready to check please"
+},
+{
+"at": 1796992526769,
+"text": "why there's an indent?"
+},
+{
+"at": 1796992537993,
+"text": "can u open superagent clean please like for the new user"
+},
+{
+"at": 1796992542418,
+"text": "another windoe please"
+},
+{
+"at": 1796992549779,
+"text": "also PCC? is it done?"
+},
+{
+"at": 1796993173692,
+"text": "remove dot from onboard please"
+},
+{
+"at": 1796993180501,
+"text": "also i should be able to skip during onboard"
+},
+{
+"at": 1796993193027,
+"text": "clean up the onboard, remove unecessary one and add conductor pelase"
+},
+{
+"at": 1796993218771,
+"text": "onboard is way to long right now"
+},
+{
+"at": 1796993254361,
+"text": "when going to the next one, lets not change the window that it is shown, it should adapt to it you know, for the next and enxt feature etc"
+},
+{
+"at": 1796993261546,
+"text": "make it super nice please"
+},
+{
+"at": 1796993358553,
+"text": "starting point here is a bit too messy"
+},
+{
+"at": 1796993374272,
+"text": "i dont see the step that shows that i ahve claude codex and gemini connected etc"
+},
+{
+"at": 1796993385035,
+"text": "can u pay a bit more attention during the onboard please"
+},
+{
+"at": 1796993399636,
+"text": "can u do a stable release please"
+},
+{
+"at": 1796993800902,
+"text": "why cant superagent do it"
+},
+{
+"at": 1796993824246,
+"text": "i should beable to change the name and update thlogo"
+},
+{
+"at": 1796993834395,
+"text": "please do a stable release plaes"
+},
+{
+"at": 1796993874361,
+"text": "Are you working on the onboarding, so it doesn't flash or change, but stays steady and says what the feature is, without changing the whole example during onboarding?"
+},
+{
+"at": 1796994085551,
+"text": "make conductor settings page make sense pelase"
+},
+{
+"at": 1796994525096,
+"text": "and layout"
+},
+{
+"at": 1796995277097,
+"text": "superagent can also cahnge these for user right?"
+},
+{
+"at": 1796995285644,
+"text": "is it hard to make it available for windows as well?"
+},
+{
+"at": 1796995291448,
+"text": "superagent"
+},
+{
+"at": 1796995368248,
+"text": "lets make it available for windows"
+},
+{
+"at": 1796995377209,
+"text": "did we release the new stable?"
+},
+{
+"at": 1796995457705,
+"text": "Release a beta"
+},
+{
+"at": 1796995548529,
+"text": "make it available for windows, test it and  update landing page and github please"
+},
+{
+"at": 1796995783292,
+"text": "please make sure everything works on windows"
+},
+{
+"at": 1796995862283,
+"text": "new feature. connect to cloud cli like aws gclod and azure"
+},
+{
+"at": 1796995868099,
+"text": "show me the onboard again please"
+},
+{
+"at": 1796996006294,
+"text": "we should alaways show the text box in the middle there"
+},
+{
+"at": 1796996012820,
+"text": "show example what you can ask etc"
+},
+{
+"at": 1796996030734,
+"text": "this still very messy"
+},
+{
+"at": 1796996364054,
+"text": "why is the pill not align"
+},
+{
+"at": 1796996594613,
+"text": "how far are we with windows version"
+},
+{
+"at": 1796996927408,
+"text": "windows desktop run failed"
+},
+{
+"at": 1796997308587,
+"text": "you do it"
+},
+{
+"at": 1796997310867,
+"text": "you fix it man"
+},
+{
+"at": 1796997573996,
+"text": "how far is windows version?"
+},
+{
+"at": 1796997861359,
+"text": "please do separate review agent for windows afterward s"
+},
+{
+"at": 1796998235753,
+"text": "drag the agent and drop to conductor"
+},
+{
+"at": 1796998346094,
+"text": "stable release plaese"
+},
+{
+"at": 1796999281346,
+"text": "why do you need my decision for this?"
+},
+{
+"at": 1796999284331,
+"text": "this is so stupid"
+},
+{
+"at": 1796999301589,
+"text": "Save for this project"
+},
+{
+"at": 1796999312847,
+"text": "conductor should not ask something like this please. fix the superagent conductor beahvior"
+},
+{
+"at": 1796999512762,
+"text": "conductor should be able to answer that if its so obvious"
+},
+{
+"at": 1797000528295,
+"text": "windows done?"
+},
+{
+"at": 1797000533356,
+"text": "can u hurry up"
+},
+{
+"at": 1797000536612,
+"text": "silvio needs it soon"
+},
+{
+"at": 1797000632945,
+"text": "upload it to make it downloadable via landing page!!"
+},
+{
+"at": 1797000662435,
+"text": "Git: he needs Git for Windows installed first, because Claude Code on Windows requires it.\n-> can we budle it for windows only!"
+},
+{
+"at": 1797000668196,
+"text": "make it seamless for windows"
+},
+{
+"at": 1797000684821,
+"text": "Warning: the installer isn't signed. Windows shows \"Windows protected your PC\", and he clicks More info, then Run anyway.\n-> how do we get rid of the warning?"
+},
+{
+"at": 1797000817292,
+"text": "no way to do it for free?"
+},
+{
+"at": 1797000833135,
+"text": "ok please bundle git with windows version and publish for silvio to download please"
+},
+{
+"at": 1797000835925,
+"text": "makr it as beta"
+},
+{
+"at": 1797000842046,
+"text": "update landing page with the download button please thanks"
+},
+{
+"at": 1797000855947,
+"text": "hit GitHub's request limit ? what?"
+},
+{
+"at": 1797000908346,
+"text": "ok wait and do it right away please"
+},
+{
+"at": 1797000938394,
+"text": "continue please"
+},
+{
+"at": 1797001557518,
+"text": "is the windows ready to download"
+},
+{
+"at": 1797001571334,
+"text": "its going to bundle git inthere as well right?"
+},
+{
+"at": 1797001582144,
+"text": "then bundle git please"
+},
+{
+"at": 1797001653268,
+"text": "conductor should push things to the finish line"
+},
+{
+"at": 1797001853878,
+"text": "git bundle please!!!!!!!!!"
+},
+{
+"at": 1797001863927,
+"text": "i said this so many times why are you ignoring it"
+},
+{
+"at": 1797001902654,
+"text": "doesnt have to bundle it in the build"
+},
+{
+"at": 1797001913093,
+"text": "have user to download during onboard!"
+},
+{
+"at": 1797001991169,
+"text": "what the fuck?"
+},
+{
+"at": 1797001999629,
+"text": "why are you such a useless piece of shit ?"
+},
+{
+"at": 1797002023560,
+"text": "FUCKING HELLL"
+},
+{
+"at": 1797002038660,
+"text": "i hate conductor so much why is it so bad can you improve the conductor please"
+},
+{
+"at": 1797002053227,
+"text": "conductor shoudl try to put things together!"
+},
+{
+"at": 1797002121313,
+"text": "FUCK YOU"
+},
+{
+"at": 1797002136186,
+"text": "why is it not working? you didnt merge to the new version?"
+},
+{
+"at": 1797002137587,
+"text": "why?"
+},
+{
+"at": 1797002140993,
+"text": "why are you like this?"
+},
+{
+"at": 1797002230948,
+"text": "why agent rename doesnt work again?"
+},
+{
+"at": 1797002244074,
+"text": "agent can create an icon for you the first time but cant change it? why?"
+},
+{
+"at": 1797002249269,
+"text": "Release a beta"
+},
+{
+"at": 1797002256390,
+"text": "just cut the stable release man!"
+},
+{
+"at": 1797002258659,
+"text": "fuck you"
+},
+{
+"at": 1797002269321,
+"text": "i told you to always release it why are you ignoring me"
+},
+{
+"at": 1797002289481,
+"text": "conductor is so bad at follow instruction and follow up on other agents fix this please"
+},
+{
+"at": 1797002339146,
+"text": "did you fix this messy initial state?"
+}
+],
+"finishNotices": []
+}

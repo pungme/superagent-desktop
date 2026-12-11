@@ -2564,8 +2564,13 @@ export function watchConductor(
       turnStatus.delete(chatId)
       turnTools.delete(chatId)
       allTools.delete(chatId)
-      if (/^\s*\[Superagent\] Finished:/.test(data.text ?? '')) finishTurn.add(chatId)
-      else finishTurn.delete(chatId)
+      if (/^\s*\[Superagent\] Finished:/.test(data.text ?? '')) {
+        finishTurn.add(chatId)
+        finishText.set(chatId, data.text ?? '')
+      } else {
+        finishTurn.delete(chatId)
+        finishText.delete(chatId)
+      }
     }
     let endedWith: AgentStatusCall | undefined
     if (data.kind === 'turn_end' && turnStatus.has(chatId)) {
@@ -2693,7 +2698,8 @@ export function watchConductor(
             actNote(joined, turnTools.get(chatId) ?? []),
             offerNote(joined, allTools.get(chatId) ?? []),
             pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId)),
-            unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId))
+            unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
+            finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
             .filter(Boolean)
             .join('\n\n')
@@ -2703,6 +2709,7 @@ export function watchConductor(
         turnTools.delete(chatId)
         allTools.delete(chatId)
         finishTurn.delete(chatId)
+        finishText.delete(chatId)
       } catch {
         // the store is gone (quitting)
       }
@@ -3943,6 +3950,10 @@ const allTools = new Map<string, string[]>()
 const actNotes = new Map<string, string>()
 /** Main chats whose current turn answers a `[Superagent] Finished:` message. */
 const finishTurn = new Set<string>()
+/** The text of the `[Superagent] Finished:` message the current turn answers (for the finish gate). */
+const finishText = new Map<string, string>()
+/** The person's recent messages to each Main (not notices), for the repeat check. Lost at a restart: a signal, not a record. */
+const personLines = new Map<string, PersonLine[]>()
 
 export function noteVerified(chatId: string | undefined, refs: string[]): void {
   if (!chatId) return
@@ -4264,6 +4275,14 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (esc) extra.push(ESCALATION_NOTE(esc))
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
+  // The same order again, and a question about where things stand (boss-gate.ts).
+  const now = Date.now()
+  const lines = personLines.get(chatId) ?? []
+  const again = repeatedAsk(message, lines, now)
+  if (again) extra.push(repeatNote(again, now))
+  else if (statusQuestionIn(message)) extra.push(STATUS_NOTE)
+  if (message.trim() && !/^\s*\[(?:Superagent|Conductor)\]/.test(message))
+    personLines.set(chatId, [...lines.filter((l) => now - l.at < 12 * 3_600_000), { text: message.slice(0, 600), at: now }].slice(-60))
   return extra.length ? `${text}\n\n${extra.join('\n\n')}` : text
 }
 
@@ -6043,6 +6062,7 @@ import {
   releaseOrderIn,
   releaseOrderNote
 } from '../shared/act-now'
+import { STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
   chatId: string

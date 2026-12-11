@@ -1,3 +1,4 @@
+import { idleRepeatNote } from '../shared/boss-gate'
 import type Database from 'better-sqlite3'
 import {
   decide,
@@ -79,6 +80,8 @@ export function createKeeper(deps: KeeperDeps): {
   const nudging = new Map<string, number>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const told = new Map<string, string>()
+  /** How often Main was told this agent went idle on the same note for the same note within 6 h; Main's own sends do not reset it (boss-gate). */
+  const toldCount = new Map<string, { note: string; n: number; at: number }>()
   const loadWaits = new Map<string, number>()
 
   const blank = (): Turn => ({ reply: '', tools: 0, ok: true })
@@ -172,14 +175,19 @@ export function createKeeper(deps: KeeperDeps): {
       if (told.get(chatId) !== note) {
         setKeepNote(db, chatId, note)
         deps.changed(info.workspaceId)
+        const prior = toldCount.get(chatId)
+        const times = (prior?.note === note && Date.now() - prior.at < 6 * 3_600_000 ? prior.n : 0) + 1
         const said = await deps
           .tellMain(
             info.chatId,
             `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
-              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise tell the person in one or two plain sentences what it is waiting for. Do not start or message anything for it until they answer.`
+              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise tell the person in one or two plain sentences what it is waiting for. Do not start or message anything for it until they answer.${idleRepeatNote(times)}`
           )
           .catch(() => ({ ok: false }))
-        if (said?.ok !== false) told.set(chatId, note)
+        if (said?.ok !== false) {
+          told.set(chatId, note)
+          toldCount.set(chatId, { note, n: times, at: Date.now() })
+        }
       }
     }
     return decision
