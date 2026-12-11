@@ -1834,7 +1834,7 @@ function FileHandoffCard({
     }
   }, [path])
   if (/\.pdf$/i.test(path))
-    return <PdfCard src={path} onOpen={(abs) => openPath(workspaceId, abs)} />
+    return <PdfCard src={path} />
   if (shot) {
     return (
       <button
@@ -2261,13 +2261,6 @@ const MessageRow = memo(function MessageRow({
   onAnswer: (a: string, from: { id: string; question: string }) => void
   onLightbox: (src: string, origin?: string, key?: string) => void
 }): React.JSX.Element {
-  const openPath = useStore((s) => s.openPath)
-  const onPdf = useCallback(
-    (abs: string) => {
-      if (workspaceId) openPath(workspaceId, abs)
-    },
-    [openPath, workspaceId]
-  )
   const isAssistant = msg.role === 'assistant'
   // The regex+JSON scan runs once per text change (i.e. once per frame for the
   // streaming row, once ever for settled rows) instead of for all rows.
@@ -2360,7 +2353,6 @@ const MessageRow = memo(function MessageRow({
               streaming={msg.streaming || arriving}
               arriving={arriving}
               onImage={onLightbox}
-              onPdf={onPdf}
               baseDir={cwd}
             />
           ) : (

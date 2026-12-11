@@ -53,6 +53,7 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { PdfModal } from './components/PdfModal'
 import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS } from './state'
 
 const SIDEBAR_MIN = 200
@@ -1083,6 +1084,7 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>
   )

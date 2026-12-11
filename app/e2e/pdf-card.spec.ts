@@ -85,27 +85,14 @@ test('a PDF link in a reply is a card with pages and size, and opens in the pane
       await window.emulateMedia({ colorScheme: 'dark' })
       await window.screenshot({ path: join(SHOTS, 'mac-chat-dark.png') })
     }
-    // Click opens the pane on that very file.
+    // Click opens the modal viewer, not the browser pane.
     await cards.nth(0).click()
-    await expect(window.locator('.workspace-doc-name')).toHaveText('report.pdf', {
+    await expect(window.locator('.pdf-modal .pdf-modal-name')).toHaveText('report.pdf', {
       timeout: 10_000
     })
-    await expect
-      .poll(
-        () =>
-          app.evaluate(({ webContents }) =>
-            webContents
-              .getAllWebContents()
-              .map((w) => w.getURL())
-              .filter((u) => u.startsWith('file:'))
-          ),
-        { timeout: 10_000 }
-      )
-      .toEqual(expect.arrayContaining([expect.stringContaining('report.pdf')]))
-    if (SHOTS) {
-      await new Promise((r) => setTimeout(r, 1500))
-      await window.screenshot({ path: join(SHOTS, 'mac-open-pane.png') })
-    }
+    await expect(window.locator('.workspace-doc-name')).toHaveCount(0)
+    await window.locator('.pdf-modal-close').click()
+    await expect(window.locator('.pdf-modal')).toHaveCount(0)
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

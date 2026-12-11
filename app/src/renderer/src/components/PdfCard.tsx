@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { humanSize } from './pdf-target'
+import { useStore } from '../state'
 
 type Info =
   | { state: 'loading' }
@@ -14,7 +15,8 @@ type Info =
 
 /**
  * A PDF in a reply, as a card: the first page, its name, how many pages and how
- * big. Click opens it in the pane beside the chat. A file that is not there, or
+ * big. Click opens it in the in-app PDF viewer (a modal over the app); the browser
+ * pane is left alone. A file that is not there, or
  * not a PDF, says so on the card instead of failing on click.
  */
 export function PdfCard({
@@ -26,8 +28,11 @@ export function PdfCard({
   src: string
   label?: string
   baseDir?: string
+  /** Override what a click does; by default the PDF opens in the modal viewer. */
   onOpen?: (absPath: string) => void
 }): React.JSX.Element {
+  const openPdfModal = useStore((s) => s.openPdfModal)
+  const open = onOpen ?? ((abs: string) => openPdfModal(abs))
   const [info, setInfo] = useState<Info>({ state: 'loading' })
   useEffect(() => {
     let alive = true
@@ -68,8 +73,8 @@ export function PdfCard({
   return (
     <button
       className={`md-pdf${ready ? '' : ' is-unavailable'}`}
-      disabled={!ready || !onOpen}
-      onClick={() => info.state !== 'loading' && 'abs' in info && onOpen?.(info.abs)}
+      disabled={!ready}
+      onClick={() => info.state !== 'loading' && 'abs' in info && open(info.abs)}
       title={'abs' in info ? info.abs : src}
       aria-label={`PDF ${title}. ${sub}`}
     >

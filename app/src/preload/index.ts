@@ -1551,6 +1551,14 @@ export interface CoveApi {
   ) => Promise<
     { missing: true } | ({ abs: string } & import('../shared/companion-protocol').WirePdfInfo)
   >
+  /** A PDF's bytes for the in-app viewer. */
+  fileReadPdf: (
+    path: string,
+    base?: string
+  ) => Promise<
+    | { ok: true; data: Uint8Array; name: string }
+    | { ok: false; reason: 'missing' | 'invalid' | 'too-big' }
+  >
   fileWrite: (path: string, content: string) => Promise<boolean>
   gitBranch: (cwd: string) => Promise<string | null>
   /** Ahead/behind vs upstream from local refs (no fetch); null if no upstream. */
@@ -2580,6 +2588,7 @@ const cove: CoveApi = {
   fileThumbnail: (path, opts) => ipcRenderer.invoke('files:thumbnail', path, opts),
   imageSave: (req) => ipcRenderer.invoke('image:save', req),
   imageReveal: (path) => ipcRenderer.send('image:reveal', path),
+  fileReadPdf: (path, base) => ipcRenderer.invoke('files:readPdf', path, base),
   filePdfInfo: (path, base) => ipcRenderer.invoke('files:pdfInfo', path, base),
   fileWrite: (path, content) => ipcRenderer.invoke('files:write', path, content),
   gitBranch: (cwd) => ipcRenderer.invoke('git:branch', cwd),

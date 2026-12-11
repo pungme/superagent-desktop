@@ -393,6 +393,10 @@ interface CoveState {
   // The routine whose last-run transcript is open in the viewer (null = closed).
   openRoutineRunId: string | null
   openRoutineRun: (id: string) => void
+  /** The PDF open in the in-app modal viewer (a file the chat sent), if any. */
+  pdfModal: { path: string; base?: string } | null
+  openPdfModal: (path: string, base?: string) => void
+  closePdfModal: () => void
   closeRoutineRun: () => void
   statuses: Record<string, WorkspaceStatus>
   // A pending guardrail/permission ask, per requestId — a chat renders its own
@@ -1068,6 +1072,9 @@ export const useStore = create<CoveState>((set, get) => ({
   // update, most often) should land you back in the one you were reading.
   overlay: savedOverlay(),
   setOverlay: (o) => set({ overlay: o }),
+  pdfModal: null,
+  openPdfModal: (path, base) => set({ pdfModal: { path, base } }),
+  closePdfModal: () => set({ pdfModal: null }),
   routines: {},
   openRoutineRunId: null,
   statuses: {},

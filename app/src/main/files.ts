@@ -2,7 +2,10 @@ import { linkPath } from './platform-shell'
 import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
-import { pdfInfo } from './pdf-info'
+import { pdfInfo, looksLikePdf } from './pdf-info'
+
+/** The largest PDF the in-app viewer reads whole into memory. */
+const PDF_VIEW_MAX_BYTES = 250 * 1024 * 1024
 import type { WirePdfInfo } from '../shared/companion-protocol'
 import { execFile, execFileSync } from 'child_process'
 import {
@@ -278,7 +281,8 @@ export function parseWorktreeList(stdout: string): WorktreeEntry[] {
     const raw = /^worktree (.+)$/m.exec(stanza)?.[1]
     if (!raw || /^bare$/m.test(stanza)) continue
     // Git for Windows says C:/Users/…; every path the app builds says C:\Users\….
-    const path = process.platform === 'win32' && /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw
+    const path =
+      process.platform === 'win32' && /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw
     const branch = /^branch refs\/heads\/(.+)$/m.exec(stanza)?.[1] ?? null
     const head = /^HEAD ([0-9a-f]{4,})/m.exec(stanza)?.[1].slice(0, 7) ?? null
     out.push({ path, branch, main: out.length === 0, head })
@@ -1546,6 +1550,30 @@ export function registerFilesIpc(): void {
         return out
       } catch {
         return null
+      }
+    }
+  )
+  // The bytes of a PDF for the in-app viewer (a modal over the chat). Refuses
+  // what is not a PDF or is absurdly large rather than handing it to the viewer.
+  ipcMain.handle(
+    'files:readPdf',
+    (
+      _e,
+      given: string,
+      base?: string
+    ):
+      | { ok: true; data: Uint8Array; name: string }
+      | { ok: false; reason: 'missing' | 'invalid' | 'too-big' } => {
+      try {
+        const abs = localImagePath(given, base)
+        if (!abs) return { ok: false, reason: 'missing' }
+        const st = statSync(abs)
+        if (!st.isFile()) return { ok: false, reason: 'missing' }
+        if (st.size > PDF_VIEW_MAX_BYTES) return { ok: false, reason: 'too-big' }
+        if (st.size === 0 || !looksLikePdf(abs)) return { ok: false, reason: 'invalid' }
+        return { ok: true, data: new Uint8Array(readFileSync(abs)), name: basename(abs) }
+      } catch {
+        return { ok: false, reason: 'missing' }
       }
     }
   )
