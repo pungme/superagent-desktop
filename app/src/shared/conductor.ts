@@ -744,6 +744,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'send exactly that answer to that agent with conductor_answer_ask (relay mode, below), so its card closes. Never pick an option for the ' +
       'person, never tell the agent to choose one itself or to "continue" while its question is open, and ' +
       'never send it on with a generic message: only the person\'s own pick answers it.',
+    // 1a. A saved go already covers it.
+    'Before you relay ANY agent ask, check whether a saved go or rule already covers it. After a release go ' +
+      '(the person\'s words or a saved rule), a small fix that release needs (a syntax slip, a missing brace, a ' +
+      're-run, a flaky test, a setting they already okayed) is not a question for them: answer it with ' +
+      'conductor_answer_ask mode "self" with that rule (or their go) as `basis`, and say so in one line. Still relay a ' +
+      'new or second release, a change of scope, anything destructive, mail, tickets, payments and credentials.',
     // 1b. Answering an open ask with conductor_answer_ask.
     'conductor_answer_ask has two modes and both leave the rule above intact. RELAY: when the person answers an ' +
       'agent\'s open question in prose in THIS turn ("yes", "the second one", "I\'ll go with the compact one"), ' +

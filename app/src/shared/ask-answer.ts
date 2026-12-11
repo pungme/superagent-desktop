@@ -303,6 +303,58 @@ export function basisPick(
   }
 }
 
+/**
+ * A saved release go that also covers the small things the release needs ("Once I've given a
+ * release go, agents and the Conductor fix small things the release needs (a syntax slip, a missing
+ * brace, a re-run, a setting I already okayed) without asking, and report them afterwards").
+ */
+export function isReleaseGoRule(text: string): boolean {
+  return (
+    /\brelease\s+go\b|\bgo\s+for\s+(?:the\s+)?release\b/i.test(text) &&
+    /\bsmall\s+(?:things?|fix(?:es)?)\b/i.test(text) &&
+    /\bwithout\s+asking\b/i.test(text)
+  )
+}
+
+const SMALL_FIX =
+  /(?:syntax|brace|bracket|`[})\]]`|never\s+closed|not\s+closed|unclosed|typo|re-?run|flak(?:y|e)|lint|formatting|missing\s+(?:semicolon|comma|import|file)|already\s+okayed)/i
+/** What a release go never covers: another release, a change of scope, and the hard classes. */
+const NOT_COVERED =
+  /(?:\b(?:second|another|new|extra|additional|next|different|more)\s+(?:stable\s+|beta\s+)?(?:release|version|build)|\bscope\b|\bdelet\w*|\bdiscard\w*|\bforce[- ]push|\bwipe\w*|\bdestroy\w*|\bmail\b|\be-?mail\b|\bticket\w*|\bpay\w*|\binvoice\w*|\bcredential\w*|\bpassword\w*|\blog\s*in\b|\blogin\b|\btestflight\b|\bapp\s*store\b)/i
+
+/**
+ * Under a saved release go: an ask that only concerns a small fix the release needs is answered
+ * "yes" (the option that does it). Returns the label, or why not.
+ */
+export function releaseGoPick(
+  spec: ChoiceSpec,
+  basisText: string
+): { ok: true; label: string } | { ok: false; why: string } {
+  if (!isReleaseGoRule(basisText)) return { ok: false, why: 'the saved decision is no release go' }
+  const all = [
+    spec.question ?? '',
+    spec.next ?? '',
+    ...spec.options.flatMap((o) => [o.label, o.hint ?? ''])
+  ].join('\n')
+  if (NOT_COVERED.test(all))
+    return {
+      ok: false,
+      why: 'the release go does not cover this (another release, scope or a hard class)'
+    }
+  if (!SMALL_FIX.test(all)) return { ok: false, why: 'this is not a small fix the release needs' }
+  const yes = spec.options.filter((o) =>
+    /^\s*(?:yes|ok|okay|fix|go ahead|do it|proceed)\b/i.test(o.label)
+  )
+  const rest = spec.options.filter((o) => !yes.includes(o))
+  if (
+    yes.length !== 1 ||
+    !rest.length ||
+    !rest.every((o) => /^\s*(?:no|wait|stop|skip|cancel|don'?t)\b/i.test(o.label))
+  )
+    return { ok: false, why: 'the options are not a plain yes / no the go settles' }
+  return { ok: true, label: yes[0].label }
+}
+
 /** A person's saved decision and where it comes from (verified by main, never taken on trust). */
 export interface Basis {
   kind: 'rule' | 'memory' | 'person_message' | 'earlier_answer'
@@ -343,7 +395,8 @@ export function selfDecision(
   if (spec.multiple)
     return { ok: false, why: "a multiple-choice question is the person's to answer" }
   if (!basis) return { ok: false, why: 'no saved decision of the person settles it: ask them' }
-  const risk = askRisk(spec)
+  const goPick = basis.label == null ? releaseGoPick(spec, basis.text) : null
+  const risk = goPick?.ok ? null : askRisk(spec)
   if (risk) return { ok: false, why: `this question touches ${risk}: only the person answers it` }
   if (f.now - f.askedAt < SELF_MIN_AGE_MS)
     return { ok: false, why: 'it was just asked: the person may answer it on the card first' }
@@ -363,6 +416,12 @@ export function selfDecision(
     if (!same) return { ok: false, why: "the earlier answer is not one of this ask's options" }
     return { ok: true, label: same.label, reason: `earlier answer: ${basis.text.slice(0, 140)}` }
   }
+  if (goPick?.ok)
+    return {
+      ok: true,
+      label: goPick.label,
+      reason: `${basis.kind.replace('_', ' ')} (release go covers small fixes it needs): "${basis.text.slice(0, 140)}"`
+    }
   const p = basisPick(basis.text, spec)
   if (!p.ok) return p
   return {

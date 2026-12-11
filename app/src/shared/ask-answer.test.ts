@@ -238,3 +238,44 @@ describe('selfDecision', () => {
     expect(selfDecision(RERUN, basis, { ...facts, recentSelf: 3 }).ok).toBe(false)
   })
 })
+
+describe('a saved release go covers the small fixes the release needs', () => {
+  const GO =
+    "Once I've given a release go, agents and the Conductor fix small things the release needs (a syntax slip, a missing brace, a re-run, a setting I already okayed) without asking, and report them afterwards."
+  const basis: Basis = { kind: 'rule', text: GO, ref: 'r9' }
+  const facts: SelfFacts = {
+    enabled: true,
+    askedAt: 0,
+    now: SELF_MIN_AGE_MS + 1,
+    seenAfterAsk: false,
+    mentionedAfterAsk: false,
+    recentSelf: 0,
+    askedAgain: false
+  }
+  const brace: ChoiceSpec = {
+    question:
+      'Commit 771ded78 breaks main.css (a block is never closed). Fix it with one added `}` and cut stable 2.1.5 from that fix?',
+    options: [{ label: 'Yes, fix and cut 2.1.5' }, { label: 'No, wait for the owner' }]
+  }
+  it('answers the brace question', () => {
+    expect(selfDecision(brace, basis, facts)).toMatchObject({
+      ok: true,
+      label: 'Yes, fix and cut 2.1.5'
+    })
+  })
+  it('without the saved go the same question reaches the person', () => {
+    expect(
+      selfDecision(brace, { kind: 'rule', text: 'Re-run flaky tests', ref: 'x' }, facts).ok
+    ).toBe(false)
+  })
+  it.each([
+    ['Cut a second release, 2.1.6, with the brace fix?'],
+    ['Delete the old branch after fixing the missing brace?'],
+    ['Fix the syntax slip and mail the testers?'],
+    ['Cut another stable release?'],
+    ['Fix the typo and change the scope of the release?']
+  ])('%s still reaches the person', (q) => {
+    const spec: ChoiceSpec = { question: q, options: [{ label: 'Yes' }, { label: 'No, wait' }] }
+    expect(selfDecision(spec, basis, facts).ok).toBe(false)
+  })
+})
