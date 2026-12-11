@@ -21,7 +21,7 @@
 
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><b>⬇ Download for Mac</b></a> ·
-  <a href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe"><b>⬇ Download for Windows</b></a> ·
+  <a href="https://github.com/pungme/superagent-desktop/releases/download/windows-preview/SuperAgent-Setup.exe"><b>⬇ Download for Windows (preview)</b></a> ·
   <a href="https://superagent.computer/">Website</a> ·
   Apple Silicon or Windows 10/11 · free &amp; open source
 </p>
@@ -432,7 +432,8 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
 | | macOS (Apple Silicon) | Windows 10 / 11 (64-bit) |
 |---|---|---|
 | Download | `SuperAgent.dmg` | `SuperAgent-Setup.exe` |
-| Signing | Developer ID, notarized by Apple | **Not code-signed yet** |
+| Status | Stable | **Preview**: unsigned, not yet tested on a real PC |
+| Signing | Developer ID, notarized by Apple | **Not code-signed** |
 | Chats, Conductor, split view, worktrees | ✓ | ✓ |
 | Built-in browser | ✓ | ✓ |
 | Phone pairing (encrypted relay) | ✓ | ✓ |
@@ -440,15 +441,16 @@ through the relay, even on the same Wi-Fi. There is no direct local-network link
 | iOS Simulator in the window | ✓ | Mac only |
 | Apple Mail connection | ✓ | Mac only |
 | Computer use (drive other apps) | ✓ | Mac only |
+| Remote control of the Mac | ✓ | Mac only |
 
 Linux is not supported.
 
 ### Installing on Windows
 
-1. Download [`SuperAgent-Setup.exe`](https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent-Setup.exe) from the latest release.
+1. Download [`SuperAgent-Setup.exe`](https://github.com/pungme/superagent-desktop/releases/download/windows-preview/SuperAgent-Setup.exe) from the latest release.
 2. Run it. Because the installer isn't code-signed yet, Windows SmartScreen shows
    "Windows protected your PC": choose **More info**, then **Run anyway**.
-3. Install and sign in to your agent ([Claude Code](https://claude.com/claude-code), Codex or Antigravity), then add a project folder.
+3. Install [Git for Windows](https://git-scm.com/download/win) (Claude Code needs it), then sign in to your agent ([Claude Code](https://claude.com/claude-code), Codex or Antigravity), then add a project folder.
 
 ## What it needs — and what it talks to
 
