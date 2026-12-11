@@ -11,9 +11,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: windows-${{ github.ref }}
-  # Let a running check finish: agents push to main often, and cancelling would
-  # mean no run ever completes. GitHub keeps only the newest one waiting.
+  # One group per commit, never cancelled: with one shared group GitHub throws away
+  # every queued run when a newer push arrives, and agents push to main so often that
+  # no installer ever finished. Each push now gets its own run to the end.
+  group: windows-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
