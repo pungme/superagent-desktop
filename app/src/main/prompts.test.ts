@@ -98,7 +98,8 @@ describe('the browser briefing', () => {
 })
 
 import { mailConnected } from './mail'
-describe('Mail briefing', () => {
+// Mac-only briefings: Windows gets MAC_ONLY_NOTE instead.
+describe.skipIf(process.platform === 'win32')('Mail briefing', () => {
   it('informs every provider of the connection without including mailbox contents', () => {
     vi.mocked(mailConnected).mockReturnValue(true)
     for (const provider of ['claude', 'codex', 'antigravity'] as const) {
@@ -128,7 +129,8 @@ describe('long steps', () => {
   })
 })
 
-describe('the computer-use briefing', () => {
+// Mac-only briefings: Windows gets MAC_ONLY_NOTE instead.
+describe.skipIf(process.platform === 'win32')('the computer-use briefing', () => {
   it('with computer use off, the tools are still described and the first call asks to turn it on', () => {
     const prompt = buildAppendedPrompt({ provider: 'claude' })
     expect(prompt).toContain('computer_screenshot')
