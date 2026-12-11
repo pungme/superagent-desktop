@@ -1,4 +1,5 @@
 import { ProviderLogo } from './ProviderLogo'
+import { THIS_COMPUTER } from '../lib/platform'
 import {
   AGENT_PROVIDERS,
   PROVIDER_PRODUCT,
@@ -30,7 +31,7 @@ export function OnboardingExample({
         <span className="obx-title">Superagent</span>
       </div>
       <div className="obx-part obx-agents" data-part="agents">
-        <div className="obx-label">Agents on this Mac</div>
+        <div className="obx-label">Agents on {THIS_COMPUTER}</div>
         {AGENT_PROVIDERS.map((p) => {
           const on = connected?.[p]
           return (

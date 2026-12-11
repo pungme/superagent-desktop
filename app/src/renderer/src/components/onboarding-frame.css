@@ -487,3 +487,9 @@
     opacity: 0;
   }
 }
+
+/* Windows and Linux windows have no traffic lights: the example window shows none either. */
+.platform-win .obx-tl,
+.platform-linux .obx-tl {
+  display: none;
+}

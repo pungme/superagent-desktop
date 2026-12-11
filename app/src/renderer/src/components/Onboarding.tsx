@@ -1,4 +1,4 @@
-import { cmdKey, ctrlKey } from '../lib/platform'
+import { cmdKey, ctrlKey, THIS_COMPUTER } from '../lib/platform'
 import { CONDUCTOR_STEP_KEY, useConductorStep } from './OnboardingConductor'
 import { useEffect, useRef, useState } from 'react'
 import { OnboardingExample } from './OnboardingExample'
@@ -261,7 +261,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
           <h1>Your agents</h1>
           <p className="ob-lede">
             <span className="onboarding-spinner" /> Looking for Claude Code, Codex and Gemini on
-            this Mac…
+            {THIS_COMPUTER}…
           </p>
         </div>
       )
@@ -351,7 +351,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                     <p>
                       {env?.[approval].installed
                         ? `Superagent will start ${PROVIDER_PRODUCT[approval]}'s sign-in flow. You will sign in yourself in the window that opens.`
-                        : `Superagent will download and install ${PROVIDER_PRODUCT[approval]} on this Mac. Sign-in is a separate step.`}
+                        : `Superagent will download and install ${PROVIDER_PRODUCT[approval]} on ${THIS_COMPUTER}. Sign-in is a separate step.`}
                     </p>
                     <code>
                       {env?.[approval].installed

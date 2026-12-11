@@ -10,6 +10,8 @@ export const isWindows = /Windows/.test(ua)
 export const isLinux = !isWindows && /Linux/.test(ua) && !/Android/.test(ua)
 /** Anything else is the Mac, the app's home (and what unit tests in Node see). */
 export const isMac = !isWindows && !isLinux
+/** What to call the computer in words the person reads: "this Mac" / "this PC". */
+export const THIS_COMPUTER = isMac ? 'this Mac' : 'this PC'
 
 /**
  * The two modifier roles. On a Mac the app's chords use ⌘ and a few ⌃. On
