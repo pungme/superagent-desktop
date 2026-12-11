@@ -46,8 +46,30 @@
 .cprj-btn:hover {
   background: var(--bg-hover, rgba(127, 127, 127, 0.1));
 }
-.cprj-remove {
-  color: #d9534f;
+.cprj-note {
+  margin: 8px 2px 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-tertiary);
+}
+.cprj-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.cset-hint,
+.cset-intro {
+  margin: 0 2px 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.cset-intro {
+  margin-bottom: 4px;
+}
+.cprj .settings-account-popover {
+  white-space: nowrap;
 }
 .cprj-empty {
   margin: 0;

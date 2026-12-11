@@ -68,8 +68,7 @@ export function ConductorRules({
   const inScope = (scope: string): ConductorRule[] => rules.filter((r) => r.scope === scope)
   // A project gets its own list when it has rules, a Conductor, is the one open, or was just added.
   const shown = projects.filter(
-    (p) =>
-      inScope(p.id).length > 0 || p.conductor || p.id === activeWorkspaceId || extra.includes(p.id)
+    (p) => inScope(p.id).length > 0 || p.id === activeWorkspaceId || extra.includes(p.id)
   )
   const others = projects.filter((p) => !shown.includes(p))
   const none = rules.length === 0
@@ -91,44 +90,57 @@ export function ConductorRules({
       </div>
 
       <RuleList
-        title="All projects"
+        title="For every project"
+        note="Every Conductor follows these"
         scope={GLOBAL_SCOPE}
         rules={inScope(GLOBAL_SCOPE)}
         examples={none ? EXAMPLE_RULES : undefined}
         onAct={act}
         onRemove={remove}
       />
-      {shown.map((p) => (
-        <RuleList
-          key={p.id}
-          title={p.name}
-          note="Wins over the rules for all projects"
-          scope={p.id}
-          rules={inScope(p.id)}
-          onAct={act}
-          onRemove={remove}
-        />
-      ))}
-      {others.length > 0 && (
-        <label className="crules-more">
-          <span>Rules for another project</span>
-          <select
-            value=""
-            onChange={(e) => e.target.value && setExtra((x) => [...x, e.target.value])}
-            data-testid="conductor-rules-project"
-          >
-            <option value="">Choose…</option>
-            {others.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
+      {(shown.length > 0 || others.length > 0) && (
+        <div className="crules-projects" data-testid="conductor-rules-projects">
+          <div className="crules-sub">
+            <span className="settings-group-label">For one project only</span>
+            <p>
+              These apply to that project&rsquo;s Conductor, on top of the rules above. If the two
+              disagree, the project&rsquo;s rule wins.
+            </p>
+          </div>
+          {shown.map((p) => (
+            <RuleList
+              key={p.id}
+              title={p.name}
+              scope={p.id}
+              rules={inScope(p.id)}
+              onAct={act}
+              onRemove={remove}
+            />
+          ))}
+          {others.length > 0 && (
+            <label className="crules-more">
+              <span>
+                {shown.length ? 'Add rules for another project' : 'Add rules for a project'}
+              </span>
+              <select
+                value=""
+                onChange={(e) => e.target.value && setExtra((x) => [...x, e.target.value])}
+                data-testid="conductor-rules-project"
+              >
+                <option value="">Choose a project…</option>
+                {others.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
       )}
       <p className="crules-foot">
-        You can also tell the Conductor: “from now on, always…” or “drop the rule about…”. It
-        changes the list and says so in one line.
+        You can also just tell a Conductor in its chat: “from now on, always…” or “drop the rule
+        about…”. It changes this list and tells you in one line.
       </p>
 
       {undo && (
@@ -194,8 +206,10 @@ function RuleList({
   return (
     <section className="crules-group" data-scope={scope || 'global'}>
       <div className="crules-group-head">
-        <span className="settings-group-label">{title}</span>
-        {note && rules.length > 0 && <span className="crules-group-note">{note}</span>}
+        <span className={scope === GLOBAL_SCOPE ? 'settings-group-label' : 'crules-proj-name'}>
+          {title}
+        </span>
+        {note && <span className="crules-group-note">{note}</span>}
       </div>
       <div className="crules-card">
         {rules.map((r, i) => (
@@ -370,7 +384,11 @@ function RuleRow({
         )}
         {(from || safety || !rule.enabled) && !editing && (
           <span className="crules-meta">
-            {[!rule.enabled && 'Paused', from, safety && 'The safety asks still apply to this one']
+            {[
+              !rule.enabled && 'Paused',
+              from,
+              safety && 'Still asks you first for the things above'
+            ]
               .filter(Boolean)
               .join(' · ')}
           </span>

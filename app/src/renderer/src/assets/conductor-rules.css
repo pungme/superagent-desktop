@@ -268,3 +268,27 @@
   font-weight: 600;
   cursor: pointer;
 }
+
+/* Per-project rules sit in their own block, apart from the all-projects list. */
+.crules-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 4px;
+}
+.crules-sub p {
+  margin: 0 2px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.crules-proj-name {
+  margin: 12px 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.crules-more {
+  margin-top: 12px;
+}

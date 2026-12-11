@@ -46,7 +46,7 @@ export const SAFETY_FLOOR =
 
 /** The same, as the Settings screen says it. */
 export const SAFETY_FLOOR_UI =
-  'Always on, whatever your rules say: the Conductor asks you before releases and deploys, ' +
+  'Whatever your rules say, a Conductor always asks you first before releases and deploys, ' +
   'merges to main, deleting or discarding work, sending mail and changing tickets.'
 
 /** Tap-to-add examples on the empty Settings screen. */

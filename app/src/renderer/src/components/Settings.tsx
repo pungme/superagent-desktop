@@ -129,7 +129,8 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'conductor',
     label: 'Conductor',
-    blurb: 'Your Conductors, your rules for how they work, and when finished agents are cleaned up.',
+    blurb:
+      'The managers of your projects, the rules they follow, and how finished agents are tidied up.',
     keywords: 'rules cleanup finished agents done memory'
   },
   {
@@ -1396,8 +1397,8 @@ function ConductorCleanupSetting(): React.JSX.Element {
         title="Clean up closed agents after"
         desc={
           days === 0
-            ? 'Off. Closed agents, their worktree folders and their records stay until you remove them. "Clean up now" still works.'
-            : `Closed (or done and idle) Conductor agents older than ${days} days lose their worktree folder and record, but only when nothing in them is unmerged or uncommitted; the Conductor keeps one line of history. Applies to every project on this Mac.`
+            ? 'Off. Closed agents, their working folders and their records stay until you remove them. "Clean up now" still works.'
+            : `Closed (or done and idle) Conductor agents older than ${days} days lose their working folder and record, but only when nothing in them is unmerged or uncommitted; the Conductor keeps one line of history. Applies to every project on this Mac.`
         }
       >
         <button
@@ -2637,12 +2638,21 @@ export function Settings({
 
           {section === 'conductor' && (
             <section className="settings-section">
-              <GroupLabel>Conductors</GroupLabel>
+              <p className="cset-intro">
+                A Conductor is the manager of one project. It starts agents, checks on them and only
+                comes to you when it needs a decision.
+              </p>
+              <GroupLabel>Your Conductors</GroupLabel>
+              <p className="cset-hint">One per project. Open one to talk to it.</p>
               <ConductorProjects onOpen={onClose} />
               <GroupLabel>Rules</GroupLabel>
+              <p className="cset-hint">
+                A rule is a short sentence a Conductor follows, like &ldquo;always ask before
+                merging&rdquo;. Switch one off to pause it, or click it to edit.
+              </p>
               <ConductorRules activeWorkspaceId={skillsProject?.id} />
-              <GroupLabel>Finished agents</GroupLabel>
               <ConductorSelfAnswerSetting />
+              <GroupLabel>Finished agents</GroupLabel>
               <ConductorCleanupSetting />
             </section>
           )}
