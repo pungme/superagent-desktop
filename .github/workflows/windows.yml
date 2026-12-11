@@ -1,0 +1,112 @@
+# Windows: typecheck, unit tests, the app's main screens and flows, and the
+# installer, on a real Windows runner. Nothing is published from here: the
+# installer is a build artifact (SuperAgent-Setup.exe) to download from the run.
+# Releases still come from release.yml.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npx vitest run --reporter=default --reporter=junit --outputFile.junit=win-results/vitest.xml
+
+      - name: Build the app
+        run: |
+          npm run copy-ort
+          npx electron-vite build
+
+      - name: Main screens and flows (Playwright, Electron)
+        run: npx playwright test e2e/windows-smoke.spec.ts
+        env:
+          WIN_SHOTS: ${{ github.workspace }}\app\win-results\shots
+
+      - name: More of the e2e suite
+        # The parts of the suite that need no POSIX stand-in agent. Reported, not
+        # gating, while the rest of the suite is made Windows-clean.
+        continue-on-error: true
+        run: npx playwright test e2e/onboarding.spec.ts e2e/onboarding-frame.spec.ts e2e/conductor-focus.spec.ts e2e/link-open.spec.ts
+
+      - name: Build the installer
+        # Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set (a code-signing
+        # certificate); unsigned otherwise, which SmartScreen warns about.
+        run: npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+      - name: Install it and start it
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Resolve-Path dist\SuperAgent-Setup.exe
+          Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\superagent\SuperAgent.exe'
+          if (-not (Test-Path $exe)) { $exe = (Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter SuperAgent.exe | Select-Object -First 1).FullName }
+          if (-not $exe) { throw 'SuperAgent.exe was not installed' }
+          Write-Host "installed: $exe"
+          $p = Start-Process -FilePath $exe -PassThru
+          Start-Sleep -Seconds 25
+          if ($p.HasExited) { throw "SuperAgent exited with code $($p.ExitCode)" }
+          $title = (Get-Process -Id $p.Id).MainWindowTitle
+          Write-Host "running, window: '$title'"
+          # The hook the agents' guardrails run through: installed as PowerShell.
+          $hook = Join-Path $env:APPDATA 'SuperAgent\cove-hook.ps1'
+          if (-not (Test-Path $hook)) { throw "no hook script at $hook" }
+          $settings = Get-Content (Join-Path $env:USERPROFILE '.claude\settings.json') -Raw
+          if ($settings -notmatch 'cove-hook\.ps1') { throw 'hooks not in ~/.claude/settings.json' }
+          Write-Host 'hooks installed'
+          # A picture of the desktop with the installed app on it.
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force win-results\shots | Out-Null
+          $bmp.Save((Join-Path (Resolve-Path win-results\shots) '00-installed-app-desktop.png'))
+          Stop-Process -Id $p.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-results
+          path: |
+            app/win-results/
+            app/test-results/
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SuperAgent-Setup
+          path: |
+            app/dist/SuperAgent-Setup.exe
+            app/dist/SuperAgent-Setup.exe.blockmap
+            app/dist/latest.yml

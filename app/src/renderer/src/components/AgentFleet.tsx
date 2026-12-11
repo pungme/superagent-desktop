@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentIcon } from './AgentIcon'
@@ -319,7 +320,7 @@ export function AgentFleetStrip({
 
   const onKey = (e: React.KeyboardEvent): void => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (e.altKey || cmdKey(e) || ctrlKey(e) || e.shiftKey) return
     const all = [...(rowRef.current?.querySelectorAll<HTMLElement>('button') ?? [])]
     const i = all.indexOf(document.activeElement as HTMLElement)
     const next = all[i + (e.key === 'ArrowRight' ? 1 : -1)]

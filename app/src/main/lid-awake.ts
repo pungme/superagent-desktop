@@ -196,7 +196,10 @@ export function releaseLidAwake(): void {
 export function registerLidAwakeIpc(): void {
   ipcMain.handle('power:lid-awake', () => lidAwakeEnabled())
   ipcMain.handle('power:has-lid', () =>
-    inert()
+    // Not a Mac: the setting is for a MacBook's lid, so it is not shown at all.
+    process.platform !== 'darwin'
+      ? false
+      : inert()
       ? true
       : new Promise<boolean>((resolve) =>
           execFile(PMSET, ['-g', 'batt'], { timeout: 5000 }, (_e, out) =>

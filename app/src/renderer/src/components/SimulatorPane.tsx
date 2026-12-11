@@ -1,3 +1,5 @@
+import { isMac } from '../lib/platform'
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 
@@ -750,7 +752,7 @@ export function SimulatorPane({
       height: g.at.h
     })
     const onWheel = (e: WheelEvent): void => {
-      if (!e.ctrlKey || !liveTouchRef.current || !tappable) return
+      if (!ctrlKey(e) || !liveTouchRef.current || !tappable) return
       e.preventDefault()
       let g = pinchGesture.current
       if (!g) {
@@ -920,7 +922,7 @@ export function SimulatorPane({
     if (!udid || !tappable) return
     // Cmd/Ctrl+V pastes the Mac clipboard into the focused field on the device
     // — typed through as text, since the mirror has no real pasteboard bridge.
-    if ((e.metaKey || e.ctrlKey) && (e.key === 'v' || e.key === 'V')) {
+    if ((cmdKey(e) || ctrlKey(e)) && (e.key === 'v' || e.key === 'V')) {
       e.preventDefault()
       flushTyping()
       void navigator.clipboard.readText().then((text) => {
@@ -929,7 +931,7 @@ export function SimulatorPane({
       return
     }
     // Simulator.app's own: ⌘⇧H Home, ⌘L lock, ⌘← / ⌘→ turn the device.
-    if (e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (cmdKey(e) && !ctrlKey(e) && !e.altKey) {
       const k = e.key.toLowerCase()
       const turnTo =
         e.key === 'ArrowLeft'
@@ -958,7 +960,7 @@ export function SimulatorPane({
       }
       return // the rest are Superagent's (⌘K, ⌘W…)
     }
-    const mods = [e.ctrlKey && 'control', e.altKey && 'option', e.shiftKey && 'shift'].filter(
+    const mods = [ctrlKey(e) && 'control', e.altKey && 'option', e.shiftKey && 'shift'].filter(
       Boolean
     ) as string[]
     const named: Record<string, string> = {
@@ -986,7 +988,7 @@ export function SimulatorPane({
     // ⌃ or ⌥ with a key is a shortcut, not a character: the key itself, held.
     // (⌥ alone types accented characters on a Mac; those come through as text.)
     if (
-      e.ctrlKey &&
+      ctrlKey(e) &&
       /^(Key|Digit)|^(Minus|Equal|Bracket|Backslash|Semicolon|Quote|Backquote|Comma|Period|Slash)/.test(
         e.code
       )
@@ -996,7 +998,7 @@ export function SimulatorPane({
       void simInput({ type: 'key', code: e.code, modifiers: mods })
       return
     }
-    if (e.ctrlKey) return
+    if (ctrlKey(e)) return
     if (e.key.length !== 1) return
     e.preventDefault()
     setTyping(true)
@@ -1298,6 +1300,20 @@ export function SimulatorPane({
     if (!rx) return 0
     return `${rx.toFixed(2)}% / ${(rx * (frame.width / frame.height)).toFixed(2)}%`
   })()
+
+  // Windows / Linux: no Xcode, so no simulator. Say so in the pane, never an error.
+  if (!isMac)
+    return (
+      <div className="sim-pane sim-mac-only" data-testid="sim-mac-only">
+        <div className="sim-mac-only-box">
+          <strong>The iOS Simulator needs a Mac</strong>
+          <p>
+            It runs on Apple&apos;s Xcode, which is only on macOS. Everything else here, chats,
+            the browser, the Conductor and routines, works on this computer.
+          </p>
+        </div>
+      </div>
+    )
 
   return (
     <div className="sim-pane">

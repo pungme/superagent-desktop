@@ -1,6 +1,14 @@
 import { execFileSync, execFile } from 'child_process'
-import { dirname } from 'path'
+import { existsSync } from 'fs'
 import type { AgentProvider } from '../shared/agent-provider'
+import {
+  binDir,
+  joinPath,
+  nativeBehindShim,
+  pickWindowsBinary,
+  shellCall,
+  windowsBinaryCandidates
+} from './platform-shell'
 
 /**
  * Resolves an agent's binary (`claude`, `codex`, `agy`) via a login shell — so the
@@ -9,10 +17,6 @@ import type { AgentProvider } from '../shared/agent-provider'
  */
 
 const cachedPaths = new Map<string, string>()
-
-function loginShell(): string {
-  return process.env.SHELL || '/bin/zsh'
-}
 
 /**
  * Run a command in a login+interactive shell and return trimmed output.
@@ -23,8 +27,11 @@ function loginShell(): string {
  * whole answer to stderr, so discarding it reads as "not signed in" forever.
  */
 export function loginShellExec(cmd: string, timeoutMs = 8000, keepStderr = false): string {
-  return execFileSync(loginShell(), ['-lic', keepStderr ? `{ ${cmd}\n} 2>&1` : cmd], {
+  const call = shellCall(cmd, keepStderr)
+  if (call.answer !== undefined) return call.answer
+  return execFileSync(call.file, call.args, {
     encoding: 'utf8',
+    windowsHide: true,
     timeout: timeoutMs,
     stdio: ['ignore', 'pipe', 'pipe']
   }).trim()
@@ -42,11 +49,13 @@ export function loginShellExecAsync(
   timeoutMs = 8000,
   keepStderr = false
 ): Promise<string> {
+  const call = shellCall(cmd, keepStderr)
+  if (call.answer !== undefined) return Promise.resolve(call.answer)
   return new Promise((resolve, reject) => {
     execFile(
-      loginShell(),
-      ['-lic', keepStderr ? `{ ${cmd}\n} 2>&1` : cmd],
-      { encoding: 'utf8', timeout: timeoutMs },
+      call.file,
+      call.args,
+      { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
       (err, stdout) => (err ? reject(err) : resolve(stdout.trim()))
     )
   })
@@ -60,7 +69,11 @@ export function findBinary(name: string): string {
   const cached = cachedPaths.get(name)
   if (cached) return cached
   try {
-    const resolved = loginShellExec(`command -v ${name}`).split('\n').pop()
+    const out = loginShellExec(`command -v ${name}`)
+    // `where` (Windows) lists every match, the .cmd shim and the bare script both.
+    let resolved = process.platform === 'win32' ? pickWindowsBinary(out) : out.split('\n').pop()
+    if (resolved && process.platform === 'win32')
+      resolved = nativeBehindShim(resolved).find((p) => existsSync(p)) ?? resolved
     // Only cache a real resolution. Caching the bare-name fallback would pin it
     // for the whole process even after the PATH later exposes the binary.
     if (resolved && resolved.length > 0) {
@@ -69,6 +82,16 @@ export function findBinary(name: string): string {
     }
   } catch {
     // fall through to the un-cached fallback
+  }
+  // Windows: a CLI installed after the app started is not on the app's PATH yet.
+  if (process.platform === 'win32') {
+    const found = windowsBinaryCandidates(name, process.env)
+      .flatMap((p) => [...nativeBehindShim(p), p])
+      .find((p) => existsSync(p))
+    if (found) {
+      cachedPaths.set(name, found)
+      return found
+    }
   }
   return name
 }
@@ -96,14 +119,12 @@ export function userShellPath(): string | null {
  * CLI's own folder first (nvm keeps node beside it), then the shell's PATH.
  */
 export function agentEnv(bin: string, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const seen = new Set<string>()
-  const path = [bin.includes('/') ? dirname(bin) : '', userShellPath() ?? '', env.PATH ?? '']
-    .join(':')
-    .split(':')
-    .filter((p) => p && !seen.has(p) && (seen.add(p), true))
-    .join(':')
+  const path = joinPath([binDir(bin), userShellPath() ?? '', env.PATH ?? env.Path ?? ''])
   // Codex and Antigravity one-shots: errors of apps they launch go to the log, never a dialog (boot.ts).
-  return { ...env, PATH: path, SUPERAGENT_AGENT_RUN: '1' }
+  const next: NodeJS.ProcessEnv = { ...env, PATH: path, SUPERAGENT_AGENT_RUN: '1' }
+  // Windows keeps it as `Path`; two spellings in one block would leave the child the old one.
+  if (process.platform === 'win32') delete next.Path
+  return next
 }
 
 /** Absolute path to `claude`. */

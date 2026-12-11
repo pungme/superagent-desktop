@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from './platform'
 /**
  * Where the keyboard is, for the app's shortcuts (shared/shortcut-sheet.ts has the list and the
  * rules). A bare key never acts while text is being edited, except the few that say so (the agents
@@ -77,10 +78,10 @@ export function shown(el: Element | null): el is HTMLElement {
 
 /** No modifier key held. */
 export function plain(e: KeyboardEvent): boolean {
-  return !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+  return !cmdKey(e) && !ctrlKey(e) && !e.altKey && !e.shiftKey
 }
 
 /** Only ⌘ held. */
 export function cmdOnly(e: KeyboardEvent): boolean {
-  return e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+  return cmdKey(e) && !ctrlKey(e) && !e.altKey && !e.shiftKey
 }

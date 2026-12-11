@@ -1,3 +1,4 @@
+import { linkPath } from './platform-shell'
 import { authFailureIn } from '../shared/auth-expired'
 import { app, BrowserWindow, ipcMain, safeStorage, session } from 'electron'
 import { signInAgent } from './agent-signin'
@@ -11,7 +12,6 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from 'fs'
 import os from 'os'
@@ -1237,7 +1237,7 @@ export function linkCodexHome(home: string, source = join(os.homedir(), '.codex'
     const target = join(home, entry)
     if (existsSync(target)) continue
     try {
-      symlinkSync(join(source, entry), target)
+      linkPath(join(source, entry), target)
     } catch {
       // A file Codex already wrote here of its own; leave it.
     }
@@ -1389,7 +1389,7 @@ export function linkClaudeConfigDir(
       const target = join(dir, entry)
       if (existsSync(target)) continue
       try {
-        symlinkSync(join(source, entry), target)
+        linkPath(join(source, entry), target)
       } catch {
         // A file Claude Code already wrote here of its own; leave it.
       }

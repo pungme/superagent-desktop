@@ -1,3 +1,4 @@
+import { ctrlKey } from './platform'
 import type { ConductorSession } from '../../../shared/conductor'
 /** A picture pasted or dropped into a card's composer. */
 export type CardImage = { mediaType: string; data: string; url: string }
@@ -15,7 +16,7 @@ export function composerKey(e: {
   // A Japanese / Chinese input method uses Enter to pick a word: never a send.
   if (e.isComposing || e.nativeEvent?.isComposing) return null
   if (e.key === 'Escape') return 'blur'
-  if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey) return 'send'
+  if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !ctrlKey(e)) return 'send'
   return null
 }
 

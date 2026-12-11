@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DeskEntry, announceDeskChange } from './deskEvents'
 
@@ -74,7 +75,7 @@ export function FolderView({
 
   const order = entries.map((e) => e.path)
   const pick = (path: string, e: React.MouseEvent): void => {
-    if (e.metaKey || e.ctrlKey) {
+    if (cmdKey(e) || ctrlKey(e)) {
       setSelected((cur) => (cur.includes(path) ? cur.filter((p) => p !== path) : [...cur, path]))
       anchorRef.current = path
       return

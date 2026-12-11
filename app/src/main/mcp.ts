@@ -12,7 +12,7 @@ import {
 } from './contacts'
 import { fieldKey, isDue, sortContacts, toStatus, ymd, type Contact } from '../shared/contacts'
 import { chatToken, chatTokenValid } from './mcp-token'
-import { registerComputerTools } from './computer-tools'
+import { COMPUTER_TOOL_NAMES, registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
 import { registerCloudTools } from './cloud-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
@@ -185,6 +185,7 @@ function buildServer(
   const server = new McpServer({ name: 'cove-browser', version: '0.1.0' })
   scrubOutputs(server)
   registerCloudTools(server)
+  macOnlyTools(server)
   registerMailTools(server, {
     workspaceId: workspaceIdFromPane(paneId),
     sessionId: chatId ?? paneId
@@ -2484,4 +2485,30 @@ export function writeWorkspaceMcpConfig(workspaceId: string, chatId?: string): s
     JSON.stringify({ mcpServers: { 'cove-browser': { type: 'http', url } } })
   )
   return configPath
+}
+
+/** The agent's tools that only a Mac has: the iOS Simulator, Apple Mail and computer use. */
+export function isMacOnlyTool(name: string): boolean {
+  return (
+    name.startsWith('sim_') ||
+    name.startsWith('mail_') ||
+    (COMPUTER_TOOL_NAMES as readonly string[]).includes(name)
+  )
+}
+
+/**
+ * On Windows and Linux the Mac-only tools are simply not offered, so an agent
+ * never reaches for a simulator or Apple Mail that cannot be there (and the
+ * prompt says so, prompts.ts MAC_ONLY_NOTE).
+ */
+function macOnlyTools(server: McpServer, platform: NodeJS.Platform = process.platform): void {
+  if (platform === 'darwin') return
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown
+  ;(server as unknown as { registerTool: (...a: unknown[]) => unknown }).registerTool = (
+    ...args: unknown[]
+  ) => {
+    const name = args[0]
+    if (typeof name === 'string' && isMacOnlyTool(name)) return undefined
+    return register(...args)
+  }
 }

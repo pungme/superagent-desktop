@@ -1,3 +1,5 @@
+import { isMac, keyLabel } from '../lib/platform'
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, useOverlayLock } from '../state'
@@ -134,7 +136,7 @@ function focusComposerSoon(): void {
  * what you see; from there it lands like a chat dragged from the sidebar.
  */
 function dragOut(e: React.PointerEvent, tile: SplitTile, close: () => void): void {
-  if (e.button !== 0 || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return
+  if (e.button !== 0 || cmdKey(e) || e.altKey || ctrlKey(e) || e.shiftKey) return
   const x0 = e.clientX
   const y0 = e.clientY
   let carried = false
@@ -426,11 +428,16 @@ export function CommandPalette({
           shortcut: '⌘.',
           run: () => dispatch('cove:command-stop-agent')
         },
-        {
-          id: 'cmd.open-simulator',
-          label: 'Open simulator',
-          run: () => dispatch('cove:command-open-simulator')
-        },
+        // The iOS Simulator is Mac-only (Xcode): not offered elsewhere.
+        ...(isMac
+          ? [
+              {
+                id: 'cmd.open-simulator',
+                label: 'Open simulator',
+                run: () => dispatch('cove:command-open-simulator')
+              }
+            ]
+          : []),
         {
           id: 'cmd.toggle-board',
           label: 'Toggle todo board',
@@ -887,7 +894,7 @@ export function CommandPalette({
                 setSelected(0)
               } else if (e.key === 'Enter') {
                 e.preventDefault()
-                if (active) run(active, e.metaKey ? 'beside' : e.altKey ? 'conductor' : 'open')
+                if (active) run(active, cmdKey(e) ? 'beside' : e.altKey ? 'conductor' : 'open')
               }
             }}
           />
@@ -923,7 +930,7 @@ export function CommandPalette({
                     onClick={(e) =>
                       run(
                         item,
-                        e.metaKey
+                        cmdKey(e)
                           ? 'beside'
                           : e.altKey
                             ? item.toConductor
@@ -957,7 +964,7 @@ export function CommandPalette({
                           <span className="cmdk-item-subtitle">{item.subtitle}</span>
                         )}
                         {item.shortcut && (
-                          <span className="cmdk-item-shortcut">{item.shortcut}</span>
+                          <span className="cmdk-item-shortcut">{keyLabel(item.shortcut)}</span>
                         )}
                       </>
                     )}

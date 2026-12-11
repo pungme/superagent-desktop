@@ -1,3 +1,4 @@
+import { linkPath } from './platform-shell'
 import { ipcMain } from 'electron'
 import { execFile } from 'child_process'
 import {
@@ -7,7 +8,6 @@ import {
   readdirSync,
   renameSync,
   rmSync,
-  symlinkSync,
   unlinkSync
 } from 'fs'
 import { basename, dirname, extname, join } from 'path'
@@ -163,7 +163,7 @@ export async function createWorktreeSet(
   // be: reading is all a chat has done to a repo it has no worktree of.
   for (const name of entriesToLink(root, dir)) {
     try {
-      symlinkSync(join(root, name), join(dir, name))
+      linkPath(join(root, name), join(dir, name))
     } catch (err) {
       console.log(`[worktree] could not link ${name} into ${dir}:`, err)
     }
@@ -260,7 +260,7 @@ async function cutRepoNow(setPath: string, name: string): Promise<CutResult> {
   if (!made) {
     // Put the link back: a copy missing a repo is worse than one that shares it.
     try {
-      if (!existsSync(at)) symlinkSync(repo, at)
+      if (!existsSync(at)) linkPath(repo, at)
     } catch {
       // nothing more to try
     }
@@ -308,7 +308,7 @@ export async function shrinkCopy(setPath: string): Promise<{ linked: string[]; k
       continue
     }
     try {
-      symlinkSync(m.repo, m.path)
+      linkPath(m.repo, m.path)
       linked.push(m.name)
     } catch (err) {
       console.log(`[worktree] could not link ${m.name} back into ${setPath}:`, err)

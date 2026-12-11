@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, WebContents } from 'electron'
 import { cancelAgentSignIn, signInAgent } from './agent-signin'
 import { spawn } from 'child_process'
 import { loginShellExec, loginShellExecAsync } from './claude-cli'
+import { installCommand, posixShell } from './platform-shell'
 import { AGENT_PROVIDERS, type AgentProvider } from '../shared/agent-provider'
 
 /**
@@ -235,19 +236,17 @@ export async function detectEnvironment(): Promise<EnvStatus> {
  * Antigravity ships a native installer of its own, which puts `agy` in
  * ~/.local/bin the same way.
  */
-const INSTALL_COMMAND: Record<AgentProvider, string> = {
-  claude: 'curl -fsSL https://claude.ai/install.sh | bash',
-  codex: 'npm install -g @openai/codex',
-  antigravity: 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
-}
-
 export function installProvider(
   provider: AgentProvider,
   onLine: (line: string) => void
 ): Promise<{ ok: boolean; error?: string }> {
   return new Promise((resolve) => {
-    const shell = process.env.SHELL || '/bin/zsh'
-    const proc = spawn(shell, ['-lic', INSTALL_COMMAND[provider]], { env: process.env })
+    const call = installCommand(provider)
+    if (!call) {
+      resolve({ ok: false, error: `${provider} has no installer for this computer yet.` })
+      return
+    }
+    const proc = spawn(call.file || posixShell(), call.args, { env: process.env, windowsHide: true })
     let err = ''
     proc.stdout.on('data', (d) => onLine(d.toString()))
     proc.stderr.on('data', (d) => {

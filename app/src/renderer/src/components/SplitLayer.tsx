@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey, CMD_KEY_NAME } from '../lib/platform'
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../state'
 import {
@@ -105,8 +106,8 @@ export function SplitLayer({ canvas }: { canvas: Rect }): React.JSX.Element | nu
       const digit = /^Digit([1-8])$/.exec(e.code)?.[1]
       if (
         digit &&
-        ((e.metaKey && !e.altKey && !e.shiftKey && !e.ctrlKey) ||
-          (e.ctrlKey && e.shiftKey && !e.metaKey))
+        ((cmdKey(e) && !e.altKey && !e.shiftKey && !ctrlKey(e)) ||
+          (ctrlKey(e) && e.shiftKey && !cmdKey(e)))
       ) {
         if (Number(digit) <= n) go(Number(digit) - 1)
         return
@@ -115,11 +116,11 @@ export function SplitLayer({ canvas }: { canvas: Rect }): React.JSX.Element | nu
         return go((sp.focus + (e.shiftKey ? n - 1 : 1)) % n)
       // ⌘⇧] and ⌘⇧[: the next and previous window, as tabs in Safari or
       // Chrome. Round the end back to the start.
-      if (e.metaKey && e.shiftKey && !e.altKey && !e.ctrlKey) {
+      if (cmdKey(e) && e.shiftKey && !e.altKey && !ctrlKey(e)) {
         if (e.code === 'BracketRight') return go((sp.focus + 1) % n)
         if (e.code === 'BracketLeft') return go((sp.focus + n - 1) % n)
       }
-      if (e.metaKey && e.altKey && !e.shiftKey && e.key.startsWith('Arrow')) {
+      if (cmdKey(e) && e.altKey && !e.shiftKey && e.key.startsWith('Arrow')) {
         const dir = e.key.slice(5)
         const rects = splitRects(sp, canvas.w, canvas.h)
         const to = neighbour(
@@ -131,7 +132,7 @@ export function SplitLayer({ canvas }: { canvas: Rect }): React.JSX.Element | nu
         if (to >= 0) go(to)
         return
       }
-      if (e.metaKey && e.shiftKey && e.key === 'Enter') {
+      if (cmdKey(e) && e.shiftKey && e.key === 'Enter') {
         e.preventDefault()
         s.zoomTile(sp.zoom === null ? sp.focus : null)
       }
@@ -163,16 +164,16 @@ export function SplitLayer({ canvas }: { canvas: Rect }): React.JSX.Element | nu
       cap = setTimeout(off, 4000)
     }
     const down = (e: KeyboardEvent): void => {
-      if (e.key === 'Meta' && !e.repeat && !e.shiftKey && !e.altKey && !e.ctrlKey) {
+      if (e.key === CMD_KEY_NAME && !e.repeat && !e.shiftKey && !e.altKey && !ctrlKey(e)) {
         off()
         t = setTimeout(show, 350)
-      } else if (e.key !== 'Meta') off()
+      } else if (e.key !== CMD_KEY_NAME) off()
     }
     const up = (e: KeyboardEvent): void => {
-      if (e.key === 'Meta' || !e.metaKey) off()
+      if (e.key === CMD_KEY_NAME || !cmdKey(e)) off()
     }
     const pointer = (e: PointerEvent): void => {
-      if (!e.metaKey && (t || root.classList.contains('split-numbers'))) off()
+      if (!cmdKey(e) && (t || root.classList.contains('split-numbers'))) off()
     }
     const hidden = (): void => {
       if (document.hidden) off()

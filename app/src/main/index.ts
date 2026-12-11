@@ -275,6 +275,40 @@ let appWindow: BrowserWindow | null = null
 /** When the Dock icon was last clicked, and when the window last took focus (see 'activate'). */
 let lastDockClickAt = 0
 
+/**
+ * The frame. A Mac gets the inset traffic lights over a translucent sidebar.
+ * Windows has no vibrancy: a solid background in the theme's colour and the
+ * system's own minimise / maximise / close buttons drawn over a 32px strip at
+ * the top (`titleBarOverlay`), which the page keeps clear (html.platform-win).
+ */
+export const WIN_TITLEBAR_HEIGHT = 32
+function winOverlay(): Electron.TitleBarOverlay {
+  const dark = nativeTheme.shouldUseDarkColors
+  return {
+    color: dark ? '#1e1f24' : '#ffffff',
+    symbolColor: dark ? '#e6e6e8' : '#1d1d1f',
+    height: WIN_TITLEBAR_HEIGHT
+  }
+}
+function windowChrome(): Electron.BrowserWindowConstructorOptions {
+  if (process.platform === 'darwin')
+    return {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 18, y: 18 },
+      vibrancy: 'sidebar',
+      visualEffectState: 'followWindow',
+      transparent: false,
+      backgroundColor: '#00000000'
+    }
+  if (process.platform === 'win32')
+    return {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: winOverlay(),
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1f24' : '#f3f3f5'
+    }
+  return { backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1f24' : '#f3f3f5' }
+}
+
 function createWindow(): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 1280,
@@ -282,12 +316,7 @@ function createWindow(): BrowserWindow {
     minWidth: 800,
     minHeight: 500,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
-    vibrancy: 'sidebar',
-    visualEffectState: 'followWindow',
-    transparent: false,
-    backgroundColor: '#00000000',
+    ...windowChrome(),
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -467,6 +496,19 @@ app.whenReady().then(async () => {
   ipcMain.on('theme:set', (_e, source: 'system' | 'light' | 'dark') => {
     nativeTheme.themeSource = source
   })
+  // Windows: the caption buttons and the frame follow the theme.
+  if (process.platform === 'win32')
+    nativeTheme.on('updated', () => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed() || w !== appWindow) continue
+        try {
+          w.setTitleBarOverlay(winOverlay())
+          w.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1e1f24' : '#f3f3f5')
+        } catch {
+          /* a window without an overlay */
+        }
+      }
+    })
 
   // Copy through Electron's own clipboard, not navigator.clipboard: the Web API
   // rejects (silently) whenever the document isn't focused — which it often

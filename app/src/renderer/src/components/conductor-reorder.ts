@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 /**
  * Drag to reorder the sidebar's Conductor cards (`ConductorSection`), and the slide when the order
  * changes some other way (⌃⌥⌘↑/↓, another window). Pointer events, so mouse and trackpad behave
@@ -286,7 +287,7 @@ export function useConductorReorder(
   }
 
   const onPointerDown = (e: React.PointerEvent): void => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || drag.current) return
+    if (e.button !== 0 || ctrlKey(e) || cmdKey(e) || drag.current) return
     const row = (e.target as HTMLElement).closest<HTMLElement>(ROW)
     const id = row?.dataset.ws
     if (!row || !id || idsRef.current.length < 2) return

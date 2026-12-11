@@ -1,3 +1,4 @@
+import { linkPath } from './platform-shell'
 import { markAgentHolder } from './agent-folders'
 import { app, ipcMain, shell, nativeImage, BrowserWindow } from 'electron'
 import { cleanable, isHomeBranch } from '../shared/other-branches'
@@ -11,7 +12,6 @@ import {
   writeFileSync,
   statSync,
   existsSync,
-  symlinkSync,
   cpSync,
   openSync,
   readSync,
@@ -632,7 +632,7 @@ export async function createWorktree(
       const dst = join(dir, dep)
       // One level down, the folder it sits in has to be in the copy already.
       if (existsSync(dst) || !existsSync(dirname(dst))) continue
-      symlinkSync(src, dst)
+      linkPath(src, dst)
       linked.push(dep)
       console.log(`[worktree] linked ${dep} into ${dir}`)
     } catch (err) {

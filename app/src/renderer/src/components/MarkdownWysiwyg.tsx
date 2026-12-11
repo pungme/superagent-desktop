@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useEffect, useRef } from 'react'
 import {
   Editor,
@@ -134,7 +135,7 @@ export function MarkdownWysiwyg({
       className="fv-wysiwyg"
       ref={host}
       onKeyDown={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        if ((cmdKey(e) || ctrlKey(e)) && e.key === 's') {
           e.preventDefault()
           cb.current.onSave()
         }

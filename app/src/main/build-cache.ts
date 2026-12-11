@@ -43,7 +43,10 @@ const run = (cmd: string, args: string[], timeout = 60_000): Promise<boolean> =>
   new Promise((res) => execFile(cmd, args, { timeout }, (err) => res(!err)))
 
 export type Clone = (from: string, to: string) => Promise<boolean>
-export const cloneDir: Clone = (from, to) => run('/bin/cp', ['-cR', from, to])
+// APFS copy-on-write. Elsewhere a real copy of a build cache costs more than a cold build
+// saves, so the copy simply stays cold (every step here is best-effort anyway).
+export const cloneDir: Clone = (from, to) =>
+  process.platform === 'darwin' ? run('/bin/cp', ['-cR', from, to]) : Promise.resolve(false)
 
 const SKIP_DIRS = new Set(['node_modules', 'Pods', 'DerivedData', 'build', 'dist', 'out'])
 const isDir = (p: string): boolean => {

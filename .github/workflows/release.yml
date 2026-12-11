@@ -26,6 +26,9 @@ jobs:
     runs-on: macos-15
     permissions:
       contents: write
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      skip: ${{ steps.check.outputs.skip }}
     timeout-minutes: 60
     defaults:
       run:
@@ -81,4 +84,47 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           # Publishing the release, and `gh` inside the script.
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # The Windows installer, added to the release the Mac job just published.
+  # Off until the repository variable WINDOWS_RELEASE is 'true' (Settings →
+  # Secrets and variables → Actions → Variables), so no Windows build ships
+  # before it is meant to. Signed when WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD are set.
+  windows:
+    needs: release
+    if: needs.release.outputs.skip != 'true' && vars.WINDOWS_RELEASE == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Build the installer
+        run: |
+          npm run copy-ort
+          npx electron-vite build
+          npx electron-builder --win --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Add it to the release
+        shell: bash
+        run: |
+          v="${{ needs.release.outputs.version }}"
+          gh release upload "v$v" dist/SuperAgent-Setup.exe dist/SuperAgent-Setup.exe.blockmap dist/latest.yml --clobber
+          gh release view "v$v" --json assets -q '[.assets[].name]'
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

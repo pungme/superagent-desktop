@@ -20,38 +20,6 @@ files:
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
   - '!scripts/*'
-extraResources:
-  # The simulator framebuffer helper. A plain executable, so it has to sit
-  # outside the asar to be spawnable.
-  - from: native/simfb
-    to: simfb
-  # The simulator's screen in the window (a Node-API module), and its input
-  # through Xcode 27's dtuhidd. Both optional: without them the pane streams
-  # and baguette taps.
-  - from: native/simview.node
-    to: simview.node
-  - from: native/keychain.node
-    to: keychain.node
-  - from: native/siminput
-    to: siminput
-  - from: native/cuse
-    to: cuse
-  - from: native/ring
-    to: ring
-  # Dictation's on-device speech engine (Apple's SpeechTranscriber). Optional:
-  # without it dictation uses Whisper in the page.
-  - from: native/dictate
-    to: dictate
-  # The fold helper for foldable simulators, as SOURCE: it is a simulator
-  # binary, compiled on first use against the user's own Xcode (simulator.ts).
-  - from: native/simfold.c
-    to: simfold.c
-  # baguette, the simulator input helper (tap/swipe/key). Pinned upstream build
-  # fetched by scripts/fetch-baguette.mjs; Apache-2.0, so its license ships too.
-  - from: native/baguette
-    to: baguette
-  - from: native/baguette.LICENSE
-    to: baguette.LICENSE
 asarUnpack:
   - resources/**
   # node-pty's spawn-helper must stay executable outside the asar
@@ -63,6 +31,40 @@ protocols:
       - superagent
 mac:
   category: public.app-category.developer-tools
+  # macOS only: the iOS Simulator helpers. Windows and Linux builds have no
+  # simulator, so they carry none of these (the features hide themselves there).
+  extraResources:
+    # The simulator framebuffer helper. A plain executable, so it has to sit
+    # outside the asar to be spawnable.
+    - from: native/simfb
+      to: simfb
+    # The simulator's screen in the window (a Node-API module), and its input
+    # through Xcode 27's dtuhidd. Both optional: without them the pane streams
+    # and baguette taps.
+    - from: native/simview.node
+      to: simview.node
+    - from: native/keychain.node
+      to: keychain.node
+    - from: native/siminput
+      to: siminput
+    - from: native/cuse
+      to: cuse
+    - from: native/ring
+      to: ring
+    # Dictation's on-device speech engine (Apple's SpeechTranscriber). Optional:
+    # without it dictation uses Whisper in the page.
+    - from: native/dictate
+      to: dictate
+    # The fold helper for foldable simulators, as SOURCE: it is a simulator
+    # binary, compiled on first use against the user's own Xcode (simulator.ts).
+    - from: native/simfold.c
+      to: simfold.c
+    # baguette, the simulator input helper (tap/swipe/key). Pinned upstream build
+    # fetched by scripts/fetch-baguette.mjs; Apache-2.0, so its license ships too.
+    - from: native/baguette
+      to: baguette
+    - from: native/baguette.LICENSE
+      to: baguette.LICENSE
   hardenedRuntime: true
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
@@ -86,12 +88,25 @@ dmg:
   # current build instead of the releases page.
   artifactName: SuperAgent.${ext}
   title: SuperAgent ${version}
+# Windows: one x64 installer. Signing is optional: with WIN_CSC_LINK and
+# WIN_CSC_KEY_PASSWORD set (a .pfx from a code-signing certificate) electron-builder
+# signs it; without them the build is unsigned and SmartScreen warns on first run.
+# The update feed is latest.yml, next to latest-mac.yml on the same GitHub release.
 win:
   executableName: SuperAgent
+  target:
+    - target: nsis
+      arch:
+        - x64
 nsis:
-  artifactName: SuperAgent-${version}-setup.${ext}
+  # Version-less, like the DMG, so the site can link /releases/latest/download/
+  # straight to it. latest.yml names it, so the updater finds it too.
+  artifactName: SuperAgent-Setup.${ext}
   shortcutName: SuperAgent
   createDesktopShortcut: always
+  # Per-user install, no admin prompt, and the updater can replace it silently.
+  oneClick: true
+  perMachine: false
 linux:
   target:
     - AppImage

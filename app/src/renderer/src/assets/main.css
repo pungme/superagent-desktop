@@ -22327,4 +22327,48 @@ button.pane-source.switchable:hover {
   margin-top: 3px;
   font-size: 11.5px;
   color: var(--text-secondary);
+/* ---------- Windows and Linux frame ----------
+   No vibrancy there: the window is a solid surface (the sidebar's tone), and on
+   Windows the system's minimise / maximise / close buttons sit over a 32px strip
+   at the top right (main/index.ts titleBarOverlay), so the content's drag strip
+   grows to that height and nothing interactive lands under them. The sidebar
+   needs no room for traffic lights. */
+html.platform-win,
+html.platform-win body,
+html.platform-linux,
+html.platform-linux body {
+  background: #17181c;
+}
+:root[data-theme='light'].platform-win,
+:root[data-theme='light'].platform-win body,
+:root[data-theme='light'].platform-linux,
+:root[data-theme='light'].platform-linux body {
+  background: #f3f3f5;
+}
+html.platform-win {
+  --titlebar-height: 32px;
+}
+html.platform-win .content-titlebar,
+html.platform-win .app.sidebar-collapsed .content-titlebar {
+  height: 32px;
+}
+
+/* The simulator pane on Windows / Linux: a plain note in place of the device. */
+.sim-pane.sim-mac-only {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+}
+.sim-mac-only-box {
+  max-width: 340px;
+  text-align: center;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+.sim-mac-only-box strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: 15px;
+  margin-bottom: 6px;
 }

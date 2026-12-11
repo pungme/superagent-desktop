@@ -1,6 +1,7 @@
+import { linkPathAsync } from './platform-shell'
 import { execFile } from 'child_process'
 import { existsSync, lstatSync, readdirSync } from 'fs'
-import { copyFile, mkdir, readlink, rename, rm, symlink, writeFile, readFile } from 'fs/promises'
+import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
 import { basename, dirname, join, resolve, sep } from 'path'
 import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
@@ -198,7 +199,7 @@ async function saveIgnored(
       await onFirstCopy()
       const to = join(dest, r)
       await mkdir(dirname(to), { recursive: true, mode: 0o700 })
-      if (s.isSymbolicLink()) await symlink(await readlink(p), to).catch(() => undefined)
+      if (s.isSymbolicLink()) await linkPathAsync(await readlink(p), to).catch(() => undefined)
       else await copyFile(p, to)
     }
     return 'copied'

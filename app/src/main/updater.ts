@@ -304,6 +304,10 @@ export function startAutoUpdate(): void {
     // a red "Update failed" banner the user can't act on — it retries on its own,
     // and a manual "Check for updates" still reports the friendly version.
     if (isOfflineError(msg)) return
+    // A release with no build for this OS yet (a Mac-only release seen from
+    // Windows): nothing to update to, not a failure. It is picked up once a
+    // release carries latest.yml.
+    if (noBuildForThisOs(msg)) return
     // A real failure (download/signature/install) looks like "downloading forever"
     // otherwise — the restart pill never arrives and nothing says why. Surface it
     // so Settings can show it and the check button becomes the retry.
@@ -347,4 +351,9 @@ export function startAutoUpdate(): void {
   }
   setTimeout(check, 4000)
   setInterval(check, 2 * 60 * 60 * 1000)
+}
+
+/** electron-updater's error when the release has no feed for this OS (latest.yml on Windows). */
+export function noBuildForThisOs(msg: string): boolean {
+  return /latest(-linux)?\.yml/i.test(msg) && /cannot find|404|not found/i.test(msg)
 }

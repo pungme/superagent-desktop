@@ -1,3 +1,4 @@
+import { keyLabel } from './platform'
 /**
  * Hover tooltips for the message box's buttons: their name and the key that does the same
  * (2026-12-07, "hover over this should show the hot key"). One listener for the whole window
@@ -42,7 +43,7 @@ export function placeKeyTip(
 export function keyTipKeys(raw: string | null | undefined): string[] {
   return (raw ?? '')
     .split('|')
-    .map((k) => k.trim())
+    .map((k) => keyLabel(k.trim()))
     .filter(Boolean)
 }
 

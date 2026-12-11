@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { CONDUCTOR_STEP_KEY, useConductorStep } from './OnboardingConductor'
 import { useEffect, useRef, useState } from 'react'
 import { OnboardingExample } from './OnboardingExample'
@@ -233,7 +234,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       // A held Return (key repeat) never walks through the steps unread.
-      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.defaultPrevented || e.repeat || cmdKey(e) || ctrlKey(e) || e.altKey) return
       const k = keys.current
       const el = document.activeElement as HTMLElement | null
       const inControl = !!el && /^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(el.tagName)

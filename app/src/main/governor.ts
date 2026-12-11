@@ -77,7 +77,8 @@ const PS_EVERY_MS = 15_000
 let psRows: { at: number; rows: PsRow[] } | null = null
 let psBusy = false
 function refreshRows(): void {
-  if (psBusy || process.env.VITEST) return
+  // Windows has no `ps`: the heavy-work census is a load nicety, skipped there.
+  if (psBusy || process.env.VITEST || process.platform === 'win32') return
   psBusy = true
   execFile('/bin/ps', ['-axo', 'pid=,ppid=,pcpu=,args='], { maxBuffer: 16 * 1024 * 1024, timeout: 5000 }, (err, out) => {
     psBusy = false

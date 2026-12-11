@@ -712,22 +712,81 @@ curl -q --noproxy '*' -sS -X POST "$COVE_HOOK_URL/$1" \\
 exit 0
 `
 
+/**
+ * The same hook for Windows, in PowerShell: there is no `sh` a Windows user can
+ * be assumed to have, and PowerShell is on every Windows 10/11. Same contract:
+ * forward the event, print the app's verdict for the decision events, and fail
+ * open (print nothing, exit 0) when the app cannot be reached.
+ */
+export const HOOK_SCRIPT_PS1 = `# Installed by Superagent. Forwards Claude Code hook events to the Superagent app.
+param([string]$HookEvent)
+if (-not $env:COVE_HOOK_URL) { exit 0 }
+$body = [Console]::In.ReadToEnd()
+$decision = ($HookEvent -eq 'PreToolUse') -or ($HookEvent -eq 'PermissionRequest')
+$timeout = if ($decision) { 590 } else { 2 }
+try {
+  Add-Type -AssemblyName System.Net.Http
+  $client = New-Object System.Net.Http.HttpClient((New-Object System.Net.Http.HttpClientHandler -Property @{ UseProxy = $false }))
+  $client.Timeout = [TimeSpan]::FromSeconds($timeout)
+  $content = New-Object System.Net.Http.StringContent($body, [System.Text.Encoding]::UTF8, 'application/json')
+  $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$($env:COVE_HOOK_URL)/$HookEvent")
+  $req.Content = $content
+  [void]$req.Headers.TryAddWithoutValidation('x-cove-workspace', "$($env:COVE_WORKSPACE_ID)")
+  $resp = $client.SendAsync($req).GetAwaiter().GetResult()
+  $text = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+  if ($decision -and $text) { [Console]::Out.Write($text) }
+} catch { }
+exit 0
+`
+
+/** The hook script and its file name for this OS. */
+export function hookScriptFor(platform: NodeJS.Platform = process.platform): {
+  name: string
+  body: string
+} {
+  return platform === 'win32'
+    ? { name: 'cove-hook.ps1', body: HOOK_SCRIPT_PS1 }
+    : { name: 'cove-hook.sh', body: HOOK_SCRIPT }
+}
+
+/** The command line Claude Code runs for one hook event. */
+export function hookCommand(
+  scriptPath: string,
+  event: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  if (platform === 'win32') {
+    // Forward slashes and double quotes: the same line works whether Claude Code
+    // hands it to Git Bash or to cmd.exe.
+    const p = scriptPath.replace(/\\/g, '/')
+    return `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${p}" ${event}`
+  }
+  // Single-quote the path — userData lives under "~/Library/Application Support" (has a space).
+  return `sh '${scriptPath.replace(/'/g, `'\\''`)}' ${event}`
+}
+
+/** Marks an entry as ours, whichever OS wrote it. */
+const isCove = (e: unknown): boolean => /cove-hook\.(sh|ps1)/.test(JSON.stringify(e))
+
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SubagentStop']
 
 type HookSettings = { hooks?: Record<string, unknown[]> } & Record<string, unknown>
 
 /** Pure: additively merge Superagent's hooks into a settings object. Idempotent; preserves the user's own hooks. */
-export function mergeCoveHooks(settings: HookSettings, scriptPath: string): HookSettings {
+export function mergeCoveHooks(
+  settings: HookSettings,
+  scriptPath: string,
+  platform: NodeJS.Platform = process.platform
+): HookSettings {
   const next: HookSettings = { ...settings, hooks: { ...(settings.hooks ?? {}) } }
-  // Single-quote the path — userData lives under "~/Library/Application Support" (has a space).
-  const quoted = `'${scriptPath.replace(/'/g, `'\\''`)}'`
+  const cmd = (event: string): string => hookCommand(scriptPath, event, platform)
   const addEntry = (event: string, entry: unknown): void => {
     const existing = Array.isArray(next.hooks![event]) ? next.hooks![event] : []
-    const withoutCove = existing.filter((e) => !JSON.stringify(e).includes('cove-hook.sh'))
+    const withoutCove = existing.filter((e) => !isCove(e))
     next.hooks![event] = [...withoutCove, entry]
   }
   for (const event of HOOK_EVENTS) {
-    addEntry(event, { hooks: [{ type: 'command', command: `sh ${quoted} ${event}` }] })
+    addEntry(event, { hooks: [{ type: 'command', command: cmd(event) }] })
   }
   // The prompt-injection gate. Fires only for the web-read tool (to taint the
   // turn) and the machine-acting tools (to gate them); the same script routes on
@@ -738,13 +797,13 @@ export function mergeCoveHooks(settings: HookSettings, scriptPath: string): Hook
   addEntry('PreToolUse', {
     matcher:
       'Bash|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|Monitor|mcp__cove-browser__browser_read_page|mcp__cove-browser__browser_upload_file|mcp__cove-browser__mail_(accounts|search|read|draft|send)',
-    hooks: [{ type: 'command', command: `sh ${quoted} PreToolUse`, timeout: 600 }]
+    hooks: [{ type: 'command', command: cmd('PreToolUse'), timeout: 600 }]
   })
   // Real tool approvals, for chats running in the "Ask" mode: Claude Code asks
   // the app instead of a terminal prompt, and the app asks the user — on the
   // Mac or on a paired phone. Other modes never emit this event.
   addEntry('PermissionRequest', {
-    hooks: [{ type: 'command', command: `sh ${quoted} PermissionRequest`, timeout: 600 }]
+    hooks: [{ type: 'command', command: cmd('PermissionRequest'), timeout: 600 }]
   })
   return next
 }
@@ -759,14 +818,14 @@ export function removeCoveHooks(settings: HookSettings): HookSettings {
       hooks[event] = arr
       continue
     }
-    const kept = arr.filter((e) => !JSON.stringify(e).includes('cove-hook.sh'))
+    const kept = arr.filter((e) => !isCove(e))
     if (kept.length > 0) hooks[event] = kept
   }
   return { ...settings, hooks: hooks as HookSettings['hooks'] }
 }
 
 function hookScriptPath(): string {
-  return join(app.getPath('userData'), 'cove-hook.sh')
+  return join(app.getPath('userData'), hookScriptFor().name)
 }
 
 function claudeSettingsPath(): string {
@@ -793,11 +852,11 @@ export function hooksInstalled(): boolean {
     const pre = settings?.hooks?.PreToolUse
     const perm = settings?.hooks?.PermissionRequest
     return (
-      JSON.stringify(stop ?? '').includes('cove-hook.sh') &&
-      JSON.stringify(pre ?? '').includes('cove-hook.sh') &&
+      isCove(stop ?? '') &&
+      isCove(pre ?? '') &&
       JSON.stringify(pre ?? '').includes('mail_(accounts|search|read|draft|send)') &&
       JSON.stringify(pre ?? '').includes('|Grep|Glob|Monitor|') &&
-      JSON.stringify(perm ?? '').includes('cove-hook.sh')
+      isCove(perm ?? '')
     )
   } catch {
     return false
@@ -814,7 +873,7 @@ export function hooksIntact(): boolean {
   if (process.env.COVE_USER_DATA) return true
   const sound = (): boolean => {
     try {
-      return hooksInstalled() && readFileSync(hookScriptPath(), 'utf8') === HOOK_SCRIPT
+      return hooksInstalled() && readFileSync(hookScriptPath(), 'utf8') === hookScriptFor().body
     } catch {
       return false
     }
@@ -835,8 +894,8 @@ export function installHooks(): { ok: boolean; error?: string } {
   if (process.env.COVE_USER_DATA) return { ok: true }
   try {
     const scriptPath = hookScriptPath()
-    writeFileSync(scriptPath, HOOK_SCRIPT, { mode: 0o755 })
-    chmodSync(scriptPath, 0o755)
+    writeFileSync(scriptPath, hookScriptFor().body, { mode: 0o755 })
+    if (process.platform !== 'win32') chmodSync(scriptPath, 0o755)
 
     const settingsPath = claudeSettingsPath()
     mkdirSync(dirname(settingsPath), { recursive: true })

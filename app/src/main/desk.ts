@@ -1,3 +1,4 @@
+import { linkPath } from './platform-shell'
 import { ipcMain, app, shell } from 'electron'
 import {
   mkdirSync,
@@ -5,7 +6,6 @@ import {
   lstatSync,
   statSync,
   renameSync,
-  symlinkSync,
   unlinkSync,
   existsSync,
   realpathSync
@@ -116,7 +116,7 @@ export function registerDeskIpc(): void {
     // Already inside the desk: nothing to link, it is here.
     if (inDesk(target)) return target
     const path = join(at, freeName(at, basename(target)))
-    symlinkSync(target, path)
+    linkPath(target, path)
     return path
   })
 

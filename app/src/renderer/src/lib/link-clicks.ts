@@ -1,3 +1,4 @@
+import { cmdKey } from './platform'
 import { useStore } from '../state'
 import { LINK_TARGET_KEY, isWebLink, linkAction, linkTargetOf } from '../../../shared/link-open'
 
@@ -45,7 +46,7 @@ export function installLinkClicks(): () => void {
     const at = deskOf(a)
     const action = linkAction({
       href,
-      meta: e.metaKey,
+      meta: cmdKey(e),
       target: linkTargetOf(localStorage.getItem(LINK_TARGET_KEY)),
       hasPane: !!at
     })

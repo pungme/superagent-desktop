@@ -1,3 +1,4 @@
+import { isMac } from '../lib/platform'
 import { AccountSignInButton } from './SignInCard'
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
 import { AGENT_CEILING_CHOICES, AGENT_LIMITS, parseCeiling } from '../../../shared/load-policy'
@@ -2310,17 +2311,27 @@ export function Settings({
               )}
               <DictationSettings />
               <GroupLabel>Computer use</GroupLabel>
-              <Row
-                title="Let agents use this Mac"
-                desc={
-                  computer.stopKeyRefused
-                    ? 'An agent can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop computer use here: use the Stop button in the chat or on the dot.'
-                    : "An agent can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere."
-                }
-              >
-                <Toggle checked={computer.enabled} onChange={(v) => void toggleComputer(v)} />
-              </Row>
-              {computer.enabled &&
+              {!isMac ? (
+                <Row
+                  title="Let agents use this computer"
+                  desc="Mac only for now. On Windows an agent works through its tools, files and the browser, but cannot see the screen or use the mouse and keyboard."
+                >
+                  <span className="settings-granted">Mac only</span>
+                </Row>
+              ) : (
+                <Row
+                  title="Let agents use this Mac"
+                  desc={
+                    computer.stopKeyRefused
+                      ? 'An agent can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop computer use here: use the Stop button in the chat or on the dot.'
+                      : "An agent can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere."
+                  }
+                >
+                  <Toggle checked={computer.enabled} onChange={(v) => void toggleComputer(v)} />
+                </Row>
+              )}
+              {isMac &&
+                computer.enabled &&
                 (
                   [
                     ['screen', 'Screen Recording', 'So it can see the screen.'],
@@ -2725,10 +2736,17 @@ export function Settings({
                   onChange={(e) => {
                     const v = e.target.value
                     if (gov)
-                      void window.cove.governorSet({ ...gov, maxAgents: parseCeiling(v) }).then(setGov)
+                      void window.cove
+                        .governorSet({ ...gov, maxAgents: parseCeiling(v) })
+                        .then(setGov)
                   }}
                 >
-                  {[...new Set([...AGENT_CEILING_CHOICES, gov && gov.maxAgents !== 'none' ? gov.maxAgents : 12])]
+                  {[
+                    ...new Set([
+                      ...AGENT_CEILING_CHOICES,
+                      gov && gov.maxAgents !== 'none' ? gov.maxAgents : 12
+                    ])
+                  ]
                     .sort((a, b) => a - b)
                     .map((n) => (
                       <option key={n} value={String(n)}>

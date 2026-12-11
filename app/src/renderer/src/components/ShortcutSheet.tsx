@@ -3,10 +3,13 @@ import { SHORTCUT_SHEET } from '../../../shared/shortcut-sheet'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useOverlayLock } from '../state'
 import { useSidebarKey } from '../lib/sidebar-key'
+import { isMac, keyLabel } from '../lib/platform'
 import './keyboard.css'
 
 /** A chord's keys drawn as separate keycaps: "⌃⌘S" → ⌃ ⌘ S. */
 function splitLabel(label: string): string[] {
+  // Windows/Linux: "Ctrl+Shift+B" as Ctrl · Shift · B.
+  if (!isMac) return keyLabel(label).split('+').filter(Boolean)
   const mods = label.match(/^[⌃⌥⇧⌘]*/)?.[0] ?? ''
   return [...mods, label.slice(mods.length).trim()].filter(Boolean)
 }

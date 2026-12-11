@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { useStore } from '../state'
@@ -695,7 +696,7 @@ export function ComputerPanel({
    */
   const pickIcon = (path: string, e: React.MouseEvent): void => {
     const order = sorted.map((f) => f.path)
-    if (e.metaKey || e.ctrlKey) {
+    if (cmdKey(e) || ctrlKey(e)) {
       setSelected((cur) => (cur.includes(path) ? cur.filter((p) => p !== path) : [...cur, path]))
       anchorRef.current = path
       return
@@ -942,7 +943,7 @@ export function ComputerPanel({
           // Stop the drag becoming a text selection before it starts.
           e.preventDefault()
           setMenu(null)
-          if (!e.shiftKey && !e.metaKey && !e.ctrlKey) setSelected([])
+          if (!e.shiftKey && !cmdKey(e) && !ctrlKey(e)) setSelected([])
           const desk = surfaceRef.current?.getBoundingClientRect()
           if (!desk) return
           const x = e.clientX - desk.left
@@ -959,7 +960,7 @@ export function ComputerPanel({
           // Live, so you can see what you are about to get.
           const hit = withinBand(next)
           setSelected((cur) =>
-            e.shiftKey || e.metaKey || e.ctrlKey ? [...new Set([...cur, ...hit])] : hit
+            e.shiftKey || cmdKey(e) || ctrlKey(e) ? [...new Set([...cur, ...hit])] : hit
           )
         }}
         onPointerUp={(e) => {

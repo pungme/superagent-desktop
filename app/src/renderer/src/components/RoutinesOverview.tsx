@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Routine, RoutineRun } from '../../../preload'
 import { useStore } from '../state'
@@ -261,7 +262,7 @@ function RoutineCard({
                 setEditing(false)
                 setDraft(r.prompt)
               }
-              if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void savePrompt()
+              if (e.key === 'Enter' && (cmdKey(e) || ctrlKey(e))) void savePrompt()
             }}
           />
         ) : (

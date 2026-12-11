@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { highlightFile, languageLabel } from '../lib/editor-highlight'
@@ -356,7 +357,7 @@ function CodeEditor({
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     const el = e.currentTarget
     // ⌘/Ctrl+S saves without leaving edit mode.
-    if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+    if ((cmdKey(e) || ctrlKey(e)) && e.key === 's') {
       e.preventDefault()
       onSave()
       return
@@ -395,8 +396,8 @@ function CodeEditor({
       md &&
       e.key === 'Enter' &&
       !e.shiftKey &&
-      !e.metaKey &&
-      !e.ctrlKey &&
+      !cmdKey(e) &&
+      !ctrlKey(e) &&
       !e.altKey &&
       !e.nativeEvent.isComposing
     ) {

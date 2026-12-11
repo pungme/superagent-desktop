@@ -29,6 +29,7 @@ import { basename, join } from 'path'
 import { EventEmitter } from 'events'
 import { appendFileSync, renameSync, statSync } from 'fs'
 import { execFile } from 'child_process'
+import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
 import { openInSystemBrowser } from './links'
@@ -1750,6 +1751,12 @@ export function registerBrowserIpc(): void {
   ipcMain.handle('net:killPort', async (_e, port: number): Promise<boolean> => {
     if (!Number.isInteger(port) || port <= 0 || port > 65535) return false
     const pids = await new Promise<number[]>((resolve) => {
+      if (process.platform === 'win32') {
+        execFile('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true }, (err, stdout) =>
+          resolve(err ? [] : listeningPids(stdout, port))
+        )
+        return
+      }
       execFile('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], (err, stdout) => {
         if (err) return resolve([])
         resolve(

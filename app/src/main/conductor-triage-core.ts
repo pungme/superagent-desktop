@@ -1,3 +1,4 @@
+import { linkPathAsync } from './platform-shell'
 import type Database from 'better-sqlite3'
 import { execFile } from 'child_process'
 import {
@@ -7,7 +8,6 @@ import {
   readdir,
   readFile,
   readlink,
-  symlink,
   writeFile
 } from 'fs/promises'
 import { basename, dirname, join, resolve } from 'path'
@@ -211,7 +211,7 @@ async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): P
       if (ctx.write) {
         const to = join(ctx.dest, relPath)
         await mkdir(dirname(to), { recursive: true, mode: 0o700 })
-        await symlink(target, to).catch(() => undefined)
+        await linkPathAsync(target, to).catch(() => undefined)
       }
       return 'copied'
     }

@@ -1,3 +1,4 @@
+import { cmdKey } from '../lib/platform'
 import {
   Fragment,
   useCallback,
@@ -410,7 +411,7 @@ export function Dot(): React.JSX.Element {
                   }
                   const at = shown[Math.min(cursor, shown.length - 1)]
                   // ⌘↩ goes to the project; ↩ alone asks in it.
-                  if (e.key === 'Enter' && at && e.metaKey && at.kind !== 'computer') goTo(at)
+                  if (e.key === 'Enter' && at && cmdKey(e) && at.kind !== 'computer') goTo(at)
                   else if (e.key === 'Enter' && at) pick(at)
                 }}
               />

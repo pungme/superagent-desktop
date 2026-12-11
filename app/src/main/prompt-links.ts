@@ -85,7 +85,25 @@ export function registerPromptLinks(): void {
     if (ready) openPromptLink(url)
     else pending.push(url)
   })
+  // Windows and Linux hand a link over on the command line instead: to the first
+  // start (process.argv) or, while Superagent runs, to the one that is running
+  // (second-instance, which harden.ts also uses to bring the window forward).
+  if (process.platform !== 'darwin') {
+    const first = linkInArgv(process.argv)
+    if (first) pending.push(first)
+    app.on('second-instance', (_e, argv) => {
+      const url = linkInArgv(argv)
+      if (!url) return
+      if (ready) openPromptLink(url)
+      else pending.push(url)
+    })
+  }
   ipcMain.handle('diagnose:open', () => openDraftChat(diagnosePrompt()))
+}
+
+/** The superagent:// link among a command line's arguments, if any. */
+export function linkInArgv(argv: readonly string[]): string | undefined {
+  return argv.find((a) => a.toLowerCase().startsWith(`${PROMPT_LINK_SCHEME}://`))
 }
 
 /** Once a window can show the chat: open what came in while starting. */

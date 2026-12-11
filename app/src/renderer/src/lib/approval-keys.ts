@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from './platform'
 /**
  * The keys of the Conductor's approval strip (the agents' permission requests above Main's
  * message box, ConductorEscalations.tsx). One place for what each key does, what the buttons show
@@ -75,9 +76,9 @@ export function approvalKeyAction(
   e: KeyLike,
   { typing, onStrip, several }: { typing: boolean; onStrip: boolean; several: boolean }
 ): ApprovalAction | null {
-  if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey)
+  if (e.key === 'Escape' && !cmdKey(e) && !ctrlKey(e) && !e.altKey && !e.shiftKey)
     return onStrip ? 'deny' : null
-  if (!e.metaKey || e.ctrlKey || e.altKey || typing) return null
+  if (!cmdKey(e) || ctrlKey(e) || e.altKey || typing) return null
   if (!e.shiftKey) {
     if (e.key === 'Enter') return 'approve'
     if (e.key === 'Backspace') return 'deny'

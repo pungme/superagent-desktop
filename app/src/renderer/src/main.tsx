@@ -4,6 +4,7 @@ import './assets/settings-agents.css'
 
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { markPlatform, translateKeyHints } from './lib/platform'
 import { startOverlayGuard, startAutoOverlayLock } from './overlay-guard'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { useStore, applyAccent, applySavedIcon, type Accent } from './state'
@@ -53,6 +54,9 @@ async function hydrateStorage(): Promise<void> {
     if (this === window.localStorage && !isMainOwnedKey(k)) window.cove.kvDel?.(k)
   }
 }
+
+markPlatform()
+translateKeyHints()
 
 void hydrateStorage().then(async () => {
   // Apply the saved theme before first paint to avoid a dark→light flash.

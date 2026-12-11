@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from './platform'
 import { useEffect, useRef } from 'react'
 import { useStore } from '../state'
 import { openConductor } from './open-conductor'
@@ -278,7 +279,7 @@ export function useAppShortcuts(opts: {
       if (e.key === '/' && plain(e)) {
         e.preventDefault()
         window.dispatchEvent(new CustomEvent('cove:command-focus-composer'))
-      } else if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (e.key === '?' && !cmdKey(e) && !ctrlKey(e) && !e.altKey) {
         e.preventDefault()
         ref.current.openShortcuts()
       }

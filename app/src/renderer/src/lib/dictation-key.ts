@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from './platform'
 /**
  * The in-window dictation key, ⌥Space. On a Mac ⌥Space types a no-break space
  * (U+00A0), so every event of the gesture has to be swallowed: the first press,
@@ -12,7 +13,7 @@ export const NBSP = String.fromCharCode(0xa0)
 export function isDictationKey(
   e: Pick<KeyboardEvent, 'altKey' | 'code' | 'ctrlKey' | 'metaKey'>
 ): boolean {
-  return e.altKey && e.code === 'Space' && !e.ctrlKey && !e.metaKey
+  return e.altKey && e.code === 'Space' && !ctrlKey(e) && !cmdKey(e)
 }
 
 /**

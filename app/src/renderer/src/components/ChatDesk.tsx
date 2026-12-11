@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
@@ -343,7 +344,7 @@ export const ChatDesk = memo(function ChatDesk({
   useEffect(() => {
     if (!focused) return
     const onKey = (e: KeyboardEvent): void => {
-      if (!(e.metaKey || e.ctrlKey)) return
+      if (!(cmdKey(e) || ctrlKey(e))) return
       if (e.shiftKey && e.key.toLowerCase() === 's') {
         const source: 'browser' | 'sim' | null =
           // Snip draws on the built-in pane; a live view of an external browser has none.

@@ -1,3 +1,4 @@
+import { linkPath } from './platform-shell'
 import {
   initTranscripts,
   loadTranscript,
@@ -20,7 +21,6 @@ import {
   readFileSync,
   existsSync,
   lstatSync,
-  symlinkSync,
   rmSync,
   realpathSync
 } from 'fs'
@@ -2627,7 +2627,7 @@ export function ensureDesktopWorkspace(): { workspaceId: string; cwd: string } {
         if (existsSync(files) || lstatSync(files, { throwIfNoEntry: false })) {
           rmSync(files, { recursive: true, force: true })
         }
-        symlinkSync(root, files)
+        linkPath(root, files)
       }
     } catch {
       // A desk the agent cannot reach is worse degraded than fatal; the chat

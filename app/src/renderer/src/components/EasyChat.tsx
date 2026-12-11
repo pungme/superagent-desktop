@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
 import type { AuthWaitView } from '../../../shared/auth-expired'
@@ -3663,7 +3664,7 @@ export const EasyChat = memo(function EasyChat({
   useEffect(() => {
     if (!isActive || !focused || shots.length === 0) return
     const onKey = (e: KeyboardEvent): void => {
-      if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey) return
+      if (!cmdKey(e) || !e.shiftKey || e.altKey || ctrlKey(e)) return
       if (e.code !== 'KeyA' && e.code !== 'KeyD') return
       if (shotsRef.current.length === 0) return
       e.preventDefault()
@@ -8581,12 +8582,12 @@ export const EasyChat = memo(function EasyChat({
               if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop
             }}
             onKeyDown={(e) => {
-              if (e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+              if (cmdKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
                 e.preventDefault()
                 setAside()
                 return
               }
-              if (e.key === 'Backspace' && !e.metaKey && !e.altKey) {
+              if (e.key === 'Backspace' && !cmdKey(e) && !e.altKey) {
                 const el = e.currentTarget
                 if (el.selectionStart === el.selectionEnd) {
                   const start = pillBefore(input, el.selectionStart, mentionMap)
@@ -8628,7 +8629,7 @@ export const EasyChat = memo(function EasyChat({
               }
               // Typing while dictated words are being polished: take them as
               // heard, now, rather than make the person wait for the cleanup.
-              if (dictation.state === 'polishing' && !e.metaKey && !e.altKey) {
+              if (dictation.state === 'polishing' && !cmdKey(e) && !e.altKey) {
                 dictation.skipPolish()
                 if (e.key === 'Escape') {
                   e.preventDefault()
@@ -8662,7 +8663,7 @@ export const EasyChat = memo(function EasyChat({
                 e.preventDefault()
                 // ⌘⏎ (or ⌥⏎) while it's working: stop what it's doing and take
                 // this message now, instead of queueing it behind the current step.
-                if ((e.metaKey || e.altKey) && (generating || thinking)) {
+                if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
                   const text = expandMentions(input.trim(), mentionMap)
                   if (text) {
                     setItems((prev) => [

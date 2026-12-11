@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
@@ -3390,7 +3391,7 @@ export function Sidebar(): React.JSX.Element {
   const cursorRow = useRef<HTMLElement | null>(null)
   const onSidebarKeyDown = (e: React.KeyboardEvent<HTMLElement>): void => {
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
-    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if (cmdKey(e) || ctrlKey(e) || e.altKey || e.shiftKey) return
     const t = e.target as HTMLElement
     if (t.closest('input, textarea, select, [contenteditable="true"]')) return
     const aside = asideRef.current
@@ -3442,7 +3443,7 @@ export function Sidebar(): React.JSX.Element {
       // branch) can still be carried into the window: follow the pointer from
       // here, and once it leaves the sidebar it is a split drag.
       onPointerDownCapture={(e) => {
-        if (e.button !== 0 || e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return
+        if (e.button !== 0 || cmdKey(e) || e.altKey || ctrlKey(e) || e.shiftKey) return
         const row = (e.target as HTMLElement).closest<HTMLElement>('[data-split-chat]')
         if (!row || row.hasAttribute('aria-roledescription')) return
         if ((e.target as HTMLElement).closest('input, button:not([data-split-chat])')) return
@@ -3470,7 +3471,7 @@ export function Sidebar(): React.JSX.Element {
       // ⌘-click or ⌥-click a conversation (⌥ as in Arc): open it in a window
       // beside the one on screen, rather than instead of it.
       onClickCapture={(e) => {
-        if (!(e.metaKey || e.altKey)) return
+        if (!(cmdKey(e) || e.altKey)) return
         const tile = splitTileOf(e.target as Element)
         if (!tile) return
         e.preventDefault()

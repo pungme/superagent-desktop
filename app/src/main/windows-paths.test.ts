@@ -1,0 +1,124 @@
+/**
+ * Windows-shaped paths through the app's real worktree code: a project in a
+ * folder with spaces and a long name, a git-ignored node_modules linked into
+ * the copy (a junction on Windows: no Developer Mode needed), and the copy
+ * removed again. Runs on every OS; the Windows CI job is where it matters.
+ */
+import { describe, expect, it } from 'vitest'
+import { execFileSync, spawnSync } from 'child_process'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { createServer } from 'http'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { createWorktree, removeWorktree } from './files'
+import { hookCommand, HOOK_SCRIPT_PS1 } from './hooks'
+import { linkPath, listeningPids, shellCall } from './platform-shell'
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', args, { cwd, encoding: 'utf8' })
+
+describe('worktrees on paths with spaces', () => {
+  it('cuts a copy, links node_modules into it and removes it', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sa win paths '))
+    const project = join(root, 'My Projects', 'a rather long project folder name for windows')
+    mkdirSync(join(project, 'node_modules', 'left-pad'), { recursive: true })
+    writeFileSync(join(project, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(project, '.gitignore'), 'node_modules/\n')
+    writeFileSync(join(project, 'README.md'), '# hi\n')
+    git(project, 'init', '-q', '-b', 'main')
+    git(project, '-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '-A')
+    git(project, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init')
+    try {
+      const wt = await createWorktree(project)
+      expect(wt).not.toBeNull()
+      expect(existsSync(join(wt!.path, 'README.md'))).toBe(true)
+      // The dependency folder reads through the link.
+      expect(readFileSync(join(wt!.path, 'node_modules', 'left-pad', 'index.js'), 'utf8')).toContain(
+        'module.exports'
+      )
+      expect(lstatSync(join(wt!.path, 'node_modules')).isSymbolicLink()).toBe(true)
+      // The link is never committed from the copy.
+      expect(git(wt!.path, 'status', '--porcelain')).toBe('')
+      expect(await removeWorktree(project, wt!.path)).toBe(true)
+      expect(existsSync(wt!.path)).toBe(false)
+      // Removing the copy leaves the original's node_modules alone.
+      expect(existsSync(join(project, 'node_modules', 'left-pad', 'index.js'))).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('links a folder and a file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sa link '))
+    try {
+      mkdirSync(join(root, 'src dir'))
+      writeFileSync(join(root, 'src dir', 'a.txt'), 'A')
+      writeFileSync(join(root, 'file one.txt'), 'B')
+      linkPath(join(root, 'src dir'), join(root, 'dir link'))
+      linkPath(join(root, 'file one.txt'), join(root, 'file link.txt'))
+      expect(readFileSync(join(root, 'dir link', 'a.txt'), 'utf8')).toBe('A')
+      expect(readFileSync(join(root, 'file link.txt'), 'utf8')).toBe('B')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a shell command the way agents are found', () => {
+  it('runs and answers', () => {
+    const call = shellCall('git --version')
+    const out = execFileSync(call.file, call.args, { encoding: 'utf8' })
+    expect(out).toMatch(/git version/)
+    const where = shellCall('command -v git')
+    const found = execFileSync(where.file, where.args, { encoding: 'utf8' }).trim()
+    expect(found.length).toBeGreaterThan(0)
+  })
+})
+
+// The PowerShell hook against a stand-in app: it forwards the event and body,
+// prints the verdict for a decision event, and fails open when nothing listens.
+describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
+  it('forwards, answers and fails open', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sa hook '))
+    const script = join(dir, 'cove-hook.ps1')
+    writeFileSync(script, HOOK_SCRIPT_PS1)
+    const seen: { path: string; body: string; ws: string }[] = []
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        seen.push({ path: req.url ?? '', body, ws: String(req.headers['x-cove-workspace'] ?? '') })
+        res.end(req.url?.endsWith('/PreToolUse') ? '{"decision":"block"}' : '')
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    const port = (server.address() as { port: number }).port
+    const run = (event: string, url: string): string => {
+      const cmd = hookCommand(script, event, 'win32')
+      const r = spawnSync('cmd.exe', ['/d', '/s', '/c', cmd], {
+        input: '{"tool_name":"Bash"}',
+        encoding: 'utf8',
+        env: { ...process.env, COVE_HOOK_URL: url, COVE_WORKSPACE_ID: 'ws1' },
+        timeout: 60_000
+      })
+      expect(r.status).toBe(0)
+      return r.stdout
+    }
+    try {
+      const base = `http://127.0.0.1:${port}/hook/secret`
+      expect(run('PreToolUse', base)).toBe('{"decision":"block"}')
+      expect(run('Stop', base)).toBe('')
+      expect(seen.map((s) => s.path)).toEqual(['/hook/secret/PreToolUse', '/hook/secret/Stop'])
+      expect(seen[0].body).toBe('{"tool_name":"Bash"}')
+      expect(seen[0].ws).toBe('ws1')
+      // Nothing listening: allowed, silently.
+      expect(run('PreToolUse', 'http://127.0.0.1:9/hook/x')).toBe('')
+      // And the port shows up in netstat as ours.
+      const ns = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8' })
+      expect(listeningPids(ns, port)).toContain(process.pid)
+    } finally {
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+})

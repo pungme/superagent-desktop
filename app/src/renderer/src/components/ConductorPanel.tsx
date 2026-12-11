@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
 import { pickOf, useLiveStore, useLiveStoreShallow } from '../lib/use-live-store'
 import { useMotionBudget } from '../lib/conductor-motion'
@@ -712,8 +713,8 @@ export function ConductorPanel({
         // ⌥↑/⌥↓ even while typing; ⌥←/⌥→ only outside text (there they move by word).
         if (
           e.altKey &&
-          !e.metaKey &&
-          !e.ctrlKey &&
+          !cmdKey(e) &&
+          !ctrlKey(e) &&
           !e.shiftKey &&
           (vertical || (/^Arrow(Left|Right)$/.test(e.key) && !isEditable(t)))
         ) {
@@ -726,7 +727,7 @@ export function ConductorPanel({
       }
       if (vertical) {
         const free = !isEditable(t) || isEmptyComposer(t)
-        const ok = (plain(e) && free) || (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey)
+        const ok = (plain(e) && free) || (e.altKey && !cmdKey(e) && !ctrlKey(e) && !e.shiftKey)
         if (!ok) return
         if (step(d, 'list')) {
           e.preventDefault()
@@ -834,7 +835,7 @@ export function ConductorPanel({
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing || shown) return
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-      if (e.metaKey || e.altKey || e.ctrlKey || e.shiftKey) return
+      if (cmdKey(e) || e.altKey || ctrlKey(e) || e.shiftKey) return
       const el = e.target as HTMLElement | null
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return
       const root = rootRef.current

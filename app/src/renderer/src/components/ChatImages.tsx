@@ -1,3 +1,4 @@
+import { cmdKey, ctrlKey } from '../lib/platform'
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useOverlayLock } from '../state'
@@ -212,7 +213,7 @@ export function Lightbox({
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (cmdKey(e) || ctrlKey(e) || e.altKey) return
       // Caught before the composer, where the arrows would move its cursor.
       e.preventDefault()
       e.stopPropagation()
@@ -233,7 +234,7 @@ export function Lightbox({
   // left alone.
   const wheel = useRef({ sum: 0, fired: false, quiet: 0 })
   const onWheel = (e: React.WheelEvent): void => {
-    if (!many || e.ctrlKey || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+    if (!many || ctrlKey(e) || Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
     const w = wheel.current
     window.clearTimeout(w.quiet)
     w.quiet = window.setTimeout(() => {
