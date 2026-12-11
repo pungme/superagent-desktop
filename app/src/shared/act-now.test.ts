@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { actNote, deferralsIn, escalationIn, isActTool, offerNote, pushForwardNote } from './act-now'
+import { actNote, deferralsIn, delegatedOnlyNote, escalationIn, isActTool, mainOrderIn, mainOrderOpen, offerNote, pushForwardNote, unseenStateNote } from './act-now'
 import { JUDGEMENT_PROMPT, conductorPrompt } from './conductor'
 import { finishReportText } from './conductor-finish'
 
@@ -152,5 +152,36 @@ describe('the Conductor judges before it forwards (boss, 2026-12-11)', () => {
   it('the prompt carries the boss rule', () => {
     expect(JUDGEMENT_PROMPT).toMatch(/boss, not the messenger/)
     expect(JUDGEMENT_PROMPT).toMatch(/Never forward a report you have not judged/)
+  })
+})
+
+describe('a fix ordered straight onto main is done, not delegated (wepush WD-513, 2026-12-11)', () => {
+  const at = Date.now()
+  it('reads the real orders', () => {
+    expect(mainOrderIn('just merge directly to main!!!!')).toBe(true)
+    expect(mainOrderIn('NO STUPID PR!!!')).toBe(true)
+    expect(mainOrderIn('u can merge to main thanks')).toBe(true)
+    expect(mainOrderIn('did u merge ios to main as well?')).toBe(false)
+    expect(mainOrderIn('if the ios is good, can you merge to main?')).toBe(false)
+    expect(mainOrderIn('conductor can also decide that things should be merge to main etc. ask user of course')).toBe(false)
+    expect(mainOrderIn("don't merge to main yet")).toBe(false)
+  })
+  it('the order stands when the person pushes on it', () => {
+    const earlier = [{ text: 'just merge directly to main!!!!', at: at - 600_000 }]
+    expect(mainOrderOpen('FIX IT NOW', earlier, at)).toBe(true)
+    expect(mainOrderOpen('FUCKING HELL', earlier, at)).toBe(true)
+    expect(mainOrderOpen('FIX IT NOW', [], at)).toBe(false)
+    expect(mainOrderOpen('what is the weather', earlier, at)).toBe(false)
+  })
+  const said = "I told #240 to push the fix straight to admin main. It isn't live yet. I set a 2-minute watch on it, so I'll come back to you when it reports."
+  it('flags I-told-X-and-waited to a pressing person, passes git work', () => {
+    expect(delegatedOnlyNote(said, ['mcp__x__conductor_send_to_session'], true)).toMatch(/HANDED IT TO AN AGENT/)
+    expect(delegatedOnlyNote(said, ['Bash'], true)).toBe('')
+    expect(delegatedOnlyNote(said, [], false)).toBe('')
+  })
+  it('flags "not live yet" said without looking', () => {
+    expect(unseenStateNote("It isn't live yet.", ['mcp__x__conductor_inspect_session'])).toMatch(/WITHOUT LOOKING/)
+    expect(unseenStateNote("It isn't live yet.", ['Bash'])).toBe('')
+    expect(unseenStateNote('The fix is live on admin.', [])).toBe('')
   })
 })

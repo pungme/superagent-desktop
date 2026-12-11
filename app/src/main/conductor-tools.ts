@@ -2571,6 +2571,12 @@ export function watchConductor(
         finishTurn.delete(chatId)
         finishText.delete(chatId)
       }
+      {
+        const t = data.text ?? ''
+        const person = (data as { source?: string }).source !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(t)
+        if (person && mainOrderOpen(t, personLines.get(chatId) ?? [], Date.now())) pressedTurn.add(chatId)
+        else pressedTurn.delete(chatId)
+      }
       if (isAgentEvent(data.text ?? '')) eventTurn.add(chatId)
       else eventTurn.delete(chatId)
     }
@@ -2701,6 +2707,8 @@ export function watchConductor(
             offerNote(joined, allTools.get(chatId) ?? []),
             pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId)),
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
+            delegatedOnlyNote(joined, allTools.get(chatId) ?? [], pressedTurn.has(chatId)),
+            unseenStateNote(joined, allTools.get(chatId) ?? []),
             relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId)),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
@@ -2714,6 +2722,7 @@ export function watchConductor(
         allTools.delete(chatId)
         finishTurn.delete(chatId)
         eventTurn.delete(chatId)
+        pressedTurn.delete(chatId)
         finishText.delete(chatId)
       } catch {
         // the store is gone (quitting)
@@ -3957,6 +3966,8 @@ const actNotes = new Map<string, string>()
 const finishTurn = new Set<string>()
 /** Main chats whose current turn answers an agent's own event (it went idle or stalled): see relayOnlyNote. */
 const eventTurn = new Set<string>()
+/** Main chats whose current turn answers a person's escalation or an order to push to main (delegatedOnlyNote). */
+const pressedTurn = new Set<string>()
 /** The text of the `[Superagent] Finished:` message the current turn answers (for the finish gate). */
 const finishText = new Map<string, string>()
 /** The person's recent messages to each Main (not notices), for the repeat check. Lost at a restart: a signal, not a record. */
@@ -4301,6 +4312,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   if (esc) extra.push(ESCALATION_NOTE(esc))
   const rel = releaseOrderIn(message)
   if (rel) extra.push(releaseOrderNote(rel))
+  if (mainOrderOpen(message, personLines.get(chatId) ?? [], Date.now())) extra.push(MAIN_ORDER_NOTE)
   // The same order again, and a question about where things stand (boss-gate.ts).
   const now = Date.now()
   const lines = personLines.get(chatId) ?? []
@@ -6082,6 +6094,10 @@ import {
   ESCALATION_NOTE,
   actNote,
   escalationIn,
+  mainOrderOpen,
+  MAIN_ORDER_NOTE,
+  delegatedOnlyNote,
+  unseenStateNote,
   offerNote,
   pushForwardNote,
   unjudgedNote,
