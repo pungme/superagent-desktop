@@ -1,0 +1,8 @@
+# Check out text as LF on every OS: tests compare fixtures and CSS byte for byte,
+# and Windows runners would otherwise convert them to CRLF.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.icns binary
+*.ico binary
+*.node binary

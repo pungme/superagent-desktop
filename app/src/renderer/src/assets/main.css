@@ -22327,6 +22327,8 @@ button.pane-source.switchable:hover {
   margin-top: 3px;
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
 /* ---------- Windows and Linux frame ----------
    No vibrancy there: the window is a solid surface (the sidebar's tone), and on
    Windows the system's minimise / maximise / close buttons sit over a 32px strip

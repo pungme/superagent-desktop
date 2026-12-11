@@ -141,6 +141,10 @@ function folderPatterns(liveDirs: string[]): RegExp[] {
   }
   return [
     /Application Support\/Super ?Agent(?: Beta)?\/?/i,
+    // Windows: %APPDATA%\SuperAgent, as a path (C:\Users\…\AppData\Roaming\SuperAgent, its Git
+    // Bash form /c/Users/…, or with the backslashes read away) or through the variable.
+    /AppData[\\/]?Roaming[\\/]?Super ?Agent(?: Beta)?[\\/]?/i,
+    /(?:\$APPDATA|\$\{APPDATA\}|%APPDATA%)[\\/]?Super ?Agent(?: Beta)?[\\/]?/i,
     ...liveDirs
       .filter(Boolean)
       .flatMap((d) => home(d.replace(/\/+$/, '')).map((h) => new RegExp(esc(h) + '/?')))

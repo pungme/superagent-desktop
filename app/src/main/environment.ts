@@ -213,6 +213,16 @@ export async function detectEnvironment(): Promise<EnvStatus> {
           }
         }
       }
+      // Claude Code on Windows runs its shell commands in Git Bash: without Git for
+      // Windows every Bash step fails. Say so here, where it can be fixed.
+      if (process.platform === 'win32' && provider === 'claude' && installed && !issue) {
+        try {
+          await loginShellExecAsync('command -v git')
+        } catch {
+          issue =
+            'Claude Code on Windows needs Git for Windows (git-scm.com) for its shell commands. Install it, then choose Check again.'
+        }
+      }
       statuses[provider] = { installed, version, loggedIn, issue, setupBlocked }
     })
   )

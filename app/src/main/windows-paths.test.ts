@@ -122,3 +122,10 @@ describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
     }
   }, 120_000)
 })
+
+describe.runIf(process.platform === 'win32')('browsers on Windows', () => {
+  it('finds Edge where Windows installs it', async () => {
+    const { windowsBrowserCandidates } = await import('./external-browser')
+    expect(windowsBrowserCandidates('edge', process.env).some((p) => existsSync(p))).toBe(true)
+  })
+})

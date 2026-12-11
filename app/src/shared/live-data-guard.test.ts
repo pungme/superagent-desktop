@@ -23,6 +23,19 @@ describe('live data guard', () => {
       expect(v(cmd) ?? `ALLOWED: ${cmd}`).toMatch(/^Blocked by Superagent .*use data_copy$/s)
   })
 
+  it('knows the Windows data folder too', () => {
+    const WIN = 'C:\\Users\\me\\AppData\\Roaming\\SuperAgent'
+    const w = (cmd: string): string | null => liveDataVerdict(cmd, [WIN], 'use data_copy')
+    for (const cmd of [
+      `sqlite3 "${WIN}\\cove.db" .tables`,
+      `sqlite3 C:\\Users\\me\\AppData\\Roaming\\SuperAgent\\cove.db .tables`,
+      `sqlite3 /c/Users/me/AppData/Roaming/SuperAgent/cove.db .tables`,
+      `sqlite3 "$APPDATA/SuperAgent/transcripts.sqlite" .dump`,
+      `cp "%APPDATA%\\SuperAgent\\cove.db" C:\\tmp\\`
+    ])
+      expect(w(cmd) ?? `ALLOWED: ${cmd}`).toMatch(/^Blocked by Superagent .*use data_copy$/s)
+  })
+
   it('names what it refused and says the safe way', () => {
     expect(v(`sqlite3 "${LIVE}/cove.db" .tables`)).toContain('sqlite3 on cove.db')
   })

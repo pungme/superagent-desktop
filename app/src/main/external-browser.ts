@@ -62,12 +62,31 @@ const APPS: {
   }
 ]
 
+/** Where each browser installs on Windows: per machine (Program Files) or per user (LocalAppData). */
+export function windowsBrowserCandidates(id: BrowserId, env: NodeJS.ProcessEnv): string[] {
+  const rel: Record<string, string> = {
+    brave: 'BraveSoftware\\Brave-Browser\\Application\\brave.exe',
+    chrome: 'Google\\Chrome\\Application\\chrome.exe',
+    edge: 'Microsoft\\Edge\\Application\\msedge.exe'
+  }
+  const r = rel[id]
+  if (!r) return []
+  return [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA]
+    .filter((d): d is string => !!d)
+    .map((d) => `${d.replace(/[\\/]+$/, '')}\\${r}`)
+}
+
+function windowsBrowserPath(id: BrowserId): string | null {
+  return windowsBrowserCandidates(id, process.env).find((p) => existsSync(p)) ?? null
+}
+
 function executablePath(id: BrowserId): string | null {
   const a = APPS.find((x) => x.id === id)
   if (!a) return null
   // COVE_E2E_BROWSER_DIR: a folder holding a browser that is not installed, so
   // a test can run against, say, Chrome on a Mac that only has Brave.
   const extra = process.env.COVE_E2E_BROWSER_DIR
+  if (process.platform === 'win32') return windowsBrowserPath(id)
   for (const dir of [...(extra ? [extra] : []), '/Applications', join(homedir(), 'Applications')]) {
     const p = join(dir, a.bundle, 'Contents', 'MacOS', a.binary)
     if (existsSync(p)) return p
