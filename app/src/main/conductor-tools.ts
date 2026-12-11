@@ -4780,6 +4780,10 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .describe(
             "The agent's topic icon: bug (fix, crash, regression), design (UI, layout, style, animation, icons), release (beta, TestFlight, publish), test (verify, review, QA), research (investigate, why, compare), docs, performance (CPU, memory, slow), phone (iOS app, simulator), backend (API, database, server), feature (anything else). Pick one."
           ),
+        role: z
+          .enum(ROLES)
+          .optional()
+          .describe(`The kind of agent this job needs, picked by you without asking: ${ROLE_HELP}. Different jobs run as their own agent in parallel.`),
         newTopic: z
           .string()
           .max(300)
@@ -4789,8 +4793,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ task: rawTask, title, now: startNow, icon, images, newTopic }) => {
+    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role }) => {
       const c = now()
+      const rawTask = withRole(role, rawTask0)
       const guarded = guardDelegation(c.chatId, rawTask)
       if (!guarded.ok) return said(guarded.why, true)
       // Progress and light checks are in every worker's system prompt (workerProtocol), not here.
@@ -5061,6 +5066,29 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         noteVerified(ctx.chatId ?? undefined, refKey(r.ticket, keyOf(r.chatId, r.title ?? '')))
       }
       return said(lines.join('\n'))
+    }
+  )
+
+  server.registerTool(
+    'conductor_check',
+    {
+      description:
+        "Small checks you do yourself instead of asking an agent or the person. kind 'on_main': is a commit / branch / tag on the up-to-date origin/main of a repository (git fetch first, ancestry). kind 'release': the latest GitHub releases (gh) and newest tags of a repository. kind 'url': does a live address answer (status, final address, start of the page, and whether it contains `expect`). Use it before you say \"it is live\", \"it landed\" or \"it is not out yet\". `repo` is a folder (default: this project).",
+      inputSchema: {
+        kind: z.enum(['on_main', 'release', 'url']),
+        ref: z.string().max(120).optional().describe("on_main: the commit, branch or tag"),
+        repo: z.string().max(400).optional().describe('A repository folder; default is this project'),
+        url: z.string().max(500).optional().describe('url: the address'),
+        expect: z.string().max(200).optional().describe('url: text the page should contain')
+      }
+    },
+    async ({ kind, ref, repo, url, expect }) => {
+      const project = getWorkspace(ws)
+      const cwd = repo || project?.path
+      if (kind === 'url') return said(url ? await urlState(url, expect) : 'Give the address in `url`.', !url)
+      if (!cwd || !existsSync(cwd)) return said('That repository folder does not exist.', true)
+      if (kind === 'on_main') return said(ref ? await onMain(cwd, ref) : 'Give the commit or branch in `ref`.', !ref)
+      return said(await releaseState(cwd))
     }
   )
 
@@ -6104,6 +6132,8 @@ import {
 } from '../shared/act-now'
 import { staleTitleLines } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
+import { onMain, releaseState, urlState } from './conductor-checks'
+import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
 import { conciseNote, isAgentEvent, relayOnlyNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {

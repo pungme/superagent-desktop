@@ -1,3 +1,4 @@
+import { toolingNote } from './tooling-stuck'
 import { waitsOnPerson } from './conductor-state'
 import { NOT_OURS } from './conductor-stall'
 
@@ -151,7 +152,8 @@ export function silentMessage(list: SilentAgent[]): string {
         : '; its last turns failed because the Mac could not reach the network'
       : ''
     const last = a.last ? `; its last words: "${a.last}"` : ''
-    return `- ${name}: silent for ${mins(a.silence.silentMs)}${rhythm}${wait}${net}${last}.`
+    const tool = toolingNote(a.last)
+    return `- ${name}: silent for ${mins(a.silence.silentMs)}${rhythm}${wait}${net}${last}.${tool}`
   })
   return (
     `[Superagent] stalled: ${list.length === 1 ? 'work' : `${list.length} pieces of work`} went quiet with something unfinished.\n${lines.join('\n')}\n` +

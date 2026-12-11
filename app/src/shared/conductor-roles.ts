@@ -1,0 +1,25 @@
+/**
+ * "use different agents" (2026-12-11): a spawn names the kind of agent it needs, and the brief starts with
+ * that role's standing method, so a builder, a reviewer, a release hand and a researcher each work the way
+ * that job is done. The Conductor picks the role without asking. Pure.
+ */
+export const ROLES = ['builder', 'reviewer', 'release', 'researcher'] as const
+export type Role = (typeof ROLES)[number]
+
+const METHOD: Record<Role, string> = {
+  builder:
+    'ROLE: builder. Make the change in your own branch, keep it small and in scope, run the targeted tests and the typecheck, look at the real result (screens in light and dark for UI), commit, and report the commit and what you checked.',
+  reviewer:
+    'ROLE: reviewer. Do not edit the author\'s code. Read the diff against the person\'s words, run the checks, open the real result, and end with VERDICT: pass | pass with notes | fail and the findings.',
+  release:
+    'ROLE: release hand. Do exactly the release the person named, nothing it did not carry; check the version, the notes, the CI run and the published result yourself; if a tool is missing (gh, node) put /opt/homebrew/bin on PATH and `source ~/.nvm/nvm.sh` instead of stopping; fix small blockers of that release without asking and report them after.',
+  researcher:
+    'ROLE: researcher. Read-only: find the answer with evidence (files, commands, pages), do not change the project, and end with the finding, how sure you are, and the one next step you recommend.'
+}
+
+export function withRole(role: Role | undefined, task: string): string {
+  return role ? `${METHOD[role]}\n\n${task}` : task
+}
+
+export const ROLE_HELP =
+  'builder (change code), reviewer (independent check of someone else\'s work), release (cut or verify a release), researcher (read-only investigation)'
