@@ -4124,6 +4124,24 @@ export function attachmentLines(workspaceId: string): string[] {
  * session list as it is now, the project's git state and open to-dos, and the index of what it
  * has saved. So Main never works from a stale picture, and its own memory survives compaction.
  */
+/** Open agents whose title no longer fits their work (shared/stale-title.ts), for Main's state block. */
+function staleTitlesOf(sessions: ConductorSession[]): string[] | undefined {
+  try {
+    const lines = staleTitleLines(
+      sessions.map((s) => ({
+        name: agentName(s),
+        title: s.title,
+        open: s.status !== 'closed',
+        byPerson: kvGet(`${TITLE_BY_KEY}${s.chatId}`) === 'person',
+        recent: [s.summary, s.latest ?? '', s.preview ?? '']
+      }))
+    )
+    return lines.length ? lines : undefined
+  } catch {
+    return undefined // a help, never a blocker
+  }
+}
+
 /** Waits of this project's agents that already happened (main/conductor-waits.ts), for Main. */
 function staleWaitsOf(workspaceId: string): string[] | undefined {
   try {
@@ -4250,6 +4268,7 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
         .join('\n') || undefined,
     watches: describeWatches(listWatches(getDb(), info.workspaceId)) || undefined,
     staleWaits: staleWaitsOf(info.workspaceId),
+    staleTitles: staleTitlesOf(sessions),
     pictures: attachmentLines(info.workspaceId),
     rules: rulesDriftSafe(chatId, info.workspaceId),
     prev,
@@ -6062,6 +6081,8 @@ import {
   releaseOrderIn,
   releaseOrderNote
 } from '../shared/act-now'
+import { staleTitleLines } from '../shared/stale-title'
+import { TITLE_BY_KEY } from '../shared/agent-title'
 import { STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {

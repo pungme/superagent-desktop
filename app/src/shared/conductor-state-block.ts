@@ -1,3 +1,4 @@
+import { STALE_TITLES_HEADER } from './stale-title'
 /**
  * The [Conductor state] block that goes in front of every message to Main, as a pure function so it
  * can be tested and replayed on real history (token audit, 2026-11-30: the block averaged 15 KB, 87 %
@@ -56,6 +57,8 @@ export interface StateBlockInput {
   unreleased?: string
   /** Waits that already happened or can no longer happen (main/conductor-waits.ts), one line each. */
   staleWaits?: string[]
+  /** Agents whose title no longer names their work (shared/stale-title.ts), one line each. */
+  staleTitles?: string[]
   /** Saved picture lines that still exist, newest last. */
   pictures?: string[]
   /**
@@ -287,6 +290,8 @@ export function buildStateBlock(input: StateBlockInput): { text: string; sent: S
     parts.push(
       `STALE WAITS (what these agents wait on already happened or can no longer happen; never call them waiting on it, check where they stand and move them on):\n${input.staleWaits.join('\n')}`
     )
+
+  if (input.staleTitles?.length) parts.push(`${STALE_TITLES_HEADER}\n${input.staleTitles.join('\n')}`)
 
   const sent: SentState = {
     sig: { ...(prev?.sig ?? {}), ...sentSig },

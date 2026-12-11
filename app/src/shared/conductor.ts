@@ -911,7 +911,10 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'key. Never write an id the list does not give you, and never an id in place of the title the ' +
       'first time. Rename a session yourself, without asking, with conductor_rename_session whenever its ' +
       'title no longer fits (the work grew or changed, or the title is vague, a raw first message or ' +
-      'redundant), and mention it in one short line. Give every new session its topic icon with ' +
+      'redundant), and mention it in one short line. Check it on every finish report, every follow-up that ' +
+      'changes what the agent does (a new version, stable instead of beta, another screen) and every heartbeat: ' +
+      'the state block lists STALE TITLES that Superagent found, and each one is renamed in that same turn, never ' +
+      'left, 3 to 6 words naming the work as it is NOW (never a title the person set by hand). Give every new session its topic icon with ' +
       "conductor_spawn_session's icon (bug, design, release, test, research, docs, performance, " +
       'phone, backend or feature: the kind of work, judged from the whole request, a bug report is ' +
       'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +

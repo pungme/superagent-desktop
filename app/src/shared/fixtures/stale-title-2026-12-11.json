@@ -1,0 +1,362 @@
+[
+{
+"n": 370,
+"title": "renames project and icon",
+"summary": "Waiting for you to restart Superagent into 2.1.5.",
+"closed": false
+},
+{
+"n": 377,
+"title": "Seamless Windows first run",
+"summary": "Run 48811393565 (for 750768f3) has started building.",
+"closed": false
+},
+{
+"n": 378,
+"title": "Windows build independent review",
+"summary": "Understood. Git is now downloaded during onboarding, so my question about publishing the 466 MB bundled build no longer applies, and I've withdrawn it.",
+"closed": false
+},
+{
+"n": 347,
+"title": "Release desktop 2.1.4-beta.5",
+"summary": "Check: v2.1.5 is the GitHub Latest release, it's not a prerelease or a draft, and latest-mac.yml says version 2.1.5.",
+"closed": false
+},
+{
+"n": 343,
+"title": "answers asks like a click",
+"summary": "Check: the 239 ask run through self mode with \"Leave it\" and a one-line reason = answered \"Leave it\".",
+"closed": true
+},
+{
+"n": 376,
+"title": "Drag agent card into Conductor",
+"summary": "Check: while a card is over the chat, the label reads \"Drop to mention 239 Monitor today's prod releases\" and sits 8px above the message box, lined up with its left edge, not overlapping it (tested\u2026",
+"closed": false
+},
+{
+"n": 369,
+"title": "Cleaner empty sidebar for new users",
+"summary": "Done. When nothing is open, the main area now always shows the centered message box with five examples, and the sidebar is calm for someone who has chats but no project.",
+"closed": true
+},
+{
+"n": 375,
+"title": "Agent card pill alignment",
+"summary": "Done. The after pictures are in /Users/pungme/HOBBY/superagent/.worktrees/wt-mxj18u6c/.superagent/pill-after/, next to pill-before/, and I opened them to check.",
+"closed": true
+},
+{
+"n": 374,
+"title": "Cloud CLI connections",
+"summary": "Done. Check: with fake aws, gcloud and az scripts on PATH, Settings \u2192 Connections shows all three states correctly.",
+"closed": true
+},
+{
+"n": 368,
+"title": "Onboarding: drop dot, add skip",
+"summary": "The new setup is open in its own window, sitting on step 1.",
+"closed": false
+},
+{
+"n": 371,
+"title": "settings page clarity",
+"summary": "Done. I reworked the layout of Settings \u2192 Conductor and pushed it to main (a6b74c2a).",
+"closed": true
+},
+{
+"n": 367,
+"title": "Open Superagent as a new user",
+"summary": "Check: a second Superagent window with its own brand-new empty data folder is open next to the first.",
+"closed": false
+},
+{
+"n": 366,
+"title": "Agent card summary line indent",
+"summary": "Check: WD-464's summary line vs its title in the compact agents column, on a copy of your real data (wepush, 20 agents) = before: summary 60px right of the title (the bug in your crop); after: both\u2026",
+"closed": true
+},
+{
+"n": 365,
+"title": "Mini browser shows it is browsing",
+"summary": "Check: the live pill shows \"Reading the page\u2026\" while the agent browses and disappears when its turn ends = yes.",
+"closed": true
+},
+{
+"n": 340,
+"title": "Real browser passes Cloudflare",
+"summary": "Understood. I've withdrawn the tidy question and I'm leaving the Ready to check list alone.",
+"closed": false
+},
+{
+"n": 364,
+"title": "Hide internal tool names in reports",
+"summary": "Done. The Conductor no longer shows tool names to the person.",
+"closed": true
+},
+{
+"n": 361,
+"title": "Browser view covers whole window",
+"summary": "The person can't clear the covered window with a setting, but it should clear itself in about 20\u201330 seconds, once the agent's last browser call is over.",
+"closed": true
+},
+{
+"n": 363,
+"title": "missed a stalled long send",
+"summary": "The Conductor now checks long-running work by the clock, so a dead send like 243's gets reported within minutes instead of 6 hours.",
+"closed": false
+},
+{
+"n": 362,
+"title": "Typed answer leaves ask card open",
+"summary": "Check: a typed reply closes the ask card = yes, on the production build of my change.",
+"closed": false
+},
+{
+"n": 360,
+"title": "PDFs in chat on Mac and iOS",
+"summary": "Done. An agent can now put a PDF in its reply and it shows up as a card you can open, on the Mac and on iPhone/iPad.",
+"closed": true
+},
+{
+"n": 358,
+"title": "iOS UI polish pass",
+"summary": "You still need to try two things on a real iPad, because the simulator can't show them: Split View, and a real hardware keyboard.",
+"closed": false
+},
+{
+"n": 359,
+"title": "Mac app UI polish pass",
+"summary": "I finished the walk on a copy of your real data and found two more defects, both now fixed and pushed.",
+"closed": false
+},
+{
+"n": 357,
+"title": "iOS video upload to Conductor",
+"summary": "That notification is the same full iOS test run I already reported: 205 unit tests passed.",
+"closed": false
+},
+{
+"n": 334,
+"title": "iOS 1.0.7 build to TestFlight",
+"summary": "All three steps of that go were already done earlier in this conversation, so I didn't build or submit anything again.",
+"closed": false
+},
+{
+"n": 350,
+"title": "Agents try it themselves first",
+"summary": "That reply is already on 2, so I did not post it again: https://github.com/pungme/superagent-desktop/issues/2issuecomment-7596852914 It tells the reporter to update the Mac to 2.1.3-beta.91 or late\u2026",
+"closed": true
+},
+{
+"n": 355,
+"title": "Ghost rotated project card",
+"summary": "Done. I've dropped the ghost-card investigation as you asked: I deleted the probe test, shut down the simulator I booted, and nothing was committed or pushed.",
+"closed": true
+},
+{
+"n": 356,
+"title": "iPad app hangs 1-2 seconds",
+"summary": "I pushed a likely fix to iOS main (1ef80b0), but I didn't confirm it's the cause and measured nothing, so there are no before/after stall numbers.",
+"closed": false
+},
+{
+"n": 354,
+"title": "iPad black bar under Conductor",
+"summary": "I pushed a fix to iOS main (ee96e39), but I could not reproduce your black band, so please check it on your iPad.",
+"closed": false
+},
+{
+"n": 352,
+"title": "Duo opens agent list first",
+"summary": "I pushed the fix to iOS main as 45436d0, rebased onto 353's strip work.",
+"closed": false
+},
+{
+"n": 353,
+"title": "iOS Conductor mini agents strip",
+"summary": "Done. I checked the Conductor at the folded Duo outer-screen width and nothing was broken, so there was no code change to push.",
+"closed": true
+},
+{
+"n": 351,
+"title": "OpenClaw features plan",
+"summary": "I fixed two small problems in computer use and pushed them to main as 291e145e.",
+"closed": false
+},
+{
+"n": 345,
+"title": "Agent ignores open Superagent browser page",
+"summary": "Pushed to main as 200de1a9; the targeted tests and typecheck pass.",
+"closed": false
+},
+{
+"n": 346,
+"title": "follows instructions better",
+"summary": "I extended the act-now change, and it is on main as 3a878d4b.",
+"closed": false
+},
+{
+"n": 344,
+"title": "Draft email opens many Mail windows",
+"summary": "Changed. maildraft now reads the draft back from Drafts before saying \"saved\", and says \"NOT SAVED\" when it can't.",
+"closed": false
+},
+{
+"n": 348,
+"title": "Why Mail access suddenly fails",
+"summary": "Done: I can't reproduce the failure, because Apple Mail access works right now.",
+"closed": true
+},
+{
+"n": 342,
+"title": "iOS Conductor option tap fails",
+"summary": "Status is recorded as needs-you; the question for you is above.",
+"closed": true
+},
+{
+"n": 341,
+"title": "Fold back-to-back messages into one reply",
+"summary": "Done. The Mac can tell a phone's tapped choice from typed text without any iOS change, so the fold now never holds or merges it.",
+"closed": true
+},
+{
+"n": 333,
+"title": "iOS: replies appear above latest message",
+"summary": "The Conductor now knows what is on main but in no build, and asks you once whether to release it.",
+"closed": false
+},
+{
+"n": 336,
+"title": "Release desktop 2.1.4-beta.4",
+"summary": "2.1.4-beta.4 is released as a prerelease, and 22be4ef6 is in it.",
+"closed": false
+},
+{
+"n": 339,
+"title": "Automatic cleanup of idle processes",
+"summary": "You were right, the code was on origin/main; I'd been looking at a stale checkout.",
+"closed": false
+},
+{
+"n": 338,
+"title": "Apple Intelligence support research",
+"summary": "Done. I wrote the findings to .superagent/apple-intelligence/FINDINGS.md and changed no code, tickets or releases.",
+"closed": true
+},
+{
+"n": 337,
+"title": "Switching between Conductors is slow",
+"summary": "All three specs (conductor-focus, conductor-narrow, conductor-open-agent) now pass, and the fixes are pushed to main as 0057f52e.",
+"closed": false
+},
+{
+"n": 335,
+"title": "Closed agents with unsaved work",
+"summary": "Closed now has no \"kept\" state, and the 32 old agents' folders are gone.",
+"closed": false
+},
+{
+"n": 332,
+"title": "Simulator occupied blocks other agents",
+"summary": "The fix is pushed to main as 3359f260, with no version bump, no beta and no ticket changes.",
+"closed": false
+},
+{
+"n": 331,
+"title": "Switch browser from the browser pane",
+"summary": "Everything is finished and pushed to main as bcd6066b.",
+"closed": true
+},
+{
+"n": 330,
+"title": "Show which Claude login is used",
+"summary": "Done. The \"Your Claude login\" row in the usage popover now shows the account's email beside the name.",
+"closed": true
+},
+{
+"n": 327,
+"title": "Landing: real Conductor use case",
+"summary": "The new hero demo is live on superagent.computer.",
+"closed": true
+},
+{
+"n": 329,
+"title": "Release desktop 2.1.4-beta.3",
+"summary": "Done: 2.1.4-beta.3 is published as a GitHub prerelease.",
+"closed": true
+},
+{
+"n": 328,
+"title": "Settings Statistics uses full width",
+"summary": "Settings \u2192 Statistics now uses the width of a wide window.",
+"closed": true
+},
+{
+"n": 325,
+"title": "Secure credentials store for sign-ins",
+"summary": "Done: all five fixes are pushed to main as 564c046e, each with a test, with no version bump and no beta.",
+"closed": true
+},
+{
+"n": 322,
+"title": "Mini browser in agent pane",
+"summary": "The browser preview was cut because the whole opened-agent pane was wider than the window, not just the preview.",
+"closed": true
+},
+{
+"n": 320,
+"title": "End-to-end encrypted phone notifications",
+"summary": "where is it again? It's the App ID called \"Superagent notification service\" (dev.pungme.superagent.ios.notify) under Certificates, Identifiers & Profiles \u2192 Identifiers on developer.apple.com.",
+"closed": false
+},
+{
+"n": 324,
+"title": "routes follow-ups to new agents",
+"summary": "Done. Superagent now checks every spawn against the existing agents itself, instead of leaving it to the Conductor.",
+"closed": true
+},
+{
+"n": 321,
+"title": "Vague agent titles never get renamed",
+"summary": "Done. Agents with a placeholder title like \"WD-470 Check ticket\" now get a real title by themselves, in every project's Conductor, wepush included.",
+"closed": true
+},
+{
+"n": 323,
+"title": "Composer padding in agent pane",
+"summary": "Done. The message box now sits 10px from the left, the right and the bottom of its pane.",
+"closed": true
+},
+{
+"n": 319,
+"title": "README architecture and privacy diagram",
+"summary": "Done. Both READMEs now have an Architecture section with a diagram and a Why it's private part, and both are pushed to main: superagent-desktop goes just before \"What it needs\", and superagent-ios\u2026",
+"closed": true
+},
+{
+"n": 310,
+"title": "Real iPad App Store screenshots",
+"summary": "The Duo \"Take over your Mac\" screenshot now shows the unfolded Duo, and it's uploaded to 1.0.6.",
+"closed": true
+},
+{
+"n": 311,
+"title": "Narrow agents column unreadable",
+"summary": "I redid the narrow layout with the original order, and it's pushed to origin/main (325d1878).",
+"closed": true
+},
+{
+"n": 308,
+"title": "Agent helps clear unsaved work",
+"summary": "The delete dialog now sorts the agents out itself and only asks plain yes/no questions.",
+"closed": true
+},
+{
+"n": 307,
+"title": "Closed cards miss delete countdown",
+"summary": "It was my regression: 2.1.3's Closed list had the cleanup words in the data but never drew them, and I told you it was done.",
+"closed": true
+}
+]
