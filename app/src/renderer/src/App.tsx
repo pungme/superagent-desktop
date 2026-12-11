@@ -852,8 +852,8 @@ function App(): React.JSX.Element {
         <Suspense fallback={null}>
           <Onboarding
             onDone={() => {
-              localStorage.setItem('cove.connectionsOffered', '1')
-              setConnectionsOffered(true)
+              // Apple Mail is not a setup step: the app offers it in place, in a
+              // dismissible line over the first screen (connections-offer).
               localStorage.setItem('cove.onboarded', '1')
               setOnboarded(true)
               // "Start a Conductor for …" in setting up: its sheet, now the app is on screen.

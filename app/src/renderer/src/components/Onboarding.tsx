@@ -1,9 +1,7 @@
-import { ConnectionsStep } from './MailConnection'
-import { CONDUCTOR_STEP_KEY, ConductorStep } from './OnboardingConductor'
-import { CHOICES_ASKED_KEY, ChoicesStep } from './OnboardingChoices'
-import { Tour } from '../tour/Tour'
-import { TOUR_SEEN_KEY } from '../tour/tour-keys'
-import { useEffect, useState } from 'react'
+import { CONDUCTOR_STEP_KEY, useConductorStep } from './OnboardingConductor'
+import { useEffect, useRef, useState } from 'react'
+import { OnboardingExample } from './OnboardingExample'
+import './onboarding-frame.css'
 import { useStore } from '../state'
 import { ProviderLogo } from './ProviderLogo'
 import {
@@ -12,14 +10,26 @@ import {
   type AgentProvider
 } from '../../../shared/agent-provider'
 
-/** After the agents: the tour, unless it has been seen (setting up a second time). */
-/** After the tour, the choices, then the Conductor; each shown once, then straight on. */
-const afterChoices = (): 'conductor' | 'connections' =>
-  localStorage.getItem(CONDUCTOR_STEP_KEY) ? 'connections' : 'conductor'
-const afterTour = (): 'choices' | 'conductor' | 'connections' =>
-  localStorage.getItem(CHOICES_ASKED_KEY) ? afterChoices() : 'choices'
-const afterAgents = (): 'tour' | 'choices' | 'conductor' | 'connections' =>
-  localStorage.getItem(TOUR_SEEN_KEY) ? afterTour() : 'tour'
+/**
+ * Setting up is two steps: connect an agent, then meet the Conductor (and start one on a
+ * project). Everything else waits until it is needed: the tour is in Settings → About, the
+ * Mac's behaviour (lid, computer use) in Settings, where an agent also asks in place the first
+ * time, and Apple Mail is offered by a dismissible line once the app is on screen.
+ * Every step can be skipped, and "Skip setup" leaves the whole flow.
+ */
+const afterAgents = (): 'conductor' | 'done' =>
+  localStorage.getItem(CONDUCTOR_STEP_KEY) ? 'done' : 'conductor'
+
+type BodyKey = 'checking' | 'agents' | 'conductor'
+/** The cross-fade between steps; matches --ob-fade in onboarding-frame.css. */
+const FADE_MS = 280
+
+/** A probe's raw error is for the tooltip; the row says it in a few words. */
+function shortIssue(issue: string): string {
+  return /^Could not (check|confirm) sign-in/.test(issue)
+    ? 'Could not confirm sign-in · try Sign in'
+    : issue
+}
 
 interface OnboardingProps {
   onDone: () => void
@@ -52,7 +62,7 @@ const COPY: Record<AgentProvider, { plan: string; manual: string }> = {
     manual: 'npm install -g @openai/codex'
   },
   antigravity: {
-    plan: 'Google · a Google AI plan',
+    plan: 'Google Gemini · a Google AI plan',
     manual: 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
   }
 }
@@ -60,15 +70,23 @@ const COPY: Record<AgentProvider, { plan: string; manual: string }> = {
 /** What a row is in the middle of, in the words shown under its name. */
 type Busy = { provider: AgentProvider; what: 'install' | 'signin'; line: string }
 
+const connected = (env: EnvStatus | null): AgentProvider[] =>
+  env ? AGENT_PROVIDERS.filter((p) => env[p]?.installed && env[p]?.loggedIn) : []
+const connectedCount = (env: EnvStatus | null): number => connected(env).length
+/** "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Antigravity". */
+function connectedNames(env: EnvStatus | null): string {
+  const names = connected(env).map((p) => PROVIDER_PRODUCT[p])
+  return names.length <= 1
+    ? (names[0] ?? '')
+    : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+}
+
 function isReady(env: EnvStatus | null): boolean {
   return !!env && AGENT_PROVIDERS.some((p) => env[p]?.installed && env[p]?.loggedIn)
 }
 
 export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | null {
-  // Connect an agent, see how the app works, then the optional connections.
-  const [step, setStep] = useState<'agents' | 'tour' | 'choices' | 'conductor' | 'connections'>(
-    'agents'
-  )
+  const [step, setStep] = useState<'agents' | 'conductor'>('agents')
   const [checkError, setCheckError] = useState('')
   const [env, setEnv] = useState<EnvStatus | null>(null)
   const [checking, setChecking] = useState(true)
@@ -132,8 +150,13 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     }
   }
 
-  // Someone who already has an agent connected has nothing to do here: on to
-  // the optional connections, without flashing this step up for a second first.
+  const next = (): void => {
+    if (afterAgents() === 'done') onDone()
+    else setStep('conductor')
+  }
+
+  // Always shown, even with an agent already connected: it is where the person
+  // sees which agents this Mac has (Claude Code, Codex, Gemini) and adds another.
   useEffect(() => {
     let active = true
     window.cove
@@ -144,7 +167,6 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
         setChecking(false)
         const usable = AGENT_PROVIDERS.filter((p) => status[p]?.installed && status[p]?.loggedIn)
         if (usable.length === 1) setProvider(usable[0])
-        if (usable.length > 0) setStep(afterAgents())
       })
       .catch(() => {
         if (active) {
@@ -157,71 +179,100 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     }
   }, [setProvider])
 
-  if (step === 'tour') return <Tour onDone={() => setStep(afterTour())} />
-  if (step === 'choices') return <ChoicesStep onDone={() => setStep(afterChoices())} />
-  if (step === 'conductor') return <ConductorStep onDone={() => setStep('connections')} />
-  if (step === 'connections') return <ConnectionsStep onDone={onDone} />
-
+  const conductor = useConductorStep(onDone)
   const ready = isReady(env)
+  const waiting = checking && !env
+  const bodyKey: BodyKey = step === 'conductor' ? 'conductor' : waiting ? 'checking' : 'agents'
+  const [shown, setShown] = useState<BodyKey>(bodyKey)
+  const [leaving, setLeaving] = useState<BodyKey | null>(null)
+  // Adjusted while rendering (React's "previous value" pattern), so the old words are never
+  // gone for a frame: the same render that brings the new step keeps the old one, fading out.
+  if (bodyKey !== shown) {
+    setLeaving(shown)
+    setShown(bodyKey)
+  }
+  useEffect(() => {
+    if (!leaving) return
+    const t = window.setTimeout(() => setLeaving(null), FADE_MS + 40)
+    return () => window.clearTimeout(t)
+  }, [leaving])
 
-  // While the probe decides, a quiet mark rather than a blank window: on a
-  // first launch it takes several seconds (the intro usually covers it). No
-  // card, since one that flashes up and vanishes is worse.
-  if (checking && !env)
+  // The step's own ways on, in the footer's fixed places.
+  const skipStep = step === 'agents' ? next : conductor.skip
+  const primary =
+    step === 'agents'
+      ? {
+          label: 'Continue',
+          testId: 'onboarding-continue',
+          disabled: !ready,
+          onClick: () => {
+            const usable = AGENT_PROVIDERS.filter((p) => env?.[p].installed && env?.[p].loggedIn)
+            if (usable.length === 1) setProvider(usable[0])
+            next()
+          }
+        }
+      : conductor.primary
+  const secondary =
+    step === 'agents'
+      ? {
+          label: checking ? 'Checking…' : 'Check again',
+          disabled: checking,
+          onClick: () => {
+            setFailed(null)
+            void check()
+          }
+        }
+      : conductor.secondary
+
+  // Return goes on, Esc skips the step; neither while a button, a field or the
+  // install question has the keys (a focused button takes Return itself).
+  const keys = useRef({ primary, skipStep, approval })
+  useEffect(() => {
+    keys.current = { primary, skipStep, approval }
+  })
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      // A held Return (key repeat) never walks through the steps unread.
+      if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return
+      const k = keys.current
+      const el = document.activeElement as HTMLElement | null
+      const inControl = !!el && /^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(el.tagName)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        if (k.approval) setApproval(null)
+        else k.skipStep()
+      } else if (e.key === 'Enter' && !inControl && !k.approval) {
+        if (k.primary.disabled) return
+        e.preventDefault()
+        k.primary.onClick()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const body = (k: BodyKey): React.JSX.Element => {
+    if (k === 'conductor') return conductor.body
+    if (k === 'checking')
+      return (
+        <div className="ob-text onboarding-waiting-in" aria-busy="true">
+          <p className="ob-kicker">Welcome to Superagent</p>
+          <h1>Your agents</h1>
+          <p className="ob-lede">
+            <span className="onboarding-spinner" /> Looking for Claude Code, Codex and Gemini on
+            this Mac…
+          </p>
+        </div>
+      )
     return (
-      <div className="onboarding onboarding-waiting" aria-busy="true">
-        <div className="onboarding-waiting-mark" aria-hidden="true">
-          <span />
-        </div>
-        <p>Checking your agent connections…</p>
-      </div>
-    )
-
-  return (
-    <div className="onboarding">
-      <div className="onboarding-card">
-        <div className="onboarding-logo">
-          {/* The app icon, drawn rather than shipped as a PNG so it stays sharp
-              at any size and the dot can animate independently of the tile. */}
-          <svg viewBox="0 0 96 96" width="76" height="76" aria-hidden="true">
-            <defs>
-              <linearGradient id="sa-tile" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#2a2b31" />
-                <stop offset="1" stopColor="#121317" />
-              </linearGradient>
-              <linearGradient id="sa-dot" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stopColor="#ffffff" />
-                <stop offset="1" stopColor="#e6e6ea" />
-              </linearGradient>
-            </defs>
-            {/* The hairline keeps the dark tile's edge on a dark background. */}
-            <rect
-              x="0.75"
-              y="0.75"
-              width="94.5"
-              height="94.5"
-              rx="21"
-              fill="url(#sa-tile)"
-              stroke="rgba(255,255,255,0.14)"
-              strokeWidth="1.5"
-            />
-            <rect
-              className="onboarding-logo-dot"
-              x="34"
-              y="34"
-              width="28"
-              height="28"
-              rx="7.7"
-              fill="url(#sa-dot)"
-            />
-          </svg>
-        </div>
-        <h1>Welcome to Superagent</h1>
-        <p className="onboarding-intro">
-          Superagent runs on an AI agent you already have a plan for. Connect one to start; you can
-          add the others later.
+      <div className="ob-text">
+        <p className="ob-kicker">Welcome to Superagent</p>
+        <h1>Your agents</h1>
+        <p className="ob-lede" data-testid="onboarding-agents-intro">
+          {ready
+            ? `The AI tools that do the work, on plans you already have. ${connectedNames(env)} ${connectedCount(env) === 1 ? 'is' : 'are'} connected; one is enough.`
+            : 'The AI tools that do the work, on plans you already have. Connect one to start; the others can wait.'}
         </p>
-
         <div className="onboarding-agents">
           {AGENT_PROVIDERS.map((provider) => {
             const status = env?.[provider]
@@ -244,7 +295,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                     <span className="onboarding-agent-plan">
                       {COPY[provider].plan}
                       <br />
-                      {status?.issue ||
+                      {(status?.issue && shortIssue(status.issue)) ||
                         (!status
                           ? 'Could not check this agent.'
                           : connected
@@ -280,13 +331,9 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                   <button
                     className="onboarding-agent-btn"
                     onClick={() => setApproval(provider)}
-                    disabled={!!busy || checking || !status || status.setupBlocked}
+                    disabled={!!busy || checking || !status}
                   >
-                    {status?.setupBlocked
-                      ? 'Needs attention'
-                      : status?.installed
-                        ? 'Sign in'
-                        : 'Install'}
+                    {status?.installed ? 'Sign in' : 'Install'}
                   </button>
                 )}
                 {approval === provider && (
@@ -356,40 +403,98 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
             {checkError}
           </p>
         )}
-        <div className="onboarding-actions">
-          <button
-            className="onboarding-continue"
-            onClick={() => {
-              const usable = AGENT_PROVIDERS.filter((p) => env?.[p].installed && env?.[p].loggedIn)
-              if (usable.length === 1) setProvider(usable[0])
-              setStep(afterAgents())
-            }}
-            disabled={!ready}
-          >
-            Continue
-          </button>
-        </div>
-        <p className="onboarding-foot">
-          <button
-            className="onboarding-skip"
-            onClick={() => {
-              setFailed(null)
-              void check()
-            }}
-            disabled={checking}
-          >
-            {checking ? 'Checking…' : 'Check again'}
-          </button>
-          {!ready && (
-            <>
-              {' · '}
-              <button className="onboarding-skip" onClick={() => setStep(afterAgents())}>
-                Skip for now
-              </button>
-            </>
-          )}
-        </p>
       </div>
+    )
+  }
+
+  const index = step === 'agents' ? 0 : 1
+
+  // The footer's buttons stay the same elements from step to step, so the one just
+  // pressed would keep the focus and a second Return would press the next step's
+  // button. A new step starts with nothing focused: each step waits for its own click.
+  useEffect(() => {
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+  }, [step])
+
+  return (
+    <div className="onboarding ob-shell">
+      <section
+        className="ob-frame"
+        role="dialog"
+        aria-label="Set up Superagent"
+        data-step={step}
+        data-testid="onboarding-frame"
+      >
+        <header className="ob-head">
+          <span className="ob-step" data-testid="onboarding-step">
+            Step {index + 1} of 2 · {step === 'agents' ? 'Your agents' : 'The Conductor'}
+          </span>
+          <button className="ob-skip-all" onClick={onDone} data-testid="onboarding-skip-all">
+            Skip setup
+          </button>
+        </header>
+
+        <div className="ob-main">
+          {/* The same picture on every step: a step only lights up its own part of it. */}
+          <OnboardingExample
+            focus={step === 'conductor' ? 'conductor' : 'agents'}
+            connected={
+              env
+                ? (Object.fromEntries(
+                    AGENT_PROVIDERS.map((p) => [p, !!env[p]?.installed && !!env[p]?.loggedIn])
+                  ) as Record<AgentProvider, boolean>)
+                : null
+            }
+          />
+          {/* The words cross-fade: the old step fades out as the new one fades in, in the
+              same place, so there is never an empty frame between them. */}
+          <div className="ob-stage">
+            {[leaving, shown]
+              .filter((k): k is BodyKey => !!k)
+              .map((k) => (
+                <div
+                  key={k}
+                  className={`ob-body ${k === leaving ? 'leaving' : 'entering'}`}
+                  data-body={k}
+                  inert={k === leaving}
+                  aria-hidden={k === leaving}
+                >
+                  {body(k)}
+                </div>
+              ))}
+          </div>
+        </div>
+
+        <footer className="ob-foot">
+          <div className="ob-dots" aria-hidden="true">
+            <i className={index === 0 ? 'on' : ''} />
+            <i className={index === 1 ? 'on' : ''} />
+          </div>
+          <button className="ob-quiet" onClick={skipStep} data-testid="onboarding-skip">
+            Skip
+          </button>
+          <span className="ob-gap" />
+          {secondary && (
+            <button
+              className="ob-quiet"
+              onClick={secondary.onClick}
+              disabled={secondary.disabled}
+              data-testid="onboarding-secondary"
+            >
+              {secondary.label}
+            </button>
+          )}
+          <button
+            className="ob-primary"
+            onClick={primary.onClick}
+            disabled={primary.disabled}
+            data-testid={primary.testId}
+          >
+            {primary.label}
+            <kbd aria-hidden="true">↩</kbd>
+          </button>
+        </footer>
+      </section>
     </div>
   )
 }

@@ -88,27 +88,3 @@ export function MailConnection(): React.JSX.Element {
     </div>
   )
 }
-
-export function ConnectionsStep({ onDone }: { onDone: () => void }): React.JSX.Element {
-  return (
-    <div className="onboarding">
-      <div className="onboarding-card connections-card">
-        <p className="onboarding-sub">Step 4 of 4 · Optional</p>
-        <h1>Connect your apps</h1>
-        <p className="onboarding-intro">
-          Give your agent access to the apps you choose. You can connect or disconnect them later in
-          Settings → Connections.
-        </p>
-        <MailConnection />
-        <div className="onboarding-actions">
-          <button className="onboarding-continue" onClick={onDone}>
-            Continue to Superagent
-          </button>
-        </div>
-        <button className="onboarding-skip" onClick={onDone}>
-          Skip for now
-        </button>
-      </div>
-    </div>
-  )
-}

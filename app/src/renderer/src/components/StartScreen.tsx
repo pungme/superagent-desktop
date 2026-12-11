@@ -293,7 +293,7 @@ export function StartScreen({
                     disabled={picking}
                     data-testid="start-conductor-pick"
                   >
-                    Pick a folder to start
+                    Start a Conductor…
                   </button>
                 )}
                 {target && projects.length > 1 ? (
@@ -314,7 +314,7 @@ export function StartScreen({
                 ) : target ? (
                   <span className="ss-for">for {target.name}</span>
                 ) : (
-                  <span className="ss-for muted">It works in a project folder.</span>
+                  <span className="ss-for muted">You pick the project it runs.</span>
                 )}
               </div>
             </div>

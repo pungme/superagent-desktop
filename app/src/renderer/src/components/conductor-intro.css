@@ -80,53 +80,6 @@
   background: var(--text-tertiary);
 }
 
-/* Setting up: the Conductor's step. */
-.onboarding-card.conductor-card {
-  width: 780px;
-  text-align: left;
-}
-.conductor-card .cs-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 40px;
-  align-items: center;
-}
-.conductor-card .cs-text {
-  min-width: 0;
-}
-@media (max-width: 860px) {
-  .conductor-card .cs-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .conductor-card .ci-picture {
-    max-height: 320px;
-  }
-}
-.conductor-card .onboarding-sub,
-.conductor-card h1 {
-  text-align: left;
-}
-.conductor-card .ci-head {
-  margin-top: 8px;
-  font-size: 30px;
-  line-height: 1.15;
-}
-.conductor-card .ci-lines li {
-  font-size: 14.5px;
-}
-.conductor-card .cs-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 22px;
-}
-.conductor-card .cs-later-note {
-  margin: 14px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-tertiary);
-}
-.conductor-card .cs-later-note kbd,
 .ss-conductor kbd,
 .scs-empty kbd {
   font-family: inherit;
@@ -251,4 +204,17 @@
 }
 .scs-choose button:hover {
   background: var(--hover);
+}
+
+/* Dark: the loop is the light app; drawn as its dark self (inverted, hues turned back) so it is
+   not a white slab in a dark window. */
+:root[data-theme='dark'] .ci-picture {
+  background: #1b1c20;
+}
+:root[data-theme='dark'] .ci-picture video,
+:root[data-theme='dark'] .ci-picture img {
+  filter: invert(0.9) hue-rotate(180deg) saturate(1.15) brightness(1.05);
+}
+:root[data-theme='dark'] .ci-picture::after {
+  background: linear-gradient(to bottom, rgba(27, 28, 32, 0), #1b1c20);
 }

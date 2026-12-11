@@ -8,23 +8,6 @@ import { join } from 'node:path'
  * signs in, in a window of the app's own. It used to open Terminal, which
  * opened the browser, and then wait for a Re-check.
  */
-/** Setting up now shows how the app works before the optional connections: past it. */
-async function passTour(p: import('@playwright/test').Page): Promise<void> {
-  const tour = p.getByRole('dialog', { name: 'How Superagent works' })
-  const next = p.getByRole('heading', { name: 'Connect your apps' })
-  const choices = p.getByRole('heading', { name: 'How should it behave?' })
-  await expect(tour.or(choices).or(next)).toBeVisible({ timeout: 15000 })
-  if (await tour.isVisible()) await tour.getByRole('button', { name: 'Skip', exact: true }).click()
-  // Then the few choices worth making at the start: left as they are.
-  await expect(choices.or(next)).toBeVisible({ timeout: 15000 })
-  if (await choices.isVisible())
-    await p.getByRole('button', { name: 'Continue', exact: true }).click()
-  // Then the Conductor, introduced: Later.
-  const conductor = p.getByTestId('onboarding-conductor')
-  await expect(conductor.or(next)).toBeVisible({ timeout: 15000 })
-  if (await conductor.isVisible()) await p.getByTestId('onboarding-conductor-later').click()
-}
-
 test('setup explains missing agents and asks separately before installing and signing in', async () => {
   const data = mkdtempSync(join(tmpdir(), 'cove-onb-data-'))
   const proj = mkdtempSync(join(tmpdir(), 'cove-onb-proj-'))
@@ -115,8 +98,11 @@ test('setup explains missing agents and asks separately before installing and si
       await app.evaluate(() => (globalThis as unknown as { sa: { signIns: string[] } }).sa.signIns)
     ).toEqual(['claude', 'claude'])
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    await passTour(page)
-    await expect(page.getByRole('heading', { name: 'Connect your apps' })).toBeVisible()
+    // Setting up is two steps: the agents, then the Conductor, which can be skipped.
+    await expect(page.getByTestId('onboarding-conductor')).toBeVisible()
+    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 2 of 2 · The Conductor')
+    await page.getByTestId('onboarding-skip').click()
+    await expect(page.locator('.sidebar')).toBeVisible()
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

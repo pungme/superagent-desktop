@@ -1,18 +1,33 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../state'
-import { ConductorPicture, ConductorWords } from './ConductorIntro'
-import { PENDING_CONDUCTOR_KEY, addFolderProject, folderProjects } from '../lib/start-surface'
+import {
+  CONDUCTOR_HEADLINE,
+  PENDING_CONDUCTOR_KEY,
+  addFolderProject,
+  folderProjects
+} from '../lib/start-surface'
 
 /** Set once the Conductor has been introduced, so setting up again goes straight past it. */
 export const CONDUCTOR_STEP_KEY = 'cove.conductorIntroduced'
 
+export interface ConductorStepParts {
+  body: React.JSX.Element
+  /** The footer's main button. */
+  primary: { label: string; onClick: () => void; disabled?: boolean; testId: string }
+  /** A quiet button at the footer's left, when there is a second way. */
+  secondary: { label: string; onClick: () => void; disabled?: boolean } | null
+  /** Skip / Esc: go on without starting one. */
+  skip: () => void
+}
+
 /**
- * Setting up, after the choices: the Conductor, Superagent's headline feature, in one calm step.
- * The picture is the real app; the words are the landing's. It can be started right here, on a
- * project the person already has or on a folder they pick now (the Start Conductor sheet opens as
- * soon as the app is on screen); Later says where to find it.
+ * Setting up's last step: the Conductor, Superagent's headline feature, named in one sentence
+ * beside the setup's one picture (OnboardingExample), which now lights up its Conductor part.
+ * It can be started right here, on a project the person already has or on a folder they pick
+ * now (the Start Conductor sheet opens as soon as the app is on screen). The frame round it is
+ * Onboarding's, so nothing moves between steps.
  */
-export function ConductorStep({ onDone }: { onDone: () => void }): React.JSX.Element {
+export function useConductorStep(onDone: () => void): ConductorStepParts {
   const tree = useStore((s) => s.tree)
   const projects = folderProjects(tree)
   const first = projects[0] ?? null
@@ -43,54 +58,40 @@ export function ConductorStep({ onDone }: { onDone: () => void }): React.JSX.Ele
     }
   }
 
-  return (
-    <div className="onboarding">
-      <div className="onboarding-card conductor-card" data-testid="onboarding-conductor">
-        <div className="cs-grid">
-          <div className="cs-text">
-            <p className="onboarding-sub">Step 3 of 4 · The Conductor</p>
-            <ConductorWords title />
-            <div className="cs-actions">
-              {first ? (
-                <button
-                  className="onboarding-continue"
-                  onClick={() => finish(first.id)}
-                  data-testid="onboarding-conductor-start"
-                >
-                  Start a Conductor for {first.name}
-                </button>
-              ) : (
-                <button
-                  className="onboarding-continue"
-                  onClick={() => void pick()}
-                  disabled={busy}
-                  data-testid="onboarding-conductor-pick"
-                >
-                  {busy ? 'Choosing a folder…' : 'Pick a folder to start'}
-                </button>
-              )}
-              {first && (
-                <button className="cs-quiet" onClick={() => void pick()} disabled={busy}>
-                  Another folder…
-                </button>
-              )}
-              <button
-                className="cs-quiet"
-                onClick={() => finish()}
-                data-testid="onboarding-conductor-later"
-              >
-                Later
-              </button>
-            </div>
-            {err && <p className="cs-err">{err}</p>}
-            <p className="cs-later-note">
-              Later, it is in the sidebar’s Conductor section, or press <kbd>⌘K</kbd> and type
-              “Start Conductor”.
-            </p>
-          </div>
-          <ConductorPicture />
-        </div>
-      </div>
+  const body = (
+    <div className="ob-text" data-testid="onboarding-conductor">
+      <p className="ob-kicker">The Conductor</p>
+      <h1>{CONDUCTOR_HEADLINE}</h1>
+      <p className="ob-lede">
+        One chat per project. You describe the goal; it starts agents that build it side by side and
+        asks you only what needs you.
+      </p>
+      {err && <p className="cs-err">{err}</p>}
+      <p className="ob-note">
+        {first
+          ? `Start it for ${first.name}, or skip: it waits in the sidebar, and ⌘K “Start Conductor” starts one later.`
+          : 'Choose the project it should run, or skip: it waits in the sidebar, and ⌘K “Start Conductor” starts one later.'}
+      </p>
     </div>
   )
+
+  return {
+    body,
+    primary: first
+      ? {
+          label: `Start a Conductor for ${first.name}`,
+          onClick: () => finish(first.id),
+          testId: 'onboarding-conductor-start'
+        }
+      : {
+          label: busy ? 'Choosing a folder…' : 'Choose a project folder…',
+          onClick: () => void pick(),
+          disabled: busy,
+          testId: 'onboarding-conductor-pick'
+        },
+    secondary: first
+      ? { label: 'Another folder…', onClick: () => void pick(), disabled: busy }
+      : null,
+    skip: () => finish()
+  }
 }

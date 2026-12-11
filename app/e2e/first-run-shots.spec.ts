@@ -97,32 +97,15 @@ test('first run: onboarding and the first screen, light and dark', async () => {
     await page.getByRole('button', { name: 'Check again' }).click()
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
 
-    const tour = page.getByRole('dialog', { name: 'How Superagent works' })
-    if (await tour.isVisible({ timeout: 8000 }).catch(() => false)) {
-      await page.waitForTimeout(1200)
-      await shoot(app, page, '2-tour')
-      await tour.getByRole('button', { name: 'Skip', exact: true }).click()
-    }
-    const choices = page.getByRole('heading', { name: 'How should it behave?' })
-    if (await choices.isVisible({ timeout: 8000 }).catch(() => false)) {
-      await shoot(app, page, '3-choices')
-      await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    }
-    // Any step between the choices and the connections (the Conductor's, after this change).
+    // Setting up is two steps; the second is the Conductor.
     const conductor = page.getByTestId('onboarding-conductor')
-    if (await conductor.isVisible({ timeout: 4000 }).catch(() => false)) {
-      await page.waitForTimeout(1200)
-      await shoot(app, page, '4-conductor')
-      await page.getByTestId('onboarding-conductor-later').click()
-    }
-    await expect(page.getByRole('heading', { name: 'Connect your apps' })).toBeVisible({
-      timeout: 15_000
-    })
-    await shoot(app, page, '5-connections')
-    await page.getByRole('button', { name: 'Continue to Superagent' }).click()
+    await expect(conductor).toBeVisible({ timeout: 8000 })
+    await page.waitForTimeout(1200)
+    await shoot(app, page, '2-conductor')
+    await page.getByTestId('onboarding-skip').click()
     await expect(page.locator('.sidebar')).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1500)
-    await shoot(app, page, '6-first-screen')
+    await shoot(app, page, '3-first-screen')
   } finally {
     await app.close().catch(() => {})
     rmSync(data, { recursive: true, force: true })

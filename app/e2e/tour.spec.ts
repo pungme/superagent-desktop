@@ -70,7 +70,6 @@ test('it is shown again from Settings, one scene at a time, and ends where you w
     ['It tells you when it needs you.', false, 6],
     ['Answer from your phone.', false, 3],
     ['Jobs that run on a schedule.', false, 4.5],
-    ['Ask from any app.', true, 10],
     ['It can use your Mac, if you let it.', true, 6.3],
     ['Keys worth knowing.', false, 0]
   ]
@@ -80,7 +79,7 @@ test('it is shown again from Settings, one scene at a time, and ends where you w
     await expect(tour.getByRole('tab', { selected: true })).toHaveAccessibleName(title)
     if (title === 'Keys worth knowing.') {
       // The last page is a list, not a scene: the menu's own shortcuts.
-      await expect(tour.locator('.tour-key')).toHaveCount(10)
+      await expect(tour.locator('.tour-key')).toHaveCount(9)
       await expect(tour.locator('.tour-key', { hasText: 'Search everything' })).toContainText('K')
     } else if (await tour.locator('.tour-frame .gfx').count()) {
       // The website's drawing of the window: drawn, scaled to the frame, and playing.
@@ -118,26 +117,23 @@ test('it is shown again from Settings, one scene at a time, and ends where you w
   await expect(window.locator('.sidebar')).toBeVisible()
 })
 
-test('the keys work, the dot can be turned on on its own slide, and Esc leaves', async () => {
+test('the keys work, the dot is not in it, and Esc leaves', async () => {
   await window.evaluate(() => window.dispatchEvent(new CustomEvent('cove:replay-tour')))
   const tour = window.getByRole('dialog', { name: 'How Superagent works' })
   await expect(tour.getByRole('heading', { name: 'Every chat in one list.' })).toBeVisible()
   for (let i = 0; i < 7; i++) await window.keyboard.press('ArrowRight')
-  await expect(tour.getByRole('heading', { name: 'Ask from any app.' })).toBeVisible()
-  // Only this slide has the switch, and it says what the app has.
-  const keep = tour.getByLabel('Show the dot on my screen')
-  // Off until turned on; the switch here is one place to do that.
-  await expect(keep).not.toBeChecked()
-  await keep.check()
-  expect(await window.evaluate(() => window.cove.dotEnabled())).toBe(true)
-  await keep.uncheck()
-  expect(await window.evaluate(() => window.cove.dotEnabled())).toBe(false)
+  await expect(
+    tour.getByRole('heading', { name: 'It can use your Mac, if you let it.' })
+  ).toBeVisible()
   await window.keyboard.press('ArrowLeft')
   await expect(tour.getByRole('heading', { name: 'Jobs that run on a schedule.' })).toBeVisible()
+  // The dot (Option Space) is a Settings switch, not part of the tour.
   await expect(tour.getByLabel('Show the dot on my screen')).toHaveCount(0)
+  await expect(tour.getByRole('tab', { name: 'Ask from any app.' })).toHaveCount(0)
   // A dot of the row goes straight to its scene.
   await tour.getByRole('tab', { name: 'Keys worth knowing.' }).click()
   await expect(tour.getByRole('button', { name: 'Get started' })).toBeVisible()
+  await expect(tour.locator('.tour-key', { hasText: 'The dot' })).toHaveCount(0)
   await window.keyboard.press('Escape')
   await expect(tour).toHaveCount(0)
 })

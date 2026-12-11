@@ -40,6 +40,22 @@ stable is a plain version. If a long-lived branch is ever needed again, cut
 from it with `gh workflow run release.yml --ref <branch>` (pushes to other
 branches do not start a release); the script tags the commit it built.
 
+## Setting up (onboarding, 2026-12-11)
+
+"remove dot from onboard", "i should be able to skip", "onboard is way too long", "it should stay steady".
+Two steps in ONE fixed frame (`components/Onboarding.tsx`, `onboarding-frame.css`): 1 Your agents (Claude Code,
+Codex, Antigravity/Gemini with their real state from `envDetect`, Install / Sign in in place; ALWAYS shown, even
+when one is connected), 2 The Conductor (`useConductorStep` in OnboardingConductor.tsx: start it for the first
+project or choose a folder). The frame's size and place depend only on the window; header (step, Skip setup) and
+footer (dots, Skip, secondary, primary) are the same elements on every step. One picture, `OnboardingExample`,
+stays mounted and lights up the step's part (`data-focus`); the words cross-fade (old out 130 ms, new in after).
+Return = the primary (not on a focused control, never on key repeat), Esc = Skip; focus is dropped on a step
+change so a second Return cannot press the next step's button. Gone from setting up, reachable in place: the tour
+(Settings → About, no dot slide), lid / computer use (Settings; computer use asks on first use), the dot
+(Settings only), Apple Mail (the in-app `connections-offer` line, `cove.connectionsOffered` is no longer set by
+setting up). e2e `onboarding-frame.spec.ts` (frame and footer measured per step at 1440x900 and 800x500, the
+picture's element across the change, per-frame opacities; ONB_SHOTS=<dir>, ONB_REAL=1 for the Mac's real agents).
+
 ## The dot
 
 `src/main/dot.ts` is a second window: a frameless, transparent, always-on-top

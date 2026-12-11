@@ -9,7 +9,7 @@ import './gfx.generated.css'
  * How Superagent works, shown rather than told. What happens in the window is
  * one of the website's animated drawings of the app (gfx.generated.js, taken
  * from docs/index.html by scripts/sync-tour-gfx.mjs); what happens outside it
- * (a notification, the phone, the dot, the Mac) is a small moving scene. Part
+ * (a notification, the phone, the Mac) is a small moving scene. Part
  * of setting up, and there to be played again from Settings.
  */
 
@@ -98,73 +98,6 @@ function KnockScene(): React.JSX.Element {
         </span>
         <span className="d7-app" />
         <span className="d7-app" />
-      </div>
-    </div>
-  )
-}
-
-function DotScene(): React.JSX.Element {
-  return (
-    <div className="d7-desk">
-      <div className="dq-win d9-other">
-        <Lights title="invoice.tsx — editor" />
-        <div className="dq-code">
-          <Lines
-            widths={[[38, 'dk'], 64, 52, 70, [30, 'dk'], 58, 44, 66, 36, [48, 'dk'], 61, 40]}
-          />
-        </div>
-      </div>
-      <div className="dq-win d9-sa">
-        <Lights title="Superagent" />
-        <div className="d9-body">
-          <div className="d9-side">
-            <div className="d9-grp">Projects</div>
-            <div className="d9-row proj">wepush</div>
-            <div className="d9-row sub on">e2e test and harness</div>
-            <div className="d9-row sub">Slow loads on the feed</div>
-            <div className="d9-row proj">wepush-portal</div>
-            <div className="d9-row sub">Pricing page copy</div>
-          </div>
-          <div className="d9-chat">
-            <div className="d9-ttl">
-              e2e test and harness<small>wepush · 2 days ago</small>
-            </div>
-            <div className="d9-msg">Add a harness so the checkout flow runs headless.</div>
-            <div className="d9-reply">
-              Done. <code>npm run e2e</code> now boots the app with a seeded shop and runs 14 flows.
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="dq-panel d9-panel">
-        <div className="dq-in">
-          In <span className="dq-chip">Computer ▾</span>
-        </div>
-        <div className="d9-q">
-          <span>go to the wepush chat about e2e testing</span>
-        </div>
-        <div className="dq-step d9-s1">
-          <i />
-          Looking for the chat · e2e testing wepush
-        </div>
-        <div className="dq-step d9-s2">
-          <i />
-          Opening it
-        </div>
-        <div className="dq-ans d9-ans">
-          You’re now in <b>e2e test and harness</b>, in wepush.
-        </div>
-        <div className="dq-foot d9-foot">
-          <span>Open in Superagent ↗</span>
-          <span>Clear</span>
-        </div>
-      </div>
-      <div className="d9-keys">
-        <kbd>⌥</kbd>
-        <kbd>Space</kbd>
-      </div>
-      <div className="dq-tile d9-tile">
-        <i />
       </div>
     </div>
   )
@@ -305,7 +238,6 @@ const KEYS: [string, string[]][] = [
   ['Close the tab', ['⌘', 'W']],
   ['Settings', ['⌘', ',']],
   ['Show Superagent', ['⌃', '⌥', 'S']],
-  ['The dot', ['⌥', 'Space']],
   ['Talk to it', ['⌃', '⌥', 'V']],
   ['Stop using your Mac', ['⌥', 'Esc']],
   ['Zoom in', ['⌘', '+']]
@@ -390,19 +322,6 @@ const TOUR_SLIDES: Slide[] = [
     gfx: 'routines'
   },
   {
-    id: 'dot',
-    kicker: 'The dot',
-    beta: true,
-    title: 'Ask from any app.',
-    text: (
-      <>
-        Press <kbd>⌥ Space</kbd> and type, or <kbd>⌃⌥ V</kbd> and speak: a question, a job, or “go
-        to my chat about e2e tests”. It works with the window closed.
-      </>
-    ),
-    scene: DotScene
-  },
-  {
     id: 'computer',
     kicker: 'Computer use',
     beta: true,
@@ -460,13 +379,6 @@ export function Tour({ onDone }: { onDone: () => void }): React.JSX.Element {
     ro.observe(el)
     return () => ro.disconnect()
   }, [at])
-  // The dot's own slide carries its switch: whether to keep it is decided
-  // while looking at what it is.
-  const [dotOn, setDotOn] = useState(false)
-  useEffect(() => {
-    void window.cove.dotEnabled?.().then((on) => setDotOn(!!on))
-  }, [])
-
   const finish = (): void => {
     localStorage.setItem(TOUR_SEEN_KEY, '1')
     onDone()
@@ -523,21 +435,7 @@ export function Tour({ onDone }: { onDone: () => void }): React.JSX.Element {
         </div>
         {/* One row under the words: the slide's own switch, where you are, the way on. */}
         <div className="tour-foot">
-          <div className="tour-extra">
-            {slide.id === 'dot' && (
-              <label className="tour-switch">
-                <input
-                  type="checkbox"
-                  checked={dotOn}
-                  onChange={(e) => {
-                    setDotOn(e.target.checked)
-                    void window.cove.setDotEnabled(e.target.checked).then(setDotOn)
-                  }}
-                />{' '}
-                Show the dot on my screen
-              </label>
-            )}
-          </div>
+          <div className="tour-extra"></div>
           <div className="tour-dots" role="tablist" aria-label="Slides">
             {TOUR_SLIDES.map((s, i) => (
               <button
