@@ -1,21 +1,56 @@
-/* Settings → Conductor → Conductors (ConductorProjects.tsx). */
+/* Settings → Conductor: the rail of Conductors and the side-by-side rules (ConductorRules.tsx). */
+.cset-intro {
+  margin: 0 2px 18px;
+  max-width: 760px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.cset-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+.cset-layout.solo {
+  grid-template-columns: minmax(0, 620px);
+}
+.cset-rail {
+  grid-column: 1 / -1;
+}
+.cset-rail .settings-group-label {
+  display: block;
+  margin: 2px 2px 8px;
+  line-height: 20px;
+}
 .cprj {
   display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 6px;
 }
 .cprj-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
   min-width: 0;
-  padding: 8px 10px 8px 14px;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
   font-size: 13px;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
 }
-.cprj-row + .cprj-row {
-  border-top: 1px solid var(--border);
+.cprj-row:hover {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+.cprj-row.active {
+  background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border-color: color-mix(in srgb, var(--text-primary) 35%, transparent);
 }
 .cprj-name {
   flex: 1;
@@ -24,11 +59,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 550;
-  color: var(--text-primary);
 }
 .cprj-count {
   flex: none;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -46,36 +80,38 @@
 .cprj-btn:hover {
   background: var(--bg-hover, rgba(127, 127, 127, 0.1));
 }
-.cprj-note {
-  margin: 8px 2px 0;
-  font-size: 12px;
+.cprj-empty {
+  margin: 0 2px 14px;
+  font-size: 13px;
   line-height: 1.5;
+  color: var(--text-secondary);
+}
+.settings-account-popover button small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11.5px;
+  font-weight: 400;
   color: var(--text-tertiary);
 }
-.cprj-empty {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+.cprj-row + .cprj-row {
+  border-top: 0;
 }
-.cset-hint,
-.cset-intro {
-  margin: 0 2px 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-.cset-intro {
-  margin-bottom: 4px;
-}
-.cprj .settings-account-popover {
+.crules-head-actions .settings-account-popover {
   white-space: nowrap;
 }
-.cprj-empty {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-secondary);
+
+.cset-bottom {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 18px;
+  align-items: start;
 }
-.cprj-loading {
-  height: 40px;
+
+/* Not enough room for two lists side by side: they stack. */
+@container settings-content (max-width: 760px) {
+  .cset-layout,
+  .cset-layout.solo,
+  .cset-bottom {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

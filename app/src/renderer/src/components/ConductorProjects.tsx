@@ -1,76 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { askRemoveConductor } from '../lib/remove-conductor'
-import { openConductor } from '../lib/open-conductor'
-import './conductor-projects.css'
 
 /**
- * Settings → Conductor → Your Conductors: every project with a Conductor, with its agent count and
- * an Open. A quiet ⋯ holds "Remove Conductor from <project>…" (the same confirm sheet as the sidebar
- * card's menu; it only stops the manager, the project, its chats and its agents stay). Follows
- * changes live.
+ * The ⋯ beside a Conductor's name in Settings → Conductor: Remove Conductor from <project>…, the same
+ * confirm sheet as the sidebar card's menu. It only stops the manager; the project, its chats and its
+ * agents stay.
  */
-export function ConductorProjects({ onOpen }: { onOpen?: () => void }): React.JSX.Element {
-  const [rows, setRows] = useState<{ workspaceId: string; name: string; total: number }[] | null>(
-    null
-  )
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .conductorOverview()
-        .then(
-          (r) =>
-            alive &&
-            setRows(r.map(({ workspaceId, name, total }) => ({ workspaceId, name, total })))
-        )
-        .catch(() => alive && setRows([]))
-    }
-    load()
-    const off = window.cove.onConductorChanged(load)
-    return () => {
-      alive = false
-      off()
-    }
-  }, [])
-  if (!rows) return <div className="cprj-loading" />
-  if (rows.length === 0)
-    return (
-      <p className="cprj-empty" data-testid="conductor-projects-empty">
-        No project has a Conductor yet. To start one, right-click a project in the sidebar and
-        choose Start Conductor.
-      </p>
-    )
-  return (
-    <>
-      <div className="cprj" data-testid="conductor-projects">
-        {rows.map((r) => (
-          <div key={r.workspaceId} className="cprj-row" data-ws={r.workspaceId}>
-            <span className="cprj-name">{r.name}</span>
-            <span className="cprj-count">
-              {r.total} {r.total === 1 ? 'agent' : 'agents'}
-            </span>
-            <button
-              className="cprj-btn"
-              onClick={() => {
-                onOpen?.()
-                void openConductor(r.workspaceId)
-              }}
-            >
-              Open
-            </button>
-            <RowMenu name={r.name} onRemove={() => askRemoveConductor(r.workspaceId)} />
-          </div>
-        ))}
-      </div>
-      <p className="cprj-note">
-        Removing a Conductor only takes away the manager. The project, its chats and its agents
-        stay.
-      </p>
-    </>
-  )
-}
-
-function RowMenu({ name, onRemove }: { name: string; onRemove: () => void }): React.JSX.Element {
+export function RowMenu({
+  name,
+  onRemove
+}: {
+  name: string
+  onRemove: () => void
+}): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
@@ -119,7 +60,8 @@ function RowMenu({ name, onRemove }: { name: string; onRemove: () => void }): Re
               onRemove()
             }}
           >
-            Remove Conductor from {name}…
+            <span>Remove Conductor from {name}…</span>
+            <small>The project, its chats and its agents stay.</small>
           </button>
         </div>
       )}

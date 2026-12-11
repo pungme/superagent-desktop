@@ -7,37 +7,41 @@ import {
   touchesSafety,
   type ConductorRule
 } from '../../../shared/conductor-rules'
+import { askRemoveConductor } from '../lib/remove-conductor'
+import { openConductor } from '../lib/open-conductor'
+import { RowMenu } from './ConductorProjects'
 import '../assets/conductor-rules.css'
+import './conductor-projects.css'
 
 /**
- * Settings → Conductor → Rules: short plain-language rules for how the Conductor works, global
- * and per project (a project's win over the global ones). Edit in place, drag or the … menu to
- * reorder, a switch to pause one, delete with Undo. The Conductor changes them too when the person
- * tells it to in chat; the list follows live (`conductor:rules-changed`).
+ * Settings → Conductor: the Conductors and their rules on one screen. A rail lists the Conductors;
+ * beside it the rules for every project and the rules of the project picked in the rail sit side by
+ * side (a project's win over the global ones). Edit in place, drag or the … menu to reorder, a
+ * switch to pause one, delete with Undo. The Conductor changes them too when the person tells it to
+ * in chat; the list follows live (`conductor:rules-changed`, `conductor:changed`).
  */
 export function ConductorRules({
-  activeWorkspaceId
+  activeWorkspaceId,
+  onOpen
 }: {
   activeWorkspaceId?: string | null
+  onOpen?: () => void
 }): React.JSX.Element {
   const [rules, setRules] = useState<ConductorRule[] | null>(null)
-  const [projects, setProjects] = useState<{ id: string; name: string; conductor: boolean }[]>([])
-  const [extra, setExtra] = useState<string[]>([])
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [overview, setOverview] = useState<{ workspaceId: string; total: number }[] | null>(null)
+  const [picked, setPicked] = useState<string | null>(null)
   const [undo, setUndo] = useState<ConductorRule | null>(null)
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const load = useCallback(async () => {
-    const [all, tree, overview] = await Promise.all([
+    const [all, tree, ov] = await Promise.all([
       window.cove.conductorRules(),
       window.cove.storeTree(),
       window.cove.conductorOverview().catch(() => [])
     ])
-    const withConductor = new Set(overview.map((o) => o.workspaceId))
-    setProjects(
-      tree
-        .flatMap((g) => g.workspaces)
-        .map((w) => ({ id: w.id, name: w.name, conductor: withConductor.has(w.id) }))
-    )
+    setProjects(tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name })))
+    setOverview(ov.map(({ workspaceId, total }) => ({ workspaceId, total })))
     setRules(all)
   }, [])
 
@@ -45,9 +49,11 @@ export function ConductorRules({
     // First read on the next tick (not inside the effect's own run), then on every change.
     const first = setTimeout(() => void load(), 0)
     const off = window.cove.onConductorRulesChanged(() => void load())
+    const offC = window.cove.onConductorChanged(() => void load())
     return () => {
       clearTimeout(first)
       off()
+      offC()
     }
   }, [load])
   useEffect(() => () => void (undoTimer.current && clearTimeout(undoTimer.current)), [])
@@ -63,15 +69,26 @@ export function ConductorRules({
     undoTimer.current = setTimeout(() => setUndo(null), 8000)
   }
 
-  if (!rules) return <div className="crules-loading" />
+  if (!rules || !overview) return <div className="crules-loading" />
 
   const inScope = (scope: string): ConductorRule[] => rules.filter((r) => r.scope === scope)
-  // A project gets its own list when it has rules, a Conductor, is the one open, or was just added.
-  const shown = projects.filter(
-    (p) => inScope(p.id).length > 0 || p.id === activeWorkspaceId || extra.includes(p.id)
-  )
-  const others = projects.filter((p) => !shown.includes(p))
+  const nameOf = (id: string): string => projects.find((p) => p.id === id)?.name ?? 'This project'
+  // The rail: every project with a Conductor, in the person's order, then a project that has rules
+  // of its own but no Conductor.
+  const rail = [
+    ...overview.map((o) => ({
+      id: o.workspaceId,
+      name: nameOf(o.workspaceId),
+      total: o.total as number | null
+    })),
+    ...projects
+      .filter((p) => !overview.some((o) => o.workspaceId === p.id) && inScope(p.id).length > 0)
+      .map((p) => ({ id: p.id, name: p.name, total: null as number | null }))
+  ]
+  const sel =
+    rail.find((r) => r.id === picked) ?? rail.find((r) => r.id === activeWorkspaceId) ?? rail[0]
   const none = rules.length === 0
+  const global = inScope(GLOBAL_SCOPE)
 
   return (
     <div className="crules" data-testid="conductor-rules">
@@ -88,56 +105,86 @@ export function ConductorRules({
         </svg>
         <span>{SAFETY_FLOOR_UI}</span>
       </div>
-
-      <RuleList
-        title="For every project"
-        note="Every Conductor follows these"
-        scope={GLOBAL_SCOPE}
-        rules={inScope(GLOBAL_SCOPE)}
-        examples={none ? EXAMPLE_RULES : undefined}
-        onAct={act}
-        onRemove={remove}
-      />
-      {(shown.length > 0 || others.length > 0) && (
-        <div className="crules-projects" data-testid="conductor-rules-projects">
-          <div className="crules-sub">
-            <span className="settings-group-label">For one project only</span>
-            <p>
-              These apply to that project&rsquo;s Conductor, on top of the rules above. If the two
-              disagree, the project&rsquo;s rule wins.
-            </p>
-          </div>
-          {shown.map((p) => (
-            <RuleList
-              key={p.id}
-              title={p.name}
-              scope={p.id}
-              rules={inScope(p.id)}
-              onAct={act}
-              onRemove={remove}
-            />
-          ))}
-          {others.length > 0 && (
-            <label className="crules-more">
-              <span>
-                {shown.length ? 'Add rules for another project' : 'Add rules for a project'}
-              </span>
-              <select
-                value=""
-                onChange={(e) => e.target.value && setExtra((x) => [...x, e.target.value])}
-                data-testid="conductor-rules-project"
-              >
-                <option value="">Choose a project…</option>
-                {others.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
+      {rail.length === 0 && (
+        <p className="cprj-empty" data-testid="conductor-projects-empty">
+          No project has a Conductor yet. To start one, right-click a project in the sidebar and
+          choose Start Conductor.
+        </p>
       )}
+
+      <div className={`cset-layout${sel ? '' : ' solo'}`}>
+        {rail.length > 0 && (
+          <nav className="cset-rail" data-testid="conductor-projects" aria-label="Conductors">
+            <span className="settings-group-label">Your Conductors</span>
+            <div className="cprj">
+              {rail.map((r) => (
+                <button
+                  key={r.id}
+                  className={`cprj-row${r.id === sel?.id ? ' active' : ''}`}
+                  data-ws={r.id}
+                  aria-current={r.id === sel?.id}
+                  onClick={() => setPicked(r.id)}
+                >
+                  <span className="cprj-name">{r.name}</span>
+                  <span className="cprj-count">
+                    {r.total === null
+                      ? 'no Conductor'
+                      : `${r.total} ${r.total === 1 ? 'agent' : 'agents'}`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </nav>
+        )}
+
+        <RuleList
+          head={<PaneHead title="Every project" sub="Every Conductor follows these" />}
+          label="every project"
+          scope={GLOBAL_SCOPE}
+          rules={global}
+          examples={none ? EXAMPLE_RULES : undefined}
+          onAct={act}
+          onRemove={remove}
+        />
+
+        {sel && (
+          <RuleList
+            key={sel.id}
+            head={
+              <PaneHead
+                title={sel.name}
+                sub={
+                  sel.total === null
+                    ? 'No Conductor. These wait until it has one.'
+                    : 'Only this project. Wins over the rules for every project.'
+                }
+              >
+                {sel.total !== null && (
+                  <>
+                    <button
+                      className="cprj-btn"
+                      data-testid="conductor-projects-open"
+                      onClick={() => {
+                        onOpen?.()
+                        void openConductor(sel.id)
+                      }}
+                    >
+                      Open
+                    </button>
+                    <RowMenu name={sel.name} onRemove={() => askRemoveConductor(sel.id)} />
+                  </>
+                )}
+              </PaneHead>
+            }
+            label={sel.name}
+            scope={sel.id}
+            rules={inScope(sel.id)}
+            onAct={act}
+            onRemove={remove}
+          />
+        )}
+      </div>
+
       <p className="crules-foot">
         You can also just tell a Conductor in its chat: “from now on, always…” or “drop the rule
         about…”. It changes this list and tells you in one line.
@@ -161,19 +208,39 @@ export function ConductorRules({
   )
 }
 
+function PaneHead({
+  title,
+  sub,
+  children
+}: {
+  title: string
+  sub: string
+  children?: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <>
+      <div className="crules-head-text">
+        <span className="crules-proj-name">{title}</span>
+        <span className="crules-group-note">{sub}</span>
+      </div>
+      {children && <div className="crules-head-actions">{children}</div>}
+    </>
+  )
+}
+
 type Act = (a: Parameters<typeof window.cove.conductorRuleAction>[0]) => Promise<void>
 
 function RuleList({
-  title,
-  note,
+  head,
+  label,
   scope,
   rules,
   examples,
   onAct,
   onRemove
 }: {
-  title: string
-  note?: string
+  head: React.ReactNode
+  label: string
   scope: string
   rules: ConductorRule[]
   examples?: string[]
@@ -205,12 +272,7 @@ function RuleList({
 
   return (
     <section className="crules-group" data-scope={scope || 'global'}>
-      <div className="crules-group-head">
-        <span className={scope === GLOBAL_SCOPE ? 'settings-group-label' : 'crules-proj-name'}>
-          {title}
-        </span>
-        {note && <span className="crules-group-note">{note}</span>}
-      </div>
+      <div className="crules-group-head">{head}</div>
       <div className="crules-card">
         {rules.map((r, i) => (
           <RuleRow
@@ -253,7 +315,7 @@ function RuleList({
               rules.length ? 'Add a rule' : 'Add a rule, like “always ask before merging”'
             }
             onChange={(e) => setDraft(e.target.value)}
-            aria-label={`Add a rule for ${title}`}
+            aria-label={`Add a rule for ${label}`}
             data-testid="conductor-rules-add"
           />
           {draft.trim() && (

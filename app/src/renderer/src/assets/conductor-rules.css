@@ -269,26 +269,32 @@
   cursor: pointer;
 }
 
-/* Per-project rules sit in their own block, apart from the all-projects list. */
-.crules-projects {
+/* A rules card's head: a title and what it is for, with Open and ⋯ beside the project's name. */
+.crules-group-head {
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: 6px;
+}
+.crules-head-text {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 8px;
-  padding-top: 4px;
-}
-.crules-sub p {
-  margin: 0 2px 10px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+  min-width: 0;
+  gap: 1px;
 }
 .crules-proj-name {
-  margin: 12px 2px 8px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.crules-more {
-  margin-top: 12px;
+.crules-head-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.crules-safety {
+  margin-bottom: 16px;
 }

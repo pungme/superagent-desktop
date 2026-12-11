@@ -47,7 +47,7 @@ async function open(data: string): Promise<{ page: Page; close: () => Promise<vo
   })
   await app.evaluate(({ BrowserWindow }) => {
     const w = BrowserWindow.getAllWindows()[0]
-    w.setSize(1440, 1500)
+    w.setSize(1440, 900)
     w.webContents.setZoomFactor(1)
   })
   await page.reload()
@@ -88,6 +88,11 @@ test('real data: Settings → Conductor with every Conductor and several rules',
     })
     await page.waitForTimeout(1200)
     await shoot(page, 'real-rules')
+    await page.locator('.cprj-row').nth(1).click()
+    await page.waitForTimeout(300)
+    await shoot(page, 'real-rules-second')
+    await page.locator('.cprj-row').nth(0).click()
+    await page.waitForTimeout(300)
     // The ⋯ menu names what it removes, and the sheet still confirms.
     await page.getByTestId('conductor-projects-more').first().click()
     await expect(page.getByTestId('conductor-projects-remove')).toContainText(

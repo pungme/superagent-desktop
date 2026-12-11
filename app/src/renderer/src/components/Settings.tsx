@@ -45,7 +45,6 @@ import type { IconPlace } from '../app-icon'
 import { PhoneSettings } from './PhoneSettings'
 import { CleanupPreview, DaysSelect, FolderSelect, FoldersLine } from './ConductorCleanup'
 import { ConductorRules } from './ConductorRules'
-import { ConductorProjects } from './ConductorProjects'
 import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
 import {
@@ -1624,7 +1623,7 @@ function fmtBytes(b: number): string {
 
 /** Sections that are data to look at, not settings to read: they grow with the window (to
  *  ~1160px) and lay their sections side by side (2026-12-08, "we waste a lot of space"). */
-const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics'])
+const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics', 'conductor'])
 
 export function Settings({
   onClose,
@@ -2637,23 +2636,23 @@ export function Settings({
           )}
 
           {section === 'conductor' && (
-            <section className="settings-section">
+            <section className="settings-section settings-conductor">
               <p className="cset-intro">
-                A Conductor is the manager of one project. It starts agents, checks on them and only
-                comes to you when it needs a decision.
+                A Conductor is the manager of one project: it starts agents, checks on them and only
+                comes to you when it needs a decision. A rule is a short sentence a Conductor
+                follows, like &ldquo;always ask before merging&rdquo;. Switch one off to pause it,
+                or click it to edit.
               </p>
-              <GroupLabel>Your Conductors</GroupLabel>
-              <p className="cset-hint">One per project. Open one to talk to it.</p>
-              <ConductorProjects onOpen={onClose} />
-              <GroupLabel>Rules</GroupLabel>
-              <p className="cset-hint">
-                A rule is a short sentence a Conductor follows, like &ldquo;always ask before
-                merging&rdquo;. Switch one off to pause it, or click it to edit.
-              </p>
-              <ConductorRules activeWorkspaceId={skillsProject?.id} />
-              <ConductorSelfAnswerSetting />
-              <GroupLabel>Finished agents</GroupLabel>
-              <ConductorCleanupSetting />
+              <ConductorRules activeWorkspaceId={skillsProject?.id} onOpen={onClose} />
+              <div className="cset-bottom">
+                <div>
+                  <ConductorSelfAnswerSetting />
+                </div>
+                <div>
+                  <GroupLabel>Finished agents</GroupLabel>
+                  <ConductorCleanupSetting />
+                </div>
+              </div>
             </section>
           )}
 

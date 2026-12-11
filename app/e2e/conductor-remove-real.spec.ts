@@ -322,14 +322,15 @@ test('real data: remove a Conductor with running agents, then undo', async () =>
     await page.waitForTimeout(1200)
     await shot(page, '5-undone')
 
-    // 6. Settings → Conductor lists every Conductor with Open and a ⋯ menu holding Remove Conductor from ….
+    // 6. Settings → Conductor lists every Conductor as a rail; the picked one has Open and a ⋯ menu holding Remove Conductor from ….
     await page.evaluate(() =>
       window.dispatchEvent(
         new CustomEvent('cove:open-settings', { detail: { section: 'conductor' } })
       )
     )
     await expect(page.getByTestId('conductor-projects')).toBeVisible()
-    await expect(page.getByTestId('conductor-projects-more')).toHaveCount(before.length)
+    await expect(page.locator('.cprj-row')).toHaveCount(before.length)
+    await expect(page.getByTestId('conductor-projects-more')).toHaveCount(1)
     await shot(page, '6-settings')
     await page.keyboard.press('Escape')
     await page.waitForTimeout(500)
