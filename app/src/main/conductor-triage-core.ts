@@ -10,7 +10,7 @@ import {
   readlink,
   writeFile
 } from 'fs/promises'
-import { basename, dirname, join, resolve } from 'path'
+import { basename, dirname, join, resolve, isAbsolute } from 'path'
 import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
@@ -148,7 +148,7 @@ interface Found {
 class CannotSave extends Error {}
 
 const safeRel = (rel: string): boolean =>
-  !!rel && !rel.startsWith('/') && !rel.split('/').includes('..')
+  !!rel && !rel.startsWith('/') && !isAbsolute(rel) && !rel.split(/[\\/]/).includes('..')
 
 const hasSegment = (rel: string, seg: string): boolean => rel.split('/').includes(seg)
 

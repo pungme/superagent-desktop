@@ -2,7 +2,7 @@ import { linkPathAsync } from './platform-shell'
 import { execFile } from 'child_process'
 import { existsSync, lstatSync, readdirSync } from 'fs'
 import { copyFile, mkdir, readlink, rename, rm, writeFile, readFile } from 'fs/promises'
-import { basename, dirname, join, resolve, sep } from 'path'
+import { basename, dirname, join, resolve, sep, isAbsolute } from 'path'
 import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
@@ -105,7 +105,7 @@ async function gitDir(path: string): Promise<string | null> {
   const r = await git(path, ['rev-parse', '--git-dir'])
   if (r.code !== 0) return null
   const d = r.out.trim()
-  return d.startsWith('/') ? d : join(path, d)
+  return isAbsolute(d) ? d : join(path, d)
 }
 
 async function look(path: string): Promise<Look> {
@@ -154,7 +154,7 @@ async function look(path: string): Promise<Look> {
 }
 
 const safeRel = (rel: string): boolean =>
-  !!rel && !rel.startsWith('/') && !rel.split('/').includes('..')
+  !!rel && !rel.startsWith('/') && !isAbsolute(rel) && !rel.split(/[\\/]/).includes('..')
 
 async function sameFile(a: string, b: string): Promise<boolean> {
   try {

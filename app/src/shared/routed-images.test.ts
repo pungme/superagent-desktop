@@ -43,3 +43,14 @@ describe('routed images', () => {
     expect(imageMediaType('/a/b.webp')).toBe('image/webp')
   })
 })
+
+describe('Windows paths', () => {
+  it('finds a pasted picture under AppData and keeps .. out', async () => {
+    const { pastedImagePaths, isRoutableImagePath } = await import('./routed-images')
+    const p = 'C:\\Users\\a\\AppData\\Local\\Temp\\superagent-pasted\\paste-1.png'
+    expect(pastedImagePaths(`look at ${p}, read it`)).toEqual([p])
+    expect(isRoutableImagePath(p)).toBe(true)
+    expect(isRoutableImagePath('C:\\x\\..\\y.png')).toBe(false)
+    expect(isRoutableImagePath('relative\\y.png')).toBe(false)
+  })
+})

@@ -12,7 +12,9 @@ on:
 
 concurrency:
   group: windows-${{ github.ref }}
-  cancel-in-progress: true
+  # Let a running check finish: agents push to main often, and cancelling would
+  # mean no run ever completes. GitHub keeps only the newest one waiting.
+  cancel-in-progress: false
 
 jobs:
   windows:

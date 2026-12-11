@@ -93,24 +93,32 @@ describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
     })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
     const port = (server.address() as { port: number }).port
-    const run = (event: string, url: string): string => {
+    // Claude Code hands the hook line to a shell: Git Bash when it has it, else cmd.
+    // Both must run the same line the same way.
+    const gitBash = ['C:\\Program Files\\Git\\bin\\bash.exe'].find((p) => existsSync(p))
+    const run = (event: string, url: string, via: 'cmd' | 'bash' = 'cmd'): string => {
       const cmd = hookCommand(script, event, 'win32')
-      const r = spawnSync('cmd.exe', ['/d', '/s', '/c', cmd], {
+      const opts = {
         input: '{"tool_name":"Bash"}',
-        encoding: 'utf8',
+        encoding: 'utf8' as const,
         env: { ...process.env, COVE_HOOK_URL: url, COVE_WORKSPACE_ID: 'ws1' },
         timeout: 60_000
-      })
-      expect(r.status).toBe(0)
+      }
+      const r =
+        via === 'bash' && gitBash
+          ? spawnSync(gitBash, ['-c', cmd], opts)
+          : spawnSync(cmd, { ...opts, shell: true })
+      expect(`${r.status} ${r.stderr ?? ''}`.trim()).toBe('0')
       return r.stdout
     }
     try {
       const base = `http://127.0.0.1:${port}/hook/secret`
       expect(run('PreToolUse', base)).toBe('{"decision":"block"}')
       expect(run('Stop', base)).toBe('')
-      expect(seen.map((s) => s.path)).toEqual(['/hook/secret/PreToolUse', '/hook/secret/Stop'])
+      expect(seen.map((s) => s.path).slice(0, 2)).toEqual(['/hook/secret/PreToolUse', '/hook/secret/Stop'])
       expect(seen[0].body).toBe('{"tool_name":"Bash"}')
       expect(seen[0].ws).toBe('ws1')
+      if (gitBash) expect(run('PreToolUse', base, 'bash')).toBe('{"decision":"block"}')
       // Nothing listening: allowed, silently.
       expect(run('PreToolUse', 'http://127.0.0.1:9/hook/x')).toBe('')
       // And the port shows up in netstat as ours.

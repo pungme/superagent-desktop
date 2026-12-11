@@ -11,7 +11,7 @@ import {
   renameSync,
   writeFileSync
 } from 'fs'
-import { basename, dirname, join, relative, resolve, sep } from 'path'
+import { basename, dirname, join, relative, resolve, sep, isAbsolute } from 'path'
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
 import { checkoutDirt, claudeEditedPaths } from './shared-folder'
 import { trackChild } from './cleanup-children'
@@ -161,7 +161,7 @@ export async function recordedBase(wt: string): Promise<string | null> {
   if (r.code !== 0) return null
   try {
     const dir = r.out.trim()
-    const marker = join(dir.startsWith('/') ? dir : join(wt, dir), 'superagent-base')
+    const marker = join(isAbsolute(dir) ? dir : join(wt, dir), 'superagent-base')
     return existsSync(marker) ? readFileSync(marker, 'utf8').trim() || null : null
   } catch {
     return null
@@ -239,7 +239,7 @@ async function markerPath(wt: string): Promise<string | null> {
   const r = await git(wt, ['rev-parse', '--git-dir'])
   if (r.code !== 0) return null
   const dir = r.out.trim()
-  return join(dir.startsWith('/') ? dir : join(wt, dir), 'superagent-saved.json')
+  return join(isAbsolute(dir) ? dir : join(wt, dir), 'superagent-saved.json')
 }
 
 /** The ignored paths saved before a close, with how they looked then; null when none. */
@@ -304,7 +304,7 @@ export async function undocumented(wt: string, paths: string[]): Promise<string[
   const linesOf = (f: string): string[] | null => {
     if (!files.has(f)) {
       try {
-        files.set(f, readFileSync(f.startsWith('/') ? f : join(wt, f), 'utf8').split('\n'))
+        files.set(f, readFileSync(isAbsolute(f) ? f : join(wt, f), 'utf8').split('\n'))
       } catch {
         files.set(f, null)
       }

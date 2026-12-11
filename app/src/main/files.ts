@@ -15,7 +15,10 @@ import {
   cpSync,
   openSync,
   readSync,
-  closeSync
+  closeSync,
+  rmSync,
+  rmdirSync,
+  unlinkSync
 } from 'fs'
 import { join, relative, basename, dirname, extname, resolve, sep, isAbsolute } from 'path'
 import { homedir } from 'os'
@@ -272,8 +275,10 @@ export interface WorktreeEntry {
 export function parseWorktreeList(stdout: string): WorktreeEntry[] {
   const out: WorktreeEntry[] = []
   for (const stanza of stdout.split(/\n\s*\n/)) {
-    const path = /^worktree (.+)$/m.exec(stanza)?.[1]
-    if (!path || /^bare$/m.test(stanza)) continue
+    const raw = /^worktree (.+)$/m.exec(stanza)?.[1]
+    if (!raw || /^bare$/m.test(stanza)) continue
+    // Git for Windows says C:/Users/…; every path the app builds says C:\Users\….
+    const path = process.platform === 'win32' ? raw.replace(/\//g, '\\') : raw
     const branch = /^branch refs\/heads\/(.+)$/m.exec(stanza)?.[1] ?? null
     const head = /^HEAD ([0-9a-f]{4,})/m.exec(stanza)?.[1].slice(0, 7) ?? null
     out.push({ path, branch, main: out.length === 0, head })
@@ -798,6 +803,30 @@ export function branchSlugFromMessage(text: string, maxWords = 4): string {
  * so a chat deleted from iOS left its worktree and branch behind and the Mac
  * went on showing a row for a conversation that no longer existed.
  */
+/** Unlink every link (symlink or junction) up to `depth` folders down, never following one. */
+export function unlinkLinksIn(dir: string, depth = 2): void {
+  let entries: import('fs').Dirent[] = []
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    const p = join(dir, e.name)
+    if (e.isSymbolicLink()) {
+      try {
+        unlinkSync(p)
+      } catch {
+        try {
+          rmdirSync(p)
+        } catch {
+          /* left for git to report */
+        }
+      }
+    } else if (e.isDirectory() && depth > 1 && e.name !== '.git') unlinkLinksIn(p, depth - 1)
+  }
+}
+
 export function removeWorktree(projectPath: string, wtPath: string): Promise<boolean> {
   return new Promise((resolve) => {
     // The branch has to go with the folder. Removing only the worktree left the
@@ -806,7 +835,17 @@ export function removeWorktree(projectPath: string, wtPath: string): Promise<boo
     // the folder goes, or there is nothing left to ask.
     execFile('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: wtPath }, (headErr, headOut) => {
       const branch = headErr ? '' : headOut.trim()
+      // Windows: the dependency folders linked in are junctions, which git will not
+      // take apart: it stops with the folder half removed. Unlink them first (the
+      // originals are untouched), and clear what is left once git is done.
+      if (process.platform === 'win32') unlinkLinksIn(wtPath)
       execFile('git', ['worktree', 'remove', '--force', wtPath], { cwd: projectPath }, (err) => {
+        if (!err && process.platform === 'win32' && existsSync(wtPath))
+          try {
+            rmSync(wtPath, { recursive: true, force: true })
+          } catch {
+            /* reported by the caller's own existence checks */
+          }
         // Never the main line: a second checkout of `main` going must not
         // take the branch `main` with it.
         if (err || !branch || branch === 'HEAD' || isHomeBranch(branch)) return resolve(!err)

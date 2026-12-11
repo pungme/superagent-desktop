@@ -9,11 +9,11 @@
  */
 
 /** Where Superagent keeps the pictures a person pastes, drops or sends from the phone. */
-const PASTED_DIR = /superagent-(?:pasted|uploads)\//
+const PASTED_DIR = /superagent-(?:pasted|uploads)[\\/]/
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp)$/i
 /** An absolute path to a picture in Superagent's paste folder, as it sits in a message. */
 const PASTED_PATH =
-  /\/(?:[^\s"'`()<>[\]]+\/)*superagent-(?:pasted|uploads)\/[^\s"'`()<>[\]]+?\.(?:png|jpe?g|gif|webp)(?=$|[\s"'`()<>[\],;:!?]|\.(?:\s|$))/gi
+  /(?:[A-Za-z]:)?[\\/](?:[^\s"'`()<>[\]]+[\\/])*superagent-(?:pasted|uploads)[\\/][^\s"'`()<>[\]]+?\.(?:png|jpe?g|gif|webp)(?=$|[\s"'`()<>[\],;:!?]|\.(?:\s|$))/gi
 
 export const MAX_ROUTED_IMAGES = 6
 
@@ -26,7 +26,9 @@ export function pastedImagePaths(text: string): string[] {
 
 /** Whether a path may be sent as a picture: absolute, an image by its name. */
 export function isRoutableImagePath(p: string): boolean {
-  return p.startsWith('/') && IMAGE_EXT.test(p) && !p.includes('\0') && !/(^|\/)\.\.(\/|$)/.test(p)
+  // Absolute: /… on a Mac, C:\… (or C:/…) on Windows.
+  const absolute = p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p)
+  return absolute && IMAGE_EXT.test(p) && !p.includes('\0') && !/(^|[\\/])\.\.([\\/]|$)/.test(p)
 }
 
 /** The pictures a routed message carries: the explicit list first, then paths in the text. */
