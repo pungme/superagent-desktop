@@ -37,3 +37,18 @@ export function clampToContent(b: Rect, content: { width: number; height: number
 export function paneIsStale(lastHeardAt: number | undefined, now: number): boolean {
   return lastHeardAt !== undefined && now - lastHeardAt > PANE_ALIVE_MS
 }
+
+/**
+ * Where a pane that nobody is looking at is parked so it keeps compositing.
+ *
+ * Not at 0,0: a window's page is NOT a child view, so a child view attached
+ * "at index 0" still paints ABOVE the app (probed on Electron: children are 0
+ * before and 1 after, the app is never among them). A parked pane at 0,0 laid
+ * a half-window page over the sidebar and chat for as long as it stayed
+ * parked: the "browser overlays everything" report. At the window's bottom
+ * right corner only one pixel of it is inside the window, yet it keeps its
+ * full size, so the page lays out and photographs at the size the phone wants.
+ */
+export function parkedBounds(size: { width: number; height: number }, content: { width: number; height: number }): Rect {
+  return { x: Math.max(0, content.width - 1), y: Math.max(0, content.height - 1), width: size.width, height: size.height }
+}

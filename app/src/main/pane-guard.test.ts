@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { clampToContent, paneIsStale, PANE_ALIVE_MS } from './pane-guard'
+import { clampToContent, paneIsStale, parkedBounds, PANE_ALIVE_MS } from './pane-guard'
 
 const content = { width: 1800, height: 1000 }
 const zero = { x: 0, y: 0, width: 0, height: 0 }
@@ -37,5 +37,15 @@ describe('paneIsStale', () => {
   })
   it('is false for a pane never heard from (not tracked)', () => {
     expect(paneIsStale(undefined, 99999)).toBe(false)
+  })
+})
+
+describe('parkedBounds', () => {
+  it('keeps the size but leaves one pixel inside the window, never over the app', () => {
+    const b = parkedBounds({ width: 900, height: 800 }, { width: 1800, height: 1000 })
+    expect(b).toEqual({ x: 1799, y: 999, width: 900, height: 800 })
+    // the part inside the window is a single pixel
+    expect(Math.min(1800, b.x + b.width) - b.x).toBe(1)
+    expect(Math.min(1000, b.y + b.height) - b.y).toBe(1)
   })
 })

@@ -1,5 +1,5 @@
 import { raiseOverlays } from './overlay-stack'
-import { clampToContent, paneIsStale } from './pane-guard'
+import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
   isGoogleSignIn,
   isGoogleSignInRejected,
@@ -1281,12 +1281,15 @@ export function ensureCompositing(paneId: string): void {
   const pane = panes.get(paneId)
   if (!pane || pane.visible || compositingHidden.has(paneId) || pane.window.isDestroyed()) return
   // Not off-window — a view outside the window's bounds is culled and never
-  // paints either. Inside the window, underneath the app's own view (index 0),
-  // it is fully covered yet still composited. At the pane's own size, not the
+  // paints either. So one pixel of it stays inside the window (parkedBounds):
+  // the app's page is NOT a child view, so index 0 is still ABOVE it, and a
+  // pane parked at 0,0 covered the app while an agent browsed. At the pane's own size, not the
   // window's: the phone's picture of the page is the page as the pane shows
   // it on the Mac, a column, rather than something as wide as the window.
   const { width, height } = pane.window.getContentBounds()
-  pane.view.setBounds({ x: 0, y: 0, ...unseenPaneSize(pane.shown, { width, height }) })
+  pane.view.setBounds(
+    parkedBounds(unseenPaneSize(pane.shown, { width, height }), { width, height })
+  )
   pane.window.contentView.addChildView(pane.view, 0)
   compositingHidden.add(paneId)
   paneLog('composite-hidden', paneId)
