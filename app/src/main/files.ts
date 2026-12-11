@@ -278,7 +278,7 @@ export function parseWorktreeList(stdout: string): WorktreeEntry[] {
     const raw = /^worktree (.+)$/m.exec(stanza)?.[1]
     if (!raw || /^bare$/m.test(stanza)) continue
     // Git for Windows says C:/Users/…; every path the app builds says C:\Users\….
-    const path = process.platform === 'win32' ? raw.replace(/\//g, '\\') : raw
+    const path = process.platform === 'win32' && /^[A-Za-z]:\//.test(raw) ? raw.replace(/\//g, '\\') : raw
     const branch = /^branch refs\/heads\/(.+)$/m.exec(stanza)?.[1] ?? null
     const head = /^HEAD ([0-9a-f]{4,})/m.exec(stanza)?.[1].slice(0, 7) ?? null
     out.push({ path, branch, main: out.length === 0, head })

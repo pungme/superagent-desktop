@@ -71,8 +71,11 @@ function git(
   return new Promise((res) =>
     trackChild(
       execFile(
-        'nice',
-        ['-n', '19', 'git', '-C', cwd, ...args],
+        // Low priority where `nice` exists; Windows has none, so git runs as is there.
+        process.platform === 'win32' ? 'git' : 'nice',
+        process.platform === 'win32'
+          ? ['-C', cwd, ...args]
+          : ['-n', '19', 'git', '-C', cwd, ...args],
         { encoding: 'utf8', timeout: GIT_TIMEOUT, maxBuffer },
         (err, out, stderr) => {
           const code = err ? (typeof err.code === 'number' ? err.code : null) : 0

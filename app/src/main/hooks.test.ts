@@ -11,7 +11,7 @@ const SCRIPT = '/Users/x/Library/Application Support/SuperAgent/cove-hook.sh'
 
 describe('mergeCoveHooks', () => {
   it('adds all events to an empty settings object', () => {
-    const out = mergeCoveHooks({}, SCRIPT)
+    const out = mergeCoveHooks({}, SCRIPT, 'darwin')
     expect(Object.keys(out.hooks!)).toEqual([
       'SessionStart',
       'UserPromptSubmit',
@@ -24,7 +24,7 @@ describe('mergeCoveHooks', () => {
   })
 
   it('installs the PreToolUse gate with a matcher and stays idempotent', () => {
-    const out = mergeCoveHooks({}, SCRIPT)
+    const out = mergeCoveHooks({}, SCRIPT, 'darwin')
     const pre = out.hooks!.PreToolUse as Array<{ matcher?: string; hooks: unknown[] }>
     expect(pre).toHaveLength(1)
     // Gates the machine-acting tools and the web-read tool that taints the turn.
@@ -39,12 +39,12 @@ describe('mergeCoveHooks', () => {
       new RegExp(`^(?:${pre[0].matcher})$`).test('mcp__cove-browser__browser_upload_file')
     ).toBe(true)
     // Running twice must not duplicate it.
-    const twice = mergeCoveHooks(out, SCRIPT)
+    const twice = mergeCoveHooks(out, SCRIPT, 'darwin')
     expect((twice.hooks!.PreToolUse as unknown[]).length).toBe(1)
   })
 
   it('registers the Ask-mode PermissionRequest hook with a long timeout', () => {
-    const out = mergeCoveHooks({}, '/x/cove-hook.sh')
+    const out = mergeCoveHooks({}, '/x/cove-hook.sh', 'darwin')
     const entries = out.hooks!.PermissionRequest as {
       hooks: { command: string; timeout: number }[]
     }[]
@@ -57,7 +57,7 @@ describe('mergeCoveHooks', () => {
     const existing = {
       hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }
     }
-    const out = mergeCoveHooks(existing, SCRIPT)
+    const out = mergeCoveHooks(existing, SCRIPT, 'darwin')
     const stop = JSON.stringify(out.hooks!.Stop)
     expect(stop).toContain('echo mine')
     expect(stop).toContain('cove-hook.sh')
@@ -65,19 +65,19 @@ describe('mergeCoveHooks', () => {
   })
 
   it('is idempotent — running twice does not duplicate Superagent entries', () => {
-    const once = mergeCoveHooks({}, SCRIPT)
-    const twice = mergeCoveHooks(once, SCRIPT)
+    const once = mergeCoveHooks({}, SCRIPT, 'darwin')
+    const twice = mergeCoveHooks(once, SCRIPT, 'darwin')
     expect((twice.hooks!.Stop as unknown[]).length).toBe(1)
   })
 
   it('preserves unrelated top-level settings keys', () => {
-    const out = mergeCoveHooks({ model: 'opus', theme: 'dark' }, SCRIPT)
+    const out = mergeCoveHooks({ model: 'opus', theme: 'dark' }, SCRIPT, 'darwin')
     expect(out.model).toBe('opus')
     expect(out.theme).toBe('dark')
   })
 
   it('quotes the script path so spaces (Application Support) do not break the shell', () => {
-    const out = mergeCoveHooks({}, SCRIPT)
+    const out = mergeCoveHooks({}, SCRIPT, 'darwin')
     const cmd = (out.hooks!.Stop as { hooks: { command: string }[] }[])[0].hooks[0].command
     // The path has a space; it must be quoted.
     expect(cmd).toContain(`'${SCRIPT}'`)
@@ -91,14 +91,14 @@ describe('removeCoveHooks', () => {
       model: 'opus',
       hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] }
     }
-    const merged = mergeCoveHooks(original, SCRIPT)
+    const merged = mergeCoveHooks(original, SCRIPT, 'darwin')
     const restored = removeCoveHooks(merged)
     expect(restored.hooks!.Stop).toEqual(original.hooks.Stop)
     expect(restored.model).toBe('opus')
   })
 
   it('drops event arrays that become empty', () => {
-    const merged = mergeCoveHooks({}, SCRIPT)
+    const merged = mergeCoveHooks({}, SCRIPT, 'darwin')
     const restored = removeCoveHooks(merged)
     expect(restored.hooks).toEqual({})
   })
@@ -120,7 +120,7 @@ describe('removeCoveHooks', () => {
 
 describe('the background task cap in the PreToolUse hook', () => {
   it('gates Monitor, so a new one can be refused', () => {
-    const out = mergeCoveHooks({}, SCRIPT)
+    const out = mergeCoveHooks({}, SCRIPT, 'darwin')
     const pre = out.hooks!.PreToolUse as Array<{ matcher?: string }>
     expect(new RegExp(`^(?:${pre[0].matcher})$`).test('Monitor')).toBe(true)
   })

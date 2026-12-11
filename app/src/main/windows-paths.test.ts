@@ -5,7 +5,7 @@
  * removed again. Runs on every OS; the Windows CI job is where it matters.
  */
 import { describe, expect, it } from 'vitest'
-import { execFileSync, spawnSync } from 'child_process'
+import { execFileSync, spawn } from 'child_process'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createServer } from 'http'
 import { tmpdir } from 'os'
@@ -96,31 +96,38 @@ describe.runIf(process.platform === 'win32')('the Windows hook script', () => {
     // Claude Code hands the hook line to a shell: Git Bash when it has it, else cmd.
     // Both must run the same line the same way.
     const gitBash = ['C:\\Program Files\\Git\\bin\\bash.exe'].find((p) => existsSync(p))
-    const run = (event: string, url: string, via: 'cmd' | 'bash' = 'cmd'): string => {
-      const cmd = hookCommand(script, event, 'win32')
-      const opts = {
-        input: '{"tool_name":"Bash"}',
-        encoding: 'utf8' as const,
-        env: { ...process.env, COVE_HOOK_URL: url, COVE_WORKSPACE_ID: 'ws1' },
-        timeout: 60_000
-      }
-      const r =
-        via === 'bash' && gitBash
-          ? spawnSync(gitBash, ['-c', cmd], opts)
-          : spawnSync(cmd, { ...opts, shell: true })
-      expect(`${r.status} ${r.stderr ?? ''}`.trim()).toBe('0')
-      return r.stdout
-    }
+    // Asynchronous: the stand-in app answers from this same process.
+    const run = (event: string, url: string, via: 'cmd' | 'bash' = 'cmd'): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const cmd = hookCommand(script, event, 'win32')
+        const env = { ...process.env, COVE_HOOK_URL: url, COVE_WORKSPACE_ID: 'ws1' }
+        const child =
+          via === 'bash' && gitBash
+            ? spawn(gitBash, ['-c', cmd], { env })
+            : spawn(cmd, { env, shell: true })
+        let out = ''
+        let err = ''
+        child.stdout.on('data', (d) => (out += d))
+        child.stderr.on('data', (d) => (err += d))
+        const timer = setTimeout(() => child.kill(), 60_000)
+        child.on('error', reject)
+        child.on('close', (code) => {
+          clearTimeout(timer)
+          if (code === 0) resolve(out)
+          else reject(new Error(`hook exited ${code}: ${err}`))
+        })
+        child.stdin.end('{"tool_name":"Bash"}')
+      })
     try {
       const base = `http://127.0.0.1:${port}/hook/secret`
-      expect(run('PreToolUse', base)).toBe('{"decision":"block"}')
-      expect(run('Stop', base)).toBe('')
+      expect(await run('PreToolUse', base)).toBe('{"decision":"block"}')
+      expect(await run('Stop', base)).toBe('')
       expect(seen.map((s) => s.path).slice(0, 2)).toEqual(['/hook/secret/PreToolUse', '/hook/secret/Stop'])
       expect(seen[0].body).toBe('{"tool_name":"Bash"}')
       expect(seen[0].ws).toBe('ws1')
-      if (gitBash) expect(run('PreToolUse', base, 'bash')).toBe('{"decision":"block"}')
+      if (gitBash) expect(await run('PreToolUse', base, 'bash')).toBe('{"decision":"block"}')
       // Nothing listening: allowed, silently.
-      expect(run('PreToolUse', 'http://127.0.0.1:9/hook/x')).toBe('')
+      expect(await run('PreToolUse', 'http://127.0.0.1:9/hook/x')).toBe('')
       // And the port shows up in netstat as ours.
       const ns = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8' })
       expect(listeningPids(ns, port)).toContain(process.pid)
