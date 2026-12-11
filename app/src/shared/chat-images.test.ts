@@ -175,3 +175,28 @@ describe('the lightbox gallery', () => {
     expect(neighbours(-1, 3)).toEqual([])
   })
 })
+
+import { picturePathsToImages } from './chat-images'
+describe('picture paths in a report render as pictures (2026-12-11, "why is it not rendered")', () => {
+  it('the real report: paths in code formatting', () => {
+    const t = 'Light: `/Users/pungme/HOBBY/superagent/.superagent/first-chat-1440-light.png`\nDark: `/Users/pungme/HOBBY/superagent/.superagent/first-chat-1440-dark.png`'
+    const o = picturePathsToImages(t)
+    expect(o).toContain('![first-chat-1440-light.png](/Users/pungme/HOBBY/superagent/.superagent/first-chat-1440-light.png)')
+    expect(o).toContain('![first-chat-1440-dark.png](')
+    expect(o).not.toContain('`')
+  })
+  it('a spaced path in a code span, and a bare path in prose', () => {
+    expect(picturePathsToImages('see `/Users/a b/shot one.png` now')).toContain('(</Users/a b/shot one.png>)')
+    expect(picturePathsToImages('Saved to /tmp/x/shot.webp.')).toContain('![shot.webp](/tmp/x/shot.webp).')
+  })
+  it('leaves fenced code, markdown images, links, non-pictures and web addresses alone', () => {
+    const keep = [
+      '```\n/Users/a/shot.png\n```',
+      '![a](/Users/a/shot.png)',
+      '[shot](/Users/a/shot.png)',
+      'open `/Users/a/notes.md` and https://x.io/a/shot.png',
+      'run `npm test`'
+    ]
+    for (const k of keep) expect(picturePathsToImages(k)).toBe(k)
+  })
+})

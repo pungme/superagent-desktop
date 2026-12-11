@@ -1,5 +1,5 @@
 import { SaveCorner } from './ChatImages'
-import { spacedImagePaths } from '../../../shared/chat-images'
+import { picturePathsToImages, spacedImagePaths } from '../../../shared/chat-images'
 import { rehypeStreamWords } from '../lib/stream-words'
 import { createContext, useContext, useEffect, useState, useMemo, memo } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
@@ -282,7 +282,7 @@ export const Markdown = memo(function Markdown({
           urlTransform={URL_TRANSFORM}
           components={COMPONENTS}
         >
-          {spacedImagePaths(text)}
+          {spacedImagePaths(picturePathsToImages(text))}
         </ReactMarkdown>
       </MdContext.Provider>
     </div>

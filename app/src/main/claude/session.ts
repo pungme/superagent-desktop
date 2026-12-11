@@ -409,3 +409,50 @@ export function titleOneShotClaude(
     })
   })
 }
+
+
+/**
+ * A read-only side question (the Conductor's "btw"): one throwaway `claude -p` with every tool off, the
+ * whole prompt on stdin, the full text answer back (null on a failure or after `timeoutMs`). It never
+ * touches the agent it asks about: the context is only text the caller put in the prompt.
+ */
+export function askOneShotClaude(cwd: string, prompt: string, model?: string, timeoutMs = 45_000): Promise<string | null> {
+  return new Promise((resolve) => {
+    const proc = spawn(
+      findClaude(),
+      [
+        ...(model ? ['--model', model] : []),
+        '-p',
+        '--output-format',
+        'text',
+        '--max-turns',
+        '1',
+        '--disallowedTools',
+        ...['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep', 'WebFetch', 'WebSearch', 'Task']
+      ],
+      { cwd: cwd || os.homedir(), env: process.env, shell: false }
+    )
+    proc.stdin.on('error', () => {})
+    proc.stdin.end(prompt)
+    let out = ''
+    const done = (value: string | null): void => {
+      clearTimeout(timer)
+      try {
+        proc.kill()
+      } catch {
+        // already gone
+      }
+      resolve(value)
+    }
+    const timer = setTimeout(() => done(null), timeoutMs)
+    proc.stdout.on('data', (c: Buffer) => {
+      out += c.toString('utf8')
+    })
+    proc.on('error', () => done(null))
+    proc.on('close', (code) => {
+      const t = out.trim()
+      if (code !== 0 || !t || /^(error|⚠)\b|max turns|rate limit/i.test(t)) return done(null)
+      done(t.slice(0, 2000))
+    })
+  })
+}

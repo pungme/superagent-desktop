@@ -48,6 +48,46 @@ export function spacedImagePaths(text: string): string {
     .join('')
 }
 
+/**
+ * A report that names its screenshots as plain paths ("Light: `/Users/…/first-chat-1440-light.png`")
+ * showed the text, not the pictures (2026-12-11, "why is it not rendered"). A local png / jpg / webp /
+ * gif path that stands alone in an inline code span, or sits bare in prose after a space, a colon or a
+ * bracket, becomes the markdown image of that file, so it renders as the same clickable thumbnail.
+ * Fenced code, existing markdown images and links are left as written.
+ */
+const PIC_EXT = '(?:png|jpe?g|webp|gif)'
+export function picturePathsToImages(text: string): string {
+  if (!/\.(?:png|jpe?g|webp|gif)/i.test(text)) return text
+  const name = (p: string): string => decodeURIComponent(p.split('/').pop() ?? p).replace(/[\[\]]/g, '')
+  const toImg = (p: string): string => {
+    const clean = p.replace(/^file:\/\//, '')
+    return `![${name(clean)}](${/\s/.test(clean) ? `<${clean}>` : clean})`
+  }
+  return text
+    .split(/(```[\s\S]*?(?:```|$))/g)
+    .map((part, i) => {
+      if (i % 2) return part
+      return part
+        .split(/(!\[[^\]\n]*\]\([^)\n]*\)|\[[^\]\n]*\]\([^)\n]*\))/g)
+        .map((seg, j) => {
+          if (j % 2) return seg
+          // An inline code span that is only a path (spaces allowed inside it).
+          let out = seg.replace(
+            new RegExp('`((?:file://)?(?:~/|/)[^`\\n]*?\\.' + PIC_EXT + ')`', 'gi'),
+            (_a, p: string) => toImg(p)
+          )
+          // A bare path in prose (no spaces in it).
+          out = out.replace(
+            new RegExp('(^|[\\s(])((?:file://)?(?:~/|/)[^\\s"\'()<>`\\]]*[^\\s"\'()<>`\\].,;:!?]\\.' + PIC_EXT + ')(?=$|[\\s)\\].,;:!?])', 'gi'),
+            (_a, pre: string, p: string) => `${pre}${toImg(p)}`
+          )
+          return out
+        })
+        .join('')
+    })
+    .join('')
+}
+
 export function markdownImages(text: string): { src: string; alt: string }[] {
   const prose = spacedImagePaths(text).replace(/```[\s\S]*?(```|$)/g, '').replace(/`[^`\n]*`/g, '')
   const found: { src: string; alt: string }[] = []

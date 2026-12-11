@@ -5026,6 +5026,39 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_ask_agent',
+    {
+      description:
+        "Ask an agent a quick side question and get the answer in seconds, like /btw: read-only, from the agent's own conversation (its brief, its latest words, its state now). It never interrupts the agent, never queues behind its turn and cannot change its work. Use it BEFORE you report or decide when you need a fact about an agent that its card, its report and git do not show (\"did you push X\", \"what blocks you\", \"which files did you change\"). \"Not in its conversation\" means send it a real message with conductor_send_to_session.",
+      inputSchema: { ...sessionRef, question: z.string().min(3).max(600) }
+    },
+    async ({ ticket, key, chatId, question }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      const { sideQuestionPrompt } = await import('../shared/side-question')
+      const { askOneShotClaude } = await import('./claude/session')
+      const { existsSync } = await import('fs')
+      const cwd = getChat(s.chatId)?.cwd ?? ''
+      const prompt = sideQuestionPrompt(
+        {
+          name: `${nameOf(s) || ''} ${s.title ?? ''}`.trim(),
+          brief: firstUserText(s.chatId) ?? '',
+          recent: digest(s.chatId, 8),
+          live: s.saved ? `${s.saved.state}${s.saved.why ? ` (${s.saved.why})` : ''}` : 'unknown'
+        },
+        question
+      )
+      const a = await askOneShotClaude(
+        cwd && existsSync(cwd) ? cwd : '',
+        prompt,
+        process.env.COVE_E2E_CLAUDE_BIN ? undefined : 'haiku'
+      )
+      if (!a) return said('No answer came back in time. Read its conversation (conductor_inspect_session) or send it a message.', true)
+      return said(`${nameOf(s)} (side question, nothing was sent to it): ${a}`)
+    }
+  )
+
+  server.registerTool(
     'conductor_adopt_session',
     {
       description:
