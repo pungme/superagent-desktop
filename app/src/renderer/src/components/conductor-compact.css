@@ -409,8 +409,17 @@
 .cd-tree.cards.compact .cr-top:has(.ar-pill) .cr-pill.waiting {
   order: 0;
   margin-top: 0;
-  margin-left: auto;
   max-width: 100%;
+}
+/* Every status pill on every card ends on the same right edge (2026-12-11, "why is the pill not
+   align"): main.css gives a wait's chip \`margin-right: auto\` (from when it had a line of its
+   own), and with \`margin-left: auto\` too the free space split in two and the pill floated in the
+   middle, its left edge following its width. One rule for all of them: pushed right, nothing after. */
+.cd-tree.cards.compact .cr-top > .cr-pill,
+.cd-tree.cards.compact .cr-top > .cr-pill.waiting,
+.cd-tree.cards.compact .cr-top:has(.ar-pill) > .cr-pill.waiting {
+  margin-left: auto;
+  margin-right: 0;
 }
 /* Pills wrap whole to the next row before they are cut; the meter keeps its one width and its
    word ("Ready…" was clipped beside "95%" in an 88px pill: it is the full 112px, or number-only
