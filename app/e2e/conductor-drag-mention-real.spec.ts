@@ -180,7 +180,14 @@ test('real data: drag agent cards onto the Conductor as chips', async () => {
     // 1 + 2: drag onto the transcript; mid-drag the box lights and names the agent.
     await drag(cardOf(a), { x: tb.x + tb.width / 2, y: tb.y + tb.height / 2 }, async () => {
       await expect(main).toHaveClass(/agent-drag-over/)
-      await expect(main.getByTestId('agent-drop-hint')).toContainText(`Drop to mention`)
+      const hint = main.getByTestId('agent-drop-hint')
+      await expect(hint).toHaveText(/^Drop to mention #\d+ \S/)
+      // Above the box and clear of it, starting at its left edge.
+      const hb = (await hint.boundingBox())!
+      const ib = (await main.locator('.easy-input-box').first().boundingBox())!
+      expect(hb.y + hb.height).toBeLessThanOrEqual(ib.y)
+      expect(Math.abs(hb.x - ib.x)).toBeLessThanOrEqual(2)
+      console.log('HINT', JSON.stringify(await hint.textContent()), Math.round(ib.y - hb.y - hb.height), 'px above')
       await shoot('1-drag-over-chat')
     })
     await expect(main).not.toHaveClass(/agent-drag/)

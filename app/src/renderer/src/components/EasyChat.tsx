@@ -8523,7 +8523,7 @@ export const EasyChat = memo(function EasyChat({
         <div className="easy-input-box">
           {agentDrag && (
             <div className="easy-agent-drop" data-testid="agent-drop-hint" aria-hidden="true">
-              <span>{agentDrag.over ? 'Drop to mention' : 'Drop on the chat to mention'}</span>
+              <span>{agentDrag.over ? 'Drop to mention ' : 'Drop on the chat to mention '}</span>
               <b>{agentDrag.chip?.label ?? 'this agent'}</b>
             </div>
           )}

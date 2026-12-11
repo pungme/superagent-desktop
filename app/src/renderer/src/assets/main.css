@@ -22411,10 +22411,11 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   box-shadow: 0 0 0 2px var(--accent);
 }
 .easy-agent-drop {
+  /* Above the box, on its left edge, never over it: the box is where the chip lands. */
   position: absolute;
-  left: 50%;
+  left: 0;
   bottom: calc(100% + 8px);
-  transform: translate(-50%, 2px);
+  transform: translateY(2px);
   z-index: 9;
   padding: 4px 10px;
   border-radius: 999px;
@@ -22435,14 +22436,17 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   background: var(--accent);
   color: var(--accent-fg);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
-  transform: translate(-50%, 0);
+  transform: none;
   opacity: 1;
 }
 .easy-agent-drop {
   display: flex;
   align-items: baseline;
-  gap: 5px;
-  max-width: calc(100% - 24px);
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.easy-agent-drop span {
+  white-space: pre;
 }
 .easy-agent-drop b {
   font-weight: 600;
