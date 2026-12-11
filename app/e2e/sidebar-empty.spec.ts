@@ -69,9 +69,13 @@ async function shoot(
 test('empty sidebar is calm, and everything returns with the first project', async () => {
   test.setTimeout(120_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-se-data-'))
-  const { app, page } = await launch(data)
+  const pick = mkdtempSync(join(tmpdir(), 'cove-se-pick-'))
+  writeFileSync(join(pick, 'README.md'), '# demo\n')
+  const { app, page } = await launch(data, { COVE_E2E_PICK_FOLDER: pick })
   try {
     await expect(page.getByTestId('sidebar-welcome')).toBeVisible({ timeout: 20_000 })
+    // A Conductor needs a project, but the way to one is never missing: one quiet line.
+    await expect(page.getByTestId('sidebar-conductor-quiet')).toBeVisible()
     await expect(page.getByTestId('sidebar-welcome-add')).toBeVisible()
     await expect(page.getByTestId('sidebar-welcome-chat')).toBeVisible()
     await expect(page.locator('.sidebar .sidebar-group-title')).toHaveCount(0)
@@ -87,7 +91,14 @@ test('empty sidebar is calm, and everything returns with the first project', asy
     await expect(page.locator('.sidebar .sidebar-group-title', { hasText: 'Chats' })).toBeVisible()
     // No project yet: Projects is one quiet line, not a header (start-box.spec.ts has the rest).
     await expect(page.getByTestId('sidebar-light-projects')).toBeVisible()
-    if (SHOTS) await shoot(app, page, 'first-chat', 1440, false)
+    await expect(page.getByTestId('sidebar-conductor-quiet')).toBeVisible()
+    if (SHOTS) {
+      await shoot(app, page, 'first-chat', 1440, false)
+      await shoot(app, page, 'first-chat', 1440, true)
+    }
+    // It picks the folder and starts the Conductor for it in the same step.
+    await page.getByTestId('sidebar-conductor-start').click()
+    await expect(page.getByTestId('start-conductor')).toBeVisible({ timeout: 20_000 })
   } finally {
     await app.close()
   }

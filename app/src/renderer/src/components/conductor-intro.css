@@ -218,3 +218,33 @@
 :root[data-theme='dark'] .ci-picture::after {
   background: linear-gradient(to bottom, rgba(27, 28, 32, 0), #1b1c20);
 }
+
+/* The calm sidebar's way in: one line and one quiet sentence (QuietConductorStart). */
+.sidebar-quiet-conductor {
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-quiet-conductor .scs-line {
+  margin-bottom: 0;
+}
+.sqc-hint {
+  margin: 0 6px 6px;
+  padding: 0 10px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  opacity: 0.85;
+}
+.sidebar-welcome .sidebar-quiet-conductor {
+  align-items: center;
+  text-align: center;
+}
+.sidebar-welcome .sidebar-quiet-conductor .scs-line {
+  margin: 0;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.sidebar-welcome .sqc-hint {
+  margin: 0;
+  padding: 0 4px;
+}

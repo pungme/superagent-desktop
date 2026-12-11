@@ -2964,11 +2964,17 @@ function ConductorMark(): React.JSX.Element {
  * who has never started one this is a small card, shown until they dismiss it (×) or start one;
  * after that a single quiet "Start Conductor" line, so the way in is still where it lives.
  */
-function ConductorEmpty(): React.JSX.Element {
+function useStartConductor(): {
+  start: () => Promise<void>
+  busy: boolean
+  choosing: boolean
+  setChoosing: (v: boolean | ((x: boolean) => boolean)) => void
+  projects: ReturnType<typeof folderProjects>
+  activeId: string | null | undefined
+} {
   const tree = useStore((s) => s.tree)
   const activeId = useStore((s) => s.activeWorkspaceId)
   const projects = folderProjects(tree)
-  const [card, setCard] = useState(() => conductorHintOpen())
   const [choosing, setChoosing] = useState(false)
   const [busy, setBusy] = useState(false)
   const start = async (): Promise<void> => {
@@ -2986,6 +2992,34 @@ function ConductorEmpty(): React.JSX.Element {
       setBusy(false)
     }
   }
+  return { start, busy, choosing, setChoosing, projects, activeId }
+}
+
+/**
+ * The way to a Conductor in the calm sidebar (no project yet): one quiet line and one short
+ * sentence of why it asks for a folder. The click picks the folder and starts the Conductor for it
+ * in the same step, so it is never a dead end.
+ */
+function QuietConductorStart(): React.JSX.Element {
+  const { start, busy } = useStartConductor()
+  return (
+    <div className="sidebar-quiet-conductor" data-testid="sidebar-conductor-quiet">
+      <button
+        className="scs-line"
+        onClick={() => void start()}
+        disabled={busy}
+        data-testid="sidebar-conductor-start"
+      >
+        + Start a Conductor
+      </button>
+      <span className="sqc-hint">A team of agents for one project: you pick its folder first.</span>
+    </div>
+  )
+}
+
+function ConductorEmpty(): React.JSX.Element {
+  const [card, setCard] = useState(() => conductorHintOpen())
+  const { start, busy, choosing, setChoosing, projects, activeId } = useStartConductor()
   const startButton = (cls: string): React.JSX.Element => (
     <button
       className={cls}
@@ -3242,6 +3276,7 @@ function SidebarWelcome({ groupId }: { groupId: string }): React.JSX.Element {
       >
         or start a chat, no project needed
       </button>
+      <QuietConductorStart />
     </div>
   )
 }
@@ -3579,6 +3614,7 @@ export function Sidebar(): React.JSX.Element {
               <ChatsSection light={light} />
             </>
           )}
+          {light && <QuietConductorStart />}
           {light && (
             <div className="sidebar-light-projects" data-testid="sidebar-light-projects">
               <button className="sidebar-flat-add" onClick={() => addWorkspace(flatGroup.id)}>
