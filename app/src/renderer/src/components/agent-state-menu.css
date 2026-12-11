@@ -225,3 +225,12 @@
 .asm-btn.bar.set {
   color: var(--text-primary);
 }
+
+.asm-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border, rgba(127, 127, 127, 0.28));
+}
+.asm-word {
+  white-space: nowrap;
+}

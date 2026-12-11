@@ -38,6 +38,8 @@ export interface KeeperDeps {
   tellMain: (mainChatId: string, text: string) => Promise<{ ok: boolean }>
   /** The session was stopped on purpose a moment ago. */
   stopped: (chatId: string) => boolean
+  /** "Keep going until done" is on for it: that switch sends it on, not this keeper (keep-until-done.ts). */
+  persisting?: (chatId: string) => boolean
   changed: (workspaceId: string) => void
   /**
    * The reply is the CLI's own "you've hit your limit" message. A turn can end on it as a success;
@@ -107,6 +109,7 @@ export function createKeeper(deps: KeeperDeps): {
         }
       | undefined
     if (!row || row.conductorKeepOff || row.conductorClosedAt != null) return null
+    if (deps.persisting?.(chatId)) return null
     // A turn that failed, was stopped, or is already followed by another one is not "went idle".
     if (!turn.ok || deps.stopped(chatId) || deps.isGenerating(chatId)) return null
 

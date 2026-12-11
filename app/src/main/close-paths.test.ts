@@ -154,7 +154,7 @@ beforeEach(() => {
       conductorClosedAt INTEGER, conductorSummary TEXT, conductorKeepOff INTEGER NOT NULL DEFAULT 0,
       conductorNudges INTEGER NOT NULL DEFAULT 0, conductorNudgedAt INTEGER, conductorKeepNote TEXT, conductorReview TEXT,
       conductorReviewOf TEXT, conductorState TEXT, conductorStateWhy TEXT, conductorStateBy TEXT, conductorStateVersion INTEGER,
-      conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, conductorSeenAt INTEGER, conductorReported TEXT);
+      conductorStateNote TEXT, conductorStateAt INTEGER, conductorIcon TEXT, keepUntilDone INTEGER NOT NULL DEFAULT 0, keepRunCount INTEGER NOT NULL DEFAULT 0, keepRunStartedAt INTEGER, keepRunNote TEXT, conductorSeenAt INTEGER, conductorReported TEXT);
   `)
   d.prepare("INSERT INTO workspaces (id, path) VALUES ('w1', ?)").run(h.proj)
   d.prepare("INSERT INTO chats (id, workspaceId, title, updatedAt) VALUES ('main', 'w1', NULL, 1)").run()

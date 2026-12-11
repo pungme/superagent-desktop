@@ -6,6 +6,7 @@ import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
 import { ProgressPill } from './AgentProgress'
 import { AgentStateMenu } from './AgentStateMenu'
+import { KeepChip } from './KeepChip'
 import { ConductorCardAsk } from './ConductorCardAsk'
 import './conductor-compact.css'
 import './conductor-wires.css'
@@ -1307,6 +1308,7 @@ export function ConductorPanel({
                 <BrowsingHint chatId={s.chatId} working={grp === 'working'} />
               )}
               <RunningCount items={s.status === 'closed' ? [] : (s.running ?? fromWhat(b?.what))} />
+              {s.status !== 'closed' && s.keepUntilDone && <KeepChip s={s} compact />}
               {linger.lingers.has(s.chatId) ? (
                 <span className="cr-linger-pill" data-testid="conductor-linger" aria-hidden="true">
                   → {GROUP_LABEL[linger.lingers.get(s.chatId)!.to]}
@@ -1503,6 +1505,7 @@ export function ConductorPanel({
     const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
     const hasChips =
       !!nudge ||
+      !!s.keepUntilDone ||
       keepOff ||
       !!s.branch ||
       browserOpen[s.chatId] ||
@@ -1634,6 +1637,7 @@ export function ConductorPanel({
                 <BrowsingHint chatId={s.chatId} working={working} />
               )}
               {slim && <RunningCount items={running} />}
+              {slim && s.status !== 'closed' && s.keepUntilDone && <KeepChip s={s} />}
               {runN > 0 && (
                 <span className="rm-count" data-testid="running-mini-count" title={s.stateWhy}>
                   <i aria-hidden="true" />
@@ -1827,6 +1831,7 @@ export function ConductorPanel({
                       </span>
                     )}
                     {browserOpen[s.chatId] && <span className="cr-chip">Browser open</span>}
+                    {s.status !== 'closed' && s.keepUntilDone && <KeepChip s={s} />}
                     {nudge && <NudgeChip chip={nudge} />}
                     {keepOff && (
                       <span

@@ -207,6 +207,36 @@ export function SessionInspector({
                   All agents
                 </button>
                 <button
+                  className={`oa-keep${session.keepUntilDone ? ' on' : ''}`}
+                  onClick={() =>
+                    void window.cove.conductorSetKeepUntilDone(workspaceId, session.chatId, !session.keepUntilDone)
+                  }
+                  title={
+                    session.keepUntilDone
+                      ? 'Keeping it going until done. Click to switch off'
+                      : 'Keep going until done: send it on whenever it stops without DONE'
+                  }
+                  aria-label="Keep going until done"
+                  aria-pressed={!!session.keepUntilDone}
+                  data-testid="conductor-inspector-keep"
+                >
+                  <svg
+                    viewBox="0 0 16 16"
+                    width="14"
+                    height="14"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M2.5 8h9M8.5 4l4 4-4 4" />
+                    <path d="M13.5 3v10" />
+                  </svg>
+                  {session.keepUntilDone ? (session.keepRunCount ? `${session.keepRunCount}` : 'On') : null}
+                </button>
+                <button
                   className="oa-full"
                   onClick={onOpenChat}
                   title="Open as full chat"

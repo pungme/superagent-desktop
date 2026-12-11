@@ -137,6 +137,7 @@ import {
   pendingAskOf,
   restartRowFacts,
   isConductorWorker,
+  sweepKeepUntilDone,
   resumeAfterRestart
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
@@ -1392,6 +1393,7 @@ app.whenReady().then(async () => {
           generating: chatIsGenerating(chatId),
           handMarked: row?.handMarked ?? false,
           keepOff: row?.keepOff ?? false,
+          persist: row?.persist ?? false,
           // An open ask, a NEEDS YOU line, a permission or a relayed question: the person's (person-wait.ts).
           asks: pendingAskOf(chatId) !== undefined || waitsOnPerson(chatId) !== null,
           resumes: resumesOf(chatId)
@@ -1410,7 +1412,12 @@ app.whenReady().then(async () => {
     })
       // The loops that were running come back too; a chat just told to carry on does not get a
       // round on top of that.
-      .then((resumed) => restoreLoopsAfterUpdate(resumed))
+      .then((resumed) => {
+        // Agents with "keep going until done" that were idle (not mid-turn) when the app quit
+        // carry on too, one after another, once the interrupted ones have been sent on.
+        sweepKeepUntilDone()
+        return restoreLoopsAfterUpdate(resumed)
+      })
       .catch(() => undefined)
   }, 8000)
 

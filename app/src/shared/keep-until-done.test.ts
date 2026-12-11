@@ -1,0 +1,216 @@
+import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import {
+  MAX_CONTINUES,
+  MAX_RUN_MS,
+  afterTurn,
+  backoffMs,
+  freshPersistRun,
+  keepChip,
+  noteContinued,
+  persistDecision,
+  waitsForGo,
+  type PersistFacts
+} from './keep-until-done'
+
+const T0 = 1_800_000_000_000
+const facts = (over: Partial<PersistFacts> = {}): PersistFacts => ({
+  now: T0 + 60_000,
+  on: true,
+  closed: false,
+  working: false,
+  endedAt: T0,
+  ok: true,
+  reply: '',
+  tools: 3,
+  stoppedByPerson: false,
+  needsPerson: false,
+  handMarked: false,
+  held: false,
+  background: 0,
+  endedOnLimit: false,
+  limitScheduled: false,
+  limitAsk: false,
+  endedOnNetwork: false,
+  ...over
+})
+const run = (count = 0): ReturnType<typeof freshPersistRun> => freshPersistRun(T0, count, T0)
+const kind = (f: Partial<PersistFacts>, r = run()): string => persistDecision(facts(f), r).act
+
+describe('keep going until done: continue', () => {
+  it('a quiet "want me to continue?" is answered yes', () => {
+    const d = persistDecision(
+      facts({
+        reply:
+          'I fixed the header wrap on the narrow column and the unit tests pass. The e2e for the compact list is still to do.\n\nWant me to continue with the e2e run?'
+      }),
+      run()
+    )
+    expect(d.act).toBe('continue')
+    if (d.act === 'continue') {
+      expect(d.text).toMatch(/^\[Conductor\] Keep going until the task is done/)
+      expect(d.text).toMatch(/Yes, carry on/)
+      expect(d.text).toMatch(/do NOT answer it yourself/)
+    }
+  })
+  it('"next I will…" is sent on', () => {
+    expect(kind({ reply: 'Tests are green for the store. Next I will wire the card menu and capture the screenshots.' })).toBe('continue')
+  })
+  it('a failed or cut turn is sent on, whatever it said', () => {
+    expect(kind({ ok: false, reply: '' })).toBe('continue')
+    expect(kind({ ok: false, reply: 'Working on the migration' })).toBe('continue')
+  })
+  it('a finished-sounding reply with no DONE line is still sent on, asking for the status line', () => {
+    const d = persistDecision(facts({ reply: 'All set: the change is in and the checks pass.' }), run())
+    expect(d.act).toBe('continue')
+    if (d.act === 'continue') expect(d.text).toMatch(/end with your status line DONE/)
+  })
+  it('an empty turn (a lost process) is sent on', () => {
+    const d = persistDecision(facts({ reply: '', ok: true }), run())
+    expect(d.act).toBe('continue')
+  })
+  it('WAITING ON its own build is sent on; WAITING ON CI too (backoff paces it)', () => {
+    expect(kind({ reply: 'Build started.\n\nWAITING ON the e2e run' })).toBe('continue')
+  })
+})
+
+describe('keep going until done: it still stops for the person', () => {
+  it('an ask block', () => {
+    const reply =
+      'Two ways to go.\n\n```ask\n{"question":"Which one?","options":[{"label":"A"},{"label":"B"}]}\n```'
+    expect(persistDecision(facts({ reply }), run()).act).toBe('none')
+  })
+  it('a NEEDS YOU line', () => {
+    expect(kind({ reply: 'I cannot sign in.\n\nNEEDS YOU: the Apple password' })).toBe('none')
+  })
+  it('an open permission or a relayed question', () => {
+    expect(kind({ reply: 'Running it.', needsPerson: true })).toBe('none')
+  })
+  it('a release, deploy, merge, mail or ticket go', () => {
+    for (const reply of [
+      'The release is built. Want me to release it to TestFlight?',
+      'Everything is ready. Waiting for your go to merge into main.',
+      'The mail to 984 people is drafted. Shall I send the email now?',
+      'Deploy to prod needs your approval.',
+      'I can move the ticket to Done. Should I update the ticket?'
+    ])
+      expect(persistDecision(facts({ reply }), run()).act, reply).toBe('none')
+    expect(waitsForGo('I ran the tests and fixed the header. Next I will add the chip.')).toBe(false)
+  })
+  it('DONE and READY TO CHECK end the run, honestly', () => {
+    const done = persistDecision(facts({ reply: 'Fixed and checked.\n\nDONE' }), run())
+    expect(done).toMatchObject({ act: 'stop', final: true })
+    const ready = persistDecision(facts({ reply: 'Built.\n\nREADY TO CHECK: the switch in the card menu' }), run())
+    expect(ready).toMatchObject({ act: 'stop', final: true })
+  })
+  it('stopped by the person, closed, working, hand-marked, switched off', () => {
+    expect(kind({ stoppedByPerson: true })).toBe('none')
+    expect(kind({ closed: true })).toBe('none')
+    expect(kind({ working: true })).toBe('none')
+    expect(kind({ handMarked: true, reply: 'x' })).toBe('none')
+    expect(kind({ on: false })).toBe('none')
+    expect(kind({ endedAt: null })).toBe('none')
+  })
+})
+
+describe('keep going until done: limits, load, network, ceilings', () => {
+  it('a usage limit waits for the account switch, then goes on; a scheduled reset is left to its timer', () => {
+    const limited = { endedOnLimit: true, reply: "You've hit your limit", now: T0 + 5_000 }
+    expect(persistDecision(facts(limited), run())).toMatchObject({ act: 'wait', at: T0 + 20_000 })
+    expect(kind({ ...limited, now: T0 + 25_000 })).toBe('continue')
+    expect(kind({ ...limited, now: T0 + 25_000, limitScheduled: true })).toBe('none')
+    expect(kind({ ...limited, now: T0 + 25_000, limitAsk: true })).toBe('none')
+  })
+  it('background work and a held spawn are looked at again, not pushed', () => {
+    expect(persistDecision(facts({ reply: 'x', background: 2 }), run()).act).toBe('wait')
+    expect(persistDecision(facts({ reply: 'x', held: true }), run()).act).toBe('wait')
+  })
+  it('a network outage backs off 2, 4, 8, 10 min and never counts toward the ceiling', () => {
+    const net = { endedOnNetwork: true, reply: "API Error: Can't reach the API server (ENOTFOUND)" }
+    const r = run()
+    expect(persistDecision(facts({ ...net, now: T0 + 60_000 }), r)).toMatchObject({ act: 'wait', at: T0 + 120_000 })
+    expect(persistDecision(facts({ ...net, now: T0 + 130_000 }), r).act).toBe('continue')
+    noteContinued(r, T0 + 130_000, true)
+    expect(r.count).toBe(0)
+    expect(r.netTries).toBe(1)
+  })
+  it('the pause grows: 3 s, 3 s, 15 s … capped at 10 min, doubled for continues that got nowhere', () => {
+    expect([0, 1, 2, 3, 4, 8, 20].map((n) => backoffMs(n))).toEqual([3000, 3000, 15000, 30000, 60000, 600000, 600000])
+    expect(backoffMs(2, 1)).toBe(30000)
+    const r = run(3)
+    expect(persistDecision(facts({ reply: 'x', now: T0 + 10_000 }), r)).toMatchObject({ act: 'wait', at: T0 + 30_000 })
+    expect(persistDecision(facts({ reply: 'x', now: T0 + 31_000 }), r).act).toBe('continue')
+  })
+  it('a continue that got nowhere (no tool, same words) lengthens the pause', () => {
+    const r = run()
+    noteContinued(r, T0, false)
+    afterTurn(r, { tools: 0, reply: 'Still looking.' })
+    expect(r.idleStrikes).toBe(1)
+    noteContinued(r, T0, false)
+    afterTurn(r, { tools: 0, reply: 'Still looking.' })
+    expect(r.idleStrikes).toBe(2)
+    noteContinued(r, T0, false)
+    afterTurn(r, { tools: 4, reply: 'Wrote the migration.' })
+    expect(r.idleStrikes).toBe(0)
+  })
+  it(`stops at ${MAX_CONTINUES} continues and says so`, () => {
+    const d = persistDecision(facts({ reply: 'x', now: T0 + 3_600_000 }), run(MAX_CONTINUES))
+    expect(d).toMatchObject({ act: 'stop', final: false })
+    if (d.act === 'stop') expect(d.note).toMatch(/50 continues/)
+    expect(persistDecision(facts({ reply: 'x', now: T0 + 3_600_000 }), run(MAX_CONTINUES - 1)).act).toBe('continue')
+  })
+  it('stops after 12 h and says so', () => {
+    const d = persistDecision(facts({ reply: 'x', now: T0 + MAX_RUN_MS + 1 }), run(4))
+    expect(d).toMatchObject({ act: 'stop', final: false })
+    if (d.act === 'stop') expect(d.note).toMatch(/12 h/)
+  })
+})
+
+describe('the chip', () => {
+  it('shows only while the switch is on, with the count, and turns amber at a stop', () => {
+    expect(keepChip({})).toBeNull()
+    expect(keepChip({ keepUntilDone: true })).toMatchObject({ label: 'keeps going', stopped: false })
+    expect(keepChip({ keepUntilDone: true, keepRunCount: 3 })?.label).toBe('keeps going · 3')
+    const c = keepChip({ keepUntilDone: true, keepRunCount: 50, keepRunNote: 'Stopped after 50 continues; it is still not done' })
+    expect(c?.stopped).toBe(true)
+    expect(c?.title).toMatch(/Stopped after 50 continues/)
+  })
+})
+
+describe('real turns (stall-turns-2026-11-30.json: 68 turns of real agents)', () => {
+  const turns = JSON.parse(readFileSync(join(__dirname, 'fixtures/stall-turns-2026-11-30.json'), 'utf8')) as {
+    ok: boolean
+    label: string
+    reply: string
+  }[]
+  it('every cut or paused turn is sent on; nothing throws; the person’s asks are never pushed', () => {
+    const tally: Record<string, number> = {}
+    for (const t of turns) {
+      const d = persistDecision(facts({ ok: t.ok, reply: t.reply, now: T0 + 3_600_000 }), run())
+      tally[d.act] = (tally[d.act] ?? 0) + 1
+      if (t.label === 'paused' || t.label === 'stalled') expect(['continue', 'none', 'stop'].includes(d.act)).toBe(true)
+      if (/```ask|NEEDS YOU/.test(t.reply)) expect(d.act).toBe('none')
+      if (!t.ok && !/```ask|NEEDS YOU/.test(t.reply) && !/^\s*(?:status:\s*)?DONE\b/im.test(t.reply.slice(-200)))
+        expect(d.act, t.reply.slice(-80)).not.toBe('wait')
+    }
+    // Most real turns end without a DONE line, so most are sent on; none of them loops.
+    expect((tally.continue ?? 0) + (tally.none ?? 0) + (tally.stop ?? 0)).toBe(turns.length)
+    expect(tally.continue ?? 0).toBeGreaterThan(turns.length / 2)
+  })
+})
+
+import { restartVerdict } from './restart-resume'
+describe('after a restart', () => {
+  const f = { exists: true, closed: false, generating: false, handMarked: false, keepOff: false, asks: false, resumes: 9 }
+  it('the per-request cap and the nudges-off switch do not hold a kept-going agent back', () => {
+    expect(restartVerdict({ chatId: 'a' }, f).resume).toBe(false)
+    expect(restartVerdict({ chatId: 'a' }, { ...f, persist: true }).resume).toBe(true)
+    expect(restartVerdict({ chatId: 'a' }, { ...f, persist: true, keepOff: true }).resume).toBe(true)
+  })
+  it('but it still waits on the person, a Stop and a hand mark', () => {
+    expect(restartVerdict({ chatId: 'a', stopped: true }, { ...f, persist: true }).resume).toBe(false)
+    expect(restartVerdict({ chatId: 'a' }, { ...f, persist: true, asks: true }).resume).toBe(false)
+    expect(restartVerdict({ chatId: 'a' }, { ...f, persist: true, handMarked: true }).resume).toBe(false)
+  })
+})

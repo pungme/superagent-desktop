@@ -374,6 +374,12 @@ export function initStore(): void {
     ['conductorNudges', 'INTEGER NOT NULL DEFAULT 0'],
     ['conductorNudgedAt', 'INTEGER'],
     ['conductorKeepNote', 'TEXT'],
+    // "Keep going until done" (shared/keep-until-done.ts): the switch, the continues of this run,
+    // when the run started (the 12 h ceiling) and why it stopped, until the person writes again.
+    ['keepUntilDone', 'INTEGER NOT NULL DEFAULT 0'],
+    ['keepRunCount', 'INTEGER NOT NULL DEFAULT 0'],
+    ['keepRunStartedAt', 'INTEGER'],
+    ['keepRunNote', 'TEXT'],
     // Verification: the review of this work (JSON, shared/conductor-review.ts), and on a reviewer's own
     // row what it reviews (the author's chat id, or 'main').
     ['conductorReview', 'TEXT'],

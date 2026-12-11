@@ -134,6 +134,12 @@ export interface ConductorSession {
   keptGoingAt?: number
   /** Conductor keeping it going is switched off for this session. */
   keepOff?: boolean
+  /** "Keep going until done" is on: it is sent on whenever it stops without DONE (keep-until-done.ts). */
+  keepUntilDone?: boolean
+  /** Continues sent in this run. */
+  keepRunCount?: number
+  /** Why the run stopped (a ceiling), until the person writes. */
+  keepRunNote?: string
   /**
    * Its CLI process is stopped to free memory (idle agents sleep, shared/agent-sleep.ts) and the
    * next message resumes the same conversation. Not a state: the card shows a quiet hint only.
@@ -947,7 +953,13 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'phone, backend or feature: the kind of work, judged from the whole request, a bug report is ' +
       'bug even when it is about icons or layout); when the work turns out to be another kind, change ' +
       'it with conductor_set_session_icon without asking. Without one Superagent guesses from the ' +
-      'title and the brief.',
+      'title and the brief. ' +
+      '"Keep going until done" is a switch per agent (its menu, its header): when the person says "keep it going", ' +
+      '"do not stop", "run it until it is done" or the work is a long run they want carried through, switch it on ' +
+      "with conductor_keep_going_until_done (or keep_going_until_done on conductor_spawn_session / " +
+      'conductor_send_to_session) without asking, and off when they say so. Superagent then sends the agent on ' +
+      'whenever it stops without DONE (up to 50 continues or 12 h); it still stops for asks, permissions and ' +
+      'release / deploy / merge / mail / ticket goes, which stay the person\'s.',
     // 5. Merging and closing.
     'Merging into main is in the ask-first class, like a release, a deploy or deleting: you propose ' +
       'it, the person says yes, then you do it. Notice when work is ready to land: a session is ' +

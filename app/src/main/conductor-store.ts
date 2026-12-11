@@ -53,6 +53,12 @@ export interface SessionRow {
   saved: SavedState | null
   /** The topic icon the Conductor set for it; null when it is guessed. */
   icon: string | null
+  /** "Keep going until done" is on (shared/keep-until-done.ts). */
+  keepUntilDone: boolean
+  /** Continues sent in the run so far. */
+  keepRunCount: number
+  /** Why the run stopped (a ceiling, a stop), until the person writes again. */
+  keepRunNote: string
 }
 
 type Db = Database.Database
@@ -218,7 +224,8 @@ export function listSessions(
     .prepare(
       `SELECT id, title, ticketNumber, conductorSummary, conductorClosedAt, updatedAt, conductorParentId,
               conductorKeepOff, conductorNudges, conductorNudgedAt, conductorKeepNote, conductorReview, conductorReviewOf,
-              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorStateNote, conductorStateAt, conductorIcon
+              conductorState, conductorStateWhy, conductorStateBy, conductorStateVersion, conductorStateNote, conductorStateAt, conductorIcon,
+              keepUntilDone, keepRunCount, keepRunNote
        FROM chats WHERE workspaceId = ? AND conductorParentId = ?
        ORDER BY ticketNumber, updatedAt`
     )
@@ -243,6 +250,9 @@ export function listSessions(
     conductorStateNote?: string | null
     conductorStateAt?: number | null
     conductorIcon: string | null
+    keepUntilDone?: number | null
+    keepRunCount?: number | null
+    keepRunNote?: string | null
   }[]
   return rows
     .filter((r) => opts.includeClosed || r.conductorClosedAt == null)
@@ -261,7 +271,10 @@ export function listSessions(
       review: parseReview(r.conductorReview),
       reviewOf: r.conductorReviewOf ?? null,
       saved: parseSaved(r),
-      icon: r.conductorIcon || null
+      icon: r.conductorIcon || null,
+      keepUntilDone: !!r.keepUntilDone,
+      keepRunCount: r.keepRunCount ?? 0,
+      keepRunNote: r.keepRunNote ?? ''
     }))
 }
 
@@ -363,6 +376,60 @@ export function setKeepOff(db: Db, chatId: string, off: boolean): boolean {
       )
       .run(off ? 1 : 0, chatId).changes > 0
   )
+}
+
+/**
+ * "Keep going until done": the switch on a chat (a new run starts when it goes on). Returns false
+ * for a chat that does not exist.
+ */
+export function setKeepUntilDone(db: Db, chatId: string, on: boolean, at = Date.now()): boolean {
+  return (
+    db
+      .prepare(
+        "UPDATE chats SET keepUntilDone = ?, keepRunCount = 0, keepRunStartedAt = ?, keepRunNote = '' WHERE id = ?"
+      )
+      .run(on ? 1 : 0, on ? at : null, chatId).changes > 0
+  )
+}
+
+export interface KeepRunRow {
+  on: boolean
+  count: number
+  startedAt: number | null
+  note: string
+}
+
+export function keepRunOf(db: Db, chatId: string): KeepRunRow | null {
+  const r = db
+    .prepare('SELECT keepUntilDone, keepRunCount, keepRunStartedAt, keepRunNote FROM chats WHERE id = ?')
+    .get(chatId) as
+    | { keepUntilDone: number; keepRunCount: number; keepRunStartedAt: number | null; keepRunNote: string | null }
+    | undefined
+  return r
+    ? { on: !!r.keepUntilDone, count: r.keepRunCount ?? 0, startedAt: r.keepRunStartedAt, note: r.keepRunNote ?? '' }
+    : null
+}
+
+/** One more continue in the run. */
+export function bumpKeepRun(db: Db, chatId: string): void {
+  db.prepare('UPDATE chats SET keepRunCount = COALESCE(keepRunCount, 0) + 1 WHERE id = ?').run(chatId)
+}
+
+/** Why the run stopped (empty clears it). */
+export function setKeepRunNote(db: Db, chatId: string, note: string): void {
+  db.prepare('UPDATE chats SET keepRunNote = ? WHERE id = ?').run(note, chatId)
+}
+
+/** The person wrote: a new request, a new run (count, clock and note start over). */
+export function restartKeepRun(db: Db, chatId: string, at = Date.now()): void {
+  db.prepare(
+    "UPDATE chats SET keepRunCount = 0, keepRunStartedAt = ?, keepRunNote = '' WHERE id = ? AND keepUntilDone = 1"
+  ).run(at, chatId)
+}
+
+/** Every chat with the switch on (the restart sweep). */
+export function keepUntilDoneChats(db: Db): string[] {
+  return (db.prepare('SELECT id FROM chats WHERE keepUntilDone = 1').all() as { id: string }[]).map((r) => r.id)
 }
 
 /** Count one more nudge and clear any old note. */

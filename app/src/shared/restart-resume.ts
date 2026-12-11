@@ -51,6 +51,8 @@ export interface RestartFacts {
   handMarked: boolean
   /** Keep-going switched off on its card. */
   keepOff: boolean
+  /** "Keep going until done" is on: the nudges-off switch and the per-request cap do not hold it back. */
+  persist?: boolean
   /** Its last message ends on an ask block the person has not answered. */
   asks: boolean
   /** Automatic resumes since the person last wrote to it (restarts and stalls). */
@@ -66,8 +68,8 @@ export function restartVerdict(c: RunningChat, f: RestartFacts): RestartVerdict 
   if (c.stopped) return { resume: false, why: 'stopped by the person' }
   if (c.needsPerson || f.asks) return { resume: false, why: 'waits on the person' }
   if (f.handMarked) return { resume: false, why: 'state set by hand' }
-  if (f.keepOff) return { resume: false, why: 'keep-going is off' }
-  if (f.resumes >= MAX_STALL_RESUMES)
+  if (f.keepOff && !f.persist) return { resume: false, why: 'keep-going is off' }
+  if (f.resumes >= MAX_STALL_RESUMES && !f.persist)
     return { resume: false, why: `already resumed ${MAX_STALL_RESUMES} times for this request` }
   return { resume: true }
 }

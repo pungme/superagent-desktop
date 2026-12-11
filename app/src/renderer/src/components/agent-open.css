@@ -691,6 +691,37 @@
   flex: none;
   color: var(--text-secondary);
 }
+.cd-insp-head .oa-keep {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.cd-insp-head .oa-keep:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.cd-insp-head .oa-keep.on {
+  color: var(--accent, #5b8def);
+  background: color-mix(in srgb, var(--accent, #5b8def) 12%, transparent);
+}
+.cd-insp-head .oa-keep:focus-visible {
+  outline: 2px solid var(--accent, #5b8def);
+  outline-offset: 1px;
+}
+.cd-insp-head .oa-keep + .oa-full {
+  margin-left: 4px;
+}
 .cd-insp-head .oa-full {
   flex: none;
   margin-left: auto;

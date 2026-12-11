@@ -88,7 +88,7 @@ export function AgentStateMenu({
   useEffect(() => {
     if (!open || !placed || asking) return
     if (pop.current?.contains(document.activeElement)) return
-    pop.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
+    pop.current?.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
   }, [open, placed, asking])
 
   const apply = (id: MarkPick | 'reopen', text?: string): void => {
@@ -114,7 +114,7 @@ export function AgentStateMenu({
     }
     if (e.key === 'Tab') return close(false)
     if (asking) return
-    const els = [...(pop.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])]
+    const els = [...(pop.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])]
     const i = els.indexOf(document.activeElement as HTMLElement)
     const to =
       e.key === 'ArrowDown'
@@ -233,6 +233,28 @@ export function AgentStateMenu({
                   <span className="asm-hint">{it.hint}</span>
                 </button>
               ))}
+            {!asking && groupOf(s) !== 'closed' && (
+              <>
+                <div className="asm-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={!!s.keepUntilDone}
+                  className={`asm-item${s.keepUntilDone ? ' on' : ''}`}
+                  data-testid="agent-keep-until-done"
+                  onClick={() => {
+                    void window.cove.conductorSetKeepUntilDone(workspaceId, s.chatId, !s.keepUntilDone)
+                    close(true)
+                  }}
+                >
+                  <span className="asm-check" aria-hidden="true">
+                    {s.keepUntilDone ? '✓' : ''}
+                  </span>
+                  <span className="asm-word">Keep going until done</span>
+                  <span className="asm-hint">Until DONE</span>
+                </button>
+              </>
+            )}
             {asking && (
               <form
                 className="asm-note"

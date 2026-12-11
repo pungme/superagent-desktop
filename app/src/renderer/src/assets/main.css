@@ -19926,6 +19926,30 @@ button.easy-run-agent {
   flex: none;
   opacity: 0.85;
 }
+/* "Keep going until done" is on (KeepChip): the same quiet chip, a touch of accent while it runs. */
+.cr-chip.cr-keep {
+  gap: 4px;
+  flex: none;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #5b8def) 45%, var(--border));
+  color: var(--accent, #5b8def);
+  white-space: nowrap;
+}
+.cr-chip.cr-keep svg {
+  flex: none;
+}
+.cr-chip.cr-keep.compact {
+  padding: 0 5px;
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.cr-chip.cr-keep.stopped {
+  box-shadow: inset 0 0 0 1px #d99a2b;
+  color: #b9770e;
+}
+[data-theme='dark'] .cr-chip.cr-keep.stopped {
+  color: #e8b45a;
+}
 .cr-chip.cr-nudge.compact {
   padding: 0 5px;
   font-size: 10.5px;
