@@ -291,9 +291,9 @@ function RoutineRow({ routine }: { routine: Routine }): React.JSX.Element {
         ? 'Last run failed'
         : status === 'skipped'
           ? 'Last run skipped: all accounts out'
-        : status === 'ok'
-          ? 'Last run ok'
-          : 'Not run yet'
+          : status === 'ok'
+            ? 'Last run ok'
+            : 'Not run yet'
   return (
     <div
       className={`routine-tree-row ${routine.enabled ? '' : 'disabled'}`}
@@ -3158,6 +3158,66 @@ function ConductorSection(): React.JSX.Element | null {
   )
 }
 
+/**
+ * True only for someone who has nothing yet: no project, no tab, no group and no chat anywhere.
+ * Null until main has answered, so the full sidebar never flashes first. It turns false the moment
+ * anything exists, which brings every section (and its buttons) back in place.
+ */
+function useNothingYet(): boolean {
+  const tree = useStore((s) => s.tree)
+  const storeChats = useStore((s) => s.chats)
+  const [all, setAll] = useState<number | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void window.cove
+        .chatListAll()
+        .then((l) => alive && setAll(l.length))
+        .catch(() => alive && setAll(null))
+    }
+    load()
+    window.addEventListener('cove:workspace-idle', load)
+    const stop = visiblePoll(load, 5000)
+    return () => {
+      alive = false
+      window.removeEventListener('cove:workspace-idle', load)
+      stop()
+    }
+  }, [])
+  const anyChat = Object.values(storeChats).some((l) => l.length > 0)
+  const anyThing = tree.some(
+    (g) => (g.name !== FLAT_GROUP && g.name !== TABS_GROUP) || g.workspaces.length > 0
+  )
+  return all === 0 && !anyChat && !anyThing
+}
+
+/**
+ * What the sidebar shows before anything exists: one primary action and one quiet alternative,
+ * instead of four empty headers and a row of unlabeled icons.
+ */
+function SidebarWelcome({ groupId }: { groupId: string }): React.JSX.Element {
+  const addWorkspace = useStore((s) => s.addWorkspace)
+  return (
+    <div className="sidebar-welcome" data-testid="sidebar-welcome">
+      <button
+        className="sidebar-welcome-primary"
+        data-testid="sidebar-welcome-add"
+        onClick={() => addWorkspace(groupId)}
+      >
+        Add a project
+      </button>
+      <p className="sidebar-welcome-hint">A project is a folder on your Mac.</p>
+      <button
+        className="sidebar-welcome-link"
+        data-testid="sidebar-welcome-chat"
+        onClick={() => window.dispatchEvent(new CustomEvent('cove:new-chat'))}
+      >
+        or start a chat, no project needed
+      </button>
+    </div>
+  )
+}
+
 export function Sidebar(): React.JSX.Element {
   const sidebarKey = useSidebarKey()
   const tree = useStore((s) => s.tree)
@@ -3193,6 +3253,7 @@ export function Sidebar(): React.JSX.Element {
   }, [mode])
 
   const [namingGroup, setNamingGroup] = useState(false)
+  const nothingYet = useNothingYet()
 
   const newTab = async (): Promise<void> => {
     // Opening a tab shouldn't require choosing a project type first — that's
@@ -3473,91 +3534,100 @@ export function Sidebar(): React.JSX.Element {
               <span className="sidebar-dash-badge">{failedRoutines} failed</span>
             )}
           </button>
-          <ConductorSection />
+          {nothingYet && <SidebarWelcome groupId={flatGroup.id} />}
+          {!nothingYet && <ConductorSection />}
           {/* Under Today: the fixed way in first, then what you made. */}
-          <SplitsSection />
-          <PinnedShortcuts />
-          <FavoritesSection />
-          <ChatsSection />
-          {/* One section for everything you work in: open tabs first (their
+          {!nothingYet && (
+            <>
+              <SplitsSection />
+              <PinnedShortcuts />
+              <FavoritesSection />
+              <ChatsSection />
+            </>
+          )}
+          {!nothingYet && (
+            <>
+              {/* One section for everything you work in: open tabs first (their
               favicons set them apart), then projects. It used to be two — a
               Browse header that, with no tabs open, sat straight on top of the
               projects and made them read as browse items. The two ways to add
               something are now two buttons on the one header. */}
-          <div className="sidebar-group">
-            <div className="sidebar-group-head tabs-head">
-              <span className="sidebar-group-title">Projects</span>
-              <span className="sidebar-head-actions">
-                <button className="group-add" title="New tab" onClick={() => void newTab()}>
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                  >
-                    <circle cx="8" cy="8" r="6.2" />
-                    <path d="M1.8 8h12.4M8 1.8c1.7 1.8 2.5 3.9 2.5 6.2S9.7 12.4 8 14.2M8 1.8C6.3 3.6 5.5 5.7 5.5 8s.8 4.4 2.5 6.2" />
-                  </svg>
-                </button>
-                {/* Up here with the other ways to add something; it was a row
+              <div className="sidebar-group">
+                <div className="sidebar-group-head tabs-head">
+                  <span className="sidebar-group-title">Projects</span>
+                  <span className="sidebar-head-actions">
+                    <button className="group-add" title="New tab" onClick={() => void newTab()}>
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.3"
+                      >
+                        <circle cx="8" cy="8" r="6.2" />
+                        <path d="M1.8 8h12.4M8 1.8c1.7 1.8 2.5 3.9 2.5 6.2S9.7 12.4 8 14.2M8 1.8C6.3 3.6 5.5 5.7 5.5 8s.8 4.4 2.5 6.2" />
+                      </svg>
+                    </button>
+                    {/* Up here with the other ways to add something; it was a row
                     of its own at the foot of the sidebar. */}
-                <button
-                  className="group-add"
-                  title="New group"
-                  onClick={() => setNamingGroup(true)}
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  >
-                    <rect x="2" y="5.2" width="9.6" height="8.6" rx="1.6" />
-                    <path d="M4.6 3h7.8a1.6 1.6 0 0 1 1.6 1.6v6.6" />
-                    <path d="M6.8 7.4v4.2M4.7 9.5h4.2" />
-                  </svg>
-                </button>
-                <button
-                  className="group-add"
-                  title="Add a project"
-                  onClick={() => addWorkspace(flatGroup.id)}
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  >
-                    <path d="M1.8 4.2a1 1 0 0 1 1-1h3.4l1.4 1.6h5.6a1 1 0 0 1 1 1v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z" />
-                    <path d="M8 7.3v4M6 9.3h4" />
-                  </svg>
-                </button>
-              </span>
-            </div>
-          </div>
-          {/* Groups first, like folders above loose files: under the tabs
+                    <button
+                      className="group-add"
+                      title="New group"
+                      onClick={() => setNamingGroup(true)}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.3"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      >
+                        <rect x="2" y="5.2" width="9.6" height="8.6" rx="1.6" />
+                        <path d="M4.6 3h7.8a1.6 1.6 0 0 1 1.6 1.6v6.6" />
+                        <path d="M6.8 7.4v4.2M4.7 9.5h4.2" />
+                      </svg>
+                    </button>
+                    <button
+                      className="group-add"
+                      title="Add a project"
+                      onClick={() => addWorkspace(flatGroup.id)}
+                    >
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.3"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      >
+                        <path d="M1.8 4.2a1 1 0 0 1 1-1h3.4l1.4 1.6h5.6a1 1 0 0 1 1 1v6.9a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z" />
+                        <path d="M8 7.3v4M6 9.3h4" />
+                      </svg>
+                    </button>
+                  </span>
+                </div>
+              </div>
+              {/* Groups first, like folders above loose files: under the tabs
               and ungrouped projects a new one was off the bottom of the list. */}
-          {tree
-            .filter((g) => g.name !== TABS_GROUP && g.name !== FLAT_GROUP)
-            .map((group) => (
-              <GroupSection key={group.id} group={group} />
-            ))}
-          <div className="sidebar-loose">
-            {(tabsGroup?.workspaces ?? []).map((ws, i) => (
-              <WorkspaceRow key={ws.id} ws={ws} index={i} />
-            ))}
-            <FlatProjects group={flatGroup} />
-          </div>
+              {tree
+                .filter((g) => g.name !== TABS_GROUP && g.name !== FLAT_GROUP)
+                .map((group) => (
+                  <GroupSection key={group.id} group={group} />
+                ))}
+              <div className="sidebar-loose">
+                {(tabsGroup?.workspaces ?? []).map((ws, i) => (
+                  <WorkspaceRow key={ws.id} ws={ws} index={i} />
+                ))}
+                <FlatProjects group={flatGroup} />
+              </div>
+            </>
+          )}
         </div>
       </DndContext>
       {namingGroup && (

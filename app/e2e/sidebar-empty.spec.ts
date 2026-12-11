@@ -1,0 +1,115 @@
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
+import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+/**
+ * The sidebar of someone who has nothing yet: one primary action, no empty headers; and the full
+ * sidebar back the moment a project exists. SIDEBAR_EMPTY_SHOTS=<folder> also takes pictures;
+ * SIDEBAR_REAL=<copy of the real stores> takes the populated one from real data.
+ */
+const SHOTS = process.env.SIDEBAR_EMPTY_SHOTS
+const REAL = process.env.SIDEBAR_REAL
+
+async function launch(
+  data: string,
+  extra: Record<string, string> = {}
+): Promise<{ app: ElectronApplication; page: Page }> {
+  const home = mkdtempSync(join(tmpdir(), 'cove-se-home-'))
+  const app = await electron.launch({
+    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    env: { ...process.env, COVE_USER_DATA: data, HOME: home, NODE_ENV: 'production', ...extra }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.evaluate(() => {
+    localStorage.setItem('cove.onboarded', '1')
+    localStorage.setItem('cove.connectionsOffered', '1')
+    localStorage.setItem('cove.sidebarMode', 'projects')
+  })
+  await page.reload()
+  return { app, page }
+}
+
+async function shoot(
+  app: ElectronApplication,
+  page: Page,
+  name: string,
+  w: number,
+  dark: boolean
+): Promise<void> {
+  if (!SHOTS) return
+  await app.evaluate(({ BrowserWindow }, width) => {
+    BrowserWindow.getAllWindows()[0].setSize(width, 800)
+  }, w)
+  await page.waitForSelector('aside.sidebar', { timeout: 20_000 })
+  await page.waitForTimeout(2500)
+  await page.evaluate(
+    (d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'),
+    dark
+  )
+  const style = await page.addStyleTag({
+    content: `.sidebar{background:${dark ? '#26272e' : '#f1f1f4'}!important}`
+  })
+  await page.mouse.move(700, 500)
+  await page.waitForTimeout(500)
+  await page.screenshot({ path: join(SHOTS, `full-${name}-${w}-${dark ? 'dark' : 'light'}.png`) })
+  await page
+    .locator('aside.sidebar')
+    .screenshot({ path: join(SHOTS, `${name}-${w}-${dark ? 'dark' : 'light'}.png`) })
+  await style.evaluate((el) => el.remove())
+}
+
+test('empty sidebar is calm, and everything returns with the first project', async () => {
+  test.setTimeout(120_000)
+  const data = mkdtempSync(join(tmpdir(), 'cove-se-data-'))
+  const { app, page } = await launch(data)
+  try {
+    await expect(page.getByTestId('sidebar-welcome')).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByTestId('sidebar-welcome-add')).toBeVisible()
+    await expect(page.getByTestId('sidebar-welcome-chat')).toBeVisible()
+    await expect(page.locator('.sidebar .sidebar-group-title')).toHaveCount(0)
+    await expect(page.getByTestId('sidebar-conductor-empty')).toHaveCount(0)
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true })
+      for (const w of [1100, 1440])
+        for (const d of [false, true]) await shoot(app, page, 'fresh', w, d)
+    }
+    // A chat appears: the welcome gives way to the normal sections, Chats first.
+    await page.getByTestId('sidebar-welcome-chat').click()
+    await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0, { timeout: 20_000 })
+    await expect(page.locator('.sidebar .sidebar-group-title', { hasText: 'Chats' })).toBeVisible()
+    await expect(
+      page.locator('.sidebar .sidebar-group-title', { hasText: 'Projects' })
+    ).toBeVisible()
+    if (SHOTS) await shoot(app, page, 'first-chat', 1440, false)
+  } finally {
+    await app.close()
+  }
+})
+
+test('real data: the populated sidebar', async () => {
+  test.skip(!REAL || !SHOTS, 'set SIDEBAR_REAL and SIDEBAR_EMPTY_SHOTS')
+  test.setTimeout(120_000)
+  const data = mkdtempSync(join(tmpdir(), 'cove-se-real-'))
+  cpSync(REAL!, data, { recursive: true })
+  writeFileSync(join(data, '.keep'), '')
+  const { app, page } = await launch(data, { COVE_PERF_DATA: data })
+  try {
+    await expect(page.locator('.sidebar .sidebar-group-title').first()).toBeVisible({
+      timeout: 30_000
+    })
+    await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0)
+    mkdirSync(SHOTS!, { recursive: true })
+    for (const w of [1100, 1440])
+      for (const d of [false, true]) await shoot(app, page, process.env.SIDEBAR_TAG ?? 'real', w, d)
+  } finally {
+    await app.close()
+  }
+})

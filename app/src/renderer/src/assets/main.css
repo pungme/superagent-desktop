@@ -22225,3 +22225,45 @@ button.pane-source.switchable:hover {
 .md-pdf-thumb:has(.md-pdf-glyph) {
   background: var(--hover);
 }
+
+/* The sidebar before anything exists: one action, one quiet alternative. Gone the moment a
+   project, tab, group or chat exists (see useNothingYet). */
+.sidebar-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  margin: 14px 8px 0;
+}
+.sidebar-welcome-primary {
+  padding: 7px 12px;
+  border: none;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sidebar-welcome-primary:hover {
+  opacity: 0.9;
+}
+.sidebar-welcome-hint {
+  margin: 0;
+  padding: 0 4px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+.sidebar-welcome-link {
+  padding: 4px 6px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.sidebar-welcome-link:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
