@@ -20,6 +20,14 @@ import {
   type WatchCond,
   type WatchFacts
 } from '../shared/conductor-watch'
+import { isNetworkFailure } from '../shared/network-failure'
+import {
+  GAPS_KEPT,
+  shouldTell,
+  silenceOf,
+  silentMessage,
+  type SilentAgent
+} from '../shared/supervision'
 
 /**
  * Wakes the Conductor without the person asking (shared/conductor-watch.ts has the rules).
@@ -37,6 +45,15 @@ export interface WatchAgent extends AgentFacts {
   title: string
   ticket: number | null
   stateWhy?: string
+  /** For supervision (shared/supervision.ts); left out, an agent is judged on its state alone. */
+  needsPerson?: boolean
+  handMarked?: boolean
+  held?: boolean
+  background?: number
+  /** The person (or Main) pressed Stop on it: theirs to restart. */
+  stopped?: boolean
+  /** A promise or an open wait is about it. Left out: every waiting agent counts. */
+  tracked?: boolean
 }
 
 export interface WatchDeps {
@@ -64,7 +81,9 @@ export interface WatchDeps {
   /** The Conductor view should re-read (a watch was added, fired or cancelled). */
   changed: (workspaceId: string) => void
   /** The open promises in full (to close superseded ones and link watches to them). */
-  openPromises?: (workspaceId: string) => { key: string; what: string; waitingOn: string; doneWhen: string }[]
+  openPromises?: (
+    workspaceId: string
+  ) => { key: string; what: string; waitingOn: string; doneWhen: string }[]
   /** Close a promise silently (superseded); the store records it as closed. */
   closePromise?: (workspaceId: string, key: string, why: string) => void
   /**
@@ -74,6 +93,12 @@ export interface WatchDeps {
   tidy?: (workspaceId: string) => string | null | Promise<string | null>
   /** Log what was closed and why (agent-log). */
   log?: (workspaceId: string, what: string) => void
+  /**
+   * A pause between two ticks longer than this means the Mac slept (or the app was frozen): the
+   * heartbeat starts over, and agents get WAKE_GRACE_MS to report before Main hears they are quiet.
+   * Left out: not looked for (tests that jump the clock).
+   */
+  wakeGapMs?: number
 }
 
 function ensure(db: Db): void {
@@ -142,15 +167,23 @@ export function recordClosedPromise(
   db.prepare(
     'INSERT INTO conductor_closed_promises (workspaceId, key, what, doneWhen, closedAt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(workspaceId, key) DO UPDATE SET what = excluded.what, doneWhen = excluded.doneWhen, closedAt = excluded.closedAt'
   ).run(workspaceId, p.key, p.what, p.doneWhen ?? '', at)
-  db.prepare('DELETE FROM conductor_closed_promises WHERE closedAt < ?').run(at - CLOSED_PROMISE_KEEP_MS)
+  db.prepare('DELETE FROM conductor_closed_promises WHERE closedAt < ?').run(
+    at - CLOSED_PROMISE_KEEP_MS
+  )
 }
 
 export function closedPromises(db: Db, workspaceId: string, now = Date.now()): PromiseRef[] {
   ensureClosed(db)
   return (
     db
-      .prepare('SELECT key, what, doneWhen FROM conductor_closed_promises WHERE workspaceId = ? AND closedAt >= ?')
-      .all(workspaceId, now - CLOSED_PROMISE_KEEP_MS) as { key: string; what: string; doneWhen: string }[]
+      .prepare(
+        'SELECT key, what, doneWhen FROM conductor_closed_promises WHERE workspaceId = ? AND closedAt >= ?'
+      )
+      .all(workspaceId, now - CLOSED_PROMISE_KEEP_MS) as {
+      key: string
+      what: string
+      doneWhen: string
+    }[]
   ).map((r) => ({ ...r, open: false }))
 }
 
@@ -167,7 +200,10 @@ export function retireWatchesFor(
   const refs = [...open, ...closedPromises(db, workspaceId, now)]
   const gone: Watch[] = []
   for (const w of listWatches(db, workspaceId)) {
-    const why = staleWatch(w, { agent: () => ({ working: false, idleSince: null }), promises: refs })
+    const why = staleWatch(w, {
+      agent: () => ({ working: false, idleSince: null }),
+      promises: refs
+    })
     if (why) {
       dropWatch(db, workspaceId, w.id)
       gone.push(w)
@@ -192,7 +228,8 @@ export function addWatch(
     ...(opts.repeat ? { repeat: true } : {})
   }
   // "#146 idle 10 min" replaces "#146 idle 5 min": one reminder per agent and kind.
-  for (const old of supersededBy(listWatches(db, workspaceId), w)) dropWatch(db, workspaceId, old.id)
+  for (const old of supersededBy(listWatches(db, workspaceId), w))
+    dropWatch(db, workspaceId, old.id)
   saveWatch(db, workspaceId, w)
   return w
 }
@@ -224,7 +261,9 @@ export const RESUME_COOLDOWN_MS = 10 * 60_000
 export interface Watcher {
   tick: () => Promise<void>
   /** An event of a chat's agent: turn ends and messages count as activity. */
-  onEvent: (chatId: string, kind: string) => void
+  onEvent: (chatId: string, kind: string, data?: { ok?: boolean; text?: string }) => void
+  /** The Mac woke up (power resume, or the network came back): look at everything now. */
+  catchUp: () => Promise<void>
   start: (intervalMs?: number) => void
   stop: () => void
   /** Agents queued for the build slot (oldest first) and the ones sent on, per project. */
@@ -236,6 +275,15 @@ export function createWatcher(deps: WatchDeps): Watcher {
   /** Last activity per Main chat id. */
   const activity = new Map<string, number>()
   const lastBeat = new Map<string, string>()
+  const beatAt = new Map<string, number>()
+  const beatRepeats = new Map<string, number>()
+  /** Per agent: the gaps between its turn ends, how its last turn ended, and the level Main was told. */
+  const gaps = new Map<string, number[]>()
+  const lastEnd = new Map<string, { failed: boolean; network: boolean }>()
+  const lastText = new Map<string, string>()
+  const told = new Map<string, number>()
+  let wokeAt: number | null = deps.now()
+  let lastTickAt: number | null = null
   const queues = new Map<string, SlotQueue>()
   const resumedAt = new Map<string, number>()
   /** Chats whose events count for a Main (filled each tick). */
@@ -340,6 +388,59 @@ export function createWatcher(deps: WatchDeps): Watcher {
       deps.changed(c.workspaceId)
     }
 
+    // 2b. Supervision: work that holds something unfinished and went quiet for much longer than its
+    // own rhythm. No event drives this; the clock does (shared/supervision.ts).
+    if (!mainBusy && !deps.typing(c.chatId)) {
+      const silent: SilentAgent[] = []
+      const levels: [string, number][] = []
+      for (const a of agents) {
+        const end = lastEnd.get(a.chatId)
+        const endedAt = lastTurnEnd.get(a.chatId) ?? (a.working ? null : a.idleSince)
+        const s = silenceOf({
+          now,
+          closed: !!a.closed,
+          working: a.working,
+          state: a.state ?? 'idle',
+          why: a.stateWhy,
+          needsPerson: !!a.needsPerson,
+          handMarked: !!a.handMarked || !!a.stopped,
+          held: !!a.held,
+          endedAt,
+          gaps: gaps.get(a.chatId) ?? [],
+          lastFailed: !!end?.failed,
+          lastNetwork: !!end?.network,
+          background: a.background ?? 0,
+          tracked: a.tracked ?? true,
+          wokeAt
+        })
+        if (!shouldTell(s, told.get(a.chatId) ?? 0) || !s) continue
+        const said = (lastText.get(a.chatId) ?? '').replace(/\s+/g, ' ').trim()
+        silent.push({
+          ticket: a.ticket,
+          title: a.title,
+          silence: s,
+          waitsOn: a.stateWhy && a.state === 'waiting' ? a.stateWhy : undefined,
+          last: said ? (said.length > 140 ? `${said.slice(0, 137)}…` : said) : undefined,
+          retrying: s.network
+        })
+        levels.push([a.chatId, s.level])
+      }
+      if (silent.length) {
+        // Marked told only once it went: Main's own turn fails while the network is down, and the
+        // notice must still be there when it is back.
+        const r = await deps.send(c.chatId, silentMessage(silent)).catch(() => ({ ok: false }))
+        if (r.ok) {
+          for (const [id, level] of levels) told.set(id, level)
+          deps.log?.(
+            c.workspaceId,
+            `stalled work told to Main: ${silent.map((x) => (x.ticket != null ? `#${x.ticket}` : x.title)).join(', ')}`
+          )
+          bump(c.chatId)
+          deps.changed(c.workspaceId)
+        }
+      }
+    }
+
     // 3. The heartbeat: something waits, nothing happened for 10 minutes, once per state of things.
     let tidied: string | null = null
     try {
@@ -363,19 +464,35 @@ export function createWatcher(deps: WatchDeps): Watcher {
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),
       lastSig: lastBeat.get(c.chatId) ?? null,
+      lastSentAt: beatAt.get(c.chatId) ?? null,
+      repeats: beatRepeats.get(c.chatId) ?? 0,
       ...(tidied ? { tidied } : {})
     })
     if (beat.send) {
       lastBeat.set(c.chatId, beat.sig)
+      beatAt.set(c.chatId, now)
+      beatRepeats.set(c.chatId, beat.repeat ? (beatRepeats.get(c.chatId) ?? 0) + 1 : 0)
       await deps.send(c.chatId, beat.text)
       bump(c.chatId)
     }
+  }
+
+  function woke(): void {
+    wokeAt = deps.now()
+    // After a sleep the old heartbeat is stale: the next one may go at once (quiet time counted from
+    // activity, which did not move while the Mac slept).
+    lastBeat.clear()
+    beatAt.clear()
+    beatRepeats.clear()
   }
 
   async function tick(): Promise<void> {
     if (running) return
     running = true
     try {
+      const t = deps.now()
+      if (deps.wakeGapMs && lastTickAt != null && t - lastTickAt > deps.wakeGapMs) woke()
+      lastTickAt = t
       const list = deps.conductors()
       if (!list.length) return
       const load1 = deps.load()
@@ -393,8 +510,24 @@ export function createWatcher(deps: WatchDeps): Watcher {
 
   return {
     tick,
-    onEvent(chatId, kind) {
-      if (kind === 'turn_end') lastTurnEnd.set(chatId, deps.now())
+    async catchUp() {
+      woke()
+      lastTickAt = deps.now()
+      await tick()
+    },
+    onEvent(chatId, kind, data) {
+      if (kind === 'user') lastText.delete(chatId)
+      if (kind === 'assistant' && data?.text) lastText.set(chatId, data.text)
+      if (kind === 'turn_end') {
+        const t = deps.now()
+        const prev = lastTurnEnd.get(chatId)
+        if (prev != null)
+          gaps.set(chatId, [...(gaps.get(chatId) ?? []), t - prev].slice(-GAPS_KEPT))
+        const network = isNetworkFailure(lastText.get(chatId))
+        lastEnd.set(chatId, { failed: data?.ok === false || network, network })
+        told.delete(chatId)
+        lastTurnEnd.set(chatId, t)
+      }
       if (kind !== 'turn_end' && kind !== 'user') return
       const main = mainOf.get(chatId)
       if (main) bump(main)

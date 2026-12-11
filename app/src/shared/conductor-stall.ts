@@ -20,6 +20,7 @@
  */
 import { endsMidWork, statusLine, waitsOnPerson } from './conductor-state'
 import { NO_SELF_ANSWER } from './awaits-person'
+import { NETWORK_WINDOW_MS, isNetworkFailure, networkRetryMs } from './network-failure'
 
 /** A turn ended this long ago with nothing happening since: look at it. */
 export const STALL_AFTER_MS = 60_000
@@ -33,7 +34,7 @@ export const MAX_STALL_RESUMES = 3
 export const MAX_STALL_STRIKES = 2
 
 /** Waits that are someone else's, or outside the Mac: never pushed. */
-const NOT_OURS = new Set([
+export const NOT_OURS = new Set([
   'your answer',
   'a reply',
   'CI',
@@ -91,6 +92,8 @@ export interface StallFacts {
   limitScheduled: boolean
   /** Settings say the person decides where a limited agent goes ("Ask"). */
   limitAsk: boolean
+  /** The turn ended on the CLI's network error line (the Mac was offline): an outage, not a stall. */
+  endedOnNetwork?: boolean
 }
 
 export interface StallRun {
@@ -102,6 +105,8 @@ export interface StallRun {
   awaiting: boolean
   /** Said once that it stopped resuming. */
   gaveUp: boolean
+  /** Tries in a row that met the network being down (backoff step; the caps never count them). */
+  netTries: number
 }
 
 export const freshStallRun = (): StallRun => ({
@@ -109,7 +114,8 @@ export const freshStallRun = (): StallRun => ({
   strikes: 0,
   lastPrint: '',
   awaiting: false,
-  gaveUp: false
+  gaveUp: false,
+  netTries: 0
 })
 
 export type StallDecision =
@@ -213,11 +219,24 @@ export function stallDecision(f: StallFacts, run: StallRun): StallDecision {
   if (f.closed) return { act: 'none', why: 'closed' }
   if (f.working) return { act: 'none', why: 'working' }
   if (f.endedAt == null) return { act: 'none', why: 'no turn ended since launch' }
-  if (f.now - f.endedAt > STALL_WINDOW_MS) return { act: 'none', why: 'too long ago' }
+  if (f.now - f.endedAt > (f.endedOnNetwork ? NETWORK_WINDOW_MS : STALL_WINDOW_MS))
+    return { act: 'none', why: 'too long ago' }
   if (f.stoppedByPerson) return { act: 'none', why: 'stopped by the person' }
   if (f.keepOff) return { act: 'none', why: 'keep-going is off' }
   if (f.handMarked) return { act: 'none', why: 'state set by hand' }
   if (f.needsPerson) return { act: 'none', why: 'needs the person' }
+  // The Mac was offline: nothing the agent did was wrong. Try again with a growing pause until the
+  // network is back; none of it counts against the caps below (2026-12-11, #243: three nudges went
+  // into a dead network, the caps were gone when it came back, and nobody looked for 6 hours).
+  if (f.endedOnNetwork && !f.endedOnLimit) {
+    const at = f.endedAt + networkRetryMs(run.netTries)
+    if (f.now < at) return { act: 'wait', at }
+    return {
+      act: 'resume',
+      text: stallMessage('your last turn was cut by a network outage, and the Mac is back online'),
+      why: 'your last turn was cut by a network outage'
+    }
+  }
   // Its background work or the load may end without a new turn: look again then.
   if (f.background > 0 || f.held || f.keeperPending) return { act: 'wait', at: f.now + 30_000 }
   if (run.gaveUp) return { act: 'none', why: 'already gave up on it' }
@@ -253,6 +272,16 @@ export function stallDecision(f: StallFacts, run: StallRun): StallDecision {
 /** A turn ended: if it answered our resume, did it get anywhere? */
 export function afterTurn(run: StallRun, turn: { tools: number; reply: string }): void {
   const print = printOf(turn.reply)
+  if (isNetworkFailure(turn.reply)) {
+    // The network was down: a try that met it is neither a strike nor a resume that did nothing.
+    if (run.awaiting) {
+      run.resumes = Math.max(0, run.resumes - 1)
+      run.netTries += 1
+    }
+    run.awaiting = false
+    return
+  }
+  run.netTries = 0
   if (run.awaiting) {
     const stuck = turn.tools === 0 || (print !== '' && print === run.lastPrint)
     run.strikes = stuck ? run.strikes + 1 : 0

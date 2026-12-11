@@ -7,6 +7,7 @@ import {
   type StallFacts,
   type StallRun
 } from '../shared/conductor-stall'
+import { isNetworkFailure } from '../shared/network-failure'
 
 /**
  * Resumes stalled workers (shared/conductor-stall.ts has the rules). Watches each worker's turns:
@@ -44,7 +45,15 @@ export interface StallDeps {
    * resume waits ROOM_RETRY_MS at a time, at most ROOM_WAITS times, then goes anyway (never a wedge).
    */
   room?: (chatId: string) => boolean
+  /**
+   * The Mac can reach the network (a DNS lookup of the API host). Offline: a resume after a network
+   * failure is not sent, it looks again in a minute. Unknown (no probe): it goes by the backoff alone.
+   */
+  online?: () => Promise<boolean>
 }
+
+/** How long a resume waits for the network to come back before it looks again. */
+export const OFFLINE_RETRY_MS = 60_000
 
 export const ROOM_RETRY_MS = 60_000
 export const ROOM_WAITS = 10
@@ -56,6 +65,7 @@ interface Turn {
   tools: number
   stoppedByPerson: boolean
   endedOnLimit: boolean
+  endedOnNetwork: boolean
 }
 
 export interface StallWatcher {
@@ -73,6 +83,8 @@ export interface StallWatcher {
    * judged for getting anywhere.
    */
   noteResume: (chatId: string, total: number) => void
+  /** The Mac woke or the network came back: look again now at every agent that stopped on the network. */
+  recheckNetwork: () => void
   stop: () => void
 }
 
@@ -120,10 +132,21 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         reply: turn.reply,
         tools: turn.tools,
         stoppedByPerson: turn.stoppedByPerson,
-        endedOnLimit: turn.endedOnLimit
+        endedOnLimit: turn.endedOnLimit,
+        endedOnNetwork: turn.endedOnNetwork
       },
       run
     )
+    if (
+      d.act === 'resume' &&
+      turn.endedOnNetwork &&
+      deps.online &&
+      !(await deps.online().catch(() => true))
+    ) {
+      schedule(chatId, deps.now() + OFFLINE_RETRY_MS)
+      deps.log?.(chatId, 'resume waits: the Mac is offline')
+      return { act: 'wait', at: deps.now() + OFFLINE_RETRY_MS }
+    }
     if (d.act === 'resume' && deps.room && !deps.room(chatId)) {
       const n = (roomWaits.get(chatId) ?? 0) + 1
       if (n <= ROOM_WAITS) {
@@ -205,7 +228,8 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         reply: c.reply,
         tools: c.tools,
         stoppedByPerson: deps.stopped(chatId),
-        endedOnLimit
+        endedOnLimit,
+        endedOnNetwork: !endedOnLimit && isNetworkFailure(c.reply)
       }
       last.set(chatId, turn)
       // First look: a moment after the limit switch's window, else after the stall delay. The
@@ -226,6 +250,15 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
       noteResumed(run)
       run.resumes = Math.max(run.resumes, total)
       sending.set(chatId, deps.now())
+    },
+    recheckNetwork() {
+      for (const [chatId, turn] of last) {
+        if (!turn.endedOnNetwork) continue
+        // The backoff was for a network that was down; it is worth one look now.
+        const run = runs.get(chatId)
+        if (run) run.netTries = 0
+        schedule(chatId, deps.now() + 5_000)
+      }
     },
     stop() {
       for (const t of timers.values()) clearTimeout(t)

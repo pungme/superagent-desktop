@@ -21,6 +21,7 @@ export type NoticeKind =
   | 'keep-going'
   | 'watch'
   | 'heartbeat'
+  | 'stalled-work'
   | 'resume'
   | 'other'
 
@@ -154,6 +155,14 @@ export function describeNotice(text: string): NoticeView {
 
   if ((m = /^Watch(?:es)? (.+?) never came true/.exec(detail)))
     return view({ kind: 'watch', label: `⏱ ${m[1]} never came true and was removed` })
+
+  if ((m = /^stalled: (?:work|(\d+) pieces of work) went quiet/.exec(detail)))
+    return view({
+      kind: 'stalled-work',
+      label: m[1]
+        ? `${m[1]} pieces of work went quiet with something unfinished, the Conductor looks`
+        : 'Work went quiet with something unfinished, the Conductor looks'
+    })
 
   if ((m = /^heartbeat: nothing happened for (\d+) min\./.exec(detail)))
     return view({

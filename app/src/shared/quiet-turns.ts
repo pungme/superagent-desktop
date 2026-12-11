@@ -26,7 +26,7 @@ import { parseFinishHead } from './conductor-finish'
 export const QUIET_MARK = '[quiet]'
 
 /** Wake-ups whose answer may be silence: Main checks and acts; the person hears only news. */
-const WAKE_KINDS: ReadonlySet<NoticeKind> = new Set(['heartbeat', 'watch', 'promise'])
+const WAKE_KINDS: ReadonlySet<NoticeKind> = new Set(['heartbeat', 'stalled-work', 'watch', 'promise'])
 
 export interface NoticeLike {
   text?: string
@@ -72,6 +72,10 @@ export function noticeLine(text: string): string {
   switch (v.kind) {
     case 'heartbeat':
       return HEARTBEAT_LINE
+    case 'stalled-work': {
+      const tickets = d.match(/^- #\d+/gm)?.map((x) => x.slice(2)) ?? []
+      return tickets.length ? `${listOf(tickets)} went quiet, let me look…` : 'Some work went quiet, let me look…'
+    }
     case 'watch': {
       if (/\bnever came true\b/.test(d)) return 'A watch ran out, so let me say what still waits'
       const cond = /^Watch "(.+?)"/.exec(d)?.[1] ?? ''

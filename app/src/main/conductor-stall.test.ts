@@ -131,3 +131,100 @@ describe('the stall watcher', () => {
     expect(sent).toHaveLength(0)
   })
 })
+
+describe('a network outage is not a stall (2026-12-11, #243)', () => {
+  const NET = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+
+  it('retries with a growing pause, never counts against the caps, and never gives up', async () => {
+    const s = setup({ state: 'waiting', why: 'the send, watched by a monitor' })
+    s.turn(NET, true, 0)
+    // 2 minutes after the failure: the first retry goes.
+    await vi.advanceTimersByTimeAsync(119_000)
+    expect(s.sent).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(s.sent).toHaveLength(1)
+    expect(s.sent[0].text).toContain('network outage')
+    // The network is still down: it fails again, and the next try is 4 minutes later.
+    s.turn(NET, true, 0)
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    expect(s.sent).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(s.sent).toHaveLength(2)
+    // Six more outages in a row: far past the 3-resume cap, still no "Stopped" note.
+    for (let i = 0; i < 6; i++) {
+      s.turn(NET, true, 0)
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+    }
+    expect(s.sent.length).toBeGreaterThanOrEqual(8)
+    expect(s.gaveUp).toEqual([])
+  })
+
+  it('goes on for hours (12 h window), where an ordinary stall stops after 30 minutes', async () => {
+    const s = setup({ state: 'waiting', why: 'not finished' })
+    s.turn(NET, true, 0)
+    for (let i = 0; i < 5; i++) {
+      await vi.advanceTimersByTimeAsync(11 * 60_000)
+      s.turn(NET, true, 0)
+    }
+    await vi.advanceTimersByTimeAsync(11 * 60_000)
+    expect(s.sent.length).toBeGreaterThan(3)
+  })
+
+  it('waits while the Mac is offline and sends once the lookup works', async () => {
+    let online = false
+    const sent: string[] = []
+    const w = createStallWatcher({
+      now: () => Date.now(),
+      facts: () => ({
+        working: false,
+        closed: false,
+        state: 'waiting',
+        why: 'not finished',
+        needsPerson: false,
+        background: 0,
+        keeperPending: false,
+        keepOff: false,
+        handMarked: false,
+        held: false,
+        openTasks: null,
+        limitScheduled: false,
+        limitAsk: false
+      }),
+      send: async (_id, text) => (sent.push(text), { ok: true }),
+      stopped: () => false,
+      isLimitText: () => false,
+      online: async () => online
+    })
+    w.onEvent('wk', { kind: 'assistant', text: NET })
+    w.onEvent('wk', { kind: 'turn_end', ok: true })
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(sent).toHaveLength(0)
+    online = true
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('recheckNetwork (the Mac woke) tries again at once, not at the next backoff step', async () => {
+    const s = setup({ state: 'waiting', why: 'not finished' })
+    s.turn(NET, true, 0)
+    await vi.advanceTimersByTimeAsync(130_000)
+    s.turn(NET, true, 0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(s.sent).toHaveLength(1)
+    s.w.recheckNetwork()
+    await vi.advanceTimersByTimeAsync(130_000)
+    expect(s.sent).toHaveLength(2)
+  })
+
+  it('an ordinary stall is unchanged: 3 resumes, then the note', async () => {
+    const s = setup({ state: 'waiting', why: 'not finished' })
+    for (let i = 0; i < 3; i++) {
+      s.turn('Now running the tests.', true, 3 + i)
+      await vi.advanceTimersByTimeAsync(61_000)
+    }
+    s.turn('Now running the tests.', true, 9)
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(s.sent).toHaveLength(3)
+    expect(s.gaveUp).toHaveLength(1)
+  })
+})

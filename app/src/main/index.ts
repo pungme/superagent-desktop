@@ -132,6 +132,7 @@ import {
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
+  catchUpAfterWake,
   pendingAskOf,
   restartRowFacts,
   isConductorWorker,
@@ -632,6 +633,9 @@ app.whenReady().then(async () => {
   })
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
   watchConductor(logBus, hookBus)
+  // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
+  // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).
+  powerMonitor.on('resume', () => void catchUpAfterWake())
   // Old finished agents: looked at once a day while the Mac is idle and calm (never at launch, never
   // in a test run).
   startConductorCleanup({

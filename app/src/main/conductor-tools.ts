@@ -1903,17 +1903,43 @@ function watchAgentsOf(workspaceId: string, withGit: boolean): WatchAgent[] {
   return listSessions(getDb(), workspaceId).map((r) => {
     const git = withGit ? cachedGit(getChat(r.chatId)?.cwd ?? null, 60_000) : undefined
     const { state, why } = statusOfRow(r, git?.unmerged)
+    const working = r.closedAt == null && activeNow(r.chatId)
+    // Supervision (shared/supervision.ts) only looks at agents that are idle with work unfinished.
+    const watchable = r.closedAt == null && !working && (state === 'waiting' || state === 'idle')
+    let tracked: boolean | undefined
+    let needsPerson: boolean | undefined
+    if (watchable) {
+      try {
+        tracked =
+          promisesWaitingOn(openPromises(workspaceId), { ticket: r.ticket ?? null, chatId: r.chatId }).length > 0 ||
+          readWait({ kvGet }, r.chatId) != null
+        needsPerson =
+          approvals.has(r.chatId) || pendingAskOf(r.chatId) !== undefined || waitsOnPerson(r.chatId) !== null
+      } catch {
+        tracked = false
+      }
+    }
     return {
       chatId: r.chatId,
       title: r.title,
       ticket: r.ticket,
-      working: r.closedAt == null && activeNow(r.chatId),
+      working,
       idleSince: r.updatedAt,
       state,
       stateWhy: why,
       branch: git?.branch,
       unmerged: git?.unmerged,
-      closed: r.closedAt != null
+      closed: r.closedAt != null,
+      ...(watchable
+        ? {
+            tracked,
+            needsPerson,
+            handMarked: !!getHandMark(getDb(), r.chatId),
+            held: spawnQueue.isHeld(r.chatId),
+            background: backgroundOf(r.chatId),
+            stopped: stoppedProbe(r.chatId)
+          }
+        : {})
     }
   })
 }
@@ -1948,6 +1974,8 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
     },
     tidy: async (workspaceId) => (await tidyProject(workspaceId, { personAsked: false })).line,
     send,
+    // A pause this long between two ticks (they run every 30 s) means the Mac slept.
+    wakeGapMs: 3 * 60_000,
     changed: (workspaceId) => broadcastToWindows('conductor:changed', { workspaceId })
   })
   const ms = Number(process.env.COVE_E2E_WATCH_MS) || 30_000
@@ -2035,6 +2063,32 @@ export function watchesFor(workspaceId: string): { id: string; label: string; th
   }
 }
 let stall: StallWatcher | null = null
+
+/** Whether the API host resolves now (a DNS lookup, 3 s): the Mac is online. */
+async function apiReachable(): Promise<boolean> {
+  if (process.env.COVE_E2E_OFFLINE === '1') return false
+  const { lookup } = await import('node:dns/promises')
+  return await Promise.race([
+    lookup('api.anthropic.com').then(
+      () => true,
+      () => false
+    ),
+    new Promise<boolean>((r) => setTimeout(() => r(false), 3_000).unref?.())
+  ])
+}
+
+/**
+ * The Mac woke (powerMonitor 'resume', wired in index.ts): the watcher looks at everything now
+ * and agents that stopped on the network are tried again at once, not at their next backoff step.
+ */
+export async function catchUpAfterWake(): Promise<void> {
+  try {
+    stall?.recheckNetwork()
+    await watcher?.catchUp()
+  } catch {
+    // the store is gone (quitting)
+  }
+}
 /** The account-limit state, read through the modules that own it (loaded once, no import cycle). */
 let limitProbe: { scheduled: (id: string) => boolean; ask: () => boolean } = {
   scheduled: () => false,
@@ -2392,6 +2446,7 @@ export function watchConductor(
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) => isLimitReply(text),
+    online: apiReachable,
     resumed: (chatId) => {
       try {
         bumpNudges(getDb(), chatId)
@@ -2492,7 +2547,7 @@ export function watchConductor(
     event: { chatId: string; data: { kind: string; text?: string; ok?: boolean } }
   }) => {
     const { chatId, data } = event
-    watcher?.onEvent(chatId, data.kind)
+    watcher?.onEvent(chatId, data.kind, data)
     // A worker's agent_status call is its turn's last word (shared/agent-status.ts): at the turn's
     // end it is folded into the reply every reader below judges (state, finish report, keeper,
     // stall watcher), ahead of the words. A turn without a call is read from its words as before.

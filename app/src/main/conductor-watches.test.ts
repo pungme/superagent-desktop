@@ -118,7 +118,7 @@ describe('the watcher', () => {
     expect(sent.filter((s) => s.text.includes('Watch "#138 idle 5 min"'))).toHaveLength(1)
   })
 
-  it('one heartbeat after 10 quiet minutes, none again until something changes', async () => {
+  it('one heartbeat after 10 quiet minutes, none again for 30 minutes unless something changes', async () => {
     agents = [
       {
         chatId: 'a1',
@@ -139,7 +139,7 @@ describe('the watcher', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0].text).toMatch(/^\[Superagent\] heartbeat:/)
     expect(sent[0].text).toContain('#135 "Progress" waits on CI')
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 2; i++) {
       now += HEARTBEAT_AFTER_MS
       load = 20 + i
       await w.tick()
@@ -250,5 +250,193 @@ describe('the watcher', () => {
     now += 10 * 60_000
     await w.tick()
     expect(resumes()).toEqual(['a1', 'a2', 'a1'])
+  })
+})
+
+describe('supervision: long work that goes quiet (2026-12-11, #243)', () => {
+  const MIN = 60_000
+  const NET = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+  const worker = (over: Partial<WatchAgent> = {}): WatchAgent => ({
+    chatId: 'w243',
+    title: 'Find-yourself photo email',
+    ticket: 243,
+    working: false,
+    idleSince: now,
+    state: 'waiting',
+    stateWhy: 'the send (group 2 of 3), watched by a monitor',
+    tracked: true,
+    ...over
+  })
+  /** The agent reports every 3 minutes for a while, as the real send did. */
+  function reportsEvery3Min(w: ReturnType<typeof createWatcher>, times: number): void {
+    for (let i = 0; i < times; i++) {
+      now += 3 * MIN
+      w.onEvent('w243', 'turn_end', { ok: true })
+    }
+  }
+  const stalled = (): { chatId: string; text: string }[] =>
+    sent.filter((s) => s.text.startsWith('[Superagent] stalled:'))
+
+  async function ticksFor(w: ReturnType<typeof createWatcher>, minutes: number): Promise<void> {
+    for (let i = 0; i < minutes * 2; i++) {
+      now += 30_000
+      await w.tick()
+    }
+  }
+
+  it('Main hears about it 12 minutes after its last report, then at 24 and 48, not before', async () => {
+    agents = [worker()]
+    const w = make()
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    await ticksFor(w, 11)
+    expect(stalled()).toHaveLength(0)
+    await ticksFor(w, 2)
+    expect(stalled()).toHaveLength(1)
+    expect(stalled()[0].chatId).toBe(MAIN)
+    expect(stalled()[0].text).toContain('#243 "Find-yourself photo email": silent for 12 min')
+    expect(stalled()[0].text).toContain('normally reports about every 3 min')
+    await ticksFor(w, 12)
+    expect(stalled()).toHaveLength(2)
+    await ticksFor(w, 24)
+    expect(stalled()).toHaveLength(3)
+  })
+
+  it('a report from the agent starts the count again', async () => {
+    agents = [worker()]
+    const w = make()
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    await ticksFor(w, 13)
+    expect(stalled()).toHaveLength(1)
+    w.onEvent('w243', 'turn_end', { ok: true })
+    await ticksFor(w, 9)
+    expect(stalled()).toHaveLength(1)
+  })
+
+  it('a network outage is said so, and Main is told again when its own turn could not go', async () => {
+    agents = [worker()]
+    let up = false
+    const w = make({
+      send: async (chatId, text) => {
+        if (!up && text.startsWith('[Superagent] stalled:')) return { ok: false }
+        sent.push({ chatId, text })
+        return { ok: true }
+      }
+    })
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    w.onEvent('w243', 'assistant', { text: NET })
+    w.onEvent('w243', 'turn_end', { ok: true })
+    await ticksFor(w, 14)
+    expect(stalled()).toHaveLength(0)
+    up = true
+    await ticksFor(w, 1)
+    expect(stalled()).toHaveLength(1)
+    expect(stalled()[0].text).toContain('could not reach the network')
+    expect(stalled()[0].text).toContain('retrying it every few minutes')
+  })
+
+  it.each([
+    ['working', { working: true }],
+    ['asking the person', { needsPerson: true }],
+    ['stopped by the person', { stopped: true }],
+    ['done', { state: 'done' }],
+    ['no promise or wait about it', { tracked: false }],
+    ['waiting on CI', { stateWhy: 'CI' }]
+  ])('never chases an agent that is %s', async (_n, over) => {
+    agents = [worker(over as Partial<WatchAgent>)]
+    const w = make()
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    await ticksFor(w, 90)
+    expect(stalled()).toHaveLength(0)
+  })
+
+  it('waits while Main is mid-turn or the person types, then says it', async () => {
+    agents = [worker()]
+    const w = make()
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    typing = true
+    await ticksFor(w, 14)
+    expect(stalled()).toHaveLength(0)
+    typing = false
+    await ticksFor(w, 1)
+    expect(stalled()).toHaveLength(1)
+  })
+
+  it('several quiet agents are one message', async () => {
+    agents = [worker(), worker({ chatId: 'w300', ticket: 300, title: 'Other send' })]
+    const w = make()
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    w.onEvent('w300', 'turn_end', { ok: true })
+    now += 20 * MIN
+    await w.tick()
+    expect(stalled()).toHaveLength(1)
+    expect(stalled()[0].text).toContain('2 pieces of work')
+  })
+
+  it('a sleeping Mac catches up on wake: agents get 90 s to report, then Main is told', async () => {
+    agents = [worker()]
+    const w = make({ wakeGapMs: 3 * MIN })
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    await w.tick()
+    // The Mac sleeps for 6 hours: no tick runs.
+    now += 6 * 3_600_000
+    await w.catchUp()
+    expect(stalled()).toHaveLength(0)
+    await ticksFor(w, 2)
+    expect(stalled()).toHaveLength(1)
+  })
+
+  it('a long gap between ticks is read as a sleep even without the power event', async () => {
+    agents = [worker()]
+    const w = make({ wakeGapMs: 3 * MIN })
+    await w.tick()
+    reportsEvery3Min(w, 6)
+    await w.tick()
+    now += 5 * 3_600_000
+    await w.tick()
+    expect(stalled()).toHaveLength(0)
+    await ticksFor(w, 2)
+    expect(stalled()).toHaveLength(1)
+  })
+})
+
+describe('the heartbeat says it again when nothing changes (it fired once and never again)', () => {
+  it('repeats after 30 min, 1 h, 2 h, 4 h with the same list, and never in between', async () => {
+    agents = [
+      {
+        chatId: 'a1',
+        title: 'Send',
+        ticket: 243,
+        working: false,
+        idleSince: now,
+        state: 'waiting',
+        stateWhy: 'background task',
+        tracked: false
+      }
+    ]
+    promises = ['Report when the send is done']
+    const w = make()
+    // Activity, then quiet: the first heartbeat after 10 minutes.
+    await w.tick()
+    w.onEvent('a1', 'turn_end')
+    const beats = (): number =>
+      sent.filter((s) => s.text.startsWith('[Superagent] heartbeat')).length
+    const at: number[] = []
+    for (let i = 0; i < 12 * 60 * 2; i++) {
+      now += 30_000
+      const before = beats()
+      await w.tick()
+      if (beats() > before) at.push((now - new Date(2026, 10, 29, 20, 0).getTime()) / 60_000)
+      // Main answered: its turn is over, and quiet activity keeps counting from the first event.
+    }
+    // 10 min, then +30, +60, +120, then every 4 h; the project goes dormant after 6 h of quiet.
+    expect(at.slice(0, 4)).toEqual([10, 40, 100, 220])
+    expect(sent.find((s) => s.text.includes('Nothing changed in this list'))).toBeTruthy()
   })
 })

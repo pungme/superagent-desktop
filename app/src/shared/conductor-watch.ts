@@ -230,6 +230,9 @@ export interface HeartbeatInput {
   typing: boolean
   /** The signature of the last heartbeat sent, if any. */
   lastSig: string | null
+  /** When the last heartbeat was sent, and how many times that same signature was repeated since. */
+  lastSentAt?: number | null
+  repeats?: number
   /** What Superagent tidied by itself just before (finished reviewers closed…), said in one line. */
   tidied?: string
 }
@@ -242,14 +245,24 @@ export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting'>): s
   ])
 }
 
+/**
+ * An unchanged list is told again after these pauses (30 min, 1 h, 2 h, then every 4 h): a heartbeat
+ * that fired once and never again left #243's dead send unnoticed for six hours (2026-12-11).
+ */
+export const HEARTBEAT_REPEAT_MS = [30 * 60_000, 60 * 60_000, 2 * 3_600_000, 4 * 3_600_000]
+export const heartbeatRepeatAfter = (repeats: number): number =>
+  HEARTBEAT_REPEAT_MS[Math.min(Math.max(0, repeats), HEARTBEAT_REPEAT_MS.length - 1)]
+
 export function heartbeatDecision(
   i: HeartbeatInput
-): { send: false } | { send: true; sig: string; text: string } {
+): { send: false } | { send: true; sig: string; text: string; repeat: boolean } {
   if (!i.promises.length && !i.waiting.length) return { send: false }
   if (i.mainBusy || i.typing) return { send: false }
   if (i.now - i.lastActivity < HEARTBEAT_AFTER_MS) return { send: false }
   const sig = heartbeatSig(i)
-  if (sig === i.lastSig) return { send: false }
+  const same = sig === i.lastSig
+  if (same && (i.lastSentAt == null || i.now - i.lastSentAt < heartbeatRepeatAfter(i.repeats ?? 0)))
+    return { send: false }
   const quiet = Math.round((i.now - i.lastActivity) / 60_000)
   const agents = i.waiting.length
     ? i.waiting
@@ -262,8 +275,12 @@ export function heartbeatDecision(
   return {
     send: true,
     sig,
+    repeat: same,
     text:
       `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${promises} ` +
+      (same
+        ? 'Nothing changed in this list since the last heartbeat and quiet is not the same as fine: check by evidence (the log, the process, the page behind the work), not by what the agents last said. '
+        : '') +
       (i.tidied ? `Superagent already tidied: ${i.tidied} ` : '') +
       'Waiting means a real wait; an agent that only stopped sits in Stopped, and if the person asks about clutter you call conductor_tidy and act, never just explain. ' +
       'Check whether what they wait on is true now and send them on if it is; if it is not, set a conductor_watch for it. ' +
@@ -393,7 +410,9 @@ const STOP = new Set(
 export function subjectWords(text: string): Set<string> {
   const out = new Set<string>()
   const t = text.toLowerCase()
-  for (const m of t.matchAll(/#\d+|[a-z][a-z0-9]{1,9}-\d+|\d+(?:\.\d+)+(?:-[\w.]+)?|beta\.?\d+|\d+|[a-z][a-z'-]{2,}/g)) {
+  for (const m of t.matchAll(
+    /#\d+|[a-z][a-z0-9]{1,9}-\d+|\d+(?:\.\d+)+(?:-[\w.]+)?|beta\.?\d+|\d+|[a-z][a-z'-]{2,}/g
+  )) {
     const w = m[0].replace(/'s$/, '')
     if (!STOP.has(w)) out.add(w)
   }
@@ -411,7 +430,10 @@ export interface PromiseRef {
  * The promise a reminder's words are about: the one sharing most of its subject words (at least a
  * third of them, and two words or a number). Null when none fits.
  */
-export function promiseOf(text: string, promises: PromiseRef[]): (PromiseRef & { score: number }) | null {
+export function promiseOf(
+  text: string,
+  promises: PromiseRef[]
+): (PromiseRef & { score: number }) | null {
   const mine = subjectWords(text)
   if (!mine.size) return null
   let best: (PromiseRef & { score: number }) | null = null
@@ -484,6 +506,8 @@ export function promiseReminderDue(
 ): { due: boolean; sig: string } {
   const sig = `${promiseKey}|${turn.state}|${turn.why ?? ''}`
   const standing =
-    turn.state === 'done' || turn.state === 'needs-you' || (turn.state === 'waiting' && !!turn.marked)
+    turn.state === 'done' ||
+    turn.state === 'needs-you' ||
+    (turn.state === 'waiting' && !!turn.marked)
   return { due: standing && sig !== lastSig, sig }
 }
