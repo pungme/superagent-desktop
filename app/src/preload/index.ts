@@ -397,6 +397,7 @@ export interface CoveApi {
   browserCreate: (id: string, partition: string) => Promise<string>
   browserSetBounds: (id: string, b: { x: number; y: number; width: number; height: number }) => void
   browserHide: (id: string) => void
+  browserAlive: (id: string) => void
   browserNavigate: (id: string, url: string) => void
   browserBack: (id: string) => void
   browserForward: (id: string) => void
@@ -1959,6 +1960,7 @@ const cove: CoveApi = {
   browserCreate: (id, partition) => ipcRenderer.invoke('browser:create', id, partition),
   browserSetBounds: (id, b) => ipcRenderer.send('browser:set-bounds', id, b),
   browserHide: (id) => ipcRenderer.send('browser:hide', id),
+  browserAlive: (id) => ipcRenderer.send('browser:alive', id),
   browserNavigate: (id, url) => ipcRenderer.send('browser:navigate', id, url),
   browserBack: (id) => ipcRenderer.send('browser:back', id),
   browserForward: (id) => ipcRenderer.send('browser:forward', id),

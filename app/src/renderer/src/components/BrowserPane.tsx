@@ -968,10 +968,17 @@ export function BrowserPane({
         Math.abs(Math.round(r.width) - last.width) >= 1 ||
         Math.abs(Math.round(r.height) - last.height) >= 1
       if (moved) syncBounds()
+      else if (Date.now() - lastBeat >= 1000) {
+        // Main detaches a visible pane it has not heard from in a few seconds
+        // (a hide that never fired must not leave the page over the app).
+        lastBeat = Date.now()
+        window.cove.browserAlive?.(paneId)
+      }
     }
+    let lastBeat = 0
     const t = window.setInterval(check, 250)
     return () => window.clearInterval(t)
-  }, [syncBounds])
+  }, [syncBounds, paneId])
 
   // The pane's entrance animation (pane-in / browser-frame-in) transforms an
   // ancestor of the host. getBoundingClientRect includes transforms, so any

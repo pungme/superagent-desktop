@@ -1,4 +1,5 @@
 import { raiseOverlays } from './overlay-stack'
+import { clampToContent, paneIsStale } from './pane-guard'
 import {
   isGoogleSignIn,
   isGoogleSignInRejected,
@@ -1250,6 +1251,7 @@ export function holdCompositing(paneId: string, ms: number): void {
 }
 
 function hidePane(pane: BrowserPane): void {
+  lastHeard.delete(pane.id)
   detachedWhileAway.delete(pane.id)
   if ((pane.visible || compositingHidden.has(pane.id)) && !pane.window.isDestroyed()) {
     pane.window.contentView.removeChildView(pane.view)
@@ -1265,6 +1267,10 @@ function hidePane(pane: BrowserPane): void {
 // browser view would hang on exactly the panes it needs most: chats the Mac
 // isn't currently showing.
 const compositingHidden = new Set<string>()
+/** When each visible pane's renderer last spoke for it (bounds or heartbeat). */
+const lastHeard = new Map<string, number>()
+/** Panes the watchdog detached, so a late heartbeat can ask for them back. */
+const watchdogHidden = new Set<string>()
 
 /**
  * Make sure a pane composites even though nothing shows it: attach it to the
@@ -1409,7 +1415,12 @@ export function registerBrowserIpc(): void {
         attachPaneView(pane)
       }
     }
-    const applied = toWindowPixels(pane.window, bounds)
+    lastHeard.set(id, Date.now())
+    watchdogHidden.delete(id)
+    const contentSize = pane.window.getContentBounds()
+    // Never wider or taller than the window, never off it: a view past the
+    // window's edge or of no size cannot be where the renderer meant it.
+    const applied = clampToContent(toWindowPixels(pane.window, bounds), contentSize)
     pane.view.setBounds(applied)
     if (applied.width > 0 && applied.height > 0)
       pane.shown = { width: applied.width, height: applied.height }
@@ -1605,8 +1616,35 @@ export function registerBrowserIpc(): void {
     const w = BrowserWindow.fromWebContents(e.sender)
     if (w && !w.isDestroyed()) w.webContents.focus()
   })
+  // A visible pane's renderer says so about once a second (BrowserPane's
+  // reconciler). Silence means the renderer lost track of it (a hide that never
+  // fired, an unmount that left the view attached): see the watchdog below.
+  ipcMain.on('browser:alive', (_e, id: string) => {
+    const pane = panes.get(id)
+    if (pane?.visible) lastHeard.set(id, Date.now())
+    // The renderer was only slow (a long task, a sleep) and still wants this
+    // pane: the watchdog took it down, so ask for the bounds that put it back.
+    else if (pane && watchdogHidden.delete(id) && !pane.window.isDestroyed())
+      pane.window.webContents.send('browser:resync')
+  })
+  setInterval(() => {
+    const now = Date.now()
+    for (const [id, at] of lastHeard) {
+      const pane = panes.get(id)
+      if (!pane || !pane.visible || pane.window.isDestroyed()) {
+        lastHeard.delete(id)
+        continue
+      }
+      if (paneIsStale(at, now)) {
+        paneLog('watchdog-detach', id, `silent ${now - at}ms`)
+        hidePane(pane)
+        watchdogHidden.add(id)
+      }
+    }
+  }, 1000).unref?.()
   ipcMain.on('browser:hide', (_e, id: string) => {
     const pane = panes.get(id)
+    watchdogHidden.delete(id)
     if (pane) hidePane(pane)
   })
   ipcMain.on('browser:navigate', (_e, id: string, rawUrl: string) => {

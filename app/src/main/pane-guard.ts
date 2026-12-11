@@ -1,0 +1,39 @@
+/**
+ * Safety net for the native browser view, which paints above ALL of the app's
+ * HTML: a view that stays attached at stale or oversized bounds covers the
+ * sidebar and the chat (the "browser overlays everything" report).
+ *
+ * Pure, no Electron, so the rules are testable.
+ */
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** A visible pane's renderer must speak up at least this often (it sends every ~1 s). */
+export const PANE_ALIVE_MS = 4000
+
+/**
+ * Keep a pane's bounds inside the window's content area. Anything NaN, negative
+ * in size or entirely outside collapses to zero size; anything that spills past
+ * an edge is cut at the edge.
+ */
+export function clampToContent(b: Rect, content: { width: number; height: number }): Rect {
+  const ok = [b.x, b.y, b.width, b.height].every((n) => Number.isFinite(n))
+  if (!ok || b.width <= 0 || b.height <= 0 || content.width <= 0 || content.height <= 0) {
+    return { x: 0, y: 0, width: 0, height: 0 }
+  }
+  const x0 = Math.max(0, b.x)
+  const y0 = Math.max(0, b.y)
+  const x1 = Math.min(content.width, b.x + b.width)
+  const y1 = Math.min(content.height, b.y + b.height)
+  if (x1 <= x0 || y1 <= y0) return { x: 0, y: 0, width: 0, height: 0 }
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+/** True when a visible pane has not been heard from by its renderer for too long. */
+export function paneIsStale(lastHeardAt: number | undefined, now: number): boolean {
+  return lastHeardAt !== undefined && now - lastHeardAt > PANE_ALIVE_MS
+}
