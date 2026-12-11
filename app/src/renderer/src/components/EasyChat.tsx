@@ -147,6 +147,7 @@ import {
   type ReceiptOutcome,
   type ReceiptVerdict
 } from '../lib/conductor-receipts'
+import { composerDisabled } from '../lib/composer-lock'
 import {
   compactMentions,
   expandMentions,
@@ -2529,6 +2530,11 @@ export const EasyChat = memo(function EasyChat({
   const [thinking, setThinking] = useState(false)
   const [ready, setReady] = useState(false)
   const readyRef = useRef(false)
+  // Once the agent has been ready the box never disables again (see composer-lock).
+  const [wasReady, setWasReady] = useState(false)
+  useEffect(() => {
+    if (ready) setWasReady(true)
+  }, [ready])
   useEffect(() => {
     readyRef.current = ready
   }, [ready])
@@ -8625,7 +8631,7 @@ export const EasyChat = memo(function EasyChat({
                 : 'Starting…'
             }
             rows={1}
-            disabled={!ready && !suspended && !restarting}
+            disabled={composerDisabled({ ready, suspended, restarting, wasReady })}
             onChange={(e) => {
               const el = e.target
               const c = compactMentions(el.value, el.selectionStart, mentionMap)
