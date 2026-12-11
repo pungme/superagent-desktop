@@ -2571,6 +2571,8 @@ export function watchConductor(
         finishTurn.delete(chatId)
         finishText.delete(chatId)
       }
+      if (isAgentEvent(data.text ?? '')) eventTurn.add(chatId)
+      else eventTurn.delete(chatId)
     }
     let endedWith: AgentStatusCall | undefined
     if (data.kind === 'turn_end' && turnStatus.has(chatId)) {
@@ -2699,6 +2701,7 @@ export function watchConductor(
             offerNote(joined, allTools.get(chatId) ?? []),
             pushForwardNote(joined, turnTools.get(chatId) ?? [], finishTurn.has(chatId)),
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
+            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId)),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
@@ -2710,6 +2713,7 @@ export function watchConductor(
         turnTools.delete(chatId)
         allTools.delete(chatId)
         finishTurn.delete(chatId)
+        eventTurn.delete(chatId)
         finishText.delete(chatId)
       } catch {
         // the store is gone (quitting)
@@ -3951,6 +3955,8 @@ const allTools = new Map<string, string[]>()
 const actNotes = new Map<string, string>()
 /** Main chats whose current turn answers a `[Superagent] Finished:` message. */
 const finishTurn = new Set<string>()
+/** Main chats whose current turn answers an agent's own event (it went idle or stalled): see relayOnlyNote. */
+const eventTurn = new Set<string>()
 /** The text of the `[Superagent] Finished:` message the current turn answers (for the finish gate). */
 const finishText = new Map<string, string>()
 /** The person's recent messages to each Main (not notices), for the repeat check. Lost at a restart: a signal, not a record. */
@@ -6084,7 +6090,7 @@ import {
 } from '../shared/act-now'
 import { staleTitleLines } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
-import { conciseNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
+import { conciseNote, isAgentEvent, relayOnlyNote, STATUS_NOTE, finishGateNote, repeatNote, repeatedAsk, statusQuestionIn, type PersonLine } from '../shared/boss-gate'
 
 export interface ConductorState {
   chatId: string

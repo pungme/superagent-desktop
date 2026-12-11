@@ -181,7 +181,7 @@ export function createKeeper(deps: KeeperDeps): {
           .tellMain(
             info.chatId,
             `[Superagent] The session "${name}" went idle and Conductor did not send it on. ${note}. ` +
-              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise tell the person in one or two plain sentences what it is waiting for. Do not start or message anything for it until they answer.${idleRepeatNote(times)}`
+              `Read its last lines first (conductor_inspect_session): if they show it carried on or the question no longer matters, do not relay anything and say where it stands in one line. If its last message ends with an ask block that is still open and really is the person's, relay that block as your own clickable ask block (see conductor_inspect_session for the options). Otherwise settle it yourself first: send it on with the person's own words or saved decisions, answer its question (conductor_answer_ask) when the answer is obvious and low-risk, restart or close it. Only what is truly the person's (a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential, real ambiguity) goes to them, once, in one or two plain sentences and with an ask block. Say in ONE line what you did.${idleRepeatNote(times)}`
           )
           .catch(() => ({ ok: false }))
         if (said?.ok !== false) {

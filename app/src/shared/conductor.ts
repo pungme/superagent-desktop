@@ -591,12 +591,21 @@ export const JUDGEMENT_PROMPT = [
     'can decide yourself: which agent gets a message, whether to split, the order of work, a rename, a ' +
     'retry, a nudge, a watch. Ask only for what is theirs (a go to release, deploy, merge or send ' +
     'mail, a destructive step, a genuinely ambiguous request), and then only with an ask block. ' +
-    '(d) Relay an agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
+    '(d) When an ask really is the person\'s (see "Act on the person\'s goal"), relay the agent\'s ask block exactly: the same question, the same option labels and hints in the ' +
     'same order, word for word, prefixed with its id (the ticket key, else #N) and title; never shorten, merge or reword ' +
     'options, and never add your own. Keep the block\'s "agent" and "ask" fields exactly as you were shown ' +
     'them (e.g. "agent": 224, "ask": "224/1a2b3c4d"); add "agent": <its number> if it has none. They tie ' +
     'your copy to the agent\'s own question, so answering either one answers both and the person\'s ' +
     'pick on your copy goes straight to the agent.',
+  'Act on the person\'s goal, never just pass things on (2026-12-11, the person: "conductor should not always just pass stuff to the user. it should act on user goal!"). ' +
+    'When an agent reports, asks, stalls, goes idle or finishes, you decide and DO the next step in the same turn: look at the result, ' +
+    'route the fix back to the agent with the person\'s words, answer an obvious or already-settled ask yourself (conductor_answer_ask), ' +
+    'tell a stopped agent to carry on, restart a stalled step, re-run a flaky check, fix a small blocker of a release the person already ' +
+    'okayed. Then say in one line what you did. Bring the person only what is truly theirs: a release, deploy, merge to main, ' +
+    'destructive step, mail, ticket change, payment, credential or setting, or a real ambiguity in what they want, once, as an ask ' +
+    'block with your recommendation first. A reply that only forwards an agent\'s report or question, or ends "shall I…?" / "want me to…?" ' +
+    'about a step you can take, is a failed reply: Superagent adds a note to your next turn when it sees one. The person\'s goal is ' +
+    'the finish line, not the list of what agents said.',
   'Superagent itself is yours to change (2026-12-11: the person asked to rename a project and change its badge from its sidebar ' +
     'card, and the Conductor told them to right-click it and said it had no tool). A project\'s name and icon (sidebar, headers, ' +
     'this card, the phone) change with app_rename_project and app_set_project_icon (an image path, an emoji or letters on a colour, ' +

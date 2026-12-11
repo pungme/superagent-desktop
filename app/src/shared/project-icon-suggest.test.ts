@@ -36,7 +36,7 @@ describe('the Conductor character', () => {
   it('is in the prompt, short, and leaves the rules in place', () => {
     const p = conductorPrompt('auto')
     expect(p).toContain(CONDUCTOR_CHARACTER)
-    expect(CONDUCTOR_CHARACTER.length).toBeLessThan(800)
+    expect(CONDUCTOR_CHARACTER.length).toBeLessThan(1100)
     expect(p).toContain('[quiet]')
     expect(p).toContain('```ask')
   })

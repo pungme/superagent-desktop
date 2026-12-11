@@ -12,6 +12,10 @@
  * main/conductor-keepgoing.ts (the idle notice).
  */
 
+import { isActTool } from './act-now'
+import { extractAsk } from './ask-block'
+import { askRisk } from './ask-answer'
+
 const STOP = new Set(
   'a an the and or to of in on for it is are was be do does did you your i me my we us this that these those can could please pls plz just now again so at as with from by but not no yes ok okay what why how when where who which there here have has had will would should lets let me u r'.split(
     ' '
@@ -214,4 +218,38 @@ export function conciseNote(text: string): string {
   const l = tooLong(text)
   if (!l) return ''
   return `YOUR LAST REPLY WAS TOO LONG (${l.chars} characters, ${l.lines} lines${l.formatted ? ', with a list or headers' : ''}). The person asked you to be super concise: agents are verbose, you are not. From now on every reply is 1 to 3 short plain lines: the verdict or the one thing you need, then stop. No recap, no checklist of what you did, no bullets, no ids or hashes unless asked.`
+}
+
+/**
+ * "conductor should not always just pass stuff to the user. it should act on user goal!" (2026-12-11).
+ * A turn that answers an agent's own event (it went idle, it stalled) must END on a step the
+ * Conductor took (send, answer, close, review, start) or on an ask that is really the person's. A
+ * reply that only forwards the agent's words, or that puts a low-risk question (nothing about a
+ * release, deploy, merge, destructive step, mail, tickets, payments, credentials, settings) to the
+ * person as buttons, gets a note on Main's next turn. `Finished:` has its own checks (pushForwardNote).
+ */
+export const AGENT_EVENT_RE = /^\s*\[Superagent\] (?:stalled:|The session ".*" went idle)/
+
+export const isAgentEvent = (notice: string): boolean => AGENT_EVENT_RE.test(notice)
+
+const SETTLED_WORDS = /\b(?:carried on|carrying on|working again|still working|no change|nothing (?:is |else |more )?(?:left|to do|pending)|no longer matters)\b/i
+
+/** Questions only the person can settle by being there: a click, a sign-in, a code, a device. */
+const PERSON_ONLY = /\b(?:click|tap|sign[- ]?in|log[- ]?in|password|captcha|cloudflare|checkbox|passkey|one-time|code|your (?:phone|device|screen|mac))\b/i
+
+export function relayOnlyNote(text: string, tools: string[], wasEvent: boolean): string {
+  if (!wasEvent) return ''
+  const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
+  const spec = extractAsk(text)
+  const acted = tools.some((t) => isActTool(t))
+  if (acted) return ''
+  if (!said && !spec) return ''
+  if (/^\[quiet\]/.test(said)) return ''
+  if (spec) {
+    if (askRisk(spec)) return ''
+    if (PERSON_ONLY.test([spec.question, ...spec.options.map((o) => `${o.label} ${o.hint ?? ''}`)].join(' '))) return ''
+    return 'YOU PASSED A LOW-RISK QUESTION ON TO THE PERSON: that turn answered an agent that stopped, and put its question to them as buttons without answering it. Nothing in it is a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or setting, so it is yours: if you would write "I\'d leave it" or recommend one option yourself, answer it now with conductor_answer_ask (mode "self", basis "obvious" or the saved decision) and tell the person in ONE line what you decided. Keep the buttons only if it is a real choice of taste or scope that only they can make.'
+  }
+  if (SETTLED_WORDS.test(said)) return ''
+  return 'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, answer its question from their saved decisions, restart or close it, route the fix) and report ONE line of what you did. Only a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or real ambiguity goes to them, as an ask block.'
 }

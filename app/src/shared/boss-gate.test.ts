@@ -5,6 +5,8 @@ import {
   finishFactsIn,
   finishGateNote,
   idleRepeatNote,
+  isAgentEvent,
+  relayOnlyNote,
   repeatedAsk,
   statusQuestionIn,
   type PersonLine
@@ -122,5 +124,31 @@ describe('concise replies', () => {
     expect(conciseNote(ask)).toBe('')
     expect(conciseNote('[quiet]')).toBe('')
     expect(conciseNote('Fixed.\n![shot](/a/b.png)\n```\n' + 'x\n'.repeat(50) + '```')).toBe('')
+  })
+})
+
+describe('the Conductor acts on the goal instead of forwarding (2026-12-11)', () => {
+  const idle = '[Superagent] The session "Videos on shots" went idle and Conductor did not send it on. Needs you: it asks you to choose.'
+  const ask = (q: string, a: string, b: string): string =>
+    `Hello\n\n\`\`\`ask\n${JSON.stringify({ question: q, options: [{ label: a }, { label: b }] })}\n\`\`\``
+  it('knows an agent event from other notices', () => {
+    expect(isAgentEvent(idle)).toBe(true)
+    expect(isAgentEvent('[Superagent] stalled: work went quiet with something unfinished.')).toBe(true)
+    expect(isAgentEvent('[Superagent] Finished: x')).toBe(false)
+    expect(isAgentEvent('hello')).toBe(false)
+  })
+  it('flags a plain forward with no step taken', () => {
+    expect(relayOnlyNote('#104 is blocked on screenshots: no simulator is free.', [], true)).toMatch(/ONLY RELAYED/)
+  })
+  it('passes when a step was taken, nothing was an event, or it settled quietly', () => {
+    expect(relayOnlyNote('#104 is blocked.', ['mcp__x__conductor_send_to_session'], true)).toBe('')
+    expect(relayOnlyNote('#104 is blocked.', [], false)).toBe('')
+    expect(relayOnlyNote('[quiet]', [], true)).toBe('')
+    expect(relayOnlyNote('It carried on by itself.', [], true)).toBe('')
+  })
+  it('flags a low-risk question put to the person, keeps real ones', () => {
+    expect(relayOnlyNote(ask('Rename the helper to makeId?', 'Yes', 'Leave it'), [], true)).toMatch(/LOW-RISK/)
+    expect(relayOnlyNote(ask('Release 2.1.5 to everyone?', 'Release', 'Wait'), [], true)).toBe('')
+    expect(relayOnlyNote(ask('Click the Cloudflare checkbox in the window?', 'Done', 'Later'), [], true)).toBe('')
   })
 })
