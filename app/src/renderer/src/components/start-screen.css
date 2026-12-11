@@ -99,8 +99,22 @@
   gap: 8px;
   margin: 14px 0 34px;
 }
+.ss-chips {
+  transition: opacity 0.15s;
+}
+/* Something typed: the examples fade but keep their room, so nothing below moves. */
+.ss-chips.gone {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .ss-chip {
   all: unset;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   padding: 7px 14px;
   border-radius: 999px;
@@ -349,4 +363,14 @@
   border: 1px solid var(--border-strong);
   border-radius: 7px;
   padding: 3px 6px;
+}
+
+/* An opened project with no conversation: the same box, in the middle of its desk. */
+.empty-state.ss.project-empty-ask {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+.project-empty-ask .ss-chips {
+  margin-bottom: 0;
 }

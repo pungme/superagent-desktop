@@ -83,7 +83,7 @@ test('ask anything: typing and Return starts a chat with those words', async () 
   const box = window.getByTestId('start-ask')
   await expect(box).toBeFocused()
   await expect(window.getByTestId('start-send')).toBeDisabled()
-  await expect(screen.locator('.ss-chip')).toHaveCount(4)
+  await expect(screen.locator('.ss-chip')).toHaveCount(5)
   await shot('start-empty')
 
   await box.fill('Summarise what is on my Desktop')
@@ -96,23 +96,25 @@ test('ask anything: typing and Return starts a chat with those words', async () 
 })
 
 test('an example start fills the box; Shift+Return is a new line, Return sends', async () => {
-  await window.locator('.ss-chip', { hasText: 'Plan my week' }).click()
+  await window.locator('.ss-chip', { hasText: 'Fix a bug' }).click()
   const box = window.getByTestId('start-ask')
-  await expect(box).toHaveValue(/Help me plan my week\./)
+  await expect(box).toHaveValue(/Help me fix a bug\./)
+  // It fills the box, never sends; the examples step back while there is text.
+  await expect(window.getByTestId('start-screen')).toBeVisible()
+  await expect(window.getByTestId('start-examples')).toHaveClass(/gone/)
   await expect(box).toBeFocused()
   await box.press('Shift+Enter')
   await expect(box).toHaveValue(/\n$/)
   await box.press('Enter')
-  await expect(window.getByText('Help me plan my week.').first()).toBeVisible({ timeout: 15_000 })
+  await expect(window.getByText('Help me fix a bug.').first()).toBeVisible({ timeout: 15_000 })
 })
 
 test('pick a folder: added here, then a Conductor is offered for it', async () => {
   const card = window.getByTestId('start-conductor-card')
   await expect(card).toContainText('One conversation. A whole team.')
   await expect(window.getByTestId('start-conductor-pick')).toBeVisible()
-  // The sidebar's empty Conductor section says what it is.
-  const hint = window.getByTestId('sidebar-conductor-hint')
-  await expect(hint).toContainText('One conversation. A whole team.')
+  // No project yet: the sidebar has no Conductor section (it needs a project).
+  await expect(window.getByTestId('sidebar-conductor-empty')).toHaveCount(0)
 
   await window.getByTestId('start-pick').click()
   await expect(window.getByTestId('start-added')).toContainText('my-app added')
@@ -120,6 +122,12 @@ test('pick a folder: added here, then a Conductor is offered for it', async () =
   await expect(window.getByTestId('start-screen')).toBeVisible()
   await expect(window.locator('.sidebar').getByText('my-app').first()).toBeVisible()
   await expect(card).toContainText('for my-app')
+  // With a project, the box starts its chat in the last one.
+  await expect(window.locator('.ss-ask-note')).toContainText('Starts a chat in my-app')
+  // With a project, the sidebar's Conductor section is there and says what it is.
+  await expect(window.getByTestId('sidebar-conductor-hint')).toContainText(
+    'One conversation. A whole team.'
+  )
   await shot('start-added')
 
   await window.getByTestId('start-conductor-go').click()
@@ -146,6 +154,9 @@ test('pick a folder: added here, then a Conductor is offered for it', async () =
 })
 
 test('the sidebar hint: dismissed once, then one quiet line that still starts one', async () => {
+  // The section shows once a project exists.
+  await window.getByTestId('start-pick').click()
+  await expect(window.getByTestId('start-added')).toContainText('my-app added')
   const hint = window.getByTestId('sidebar-conductor-hint')
   await expect(hint).toBeVisible()
   await hint.getByRole('button', { name: 'Dismiss' }).click()
@@ -156,11 +167,32 @@ test('the sidebar hint: dismissed once, then one quiet line that still starts on
   await window.waitForSelector('.sidebar')
   await expect(window.getByTestId('sidebar-conductor-hint')).toHaveCount(0)
   await expect(window.getByTestId('sidebar-conductor-start')).toBeVisible()
-  // No project yet: it asks for a folder, adds it, and opens the Start Conductor sheet.
-  await app!.evaluate(({ ipcMain }, path) => {
-    ipcMain.removeHandler('dialog:pickFolder')
-    ipcMain.handle('dialog:pickFolder', () => ({ path, name: 'my-app' }))
-  }, proj)
+  // One project: it opens the Start Conductor sheet for it.
   await window.getByTestId('sidebar-conductor-start').click()
   await expect(window.getByTestId('start-conductor')).toContainText('my-app')
+})
+
+test('with a project, the box starts its chat in that project', async () => {
+  await window.evaluate(() => localStorage.setItem('cove.e2e', '1'))
+  await window.reload()
+  await window.waitForSelector('.sidebar')
+  await window.getByTestId('start-pick').click()
+  await expect(window.getByTestId('start-added')).toContainText('my-app added')
+  const box = window.getByTestId('start-ask')
+  await box.fill('Tidy the README')
+  await box.press('Enter')
+  await expect(window.getByTestId('start-screen')).toHaveCount(0, { timeout: 10_000 })
+  await expect(window.getByText('Tidy the README').first()).toBeVisible({ timeout: 15_000 })
+  // The chat is the project's, not a loose one in Chats.
+  const ws = await window.evaluate(() => {
+    const st = (
+      window as unknown as {
+        __store?: { getState: () => { activeWorkspaceId: string | null; overlay: string | null } }
+      }
+    ).__store?.getState()
+    return st ? { overlay: st.overlay, active: st.activeWorkspaceId } : null
+  })
+  expect(ws?.overlay).toBeNull()
+  expect(ws?.active).toBeTruthy()
+  await expect(window.locator('.sidebar').getByText('my-app').first()).toBeVisible()
 })

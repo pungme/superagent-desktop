@@ -81,13 +81,12 @@ test('empty sidebar is calm, and everything returns with the first project', asy
       for (const w of [1100, 1440])
         for (const d of [false, true]) await shoot(app, page, 'fresh', w, d)
     }
-    // A chat appears: the welcome gives way to the normal sections, Chats first.
+    // A chat appears: the welcome gives way to Chats.
     await page.getByTestId('sidebar-welcome-chat').click()
     await expect(page.getByTestId('sidebar-welcome')).toHaveCount(0, { timeout: 20_000 })
     await expect(page.locator('.sidebar .sidebar-group-title', { hasText: 'Chats' })).toBeVisible()
-    await expect(
-      page.locator('.sidebar .sidebar-group-title', { hasText: 'Projects' })
-    ).toBeVisible()
+    // No project yet: Projects is one quiet line, not a header (start-box.spec.ts has the rest).
+    await expect(page.getByTestId('sidebar-light-projects')).toBeVisible()
     if (SHOTS) await shoot(app, page, 'first-chat', 1440, false)
   } finally {
     await app.close()

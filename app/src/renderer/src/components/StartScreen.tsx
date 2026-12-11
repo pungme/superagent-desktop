@@ -13,24 +13,29 @@ import './start-screen.css'
 /** Example starts: a chip puts its words in the box, to send as they are or to change first. */
 const STARTERS: { label: string; prompt: string }[] = [
   {
-    label: 'Fix a bug in my app',
+    label: 'Start a project from an idea',
     prompt:
-      'Help me fix a bug in my app. Ask me which folder it is in and what goes wrong, then find the cause and fix it.'
+      'I have an idea for a project. Ask me what it is, then set up a folder for it and build a first version I can try.'
   },
   {
-    label: 'Build a landing page',
+    label: 'Review the code in a folder',
     prompt:
-      'Build me a simple landing page. Ask me what it is for, then make it and show it to me in the browser.'
+      'Review the code in a folder on my Mac. Ask me which folder, then tell me what is risky, broken or worth improving.'
   },
   {
-    label: 'Research a topic',
+    label: 'Fix a bug',
     prompt:
-      'Help me research a topic. Ask me what it is, then search the web and give me a short, sourced summary.'
+      'Help me fix a bug. Ask me which folder it is in and what goes wrong, then find the cause and fix it.'
   },
   {
-    label: 'Plan my week',
+    label: 'Write or edit a document',
     prompt:
-      'Help me plan my week. Ask what matters most to me, then turn it into a short day-by-day plan.'
+      'Help me write or edit a document. Ask me what it is for and where it is, then draft it with me.'
+  },
+  {
+    label: 'Set up a routine',
+    prompt:
+      'Set up a routine for me: something you check or do on a schedule. Ask me what and how often.'
   }
 ]
 
@@ -43,24 +48,32 @@ const MAX_BOX = 220
  * chat in it), or start a Conductor, introduced with the landing's line.
  */
 export function StartScreen({
-  onChat
+  onChat,
+  inChats = false
 }: {
-  /** A new chat (in Chats) that is sent `prompt` as its first message. */
-  onChat: (prompt: string) => void
+  /** A new chat sent `prompt` as its first message: in `projectId`, else in Chats. */
+  onChat: (prompt: string, projectId?: string) => void
+  /** Shown in Chats: the box starts a chat there, never in a project. */
+  inChats?: boolean
 }): React.JSX.Element {
   const tree = useStore((s) => s.tree)
   const projects = useMemo(() => folderProjects(tree), [tree])
-  const [text, setText] = useState('')
-  const box = useRef<HTMLTextAreaElement>(null)
+  const activeId = useStore((s) => s.activeWorkspaceId)
   const [added, setAdded] = useState<ProjectLite | null>(null)
+  // The box's chat goes to the last project used (the one on screen last, else the one just
+  // added here, else the newest), when there is one, and never from Chats.
+  const lastProject = inChats
+    ? null
+    : (projects.find((p) => p.id === activeId) ??
+      projects.find((p) => p.id === localStorage.getItem('activeWorkspace')) ??
+      projects.find((p) => p.id === added?.id) ??
+      projects[projects.length - 1] ??
+      null)
   const [picking, setPicking] = useState(false)
   const [pickError, setPickError] = useState('')
   const [chosen, setChosen] = useState<string | null>(null)
   const [withConductor, setWithConductor] = useState<Set<string>>(new Set())
 
-  useEffect(() => {
-    box.current?.focus()
-  }, [])
   useEffect(() => {
     let alive = true
     void window.cove
@@ -71,21 +84,6 @@ export function StartScreen({
       alive = false
     }
   }, [tree])
-  // The box grows with what is typed, up to a few lines, then scrolls.
-  useLayoutEffect(() => {
-    const el = box.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, MAX_BOX)}px`
-  }, [text])
-
-  const send = (): void => {
-    const t = text.trim()
-    if (!t) return
-    setText('')
-    onChat(t)
-  }
-
   const pick = async (): Promise<ProjectLite | null> => {
     if (picking) return null
     setPicking(true)
@@ -119,75 +117,14 @@ export function StartScreen({
       <div className="ss-wrap">
         <h1 className="ss-title">What do you want to get done?</h1>
 
-        <form
-          className="ss-ask"
-          onSubmit={(e) => {
-            e.preventDefault()
-            send()
-          }}
-        >
-          <textarea
-            ref={box}
-            className="ss-box"
-            data-testid="start-ask"
-            rows={2}
-            value={text}
-            placeholder="Ask anything…"
-            aria-label="Ask anything"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                send()
-              }
-            }}
-          />
-          <div className="ss-ask-foot">
-            <span className="ss-ask-note">
-              Starts a chat. It can read and write files, browse and run things on your Mac.
-            </span>
-            <button
-              type="submit"
-              className="ss-send"
-              disabled={!text.trim()}
-              aria-label="Start the chat"
-              title="Start the chat (Return)"
-              data-testid="start-send"
-            >
-              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-                <path
-                  d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-          </div>
-        </form>
-
-        <div className="ss-chips" role="list" aria-label="Examples">
-          {STARTERS.map((s) => (
-            <button
-              key={s.label}
-              role="listitem"
-              className="ss-chip"
-              onClick={() => {
-                setText(s.prompt)
-                requestAnimationFrame(() => {
-                  const el = box.current
-                  if (!el) return
-                  el.focus()
-                  el.setSelectionRange(el.value.length, el.value.length)
-                })
-              }}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
+        <StartAsk
+          onSend={(t) => onChat(t, lastProject?.id)}
+          note={
+            lastProject
+              ? `Starts a chat in ${lastProject.name}. It can read and write files, browse and run things on your Mac.`
+              : 'Starts a chat. It can read and write files, browse and run things on your Mac.'
+          }
+        />
 
         <div className="ss-cards">
           <section className="ss-card ss-folder" data-testid="start-folder">
@@ -323,5 +260,120 @@ export function StartScreen({
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * The message box and its examples: what the start surface leads with, and what an opened
+ * project with no conversation shows. Return sends (a new chat), an example only fills the box,
+ * and the examples step back while there is text.
+ */
+export function StartAsk({
+  onSend,
+  note,
+  placeholder = 'Ask anything…',
+  autoFocus = true
+}: {
+  onSend: (text: string) => void
+  note: string
+  placeholder?: string
+  /** Take the keyboard when it appears (not for a desk that is on screen but not focused). */
+  autoFocus?: boolean
+}): React.JSX.Element {
+  const [text, setText] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (autoFocus) box.current?.focus()
+  }, [autoFocus])
+  // The box grows with what is typed, up to a few lines, then scrolls.
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, MAX_BOX)}px`
+  }, [text])
+  const send = (): void => {
+    const t = text.trim()
+    if (!t) return
+    setText('')
+    onSend(t)
+  }
+  return (
+    <>
+      <form
+        className="ss-ask"
+        onSubmit={(e) => {
+          e.preventDefault()
+          send()
+        }}
+      >
+        <textarea
+          ref={box}
+          className="ss-box"
+          data-testid="start-ask"
+          rows={2}
+          value={text}
+          placeholder={placeholder}
+          aria-label="Ask anything"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              send()
+            }
+          }}
+        />
+        <div className="ss-ask-foot">
+          <span className="ss-ask-note">{note}</span>
+          <button
+            type="submit"
+            className="ss-send"
+            disabled={!text.trim()}
+            aria-label="Start the chat"
+            title="Start the chat (Return)"
+            data-testid="start-send"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </form>
+
+      {/* Examples until something is typed: a click fills the box, it never sends. */}
+      <div
+        className={`ss-chips${text ? ' gone' : ''}`}
+        role="list"
+        aria-label="Examples"
+        aria-hidden={text ? true : undefined}
+        data-testid="start-examples"
+      >
+        {STARTERS.map((s) => (
+          <button
+            key={s.label}
+            role="listitem"
+            className="ss-chip"
+            onClick={() => {
+              setText(s.prompt)
+              requestAnimationFrame(() => {
+                const el = box.current
+                if (!el) return
+                el.focus()
+                el.setSelectionRange(el.value.length, el.value.length)
+              })
+            }}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+    </>
   )
 }

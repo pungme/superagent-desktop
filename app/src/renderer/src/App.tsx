@@ -149,6 +149,20 @@ function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
   return null
 }
 
+/** The start surface's box with a project: a new chat in it, sent the words once it is up. */
+async function startInProject(workspaceId: string, prompt: string): Promise<void> {
+  const st = useStore.getState()
+  st.setActive(workspaceId)
+  await st.newChat(workspaceId)
+  setTimeout(
+    () =>
+      window.dispatchEvent(
+        new CustomEvent('cove:work-on', { detail: { workspaceId, text: prompt } })
+      ),
+    600
+  )
+}
+
 function App(): React.JSX.Element {
   // The project a Conductor is being started for (the right-click menu's Start Conductor…).
   const [startConductorFor, setStartConductorFor] = useState<string | null>(null)
@@ -463,6 +477,15 @@ function App(): React.JSX.Element {
   // with it the native browser panes, which paint above HTML and would otherwise
   // punch through the page).
   const contentCovered = sectionOpen || settingsOpen
+  // Chats open with no chat in it (none yet, or the open one was closed): it drew nothing at all,
+  // a blank white page. The start surface takes its place. Unknown until the list has loaded.
+  const homeChats = useStore((s) => (homeWs ? s.chats[homeWs.id] : undefined))
+  const homeActive = useStore((s) => (homeWs ? s.activeChatId[homeWs.id] : undefined))
+  useEffect(() => {
+    if (homeWs && chatsOpen && !homeChats) void useStore.getState().loadChats(homeWs.id)
+  }, [homeWs, chatsOpen, homeChats])
+  const chatsEmpty =
+    chatsOpen && !settingsOpen && !!homeChats && !homeChats.some((c) => c.id === homeActive)
 
   // Split view: the windows share the content area below its top strip. Where
   // that is, measured, so each project's desks can be placed on it.
@@ -948,13 +971,20 @@ function App(): React.JSX.Element {
         <div ref={sentinelRef} className="split-sentinel" />
         {/* Nothing on screen (no project yet, or none open): the start surface. The opened
             projects stay mounted beside it, hidden, so their agents keep running. */}
-        {!contentCovered && !splitOn && !openedWorkspaces.some((w) => w.id === activeId) && (
-          <StartScreen
-            onChat={(prompt) => {
-              window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { prompt } }))
-            }}
-          />
-        )}
+        {!splitOn &&
+          (chatsEmpty || (!contentCovered && !openedWorkspaces.some((w) => w.id === activeId))) && (
+            <StartScreen
+              // In Chats it starts a chat there; anywhere else it uses the last project, if any.
+              inChats={chatsEmpty}
+              onChat={(prompt, projectId) => {
+                if (projectId) {
+                  void startInProject(projectId, prompt)
+                  return
+                }
+                window.dispatchEvent(new CustomEvent('cove:new-chat', { detail: { prompt } }))
+              }}
+            />
+          )}
         {openedWorkspaces.map((ws) => {
           // Split view: every project with a window in it is on screen, its
           // desks placed on the shared canvas. Same element either way, so a
@@ -964,7 +994,7 @@ function App(): React.JSX.Element {
           const shown = splitOn
             ? tiles!.length > 0
             : isHome
-              ? chatsOpen && !settingsOpen
+              ? chatsOpen && !settingsOpen && !chatsEmpty
               : ws.id === activeId && !contentCovered
           return (
             <div

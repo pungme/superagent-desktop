@@ -1870,7 +1870,7 @@ const CHATS_SHOWN = 6
  * a second list in the content area, so reaching a chat took two lists. Its
  * header is also where a conversation dragged out of a project lands.
  */
-function ChatsSection(): React.JSX.Element {
+function ChatsSection({ light = false }: { light?: boolean }): React.JSX.Element {
   const [home, setHome] = useState<string | null>(null)
   const loadChats = useStore((s) => s.loadChats)
   useEffect(() => {
@@ -1922,7 +1922,7 @@ function ChatsSection(): React.JSX.Element {
 
   return (
     <ChatsDropZone>
-      <div className="sidebar-group-head tabs-head sidebar-chats-head">
+      <div className={`sidebar-group-head tabs-head sidebar-chats-head${light ? ' light' : ''}`}>
         <button
           className="sidebar-chats-toggle"
           onClick={toggleCollapsed}
@@ -1962,7 +1962,7 @@ function ChatsSection(): React.JSX.Element {
             </svg>
           </button>
           <button
-            className="group-add"
+            className={`group-add${light ? ' on-hover' : ''}`}
             title="New incognito chat — deleted when it ends, never on your phone"
             aria-label="New incognito chat"
             data-testid="new-incognito-chat"
@@ -3282,6 +3282,12 @@ export function Sidebar(): React.JSX.Element {
 
   const [namingGroup, setNamingGroup] = useState(false)
   const nothingYet = useNothingYet()
+  // Someone with chats but no project, tab or group yet: no Conductor section (it needs a
+  // project), and Projects is one quiet line instead of a header with three icons over nothing.
+  // The moment a project exists the full sidebar is back, unchanged.
+  const light =
+    !nothingYet &&
+    tree.every((g) => (g.name === FLAT_GROUP || g.name === TABS_GROUP) && g.workspaces.length === 0)
 
   const newTab = async (): Promise<void> => {
     // Opening a tab shouldn't require choosing a project type first — that's
@@ -3563,17 +3569,42 @@ export function Sidebar(): React.JSX.Element {
             )}
           </button>
           {nothingYet && <SidebarWelcome groupId={flatGroup.id} />}
-          {!nothingYet && <ConductorSection />}
+          {!nothingYet && !light && <ConductorSection />}
           {/* Under Today: the fixed way in first, then what you made. */}
           {!nothingYet && (
             <>
               <SplitsSection />
               <PinnedShortcuts />
               <FavoritesSection />
-              <ChatsSection />
+              <ChatsSection light={light} />
             </>
           )}
-          {!nothingYet && (
+          {light && (
+            <div className="sidebar-light-projects" data-testid="sidebar-light-projects">
+              <button className="sidebar-flat-add" onClick={() => addWorkspace(flatGroup.id)}>
+                + Add a project
+              </button>
+              <button
+                className="group-add on-hover"
+                title="New tab"
+                aria-label="New tab"
+                onClick={() => void newTab()}
+              >
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                >
+                  <circle cx="8" cy="8" r="6.2" />
+                  <path d="M1.8 8h12.4M8 1.8c1.7 1.8 2.5 3.9 2.5 6.2S9.7 12.4 8 14.2M8 1.8C6.3 3.6 5.5 5.7 5.5 8s.8 4.4 2.5 6.2" />
+                </svg>
+              </button>
+            </div>
+          )}
+          {!nothingYet && !light && (
             <>
               {/* One section for everything you work in: open tabs first (their
               favicons set them apart), then projects. It used to be two — a

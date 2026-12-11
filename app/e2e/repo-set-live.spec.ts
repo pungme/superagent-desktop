@@ -78,8 +78,15 @@ test.afterAll(async () => {
 
 test('the agent works in its copy, knows the project, and Keep lands its work', async () => {
   test.setTimeout(240_000)
+  // An empty chat of the project's own (its empty page is a message box that sends at once).
+  await window.evaluate(async () => {
+    const tree = await window.cove.storeTree()
+    const ws = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'e2e-project')!
+    await window.cove.chatCreate(ws.id)
+  })
+  await window.reload()
+  await window.waitForSelector('.sidebar', { timeout: 20_000 })
   await window.click('.sidebar-item:has-text("e2e-project")')
-  await window.locator('.project-empty:visible').getByRole('button', { name: '+ New chat' }).click()
   const input = window.locator('textarea.easy-input:visible')
   await expect(input).toBeVisible({ timeout: 15_000 })
   // Nothing is cut for a chat that has said nothing.

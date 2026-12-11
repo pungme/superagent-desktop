@@ -22373,4 +22373,25 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   color: var(--text-primary);
   font-size: 15px;
   margin-bottom: 6px;
+/* Someone with chats but no project yet (see `light` in Sidebar): secondary icons show on hover,
+   and Projects is one quiet line. Never applies once a project, tab or group exists. */
+.sidebar-chats-head.light .group-add.on-hover,
+.sidebar-light-projects .group-add.on-hover {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.sidebar-chats-head.light:hover .group-add.on-hover,
+.sidebar-chats-head.light:focus-within .group-add.on-hover,
+.sidebar-light-projects:hover .group-add.on-hover,
+.sidebar-light-projects:focus-within .group-add.on-hover {
+  opacity: 1;
+}
+.sidebar-light-projects {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 10px;
+}
+.sidebar-light-projects .sidebar-flat-add {
+  flex: 1;
 }

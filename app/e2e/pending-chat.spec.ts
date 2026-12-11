@@ -48,18 +48,21 @@ test.afterAll(async () => {
   for (const dir of [userDataDir, projectDir]) rmSync(dir, { recursive: true, force: true })
 })
 
-test('a project with no conversation says so and offers one', async () => {
+test('a project with no conversation shows a message box that starts one', async () => {
   await window.evaluate(() => localStorage.setItem('cove.onboarded', '1'))
   await window.reload()
   await window.waitForSelector('.sidebar', { timeout: 20_000 })
   await window.click('.sidebar-item:has-text("e2e-project")')
   await window.waitForSelector('.workspace-toolbar', { timeout: 10_000 })
-  // It used to be a blank page with nothing to type into.
-  const empty = window.locator('.project-empty:visible')
-  await expect(empty).toContainText('No conversation in e2e-project yet.')
-  await empty.getByRole('button', { name: '+ New chat' }).click()
+  // It used to be a blank page with nothing to type into, then a "+ New chat" button.
+  const empty = window.locator('[data-testid="project-start"]:visible')
+  await expect(empty.locator('.ss-ask-note')).toContainText('Starts a chat in e2e-project')
+  await expect(empty.locator('.ss-chip')).toHaveCount(5)
+  await empty.locator('textarea').fill('Hello project')
+  await empty.locator('textarea').press('Enter')
   await expect(window.locator('textarea.easy-input:visible')).toBeVisible({ timeout: 10_000 })
-  await expect(window.locator('.project-empty:visible')).toHaveCount(0)
+  await expect(window.locator('[data-testid="project-start"]:visible')).toHaveCount(0)
+  await expect(window.getByText('Hello project').first()).toBeVisible({ timeout: 15_000 })
   // The chat it made is removed again, so the next test starts from none.
   await window.evaluate(async () => {
     for (const c of await window.cove.chatListAll()) await window.cove.chatDelete(c.id)

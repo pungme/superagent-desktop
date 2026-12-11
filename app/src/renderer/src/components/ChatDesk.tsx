@@ -2,6 +2,7 @@ import { cmdKey, ctrlKey } from '../lib/platform'
 import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
+import { StartAsk } from './StartScreen'
 import { BrowserTabs } from './BrowserTabs'
 import { ExternalBrowserPane } from './ExternalBrowserPane'
 import { useChatBrowser } from '../hooks/useChatBrowser'
@@ -1524,16 +1525,37 @@ export const ChatDesk = memo(function ChatDesk({
               </div>
             )}
             {/* The folder has no conversation of its own (its chats are all on
-                branches, or it has none): say so and offer one, rather than a
-                blank page with nothing to type into. */}
-            {ws.kind !== 'browser' && chats !== undefined && !activeRun && !activeChat && (
-              <div className="project-empty">
-                <p>No conversation in {ws.name} yet.</p>
-                <button className="project-empty-new" onClick={() => void newChat(ws.id)}>
-                  + New chat
-                </button>
-              </div>
-            )}
+                branches, or it has none): the message box, rather than a blank
+                page with nothing to type into. Chats (`plain`) has App's start
+                surface for this instead. */}
+            {ws.kind !== 'browser' &&
+              !plain &&
+              chats !== undefined &&
+              !activeRun &&
+              !activeChat && (
+                <div className="empty-state ss project-empty-ask" data-testid="project-start">
+                  <div className="ss-wrap">
+                    <StartAsk
+                      autoFocus={visible && focused}
+                      placeholder={`Ask anything in ${ws.name}…`}
+                      note={`Starts a chat in ${ws.name}. It can read and write files, browse and run things on your Mac.`}
+                      onSend={(text) => {
+                        void newChat(ws.id).then(() =>
+                          setTimeout(
+                            () =>
+                              window.dispatchEvent(
+                                new CustomEvent('cove:work-on', {
+                                  detail: { workspaceId: ws.id, text }
+                                })
+                              ),
+                            600
+                          )
+                        )
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
             {activeRun && focused && <RoutineRunView routine={activeRun} />}
           </div>
         </div>
