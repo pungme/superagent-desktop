@@ -162,21 +162,24 @@ test('Settings, with the Mac-only parts saying so', async () => {
   )
   await page.waitForTimeout(800)
   await bothThemes('04-settings')
-  const open = (s: string): Promise<void> =>
-    page.evaluate(
-      (s) => window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: s } })),
-      s
-    )
-  for (const section of ['agents', 'connections', 'conductor', 'keyboard']) {
+  // Settings' own list, as a person picks a section.
+  const open = async (label: string): Promise<void> => {
+    await page.locator('.settings-nav-item').filter({ hasText: label }).first().click()
+    await expect(page.locator('.settings-nav-item.on')).toContainText(label)
+  }
+  for (const section of ['Agents', 'Connections', 'Conductor', 'Keyboard']) {
     await open(section)
     await page.waitForTimeout(600)
-    await shot(`05-settings-${section}-dark`)
+    await shot(`05-settings-${section.toLowerCase()}-dark`)
   }
   if (process.platform !== 'darwin') {
     // Computer use (General) and Apple Mail (Connections) say so: never a broken switch.
-    await open('general')
-    await expect(page.locator('body')).toContainText('Mac only', { timeout: 5_000 })
-    await open('connections')
+    await open('General')
+    await expect(page.locator('.settings-section').filter({ hasText: 'Computer use' }).first()).toContainText(
+      'Mac only',
+      { timeout: 5_000 }
+    )
+    await open('Connections')
     await expect(page.locator('body')).toContainText('requires macOS', { timeout: 5_000 })
   }
   await page.keyboard.press('Escape')
