@@ -113,3 +113,31 @@ test('real data: the populated sidebar', async () => {
     await app.close()
   }
 })
+
+test('captures: fresh data (tag) and with a first project (seeded)', async () => {
+  test.skip(
+    !SHOTS || !process.env.SIDEBAR_CAPTURE,
+    'set SIDEBAR_CAPTURE=<tag> and SIDEBAR_EMPTY_SHOTS'
+  )
+  test.setTimeout(120_000)
+  const tag = process.env.SIDEBAR_CAPTURE!
+  mkdirSync(SHOTS!, { recursive: true })
+  const fresh = await launch(mkdtempSync(join(tmpdir(), 'cove-se-data-')))
+  try {
+    await fresh.page.waitForSelector('aside.sidebar', { timeout: 20_000 })
+    for (const d of [false, true]) await shoot(fresh.app, fresh.page, `${tag}-fresh`, 1100, d)
+  } finally {
+    await fresh.app.close()
+  }
+  const proj = mkdtempSync(join(tmpdir(), 'cove-se-proj-'))
+  writeFileSync(join(proj, 'README.md'), '# demo\n')
+  const seeded = await launch(mkdtempSync(join(tmpdir(), 'cove-se-data-')), {
+    COVE_E2E_PROJECT: proj
+  })
+  try {
+    await seeded.page.waitForSelector('aside.sidebar', { timeout: 20_000 })
+    await shoot(seeded.app, seeded.page, `${tag}-first-project`, 1100, false)
+  } finally {
+    await seeded.app.close()
+  }
+})
