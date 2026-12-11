@@ -308,7 +308,7 @@ const askMsg = (q: ChoiceSpec): string =>
   JSON.stringify(q) +
   '\n```'
 
-describe('#109: only a pick answers a question (askThread)', () => {
+describe('#109 → #293: any message the person types after it takes the question up (askThread)', () => {
   const rows = (...more: ThreadRow[]): ThreadRow[] => [
     { kind: 'assistant', text: askMsg(ASK109), at: 1000 },
     ...more
@@ -324,19 +324,24 @@ describe('#109: only a pick answers a question (askThread)', () => {
     { kind: 'assistant', text: 'The 27 columns are: id, sender, …', at: 3100 }
   ]
 
-  it('ask → two unrelated messages from the person → still open, on both copies', () => {
+  it('ask → a question back from the person → closed (no made-up pick), on both copies', () => {
     const t = askThread(rows(...followUps))
     expect(t).toHaveLength(1)
-    expect(t[0].closed).toBeUndefined()
+    expect(t[0].closed).toBe('resolved')
     expect(t[0].answerText).toBeUndefined()
     // The Conductor's relayed copy, from the agent's chat as main reads it:
     const agent = { chatId: 'w109', ticket: 109, title: 'WD-79 Creators discovery' }
     const copy = { ...ASK109, question: `WD-79 Creators discovery: ${ASK109.question}` }
-    expect(askView({ spec: copy, at: 1500, source: { agent, at: 1000, open: true } }).state).toBe(
-      'open'
+    expect(askView({ spec: copy, at: 1500, source: { agent, at: 1000, open: false } }).state).toBe(
+      'gone'
     )
-    // The agent's own copy in its chat:
-    expect(askView({ spec: ASK109, at: 1000 }).state).toBe('open')
+  })
+
+  it('#293: typed words of any kind close it at once, before the agent replies', () => {
+    for (const text of ['I deleted the row myself', 'ok', 'did it, thanks', 'what row?']) {
+      const t = askThread(rows({ kind: 'user', text, at: 2000 }))
+      expect(t[0].closed).toBe('resolved')
+    }
   })
 
   it('a quoted reply or a question naming an option is not a pick', () => {
@@ -345,14 +350,14 @@ describe('#109: only a pick answers a question (askThread)', () => {
     expect(optionPick('B: 27 columns', ASK109)).toEqual(['B: 27 columns'])
   })
 
-  it('the person picking later, after the follow-ups, answers it', () => {
-    const t = askThread(rows(...followUps, { kind: 'user', text: 'B: 27 columns', at: 4000 }))
+  it('a pick typed right after the ask is an answer', () => {
+    const t = askThread(rows({ kind: 'user', text: 'B: 27 columns', at: 2000 }))
     expect(t[0]).toMatchObject({ closed: 'answer', answerText: 'B: 27 columns' })
   })
 
   it('a new ask from the agent closes the old one; its DONE or "no need to choose" does too', () => {
     const newer = askThread(
-      rows(...followUps, {
+      rows({
         kind: 'assistant',
         text: askMsg({ ...ASK109, question: 'Plan B then?' }),
         at: 4000

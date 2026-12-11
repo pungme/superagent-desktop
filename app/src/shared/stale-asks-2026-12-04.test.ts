@@ -59,7 +59,7 @@ describe('dismissing in words closes it too', () => {
   }
 })
 
-describe('a question back leaves it open (#109), anything else answers', () => {
+describe('isQuestionBack (kept for callers that tell talk from an answer; it no longer decides an ask)', () => {
   it.each([
     ['what are the 27 columns?', true],
     ['will we spam advertiser with this or we bundle it', true],
@@ -108,6 +108,6 @@ describe('#187: answered on the phone', () => {
   })
   it('a question back first ("app.wepush doesnt work i think?"), then the agent asks again: only the new ask is open', () => {
     const t = askThread([A(Q, 1), U('app.wepush doesnt work i think?', 2), A(Q, 3)])
-    expect(t.map((x) => x.closed)).toEqual(['superseded', undefined])
+    expect(t.map((x) => x.closed)).toEqual(['resolved', undefined])
   })
 })

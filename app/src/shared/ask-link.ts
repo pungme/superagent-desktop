@@ -370,8 +370,8 @@ export function isQuestionBack(text: string): boolean {
 
 /**
  * Every ask block in a chat and whether it is still open. A pick, a newer ask, the agent closing
- * it, or the person answering in their own words closes it. Their questions back leave it open
- * (they are talk around the question, not its answer).
+ * it, or ANY message the person wrote in the chat after it closes it (2026-12-11; a question back
+ * included: the agent re-asks with a new ask block if it still needs the choice).
  */
 export function askThread(rows: ThreadRow[]): ThreadAsk[] {
   const out: ThreadAsk[] = []
@@ -397,9 +397,12 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         open.answerText = r.text.trim()
         open.closed = 'answer'
         open = null
-      } else if (!isQuestionBack(r.text)) {
-        // Their own words (a free-text answer, "forget it"): the question is answered. No
-        // `answerText`: it is not a pick, so a relayed copy reads "gone", never a made-up choice.
+      } else {
+        // Anything else the person typed into the agent's chat takes the question up (2026-12-11,
+        // #293: "i answered it by typing and its still there"). Their words, a "forget it" and a
+        // question back alike: the agent has read them and answers or asks again, and a new ask
+        // block replaces this one. No `answerText`: it is not a pick, so a relayed copy reads
+        // "gone", never a made-up choice.
         open.closed = 'resolved'
         open = null
       }

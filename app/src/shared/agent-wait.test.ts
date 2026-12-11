@@ -204,7 +204,7 @@ describe('#233: an ask answered in words, then the agent moved on', () => {
     ])
     expect(t[0].closed).toBe('resolved')
   })
-  it('stays open while nobody wrote back, or while it still waits on the person', () => {
+  it('stays open while nobody wrote back; a typed message closes it even if the agent still waits', () => {
     expect(
       askThread([
         { kind: 'assistant', text: ask, at: 1 },
@@ -217,6 +217,6 @@ describe('#233: an ask answered in words, then the agent moved on', () => {
         { kind: 'user', text: 'what does it change?', at: 2 },
         { kind: 'assistant', text: 'It restarts the app.\n\nWAITING ON your pick', at: 3 }
       ])[0].closed
-    ).toBeUndefined()
+    ).toBe('resolved') // 2026-12-11: any typed message takes the ask up; the agent re-asks if it still needs it
   })
 })
