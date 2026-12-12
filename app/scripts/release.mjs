@@ -415,3 +415,38 @@ if (isPrerelease) {
     )
   console.log(`\n  Released ${version}, notarized and flagged latest.\n`)
 }
+
+// Mirror the Mac update feed onto the "windows-beta" release. That release only
+// hosts SuperAgent-Setup.exe for the landing page, but GitHub lists it FIRST in
+// releases.atom, and installs up to 2.1.6 (no non-version tag filter) with beta
+// updates on take the first entry as "the newest release". Without a current
+// latest-mac.yml there they either fail with a 404 or are told an old version is
+// the newest (2026-12-11/12). The .exe is never touched.
+const MIRROR_TAG = 'windows-beta'
+let mirrorAssets = null
+try {
+  mirrorAssets = JSON.parse(
+    run('gh', ['release', 'view', MIRROR_TAG, '--json', 'assets', '-q', '[.assets[].name]'])
+  )
+} catch {
+  console.log(`  (no ${MIRROR_TAG} release — nothing to mirror)`)
+}
+if (mirrorAssets) {
+  step(`Mirroring the Mac update feed onto ${MIRROR_TAG}`)
+  runLoud('gh', ['release', 'upload', MIRROR_TAG, ...assets, '--clobber'])
+  const keep = new Set(assets.map((file) => basename(file)))
+  for (const name of mirrorAssets) {
+    if (/^SuperAgent-.+-arm64-mac\.zip(\.blockmap)?$/.test(name) && !keep.has(name))
+      run('gh', ['release', 'delete-asset', MIRROR_TAG, name, '--yes'])
+  }
+  const mirrored = run('curl', [
+    '-sL',
+    `https://github.com/pungme/superagent-desktop/releases/download/${MIRROR_TAG}/latest-mac.yml`
+  ])
+  if (!mirrored.includes(`version: ${version}`))
+    die(
+      `${MIRROR_TAG}/latest-mac.yml does not say ${version} — beta Macs on 2.1.6 or older will not see this release.`,
+      `gh release upload ${MIRROR_TAG} dist/latest-mac.yml dist/SuperAgent-${version}-arm64-mac.zip* dist/SuperAgent.dmg* --clobber`
+    )
+  console.log(`  ${MIRROR_TAG}: Mac feed now ${version} ✓`)
+}
