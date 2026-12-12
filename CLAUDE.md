@@ -133,9 +133,14 @@ The person: "default should be superagent browser", for agents and for links the
   card's question or `next` line is a link too (`LinkText` in Choices.tsx). A test run
   (`COVE_USER_DATA`, unpackaged) records system-browser opens instead (`link:opened-externally`).
 - **Agents** start on the built-in browser (`browserFor`); "Agents use: My browser"
-  (`cove.agentBrowser` = 'yours') makes their own the default for chats that never chose. Moving
-  to the person's browser asks first (browser-ask.ts); a Conductor's brief or follow-up is never
-  "the person asking" (`noteConductorSend`), nor is a `[Superagent]` notice. `browser:*` kv keys are
+  (`cove.agentBrowser` = 'yours') makes their own the default for chats that never chose. **The agent switches its own
+  chat's browser** (2026-12-12, "agent should be able to switch the browser!"): `browser_use('yours', site)` moves it to
+  the person's Brave/Chrome/Edge when a site needs their sign-ins (saved logins via `sign_in` stay first), `browser_use('built-in')`
+  moves it back; the pill follows at once and the chat gets one quiet line ("Switched to Brave for namecheap.com", `switchLine`).
+  No card, and the agent never asks the person to flip the pill (prompt + tool text). It stays put only when the person's last
+  message points at the pane ("open here") or refuses their browser (`decideBrowserUse`). A Conductor's brief or follow-up is never
+  "the person speaking" (`noteConductorSend`), nor is a `[Superagent]` notice. Real data: `e2e/browser-switch-real.spec.ts`
+  (COVE_PERF_DATA, BSW_SHOTS, BSW_PROJECT). `browser:*` kv keys are
   main-owned (`shared/kv-owned.ts`): the window's stale copy used to be written back at every start,
   so a chat moved back to the built-in browser returned to Brave. `resetBrowserPicksOnce` (kv
   `migrated.browserDefault-2026-12`) put every stored Brave/Chrome/Edge pick back to the default once

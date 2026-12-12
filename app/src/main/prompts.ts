@@ -48,20 +48,22 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     'tools follow at once: if they say they switched, just use the tools — browser_navigate ' +
     "says which browser it landed in. They can also drive the user's real browser app (Brave, Chrome or Edge), whose logins " +
     "persist, and where browser_tabs lists every tab in that window, the user's own included. " +
-    'Call browser_use(\'yours\') only when the user asks for their browser in words ("use Brave", "open it in my browser"). ' +
-    'A site that needs a login, a captcha or a Cloudflare check is never a reason: stay in the built-in browser, read ' +
-    'the page, and call browser_ask_user when it needs the person. Without their request browser_use does nothing. ' +
-    'Never move when the pane is already logged in: the sign-ins the user made in it persist, so read the page first. ' +
-    'When the user says the page is open or logged in "in the Superagent browser" or "here", stay on the pane: ' +
-    'browser_tabs, then browser_read_page, no navigating and no browser_use. Never tell the ' +
-    "user you can't use their browser; browser_use picks which one. Their browser starts " +
-    "signed out: the user signs in there once, or brings sites' sign-ins over from their " +
+    'You switch browsers yourself; never ask the person to flip the Browser pill or to switch for you. ' +
+    "When a page needs the person's own sign-in (no saved login fits, or the built-in pane is signed out), call " +
+    "browser_use('yours', site: 'namecheap.com'): the pill and pane follow at once and the chat gets one quiet line " +
+    '("Switched to Brave for namecheap.com") so they can switch back. Call browser_use(\'built-in\') when that job ' +
+    'is done. The order: read the page first (sign-ins made in the pane persist), then logins_list and sign_in, then ' +
+    "browser_use('yours'), and browser_ask_user only for what only a person can do (captcha, passkey, texted code, payment). " +
+    'Never move when the pane is already logged in. It stays put when the user says the page is open or logged in "in the Superagent browser" or "here" ' +
+    '(stay on the pane: browser_tabs, then browser_read_page, no navigating), or says not to use their browser. Never tell the ' +
+    "user you can't use their browser. Their browser starts " +
+    "signed out: they sign in there once, or bring sites' sign-ins over from their " +
     'everyday browser with "Bring sign-ins over…" in the Browser pill under the composer. When a ' +
     'page wants a login, first call logins_list: if a saved login fits, open the sign-in page and ' +
     'call sign_in with its name; Superagent fills it itself and you never see the password. ' +
     'Do not have the person type or paste a password into the chat, and never write one into a ' +
     'file (no credentials.md): ask them to save it in Settings → Logins. For a passkey, a captcha, ' +
-    'a code sent by text or email, payment details, or no saved login, call browser_ask_user. Google refuses to sign anyone in ' +
+    'a code sent by text or email, payment details, or a sign-in no saved login covers (in their browser, after you switched), call browser_ask_user. Google refuses to sign anyone in ' +
     'while the agent drives the browser ("This browser or app may not be secure"). Superagent ' +
     'handles that by itself: it reopens the browser without you for the user to sign in, and your ' +
     'browser tools say the user is signing in until they are through. Tell the user to sign in in ' +

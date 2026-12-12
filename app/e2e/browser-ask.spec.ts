@@ -12,9 +12,10 @@ import {
 import { tmpdir } from 'os'
 
 /**
- * The agent asks before it moves a conversation to the user's own browser.
- * browser_use('yours') is called over the tool server as Claude Code calls it;
- * a card shows in the chat, and nothing launches until the user taps.
+ * The agent moves a conversation to the user's own browser by itself (the person,
+ * 2026-12-12: "agent should be able to switch the browser!"). browser_use('yours') is
+ * called over the tool server as Claude Code calls it; the pill follows at once, the
+ * chat gets one quiet line, and nothing launches until the agent's next navigate.
  *
  * No real browser: Brave, Chrome and Edge are stand-ins (COVE_E2E_BROWSER_DIR)
  * whose "binary" only writes down that it was started, so a launch cannot go
@@ -130,70 +131,42 @@ test.afterAll(async () => {
     if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-test('the agent asks first, and nothing launches before "Use"', async () => {
-  const pending = tool('browser_use', { which: 'yours', why: 'this shop needs your own login' })
-  const card = window.locator('.easy-browser-ask:visible')
-  await expect(card).toBeVisible({ timeout: 10_000 })
-  await expect(card.locator('.easy-browser-ask-what')).toHaveText(
-    /^Claude wants to use your (Brave|Chrome|Edge): this shop needs your own login\.$/
-  )
-  const name = (await card.locator('.easy-guard-trust').textContent())!.replace(/^Use /, '')
-  await expect(card.getByRole('button')).toHaveText(['Stay here', `Use ${name}`])
-
-  // The card waits; the conversation has not moved and no browser started.
-  await window.waitForTimeout(1500)
+test('the agent switches itself, the chat says so, and nothing launches yet', async () => {
+  const said = await tool('browser_use', { which: 'yours', site: 'https://www.namecheap.com/domains' })
+  expect(said).toMatch(/now drive (Brave|Chrome|Edge)/)
+  expect(said).toContain('do not ask them to switch')
+  // No card, and the conversation moved at once.
+  await expect(window.locator('.easy-browser-ask')).toHaveCount(0)
+  const now = await browserOf()
+  expect(now).not.toBe('builtin')
+  const name = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge' }[now as 'brave']
+  await expect(window.getByText(`Switched to ${name} for namecheap.com`).first()).toBeVisible({
+    timeout: 10_000
+  })
+  // It opens on the agent's next navigate, as before.
   expect(launches()).toBe('')
-  expect(await browserOf()).toBe('builtin')
 
   if (process.env.COVE_E2E_SHOTS) {
     mkdirSync(process.env.COVE_E2E_SHOTS, { recursive: true })
-    await card.screenshot({ path: join(process.env.COVE_E2E_SHOTS, 'card.png') })
-    await window.screenshot({ path: join(process.env.COVE_E2E_SHOTS, 'window.png') })
+    await window.screenshot({ path: join(process.env.COVE_E2E_SHOTS, 'switched.png') })
   }
 
-  await card.getByRole('button', { name: `Use ${name}` }).click()
-  const said = await pending
-  expect(said).toContain(`now drive ${name}`)
-  await expect(card).toHaveCount(0)
-  expect(await browserOf()).not.toBe('builtin')
-  // Still nothing launched: it opens on the agent's next navigate, as before.
-  expect(launches()).toBe('')
+  // Again: already there, no second line.
+  expect(await tool('browser_use', { which: 'yours', site: 'namecheap.com' })).toMatch(/now drive/)
+  await expect(window.getByText(`Switched to ${name} for namecheap.com`)).toHaveCount(1)
 
-  // Already on their browser: no card the next time.
-  expect(await tool('browser_use', { which: 'yours' })).toContain(`now drive ${name}`)
-  await expect(window.locator('.easy-browser-ask')).toHaveCount(0)
-  await tool('browser_use', { which: 'built-in' })
+  // And back, with its own line.
+  await tool('browser_use', { which: 'built-in', site: 'namecheap.com' })
   expect(await browserOf()).toBe('builtin')
+  await expect(
+    window.getByText("Switched back to Superagent's browser for namecheap.com").first()
+  ).toBeVisible({ timeout: 10_000 })
 })
 
-test('"Stay here" keeps the built-in browser, and is not asked again for a while', async () => {
-  const pending = tool('browser_use', { which: 'yours' })
-  const card = window.locator('.easy-browser-ask:visible')
-  // No reason given: a plain default.
-  await expect(card.locator('.easy-browser-ask-what')).toHaveText(
-    /^Claude wants to use your (Brave|Chrome|Edge): this site needs your own logins\.$/,
-    { timeout: 10_000 }
-  )
-  await card.getByRole('button', { name: 'Stay here' }).click()
-  const said = await pending
-  expect(said).toContain("stay in Superagent's built-in browser")
-  expect(said).toContain('browser_ask_user')
-  expect(said).toContain('next 30 minutes')
-  expect(await browserOf()).toBe('builtin')
-
-  // Asked again at once: no card, the same answer, nothing launched.
-  const again = await tool('browser_use', { which: 'yours' })
-  expect(again).toMatch(/^Not asked again/)
-  await expect(window.locator('.easy-browser-ask')).toHaveCount(0)
-  expect(await browserOf()).toBe('builtin')
-  expect(launches()).toBe('')
-})
-
-test('picking a browser in the Browser pill needs no card', async () => {
+test('picking a browser in the Browser pill needs no switch call', async () => {
   const other = await window.evaluate((id) => window.cove.chatCreate(id), wsId)
   const list = await window.evaluate(() => window.cove.browsersList())
   const pick = list.find((b) => b.id !== 'builtin')!
-  // The pill's own call (it launches the browser, here a stand-in).
   await window.evaluate(
     ([scope, id]) => window.cove.browsersSet(scope, id as 'brave'),
     [`${wsId}::${other}`, pick.id]

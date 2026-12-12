@@ -94,12 +94,10 @@ import { pushOpenFile } from './companion'
 import { requestApproval } from './hooks'
 import {
   decideBrowserUse,
-  declineText,
-  forgetStay,
   lastUserMessage,
   paneText,
-  stayUntil,
-  stayedText,
+  refusedText,
+  switchLine,
   switchedText
 } from './browser-ask'
 import { toolPreview } from './guardrail'
@@ -1061,7 +1059,7 @@ function buildServer(
     'browser_navigate',
     {
       description:
-        "Open a URL in this project's browser, visible to the user: Superagent's pane, or the user's own browser after browser_use. Bare hosts get https://, localhost gets http://.",
+        "Open a URL in this project's browser, visible to the user: Superagent's pane, or the user's own browser after browser_use (which you call yourself when a site needs their sign-ins). Bare hosts get https://, localhost gets http://.",
       inputSchema: { url: z.string() }
     },
     async ({ url }) => {
@@ -1073,37 +1071,54 @@ function buildServer(
     }
   )
 
-  // The agent may move a conversation to the user's own browser when a site
-  // needs their logins, but it asks first (browser-ask.ts): a card in the chat,
-  // and nothing opens or takes focus until the user taps. Routines and the
-  // Computer chat always use the built-in browser (externalBrowserForPane).
+  // The agent moves its own conversation to the user's browser when a site needs their
+  // sign-ins, and back (browser-ask.ts). It never asks the person to flip the Browser pill: the
+  // pill follows at once and the chat gets one quiet line. Routines and the Computer chat always
+  // use the built-in browser (externalBrowserForPane).
   if (!isDesktop && !PANE_ID.endsWith('::routine')) {
     server.registerTool(
       'browser_use',
       {
         description:
-          "Choose which browser this project's browser tools drive. 'yours' is the user's real " +
-          "browser app (their default if it's Brave, Chrome or Edge, otherwise one of those that's " +
-          'installed) with a Superagent profile of its own. Call it ONLY when the user asked for their own ' +
-          'browser in words ("use Brave", "open it in my browser"). Never because a site needs a login, a ' +
-          "captcha, a Cloudflare check or 'browser not supported': the built-in pane keeps the user's " +
-          'sign-ins, so read the page first and call browser_ask_user if something blocks you. Without their ' +
-          'request this does nothing and tells you to stay. ' +
-          "'built-in' is Superagent's pane beside the chat, the default. The user can also switch " +
-          'with the Browser pill under the composer.',
+          "Choose which browser this conversation's browser tools drive, yourself: never ask the user " +
+          'to flip the Browser pill. \'yours\' is the user\'s real browser app (their default if it\'s ' +
+          "Brave, Chrome or Edge, otherwise one of those that's installed) with a Superagent profile of " +
+          "its own, where their sign-ins live. Call it when a site needs the user's own sign-in and no " +
+          'saved login fits (logins_list first; sign_in stays the first choice), or the built-in pane ' +
+          "is signed out, or the user asks for their browser. Pass site (e.g. 'namecheap.com'): the chat " +
+          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the pill and pane follow at once. ' +
+          "'built-in' goes back to Superagent's pane beside the chat, the default: switch back when the " +
+          'job that needed their sign-ins is done. Passwords are never typed by you and payment details ' +
+          'go to browser_ask_user. If the user says not to use their browser, or that the page is open in ' +
+          "Superagent's pane, this stays put and tells you so.",
         inputSchema: {
-          which: z.enum(['yours', 'built-in'])
+          which: z.enum(['yours', 'built-in']),
+          site: z
+            .string()
+            .optional()
+            .describe("The site this is for, e.g. 'namecheap.com', shown in the chat's one-line note")
         }
       },
-      async ({ which }) => {
+      async ({ which, site }) => {
         const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
           content: [{ type: 'text', text: t }]
         })
+        // One quiet line in this chat (window and phone), so the person sees the move.
+        const say = (line: string): void => {
+          if (!CHAT_ID) return
+          broadcastToWindows('chat:notice', { chatId: CHAT_ID, text: line })
+          void import('./companion/log')
+            .then(({ record }) => record(CHAT_ID, { kind: 'notice', text: line }))
+            .catch(() => {})
+        }
         // This conversation only (its pane), never the whole project.
         const scope = scopeOfPane(PANE_ID)
         const current = browserFor(scope)
         if (which === 'built-in') {
-          if (current !== 'builtin') await switchBrowser(scope, 'builtin')
+          if (current !== 'builtin') {
+            await switchBrowser(scope, 'builtin')
+            say(switchLine(null, site))
+          }
           return text("Browser tools now drive Superagent's built-in browser pane.")
         }
         const id = current !== 'builtin' ? current : yourBrowser()
@@ -1114,21 +1129,13 @@ function buildServer(
               'use their logins.'
           )
         const name = browserName(id)
-        const now = Date.now()
-        const decision = decideBrowserUse({
-          current,
-          lastUserText: lastUserMessage(CHAT_ID),
-          stayUntil: stayUntil(scope),
-          now
-        })
+        const decision = decideBrowserUse({ current, lastUserText: lastUserMessage(CHAT_ID) })
         if (decision === 'pane') return text(paneText())
-        if (decision === 'stayed') return text(stayedText(name, (stayUntil(scope) ?? now) - now))
-        // No card: an agent that needs a login stays in the pane and calls browser_ask_user.
-        if (decision === 'ask') return text(declineText(name))
-        forgetStay(scope)
+        if (decision === 'refused') return text(refusedText(name))
         if (id !== current) {
           const r = await switchBrowser(scope, id)
           if (!r.ok) return text(`Couldn't switch to ${name}: ${r.error}`)
+          say(switchLine(name, site))
         }
         return text(switchedText(name))
       }

@@ -1,51 +1,45 @@
 /**
  * Whether the agent's browser_use('yours') may move a conversation to the
- * user's own browser (Brave, Chrome, Edge) at once, or has to ask first.
+ * user's own browser (Brave, Chrome, Edge).
  *
- * The agent used to switch by itself whenever it judged a site needed the
- * user's logins, and the user's Brave opened and took the screen without them
- * having asked ("why does the agent switch to Brave all the time"). Now it
- * asks with a card in the chat, and nothing opens until the user taps. No card
- * when the user already chose: this conversation is on their browser (the
- * Browser pill, or an earlier yes), or their own last message asked for it.
+ * The agent switches by itself when a site needs the person's sign-ins (no saved
+ * login fits, the built-in pane is signed out) and leaves one quiet line in the
+ * chat ("Switched to Brave for namecheap.com"); the Browser pill follows, and the
+ * person can switch back. Never "NEEDS YOU: switch the pill" (the person, 2026-12-12:
+ * "agent should be able to switch the browser!"). Two things still keep it where it
+ * is: the person said the page is open here in the pane, or said not to use their
+ * browser.
  *
  * Pure: no Electron, so the decision and the words are unit-tested as they are.
  */
 
-/** After "Stay here", the agent is not asked about it again for this long. */
-export const STAY_MS = 30 * 60_000
-
-/** An unanswered card counts as "Stay here" after this long. */
+/** How long a permission-style gate on the browser waits (hooks.ts). */
 export const ASK_TIMEOUT_MS = 120_000
 
 export type BrowserUseDecision =
-  /** This conversation is on the user's browser already (the pill, or an earlier yes). */
+  /** This conversation is on the user's browser already (the pill, or an earlier switch). */
   | 'already'
-  /** The user's own last message asked for their browser. */
-  | 'asked'
-  /** The user said "Stay here" a short while ago: do not ask again yet. */
-  | 'stayed'
-  /** The user pointed at the built-in pane ("it's open in the superagent browser"): stay, no card. */
+  /** The user pointed at the built-in pane ("it's open in the superagent browser"): stay. */
   | 'pane'
-  /** Show the card and wait for the answer. */
-  | 'ask'
+  /** The user said not to use their browser: stay. */
+  | 'refused'
+  /** Switch now. */
+  | 'switch'
 
 export function decideBrowserUse(o: {
   /** This conversation's browser now: 'builtin' or the user's. */
   current: string
   /** The user's last message in this conversation, if one is known. */
   lastUserText: string | undefined
-  /** When a remembered "Stay here" runs out (ms), or undefined. */
-  stayUntil: number | undefined
-  now: number
 }): BrowserUseDecision {
   if (o.current !== 'builtin') return 'already'
-  // Asking outright beats an earlier "Stay here": they changed their mind.
-  if (o.lastUserText && userAskedForTheirBrowser(o.lastUserText)) return 'asked'
+  const t = o.lastUserText
+  // Asking outright beats everything below.
+  if (t && userAskedForTheirBrowser(t)) return 'switch'
   // "It's open in the superagent browser", "you are logged in here": the pane has it.
-  if (o.lastUserText && userPointedAtPane(o.lastUserText)) return 'pane'
-  if (o.stayUntil !== undefined && o.now < o.stayUntil) return 'stayed'
-  return 'ask'
+  if (t && userPointedAtPane(t)) return 'pane'
+  if (t && userRefusedTheirBrowser(t)) return 'refused'
+  return 'switch'
 }
 
 /** A browser named, or "my browser" and its kin. Edge only where it is the
@@ -67,6 +61,11 @@ export function userAskedForTheirBrowser(text: string): boolean {
   return !REFUSES.test(text)
 }
 
+/** "don't use Brave", "not in my browser": the person said to keep their browser out of it. */
+export function userRefusedTheirBrowser(text: string): boolean {
+  return ASKS_FOR.test(text) && REFUSES.test(text)
+}
+
 const POINTS_AT_PANE =
   /\bsuper\s?agent\s+browser\b|\bbuilt-?in\s+browser\b|\b(open|logged\s+in|signed\s+in)\b[^.!?\n]{0,20}\b(here|in\s+the\s+(pane|app))\b|\b(here|in\s+the\s+pane)\b[^.!?\n]{0,20}\b(open|logged\s+in|signed\s+in)\b/i
 
@@ -82,7 +81,6 @@ export function userPointedAtPane(text: string): boolean {
 // --- What the conversation remembers (in memory, until the app quits) -------
 
 const lastUserText = new Map<string, string>()
-const stays = new Map<string, number>()
 
 /**
  * A Conductor's brief or follow-up to one of its agents (conductor-tools). It
@@ -128,87 +126,37 @@ export function lastUserMessage(chatId: string | null | undefined): string | und
   return chatId ? lastUserText.get(chatId) : undefined
 }
 
-/** "Stay here" for this conversation's browser scope. */
-export function rememberStay(scope: string, now: number): void {
-  stays.set(scope, now + STAY_MS)
-}
-
-export function stayUntil(scope: string): number | undefined {
-  return stays.get(scope)
-}
-
-export function forgetStay(scope: string): void {
-  stays.delete(scope)
-}
-
 /** For tests. */
 export function resetBrowserAsk(): void {
   lastUserText.clear()
   conductorSends.clear()
-  stays.clear()
-  asking.clear()
-}
-
-const asking = new Map<string, Promise<boolean>>()
-
-/**
- * One card per conversation: a second browser_use while the first waits gets
- * the same answer rather than a second card behind the first.
- */
-export function askOnce(scope: string, ask: () => Promise<boolean>): Promise<boolean> {
-  const waiting = asking.get(scope)
-  if (waiting) return waiting
-  const p = ask().finally(() => asking.delete(scope))
-  asking.set(scope, p)
-  return p
 }
 
 // --- Words ------------------------------------------------------------------
 
-const DEFAULT_WHY = 'this site needs your own logins'
-
-/**
- * The agent's reason, as the end of "Claude wants to use your Brave: …". One
- * short line: spaces folded, capped, one full stop.
- */
-export function whyLine(why: string | undefined): string {
-  const one = String(why ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[.!?…:;,\s]+$/, '')
-  const capped = one.length > 120 ? one.slice(0, 119).replace(/\s+\S*$/, '') + '…' : one
-  return (capped || DEFAULT_WHY) + (capped.endsWith('…') ? '' : '.')
+/** The host of a site the agent names ("namecheap.com", a URL), or ''. */
+export function siteHost(site: string | undefined): string {
+  const t = String(site ?? '').trim()
+  if (!t) return ''
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^\s/?#:]+)/i.exec(t)
+  const host = (m?.[1] ?? '').replace(/^www\./i, '').toLowerCase()
+  return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(host) || host === 'localhost' ? host : ''
 }
 
-const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000))
+/** The one quiet line the chat gets when the agent moves the browser. */
+export function switchLine(name: string | null, site?: string): string {
+  const host = siteHost(site)
+  if (name === null) return "Switched back to Superagent's browser" + (host ? ` for ${host}` : '')
+  return `Switched to ${name}` + (host ? ` for ${host}` : '')
+}
 
 export function switchedText(name: string): string {
   return (
     `Browser tools now drive ${name}, the user's own browser app, with a ` +
     'Superagent profile separate from their everyday one: they sign in there once, or use ' +
     '"Bring sign-ins over…" in the Browser pill to copy chosen sites\' logins from their ' +
-    'everyday browser. It opens on your next browser_navigate. When a page wants a login, ' +
+    'everyday browser. It opens on your next browser_navigate. Superagent already told the user in the chat; do not ask them to switch anything. When a page wants a login, ' +
     'captcha or 2FA, call browser_ask_user rather than asking in chat.'
-  )
-}
-
-/** The user tapped "Stay here", or let the card run out. */
-export function stayText(name: string): string {
-  return (
-    `The user chose to stay in Superagent's built-in browser rather than ${name}. Keep ` +
-    'working there. If a page needs them to sign in, call browser_ask_user so they can sign ' +
-    `in in the built-in browser. Do not call browser_use('yours') again in this conversation ` +
-    `for the next ${minutes(STAY_MS)} minutes unless the user asks for their browser.`
-  )
-}
-
-/** Asked again while a "Stay here" still holds: no card, the same answer. */
-export function stayedText(name: string, leftMs: number): string {
-  return (
-    `Not asked again: the user chose to stay in Superagent's built-in browser rather than ` +
-    `${name} a little while ago. Keep working there, and call browser_ask_user if a page ` +
-    'needs them to sign in. You can ask again in about ' +
-    `${minutes(leftMs)} minutes, or at once if the user asks for their browser.`
   )
 }
 
@@ -222,17 +170,11 @@ export function paneText(): string {
   )
 }
 
-/**
- * browser_use('yours') without the person having asked: no card, no switch. The default is the
- * built-in browser; the person moves it in the Browser pill or says so (the person, 2026-12-10:
- * "agent always go to brave first. why?").
- */
-export function declineText(name: string): string {
+/** The user said not to use their browser. */
+export function refusedText(name: string): string {
   return (
-    `Not switched: the user has not asked for ${name}, and Superagent's built-in browser is the ` +
-    'default. Keep working in the built-in browser. A sign-in the user made in it persists, so read ' +
-    'the page first; if a login, captcha or check blocks you, call browser_ask_user. The user can ' +
-    `move you to ${name} themselves with the Browser pill; do not call browser_use('yours') again ` +
-    'unless they ask for their browser in words.'
+    `Not switched: the user said not to use ${name}. Keep working in Superagent's built-in ` +
+    'browser, and call browser_ask_user if a page needs them to sign in there. If they ask ' +
+    'for their browser later, call browser_use again.'
   )
 }

@@ -35,14 +35,18 @@ describe('the browser briefing', () => {
     expect(p).toContain("Never tell the user you can't use their browser")
   })
 
-  it('moves to the user’s browser only when they asked in words, with no card to offer', () => {
+  it('has the agent switch to the user’s browser itself, and never asks the person to flip the pill', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
-    expect(p).toContain("Call browser_use('yours') only when the user asks for their browser in words")
-    expect(p).not.toContain('Superagent asks the user in the chat first')
-    // Only the browser part: other blocks have their own "never ask".
     const browser = p.slice(p.indexOf('When this conversation started'))
-    expect(browser).not.toMatch(/never ask/i)
-    expect(browser).not.toMatch(/without asking/i)
+    expect(browser).toContain('You switch browsers yourself')
+    expect(browser).toContain("browser_use('yours', site: 'namecheap.com')")
+    expect(browser).toContain('Switched to Brave for namecheap.com')
+    expect(browser).toContain('never ask the person to flip the Browser pill')
+    expect(browser).not.toContain('only when the user asks for their browser in words')
+    expect(browser).not.toContain('Without their request browser_use does nothing')
+    // Saved logins stay first, and passwords and payments stay with the person.
+    expect(browser.indexOf('logins_list')).toBeLessThan(browser.indexOf("browser_use('yours')"))
+    expect(browser).toContain('payment')
   })
 
   it("names the user's browser when the project is already on it", () => {
@@ -203,11 +207,11 @@ describe('the browser briefing keeps agents on the pane', () => {
   })
 })
 
-describe('no first move to the real browser', () => {
-  it('names no reason to switch, and says a login is never one', () => {
+describe('the agent moves to the real browser itself', () => {
+  it('names a login as the reason, and never leaves the switch to the person', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
-    expect(p).not.toContain('needs their own accounts')
-    expect(p).toContain('only when the user asks for their browser in words')
-    expect(p).toContain('is never a reason: stay in the built-in browser')
+    expect(p).toContain("When a page needs the person's own sign-in")
+    expect(p).toContain('never ask the person to flip the Browser pill')
+    expect(p).not.toContain('is never a reason: stay in the built-in browser')
   })
 })

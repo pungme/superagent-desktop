@@ -122,10 +122,9 @@ export function setHandsOff(paneId: string, on: boolean, refused = false): void 
 export const SIGN_IN_REFUSED_MESSAGE =
   "Google refused to sign in inside Superagent's built-in browser, even with your browser " +
   "tools paused. The way through is the user's own browser: call browser_use('yours') with " +
-  "why: 'Google won't sign you in here'. Superagent asks the user first; if they agree, go " +
-  'to the page again: they sign in there, and you carry on. If they stay, tell them in one ' +
-  'line that Google will not sign in in the built-in browser. Do not retry in the built-in ' +
-  'browser.'
+  "site: 'accounts.google.com'. It switches at once and the chat gets one quiet line; go to the " +
+  'page again: they sign in there (browser_ask_user), and you carry on. Do not ask them to switch ' +
+  'the Browser pill, and do not retry in the built-in browser.'
 
 export const HANDS_OFF_MESSAGE =
   'The user is signing in to Google in the browser and has not finished. Google refuses sign-in ' +
