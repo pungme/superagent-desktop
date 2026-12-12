@@ -2,6 +2,7 @@ import { EventEmitter } from 'events'
 import WebSocket from 'ws'
 import { machineId, signNonce } from './identity'
 import { watchForSuspend } from './suspend-watch'
+import type { RelayUsage } from '../../shared/relay-usage'
 
 /**
  * The Mac's one outbound connection to the relay (SPEC §1). Stays up for the
@@ -54,7 +55,7 @@ export class RelayClient extends EventEmitter {
   private resumedUntil = 0
   state: RelayState = 'offline'
   /** Today's traffic against the relay's daily ceiling, as the relay counts it. */
-  usage: { day: string; bytes: number; limit: number } | null = null
+  usage: RelayUsage | null = null
   lastError = ''
 
   start(relayUrl: string): void {
@@ -160,6 +161,8 @@ export class RelayClient extends EventEmitter {
         day?: string
         bytes?: number
         limit?: number
+        tier?: string
+        until?: number
       }
       try {
         frame = JSON.parse(raw.toString())
@@ -212,7 +215,13 @@ export class RelayClient extends EventEmitter {
         // arrives as "your Mac is unreachable" with no way to tell why.
         case 'usage':
           if (typeof frame.bytes === 'number' && typeof frame.limit === 'number') {
-            this.usage = { day: frame.day ?? '', bytes: frame.bytes, limit: frame.limit }
+            this.usage = {
+              day: frame.day ?? '',
+              bytes: frame.bytes,
+              limit: frame.limit,
+              tier: frame.tier === 'plus' ? 'plus' : 'free',
+              ...(typeof frame.until === 'number' ? { until: frame.until } : {})
+            }
             this.emit('usage', this.usage)
           }
           return

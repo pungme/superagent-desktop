@@ -298,7 +298,7 @@ export interface CompanionState {
     state: 'connected' | 'reconnecting' | 'offline'
     error: string
     /** Today's bytes against the relay's daily ceiling; null until it says. */
-    usage: { day: string; bytes: number; limit: number } | null
+    usage: { day: string; bytes: number; limit: number; tier?: 'free' | 'plus'; until?: number } | null
   }
   devices: {
     id: string
@@ -1932,6 +1932,8 @@ export interface CoveApi {
   companionRevoke: (deviceId: string) => void
   companionSetRelay: (url: string) => void
   companionReconnect: () => void
+  /** Superagent Plus: open Stripe Checkout for this Mac in the browser. */
+  companionPlusCheckout: () => Promise<{ ok: true } | { ok: false; error: string }>
   /** One test banner to that phone; false if it never registered for push. */
   companionTestPush: (deviceId: string) => Promise<boolean>
   companionSetKeepAwake: (always: boolean) => void
@@ -2751,6 +2753,7 @@ const cove: CoveApi = {
   companionRevoke: (id) => ipcRenderer.send('companion:revoke', id),
   companionSetRelay: (url) => ipcRenderer.send('companion:set-relay', url),
   companionReconnect: () => ipcRenderer.send('companion:reconnect'),
+  companionPlusCheckout: () => ipcRenderer.invoke('companion:plus-checkout'),
   companionTestPush: (id) => ipcRenderer.invoke('companion:test-push', id),
   companionSetKeepAwake: (always) => ipcRenderer.send('companion:set-keep-awake', always),
   onGuardrailAsk: (cb) => subscribe('guardrail:ask', (a) => cb(a as GuardrailAsk)),

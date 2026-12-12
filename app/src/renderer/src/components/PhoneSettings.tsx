@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import type { CompanionState } from '../../../preload'
 import { settingsWords } from '../../../shared/remote-control-words'
+import { relayUsageView } from '../../../shared/relay-usage'
 
 /**
  * Settings → Phone. Pair an iPhone (a QR + a code you confirm), see which
@@ -20,14 +21,45 @@ function encodePayload(p: object): string {
   return `superagent://pair#${b64}`
 }
 
-/** Megabytes, rounded — nobody needs three decimal places of relay traffic. */
-function mb(bytes: number): string {
-  return `${Math.round(bytes / 1_000_000)} MB`
-}
-
-function usageShare(u: { bytes: number; limit: number }): number {
-  if (!(u.limit > 0)) return 0
-  return Math.min(100, Math.round((u.bytes / u.limit) * 100))
+function RelayUsageRow({
+  usage
+}: {
+  usage: NonNullable<CompanionState['relay']['usage']>
+}): React.JSX.Element {
+  const v = relayUsageView(usage)
+  const [upgradeError, setUpgradeError] = useState<string | null>(null)
+  return (
+    <div className="settings-row">
+      <div className="settings-label">
+        <strong>{v.isPlus ? 'Data used today · Plus' : 'Data used today'}</strong>
+        <span>
+          {v.summary}. {v.note}
+        </span>
+        <div
+          className="relay-usage"
+          role="img"
+          aria-label={`${v.share}% of today's relay allowance used`}
+        >
+          <i className={v.near ? 'hot' : ''} style={{ width: `${v.share}%` }} />
+        </div>
+        {v.showUpgrade && (
+          <>
+            <button
+              className="phone-btn relay-upgrade"
+              onClick={async () => {
+                setUpgradeError(null)
+                const r = await window.cove.companionPlusCheckout()
+                if (!r.ok) setUpgradeError(r.error)
+              }}
+            >
+              Get Superagent Plus
+            </button>
+            {upgradeError && <span className="phone-error">{upgradeError}</span>}
+          </>
+        )}
+      </div>
+    </div>
+  )
 }
 
 export function PhoneSettings(): React.JSX.Element {
@@ -309,28 +341,7 @@ export function PhoneSettings(): React.JSX.Element {
         {/* What today has cost. The relay stops forwarding at its ceiling and the
             phone then reports the Mac as unreachable, which is a bad way to
             learn about a number nothing showed you. */}
-        {state.relay.usage && (
-          <div className="settings-row">
-            <div className="settings-label">
-              <strong>Data used today</strong>
-              <span>
-                {mb(state.relay.usage.bytes)} of {mb(state.relay.usage.limit)}. Resets at midnight
-                UTC. Mirroring a page or the simulator is what spends it; the conversation itself is
-                tiny.
-              </span>
-              <div
-                className="relay-usage"
-                role="img"
-                aria-label={`${usageShare(state.relay.usage)}% of today's relay allowance used`}
-              >
-                <i
-                  className={usageShare(state.relay.usage) > 80 ? 'hot' : ''}
-                  style={{ width: `${usageShare(state.relay.usage)}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        )}
+        {state.relay.usage && <RelayUsageRow usage={state.relay.usage} />}
         <RemoteControlRow />
         <div className="settings-row">
           <div className="settings-label">

@@ -1,6 +1,8 @@
-import { Notification, ipcMain, powerMonitor, powerSaveBlocker } from 'electron'
+import { Notification, ipcMain, powerMonitor, powerSaveBlocker, shell } from 'electron'
 import { onPhoneAllowedMac } from '../hooks'
 import { RelayClient } from './relay-client'
+import { startPlusCheckout } from './plus'
+import type { RelayUsage } from '../../shared/relay-usage'
 import { connLog } from './conn-log'
 import { registerPairingIpc } from '../remote-control/guarded-ipc'
 import { ClientConn } from './session'
@@ -536,7 +538,7 @@ export interface CompanionState {
     state: string
     error: string
     /** Today's bytes against the relay's daily ceiling; null before it says. */
-    usage: { day: string; bytes: number; limit: number } | null
+    usage: RelayUsage | null
   }
   devices: ReturnType<typeof listDevices>
   connected: string[]
@@ -667,6 +669,15 @@ export function registerCompanionIpc(trusted: (e: Electron.IpcMainEvent) => bool
       kvSet(RELAY_KEY, clean === DEFAULT_RELAY ? '' : clean)
       if (relayUp) relay.restart(relayUrl())
       broadcastState()
+    }
+  })
+  // Plus: open Stripe Checkout for this Mac. Returns a message when it can't, never nothing.
+  ipcMain.handle('companion:plus-checkout', async () => {
+    try {
+      await shell.openExternal(await startPlusCheckout(loadedMachineId()))
+      return { ok: true as const }
+    } catch (e) {
+      return { ok: false as const, error: (e as Error).message }
     }
   })
   ipcMain.on('companion:reconnect', () => {

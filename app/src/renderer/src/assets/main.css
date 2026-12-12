@@ -22572,4 +22572,6 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   margin: auto;
   color: var(--text-tertiary);
   font-size: 13px;
+.relay-upgrade {
+  margin-top: 10px;
 }
