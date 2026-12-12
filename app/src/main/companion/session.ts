@@ -1,3 +1,4 @@
+import { ByteTally } from './byte-tally'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
@@ -127,8 +128,22 @@ export class ClientConn {
           }
         }
     }
-    this.relay.send(this.id, this.sealer.seal(stringifyForPhone(frame)))
+    const wire = stringifyForPhone(frame)
+    // The whole chat list is the biggest frame we send and goes out on every agent state change;
+    // a copy identical to the one this phone already holds is not worth the relay's bytes.
+    if (frame.t === 'chats') {
+      if (wire === this.lastChatsWire) return
+      this.lastChatsWire = wire
+    }
+    const sealed = this.sealer.seal(wire)
+    this.bytes.add(frame.t, sealed.length)
+    this.relay.send(this.id, sealed)
   }
+
+  /** The last chat list this phone was sent, to skip an identical one. */
+  private lastChatsWire = ''
+  /** What this phone's link cost the relay since the last log line, by frame kind. */
+  readonly bytes = new ByteTally((line) => connLog(`conn ${this.id}: sent ${line}`))
 
   close(): void {
     if (this.closed) return
