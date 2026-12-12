@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatBrowser } from '../hooks/useChatBrowser'
+import { useOverlayLock } from '../state'
 import type { BrowserChoice } from '../../../preload'
 
 /**
@@ -25,6 +26,9 @@ export function BrowserSourceMenu({
   const [open, setOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const ref = useRef<HTMLSpanElement>(null)
+  // The page is a native view above all HTML: without the lock it paints over
+  // this menu and the list shows as a blank white box.
+  useOverlayLock(open)
   useEffect(() => {
     void window.cove.browsersList?.().then(setOptions)
   }, [])
