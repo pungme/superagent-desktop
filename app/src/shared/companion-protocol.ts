@@ -378,7 +378,15 @@ export interface WireMachine {
 
 /** Phone → Mac */
 export type ClientFrame =
-  | { t: 'hello'; v: number; device: string; token: string; app: string }
+  | {
+      t: 'hello'
+      v: number
+      device: string
+      token: string
+      app: string
+      /** What this phone understands beyond the base protocol: 'chats-delta'. Absent from older apps. */
+      caps?: string[]
+    }
   | { t: 'pair'; device: { id: string; name: string; model: string; pushToken?: string } }
   /**
    * `afterTs` is the time of the phone's event numbered `afterSeq`. A cleared
@@ -415,6 +423,11 @@ export type ServerFrame =
   | { t: 'draft'; chatId: string; text: string }
   | { t: 'status'; workspaceId: string; status: 'idle' | 'working' | 'needs-you' }
   | { t: 'chats'; chats: WireChat[] }
+  /**
+   * Only the chats whose content changed since the list this phone holds (same chats, same
+   * order). The phone replaces each by id. Sent only to a phone that said 'chats-delta'.
+   */
+  | { t: 'chatsDelta'; chats: WireChat[] }
   /** The project list again, after a project's name or icon changed on the Mac (shared/project-look.ts). */
   | { t: 'tree'; tree: WireGroup[] }
   /**

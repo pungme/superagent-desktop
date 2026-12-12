@@ -1,4 +1,5 @@
 import { ByteTally } from './byte-tally'
+import { baseOf, planChats, type ChatsBase } from './chats-delta'
 import { app } from 'electron'
 import { join } from 'path'
 import { stringifyForPhone } from './wire-json'
@@ -128,20 +129,25 @@ export class ClientConn {
           }
         }
     }
-    const wire = stringifyForPhone(frame)
+    if (frame.t === 'welcome') this.chatsBase = baseOf(frame.chats, stringifyForPhone)
     // The whole chat list is the biggest frame we send and goes out on every agent state change;
-    // a copy identical to the one this phone already holds is not worth the relay's bytes.
+    // send only what changed, or nothing when it is the list this phone already holds.
     if (frame.t === 'chats') {
-      if (wire === this.lastChatsWire) return
-      this.lastChatsWire = wire
+      const { plan, next } = planChats(this.chatsBase, frame.chats, stringifyForPhone, this.chatsDelta)
+      this.chatsBase = next
+      if (plan.kind === 'skip') return
+      if (plan.kind === 'delta') frame = { t: 'chatsDelta', chats: plan.changed }
     }
+    const wire = stringifyForPhone(frame)
     const sealed = this.sealer.seal(wire)
     this.bytes.add(frame.t, sealed.length)
     this.relay.send(this.id, sealed)
   }
 
-  /** The last chat list this phone was sent, to skip an identical one. */
-  private lastChatsWire = ''
+  /** The chat list this phone holds, to send the next one as what changed. */
+  private chatsBase: ChatsBase | null = null
+  /** The phone said it understands `chatsDelta`. */
+  private chatsDelta = false
   /** What this phone's link cost the relay since the last log line, by frame kind. */
   readonly bytes = new ByteTally((line) => connLog(`conn ${this.id}: sent ${line}`))
 
@@ -328,6 +334,7 @@ export class ClientConn {
     }
 
     if (frame.t === 'hello') {
+      this.chatsDelta = Array.isArray(frame.caps) && frame.caps.includes('chats-delta')
       if (frame.v !== PROTOCOL_VERSION) {
         connLog(
           `conn ${this.id}: ${this.deviceId} hello with protocol ${frame.v} (${frame.app ?? '?'}): bye version`
