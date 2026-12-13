@@ -30,9 +30,21 @@ describe('conductor:changed is coalesced', () => {
     expect(conductorChangedStamp()).toBe(stamp + 21)
   })
 
+  it('makes a burst of projects:changed one, but never holds back an activate', () => {
+    vi.advanceTimersByTime(5000)
+    sent.length = 0
+    for (let i = 0; i < 10; i++) broadcastToWindows('projects:changed', {})
+    expect(sent).toHaveLength(1)
+    vi.advanceTimersByTime(1000)
+    expect(sent).toHaveLength(2)
+    broadcastToWindows('projects:changed', { activate: 'x' })
+    broadcastToWindows('projects:changed', { activate: 'y' })
+    expect(sent).toHaveLength(4)
+  })
+
   it('leaves other channels alone', () => {
-    broadcastToWindows('projects:changed', {})
-    broadcastToWindows('projects:changed', {})
+    broadcastToWindows('other:channel', {})
+    broadcastToWindows('other:channel', {})
     expect(sent).toHaveLength(2)
   })
 })

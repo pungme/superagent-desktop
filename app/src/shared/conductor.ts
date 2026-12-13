@@ -250,12 +250,23 @@ export const FIRST_TICKET = 101
 export const LONG_QUEUE = 40
 
 /** "14:32" (or "2:32 PM") today, "Nov 28, 14:32" on another day. */
+// toLocaleTimeString builds a formatter on every call (about 0.1 ms): with 100 cards drawn on every
+// render it was the third biggest cost of the agents list. One formatter each, and one result per minute.
+let timeFmt: Intl.DateTimeFormat | null = null
+let dayFmt: Intl.DateTimeFormat | null = null
+const clockCache = new Map<string, string>()
 function clockOf(at: number, now: number): string {
+  const key = `${Math.floor(at / 60_000)}:${new Date(now).toDateString()}`
+  const hit = clockCache.get(key)
+  if (hit) return hit
   const d = new Date(at)
-  const t = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-  return d.toDateString() === new Date(now).toDateString()
-    ? t
-    : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${t}`
+  timeFmt ??= new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
+  dayFmt ??= new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+  const t = timeFmt.format(d)
+  const out = d.toDateString() === new Date(now).toDateString() ? t : `${dayFmt.format(d)}, ${t}`
+  if (clockCache.size > 500) clockCache.clear()
+  clockCache.set(key, out)
+  return out
 }
 
 /**

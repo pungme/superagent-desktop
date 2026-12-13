@@ -22,9 +22,13 @@ export function conductorChangedStamp(): number {
 
 /** Send an IPC message to every open window (skipping destroyed ones). */
 export function broadcastToWindows(channel: string, payload?: unknown): void {
-  if (channel !== 'conductor:changed') return sendToWindows(channel, payload)
-  changedStamp++
-  const key = String((payload as { workspaceId?: string } | undefined)?.workspaceId ?? '')
+  const p = payload as { workspaceId?: string; activate?: unknown } | undefined
+  // projects:changed fires with every agent finishing a turn and makes each window read the whole
+  // tree again: bursts become one (one that asks to activate a project goes out at once).
+  const burst = channel === 'projects:changed' && !p?.activate
+  if (channel !== 'conductor:changed' && !burst) return sendToWindows(channel, payload)
+  if (channel === 'conductor:changed') changedStamp++
+  const key = channel + String(p?.workspaceId ?? '')
   const now = Date.now()
   const st = changedState.get(key) ?? { last: 0, timer: null }
   changedState.set(key, st)

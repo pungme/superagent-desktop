@@ -870,6 +870,11 @@ export function onScreenWorkspace(
     : s.activeWorkspaceId
 }
 
+/** Same data by value (IPC answers are plain JSON): a refresh that found nothing new keeps its objects. */
+function sameData(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b)
+}
+
 export const useStore = create<CoveState>((set, get) => ({
   tree: [],
   activeWorkspaceId: null,
@@ -1237,8 +1242,11 @@ export const useStore = create<CoveState>((set, get) => ({
   },
 
   refresh: async () => {
-    const tree = await window.cove.storeTree()
-    set({ tree })
+    const fresh = await window.cove.storeTree()
+    // The same projects again (an event came, nothing changed): keep the old object, so nothing
+    // that reads the tree draws again. A new array on every event kept the whole window re-rendering.
+    const tree = sameData(get().tree, fresh) ? get().tree : fresh
+    if (tree !== get().tree) set({ tree })
     const active = get().activeWorkspaceId
     const allIds = tree.flatMap((g) => g.workspaces.map((w) => w.id))
     if (!active || !allIds.includes(active)) {
@@ -1269,6 +1277,8 @@ export const useStore = create<CoveState>((set, get) => ({
     const byWs: Record<string, Chat[]> = {}
     for (const c of all) (byWs[c.workspaceId] ??= []).push(c)
     set((s) => {
+      // Nothing changed in the list: no new `chats` / `activeChatId` objects, no redraw.
+      if (sameData(s.chats, byWs) && Object.entries(byWs).every(([w, l]) => l.some((c) => c.id === s.activeChatId[w]))) return s
       const active = { ...s.activeChatId }
       for (const [wsId, list] of Object.entries(byWs)) {
         // Keep the open conversation selected. Failing that, the one that was
