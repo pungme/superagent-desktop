@@ -42,6 +42,8 @@ export async function openConductor(workspaceId: string, chatId?: string): Promi
     if (state.chatId !== known) show(state.chatId)
   } else if (!known) useStore.getState().setActive(workspaceId)
   if (!chatId) {
+    // The Conductor itself: its list, never the agent that was open over Main's right side last time.
+    window.dispatchEvent(new CustomEvent('cove:conductor-list', { detail: { workspaceId } }))
     // Its message box takes the keyboard (EasyChat), also when it was already on screen.
     window.dispatchEvent(new CustomEvent('cove:conductor-opened', { detail: { workspaceId } }))
     return
