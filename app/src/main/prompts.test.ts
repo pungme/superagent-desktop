@@ -215,3 +215,13 @@ describe('the agent moves to the real browser itself', () => {
     expect(p).not.toContain('is never a reason: stay in the built-in browser')
   })
 })
+
+describe('the Chrome for Testing keychain briefing', () => {
+  it('tells every agent to launch Chromium with a mock keychain', () => {
+    for (const provider of ['claude', 'codex', 'antigravity'] as const) {
+      const p = buildAppendedPrompt({ provider, workspaceId: 'w1' })
+      expect(p).toContain('--use-mock-keychain')
+      expect(p).toContain('--password-store=basic')
+    }
+  })
+})

@@ -1186,3 +1186,7 @@ suite skips itself, which is why CI stays green.
 ## The Conductor knows what is not released yet (2026-12-09)
 
 "Conductor should have overview on stuff like this: one is not released yet, do you want to release etc." `shared/release-overview.ts` (words, `unreleasedBlock`) and `main/release-overview.ts` (git, cached 5 min, refreshed in the background): per repository of the project, the commits on main after its last release: the newest version tag on main (desktop style) or the newest "build N for TestFlight / App Store" commit (iOS); bookkeeping (version bumps, `[skip ci]`, merges) left out; a repo with neither marker is not reported. `buildStateBlock` puts it in Main's state block as NOT RELEASED YET, whole when new or changed, else one "unchanged" line; the prompt rule "Not released yet" tells Main to raise it once per set as an ask block (Release a beta / Not yet) and never release without the person's yes. Tests: `shared/release-overview.test.ts`, `main/release-overview.test.ts` (real temp repos). Not built yet: a card in the Conductor view and the phone.
+
+## Chrome for Testing
+
+Any Playwright/Puppeteer Chromium launch (scripts, e2e) passes `--use-mock-keychain` and `--password-store=basic`, or macOS asks for "Chromium Safe Storage" in the login keychain. Agents are told this in `app/src/main/prompts.ts`.

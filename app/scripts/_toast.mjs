@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core'
 import { homedir } from 'os'
-const b = await chromium.launch({ executablePath: homedir()+"/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" })
+const b = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic'], executablePath: homedir()+"/Library/Caches/ms-playwright/chromium-1234/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" })
 const p = await b.newPage()
 await p.goto(process.argv[2])
 await p.waitForTimeout(600)

@@ -16,6 +16,17 @@ import { MAX_BACKGROUND_TASKS } from '../shared/bg-tasks'
  * Antigravity — so every agent gets the same briefing.
  */
 
+/**
+ * Chrome for Testing (Playwright's or Puppeteer's Chromium) asks for the login
+ * keychain ("Chromium Safe Storage") on every start unless told not to. The
+ * person kept getting that dialog, so every agent is told the flags.
+ */
+export const CHROME_KEYCHAIN_PROMPT =
+  'Whenever you launch Chrome for Testing or any Playwright/Puppeteer Chromium yourself (a script, an e2e run, a screenshot helper), ' +
+  "pass the flags --use-mock-keychain and --password-store=basic (Playwright: chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic'] }); " +
+  'Puppeteer: the same in args), so it never touches the login keychain and the user is not asked for "Chromium Safe Storage". ' +
+  'Never approve or type into that dialog yourself.'
+
 const BROWSER_SYSTEM_PROMPT =
   'You are working inside Superagent, a desktop app with a live Chromium browser pane open and ' +
   'visible to the user, right next to this chat. To browse the web or interact with ANY ' +
@@ -524,6 +535,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
     CLOUD_PROMPT,
     !onMac() ? '' : computerUseOn() ? COMPUTER_PROMPT : COMPUTER_PROMPT + COMPUTER_OFF_NOTE,
     BOARD_PROMPT,
+    CHROME_KEYCHAIN_PROMPT,
     CONTACTS_PROMPT,
     SCHEDULING_PROMPT,
     CHOICES_PROMPT,

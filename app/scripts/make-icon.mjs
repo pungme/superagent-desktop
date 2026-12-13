@@ -33,7 +33,7 @@ const svg = `
         fill="url(#dot)" filter="url(#glow)"/>
 </svg>`
 
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--use-mock-keychain', '--password-store=basic', '--use-mock-keychain', '--password-store=basic'] })
 const page = await browser.newPage({ viewport: { width: 1024, height: 1024 } })
 await page.setContent(`<style>*{margin:0}body{width:1024px;height:1024px}</style>${svg}`, {
   waitUntil: 'networkidle'
