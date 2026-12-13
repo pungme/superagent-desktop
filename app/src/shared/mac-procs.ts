@@ -28,6 +28,16 @@ export function parsePs(text: string): Proc[] {
   return out
 }
 
+/** CPU (% of one core) macOS's crash reporter uses, from `ps -axo pcpu=,comm=` lines. */
+export function crashReporterCpu(text: string): number {
+  let sum = 0
+  for (const line of text.split('\n')) {
+    const m = line.match(/^\s*([\d.]+)\s+(.*)$/)
+    if (m && /(?:^|\/)ReportCrash(?:Service)?$/.test(m[2].trim())) sum += parseFloat(m[1]) || 0
+  }
+  return sum
+}
+
 /** The outermost `.app` an executable path is in: "/Applications/Xcode.app/…" → "Xcode". */
 export function appOf(args: string): string | null {
   const m = args.match(/\/([^/]+)\.app\//)

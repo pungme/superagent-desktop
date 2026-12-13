@@ -9,8 +9,8 @@ import {
   type LoadSample,
   type OutsideJob
 } from '../shared/conductor-load'
-import { findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
-import { AGENT_LIMITS, agentRoom, createBusyLatch, type Room } from '../shared/load-policy'
+import { crashReporterCpu, findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
+import { AGENT_LIMITS, agentRoom, createBusyLatch, loadDuringCrashStorm, type Room } from '../shared/load-policy'
 import { availableMbFromVmStat, pressureFromLevel, type MacMemory } from '../shared/mac-memory'
 
 /**
@@ -48,7 +48,26 @@ function rawSample(): LoadSample {
   }
   // Any other test run is calm: a spec must not pass or fail with the load of the Mac it runs on.
   if (process.env.COVE_USER_DATA) return { load1: 0, cores: CORES }
-  return { load1: loadavg()[0], cores: CORES }
+  return { ...loadDuringCrashStorm({ load1: loadavg()[0], cores: CORES }, reporterCpu()) }
+}
+
+// ---- the crash reporter: a storm of crash reports counts as a busy Mac ----------------------------
+
+const CRASH_EVERY_MS = 15_000
+let crashCache = { at: 0, cpu: 0 }
+let crashRunning = false
+
+/** CPU the crash reporter uses, from a small `ps` read in the background (never waits for it). */
+function reporterCpu(): number {
+  if (process.env.VITEST || process.platform !== 'darwin') return 0
+  if (!crashRunning && Date.now() - crashCache.at > CRASH_EVERY_MS) {
+    crashRunning = true
+    execFile('/bin/ps', ['-axo', 'pcpu=,comm='], { maxBuffer: 8 * 1024 * 1024, timeout: 5000 }, (err, out) => {
+      crashRunning = false
+      crashCache = { at: Date.now(), cpu: err ? 0 : crashReporterCpu(out) }
+    })
+  }
+  return crashCache.cpu
 }
 
 /** What the gate knows, handed in by its wiring (governor.ts): who holds or waits for a slot. */

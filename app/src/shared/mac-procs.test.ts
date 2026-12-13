@@ -73,3 +73,17 @@ describe('heavy work outside Superagent', () => {
     expect(r.outside.some((o) => o.name === 'Safari')).toBe(false)
   })
 })
+
+describe('crashReporterCpu', () => {
+  it('sums ReportCrash and ReportCrashService, nothing else', async () => {
+    const { crashReporterCpu } = await import('./mac-procs')
+    const ps = [
+      ' 41.5 /System/Library/CoreServices/ReportCrash',
+      ' 30.0 /System/Library/PrivateFrameworks/CrashReporterSupport.framework/Versions/A/Resources/ReportCrashService',
+      ' 99.0 /usr/bin/node',
+      '  1.0 /bin/zsh'
+    ].join('\n')
+    expect(crashReporterCpu(ps)).toBeCloseTo(71.5)
+    expect(crashReporterCpu('')).toBe(0)
+  })
+})

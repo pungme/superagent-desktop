@@ -45,6 +45,7 @@ export default defineConfig({
       'dist/**',
       ...(process.platform === 'win32' ? MAC_SHAPED : [])
     ],
+    globalSetup: ['./src/test/node-guard.ts'],
     setupFiles: ['./src/test/setup.ts']
   }
 })

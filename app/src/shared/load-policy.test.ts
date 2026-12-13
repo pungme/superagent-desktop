@@ -148,3 +148,15 @@ describe('agent room: the gate that replaced the cap of 4', () => {
     expect(parseCeiling('junk')).toBe(12)
   })
 })
+
+describe('crash storm', () => {
+  it('counts as busy once the crash reporter eats CPU, and not before', async () => {
+    const { crashStorm, loadDuringCrashStorm, overBusyLine } = await import('./load-policy')
+    expect(crashStorm(20)).toBe(false)
+    expect(crashStorm(95)).toBe(true)
+    const calm = { load1: 3, cores: 18 }
+    expect(loadDuringCrashStorm(calm, 20)).toEqual(calm)
+    expect(overBusyLine(loadDuringCrashStorm(calm, 95))).toBe(true)
+    expect(loadDuringCrashStorm({ load1: 60, cores: 18 }, 95).load1).toBe(60)
+  })
+})

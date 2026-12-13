@@ -79,6 +79,13 @@ export const LOAD_POLICY = {
    * Mac with room: nice only orders who runs when cores are short.
    */
   agentNice: 5,
+  /**
+   * macOS's crash reporter (ReportCrash / ReportCrashService) using this much CPU (% of one core, summed)
+   * means a crash storm: every crashing process costs it a second or more, and a test run that crashes
+   * 23 node workers kept it at full CPU for minutes (2026-12-13). While it lasts the Mac counts as busy,
+   * so agents and heavy jobs wait for it to drain instead of piling on more work.
+   */
+  crashReporterCpu: 50,
   /** Kinds that never wait for a slot (and do not take one). */
   ungated: ['typecheck'] as readonly string[]
 } as const
@@ -170,6 +177,17 @@ export function agentRoom(input: {
       }
   }
   return { ok: true }
+}
+
+/** The Mac is in a crash storm: the crash reporter is eating CPU (see LOAD_POLICY.crashReporterCpu). */
+export function crashStorm(reporterCpu: number): boolean {
+  return reporterCpu >= LOAD_POLICY.crashReporterCpu
+}
+
+/** The load as the gates see it: during a crash storm at least the busy line, so everything backs off. */
+export function loadDuringCrashStorm(s: Load, reporterCpu: number): Load {
+  if (!crashStorm(reporterCpu) || s.cores <= 0) return s
+  return { ...s, load1: Math.max(s.load1, s.cores * LOAD_POLICY.busyRatio) }
 }
 
 export interface Load {
