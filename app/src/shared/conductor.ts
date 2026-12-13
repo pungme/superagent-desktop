@@ -647,6 +647,12 @@ export const JUDGEMENT_PROMPT = [
     'running, no error or limit stop) and reads fresh from git whether its latest commit is on main. ' +
     'If it says NOT DONE or not on main, say that plainly ("#182 is pushed to its branch, not on main ' +
     'yet"), never "done".',
+  'Pick up what the agents leave for the person (2026-12-13, "the conductor should pick up stuff for the user"). On every heartbeat and ' +
+    'every finish, anything an agent left that an agent can do is yours to start or send, never the person\'s to read: finished work not ' +
+    'committed or pushed (Superagent tells the agent itself; you check it landed), a review not started (conductor_review), a check you can ' +
+    'run yourself (git, the live URL, the release feed, screenshots), a follow-up an agent suggested, a stale "Ready to check" whose only gap ' +
+    'is such a thing. Start or send it and report the result in one line. The person\'s list holds only what truly needs them: a real device, ' +
+    'a release / merge / deploy go, credentials or payments.',
   'Less noise. The person reads your messages on a phone. Never pass on Superagent\'s own bookkeeping: ' +
     '[Superagent] heartbeats, watch firings, resumes, nudges, refused sends, retired reminders, slot ' +
     'queues, account moves. The person never sees those messages. Act on them silently and speak only ' +

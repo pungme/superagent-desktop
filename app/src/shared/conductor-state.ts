@@ -45,6 +45,7 @@ export type ReplyState = 'needs-you' | 'waiting' | 'ready' | 'idle' | 'done' | '
 import { endsOnQuestion } from './ask-block'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
 import { parseVerdict } from './conductor-review'
+import { isNotFinishedNote, NOT_FINISHED } from './close-guard'
 
 export interface ReplyJudgement {
   state: ReplyState
@@ -530,6 +531,8 @@ export interface StateInput {
   review?: 'reviewing' | 'verified' | 'needs-fixes' | 'inconclusive' | null
   /** Commits on its branch not yet on main. */
   unmerged?: number
+  /** Which repo and commit keep it off main ("iOS: 1 commit off main (a1b2c3d Bump build 243)"). */
+  offMain?: string
   /** Where its work shipped, from git ("in beta.87", "in TestFlight 233", "ships next beta", "live"). */
   shipped?: string
   /** Its last reply, for the reason of a wait that only a live task shows. */
@@ -566,6 +569,10 @@ export function isActive(i: {
 }): boolean {
   return i.generating || (i.subAgents ?? 0) > 0 || (i.background ?? 0) > 0
 }
+
+/** "not on main yet", with the repo and commit that cause it when known (the card names them). */
+export const notOnMain = (offMain?: string): string =>
+  offMain ? `not on main yet: ${offMain}` : 'not on main yet'
 
 export function agentStatus(i: StateInput): AgentStatus {
   const saved = i.saved?.state
@@ -634,6 +641,13 @@ function handStatus(i: StateInput): AgentStatus | null {
   if (sv.state === 'later') return { state: 'later' }
   // New work outranks a Done mark: a message waiting for it, or Conductor about to send it on.
   if (sv.state === 'done') return (i.unread ?? 0) > 0 || i.keeperPending ? null : { state: 'done' }
+  // The close gate's note (shared/close-guard.ts) is not a wait. Unsaved edits: nothing runs and nothing
+  // is awaited, so it is Stopped with its reason (Conductor tells the agent to save or discard, and a
+  // message to it ends the mark). Commits not on main: the same real wait a Done report gets.
+  if (sv.by === 'conductor' && isNotFinishedNote(sv.note))
+    return (sv.note ?? '').startsWith(NOT_FINISHED + 'unmerged work')
+      ? { state: 'waiting', why: notOnMain(i.offMain) }
+      : { state: 'idle', why: 'unsaved work' }
   if (sv.state === 'idle') return { state: 'waiting', why: 'not finished' } // the person's own "Not finished" mark
   // Conductor's "waiting on CI": its words are the reason.
   if (sv.state === 'waiting') return { state: 'waiting', why: sv.why?.trim() || 'not finished' }
@@ -662,7 +676,7 @@ function agentStatusQuiet(
     // A review that could not tell is not a verified finish.
     if (i.review === 'inconclusive') return { state: 'waiting', why: 'review unclear' }
     // Done-done means on main: commits only on its branch are not finished (rules v7).
-    if ((i.unmerged ?? 0) > 0) return { state: 'waiting', why: 'not on main yet' }
+    if ((i.unmerged ?? 0) > 0) return { state: 'waiting', why: notOnMain(i.offMain) }
     return i.shipped ? { state: 'done', why: i.shipped } : { state: 'done' }
   }
   if (saved === 'ready') return { state: 'ready', why: savedWhy || 'your check' }

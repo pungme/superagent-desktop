@@ -452,6 +452,10 @@ export function createWatcher(deps: WatchDeps): Watcher {
     const waiting = agents
       .filter((a) => !a.closed && !a.working && a.state === 'waiting')
       .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'not finished' }))
+    // What agents left for the person: the Conductor picks up whatever an agent can do (PICK_UP_RULE).
+    const ready = agents
+      .filter((a) => !a.closed && !a.working && a.state === 'ready')
+      .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'ready to check' }))
     // Only a project that has been at work since launch: a dormant one is never woken.
     const last = activity.get(c.chatId)
     if (last == null || now - last > ACTIVE_WITHIN_MS) return
@@ -460,6 +464,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
       lastActivity: last,
       promises: deps.promises(c.workspaceId),
       waiting,
+      ready,
       load1,
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),

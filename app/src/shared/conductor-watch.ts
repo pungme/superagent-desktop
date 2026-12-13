@@ -223,6 +223,8 @@ export interface HeartbeatInput {
   promises: string[]
   /** Agents in Waiting, with what each says it waits on. */
   waiting: { ticket: number | null; title: string; why: string }[]
+  /** Agents in Ready to check: what each left for the person (its own words), to pick up what an agent can do. */
+  ready?: { ticket: number | null; title: string; why: string }[]
   load1: number
   /** Main's own turn is running. */
   mainBusy: boolean
@@ -238,10 +240,11 @@ export interface HeartbeatInput {
 }
 
 /** What the heartbeat is about; one is sent again only when this changed. Load is left out on purpose. */
-export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting'>): string {
+export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting' | 'ready'>): string {
   return JSON.stringify([
     [...i.promises].sort(),
-    i.waiting.map((w) => `${w.ticket ?? w.title}:${w.why}`).sort()
+    i.waiting.map((w) => `${w.ticket ?? w.title}:${w.why}`).sort(),
+    (i.ready ?? []).map((w) => `${w.ticket ?? w.title}`).sort()
   ])
 }
 
@@ -253,10 +256,20 @@ export const HEARTBEAT_REPEAT_MS = [30 * 60_000, 60 * 60_000, 2 * 3_600_000, 4 *
 export const heartbeatRepeatAfter = (repeats: number): number =>
   HEARTBEAT_REPEAT_MS[Math.min(Math.max(0, repeats), HEARTBEAT_REPEAT_MS.length - 1)]
 
+/**
+ * 2026-12-13 ("like the conductor should pick up stuff for the user"): whatever an agent left for the person
+ * and an agent can do is the Conductor's to start or send, not the person's to read. Also in Main's prompt.
+ */
+export const PICK_UP_RULE =
+  'Pick up what the agents left for the person, now, without asking: for each agent in Ready to check or Stopped, decide if the gap is something an agent can do ' +
+  '(finished work not committed or pushed, a review not started, a check you can run yourself: git, the live URL, the release feed, screenshots; a follow-up the agent suggested; ' +
+  'a "ready to check" whose only gap is such a thing). If so, start or send that work yourself (send the agent on, call conductor_review, spawn an agent) and do not list it for the person. ' +
+  'Only a real device, a release / merge / deploy go, credentials or payments stay with the person: tell them those in one line. '
+
 export function heartbeatDecision(
   i: HeartbeatInput
 ): { send: false } | { send: true; sig: string; text: string; repeat: boolean } {
-  if (!i.promises.length && !i.waiting.length) return { send: false }
+  if (!i.promises.length && !i.waiting.length && !(i.ready ?? []).length) return { send: false }
   if (i.mainBusy || i.typing) return { send: false }
   if (i.now - i.lastActivity < HEARTBEAT_AFTER_MS) return { send: false }
   const sig = heartbeatSig(i)
@@ -269,6 +282,15 @@ export function heartbeatDecision(
         .map((w) => `${w.ticket != null ? `#${w.ticket} ` : ''}"${w.title}" waits on ${w.why}`)
         .join('; ')
     : 'no agent is waiting'
+  const ready = (i.ready ?? []).length
+    ? ` Left for the person (Ready to check): ${(i.ready ?? [])
+        .slice(0, 12)
+        .map(
+          (r) =>
+            `${r.ticket != null ? `#${r.ticket} ` : ''}"${r.title}": ${r.why.replace(/\s+/g, ' ').slice(0, 140)}`
+        )
+        .join('; ')}.`
+    : ''
   const promises = i.promises.length
     ? ` Open promises: ${i.promises.map((p) => `"${p}"`).join('; ')}.`
     : ''
@@ -277,11 +299,12 @@ export function heartbeatDecision(
     sig,
     repeat: same,
     text:
-      `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${promises} ` +
+      `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${ready}${promises} ` +
       (same
         ? 'Nothing changed in this list since the last heartbeat and quiet is not the same as fine: check by evidence (the log, the process, the page behind the work), not by what the agents last said. '
         : '') +
       (i.tidied ? `Superagent already tidied: ${i.tidied} ` : '') +
+      PICK_UP_RULE +
       'Waiting means a real wait; an agent that only stopped sits in Stopped, and if the person asks about clutter you call conductor_tidy and act, never just explain. ' +
       'Check whether what they wait on is true now and send them on with that fact if it is (a stale wait is settled by sending the agent on, never by [quiet]); if it is not, set a conductor_watch for it. ' +
       'If nothing changed for the person, reply with exactly [quiet] and nothing else (the app hides it).'

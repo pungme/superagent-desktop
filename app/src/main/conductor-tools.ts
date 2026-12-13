@@ -271,6 +271,7 @@ import {
   type CloseSettle
 } from '../shared/close-guard'
 import { settleForClose } from './close-guard-core'
+import { finishLineLine, finishLineMessage, shouldTellFinishLine } from '../shared/finish-line'
 import {
   agentStatus,
   judgeReply,
@@ -506,8 +507,9 @@ function statusOfRow(
   const background = closed ? 0 : backgroundOf(r.chatId)
   // Done-done means on main (rules v7): every surface reads the same git facts (ship-facts.ts), so
   // the list, the counts and the phone agree; the list's own unmerged count only names the reason.
-  const ship = !closed && r.saved?.state === 'done' ? shipOf(r.chatId) : undefined
-  if (!closed && r.saved?.state === 'done') refreshShipOf(r.chatId)
+  const wantShip = !closed && (r.saved?.state === 'done' || isNotFinishedNote(r.saved?.note))
+  const ship = wantShip ? shipOf(r.chatId) : undefined
+  if (wantShip) refreshShipOf(r.chatId)
   const unmerged = ship?.unmerged
   return agentStatus({
     closed,
@@ -525,6 +527,7 @@ function statusOfRow(
     reviewer: isReviewerRow(r),
     review: r.review?.state ?? null,
     unmerged,
+    ...(ship?.offMain ? { offMain: ship.offMain } : {}),
     ...(ship?.words ? { shipped: ship.words } : {}),
     reply: background > 0 ? (tailOf(r.chatId).latest?.text ?? r.summary) : undefined,
     unread: closed || generating ? 0 : unreadOf(r.chatId)
@@ -947,6 +950,9 @@ function closeGuardLog(chatId: string, what: string): void {
  * takes it off again (`releaseNotFinished`); the agent's next turn clears it like any mark.
  */
 export function markNotFinished(chatId: string, words: string): void {
+  // A reviewer's job is its verdict: leftovers of its test run never turn it back into "Not finished"
+  // (2026-12-13: finished reviewers sat in Waiting). It stays Done and is told to tidy its folder.
+  if (isReviewerChat(chatId)) return
   try {
     const db = getDb()
     const cur = getHandMark(db, chatId)
@@ -974,6 +980,61 @@ export function releaseNotFinished(chatId: string): void {
     if (ws) broadcastToWindows('conductor:changed', { workspaceId: ws })
   } catch {
     // the store is gone (quitting)
+  }
+}
+
+/**
+ * An agent that reported done (or a reviewer with its verdict) but whose folder holds unsaved edits is
+ * told, once per leftover, to commit and push finished work or discard junk (shared/finish-line.ts).
+ * Superagent never touches the files itself. Returns whether the agent was told.
+ */
+export async function tellFinishLine(
+  chatId: string,
+  held: { kind: KeptKind; reason: string },
+  now = Date.now()
+): Promise<boolean> {
+  const sig = `${held.kind}:${held.reason}`
+  const last = (() => {
+    try {
+      return JSON.parse(kvGet(`finishLine:${chatId}`) || 'null') as {
+        sig: string
+        at: number
+      } | null
+    } catch {
+      return null
+    }
+  })()
+  if (
+    !shouldTellFinishLine({
+      kind: held.kind,
+      signature: sig,
+      lastSig: last?.sig,
+      lastAt: last?.at,
+      now
+    })
+  )
+    return false
+  if (activeNow(chatId)) return false
+  const text = finishLineMessage({
+    reviewer: isReviewerChat(chatId),
+    reason: held.reason.replace(/^unsaved:\s*/, '')
+  })
+  try {
+    const { askFromDot } = await import('./companion/rpc')
+    noteConductorSend(chatId, text)
+    const r = await askFromDot(chatId, text, [], 'superagent')
+    if (!r.ok) {
+      closeGuardLog(
+        chatId,
+        `could not tell it to save or discard: ${(r as { error?: string }).error ?? 'not sent'}`
+      )
+      return false
+    }
+    kvSet(`finishLine:${chatId}`, JSON.stringify({ sig, at: now }))
+    closeGuardLog(chatId, `told to save or discard: ${held.reason}`)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -1078,7 +1139,12 @@ export async function closeIfSafe(
   unsettledAt.set(chatId, now)
   closeGuardLog(chatId, `${s.verdict}: ${s.words} ${s.details.join(' | ')}`)
   // Real work of its own is left: the agent stays open and its card says so, in one line.
-  if (s.verdict === 'keep' && s.kept) markNotFinished(chatId, s.words)
+  if (s.verdict === 'keep' && s.kept) {
+    markNotFinished(chatId, s.words)
+    // A finished agent's leftovers are its own to settle: tell it (the mark ends with its next turn).
+    if (s.kept === 'unsaved')
+      void tellFinishLine(chatId, { kind: 'unsaved', reason: s.details[0] ?? s.words }, now)
+  }
   if (s.verdict === 'ask' && !opts.quietAsk) void askAboutUnsaved(chatId, row.ws, s)
   return s
 }
@@ -1129,7 +1195,9 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       if (r.closedAt != null || r.saved?.by !== 'conductor' || !isNotFinishedNote(r.saved.note)) continue
       if (activeNow(r.chatId) || now - (releaseLooked.get(r.chatId) ?? 0) < RECHECK_AFTER_MS) continue
       releaseLooked.set(r.chatId, now)
-      if (!(await heldWork(r.chatId))) releaseNotFinished(r.chatId)
+      const still = await heldWork(r.chatId)
+      if (!still) releaseNotFinished(r.chatId)
+      else if (still.kind === 'unsaved') await tellFinishLine(r.chatId, still, now)
     }
     for (const r of rowsOfProject) {
       if (r.closedAt != null) continue
@@ -1188,6 +1256,8 @@ export const REPORT_REQUEST =
   '[Conductor] Your last turn ended without a status. Reply with one short report ending with exactly one line: DONE, READY TO CHECK: <what to look at>, WAITING ON <what>, or NEEDS YOU: <what> (with an ask block). Do not start new work.'
 export const VERDICT_REQUEST =
   '[Conductor] Your review ended without a verdict. End with exactly: VERDICT: pass | pass with notes | fail, then SUMMARY: and FINDINGS: as briefed. Do not start new work.'
+
+const FINISH_LOOKS_PER_PASS = 4
 
 export interface TidyResult {
   /** One line on what was done, or null when there was nothing. */
@@ -1257,7 +1327,41 @@ export async function tidyProject(
         out.toAsk.push({ chatId: r.chatId, reviewer: false })
     }
   }
+  // Finished agents (and reviewers with a verdict) whose folder still holds unsaved edits are told to
+  // commit and push or to discard them, instead of sitting there as "Not finished" (shared/finish-line.ts).
+  // A few agents per pass, marked ones first: every check reads git, and the heartbeat must not stall
+  // behind a project with a hundred finished agents (each is looked at again after RECHECK_AFTER_MS).
+  // A reviewer's old "Not finished" mark goes at once (no git): its verdict makes it Done.
+  for (const r of rows)
+    if (
+      r.closedAt == null &&
+      isReviewerRow(r) &&
+      r.saved?.by === 'conductor' &&
+      isNotFinishedNote(r.saved.note) &&
+      !activeNow(r.chatId)
+    )
+      releaseNotFinished(r.chatId)
+  let told = 0
+  let looked = 0
+  const marked = (x: SessionRow): number => (isNotFinishedNote(x.saved?.note) ? 0 : 1)
+  for (const r of [...rows].sort((a, b) => marked(a) - marked(b))) {
+    if (looked >= FINISH_LOOKS_PER_PASS) break
+    if (r.closedAt != null || activeNow(r.chatId) || r.saved?.by === 'person') continue
+    const finished = r.saved?.state === 'done' || isNotFinishedNote(r.saved?.note)
+    if (!finished || unreadOf(r.chatId) > 0) continue
+    if (now - (releaseLooked.get(r.chatId) ?? 0) < RECHECK_AFTER_MS) continue
+    releaseLooked.set(r.chatId, now)
+    looked++
+    const held = await heldWork(r.chatId).catch(() => null)
+    if (!held || isReviewerRow(r)) {
+      if (isNotFinishedNote(r.saved?.note)) releaseNotFinished(r.chatId)
+      if (!held) continue
+    }
+    if (held.kind === 'unsaved' && (await tellFinishLine(r.chatId, held, now))) told++
+  }
   const bits: string[] = []
+  const toldLine = finishLineLine(told)
+  if (toldLine) bits.push(toldLine)
   if (out.closedReviewers)
     bits.push(`closed ${out.closedReviewers} finished reviewer${out.closedReviewers === 1 ? '' : 's'}`)
   if (out.closedAgents)

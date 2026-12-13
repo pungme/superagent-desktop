@@ -11,7 +11,7 @@
  */
 import { execFile } from 'child_process'
 import { existsSync, lstatSync, readdirSync } from 'fs'
-import { join } from 'path'
+import { basename, dirname, join, resolve } from 'path'
 import { commitIdsIn, shipWords, type RepoShip } from '../shared/ship-label'
 
 const READ_ENV = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' }
@@ -30,6 +30,8 @@ function git(cwd: string, args: string[]): Promise<string | null> {
 export interface ShipFacts {
   /** Commits of its own checkouts not on main (squash-aware count from session-git, summed). */
   unmerged: number
+  /** What keeps it off main, by repo and commit: "iOS: 1 commit off main (a1b2c3d Bump build 243)". */
+  offMain?: string
   /** "in beta.87", "ships next beta", "live"; absent when unknown. */
   words?: string
   at: number
@@ -130,15 +132,40 @@ async function repoShip(repo: string, sha: string, knownOnMain?: boolean): Promi
   return { onMain, tag, latestTag, testflight, testflightRepo, webOnly }
 }
 
+/** A repository's own name (not its worktree folder's): "superagent-ios", "wepush-backend". */
+async function repoName(repo: string): Promise<string> {
+  const common = (await git(repo, ['rev-parse', '--git-common-dir']))?.trim()
+  if (common) {
+    const abs = resolve(repo, common)
+    if (basename(abs) === '.git') return basename(dirname(abs))
+  }
+  return basename(repo)
+}
+
+/** "iOS: 1 commit off main (a1b2c3d Bump build 243)": the repo and the commits that keep it off main. */
+export async function offMainWords(repo: string, n: number): Promise<string> {
+  const name = await repoName(repo)
+  const base = await baseOf(repo)
+  const log = base
+    ? ((await git(repo, ['log', '--no-merges', '--format=%h %s', '-n2', `${base}..HEAD`])) ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => (l.length > 60 ? l.slice(0, 59) + '…' : l))
+    : []
+  return `${name}: ${n} commit${n === 1 ? '' : 's'} off main${log.length ? ` (${log.join('; ')}${n > log.length ? '; …' : ''})` : ''}`
+}
+
 /** Read the facts for one agent now. */
 export async function readShipFacts(i: ShipInput, now = Date.now()): Promise<ShipFacts> {
   const own = ownRepos(i.cwd)
   let unmerged = 0
   const parts: RepoShip[] = []
+  const off: string[] = []
   for (const repo of own) {
     const u = i.unmergedOf(repo)
     if (u != null && u > 0) {
       unmerged += u
+      off.push(await offMainWords(repo, u))
       parts.push({ onMain: false })
       continue
     }
@@ -167,7 +194,12 @@ export async function readShipFacts(i: ShipInput, now = Date.now()): Promise<Shi
     }
   }
   const words = unmerged > 0 ? null : shipWords(parts)
-  return { unmerged, ...(words ? { words } : {}), at: now }
+  return {
+    unmerged,
+    ...(off.length ? { offMain: off.join('; ') } : {}),
+    ...(words ? { words } : {}),
+    at: now
+  }
 }
 
 /** The cache the state reads (per agent), and its background refresh. */
@@ -202,9 +234,9 @@ export function refreshShip(
   running.add(chatId)
   void readShipFacts(i)
     .then((f) => {
-      const before = old ? `${old.unmerged} ${old.words ?? ''}` : null
+      const before = old ? `${old.unmerged} ${old.words ?? ''} ${old.offMain ?? ''}` : null
       cache.set(chatId, { ...f, key })
-      if (before !== `${f.unmerged} ${f.words ?? ''}`) changed()
+      if (before !== `${f.unmerged} ${f.words ?? ''} ${f.offMain ?? ''}`) changed()
     })
     .catch(() => undefined)
     .finally(() => running.delete(chatId))
