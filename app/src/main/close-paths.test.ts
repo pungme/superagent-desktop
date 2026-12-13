@@ -113,6 +113,12 @@ function finished(name: string, dirt: (wt: string) => void): string {
   said(id, 'Done. Everything is on main.\n\nDONE', Date.now() - 30 * 3_600_000)
   return id
 }
+/** The first sweep only starts reading git for a finished agent (ship-facts is async); the second acts. */
+async function sweepTwice(at?: number): Promise<void> {
+  await tools.autoCloseSweep(at)
+  await new Promise((r) => setTimeout(r, 700))
+  await tools.autoCloseSweep(at)
+}
 const pin = (wt: string): void => writeFileSync(join(wt, 'screener', '.pin'), '4821\n')
 const conflict = (wt: string): void => {
   writeFileSync(join(wt, 'a.txt'), 'theirs\n')
@@ -173,7 +179,8 @@ describe('the heartbeat tidy (the path that closed #230)', () => {
     const id = reviewer('review-mx8vfawa', pin)
     await tools.tidyProject('w1', { personAsked: false })
     expect(closed(id)).toBe(false)
-    expect(noteOf(id)).toMatch(/^Not finished: unsaved work/)
+    // A reviewer is never turned back into "Not finished" by its test leftovers (2026-12-13): it stays Done and is told to tidy.
+    expect(noteOf(id) ?? '').not.toMatch(/Not finished/)
     expect(readFileSync(join(h.proj, '.worktrees', 'review-mx8vfawa', 'screener', '.pin'), 'utf8')).toBe('4821\n')
     expect(existsSync(join(h.proj, '.superagent'))).toBe(false)
   })
@@ -227,16 +234,16 @@ describe('the finish sweep (auto-close)', () => {
   })
 
   it('a finished agent with uncommitted edits is never auto-closed (the #194 #195 #199 case)', async () => {
-    const id = reviewer('sweep-edits', edits)
-    await tools.autoCloseSweep()
+    const id = finished('sweep-edits', edits)
+    await sweepTwice()
     expect(closed(id)).toBe(false)
     expect(noteOf(id)).toMatch(/^Not finished: unsaved work/)
     expect(git(join(h.proj, '.worktrees', 'sweep-edits'), 'status', '--porcelain')).toMatch(/a\.txt/)
   })
 
   it('a finished agent with commits not on main is never auto-closed', async () => {
-    const id = reviewer('sweep-ahead', ahead)
-    await tools.autoCloseSweep()
+    const id = finished('sweep-ahead', ahead)
+    await sweepTwice()
     expect(closed(id)).toBe(false)
     expect(noteOf(id)).toMatch(/^Not finished: unmerged work/)
   })
@@ -251,16 +258,16 @@ describe('the finish sweep (auto-close)', () => {
   })
 
   it('once the work is saved and merged the note goes and the agent closes by itself', async () => {
-    const id = reviewer('sweep-release', edits)
-    await tools.autoCloseSweep()
+    const id = finished('sweep-release', edits)
+    await sweepTwice()
     expect(closed(id)).toBe(false)
     const wt = join(h.proj, '.worktrees', 'sweep-release')
     commit(wt, 'saved by the person')
     git(h.proj, 'merge', '-q', '--ff-only', 'sweep-release')
     // looked at again after the recheck delay: a later sweep
-    await tools.autoCloseSweep(Date.now() + 11 * 60_000)
+    await sweepTwice(Date.now() + 11 * 60_000)
     expect(noteOf(id) ?? '').not.toMatch(/Not finished/)
-    await tools.autoCloseSweep(Date.now() + 25 * 60_000)
+    await sweepTwice(Date.now() + 25 * 60_000)
     expect(closed(id)).toBe(true)
   })
 })
