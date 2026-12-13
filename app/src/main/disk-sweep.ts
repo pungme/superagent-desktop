@@ -74,12 +74,6 @@ async function freeBytes(): Promise<number> {
   }
 }
 
-async function sizeOf(path: string): Promise<number> {
-  const r = await sh('/usr/bin/du', ['-sk', path])
-  const kb = parseInt(r.out.split(/\s/)[0], 10)
-  return Number.isFinite(kb) ? kb * 1024 : 0
-}
-
 async function busy(): Promise<{ build: boolean; loaded: boolean }> {
   const ps = await sh('/bin/ps', ['-axo', 'command='])
   const loaded = os.loadavg()[0] / Math.max(1, os.cpus().length) > 0.7
@@ -146,26 +140,19 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     }
 
     // Low disk: stop once there is room again. Otherwise take everything stale.
-    let need: number | null = null
-    if (why === 'low-disk') need = Math.max(0, FREE_TARGET - (await freeBytes()))
+    // What a delete freed is read from the disk's free space, never measured with du:
+    // walking node_modules / DerivedData is the slow disk work cleanup-children forbids.
     const stale = pickStale(jobs, mode, now)
-    // Measure lazily: a low-disk sweep stops early, so do not du what it will not touch.
-    const plan: { candidate: Candidate; bytes: number }[] = []
-    let planned = 0
-    for (const c of stale) {
-      if (need !== null && planned >= need) break
-      const b = await sizeOf(c.path)
-      plan.push({ candidate: c, bytes: b })
-      planned += b
-    }
-
     let bytes = 0
     let items = 0
-    for (const { candidate, bytes: b } of plan) {
+    for (const candidate of stale) {
+      const before = await freeBytes()
+      if (why === 'low-disk' && before >= FREE_TARGET) break
       if (!safeToDelete(candidate.path, roots)) continue
       try {
         await rm(candidate.path, { recursive: true, force: true })
-        bytes += b
+        const after = await freeBytes()
+        if (Number.isFinite(before) && Number.isFinite(after)) bytes += Math.max(0, after - before)
         items++
       } catch {
         // In use or protected: leave it.
