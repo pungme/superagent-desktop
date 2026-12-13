@@ -1819,6 +1819,28 @@ export function Settings({
       setLidAwakeError(res.error)
     }
   }
+  // Automatic clean-up of build junk (Xcode DerivedData and the like): on unless switched off.
+  const [diskClean, setDiskClean] = useState<{
+    enabled: boolean
+    last: { at: number; bytes: number; items: number; why: string } | null
+  }>({ enabled: true, last: null })
+  const [diskCleaning, setDiskCleaning] = useState(false)
+  const [diskCleanMsg, setDiskCleanMsg] = useState('')
+  useEffect(() => {
+    void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
+    return window.cove.onDiskSwept?.((last) => setDiskClean((d) => ({ ...d, last })))
+  }, [])
+  const toggleDiskClean = (on: boolean): void => {
+    setDiskClean((d) => ({ ...d, enabled: on }))
+    void window.cove.setDiskAutoClean(on)
+  }
+  const cleanDiskNow = async (): Promise<void> => {
+    setDiskCleaning(true)
+    setDiskCleanMsg('')
+    const res = await window.cove.diskCleanNow()
+    setDiskCleaning(false)
+    if (res.skipped) setDiskCleanMsg('Nothing to clean right now (or a build is running).')
+  }
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
   const permissionMode = useStore((s) => s.permissionMode)
@@ -2693,6 +2715,27 @@ export function Settings({
           {section === 'keyboard' && <KeyboardSettings />}
           {section === 'advanced' && (
             <section className="settings-section">
+              <Row
+                title="Clean build junk automatically"
+                desc="Clears Xcode build caches, old simulator logs, old temp screenshots and the node_modules of agents that are done, when the disk runs low and once a day. Never touches your chats, kept screenshots or unmerged work."
+              >
+                <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
+              </Row>
+              <div className="disk-clean-line">
+                <span className="disk-clean-note">
+                  {diskClean.last
+                    ? `Freed ${fmtBytes(diskClean.last.bytes)} on ${new Date(diskClean.last.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+                    : 'Nothing cleaned yet.'}
+                  {diskCleanMsg ? ` ${diskCleanMsg}` : ''}
+                </span>
+                <button
+                  className="storage-clear"
+                  disabled={diskCleaning}
+                  onClick={() => void cleanDiskNow()}
+                >
+                  {diskCleaning ? 'Cleaning…' : 'Clean now'}
+                </button>
+              </div>
               <Row
                 title="What Superagent uses"
                 desc="All of its processes together, as Activity Monitor counts them (100% is one core), and the copies agents work in (each project's .worktrees), not counting node_modules and build caches: copies share the main checkout's node_modules."

@@ -298,7 +298,13 @@ export interface CompanionState {
     state: 'connected' | 'reconnecting' | 'offline'
     error: string
     /** Today's bytes against the relay's daily ceiling; null until it says. */
-    usage: { day: string; bytes: number; limit: number; tier?: 'free' | 'plus'; until?: number } | null
+    usage: {
+      day: string
+      bytes: number
+      limit: number
+      tier?: 'free' | 'plus'
+      until?: number
+    } | null
   }
   devices: {
     id: string
@@ -1103,6 +1109,20 @@ export interface CoveApi {
   clearLogs: () => Promise<void>
   /** A block of text to copy and send when the app has been crashing. */
   diagnostics: () => Promise<string>
+  /** Automatic build-junk cleaning: the switch and the last thing it freed. */
+  diskAutoClean: () => Promise<{
+    enabled: boolean
+    last: { at: number; bytes: number; items: number; why: string } | null
+  }>
+  setDiskAutoClean: (on: boolean) => Promise<boolean>
+  /** `skipped` when a build is running or there was nothing old enough. */
+  diskCleanNow: () => Promise<{
+    note: { at: number; bytes: number; items: number; why: string } | null
+    skipped: boolean
+  }>
+  onDiskSwept: (
+    cb: (note: { at: number; bytes: number; items: number; why: string }) => void
+  ) => () => void
   /** The Conversations category, broken down by project — largest first. */
   storageByProject: () => Promise<
     { workspaceId: string; name: string; bytes: number; chatCount: number }[]
@@ -1593,9 +1613,7 @@ export interface CoveApi {
   /** Settings → Conductor: may it answer low-risk asks from the person's saved decisions (default on). */
   conductorSelfAnswerGet: () => Promise<boolean>
   conductorSelfAnswerSet: (on: boolean) => Promise<boolean>
-  conductorRuleAction: (
-    a: import('../main/conductor-tools').RuleAction
-  ) => Promise<{
+  conductorRuleAction: (a: import('../main/conductor-tools').RuleAction) => Promise<{
     ok: boolean
     rule?: import('../shared/conductor-rules').ConductorRule
     error?: string
@@ -2324,6 +2342,14 @@ const cove: CoveApi = {
   storageStoreCopies: () => ipcRenderer.invoke('storage:store-copies'),
   clearLogs: () => ipcRenderer.invoke('app:clear-logs'),
   diagnostics: () => ipcRenderer.invoke('app:diagnostics'),
+  diskAutoClean: () => ipcRenderer.invoke('disk:auto-clean'),
+  setDiskAutoClean: (on) => ipcRenderer.invoke('disk:set-auto-clean', on),
+  diskCleanNow: () => ipcRenderer.invoke('disk:clean-now'),
+  onDiskSwept: (cb) => {
+    const h = (_e: unknown, note: Parameters<typeof cb>[0]): void => cb(note)
+    ipcRenderer.on('disk:swept', h)
+    return () => ipcRenderer.removeListener('disk:swept', h)
+  },
   storageByProject: () => ipcRenderer.invoke('app:storage-by-project'),
   clearWorkspaceChats: (workspaceId) =>
     ipcRenderer.invoke('app:clear-workspace-chats', workspaceId),
