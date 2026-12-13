@@ -34,6 +34,7 @@ vi.mock('./claude-cli', () => ({
 vi.mock('./agent-signin', () => ({ signInAgent: vi.fn() }))
 
 import {
+  accessRefusalFrom,
   _resetAccountsForTests,
   _setKeychainForTests,
   accessTokenFrom,
@@ -1365,5 +1366,68 @@ describe("a Conductor agent follows its Main chat's account (2026-11-29)", () =>
     const a = setup()
     pickChatAccount('main', a.campaigns)
     expect(accountForChat('claude', 'other').name).toBe('admin@')
+  })
+})
+
+describe('an account the CLI refuses as a whole (2026-12-13)', () => {
+  const ORG =
+    'Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access'
+
+  it('reads the real error off a failed result, the synthetic reply and stderr', () => {
+    const blocked = { until: null, blocked: ORG }
+    expect(limitFromEvent({ type: 'result', is_error: true, result: ORG })).toEqual(blocked)
+    expect(
+      limitFromEvent({
+        type: 'assistant',
+        message: { model: '<synthetic>', content: [{ type: 'text', text: ORG }] }
+      })
+    ).toEqual(blocked)
+    expect(accessRefusalFrom(`(node:1) Warning: x\n${ORG}\n`)).toBe(ORG)
+    expect(accessRefusalFrom('API Error: This organization has been disabled.')).toMatch(/disabled/)
+    expect(accessRefusalFrom('Your account does not have access to Claude Code.')).toBeTruthy()
+    expect(accessRefusalFrom('stream disconnected')).toBeNull()
+    // an agent's own prose is never read
+    expect(
+      limitFromEvent({
+        type: 'assistant',
+        message: { model: 'claude-opus-5-5', content: [{ type: 'text', text: ORG }] }
+      })
+    ).toBeNull()
+  })
+
+  it('the gate hands the refusal on at the failed result', () => {
+    const gate = new LimitGate()
+    gate.hold(limitFromEvent({ type: 'result', is_error: true, result: ORG })!)
+    expect(gate.result({ type: 'result', is_error: true })?.blocked).toBe(ORG)
+  })
+
+  it('moves the chat to the other account at once and holds the dead one for 30 minutes, not 5 hours', () => {
+    const work = addClaudeToken('Work', TOKEN)
+    const notice = reportLimit('c1', 'claude', LOGIN_ID.claude, null, null, 'hi', undefined, ORG)
+    expect(notice.switchedTo).toEqual({ id: work.id, name: 'Work' })
+    expect(notice.blocked).toBe(ORG)
+    expect(accountForChat('claude', 'c1').id).toBe(work.id)
+    const dead = listAccounts('claude').find((a) => a.id === LOGIN_ID.claude)!
+    expect(dead.blockedReason).toBe(ORG)
+    expect(dead.limitedUntil! - Date.now()).toBeLessThanOrEqual(30 * 60_000)
+  })
+
+  it('says it once and waits when every account is refused, no loop on the dead ones', () => {
+    const work = addClaudeToken('Work', TOKEN)
+    reportLimit('c1', 'claude', LOGIN_ID.claude, null, null, 'hi', undefined, ORG)
+    const second = reportLimit('c1', 'claude', work.id, null, null, 'hi', undefined, ORG)
+    expect(second.switchedTo).toBeNull()
+    expect(second.resumeAt).toBeTruthy()
+    expect(second.resumeAt! - Date.now()).toBeLessThanOrEqual(30 * 60_000)
+  })
+
+  it('tries the account again once the hold ends', () => {
+    reportLimit('c1', 'claude', LOGIN_ID.claude, null, null, 'hi', undefined, ORG)
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.now() + 31 * 60_000)
+    const login = listAccounts('claude')[0]
+    expect(login.blockedReason).toBeNull()
+    expect(login.limitedUntil).toBeNull()
+    vi.useRealTimers()
   })
 })

@@ -296,11 +296,21 @@ export function switchedText(
  * by hand is moved too, and the line says so.
  */
 export function switchNote(
-  n: { to: string; from: string; window?: string | null; until?: number | null; pinned?: boolean },
+  n: {
+    to: string
+    from: string
+    window?: string | null
+    until?: number | null
+    pinned?: boolean
+    /** The account was refused as a whole: the CLI's words. */
+    blocked?: string
+  },
   now = Date.now(),
   tz?: string
 ): string {
-  const base = switchedText(n.to, n.from, n.window, n.until, now, tz)
+  const base = n.blocked
+    ? `Switched to ${n.to} (${n.from} can't be used: ${n.blocked.replace(/[.\s]+$/, '')})`
+    : switchedText(n.to, n.from, n.window, n.until, now, tz)
   return n.pinned
     ? `${base}. This chat was set to ${n.from}; it moves back when you pick it again.`
     : base
@@ -355,7 +365,14 @@ export function limitCarryOn(
 }
 
 /** One line when there is nowhere to go. */
-export function allOutText(resumeAt: number | null, now = Date.now(), tz?: string): string {
+export function allOutText(
+  resumeAt: number | null,
+  now = Date.now(),
+  tz?: string,
+  blocked?: string
+): string {
+  if (blocked)
+    return `No account can take this chat: ${blocked.replace(/[.\s]+$/, '')}. Add or fix an account under Settings → Agents; Superagent tries again ${resumeAt ? `at ${formatReset(resumeAt, now, tz)}` : 'in half an hour'}.`
   return resumeAt
     ? `Every account is out of allowance. Superagent carries on by itself at ${formatReset(resumeAt, now, tz)}, when the first one resets.`
     : 'Every account is out of allowance. Superagent carries on by itself when the first one resets.'

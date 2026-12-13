@@ -94,6 +94,12 @@ export interface Account {
    * CLI): the one-line reason, until a session starts on it again.
    */
   needsAuth: string | null
+  /**
+   * The CLI refused the account as a whole ("Your organization has disabled Claude
+   * subscription access…"): its words. The account is skipped like a limited one and tried
+   * again when `limitedUntil` passes (BLOCKED_RETRY_MS), never for good.
+   */
+  blockedReason?: string | null
   /** How much of its allowance is used, as last read — null until it has been. */
   usage: Usage | null
   /** The account new chats of this agent start on (the login unless one was chosen). */
@@ -156,6 +162,8 @@ interface AccountsFile {
   picked: Record<string, true>
   /** Accounts whose credentials the CLI last refused, with its reason. */
   auth: Record<string, string>
+  /** Accounts the CLI refused as a whole (org disabled access…): its words; held with `limits`. */
+  blocked: Record<string, string>
   /** What each account last said about its allowance (see usage.ts). */
   usage: Record<string, Usage>
   /** Per agent, the account new chats start on, when the user chose one. */
@@ -178,6 +186,8 @@ export interface LimitNotice {
   alternatives: { id: string; name: string }[]
   /** Which window ran out, in the CLI's words ("weekly limit"), when it said. */
   window?: string | null
+  /** The account was refused as a whole, not out of allowance: the CLI's words. */
+  blocked?: string
   /**
    * The instruction the turn was given, to send again on the new account. The window
    * only knows what it typed itself; a message from the phone or the Conductor was
@@ -219,6 +229,8 @@ const LOGIN_NAME: Record<AgentProvider, string> = {
 }
 /** With no reset time reported, assume the usual five-hour window. */
 export const DEFAULT_LIMIT_MS = 5 * 3_600_000
+/** An account the CLI refused as a whole is tried again after this: never for good, never in a loop. */
+export const BLOCKED_RETRY_MS = 30 * 60_000
 
 let file: AccountsFile | null = null
 /** What the CLIs say about their own logins (`claude auth status`, `codex login status`). */
@@ -253,6 +265,7 @@ function load(): AccountsFile {
       moved: raw.moved && typeof raw.moved === 'object' ? raw.moved : {},
       picked: raw.picked && typeof raw.picked === 'object' ? raw.picked : {},
       auth: raw.auth && typeof raw.auth === 'object' ? raw.auth : {},
+      blocked: raw.blocked && typeof raw.blocked === 'object' ? raw.blocked : {},
       usage: raw.usage && typeof raw.usage === 'object' ? raw.usage : {},
       defaults: raw.defaults && typeof raw.defaults === 'object' ? raw.defaults : {},
       order: raw.order && typeof raw.order === 'object' ? raw.order : {},
@@ -271,6 +284,7 @@ function load(): AccountsFile {
       moved: {},
       picked: {},
       auth: {},
+      blocked: {},
       usage: {},
       defaults: {},
       order: {}
@@ -305,6 +319,11 @@ function decrypt(b64: string): string {
   }
 }
 
+/** Why the CLI refused this account as a whole, while that hold lasts. */
+function blockedReasonOf(id: string): string | null {
+  return limitedUntil(id) ? (load().blocked[id] ?? null) : null
+}
+
 function limitedUntil(id: string): number | null {
   const f = load()
   // What the account's own numbers say: a window at 100% until it starts over. A
@@ -314,6 +333,7 @@ function limitedUntil(id: string): number | null {
   const until = f.limits[id]
   if (until && until <= Date.now()) {
     delete f.limits[id]
+    delete f.blocked[id]
     save()
     return full
   }
@@ -335,6 +355,7 @@ export function listAccounts(provider: AgentProvider): Account[] {
     detail: state ? (state.signedIn ? state.detail : '') : 'Checking…',
     needsAuth:
       state && !state.signedIn ? SIGN_IN_HINT[provider] : (f.auth[LOGIN_ID[provider]] ?? null),
+    blockedReason: blockedReasonOf(LOGIN_ID[provider]),
     usage: f.usage[LOGIN_ID[provider]] ?? null,
     isDefault: chosen === LOGIN_ID[provider]
   }
@@ -356,6 +377,7 @@ export function listAccounts(provider: AgentProvider): Account[] {
               : (a.kind === 'token' ? 'Token' : 'Signed in') +
                 (a.addedAt ? ` · added ${new Date(a.addedAt).toLocaleDateString()}` : ''),
         needsAuth: f.auth[a.id] ?? null,
+        blockedReason: blockedReasonOf(a.id),
         usage: f.usage[a.id] ?? null,
         isDefault: chosen === a.id
       }))
@@ -644,6 +666,19 @@ export function markLimited(accountId: string, until: number | null): number {
   const at = until && until > Date.now() ? until : Date.now() + DEFAULT_LIMIT_MS
   load().limits[accountId] = at
   save()
+  return at
+}
+
+/**
+ * The CLI refused this account as a whole (an organization that disabled subscription
+ * access, a suspended plan): hold it out for a while and keep the reason for Settings.
+ * Short, unlike a usage limit: an admin may fix it, and it is tried again then.
+ */
+export function markBlocked(accountId: string, reason: string): number {
+  const at = markLimited(accountId, Date.now() + BLOCKED_RETRY_MS)
+  load().blocked[accountId] = reason
+  save()
+  broadcastToWindows('accounts:changed')
   return at
 }
 
@@ -941,11 +976,12 @@ export function reportLimit(
   cut?: {
     again?: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean }
     resumable: boolean
-  }
+  },
+  blocked?: string
 ): LimitNotice {
   // Pinned by hand (the Account pill, the phone): it still moves, and the note says so.
   const pinned = !!load().picked[chatId] && load().chats[chatId] === accountId
-  const at = markLimited(accountId, until)
+  const at = blocked ? markBlocked(accountId, blocked) : markLimited(accountId, until)
   const all = listAccounts(provider)
   const account = all.find((a) => a.id === accountId) ?? all[0]
   // Every account that can take the chat, the best one first (preferred while it has
@@ -953,7 +989,8 @@ export function reportLimit(
   const open = all.filter((a) => a.id !== accountId && !a.limitedUntil)
   const best = bestAccount(open)
   const alternatives = best ? [best, ...open.filter((a) => a !== best)] : open
-  const mode = limitMode()
+  // A refused account is never a question to ask: the chat moves on whatever the mode.
+  const mode: LimitMode = blocked ? 'auto' : limitMode()
   let switchedTo: Account | null = null
   let switchedToAgent: AgentProvider | null = null
   let switchedToAccount: Account | null = null
@@ -994,6 +1031,7 @@ export function reportLimit(
     account: { id: account.id, name: account.name },
     until: at,
     window: window ?? null,
+    ...(blocked ? { blocked } : {}),
     ...(again ? { again } : {}),
     resumeAt: nothingLeft ? (earliestReset(all) ?? at) : null,
     alternatives: alternatives.map((a) => ({ id: a.id, name: a.name })),
@@ -1035,6 +1073,31 @@ export interface Limit {
    * model that is overloaded or unavailable — so Superagent makes the move.
    */
   model?: string
+  /** The account itself is refused (not out of allowance): the CLI's words. */
+  blocked?: string
+}
+
+/**
+ * What the CLIs say when an account cannot be used at all, however much allowance it has;
+ * only another account helps. The real line (2026-12-13, an agent chat that looped on it):
+ * "Your organization has disabled Claude subscription access for Claude Code · Use an
+ * Anthropic API key instead, or ask your admin to enable access". Also: "This organization
+ * has been disabled", "Your account does not have access to Claude Code", a cancelled or
+ * suspended plan, an API balance that is gone.
+ */
+const ACCESS_REFUSED =
+  /organi[sz]ation (?:has )?(?:been )?disabled|disabled (?:claude )?subscription access|ask your admin to enable|(?:does not|doesn't) have access to claude code|(?:subscription|plan|account) (?:has )?(?:expired|been (?:cancell?ed|suspended|disabled|deactivated))|account (?:is )?(?:suspended|disabled|deactivated)|credit balance is too low/i
+
+/** The line that says the account is refused as a whole, or null. */
+export function accessRefusalFrom(text: string): string | null {
+  const m = text ? ACCESS_REFUSED.exec(text) : null
+  if (!m) return null
+  const line = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l.toLowerCase().includes(m[0].toLowerCase()))
+  // eslint-disable-next-line no-control-regex
+  return (line ?? m[0]).replace(/\x1b\[[0-9;]*m/g, '').slice(0, 200)
 }
 
 /** A model limit that does not name the model: the one the session is running. */
@@ -1076,6 +1139,8 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
     if (msg?.model === '<synthetic>') text = (msg.content ?? []).map((c) => c.text ?? '').join('\n')
   }
   if (!text) return null
+  const refused = accessRefusalFrom(text)
+  if (refused) return { until: null, blocked: refused }
   const model = /reached your (fable|mythos|opus|sonnet|haiku) limit/i.exec(text)?.[1]
   if (model) return { until: null, model: model.toLowerCase() }
   // "You're out of usage credits. Switch to another model to continue.": the
@@ -1165,7 +1230,13 @@ export class LimitGate {
     const until = this.held?.until ?? limit.until
     const model = this.held?.model ?? limit.model
     const window = this.held?.window ?? limit.window
-    this.held = { until, ...(model ? { model } : {}), ...(window ? { window } : {}) }
+    const blocked = this.held?.blocked ?? limit.blocked
+    this.held = {
+      until,
+      ...(model ? { model } : {}),
+      ...(window ? { window } : {}),
+      ...(blocked ? { blocked } : {})
+    }
   }
 
   /**

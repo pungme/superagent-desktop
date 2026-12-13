@@ -678,7 +678,9 @@ function AgentsPanel({
                   const many = all.length > 1
                   const chip = a.needsAuth
                     ? { kind: 'bad', text: 'Sign-in expired' }
-                    : a.limitedUntil
+                    : a.blockedReason
+                      ? { kind: 'bad', text: `Access refused · retry ${resetLabel(a.limitedUntil ?? Date.now(), readAt)}` }
+                      : a.limitedUntil
                       ? { kind: 'warn', text: `Out until ${resetLabel(a.limitedUntil, readAt)}` }
                       : { kind: 'ok', text: 'Active' }
                   const items: MenuItem[] = [
@@ -728,13 +730,13 @@ function AgentsPanel({
                         </span>
                         <AccountMenu label={`More for ${a.name}`} items={items} />
                       </div>
-                      {(a.detail || a.needsAuth) && (
+                      {(a.detail || a.needsAuth || a.blockedReason) && (
                         <span className="settings-account-detail" title={a.detail ?? undefined}>
                           {a.needsAuth
                             ? a.provider === 'antigravity'
                               ? `${a.needsAuth}. ${fixHint(a)}`
                               : a.needsAuth
-                            : a.detail}
+                            : (a.blockedReason ?? a.detail)}
                         </span>
                       )}
                       {!a.needsAuth && a.usage && <AccountUsage key={a.usage.at} usage={a.usage} />}

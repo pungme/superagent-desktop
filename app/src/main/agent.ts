@@ -28,6 +28,7 @@ import {
   accountEnv,
   accountForChat,
   authFailureFrom,
+  accessRefusalFrom,
   authFailureFromEvent,
   LimitGate,
   limitFromEvent,
@@ -456,6 +457,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   // allowance, else the first that does; the CLI's own login by default.
   const account = accountForChat(provider, opts.chatId, { switchBack: true })
   let limitReported = false
+  /** The CLI said, on stderr, that this account is refused as a whole. */
+  let blockedSaid: string | null = null
   /** The CLI said this account's credentials were refused (stderr or the result); acted on once. */
   let authSaid: string | null = null
   let authActed = false
@@ -608,7 +611,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             ? agyFallback(agyFrom, cachedAgyModelIds(), (g) => !!modelLimitedUntil(`agy:${g}`))
             : null
           const fallback = out.model ? fallbackModelFor(out.model) : null
-          if (agyFrom && agyTo) {
+          if (out.blocked) {
+            // The account itself is refused: held out for a while, the chat moves on at once.
+            carryOnAfterLimit(id, opts.chatId, blockedNotice(id, opts.chatId, provider, account.id, out.blocked))
+          } else if (agyFrom && agyTo) {
             const until = markModelLimited(`agy:${agyGroup(agyFrom)}`, out.until)
             const names = new Map(cachedAgyModels().map((m) => [m.id, m.label]))
             broadcastToWindows('accounts:model-limit', {
@@ -676,12 +682,21 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         markAuth(account.id, refused)
         authSaid = refused
       }
+      // The CLI gave up at start because the account itself is refused (no result follows).
+      const noAccess = accessRefusalFrom(text)
+      if (noAccess) blockedSaid = noAccess
       agentBus.emit('stderr', { ...meta, text })
       const o = sessions.get(id)?.owner
       if (o && !o.isDestroyed()) o.send(`agent:stderr:${id}`, text)
     },
     exit(code, reason) {
       const session = sessions.get(id)
+      // Ended on "organization has disabled … access" with no failed result to act on:
+      // move the chat on now, as a result carrying it would have.
+      if (blockedSaid && !limitReported && opts.chatId && session && !session.killed) {
+        limitReported = true
+        carryOnAfterLimit(id, opts.chatId, blockedNotice(id, opts.chatId, provider, account.id, blockedSaid))
+      }
       sessions.delete(id)
       forgetStuckSamples(id)
       agentLog(
@@ -928,6 +943,28 @@ export function resumeAtFor(chatId: string): number | null {
  * stops this agent, and sends the message again on the new one. `notice` null is a
  * model running out (main already starts it on the next model down).
  */
+/** The account was refused as a whole: hold it out, pick the best other one, tell the windows. */
+function blockedNotice(
+  id: string,
+  chatId: string,
+  provider: AgentProvider,
+  accountId: string,
+  reason: string
+): LimitNotice {
+  agentLog('account-refused', id, `chat=${chatId} account=${accountId} reason=${reason.slice(0, 120)}`)
+  const s = sessions.get(id)
+  return reportLimit(
+    chatId,
+    provider,
+    accountId,
+    null,
+    null,
+    s?.lastSend?.text,
+    { again: s?.lastSend, resumable: canResume(chatId) },
+    reason
+  )
+}
+
 function carryOnAfterLimit(
   id: string,
   chatId: string,
@@ -944,7 +981,7 @@ function carryOnAfterLimit(
   if (notice && !notice.switchedTo && !notice.switchedToAgent && notice.resumeAt) {
     const first = scheduleResume(chatId, notice.resumeAt, carry)
     if (first && !(s.owner && !s.owner.isDestroyed())) {
-      const said = allOutText(notice.resumeAt)
+      const said = allOutText(notice.resumeAt, undefined, undefined, notice.blocked)
       agentLog('limit-wait', id, `chat=${chatId} until=${notice.resumeAt}`)
       agentBus.emit('carry-on', { chatId, text: `⏸ ${said}` })
     }
@@ -959,7 +996,8 @@ function carryOnAfterLimit(
       from: notice.account.name,
       window: notice.window,
       until: notice.until,
-      pinned: notice.pinned
+      pinned: notice.pinned,
+      blocked: notice.blocked
     })
   else if (notice.switchedToAgent) {
     // As the phone's own "switch agent" does: the new agent gets the conversation as a recap.

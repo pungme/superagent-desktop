@@ -7396,7 +7396,7 @@ export const EasyChat = memo(function EasyChat({
               id: `sys-limit-${Date.now()}`,
               at: Date.now(),
               role: 'assistant',
-              text: `↻ ${switchNote({ to: to.name, from: n.account.name, window: n.window, until: n.until, pinned: n.pinned })}`,
+              text: `↻ ${switchNote({ to: to.name, from: n.account.name, window: n.window, until: n.until, pinned: n.pinned, blocked: n.blocked })}`,
               system: true
             }
           }
@@ -7420,7 +7420,7 @@ export const EasyChat = memo(function EasyChat({
                     id: `sys-allout-${n.resumeAt}-${Date.now()}`,
                     at: Date.now(),
                     role: 'assistant',
-                    text: `⏸ ${allOutText(n.resumeAt ?? n.until ?? null)}`,
+                    text: `⏸ ${allOutText(n.resumeAt ?? n.until ?? null, undefined, undefined, n.blocked)}`,
                     system: true
                   }
                 }

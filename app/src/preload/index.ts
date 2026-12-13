@@ -40,6 +40,8 @@ export interface Account {
   limitedUntil: number | null
   detail: string
   needsAuth: string | null
+  /** The CLI refused the account as a whole (org disabled access…); tried again later. */
+  blockedReason?: string | null
   /** How much of its allowance is used, as last read (main/usage.ts). */
   usage: {
     windows: { label: string; percent: number; resetsAt: number | null; model?: string }[]
@@ -83,6 +85,8 @@ export interface LimitNotice {
   alternatives: { id: string; name: string }[]
   switchedTo: { id: string; name: string } | null
   mode: 'ask' | 'auto'
+  /** The account was refused as a whole, not out of allowance: the CLI's words. */
+  blocked?: string
   /** Other agents that are signed in and have allowance, in the order to try. */
   agents: ('claude' | 'codex' | 'antigravity')[]
   /** Auto mode with no account left on this agent: the one the chat should move to. */
