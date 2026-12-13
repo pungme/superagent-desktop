@@ -46,6 +46,8 @@ import {
   CLAUDE_NOT_SHARED,
   linkClaudeConfigDir,
   setDefaultAccount,
+  accountOrder,
+  setAccountOrder,
   syncClaudeGlobalConfig,
   withAccountEnv,
   authFailureFrom,
@@ -442,7 +444,10 @@ describe('accounts', () => {
 
   it('is always automatic, whatever a file or an old window says', () => {
     expect(limitMode()).toBe('auto')
-    writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ accounts: [], mode: 'ask', modeChosen: true }))
+    writeFileSync(
+      join(dir, 'accounts.json'),
+      JSON.stringify({ accounts: [], mode: 'ask', modeChosen: true })
+    )
     _resetAccountsForTests()
     expect(limitMode()).toBe('auto')
     setLimitMode('ask')
@@ -1161,7 +1166,9 @@ describe('account priority order', () => {
 
 describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your limit")', () => {
   const H = 3_600_000
-  const usage = (windows: { label: string; percent: number; resetsAt: number | null }[]): { windows: typeof windows; at: number } => ({
+  const usage = (
+    windows: { label: string; percent: number; resetsAt: number | null }[]
+  ): { windows: typeof windows; at: number } => ({
     windows,
     at: Date.now()
   })
@@ -1179,8 +1186,14 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
     const a = setup()
     recordUsage(a.pung, usage([{ label: 'Weekly', percent: 92, resetsAt: Date.now() + 5 * H }]))
     recordUsage(a.team, usage([{ label: 'Weekly', percent: 76, resetsAt: Date.now() + 50 * H }]))
-    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
-    recordUsage(LOGIN_ID.claude, usage([{ label: 'Weekly', percent: 60, resetsAt: Date.now() + 5 * H }]))
+    recordUsage(
+      a.campaigns,
+      usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }])
+    )
+    recordUsage(
+      LOGIN_ID.claude,
+      usage([{ label: 'Weekly', percent: 60, resetsAt: Date.now() + 5 * H }])
+    )
     const n = reportLimit('w1', 'claude', a.admin, Date.now() + 26 * H, 'weekly limit')
     expect(n.switchedTo?.name).toBe('campaigns@')
     expect(n.window).toBe('weekly limit')
@@ -1189,7 +1202,10 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
 
   it('the chat starts on the account it was moved to, not the first free one in the order', () => {
     const a = setup()
-    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
+    recordUsage(
+      a.campaigns,
+      usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }])
+    )
     recordUsage(a.pung, usage([{ label: 'Weekly', percent: 50, resetsAt: Date.now() + 100 * H }]))
     reportLimit('w1', 'claude', a.admin, Date.now() + 26 * H)
     // The run that resends: it used to walk the order again and land on pung@ / wepush-team.
@@ -1209,10 +1225,13 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
 
   it('a report naming only one window does not erase a mark or the other window', () => {
     const a = setup()
-    recordUsage(a.team, usage([
-      { label: '5-hour', percent: 100, resetsAt: Date.now() + 2 * H },
-      { label: 'Weekly', percent: 76, resetsAt: Date.now() + 50 * H }
-    ]))
+    recordUsage(
+      a.team,
+      usage([
+        { label: '5-hour', percent: 100, resetsAt: Date.now() + 2 * H },
+        { label: 'Weekly', percent: 76, resetsAt: Date.now() + 50 * H }
+      ])
+    )
     markLimited(a.team, Date.now() + 2 * H)
     // An older CLI's warning about the weekly window only.
     recordUsage(a.team, usage([{ label: 'Weekly', percent: 77, resetsAt: Date.now() + 50 * H }]))
@@ -1220,10 +1239,13 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
     expect(team.limitedUntil).toBeGreaterThan(Date.now())
     expect(team.usage?.windows.map((w) => w.label).sort()).toEqual(['5-hour', 'Weekly'])
     // Fresh numbers for every window, all below 100: free again.
-    recordUsage(a.team, usage([
-      { label: '5-hour', percent: 3, resetsAt: Date.now() + 5 * H },
-      { label: 'Weekly', percent: 77, resetsAt: Date.now() + 50 * H }
-    ]))
+    recordUsage(
+      a.team,
+      usage([
+        { label: '5-hour', percent: 3, resetsAt: Date.now() + 5 * H },
+        { label: 'Weekly', percent: 77, resetsAt: Date.now() + 50 * H }
+      ])
+    )
     expect(listAccounts('claude').find((x) => x.id === a.team)!.limitedUntil).toBeNull()
   })
 
@@ -1240,16 +1262,36 @@ describe('limits across accounts (2026-11-29: agents stuck on "You\'ve hit your 
     expect(n.again).toBe('continue')
   })
 
-  it('the preferred account wins while it has room', () => {
+  it('the preferred account wins while it has room (manual order)', () => {
     const a = setup()
+    setAccountOrder('manual')
     setDefaultAccount('claude', a.team)
     recordUsage(a.team, usage([{ label: 'Weekly', percent: 70, resetsAt: Date.now() + 50 * H }]))
-    recordUsage(a.campaigns, usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }]))
+    recordUsage(
+      a.campaigns,
+      usage([{ label: 'Weekly', percent: 4, resetsAt: Date.now() + 100 * H }])
+    )
     expect(reportLimit('w1', 'claude', a.admin, null).switchedTo?.name).toBe('wepush-team')
+  })
+
+  it('smart order (the default) moves to the account about to reset that has plenty left', () => {
+    const a = setup()
+    expect(accountOrder()).toBe('smart')
+    setDefaultAccount('claude', a.team)
+    recordUsage(a.team, usage([{ label: '5-hour', percent: 20, resetsAt: Date.now() + 4 * H }]))
+    recordUsage(
+      a.campaigns,
+      usage([{ label: '5-hour', percent: 50, resetsAt: Date.now() + 0.5 * H }])
+    )
+    expect(reportLimit('w1', 'claude', a.admin, null).switchedTo?.name).toBe('campaigns@')
+    // The choice is kept across a restart.
+    setAccountOrder('manual')
+    _resetAccountsForTests()
+    expect(accountOrder()).toBe('manual')
   })
 })
 
-describe('a Conductor agent follows its Main chat\'s account (2026-11-29)', () => {
+describe("a Conductor agent follows its Main chat's account (2026-11-29)", () => {
   const setup = (): { admin: string; campaigns: string; moved: string[][] } => {
     _setLoginForTests('claude', { detail: 'Max', signedIn: true })
     const admin = addClaudeToken('admin@', TOKEN).id

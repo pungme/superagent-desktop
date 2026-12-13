@@ -30,6 +30,8 @@ import {
 import { AGENT_PROVIDERS } from '../shared/agent-provider'
 import {
   bestAccount,
+  setAccountOrderPolicy,
+  type AccountOrder,
   earliestReset,
   exhaustedUntil,
   headroom,
@@ -133,6 +135,8 @@ interface AccountsFile {
    * user ever having chosen it.
    */
   modeChosen: boolean
+  /** Which account comes first: 'smart' (default) or the user's own order (see shared/account-limits). */
+  pickOrder: AccountOrder
   limits: Record<string, number>
   chats: Record<string, string>
   /**
@@ -243,6 +247,7 @@ function load(): AccountsFile {
       accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
       mode: chosen && raw.mode !== 'auto' ? 'ask' : 'auto',
       modeChosen: chosen,
+      pickOrder: raw.pickOrder === 'manual' ? 'manual' : 'smart',
       limits: raw.limits && typeof raw.limits === 'object' ? raw.limits : {},
       chats: raw.chats && typeof raw.chats === 'object' ? raw.chats : {},
       moved: raw.moved && typeof raw.moved === 'object' ? raw.moved : {},
@@ -260,6 +265,7 @@ function load(): AccountsFile {
       accounts: [],
       mode: 'auto',
       modeChosen: false,
+      pickOrder: 'smart',
       limits: {},
       chats: {},
       moved: {},
@@ -270,6 +276,7 @@ function load(): AccountsFile {
       order: {}
     }
   }
+  setAccountOrderPolicy(file.pickOrder)
   return file
 }
 
@@ -381,6 +388,18 @@ export function limitMode(): LimitMode {
   return 'auto'
 }
 
+/** Smart (default) or the user's own order: how every pick of an account is made. */
+export function accountOrder(): AccountOrder {
+  return load().pickOrder
+}
+
+export function setAccountOrder(order: AccountOrder): void {
+  load().pickOrder = order === 'manual' ? 'manual' : 'smart'
+  setAccountOrderPolicy(load().pickOrder)
+  save()
+  broadcastToWindows('accounts:changed')
+}
+
 export function setLimitMode(mode: LimitMode): void {
   load().mode = mode === 'ask' ? 'ask' : 'auto'
   load().modeChosen = true
@@ -488,18 +507,18 @@ export function accountForChat(
   // order used to be walked again here, so a chat announced as "continuing on
   // campaigns@" started on the first account in the order that was not yet marked,
   // which had run out too (2026-11-29).
-  if (pinned && chatId && f.moved[chatId]?.to === pinned.id && !pinned.limitedUntil && !pinned.needsAuth)
+  if (
+    pinned &&
+    chatId &&
+    f.moved[chatId]?.to === pinned.id &&
+    !pinned.limitedUntil &&
+    !pinned.needsAuth
+  )
     return pinned
   // Otherwise the preferred account (the default) while it has room, else the one
   // with the most room.
   const chosen = all.find((a) => a.isDefault)
-  return (
-    bestAccount(all) ??
-    all.find((a) => !a.limitedUntil) ??
-    pinned ??
-    chosen ??
-    all[0]
-  )
+  return bestAccount(all) ?? all.find((a) => !a.limitedUntil) ?? pinned ?? chosen ?? all[0]
 }
 
 /**
@@ -746,7 +765,8 @@ export async function signInAccount(
       })
       if (!r.ok) return r
       const who = await probeClaudeLogin(env)
-      if (who && !who.signedIn) return { ok: false, error: 'Claude did not finish signing in. Try again.' }
+      if (who && !who.signedIn)
+        return { ok: false, error: 'Claude did not finish signing in. Try again.' }
       if (who?.detail) {
         stored.who = who.detail
         save()
@@ -772,7 +792,10 @@ export async function signInAccount(
       markAuth(accountId, null)
       return { ok: true }
     }
-    return { ok: false, error: 'This account cannot be signed in from here. Add it again in Settings.' }
+    return {
+      ok: false,
+      error: 'This account cannot be signed in from here. Add it again in Settings.'
+    }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
@@ -1035,7 +1058,11 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
     if (info?.status !== 'rejected') return null
     const model = MODEL_LIMIT_TYPES[info.rateLimitType ?? '']
     const window = RATE_LIMIT_WINDOWS[info.rateLimitType ?? '']
-    return { until: epochMs(info.resetsAt), ...(model ? { model } : {}), ...(window ? { window } : {}) }
+    return {
+      until: epochMs(info.resetsAt),
+      ...(model ? { model } : {}),
+      ...(window ? { window } : {})
+    }
   }
   // The failed result, or the synthetic assistant message the CLI puts the
   // same words in.
@@ -1863,10 +1890,7 @@ export function recordUsage(accountId: string, usage: Usage): void {
   // Dropping it, and then the mark, sent chats back to an account that was out until
   // 9:20pm (2026-11-29). A window is kept until its own reset.
   const kept = (before?.windows ?? []).filter(
-    (w) =>
-      !!w.resetsAt &&
-      w.resetsAt > usage.at &&
-      !usage.windows.some((n) => n.label === w.label)
+    (w) => !!w.resetsAt && w.resetsAt > usage.at && !usage.windows.some((n) => n.label === w.label)
   )
   if (kept.length) usage = { ...usage, windows: [...usage.windows, ...kept] }
   f.usage[accountId] = usage
@@ -2110,7 +2134,8 @@ export function registerAccountsIpc(): void {
       claude: listAccounts('claude'),
       codex: listAccounts('codex'),
       antigravity: listAccounts('antigravity'),
-      mode: limitMode()
+      mode: limitMode(),
+      order: accountOrder()
     }
   })
   // Settings opening: read the allowances, then the list says what they are.
@@ -2148,6 +2173,7 @@ export function registerAccountsIpc(): void {
     setPriority(Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [])
   )
   ipcMain.handle('accounts:remove', (_e, id: string) => removeAccount(id))
+  ipcMain.handle('accounts:set-order', (_e, order: AccountOrder) => setAccountOrder(order))
   ipcMain.handle('accounts:set-mode', (_e, mode: LimitMode) => setLimitMode(mode))
   ipcMain.handle('accounts:switch', (_e, chatId: string, id: string) => {
     pinChatAccount(chatId, id)

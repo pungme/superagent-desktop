@@ -464,6 +464,7 @@ function AgentsPanel({
     codex: Account[]
     antigravity: Account[]
     mode: 'ask' | 'auto'
+    order?: 'smart' | 'manual'
   } | null>(null)
   // When the list was read: what "today" means for the reset times beside it.
   const [readAt, setReadAt] = useState(0)
@@ -485,6 +486,10 @@ function AgentsPanel({
       .accountsList(recheck)
       .then(setList)
       .finally(() => setChecking(false))
+  }
+  const setOrder = async (order: 'smart' | 'manual'): Promise<void> => {
+    await window.cove.accountsSetOrder(order)
+    await refresh()
   }
   useEffect(() => {
     void window.cove.accountsList().then(setList)
@@ -846,6 +851,23 @@ function AgentsPanel({
           is enough. A second account lets a chat carry on when the first hits its limit.
         </span>
       </div>
+      <GroupLabel>Which account is used</GroupLabel>
+      <Row
+        title="Account order"
+        desc="Smart uses first the account whose allowance resets soonest, while it still has plenty left, so quota about to expire is not wasted. If none is near its reset, the one with most left goes first. Manual keeps your own order and default. An account that is out is never picked."
+      >
+        <div className="mode-switch" data-testid="account-order">
+          {(['smart', 'manual'] as const).map((o) => (
+            <button
+              key={o}
+              className={`mode-switch-btn ${(list?.order ?? 'smart') === o ? 'active' : ''}`}
+              onClick={() => void setOrder(o)}
+            >
+              {o === 'smart' ? 'Smart' : 'Manual order'}
+            </button>
+          ))}
+        </div>
+      </Row>
       <GroupLabel>When an account hits its limit</GroupLabel>
       <span className="settings-group-note" data-testid="limit-auto-hint">
         The chat moves to the account with the most room and carries on where it stopped, with a

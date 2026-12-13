@@ -27,7 +27,10 @@ export interface UsageLike {
  * over, or null when none is known to be full. The latest such reset: an account out
  * on both its 5-hour and its weekly window is out until the weekly one.
  */
-export function exhaustedUntil(usage: UsageLike | null | undefined, now = Date.now()): number | null {
+export function exhaustedUntil(
+  usage: UsageLike | null | undefined,
+  now = Date.now()
+): number | null {
   if (!usage) return null
   let until: number | null = null
   for (const w of usage.windows) {
@@ -70,14 +73,73 @@ export const NEARLY_FULL = 5
 export const CLEARLY_MORE = 20
 
 /**
- * Where a chat goes: the preferred account (the user's default) while it has room,
- * else the one with the most headroom, the list's own order breaking ties. A preferred
- * account that is nearly full gives way to one with clearly more room. Null when every
- * account is out.
+ * Which account comes first (2026-12-13, the person: "smart mode where it use the account that
+ * is closer to rest first if it has a lot of token left"). Smart spends quota that is about to
+ * expire first; manual keeps the user's own order and default.
  */
-export function bestAccount<T extends Pickable>(list: T[], exclude?: string): T | null {
+export type AccountOrder = 'smart' | 'manual'
+
+/** An account with at least this much room (percent) counts as having plenty left. */
+export const PLENTY_ROOM = 30
+/** A window starting over within this long is near its reset. */
+export const NEAR_RESET_MS = 2 * 3_600_000
+
+let policy: AccountOrder = 'smart'
+/** The order every pick follows; the accounts file sets it at load and when Settings changes it. */
+export function setAccountOrderPolicy(order: AccountOrder): void {
+  policy = order === 'manual' ? 'manual' : 'smart'
+}
+export function accountOrderPolicy(): AccountOrder {
+  return policy
+}
+
+/**
+ * Room left and the soonest reset of an account's own windows, counting a window whose reset
+ * has passed as empty (its numbers are older than the reset). Null when never read.
+ */
+export function liveRoom(
+  usage: UsageLike | null | undefined,
+  now = Date.now()
+): { room: number; resetsAt: number | null } | null {
+  const counted = (usage?.windows ?? []).filter((w) => !w.model)
+  if (!counted.length) return null
+  let used = 0
+  let resetsAt: number | null = null
+  for (const w of counted) {
+    if (w.resetsAt && w.resetsAt <= now) continue
+    used = Math.max(used, w.percent)
+    if (w.resetsAt && (resetsAt === null || w.resetsAt < resetsAt)) resetsAt = w.resetsAt
+  }
+  return { room: 100 - used, resetsAt }
+}
+
+/**
+ * Where a chat goes. Smart (the default): the account about to reset that still has plenty
+ * left, soonest reset first; when none is near its reset, the one with the most room, the
+ * list's order breaking ties. Manual: the preferred account (the user's default) while it has
+ * room, else the one with the most headroom; a preferred account that is nearly full gives
+ * way to one with clearly more room. An account that is out or signed out is never picked;
+ * null when every account is out.
+ */
+export function bestAccount<T extends Pickable>(
+  list: T[],
+  exclude?: string,
+  order: AccountOrder = policy,
+  now = Date.now()
+): T | null {
   const open = list.filter((a) => a.id !== exclude && canTake(a))
   if (!open.length) return null
+  if (order === 'smart') {
+    // Ties go to the user's default, then the list's order.
+    const live = open.map((a, i) => ({ a, i: a.isDefault ? -1 : i, h: liveRoom(a.usage, now) }))
+    const soon = live
+      .filter(
+        (x) => x.h && x.h.resetsAt && x.h.room >= PLENTY_ROOM && x.h.resetsAt - now <= NEAR_RESET_MS
+      )
+      .sort((x, y) => x.h!.resetsAt! - y.h!.resetsAt! || x.i - y.i)[0]
+    if (soon) return soon.a
+    return live.sort((x, y) => (y.h?.room ?? 50) - (x.h?.room ?? 50) || x.i - y.i)[0].a
+  }
   const roomiest = open
     .map((a, i) => ({ a, i, room: headroom(a.usage) }))
     .sort((x, y) => y.room - x.room || x.i - y.i)[0]
@@ -118,7 +180,14 @@ function tzOffset(at: number, tz: string): number {
     second: 'numeric'
   }).formatToParts(new Date(at))
   const get = (t: string): number => Number(parts.find((p) => p.type === t)?.value ?? 0)
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+  const asUtc = Date.UTC(
+    get('year'),
+    get('month') - 1,
+    get('day'),
+    get('hour'),
+    get('minute'),
+    get('second')
+  )
   return asUtc - Math.floor(at / 1000) * 1000
 }
 
@@ -232,7 +301,9 @@ export function switchNote(
   tz?: string
 ): string {
   const base = switchedText(n.to, n.from, n.window, n.until, now, tz)
-  return n.pinned ? `${base}. This chat was set to ${n.from}; it moves back when you pick it again.` : base
+  return n.pinned
+    ? `${base}. This chat was set to ${n.from}; it moves back when you pick it again.`
+    : base
 }
 
 /**
@@ -266,7 +337,10 @@ export interface CarryOn {
  * Null when nothing was cut off.
  */
 export function limitCarryOn(
-  again: { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean } | null | undefined,
+  again:
+    | { text: string; images: { mediaType: string; data: string }[]; midTurn?: boolean }
+    | null
+    | undefined,
   resumable: boolean
 ): CarryOn | null {
   if (!again) return resumable ? { text: LIMIT_CARRY_ON, images: [], quiet: true } : null

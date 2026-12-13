@@ -1242,6 +1242,7 @@ export interface CoveApi {
     codex: Account[]
     antigravity: Account[]
     mode: 'ask' | 'auto'
+    order: 'smart' | 'manual'
   }>
   onAccountsChanged: (cb: () => void) => () => void
   /** Read every account's allowance now (at most once a minute unless forced). */
@@ -1277,6 +1278,8 @@ export interface CoveApi {
   ) => () => void
   accountsRemove: (id: string) => Promise<void>
   accountsSetMode: (mode: 'ask' | 'auto') => Promise<void>
+  /** How an account is picked: smart (nearest reset with plenty left) or the list's order. */
+  accountsSetOrder: (order: 'smart' | 'manual') => Promise<void>
   /** Move a chat onto an account; takes effect when its agent next starts. */
   accountsSwitch: (chatId: string, id: string) => Promise<void>
   /** The same, chosen by hand from the chat's Account pill. */
@@ -2463,6 +2466,7 @@ const cove: CoveApi = {
     ),
   accountsRemove: (id) => ipcRenderer.invoke('accounts:remove', id),
   accountsSetMode: (mode) => ipcRenderer.invoke('accounts:set-mode', mode),
+  accountsSetOrder: (order) => ipcRenderer.invoke('accounts:set-order', order),
   accountsSwitch: (chatId, id) => ipcRenderer.invoke('accounts:switch', chatId, id),
   accountsPick: (chatId, id) => ipcRenderer.invoke('accounts:pick', chatId, id),
   accountsForChat: (provider, chatId) => ipcRenderer.invoke('accounts:for-chat', provider, chatId),

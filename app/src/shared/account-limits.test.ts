@@ -1,7 +1,9 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   allOutText,
   bestAccount,
+  liveRoom,
+  setAccountOrderPolicy,
   earliestReset,
   exhaustedUntil,
   formatReset,
@@ -29,7 +31,10 @@ const berlin = (at: number): string =>
 
 describe('the reset time in the CLI limit message', () => {
   it('weekly, with a date and a zone', () => {
-    const at = resetFromText("You've hit your weekly limit · resets Nov 30 at 9pm (Europe/Berlin)", NOW)
+    const at = resetFromText(
+      "You've hit your weekly limit · resets Nov 30 at 9pm (Europe/Berlin)",
+      NOW
+    )
     expect(at).toBe(Date.UTC(2026, 10, 30, 20, 0))
     expect(berlin(at!)).toBe('30 Nov, 21:00')
   })
@@ -91,14 +96,24 @@ const acct = (id: string, over: Partial<Pickable> = {}): Pickable => ({
   isDefault: false,
   ...over
 })
-const used = (percent: number, resetsAt: number | null = NOW + 3_600_000, label = 'Weekly'): UsageLike => ({
+const used = (
+  percent: number,
+  resetsAt: number | null = NOW + 3_600_000,
+  label = 'Weekly'
+): UsageLike => ({
   windows: [{ label, percent, resetsAt }],
   at: NOW
 })
 
-describe('where a chat goes', () => {
+describe('where a chat goes (manual order)', () => {
+  beforeEach(() => setAccountOrderPolicy('manual'))
+  afterEach(() => setAccountOrderPolicy('smart'))
+
   it('the preferred account while it has room', () => {
-    const list = [acct('a', { usage: used(10) }), acct('pref', { isDefault: true, usage: used(80) })]
+    const list = [
+      acct('a', { usage: used(10) }),
+      acct('pref', { isDefault: true, usage: used(80) })
+    ]
     expect(bestAccount(list)?.id).toBe('pref')
   })
 
@@ -114,7 +129,9 @@ describe('where a chat goes', () => {
   })
 
   it('ties keep the list’s order; unknown room counts as half', () => {
-    expect(bestAccount([acct('a', { usage: used(20) }), acct('b', { usage: used(20) })])?.id).toBe('a')
+    expect(bestAccount([acct('a', { usage: used(20) }), acct('b', { usage: used(20) })])?.id).toBe(
+      'a'
+    )
     expect(bestAccount([acct('unknown'), acct('known', { usage: used(30) })])?.id).toBe('known')
     expect(bestAccount([acct('unknown'), acct('known', { usage: used(70) })])?.id).toBe('unknown')
   })
@@ -138,11 +155,17 @@ describe('where a chat goes', () => {
     expect(bestAccount(list)?.id).toBe('campaigns@')
     // Not clearly better: the person's preferred account stays.
     expect(
-      bestAccount([acct('pref', { isDefault: true, usage: used(97) }), acct('b', { usage: used(85) })])?.id
+      bestAccount([
+        acct('pref', { isDefault: true, usage: used(97) }),
+        acct('b', { usage: used(85) })
+      ])?.id
     ).toBe('pref')
     // Room enough: the preferred account stays even when another is emptier.
     expect(
-      bestAccount([acct('pref', { isDefault: true, usage: used(90) }), acct('b', { usage: used(0) })])?.id
+      bestAccount([
+        acct('pref', { isDefault: true, usage: used(90) }),
+        acct('b', { usage: used(0) })
+      ])?.id
     ).toBe('pref')
   })
 
@@ -154,7 +177,9 @@ describe('where a chat goes', () => {
   })
 
   it('earliest reset of the limited ones', () => {
-    expect(earliestReset([acct('a', { limitedUntil: 30 }), acct('b', { limitedUntil: 20 }), acct('c')])).toBe(20)
+    expect(
+      earliestReset([acct('a', { limitedUntil: 30 }), acct('b', { limitedUntil: 20 }), acct('c')])
+    ).toBe(20)
     expect(earliestReset([acct('c')])).toBeNull()
   })
 })
@@ -167,7 +192,10 @@ describe('what the usage numbers say', () => {
     expect(exhaustedUntil(used(100, NOW - 1), NOW)).toBeNull()
     expect(
       exhaustedUntil(
-        { windows: [{ label: 'Weekly Fable', model: 'fable', percent: 100, resetsAt: until }], at: NOW },
+        {
+          windows: [{ label: 'Weekly Fable', model: 'fable', percent: 100, resetsAt: until }],
+          at: NOW
+        },
         NOW
       )
     ).toBeNull()
@@ -207,15 +235,22 @@ describe('what the chat says', () => {
       'Switched to campaigns@ (admin@ hit its weekly limit until Nov 30, 9pm)'
     )
     expect(
-      switchedText('campaigns@', 'wepush-team', '5-hour limit', Date.UTC(2026, 10, 29, 20, 20), NOW, 'Europe/Berlin')
+      switchedText(
+        'campaigns@',
+        'wepush-team',
+        '5-hour limit',
+        Date.UTC(2026, 10, 29, 20, 20),
+        NOW,
+        'Europe/Berlin'
+      )
     ).toBe('Switched to campaigns@ (wepush-team hit its 5-hour limit until 9:20pm)')
     expect(switchedText('b', 'a', null, null, NOW)).toBe('Switched to b (a hit its limit)')
   })
 
   it('a chat pinned by hand still moves, and the note says so', () => {
-    expect(switchNote({ to: 'campaigns@', from: 'pung@', window: '5-hour limit', until: null }, NOW)).toBe(
-      'Switched to campaigns@ (pung@ hit its 5-hour limit)'
-    )
+    expect(
+      switchNote({ to: 'campaigns@', from: 'pung@', window: '5-hour limit', until: null }, NOW)
+    ).toBe('Switched to campaigns@ (pung@ hit its 5-hour limit)')
     expect(switchNote({ to: 'campaigns@', from: 'pung@', pinned: true }, NOW)).toBe(
       'Switched to campaigns@ (pung@ hit its limit). This chat was set to pung@; it moves back when you pick it again.'
     )
@@ -239,7 +274,10 @@ describe('carrying on after a limit', () => {
   })
 
   it('a message that came in mid-turn rides along, in case it was not read before the cut', () => {
-    const c = limitCarryOn({ text: 'More evidence: the pill is cut', images: [], midTurn: true }, true)
+    const c = limitCarryOn(
+      { text: 'More evidence: the pill is cut', images: [], midTurn: true },
+      true
+    )
     expect(c?.quiet).toBe(true)
     expect(c?.text.startsWith(LIMIT_CARRY_ON)).toBe(true)
     expect(c?.text).toContain('More evidence: the pill is cut')
@@ -250,5 +288,64 @@ describe('carrying on after a limit', () => {
     expect(limitCarryOn(undefined, false)).toBeNull()
     // Nothing remembered but the conversation resumes: still told to carry on.
     expect(limitCarryOn(undefined, true)?.text).toBe(LIMIT_CARRY_ON)
+  })
+})
+
+describe('smart order: the account nearest its reset first while it has plenty left', () => {
+  const H = 3_600_000
+  const smart = (list: Pickable[]): string | undefined =>
+    bestAccount(list, undefined, 'smart', NOW)?.id
+  const u = (percent: number, inMs: number | null): UsageLike =>
+    used(percent, inMs === null ? null : NOW + inMs, '5-hour')
+
+  it('is the default', () => {
+    setAccountOrderPolicy('smart')
+    const list = [acct('far', { usage: u(10, 4 * H) }), acct('soon', { usage: u(50, 1 * H) })]
+    expect(bestAccount(list, undefined, undefined, NOW)?.id).toBe('soon')
+  })
+
+  it('takes the soonest reset among accounts with plenty left', () => {
+    const list = [
+      acct('far', { isDefault: true, usage: u(5, 4 * H) }),
+      acct('later', { usage: u(40, 1.5 * H) }),
+      acct('soon', { usage: u(60, 0.5 * H) })
+    ]
+    expect(smart(list)).toBe('soon')
+  })
+
+  it('does not chase a reset when too little is left', () => {
+    const list = [acct('far', { usage: u(10, 4 * H) }), acct('soon', { usage: u(85, 0.5 * H) })]
+    expect(smart(list)).toBe('far')
+  })
+
+  it('falls back to the most room when none is near its reset, ties in list order', () => {
+    const list = [acct('a', { usage: u(60, 4 * H) }), acct('b', { usage: u(20, 4.5 * H) })]
+    expect(smart(list)).toBe('b')
+    expect(smart([acct('x', { usage: u(30, 4 * H) }), acct('y', { usage: u(30, 4 * H) })])).toBe(
+      'x'
+    )
+  })
+
+  it('never picks an account that is out or signed out, however near its reset', () => {
+    const list = [
+      acct('out', { limitedUntil: NOW + H, usage: u(0, 0.1 * H) }),
+      acct('auth', { needsAuth: 'sign in', usage: u(0, 0.1 * H) }),
+      acct('ok', { usage: u(50, 4 * H) })
+    ]
+    expect(smart(list)).toBe('ok')
+    expect(smart(list.slice(0, 2))).toBeUndefined()
+  })
+
+  it('counts the tightest window and treats an already-reset window as empty', () => {
+    const tight: UsageLike = {
+      windows: [
+        { label: '5-hour', percent: 10, resetsAt: NOW + H },
+        { label: 'Weekly', percent: 90, resetsAt: NOW + 50 * H }
+      ],
+      at: NOW
+    }
+    expect(liveRoom(tight, NOW)?.room).toBe(10)
+    expect(smart([acct('a', { usage: u(50, 4 * H) }), acct('b', { usage: tight })])).toBe('a')
+    expect(liveRoom(u(99, -H), NOW)).toEqual({ room: 100, resetsAt: null })
   })
 })
