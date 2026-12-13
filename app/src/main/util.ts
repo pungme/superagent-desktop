@@ -1,11 +1,45 @@
 import { BrowserWindow } from 'electron'
 import { IncomingMessage } from 'http'
 
-/** Send an IPC message to every open window (skipping destroyed ones). */
-export function broadcastToWindows(channel: string, payload?: unknown): void {
+function sendToWindows(channel: string, payload?: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(channel, payload)
   }
+}
+
+// `conductor:changed` fires from ~50 places and every open panel re-reads the whole Conductor state on
+// it (sessions, git, transcript tails: one read per agent). With 40 agents a burst of events cost
+// seconds of main-thread time. One per workspace per window of CHANGED_GAP_MS: the first goes out at
+// once, the rest of a burst become one trailing event.
+const CHANGED_GAP_MS = 400
+const changedState = new Map<string, { last: number; timer: ReturnType<typeof setTimeout> | null }>()
+let changedStamp = 0
+
+/** Counts every conductor:changed asked for (sent or held back): a cache of the state is stale once it moves. */
+export function conductorChangedStamp(): number {
+  return changedStamp
+}
+
+/** Send an IPC message to every open window (skipping destroyed ones). */
+export function broadcastToWindows(channel: string, payload?: unknown): void {
+  if (channel !== 'conductor:changed') return sendToWindows(channel, payload)
+  changedStamp++
+  const key = String((payload as { workspaceId?: string } | undefined)?.workspaceId ?? '')
+  const now = Date.now()
+  const st = changedState.get(key) ?? { last: 0, timer: null }
+  changedState.set(key, st)
+  if (st.timer) return // a trailing event is already due
+  const wait = st.last + CHANGED_GAP_MS - now
+  if (wait <= 0) {
+    st.last = now
+    return sendToWindows(channel, payload)
+  }
+  st.timer = setTimeout(() => {
+    st.timer = null
+    st.last = Date.now()
+    sendToWindows(channel, payload)
+  }, wait)
+  st.timer.unref?.()
 }
 
 const MAX_BODY_BYTES = 8 * 1024 * 1024 // 8 MB — bodies carry screenshots/images

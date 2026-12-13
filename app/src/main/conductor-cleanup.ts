@@ -143,6 +143,12 @@ function read(): State {
   return structuredClone(memo)
 }
 
+/** The memo itself, never copied or changed by the caller: for hot read-only paths (one call per agent). */
+function peek(): State {
+  if (!memo) read()
+  return memo as State
+}
+
 function write(s: State): void {
   memo = structuredClone(s)
   kvSet(STATE_KEY, JSON.stringify(s))
@@ -387,7 +393,8 @@ export function cardInfo(
   updatedAt: number,
   cwd: string | null = null
 ): { removesInDays?: number; deletesAt?: number; keptReason?: string; folderGone?: boolean } {
-  const s = read()
+  const gone0 = peek().folderGone
+  const s = { folderGone: gone0 }
   const gone = s.folderGone[chatId] ? { folderGone: true } : {}
   const days = cleanupRule().days
   // Off keeps no word: nothing is deleted by itself. Not closed: no word of this kind.

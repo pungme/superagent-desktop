@@ -154,7 +154,7 @@ import {
   setChatCwd,
   setChatTitle
 } from './store'
-import { broadcastToWindows } from './util'
+import { broadcastToWindows, conductorChangedStamp } from './util'
 import { createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
 import {
@@ -3423,8 +3423,17 @@ async function followMain(workerId: string): Promise<void> {
     // the store is gone (quitting)
   }
 }
+// While sessionsOf builds one list, each agent's Main is looked up once (it asked for it two or three
+// times per agent through the account rules, a query each); the list is built in one synchronous run.
+let mainOfBatch: Map<string, string | null> | null = null
 setFollowProbe({
-  mainOf: (chatId) => conductorOfWorker(getDb(), chatId)?.chatId ?? null,
+  mainOf: (chatId) => {
+    if (!mainOfBatch) return conductorOfWorker(getDb(), chatId)?.chatId ?? null
+    if (mainOfBatch.has(chatId)) return mainOfBatch.get(chatId) ?? null
+    const m = conductorOfWorker(getDb(), chatId)?.chatId ?? null
+    mainOfBatch.set(chatId, m)
+    return m
+  },
   workersOf: (chatId) => {
     const c = conductorOfMain(getDb(), chatId)
     return c ? listSessions(getDb(), c.workspaceId).map((r) => r.chatId) : []
@@ -3535,6 +3544,16 @@ export async function detailsOf(chatId: string): Promise<AgentDetails | null> {
 
 /** The project's sessions as the Conductor sees them (title, ticket, status, branch, summary). */
 export function sessionsOf(info: ConductorInfo, includeClosed = false): ConductorSession[] {
+  const outer = mainOfBatch
+  mainOfBatch = outer ?? new Map()
+  try {
+    return sessionsOfNow(info, includeClosed)
+  } finally {
+    mainOfBatch = outer
+  }
+}
+
+function sessionsOfNow(info: ConductorInfo, includeClosed: boolean): ConductorSession[] {
   const db = getDb()
   const inGroup = new Map<string, string>()
   for (const g of groupsOf(info.workspaceId)) for (const m of g.members) inGroup.set(m, g.id)
@@ -6449,6 +6468,17 @@ function stateOf(workspaceId: string): ConductorState | null {
   }
 }
 
+// Several panels ask for the same state on one event; compute it once until something changes.
+const stateCache = new Map<string, { at: number; stamp: number; state: ConductorState | null }>()
+function cachedStateOf(workspaceId: string): ConductorState | null {
+  const hit = stateCache.get(workspaceId)
+  const stamp = conductorChangedStamp()
+  if (hit && hit.stamp === stamp && Date.now() - hit.at < 1500) return hit.state
+  const state = stateOf(workspaceId)
+  stateCache.set(workspaceId, { at: Date.now(), stamp, state })
+  return state
+}
+
 /** For clients that are not this window (the phone): the same picture the Sessions tab shows. */
 export function conductorStateFor(workspaceId: string): ConductorState | null {
   return stateOf(workspaceId)
@@ -6987,7 +7017,7 @@ export function registerConductorIpc(): void {
       return ok
     }
   )
-  ipcMain.handle('conductor:get', (_e, ws: string) => stateOf(String(ws)))
+  ipcMain.handle('conductor:get', (_e, ws: string) => cachedStateOf(String(ws)))
   ipcMain.handle('conductor:rules', (_e, ws?: string) =>
     conductorRulesFor(typeof ws === 'string' ? ws : undefined)
   )

@@ -20457,7 +20457,9 @@ button.easy-run-agent {
 }
 .cr[data-still] .cr-live,
 .cr[data-still]::after,
-.cr[data-still] .cd-pill i {
+.cr[data-still] .cd-pill i,
+.cr[data-still] .cr-dot.waiting,
+.cr[data-still] .cr-dot::before {
   animation: none !important;
 }
 /* A hidden window keeps no loop running. */
