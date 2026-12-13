@@ -667,8 +667,9 @@ function AgentsPanel({
                 out to be no agent to run them. */}
             {(pending || status?.installed) && (list?.[p]?.length ?? 0) > 1 && (
               <div className="settings-accounts-order">
-                Used in this order, top first. New chats start on the first account with room left;
-                when it runs out the next one takes over.
+                {(list?.order ?? 'smart') === 'smart'
+                  ? 'Smart order: new chats start on the account about to reset that still has plenty left, else the one with most room; when it runs out the next one takes over. The numbers are your own order, used for ties and in Manual.'
+                  : 'Used in this order, top first. New chats start on the first account with room left; when it runs out the next one takes over.'}
               </div>
             )}
             {(pending || status?.installed) && (
