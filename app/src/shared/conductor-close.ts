@@ -38,7 +38,7 @@ export function personAsksToClose(text: string): boolean {
     /\b(?:clean\s*up|clean\s+(?:the\s+)?(?:finished|done|closed|old)|tidy(?:\s+up)?|wrap\s+up\s+the\s+(?:finished|done)|mark\s+(?:down|done|as done)\b[^.\n?]{0,30}\b(?:or|and)\s+close)\b/i.test(
       t
     ) ||
-    /\b(?:close|dismiss|archive|get rid of)\b(?!d\b)[^.\n?]{0,40}?(?:\b(?:it|them|those|these|that|this|all|every|finished|done|agents?|sessions?|the rest|everything|whatever|whichever|anything|any|the ones|old ones|stuff|[A-Z][A-Z0-9]{1,9}-\d+)\b|#\d+)/i.test(
+    /\b(?:close|dismiss|archive|get rid of|delete|remove|clear)\b(?!d\b)[^.\n?]{0,40}?(?:\b(?:it|them|those|these|that|this|all|every|finished|done|agents?|sessions?|the rest|everything|what|whatever|whichever|anything|any|the ones|old ones|stuff|[A-Z][A-Z0-9]{1,9}-\d+)\b|#\d+)/i.test(
       t
     )
   )
@@ -59,6 +59,26 @@ export function closeAskStanding(messages: { text: string; ts: number }[], now: 
     if (new RegExp(NEGATED.source, 'i').test(t)) return false
   }
   return false
+}
+
+/**
+ * Main may also hand in the words that ask: they count when they are verbatim in a message the person wrote
+ * in the last `CLOSE_ASK_WINDOW_MS` (so a phrasing the pattern above misses never blocks a close the person
+ * asked for, and Main cannot invent a permission).
+ */
+export function quotedByPerson(
+  messages: { text: string; ts: number }[],
+  quote: string | undefined,
+  now: number
+): boolean {
+  const q = (quote ?? '').trim().toLowerCase().replace(/\s+/g, ' ')
+  if (q.length < 4) return false
+  return messages.some(
+    (m) =>
+      now - m.ts <= CLOSE_ASK_WINDOW_MS &&
+      m.text.toLowerCase().replace(/\s+/g, ' ').includes(q) &&
+      !new RegExp(NEGATED.source, 'i').test(m.text)
+  )
 }
 
 /**

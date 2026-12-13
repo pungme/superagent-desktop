@@ -257,9 +257,10 @@ import {
   closeAskStanding,
   mainSeenCounts,
   mayCloseNow,
+  quotedByPerson,
   relayedAndAnswered
 } from '../shared/conductor-close'
-import { readySatisfied } from '../shared/conductor-ready'
+import { readySatisfied, readyDeviceOnly } from '../shared/conductor-ready'
 import {
   RECHECK_AFTER_MS,
   closeAskNotice,
@@ -889,13 +890,15 @@ export function promoteReadyDone(workspaceId: string): string[] {
     const ship = shipOf(r.chatId)
     const reply = afterLastReply(tailChatEvents(r.chatId, 120))
     if (reply.after !== 'nothing' || !reply.reply) continue
-    const ok = readySatisfied({
+    const facts = {
       why: r.saved.why ?? '',
       reply: reply.reply,
       shipKnown: !!ship,
       unmerged: ship?.unmerged ?? 0,
       words: ship?.words
-    })
+    }
+    // Only a real-device check left: Done with a short note; the check is the person's to-do, not an open agent.
+    const ok = readySatisfied(facts) ?? readyDeviceOnly(facts)
     if (ok == null) continue
     setState(db, r.chatId, { state: 'done', why: ok, by: 'agent', version: STATE_RULES_VERSION })
     broadcastToWindows('conductor:changed', { workspaceId })
@@ -1216,6 +1219,7 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
         shipKnown: !!ship,
         unmerged: ship?.unmerged ?? 0,
         doneAt,
+        eager: true,
         reportedAt: reportedAt.get(r.chatId) ?? null,
         // The same "seen" the close gate reads (agentSeenAt above).
         agentSeenAt: agentSeenAt(r.chatId, info.chatId, { ticket: r.ticket }, doneAt),
@@ -1234,7 +1238,11 @@ export async function autoCloseSweep(now = Date.now()): Promise<string[]> {
       const auto = new Set<string>(JSON.parse(kvGet('conductor.autoClosed') || '[]') as string[])
       auto.add(r.chatId)
       kvSet('conductor.autoClosed', JSON.stringify([...auto].slice(-500)))
-      const line = autoCloseNote({ ticket: r.ticket, title: r.title, shipped: ship?.words })
+      const line = autoCloseNote({
+        ticket: r.ticket,
+        title: r.title,
+        shipped: r.saved?.why === 'device check' ? 'on main; a device check is left for you' : ship?.words
+      })
       // One quiet line in Main's chat: the window draws it as a system row (`chat:notice`, kept in
       // its transcript), the phone gets a notice. dynamic: companion/log imports back into this module.
       broadcastToWindows('chat:notice', { chatId: info.chatId, text: line })
@@ -5426,22 +5434,33 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_close_session',
     {
       description:
-        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. NEVER close a finished (Done / Ready to check) agent just because you reported it: Superagent closes it by itself once the person has seen its report (or after 24 h), and this call is refused until then unless the person's latest message asks to close or clean up. If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" on that question.",
+        "Close a session, ONLY when the person asked for it (\"close it\", \"clean up\") or you are closing one they already looked at. A finished (Done / Ready to check) agent whose work is on main (no commits off main) with nothing open (no question, nothing running) is closed by this call at once, no waiting for the person to open its report: mark it done and close it yourself, a real-device check stays a to-do for the person. With commits NOT on main it is refused until the person has seen the report or their recent message asks to close or clean up; then pass `person_quote` (their words, verbatim). If its branch has commits not in the project's main branch, nothing is closed until you pass `how`: 'merge' (land them, then close), 'keep' (close, leave the branch as it is), or 'discard' (throw its changes away: only when the person said so). Ask the person which first. Stops its agent if it is working. Superagent settles its folder first (saves unsaved work, keeps pictures, clears temporary files); if it cannot tell whether something there matters, the agent is NOT closed and you get one yes/no to put to the person. Pass `unsaved_ok: true` ONLY after the person picked \"Close it\" on that question.",
       inputSchema: {
         ...sessionRef,
         how: z.enum(['merge', 'keep', 'discard']).optional(),
         unsaved_ok: z
           .boolean()
           .optional()
-          .describe('true only when the person answered "Close it" to the unsaved-work question just now')
+          .describe('true only when the person answered "Close it" to the unsaved-work question just now'),
+        person_quote: z
+          .string()
+          .optional()
+          .describe(
+            "The words of the person's own recent message (last 30 min) that ask you to close or clean up, copied verbatim. They lift the 'not seen yet' check for every agent."
+          )
       }
     },
-    async ({ ticket, key, chatId, how, unsaved_ok }) => {
+    async ({ ticket, key, chatId, how, unsaved_ok, person_quote }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
-      // A finished agent the person has not seen is not closed by Main (the #228 incident).
+      const chat = getChat(s.chatId)
+      const git = chat?.cwd ? await freshGit(chat.cwd) : {}
+      // A finished agent whose work is NOT on main and which the person has not seen is not closed by Main
+      // (the #228 incident). 2026-12-13 ("conductor should be more proactive"): work on main with nothing open
+      // closes without waiting for a look, and the person's ask (pattern or verbatim quote) lifts it for all.
       const mainId = getConductor(getDb(), ws)?.chatId
       const finishedAt = lastWordsTs(s.chatId)
+      const onMainClean = git.unmerged === 0 && !activeNow(s.chatId) && pendingAskOf(s.chatId) === undefined
       const seen = mayCloseNow(
         {
           state: statusOfRow(s).state,
@@ -5449,13 +5468,14 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           seenAt: mainId
             ? agentSeenAt(s.chatId, mainId, { ticket: s.ticket, key: keyOf(s.chatId, s.title) }, finishedAt)
             : seenOf(s.chatId),
-          personAskedClose: !!mainId && personAskedCloseNow(mainId)
+          personAskedClose:
+            onMainClean ||
+            (!!mainId &&
+              (personAskedCloseNow(mainId) || quotedByPerson(personMessages(mainId), person_quote, Date.now())))
         },
         nameOf(s) || s.title
       )
       if (!seen.ok) return said(seen.why, true, s.chatId)
-      const chat = getChat(s.chatId)
-      const git = chat?.cwd ? await freshGit(chat.cwd) : {}
       const label = (nameOf(s) || s.title)
       const gate = closeGate({
         // A folder that is gone (merged and removed) has nothing left to lose.

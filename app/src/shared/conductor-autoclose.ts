@@ -42,6 +42,12 @@ export interface AutoCloseFacts {
   mainSeenAt: number | null
   /** Test runs only: a shorter grace (COVE_E2E_AUTOCLOSE_GRACE). */
   grace?: number
+  /**
+   * 2026-12-13 ("conductor should be more proactive", the person's 9th ask in 42 minutes): a Done agent whose
+   * work is on main with nothing open closes after the grace, without waiting for the person to open its
+   * report (a follow-up reopens it). Never with commits off main (checked above), a hand mark, a question or work.
+   */
+  eager?: boolean
 }
 
 export type AutoClose = { close: true; why: string } | { close: false; why: string }
@@ -55,6 +61,7 @@ export function autoCloseDecision(f: AutoCloseFacts): AutoClose {
     const g = f.grace ?? AUTO_CLOSE_GRACE_MS
     if (f.now - f.doneAt < g) return { close: false, why: 'just finished' }
     const seen = (at: number | null): boolean => at != null && at >= f.doneAt && f.now - at >= g
+    if (f.eager) return { close: true, why: 'its verdict is in' }
     if (seen(f.agentSeenAt)) return { close: true, why: 'its verdict was seen' }
     if (f.now - f.doneAt >= AUTO_CLOSE_AFTER_MS) return { close: true, why: 'verdict is a day old' }
     return { close: false, why: 'verdict not seen yet' }
@@ -63,6 +70,7 @@ export function autoCloseDecision(f: AutoCloseFacts): AutoClose {
   if (f.unmerged > 0) return { close: false, why: 'commits not on main' }
   const grace = f.grace ?? AUTO_CLOSE_GRACE_MS
   if (f.now - f.doneAt < grace) return { close: false, why: 'just finished' }
+  if (f.eager) return { close: true, why: 'done, on main, nothing open' }
   const settled = (at: number | null): boolean =>
     at != null && at >= f.doneAt && f.now - at >= grace
   if (settled(f.agentSeenAt)) return { close: true, why: 'you opened it' }

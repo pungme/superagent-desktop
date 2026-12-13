@@ -131,3 +131,41 @@ describe('the card names the repo and commit that keep it off main', () => {
     expect(stateLabel(c)).toBe(`Waiting · not on main yet: ${offMain}`)
   })
 })
+
+import { autoCloseDecision } from './conductor-autoclose'
+import { personAsksToClose, quotedByPerson } from './conductor-close'
+import { readyDeviceOnly } from './conductor-ready'
+
+describe('proactive close (2026-12-13)', () => {
+  const f = {
+    now: 10_000_000, state: 'done' as const, handMark: false, reviewer: false, shipKnown: true,
+    unmerged: 0, doneAt: 10_000_000 - 5 * 60_000, reportedAt: null, agentSeenAt: null, mainSeenAt: null
+  }
+  it('done and on main closes without a look when eager; never with commits off main or a hand mark', () => {
+    expect(autoCloseDecision(f).close).toBe(false)
+    expect(autoCloseDecision({ ...f, eager: true }).close).toBe(true)
+    expect(autoCloseDecision({ ...f, eager: true, unmerged: 1 }).close).toBe(false)
+    expect(autoCloseDecision({ ...f, eager: true, handMark: true }).close).toBe(false)
+    expect(autoCloseDecision({ ...f, eager: true, now: f.doneAt + 30_000 }).close).toBe(false)
+    expect(autoCloseDecision({ ...f, eager: true, reviewer: true }).close).toBe(true)
+  })
+  it('more ways of asking to close count', () => {
+    for (const t of ['close what we dont need', 'delete the ones we dont need', 'remove the finished ones', 'clear the done ones'])
+      expect(personAsksToClose(t), t).toBe(true)
+    expect(personAsksToClose("why is #228 closed?")).toBe(false)
+  })
+  it('a verbatim quote of the last 30 min lifts the check; an invented one does not', () => {
+    const now = 5_000_000
+    const msgs = [{ text: 'ok please tidy this mess, wrap those up', ts: now - 60_000 }]
+    expect(quotedByPerson(msgs, 'tidy this mess', now)).toBe(true)
+    expect(quotedByPerson(msgs, 'close everything now', now)).toBe(false)
+    expect(quotedByPerson([{ ...msgs[0], ts: now - 40 * 60_000 }], 'tidy this mess', now)).toBe(false)
+  })
+  it('only a real-device check left, work on main: Done with a device note', () => {
+    const reply = 'All merged to main.\n\nNot verified on a real iPhone (camera path).\n\nREADY TO CHECK: scan a QR on a real iPhone'
+    const base = { why: 'scan a QR on a real iPhone', reply, shipKnown: true, unmerged: 0 }
+    expect(readyDeviceOnly(base)).toBe('device check')
+    expect(readyDeviceOnly({ ...base, unmerged: 2 })).toBeNull()
+    expect(readyDeviceOnly({ ...base, why: 'look at the new screen and approve it' })).toBeNull()
+  })
+})

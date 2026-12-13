@@ -41,3 +41,25 @@ export function readySatisfied(f: ReadyFacts): string | null {
   }
   return f.words ?? 'on main'
 }
+
+/** A check only a real device can do (the person's phone, an iPad, the Duo, TestFlight): not an agent's job. */
+const DEVICE_ONLY =
+  /\b(?:real|physical)\s+(?:devices?|phones?|iphones?|ipads?)\b|\b(?:on|with|from)\s+(?:a|the|your)\s+(?:real\s+)?(?:devices?|phones?|iphones?|ipads?|duo)\b|\b(?:testflight|install(?:ed)? (?:it|the build)|camera|biometric|face id|touch id)\b|\b(?:devices?|phone|ipad|iphone|duo)\b[^.;]{0,30}\b(?:check|verif\w*|test\w*|untested|not (?:yet )?(?:checked|verified|tested))\b|\b(?:check|verif\w*|test\w*)\b[^.;]{0,30}\b(?:devices?|phone|ipad|iphone|duo)\b/i
+/** Anything else that wants the person's eyes: a screen to look at, "try it", a decision. */
+const OTHER_PERSON_CHECK = /\b(?:look(?:s|ed)?\s+at|try it|have a look|your (?:call|go|decision|choice)|approve|sign[- ]?off)\b/i
+
+/**
+ * A Ready to check agent whose ONLY open item is a real-device check (2026-12-13): its work is on main, so it is
+ * Done with a short "device check" note and closes; the check itself is the person's to-do, not an open agent.
+ * Returns the note, or null (it needs more than a device, or its work is not on main).
+ */
+export function readyDeviceOnly(f: ReadyFacts): string | null {
+  if (!f.shipKnown || f.unmerged > 0) return null
+  const st = statusLine(f.reply)?.state
+  if (st !== 'done' && st !== 'ready') return null
+  const text = `${f.why} ${f.reply.slice(-600)}`
+  if (!DEVICE_ONLY.test(f.why) && !DEVICE_ONLY.test(f.reply.slice(-600))) return null
+  if (OTHER_PERSON_CHECK.test(f.why)) return null
+  void text
+  return 'device check'
+}

@@ -264,6 +264,7 @@ export const PICK_UP_RULE =
   'Pick up what the agents left for the person, now, without asking: for each agent in Ready to check or Stopped, decide if the gap is something an agent can do ' +
   '(finished work not committed or pushed, a review not started, a check you can run yourself: git, the live URL, the release feed, screenshots; a follow-up the agent suggested; ' +
   'a "ready to check" whose only gap is such a thing). If so, start or send that work yourself (send the agent on, call conductor_review, spawn an agent) and do not list it for the person. ' +
+  'Sweep ALL agents now: every Ready to check or Done agent whose work is on main with nothing open is marked done and closed by you (conductor_close_session), including one whose only gap is a real-device check (that stays a to-do for the person). Never close one with commits off main, an open ask or running work. ' +
   'Only a real device, a release / merge / deploy go, credentials or payments stay with the person: tell them those in one line. '
 
 export function heartbeatDecision(

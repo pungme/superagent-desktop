@@ -188,6 +188,7 @@ export function finishReportText(items: FinishItem[]): string {
       ? `[Superagent] Finished: ${label(items[0])} ${KIND_WORDS[items[0].kind]}.`
       : `[Superagent] Finished: ${n} agents. ${items.map((i) => `${label(i)} ${KIND_WORDS[i.kind]}`).join('; ')}.`
   const how =
+    'Do the next step BEFORE you report (2026-12-13, never relay a finish without it): for each agent below whose work is on main (conductor_verify) with nothing open, mark it done and close it yourself (conductor_close_session); a real-device check stays a to-do for the person, not a reason to keep it open. Start or send whatever else an agent can do. ' +
     'Tell the person now, on your own, in one short message (they did not ask and should not have to): ' +
     'per agent one or two plain sentences with what it delivered, or exactly what it needs from them. ' +
     'Show its screenshots inline by copying the image lines below as they are. If its report ends with an ' +

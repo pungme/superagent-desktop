@@ -131,6 +131,9 @@ test('real data: finished agents are told to save or discard, none reads Waiting
     const dump = async (label: string): Promise<string> => {
       const l = (await read()).filter((s) => !s.closed).sort((a, b) => a.ticket - b.ticket)
       const txt = l.map((s) => `#${s.ticket} ${s.state} · ${s.why} · ${s.title.slice(0, 36)}`).join('\n')
+      const all = await read()
+      const c = (st: string): number => all.filter((x) => !x.closed && x.state === st).length
+      console.log(`${label} COUNTS open: done ${c('done')} ready ${c('ready')} waiting ${c('waiting')} idle ${c('idle')} working ${c('working')} needs-you ${c('needs-you')}; closed ${all.filter((x) => x.closed).length}`)
       console.log(`${label}\n${txt}`)
       return txt
     }
