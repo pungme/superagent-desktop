@@ -4,7 +4,7 @@ vi.mock('electron', () => ({
   app: { isPackaged: true, getAppMetrics: () => [] },
   ipcMain: { handle: () => undefined }
 }))
-vi.mock('./store', () => ({ getTree: () => [], kvGet: () => undefined, kvSet: () => undefined }))
+vi.mock('./store', () => ({ getTree: () => [], getFullTree: () => [], kvGet: () => undefined, kvSet: () => undefined }))
 
 describe('Settings → Advanced usage line never hangs', () => {
   it('a du that never answers reads as unknown after the limit', async () => {

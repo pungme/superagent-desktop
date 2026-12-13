@@ -1,0 +1,132 @@
+/* The workspace switcher, top of the sidebar (above Projects / Activity). */
+.ws-switch {
+  position: relative;
+  margin: 0 10px 4px;
+  flex-shrink: 0;
+}
+.ws-switch-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 650;
+  padding: 5px 8px;
+  border-radius: 7px;
+  text-align: left;
+}
+.ws-switch-btn:hover,
+.ws-switch-btn[aria-expanded='true'] {
+  background: var(--hover);
+}
+.ws-switch-btn svg {
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.ws-switch-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-switch-menu {
+  position: absolute;
+  z-index: 60;
+  top: calc(100% + 2px);
+  left: 0;
+  right: 0;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+.ws-switch-label {
+  padding: 4px 8px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.ws-switch-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.ws-switch-row:hover {
+  background: var(--hover);
+}
+.ws-switch-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  padding: 5px 6px;
+  text-align: left;
+}
+.ws-switch-row.on .ws-switch-rowname {
+  font-weight: 650;
+}
+.ws-switch-check {
+  width: 12px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.ws-switch-rowname {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ws-switch-mini {
+  display: none;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  padding: 3px 5px;
+  border-radius: 4px;
+}
+.ws-switch-row:hover .ws-switch-mini {
+  display: block;
+}
+.ws-switch-mini:hover {
+  color: var(--text-primary);
+  background: var(--active);
+}
+.ws-switch-new {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  padding: 5px 8px;
+  text-align: left;
+  border-radius: 6px;
+}
+.ws-switch-new:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.ws-switch-input {
+  width: calc(100% - 8px);
+  margin: 2px 4px;
+  box-sizing: border-box;
+  font-size: 12.5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-content);
+  color: var(--text-primary);
+  outline: none;
+}

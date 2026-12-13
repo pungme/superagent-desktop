@@ -112,7 +112,7 @@ vi.mock('../store', () => ({
   DESKTOP_WORKSPACE_ID: '__desktop_chat__',
   TABS_GROUP: '__tabs',
   ensureDesktopWorkspace: () => ({ workspaceId: '__desktop_chat__', cwd: '/tmp' }),
-  getTree: () => [
+  getFullTree: () => [
     {
       id: 'g1',
       name: 'My projects',

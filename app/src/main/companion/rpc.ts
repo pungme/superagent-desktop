@@ -15,7 +15,7 @@ import { discoverSkills } from '../skills'
 import { addSavedPrompt, listSaved, removeSavedPrompt } from '../saved-prompts'
 import { z } from 'zod'
 import {
-  getTree,
+  getFullTree,
   listAllChats,
   getDb,
   getChat,
@@ -1258,7 +1258,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
             'bad-params',
             'that folder is not under your home directory or an open project'
           )
-        const existing = getTree()
+        const existing = getFullTree()
           .flatMap((g) => g.workspaces)
           .find((w) => w.path === dir)
         const id = existing?.id ?? createWorkspace(p.data.groupId, p.data.name, dir)
@@ -1643,7 +1643,7 @@ function insideHome(path: string): string | null {
 /** A path inside one of the open projects' folders, or null. */
 function insideProject(path: string): string | null {
   const full = resolve(path)
-  for (const w of getTree().flatMap((g) => g.workspaces)) {
+  for (const w of getFullTree().flatMap((g) => g.workspaces)) {
     const root = resolve(w.path)
     if (full === root || full.startsWith(root + sep)) return full
   }
@@ -1722,7 +1722,7 @@ export function iconRev(dataUri: string | null | undefined): string {
 
 export function listTree(): WireGroup[] {
   const statuses = workspaceStatuses()
-  const groups: WireGroup[] = getTree().map((g) => ({
+  const groups: WireGroup[] = getFullTree().map((g) => ({
     id: g.id,
     name: g.name,
     color: g.color,

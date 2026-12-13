@@ -175,7 +175,7 @@ import {
   withStatus,
   type AgentStatusCall
 } from '../shared/agent-status'
-import { countQueuedSends, kvByPrefix, kvDel, kvGet, kvSet } from './store'
+import { countQueuedSends, inActiveSpace, kvByPrefix, kvDel, kvGet, kvSet } from './store'
 import {
   agentJobs,
   createSpawnQueue,
@@ -7059,7 +7059,10 @@ export function registerConductorIpc(): void {
     if (ok) changed(String(ws))
     return ok
   })
-  ipcMain.handle('conductor:overview', () => conductorOverview())
+  // Only the workspace (Space) on screen: work and hobby never mix in the sidebar.
+  ipcMain.handle('conductor:overview', () =>
+    conductorOverview().filter((o) => inActiveSpace(o.workspaceId))
+  )
   ipcMain.handle('conductor:directory', () => conductorDirectory())
   ipcMain.handle('conductor:reorder', (_e, ids: unknown) => setConductorOrder(ids))
   // Which chat is a project's Main (a lookup, no git): what every desk asks.

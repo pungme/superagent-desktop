@@ -5,7 +5,7 @@ import { rm, statfs } from 'fs/promises'
 import os from 'os'
 import { join } from 'path'
 import { listSessions } from './agent'
-import { kvGet, kvSet, getTree, listAllChats } from './store'
+import { kvGet, kvSet, getFullTree, listAllChats } from './store'
 import { broadcastToWindows } from './util'
 import {
   FREE_LOW,
@@ -109,7 +109,7 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     // Worktrees of closed agents: only their git-ignored, rebuildable folders.
     const live = new Set(listSessions().map((s) => s.chatId))
     const chats = listAllChats()
-    for (const ws of getTree().flatMap((g) => g.workspaces)) {
+    for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
       const base = join(ws.path, '.worktrees')
       let names: string[] = []
       try {

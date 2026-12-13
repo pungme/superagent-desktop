@@ -128,6 +128,12 @@ export interface Workspace {
   kind: 'app' | 'browser'
 }
 
+/** A person's workspace (work, hobby…); `active` is the one on screen. */
+export interface SpacesState {
+  spaces: { id: string; name: string; position: number }[]
+  active: string
+}
+
 export interface TreeGroup {
   id: string
   name: string
@@ -903,6 +909,14 @@ export interface CoveApi {
   updateNotes: (version: string) => Promise<string | null>
 
   storeTree: () => Promise<TreeGroup[]>
+  /** The person's workspaces (Spaces): work, hobby… Only the active one's projects are shown. */
+  spacesList: () => Promise<SpacesState>
+  spacesCreate: (name: string, andSwitch?: boolean) => Promise<SpacesState & { id: string }>
+  spacesRename: (id: string, name: string) => Promise<SpacesState>
+  spacesDelete: (id: string) => Promise<SpacesState>
+  spacesSwitch: (id: string) => Promise<SpacesState>
+  spacesAssign: (workspaceId: string, spaceId: string) => Promise<SpacesState>
+  onSpacesChanged: (cb: () => void) => () => void
   /** The id of the ungrouped section, made on demand. */
   flatGroup: () => Promise<string>
   createGroup: (name: string) => Promise<TreeGroup[]>
@@ -2252,6 +2266,17 @@ const cove: CoveApi = {
     ipcRenderer.invoke('logins:offer-answer', offerId, action, scope),
 
   storeTree: () => ipcRenderer.invoke('store:tree'),
+  spacesList: () => ipcRenderer.invoke('spaces:list'),
+  spacesCreate: (name, andSwitch) => ipcRenderer.invoke('spaces:create', name, andSwitch),
+  spacesRename: (id, name) => ipcRenderer.invoke('spaces:rename', id, name),
+  spacesDelete: (id) => ipcRenderer.invoke('spaces:delete', id),
+  spacesSwitch: (id) => ipcRenderer.invoke('spaces:switch', id),
+  spacesAssign: (workspaceId, spaceId) => ipcRenderer.invoke('spaces:assign', workspaceId, spaceId),
+  onSpacesChanged: (cb) => {
+    const h = (): void => cb()
+    ipcRenderer.on('spaces:changed', h)
+    return () => ipcRenderer.removeListener('spaces:changed', h)
+  },
   flatGroup: () => ipcRenderer.invoke('store:flat-group'),
   createGroup: (name) => ipcRenderer.invoke('store:createGroup', name),
   updateGroup: (id, patch) => ipcRenderer.invoke('store:updateGroup', id, patch),

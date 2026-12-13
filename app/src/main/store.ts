@@ -64,6 +64,15 @@ export interface Workspace {
   browserUrl: string | null
   lastSessionId: string | null
   kind: WorkspaceKind
+  /** The Space (the person's "workspace": work, hobby…) this project belongs to. */
+  spaceId?: string | null
+}
+
+/** A person's own workspace ("WePush", "Hobby"): a set of projects shown on their own. */
+export interface Space {
+  id: string
+  name: string
+  position: number
 }
 
 let db: Database.Database
@@ -423,6 +432,22 @@ export function initStore(): void {
     ).run(randomUUID(), FLAT_GROUP, COLORS[0])
   }
 
+  // Spaces: the person's workspaces (work, hobby). Every project belongs to exactly one;
+  // projects from before this land in the default one, so nothing is lost.
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)'
+  )
+  const spaceCols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
+  if (!spaceCols.some((c) => c.name === 'spaceId')) db.exec('ALTER TABLE workspaces ADD COLUMN spaceId TEXT')
+  if ((db.prepare('SELECT COUNT(*) AS n FROM spaces').get() as { n: number }).n === 0)
+    db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, 0)').run(
+      DEFAULT_SPACE_ID,
+      'Default'
+    )
+  db.prepare('UPDATE workspaces SET spaceId = ? WHERE spaceId IS NULL').run(
+    (db.prepare('SELECT id FROM spaces ORDER BY position LIMIT 1').get() as { id: string }).id
+  )
+
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
     const path = process.env.COVE_E2E_PROJECT
@@ -537,8 +562,8 @@ export function deleteGroup(id: string): boolean {
 export function createWorkspace(groupId: string, name: string, path: string): string {
   const id = randomUUID()
   db.prepare(
-    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app')"
-  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]))
+    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app', ?)"
+  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), activeSpaceId())
   return id
 }
 
@@ -556,8 +581,8 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
   const path = join(app.getPath('userData'), 'browser-projects', id)
   mkdirSync(path, { recursive: true })
   db.prepare(
-    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind) VALUES (?, ?, ?, ?, ?, ?, NULL, 'browser')"
-  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), url ?? null)
+    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, ?, NULL, 'browser', ?)"
+  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), url ?? null, activeSpaceId())
   return id
 }
 
@@ -581,7 +606,8 @@ export function deleteWorkspace(id: string): void {
   }
 }
 
-export function getTree(): TreeGroup[] {
+/** Every project of every Space (phone, disk sweeps and other things that are not the window). */
+export function getFullTree(): TreeGroup[] {
   const groups = (db.prepare('SELECT * FROM groups ORDER BY position').all() as Group[]).filter(
     (g) => g.id !== DESKTOP_GROUP_ID
   )
@@ -590,6 +616,87 @@ export function getTree(): TreeGroup[] {
     ...g,
     workspaces: workspaces.filter((w) => w.groupId === g.id)
   }))
+}
+
+/** What the window shows: only the active Space's projects, so work and hobby never mix. */
+export function getTree(): TreeGroup[] {
+  const space = activeSpaceId()
+  return getFullTree().flatMap((g) => {
+    const mine = g.workspaces.filter((w) => (w.spaceId ?? DEFAULT_SPACE_ID) === space || !w.spaceId)
+    // A group whose projects all live in another Space stays out of this one; an empty one stays.
+    if (g.name !== FLAT_GROUP && g.workspaces.length > 0 && mine.length === 0) return []
+    return [{ ...g, workspaces: mine }]
+  })
+}
+
+export const DEFAULT_SPACE_ID = 'default'
+
+export function listSpaces(): Space[] {
+  return db.prepare('SELECT id, name, position FROM spaces ORDER BY position').all() as Space[]
+}
+
+/** The Space on screen, remembered across restarts (kv, main-owned). */
+export function activeSpaceId(): string {
+  const saved = kvGet('space.active')
+  const all = listSpaces()
+  if (saved && all.some((x) => x.id === saved)) return saved
+  return all[0]?.id ?? DEFAULT_SPACE_ID
+}
+
+export function setActiveSpace(id: string): boolean {
+  if (!listSpaces().some((x) => x.id === id)) return false
+  kvSet('space.active', id)
+  return true
+}
+
+export function createSpace(name: string): string {
+  const id = randomUUID()
+  db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, ?)').run(
+    id,
+    name.trim() || 'New workspace',
+    (db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS p FROM spaces').get() as { p: number }).p
+  )
+  return id
+}
+
+export function renameSpace(id: string, name: string): boolean {
+  const n = name.trim()
+  if (!n) return false
+  return db.prepare('UPDATE spaces SET name = ? WHERE id = ?').run(n, id).changes > 0
+}
+
+/** Deletes a Space; its projects move to the first one left (never deleted). The last one stays. */
+export function deleteSpace(id: string): boolean {
+  const rest = listSpaces().filter((x) => x.id !== id)
+  if (rest.length === 0 || rest.length === listSpaces().length) return false
+  db.transaction(() => {
+    db.prepare('UPDATE workspaces SET spaceId = ? WHERE spaceId = ?').run(rest[0].id, id)
+    db.prepare('DELETE FROM spaces WHERE id = ?').run(id)
+  })()
+  if (kvGet('space.active') === id) kvSet('space.active', rest[0].id)
+  return true
+}
+
+export function assignSpace(workspaceId: string, spaceId: string): boolean {
+  if (!listSpaces().some((x) => x.id === spaceId)) return false
+  return db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes > 0
+}
+
+export function spaceOfWorkspace(workspaceId: string): string | undefined {
+  const r = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
+    | { spaceId: string | null }
+    | undefined
+  return r?.spaceId ?? undefined
+}
+
+/** Is this project in the Space on screen? (notifications, the Conductor list, counts). */
+export function inActiveSpace(workspaceId: string): boolean {
+  if (workspaceId === DESKTOP_WORKSPACE_ID) return true
+  const row = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
+    | { spaceId: string | null }
+    | undefined
+  if (!row || !row.spaceId) return true
+  return row.spaceId === activeSpaceId()
 }
 
 /**
@@ -605,8 +712,8 @@ export function addProjectWorkspace(name: string, path: string): string {
   if (!group) throw new Error('no group to add the project to')
   const id = randomUUID()
   db.prepare(
-    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app')"
-  ).run(id, group.id, name, path, nextPosition('workspaces', ['groupId', group.id]))
+    "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app', ?)"
+  ).run(id, group.id, name, path, nextPosition('workspaces', ['groupId', group.id]), activeSpaceId())
   return id
 }
 
@@ -2470,6 +2577,39 @@ export async function registerStoreIpc(): Promise<void> {
     return getTree()
   })
 
+  // Spaces (shown to the person as "workspaces"): list, make, rename, delete, switch, file a project.
+  const spacesState = (): { spaces: Space[]; active: string } => ({
+    spaces: listSpaces(),
+    active: activeSpaceId()
+  })
+  const spacesChanged = (): { spaces: Space[]; active: string } => {
+    broadcastToWindows('projects:changed', {})
+    broadcastToWindows('spaces:changed', {})
+    return spacesState()
+  }
+  ipcMain.handle('spaces:list', () => spacesState())
+  ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean) => {
+    const id = createSpace(String(name ?? ''))
+    if (andSwitch) setActiveSpace(id)
+    return { ...spacesChanged(), id }
+  })
+  ipcMain.handle('spaces:rename', (_e, id: string, name: string) => {
+    renameSpace(String(id), String(name ?? ''))
+    return spacesChanged()
+  })
+  ipcMain.handle('spaces:delete', (_e, id: string) => {
+    deleteSpace(String(id))
+    return spacesChanged()
+  })
+  ipcMain.handle('spaces:switch', (_e, id: string) => {
+    setActiveSpace(String(id))
+    return spacesChanged()
+  })
+  ipcMain.handle('spaces:assign', (_e, workspaceId: string, spaceId: string) => {
+    assignSpace(String(workspaceId), String(spaceId))
+    return spacesChanged()
+  })
+
   // Every writer announces itself, so a board open in any window redraws no
   // matter who moved the card — the agent, this window, or another one. A
   // root project's board aggregates its repos' cards, so a change inside a
@@ -2729,16 +2869,20 @@ function registerStoreIpcTail(): void {
         `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, conductorParentId,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
-         FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC`
+         FROM chats
+         WHERE workspaceId IN (SELECT id FROM workspaces WHERE spaceId = ? OR spaceId IS NULL OR id = ?)
+         ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC`
       )
-      .all()
+      .all(activeSpaceId(), DESKTOP_WORKSPACE_ID)
   )
   // The same search the phone uses (chat.search over the companion RPC),
   // exposed to the app's own sidebar. Unlike the phone, Computer's own
   // conversations are included — there's no separate "open Computer" step in
   // the way here, so hiding them would just be a hole in the results.
   ipcMain.handle('chat:search', (_e, query: string, limit?: number) =>
-    searchChats(query, limit ?? 30)
+    searchChats(query, 3 * (limit ?? 30))
+      .filter((r) => inActiveSpace(r.workspaceId))
+      .slice(0, limit ?? 30)
   )
   ipcMain.on('events:record', (_e, kind: string, workspaceId?: string, n?: number) =>
     recordEvent(kind, workspaceId, n)

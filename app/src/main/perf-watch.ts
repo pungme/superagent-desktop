@@ -3,7 +3,7 @@ import { join } from 'path'
 import { agentFoldersBytes, markAgentHolder } from './agent-folders'
 import { superagentCpu } from './governor'
 import { gitSpawnCount } from './session-git'
-import { getTree } from './store'
+import { getFullTree } from './store'
 import { cleanupMode } from '../shared/conductor-cleanup'
 import { resourceGrowth, type ResourceSample } from '../shared/resource-growth'
 
@@ -13,7 +13,7 @@ import { resourceGrowth, type ResourceSample } from '../shared/resource-growth'
  * (a leak there is how an app ends up using a core while doing nothing).
  */
 const projectPaths = (): string[] =>
-  getTree()
+  getFullTree()
     .flatMap((g) => g.workspaces)
     .map((w) => w.path)
     .filter((p): p is string => typeof p === 'string' && p.length > 0)

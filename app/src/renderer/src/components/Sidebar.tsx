@@ -4,6 +4,7 @@ import { useSidebarKey } from '../lib/sidebar-key'
 import { progressHover, type ProgressLine } from '../../../shared/agent-progress'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { GhostGlyph } from './GhostGlyph'
+import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { AgentIcon } from './AgentIcon'
 import { isAgentTopic, titleWithoutKey, type AgentTopic } from '../../../shared/conductor'
 import {
@@ -3470,6 +3471,7 @@ export function Sidebar(): React.JSX.Element {
       onKeyDown={onSidebarKeyDown}
     >
       <div className="sidebar-drag-region" />
+      <WorkspaceSwitcher />
       {/* Two ways of reading the same Mac. Projects is where a conversation
           lives; Activity is what happened, newest first — which is the question
           you actually have after being away from the machine for an hour. The

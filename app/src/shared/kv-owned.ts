@@ -32,7 +32,9 @@ const OWNED = [
   // Who titled each agent and its automatic renames (shared/agent-title.ts).
   'agentTitle.',
   // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
-  'conductor.selfAnswer'
+  'conductor.selfAnswer',
+  // The workspace (Space) on screen, remembered across restarts (main/store.ts).
+  'space.active'
 ]
 
 export function isMainOwnedKey(key: string): boolean {

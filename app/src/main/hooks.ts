@@ -14,6 +14,7 @@ import {
   getChatTitleBySession,
   getChatIdBySession,
   getChatProvider,
+  inActiveSpace,
   recordEvent
 } from './store'
 import { copyBeforeWrite } from './copy-on-write'
@@ -533,7 +534,7 @@ export function reportAgentLifecycle(
 
   if (event === 'Notification') {
     const focused = BrowserWindow.getFocusedWindow()
-    if (!focused && Notification.isSupported() && notifyPrefs.needsYou) {
+    if (!focused && Notification.isSupported() && notifyPrefs.needsYou && inActiveSpace(workspaceId)) {
       const agent = agentNameFor(sessionId)
       const message = typeof body.message === 'string' ? body.message : `${agent} needs your input`
       const name = getWorkspaceName(workspaceId)
@@ -565,7 +566,7 @@ export function reportAgentLifecycle(
   if (event === 'Stop') {
     recordEvent('turn', workspaceId)
     const focused = BrowserWindow.getFocusedWindow()
-    if (!focused && Notification.isSupported() && notifyPrefs.done) {
+    if (!focused && Notification.isSupported() && notifyPrefs.done && inActiveSpace(workspaceId)) {
       const name = getWorkspaceName(workspaceId)
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".

@@ -85,6 +85,10 @@ import {
   getChat,
   listAllChats,
   getTree,
+  listSpaces,
+  activeSpaceId,
+  assignSpace,
+  spaceOfWorkspace,
   DESKTOP_WORKSPACE_ID,
   moveChatToWorkspace,
   registerStoreIpc,
@@ -1238,7 +1242,22 @@ app.whenReady().then(async () => {
             },
         // The app's own confirm sheet (RemoveConductorSheet) says what stays and what stops.
         { label: 'Remove Conductor…', visible: !!conductor, click: () => send('remove-conductor') },
-        { label: 'Rename…', click: () => send('rename') }
+        { label: 'Rename…', click: () => send('rename') },
+        // File the project under another workspace (work, hobby…); it leaves this one's list.
+        {
+          label: 'Move to Workspace',
+          enabled: listSpaces().length > 1,
+          submenu: listSpaces().map((sp) => ({
+            label: sp.name,
+            type: 'radio' as const,
+            checked: sp.id === (spaceOfWorkspace(ws.id) ?? activeSpaceId()),
+            click: () => {
+              assignSpace(ws.id, sp.id)
+              broadcastToWindows('projects:changed', {})
+              broadcastToWindows('spaces:changed', {})
+            }
+          }))
+        }
       ]
       // This row IS the conversation that works in the folder — it has no row of
       // its own — so the only place to empty it is here.
