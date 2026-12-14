@@ -260,6 +260,11 @@ button {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  /* overflow-x: hidden clips whatever a row draws outside its box: the Conductor cards' hairline
+     ring and shadow lost their left and right edges. 4px of room each side, taken back with a
+     negative margin, so the rows keep their place and the card shows its whole border. */
+  padding-inline: 4px;
+  margin-inline: -4px;
   /* No scrollbar: the sidebar is a list you scan, and a bar down its edge
      competes with the project rows for the same few pixels. It still scrolls. */
   scrollbar-width: none;
