@@ -432,6 +432,13 @@ export function Dot(): React.JSX.Element {
   useEffect(() => window.cove.onDotTalk?.(() => talkRef.current()), [])
 
   const listening = dictation.state === 'recording' || talking
+  // Words arriving by voice can run past one line: the box grows to show them all (as typing does).
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = Math.min(el.scrollHeight, 120) + 'px'
+  }, [dictation.partial])
   const state = controlling
     ? 'controlling'
     : listening

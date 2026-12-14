@@ -175,7 +175,7 @@ test('talk session: sentence on a pause, a second one follows up, "stop" stops, 
     for (const w of BrowserWindow.getAllWindows())
       w.webContents.send('dot:event', {
         chatId: 'chat-1',
-        data: { type: 'turn-start' }
+        data: { kind: 'tool', id: 't1', name: 'Bash', detail: 'open -a Notes' }
       })
   })
   await app.evaluate(() => ((globalThis as unknown as { last: string }).last = 'and make it bold'))
@@ -200,3 +200,51 @@ test('talk session: sentence on a pause, a second one follows up, "stop" stops, 
   expect((await log()).started).toBe(started)
   await shoot('4-ended')
 })
+
+/** Idle, listening and working, in both appearances: nothing cut off in the panel. */
+for (const scheme of ['light', 'dark'] as const) {
+  test(`panel with the Talk button, ${scheme}: idle, listening, working fit`, async () => {
+    await dot.emulateMedia({ colorScheme: scheme })
+    // Start from a closed panel and no session.
+    const panel = dot.locator('.dot-panel')
+    if (!(await panel.isVisible())) await dot.locator('.dot-tile').click()
+    await expect(panel).toBeVisible()
+    const fits = async (): Promise<void> => {
+      const box = await panel.boundingBox()
+      const vp = await dot.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+      expect(box!.x).toBeGreaterThanOrEqual(0)
+      expect(box!.x + box!.width).toBeLessThanOrEqual(vp.width)
+      expect(box!.y).toBeGreaterThanOrEqual(0)
+      expect(box!.y + box!.height).toBeLessThanOrEqual(vp.height)
+      const row = await dot.locator('.dot-talk').evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        const p = el.closest('.dot-panel')!.getBoundingClientRect()
+        return { l: r.left - p.left, r: p.right - r.right, clipped: el.scrollWidth > el.clientWidth }
+      })
+      expect(row.l).toBeGreaterThan(0)
+      expect(row.r).toBeGreaterThan(0)
+      expect(row.clipped).toBe(false)
+    }
+    await shoot(`${scheme}-1-idle`)
+    await fits()
+    await dot.locator('[data-testid=dot-talk]').click()
+    await expect(dot.locator('[data-testid=dot-talk]')).toHaveText('Listening')
+    await hear('open notes and write')
+    await shoot(`${scheme}-2-listening`)
+    await fits()
+    // A long sentence is still held inside the box.
+    await hear('open notes and write a long sentence about the weather in Berlin this week and then save it on the desktop')
+    await shoot(`${scheme}-3-listening-long`)
+    await fits()
+    await dot.locator('[data-testid=dot-talk]').click()
+    await app.evaluate(({ BrowserWindow }) => {
+      for (const w of BrowserWindow.getAllWindows())
+        w.webContents.send('dot:event', {
+          chatId: 'chat-1',
+          data: { kind: 'tool', id: 't9', name: 'computer_click', detail: 'Notes' }
+        })
+    })
+    await shoot(`${scheme}-4-working`)
+    await fits()
+  })
+}
