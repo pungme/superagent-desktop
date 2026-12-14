@@ -148,7 +148,7 @@ for (const size of [
     await expect(page.locator('.onboarding-agent').first()).toBeVisible({ timeout: 30000 })
     const one = await measure(`${tag}-1-agents`)
     same(checking, one)
-    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 1 of 2 · Your agents')
+    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 1 of 3 · Your agents')
     // Every agent this Mac can run, each with its own state; one connected is enough.
     const rows = page.locator('.onboarding-agent')
     await expect(rows).toHaveCount(3)
@@ -258,7 +258,7 @@ for (const size of [
     )
     expect(Math.max(...both)).toBeLessThan(0.25)
     await expect(page.getByTestId('onboarding-conductor')).toBeVisible()
-    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 2 of 2 · The Conductor')
+    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 2 of 3 · The Conductor')
     const two = await measure(`${tag}-2-conductor`)
     same(one, two)
     // Skip and the way on stay where they were: Skip at the left, the main button at the right edge.
@@ -275,6 +275,8 @@ for (const size of [
     expect(fits).toBe(true)
     await shoot(`${tag}-2-conductor`)
 
+    await page.getByTestId('onboarding-skip').click()
+    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 3 of 3 · Your phone')
     await page.getByTestId('onboarding-skip').click()
     await expect(page.locator('.sidebar')).toBeVisible()
     expect(await page.evaluate(() => localStorage.getItem('cove.onboarded'))).toBe('1')
@@ -293,6 +295,8 @@ test('skip at the first step: no agent needed, the Conductor next, then the app'
   await expect(page.getByTestId('onboarding-conductor')).toBeVisible()
   // With no project yet, the Conductor's way on chooses one.
   await expect(page.getByTestId('onboarding-conductor-pick')).toHaveText(/Choose a project folder/)
+  await page.getByTestId('onboarding-skip').click()
+  await expect(page.getByTestId('onboarding-phone')).toBeVisible()
   await page.getByTestId('onboarding-skip').click()
   await expect(page.locator('.sidebar')).toBeVisible()
   // Nothing skipped is a dead end: the Conductor and Apple Mail are offered in place.
@@ -332,9 +336,11 @@ test('Skip setup leaves from any step; Return goes on, Esc skips, a held Return 
   await expect(page.locator('.onboarding-agent').first()).toContainText('Connected', {
     timeout: 30000
   })
-  // Esc skips the step it is on, twice to the app.
+  // Esc skips the step it is on, three times to the app.
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('onboarding-conductor')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('onboarding-phone')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(page.locator('.sidebar')).toBeVisible()
 })

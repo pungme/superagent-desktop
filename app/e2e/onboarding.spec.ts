@@ -98,9 +98,11 @@ test('setup explains missing agents and asks separately before installing and si
       await app.evaluate(() => (globalThis as unknown as { sa: { signIns: string[] } }).sa.signIns)
     ).toEqual(['claude', 'claude'])
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    // Setting up is two steps: the agents, then the Conductor, which can be skipped.
+    // Setting up is three steps: the agents, the Conductor and the phone; the last two can be skipped.
     await expect(page.getByTestId('onboarding-conductor')).toBeVisible()
-    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 2 of 2 · The Conductor')
+    await expect(page.getByTestId('onboarding-step')).toHaveText('Step 2 of 3 · The Conductor')
+    await page.getByTestId('onboarding-skip').click()
+    await expect(page.getByTestId('onboarding-phone')).toBeVisible()
     await page.getByTestId('onboarding-skip').click()
     await expect(page.locator('.sidebar')).toBeVisible()
   } finally {

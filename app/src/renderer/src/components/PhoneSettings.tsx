@@ -10,9 +10,12 @@ import { relayUsageView } from '../../../shared/relay-usage'
  * their own relay — point the Mac at it.
  */
 
+/** Where the iPhone app is downloaded (TestFlight; no App Store page exists yet). */
+export const IPHONE_APP_URL = 'https://testflight.apple.com/join/hvg9RGMh'
+
 const DEFAULT_RELAY = 'wss://superagent-relay.superagent-relay.workers.dev'
 
-function encodePayload(p: object): string {
+export function encodePayload(p: object): string {
   const json = JSON.stringify(p)
   const b64 = btoa(unescape(encodeURIComponent(json)))
     .replace(/\+/g, '-')
@@ -149,7 +152,7 @@ export function PhoneSettings(): React.JSX.Element {
         <span>
           Don&rsquo;t have the app yet?{' '}
           <a
-            href="https://testflight.apple.com/join/hvg9RGMh"
+            href={IPHONE_APP_URL}
             target="_blank"
             rel="noopener noreferrer"
           >

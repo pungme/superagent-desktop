@@ -493,3 +493,46 @@
 .platform-linux .obx-tl {
   display: none;
 }
+
+/* The phone step: the app's QR (or the pairing QR) beside what to do with it. */
+.ob-phone-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 440px;
+  margin: 0 0 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.ob-phone-qr {
+  flex: 0 0 auto;
+  width: 120px;
+  height: 120px;
+  padding: 6px;
+  background: #fff;
+  border-radius: 10px;
+  image-rendering: pixelated;
+}
+.ob-phone-text {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.ob-phone-text strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+.ob-phone-text a {
+  color: var(--accent);
+}
+.ob-phone-code {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}

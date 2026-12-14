@@ -103,6 +103,8 @@ test('first run: onboarding and the first screen, light and dark', async () => {
     await page.waitForTimeout(1200)
     await shoot(app, page, '2-conductor')
     await page.getByTestId('onboarding-skip').click()
+    await expect(page.getByTestId('onboarding-phone')).toBeVisible()
+    await page.getByTestId('onboarding-skip').click()
     await expect(page.locator('.sidebar')).toBeVisible({ timeout: 30_000 })
     await page.waitForTimeout(1500)
     await shoot(app, page, '3-first-screen')

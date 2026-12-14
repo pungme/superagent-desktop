@@ -75,6 +75,8 @@ async function passSetup(p: import('@playwright/test').Page): Promise<void> {
   await p.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect(p.getByTestId('onboarding-conductor')).toBeVisible()
   await p.getByTestId('onboarding-skip').click()
+  await expect(p.getByTestId('onboarding-phone')).toBeVisible()
+  await p.getByTestId('onboarding-skip').click()
 }
 
 test('Mail is not a setup step: the app offers it in place, and it connects from there', async () => {

@@ -1,6 +1,7 @@
 import { cmdKey, ctrlKey, isWindows, THIS_COMPUTER } from '../lib/platform'
 import { CONDUCTOR_STEP_KEY, useConductorStep } from './OnboardingConductor'
 import { useEffect, useRef, useState } from 'react'
+import { PHONE_STEP_KEY, usePhoneStep } from './OnboardingPhone'
 import { OnboardingExample } from './OnboardingExample'
 import './onboarding-frame.css'
 import { useStore } from '../state'
@@ -21,7 +22,7 @@ import {
 const afterAgents = (): 'conductor' | 'done' =>
   localStorage.getItem(CONDUCTOR_STEP_KEY) ? 'done' : 'conductor'
 
-type BodyKey = 'checking' | 'agents' | 'conductor'
+type BodyKey = 'checking' | 'agents' | 'conductor' | 'phone'
 /** The cross-fade between steps; matches --ob-fade in onboarding-frame.css. */
 const FADE_MS = 280
 
@@ -103,7 +104,11 @@ function isReady(env: EnvStatus | null): boolean {
 }
 
 export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | null {
-  const [step, setStep] = useState<'agents' | 'conductor'>('agents')
+  const [step, setStep] = useState<'agents' | 'conductor' | 'phone'>('agents')
+  // The phone is offered once, last; setting up again goes past it.
+  const [phoneOffered] = useState(() => !!localStorage.getItem(PHONE_STEP_KEY))
+  const [conductorSeen] = useState(() => afterAgents() === 'done')
+  const total = 1 + (conductorSeen ? 0 : 1) + (phoneOffered ? 0 : 1)
   const [checkError, setCheckError] = useState('')
   const [env, setEnv] = useState<EnvStatus | null>(null)
   const [checking, setChecking] = useState(true)
@@ -183,8 +188,9 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     return () => clearInterval(t)
   }, [gettingGit])
 
+  const toPhone = (): void => (phoneOffered ? onDone() : setStep('phone'))
   const next = (): void => {
-    if (afterAgents() === 'done') onDone()
+    if (afterAgents() === 'done') toPhone()
     else setStep('conductor')
   }
 
@@ -212,10 +218,12 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     }
   }, [setProvider])
 
-  const conductor = useConductorStep(onDone)
+  const conductor = useConductorStep(toPhone)
+  const phone = usePhoneStep(onDone)
+  const last = step === 'phone' ? phone : conductor
   const ready = isReady(env)
   const waiting = checking && !env
-  const bodyKey: BodyKey = step === 'conductor' ? 'conductor' : waiting ? 'checking' : 'agents'
+  const bodyKey: BodyKey = step !== 'agents' ? step : waiting ? 'checking' : 'agents'
   const [shown, setShown] = useState<BodyKey>(bodyKey)
   const [leaving, setLeaving] = useState<BodyKey | null>(null)
   // Adjusted while rendering (React's "previous value" pattern), so the old words are never
@@ -231,7 +239,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
   }, [leaving])
 
   // The step's own ways on, in the footer's fixed places.
-  const skipStep = step === 'agents' ? next : conductor.skip
+  const skipStep = step === 'agents' ? next : last.skip
   const primary =
     step === 'agents'
       ? {
@@ -244,7 +252,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
             next()
           }
         }
-      : conductor.primary
+      : last.primary
   const secondary =
     step === 'agents'
       ? {
@@ -255,7 +263,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
             void check()
           }
         }
-      : conductor.secondary
+      : last.secondary
 
   // Return goes on, Esc skips the step; neither while a button, a field or the
   // install question has the keys (a focused button takes Return itself).
@@ -286,6 +294,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
 
   const body = (k: BodyKey): React.JSX.Element => {
     if (k === 'conductor') return conductor.body
+    if (k === 'phone') return phone.body
     if (k === 'checking')
       return (
         <div className="ob-text onboarding-waiting-in" aria-busy="true">
@@ -442,7 +451,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     )
   }
 
-  const index = step === 'agents' ? 0 : 1
+  const index = step === 'agents' ? 0 : step === 'conductor' ? 1 : total - 1
 
   // The footer's buttons stay the same elements from step to step, so the one just
   // pressed would keep the focus and a second Return would press the next step's
@@ -462,7 +471,12 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
       >
         <header className="ob-head">
           <span className="ob-step" data-testid="onboarding-step">
-            Step {index + 1} of 2 · {step === 'agents' ? 'Your agents' : 'The Conductor'}
+            Step {index + 1} of {total} ·{' '}
+            {step === 'agents'
+              ? 'Your agents'
+              : step === 'conductor'
+                ? 'The Conductor'
+                : 'Your phone'}
           </span>
           <button className="ob-skip-all" onClick={onDone} data-testid="onboarding-skip-all">
             Skip setup
@@ -472,7 +486,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
         <div className="ob-main">
           {/* The same picture on every step: a step only lights up its own part of it. */}
           <OnboardingExample
-            focus={step === 'conductor' ? 'conductor' : 'agents'}
+            focus={step === 'agents' ? 'agents' : 'conductor'}
             connected={
               env
                 ? (Object.fromEntries(
@@ -502,8 +516,9 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
 
         <footer className="ob-foot">
           <div className="ob-dots" aria-hidden="true">
-            <i className={index === 0 ? 'on' : ''} />
-            <i className={index === 1 ? 'on' : ''} />
+            {Array.from({ length: total }, (_, i) => (
+              <i key={i} className={index === i ? 'on' : ''} />
+            ))}
           </div>
           <button className="ob-quiet" onClick={skipStep} data-testid="onboarding-skip">
             Skip
