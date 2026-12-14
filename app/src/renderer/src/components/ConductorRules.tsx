@@ -10,6 +10,8 @@ import {
 import { askRemoveConductor } from '../lib/remove-conductor'
 import { openConductor } from '../lib/open-conductor'
 import { RowMenu } from './ConductorProjects'
+import { ProjectTile } from './ProjectIcon'
+import { useProjectIcon } from '../hooks/useProjectIcon'
 import '../assets/conductor-rules.css'
 import './conductor-projects.css'
 
@@ -28,7 +30,9 @@ export function ConductorRules({
   onOpen?: () => void
 }): React.JSX.Element {
   const [rules, setRules] = useState<ConductorRule[] | null>(null)
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
+  const [projects, setProjects] = useState<
+    { id: string; name: string; path: string; kind: string }[]
+  >([])
   const [overview, setOverview] = useState<{ workspaceId: string; total: number }[] | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const [undo, setUndo] = useState<ConductorRule | null>(null)
@@ -40,7 +44,11 @@ export function ConductorRules({
       window.cove.storeTree(),
       window.cove.conductorOverview().catch(() => [])
     ])
-    setProjects(tree.flatMap((g) => g.workspaces).map((w) => ({ id: w.id, name: w.name })))
+    setProjects(
+      tree
+        .flatMap((g) => g.workspaces)
+        .map((w) => ({ id: w.id, name: w.name, path: w.path, kind: w.kind }))
+    )
     setOverview(ov.map(({ workspaceId, total }) => ({ workspaceId, total })))
     setRules(all)
   }, [])
@@ -113,6 +121,7 @@ export function ConductorRules({
                   title={r.name}
                   onClick={() => setPicked(r.id)}
                 >
+                  <Tile p={projects.find((p) => p.id === r.id)} className="cprj-tile" />
                   <span className="cprj-name">{r.name}</span>
                   <span className="cprj-count">{r.total === null ? '–' : r.total}</span>
                 </button>
@@ -124,6 +133,7 @@ export function ConductorRules({
         <div className="cset-main">
           {sel && (
             <div className="crules-proj-head">
+              <Tile p={projects.find((p) => p.id === sel.id)} className="crules-proj-tile" />
               <div className="crules-head-text">
                 <span className="crules-proj-name">{sel.name}</span>
                 <span className="crules-group-note">
@@ -203,6 +213,18 @@ export function ConductorRules({
       )}
     </div>
   )
+}
+
+/** The project's own icon, the same tile the sidebar draws. */
+function Tile({
+  p,
+  className
+}: {
+  p?: { id: string; path: string; kind: string }
+  className: string
+}): React.JSX.Element {
+  const icon = useProjectIcon(p?.id ?? '', p?.path ?? '', p?.kind ?? 'none')
+  return <ProjectTile icon={icon} kind={p?.kind ?? ''} className={className} />
 }
 
 function ListHead({ title, note }: { title: string; note: string }): React.JSX.Element {

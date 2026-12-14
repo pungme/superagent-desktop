@@ -269,7 +269,7 @@
 .crules-proj-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 12px;
   min-height: 40px;
 }
@@ -290,6 +290,7 @@
 }
 .crules-head-actions {
   flex: none;
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 6px;

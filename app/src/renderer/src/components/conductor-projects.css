@@ -145,3 +145,21 @@
     padding: 5px 12px;
   }
 }
+
+/* Each Conductor's project icon, the sidebar's tile, small. */
+.project-tile.cprj-tile {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.project-tile.cprj-tile svg {
+  width: 11px;
+  height: 11px;
+}
+.project-tile.crules-proj-tile {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
