@@ -29,6 +29,16 @@ import {
 } from './computer-pause'
 import { startKeyWatch, stopKeyWatch, keyWatchState } from './keywatch'
 import { within } from './promise-timeout'
+import {
+  OVERLAY_MAX_SHAPES,
+  SPEED_FACTOR,
+  overlayArgs,
+  parseColor,
+  parseSpeed,
+  type CursorSpeed,
+  type OverlayColor,
+  type OverlaySpec
+} from '../shared/computer-overlay'
 import { WATCH_SIZE, addPhase, noteSettled, phase, ringLead, settleScreen } from './computer-timing'
 import type { AgentImage } from './agent-backend'
 import {
@@ -192,6 +202,125 @@ export function stepByStep(): boolean {
   return stepsNow
 }
 
+const SPEED_KEY = 'computer.cursorSpeed'
+let speedNow: CursorSpeed | null = null
+/** How fast the pointer glides, and how long a ring is up before it moves: slow, normal or fast. */
+export function cursorSpeed(): CursorSpeed {
+  if (speedNow === null) {
+    const v = settingGet(SPEED_KEY)
+    if (v === undefined) return 'normal'
+    speedNow = parseSpeed(v)
+  }
+  return speedNow
+}
+
+const COLOR_KEY = 'computer.overlayColor'
+let colorNow: OverlayColor | null = null
+/** The colour of what is drawn on the screen for the person. */
+export function overlayColor(): OverlayColor {
+  if (colorNow === null) {
+    const v = settingGet(COLOR_KEY)
+    if (v === undefined) return 'blue'
+    colorNow = parseColor(v)
+  }
+  return colorNow
+}
+
+/** Shapes up on screen right now, so Stop can take them down. */
+const overlays = new Set<ChildProcess>()
+/** What was last drawn, for a test to read. */
+export const overlayShown: OverlaySpec[] = []
+
+/** Take every shape off the screen. */
+export function clearOverlays(): void {
+  for (const c of [...overlays]) c.kill('SIGKILL')
+  overlays.clear()
+}
+
+export type ShowRequest = Omit<OverlaySpec, 'color' | 'x' | 'y'> & {
+  /** Points on the latest screenshot (as for a click). */
+  x?: number
+  y?: number
+  toX?: number
+  toY?: number
+  /** Instead of points: a control of the window in front, by (part of) its name. */
+  control?: string
+}
+
+/**
+ * Draw a shape for the person: where the agent is looking, or what it means
+ * ("this one"). It is the helper's own window: no clicks, no focus, not in a
+ * screenshot, with a "Superagent" tag on it so it is never taken for an app's.
+ * It only draws; nothing is pressed. Returns what was drawn, in words.
+ */
+export async function showOverlay(owner: string, req: ShowRequest): Promise<string> {
+  if (!hasConsent(owner))
+    throw new Error('The user has not allowed this conversation to use the Mac. Ask again through the tool.')
+  // Not over a password manager, the lock screen or Superagent's own windows.
+  const front = await frontApp()
+  const no = offLimitsMessage(front)
+  if (no) throw new Error(no)
+  let spec: OverlaySpec
+  if (req.control) {
+    await mayActByName(owner)
+    const { ok, out, error } = await cuse(['ax', '160'])
+    if (!ok && error) throw new Error(error)
+    const want = req.control.toLowerCase()
+    const c = ((Array.isArray(out.elements) ? out.elements : []) as UiControl[]).find(
+      (e) => e && typeof e.label === 'string' && e.label.toLowerCase().includes(want) && e.w > 0 && e.h > 0
+    )
+    if (!c) throw new Error(`No control named "${req.control}" in the window in front. Read its controls first.`)
+    const pad = 6
+    const color = overlayColor()
+    spec =
+      req.kind === 'circle'
+        ? { ...req, color, x: c.x + c.w / 2, y: c.y + c.h / 2, w: Math.max(c.w, c.h) / 2 + pad }
+        : req.kind === 'arrow'
+          ? { ...req, color, x: c.x + c.w / 2 - 90, y: c.y + c.h + 60, x2: c.x + c.w / 2, y2: c.y + c.h + 4 }
+          : req.kind === 'text'
+            ? { ...req, color, x: c.x + c.w / 2, y: c.y + c.h + 22 }
+            : { ...req, color, x: c.x - pad, y: c.y - pad, w: c.w + 2 * pad, h: c.h + 2 * pad }
+  } else {
+    const shot = lastShot.get(owner)
+    if (!shot) throw new Error('Take a computer_screenshot first: points are measured on it.')
+    const at = (x: number | undefined, y: number | undefined): { x: number; y: number } => {
+      const p = x === undefined || y === undefined ? null : toScreenPoint(shot, x, y)
+      if (!p) throw new Error(`That point is outside the screenshot, which is ${shot.width}×${shot.height}.`)
+      return p
+    }
+    const p = at(req.x, req.y)
+    const k = shot.area.width / shot.width
+    spec = { ...req, color: overlayColor(), x: p.x, y: p.y }
+    if (req.kind === 'arrow') {
+      const q = at(req.toX, req.toY)
+      spec.x2 = q.x
+      spec.y2 = q.y
+    }
+    // Sizes are in screenshot pixels too.
+    if (req.w) spec.w = req.w * k
+    if (req.h) spec.h = req.h * k
+  }
+  const args = overlayArgs(spec)
+  if (typeof args === 'string') throw new Error(args)
+  if (overlays.size >= OVERLAY_MAX_SHAPES)
+    throw new Error('Too many shapes are up already. Wait for them to go, or ask for fewer.')
+  touchConsent(owner)
+  overlayShown.push(spec)
+  if (overlayShown.length > 50) overlayShown.shift()
+  const bin = process.env.COVE_USER_DATA ? null : ringPath()
+  if (bin) {
+    try {
+      const child: ChildProcess = execFile(bin, args, { timeout: 20_000 }, () => {
+        overlays.delete(child)
+      })
+      overlays.add(child)
+    } catch {
+      // nothing drawn; the agent can still say it in words
+    }
+  }
+  return `${spec.kind}${spec.text ? ` "${spec.text}"` : ''} shown for ${Math.round(spec.ms / 100) / 10} s`
+}
+
 /** When the last ring went up, per run of pointer actions: a following one needs a shorter lead. */
 let lastRingAt: number | undefined
 /** What was last announced, for a test to read. */
@@ -215,7 +344,7 @@ async function announce(x: number, y: number, label: string): Promise<void> {
   } catch {
     return
   }
-  const lead = ringLead(lastRingAt, Date.now())
+  const lead = Math.round(ringLead(lastRingAt, Date.now()) * SPEED_FACTOR[cursorSpeed()])
   lastRingAt = Date.now()
   await phase('ring', () => leadWatch(lead))
 }
@@ -268,7 +397,7 @@ function cuse(
   if (aim && /^ax(press|set|menu)?$/.test(args[0])) args = ['--pid', aim, ...args]
   return new Promise((resolve) => {
     let child: ChildProcess | undefined = undefined
-    child = execFile(bin, args, { timeout: 20_000 }, (err, stdout) => {
+    child = execFile(bin, args, { timeout: 20_000, env: { ...process.env, CUSE_SPEED: cursorSpeed() } }, (err, stdout) => {
       if (child) track.delete(child)
       let out: Record<string, unknown> = {}
       try {
@@ -302,6 +431,10 @@ export interface ComputerStatus {
   stopKeyRefused: boolean
   /** A ring is shown where an action is about to happen. */
   ring: boolean
+  /** How fast the pointer glides: slow, normal, fast. */
+  cursorSpeed?: CursorSpeed
+  /** The colour of what is drawn on the screen for the person. */
+  overlayColor?: OverlayColor
   /** A question asked at the dot carries a picture of the screen as it was then. */
   glance: boolean
   /** A picture shows only the apps the user allowed; the rest is covered. */
@@ -333,6 +466,8 @@ export function computerStatus(): ComputerStatus {
     helper: cusePath() !== null,
     stopKeyRefused: stopRefused,
     ring: ringEnabled(),
+    cursorSpeed: cursorSpeed(),
+    overlayColor: overlayColor(),
     glance: dotGlance(),
     focused: focusedView(),
     steps: stepByStep(),
@@ -1514,6 +1649,8 @@ export function stopComputerUse(): string[] {
   for (const child of [...running, ...remoteRunning]) child.kill('SIGKILL')
   running.clear()
   remoteRunning.clear()
+  // Whatever was drawn for the person goes with it.
+  clearOverlays()
   allowed.clear()
   grantedAt.clear()
   actionsDone.clear()
@@ -2293,6 +2430,16 @@ export function registerComputerUseIpc(): void {
   })
   ipcMain.handle('computer:undeny', (_e, id: string) => {
     undenyApp(String(id))
+    return computerStatus()
+  })
+  ipcMain.handle('computer:set-speed', (_e, v: string) => {
+    speedNow = parseSpeed(v)
+    settingSet(SPEED_KEY, speedNow)
+    return computerStatus()
+  })
+  ipcMain.handle('computer:set-overlay-color', (_e, v: string) => {
+    colorNow = parseColor(v)
+    settingSet(COLOR_KEY, colorNow)
     return computerStatus()
   })
   ipcMain.handle('computer:set-ring', (_e, on: boolean) => {

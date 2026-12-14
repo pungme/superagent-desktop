@@ -211,6 +211,10 @@ export interface ComputerStatus {
   stopKeyRefused?: boolean
   /** A ring is shown where an action is about to happen. */
   ring?: boolean
+  /** How fast the pointer glides: slow, normal or fast. */
+  cursorSpeed?: 'slow' | 'normal' | 'fast'
+  /** The colour of what is drawn on the screen for the person. */
+  overlayColor?: string
   /** A question asked at the dot carries a picture of the screen as it was then. */
   glance?: boolean
   focused?: boolean
@@ -1398,6 +1402,8 @@ export interface CoveApi {
   computerDenyPick: () => Promise<ComputerStatus>
   computerUndeny: (id: string) => Promise<ComputerStatus>
   setComputerRing: (on: boolean) => Promise<ComputerStatus>
+  setComputerSpeed: (speed: 'slow' | 'normal' | 'fast') => Promise<ComputerStatus>
+  setComputerOverlayColor: (color: string) => Promise<ComputerStatus>
   setComputerGlance: (on: boolean) => Promise<ComputerStatus>
   setComputerFocused: (on: boolean) => Promise<ComputerStatus>
   setComputerSteps: (on: boolean) => Promise<ComputerStatus>
@@ -2562,6 +2568,8 @@ const cove: CoveApi = {
   computerDenyPick: () => ipcRenderer.invoke('computer:deny-pick'),
   computerUndeny: (id) => ipcRenderer.invoke('computer:undeny', id),
   setComputerRing: (on) => ipcRenderer.invoke('computer:set-ring', on),
+  setComputerSpeed: (speed) => ipcRenderer.invoke('computer:set-speed', speed),
+  setComputerOverlayColor: (color) => ipcRenderer.invoke('computer:set-overlay-color', color),
   setComputerGlance: (on) => ipcRenderer.invoke('computer:set-glance', on),
   setComputerFocused: (on) => ipcRenderer.invoke('computer:set-focused', on),
   setComputerSteps: (on) => ipcRenderer.invoke('computer:set-steps', on),

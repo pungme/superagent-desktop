@@ -45,6 +45,7 @@ import {
   windowPicture,
   waitForControlBehind,
   frontApp,
+  showOverlay,
   giveBack,
   notBehindById,
   type BehindApp
@@ -158,7 +159,8 @@ export const COMPUTER_TOOL_NAMES = [
   'computer_clipboard_read',
   'computer_clipboard_write',
   'computer_window_screenshot',
-  'computer_do'
+  'computer_do',
+  'computer_show'
 ] as const
 
 /**
@@ -1084,6 +1086,50 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
         return said_(after ? `${summary}\n${uiDelta(before, after)}` : summary)
       } catch (e) {
         return said_(`${summary} (${(e as Error).message})`)
+      }
+    }
+  )
+
+  server.registerTool(
+    'computer_show',
+    {
+      description:
+        'Draw on the screen FOR THE PERSON: a circle, box, arrow or note, tagged "Superagent", for a few seconds. Use it to show where you are looking, what you mean ("this one") or what to do next, and in teach mode: when the person asks "show me how" or "where is it", circle or arrow the control instead of clicking it, and say the step in text. It takes no clicks and no focus, is not in your screenshots, and goes away on its own, on Stop and when the session ends. It presses nothing. Give a point (x, y on the latest screenshot; w, h for a box or radius w for a circle; toX, toY for an arrow) or control: part of a control\'s name in the window in front (a circle, box, arrow or note is placed on it from its real position).',
+      inputSchema: {
+        kind: z.enum(['circle', 'box', 'arrow', 'text']),
+        x: z.number().optional().describe('Pixels from the left of the screenshot.'),
+        y: z.number().optional().describe('Pixels from the top of the screenshot.'),
+        w: z.number().optional().describe('Box width, or a circle\'s radius, in screenshot pixels.'),
+        h: z.number().optional().describe('Box height, in screenshot pixels.'),
+        toX: z.number().optional().describe('Arrow head, from the left of the screenshot.'),
+        toY: z.number().optional().describe('Arrow head, from the top of the screenshot.'),
+        control: z.string().max(200).optional().describe('Name (or part of it) of a control in the window in front.'),
+        text: z.string().max(200).optional().describe('A few words shown with it (a short reply, "Click Save").'),
+        ms: z.number().min(500).max(15000).optional().describe('How long it stays; 4000 by default.')
+      }
+    },
+    async ({ kind, x, y, w, h, toX, toY, control, text, ms }) => {
+      const no = await gate()
+      if (no) return failed(no)
+      try {
+        const said = await showOverlay(owner, {
+          kind,
+          x,
+          y,
+          w,
+          h,
+          x2: undefined,
+          y2: undefined,
+          toX,
+          toY,
+          control,
+          text: text ?? '',
+          ms: ms ?? 4000
+        })
+        note(`Showed a ${kind} on screen`)
+        return said_(`Showed a ${said}. Nothing was clicked.`)
+      } catch (e) {
+        return failed((e as Error).message)
       }
     }
   )

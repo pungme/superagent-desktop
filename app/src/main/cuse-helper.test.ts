@@ -17,7 +17,27 @@ const run = (...args: string[]): Record<string, unknown> => {
   }
 }
 
+/** The waits of a move, as the helper counts them in --dry (nothing is waited), at a cursor speed. */
+const msAt = (speed: string, ...args: string[]): number => {
+  const out = execFileSync(bin, ['--dry', ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, CUSE_SPEED: speed }
+  })
+  return Number(JSON.parse(out).ms)
+}
+
 describe.skipIf(!existsSync(bin))('cuse, the hands of computer use', () => {
+  it('cursor speed: an 800 px drag takes 1.5 s or more at slow and under 0.3 s at fast', () => {
+    const drag = ['drag', '100', '100', '900', '100']
+    const slow = msAt('slow', ...drag)
+    const normal = msAt('normal', ...drag)
+    const fast = msAt('fast', ...drag)
+    expect(slow).toBeGreaterThanOrEqual(1500)
+    expect(fast).toBeLessThan(300)
+    expect(fast).toBeLessThan(normal)
+    expect(normal).toBeLessThan(slow)
+    expect(msAt('whatever', ...drag)).toBe(normal)
+  })
   it('takes modifiers and one key', () => {
     // 21 is the "4" key; the flags are command and shift.
     expect(run('key', 'cmd+shift+4')).toEqual({ ok: true, key: 21, flags: 0x100000 | 0x20000 })
@@ -30,9 +50,9 @@ describe.skipIf(!existsSync(bin))('cuse, the hands of computer use', () => {
   })
   it('accepts each action with its arguments, and says when one is short', () => {
     expect(run('click', '10', '20', 'right', '2')).toEqual({ ok: true })
-    expect(run('drag', '1', '2', '3', '4')).toEqual({ ok: true })
+    expect(run('drag', '1', '2', '3', '4')).toMatchObject({ ok: true })
     expect(run('scroll', '5', '5', '0', '-3')).toEqual({ ok: true })
-    expect(run('move', '5', '5')).toEqual({ ok: true })
+    expect(run('move', '5', '5')).toMatchObject({ ok: true })
     expect(run('click', '10')).toMatchObject({ ok: false })
     expect(run('click', '1', '2', 'left', '9')).toMatchObject({ ok: false })
     expect(run('click', '1', '2', 'sideways')).toMatchObject({ ok: false })

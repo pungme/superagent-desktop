@@ -293,7 +293,7 @@ const COMPUTER_PROMPT =
   'computer_press, computer_fill and computer_menu answer with what changed, as text, not a picture. Do several steps in ONE call with ' +
   'computer_do (up to 8: open_app, key, type, press, fill, menu, wait; a click by point only as the first step), which looks once at the end; ' +
   'it stops at a step that is refused, asked about or fails, and says which. Take a screenshot only when the UI does not say enough. Also computer_zoom enlarges a region to read small text, computer_wait waits a fixed time and computer_wait_for waits until a named control appears or goes, and ' +
-  'computer_windows says which apps are showing. ' +
+  'computer_windows says which apps are showing. computer_show draws a circle, box, arrow or note on the screen for the person (tagged Superagent, takes no clicks, not in your screenshots): use it to show what you mean, and when they ask "show me how" or "where is it" circle the control instead of clicking it and say the step. ' +
   'To work in an app while the user goes on using the Mac, work from behind: give its name as app to ' +
   'computer_read_ui, computer_press, computer_fill, computer_menu and computer_wait_for, see its window with ' +
   'computer_window_screenshot, and open one behind with computer_open_mac_app and background: true. Nothing ' +

@@ -2443,6 +2443,45 @@ export function Settings({
               )}
               {computer.enabled && (
                 <Row
+                  title="Cursor speed"
+                  desc="Slow lets you follow the pointer and the ring before it acts; fast hurries both."
+                >
+                  <select
+                    className="settings-select"
+                    aria-label="Cursor speed"
+                    value={computer.cursorSpeed ?? 'normal'}
+                    onChange={(e) =>
+                      void window.cove
+                        .setComputerSpeed(e.target.value as 'slow' | 'normal' | 'fast')
+                        .then(setComputer)
+                    }
+                  >
+                    <option value="slow">Slow</option>
+                    <option value="normal">Normal</option>
+                    <option value="fast">Fast</option>
+                  </select>
+                </Row>
+              )}
+              {computer.enabled && (
+                <Row
+                  title="Colour of what it draws on your screen"
+                  desc="Circles, boxes, arrows and notes the agent draws to show you something. Always tagged Superagent, and they never take a click."
+                >
+                  <select
+                    className="settings-select"
+                    aria-label="Overlay colour"
+                    value={computer.overlayColor ?? 'blue'}
+                    onChange={(e) => void window.cove.setComputerOverlayColor(e.target.value).then(setComputer)}
+                  >
+                    <option value="blue">Blue</option>
+                    <option value="green">Green</option>
+                    <option value="orange">Orange</option>
+                    <option value="pink">Pink</option>
+                  </select>
+                </Row>
+              )}
+              {computer.enabled && (
+                <Row
                   title="Let the dot see the screen when you ask"
                   desc="A question typed at the dot carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
                 >

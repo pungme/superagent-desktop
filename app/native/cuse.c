@@ -65,7 +65,14 @@ static void post(CGEventRef e) {
   CFRelease(e);
 }
 
+/* Cursor speed: CUSE_SPEED=slow|normal|fast stretches or shrinks every wait of a
+   pointer move, so a person can follow it, or it can hurry. "slept" is what the
+   waits add up to; --dry reports it, without waiting, so a test can read it. */
+static double pace = 1.0;
+static long slept = 0;
 static void nap(int ms) {
+  ms = (int)(ms * pace + 0.5);
+  slept += ms;
   if (!dry) usleep(ms * 1000);
 }
 
@@ -771,6 +778,9 @@ static int fail(const char *why) {
 int main(int argc, char **argv) {
   int a = 1;
   if (argc > 1 && !strcmp(argv[1], "--dry")) { dry = 1; a = 2; }
+  { const char *sp = getenv("CUSE_SPEED");
+    if (sp && !strcmp(sp, "slow")) pace = 6.0;
+    else if (sp && !strcmp(sp, "fast")) pace = 0.15; }
   if (argc > a + 1 && !strcmp(argv[a], "--pid")) { ax_pid = atoi(argv[a + 1]); a += 2; }
   if (argc <= a) return fail("no action");
   const char *act = argv[a];
@@ -891,7 +901,7 @@ int main(int argc, char **argv) {
   if (!strcmp(act, "move")) {
     if (left < 2) return fail("move X Y");
     glide(CGPointMake(atof(v[0]), atof(v[1])));
-    printf("{\"ok\":true}\n");
+    printf("{\"ok\":true,\"ms\":%ld}\n", slept);
     return 0;
   }
   if (!strcmp(act, "click")) {
@@ -933,7 +943,7 @@ int main(int argc, char **argv) {
     }
     nap(90);
     mouse(kCGEventLeftMouseUp, to, kCGMouseButtonLeft, 1);
-    printf("{\"ok\":true}\n");
+    printf("{\"ok\":true,\"ms\":%ld}\n", slept);
     return 0;
   }
   if (!strcmp(act, "scroll")) {
