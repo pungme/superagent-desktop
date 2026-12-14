@@ -48,6 +48,8 @@ export const APP_SHORTCUTS: readonly { id: string; label: string; accelerator: s
   },
   { id: 'next-tile', label: 'Next window in a split', accelerator: 'CmdOrCtrl+Shift+]' },
   { id: 'prev-tile', label: 'Previous window in a split', accelerator: 'CmdOrCtrl+Shift+[' },
+  { id: 'agent-full', label: 'Open the agent as a full chat', accelerator: 'CmdOrCtrl+Shift+O' },
+  { id: 'agent-keep', label: 'Keep the agent going until done', accelerator: 'Alt+CmdOrCtrl+K' },
   { id: 'conductor', label: "Open this project's Conductor", accelerator: 'CmdOrCtrl+Shift+C' },
   { id: 'prev-conductor', label: "Previous project's Conductor", accelerator: 'Alt+CmdOrCtrl+Up' },
   { id: 'next-conductor', label: "Next project's Conductor", accelerator: 'Alt+CmdOrCtrl+Down' },

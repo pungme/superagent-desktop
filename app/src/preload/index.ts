@@ -2421,6 +2421,8 @@ const cove: CoveApi = {
       'menu:find',
       'menu:toggle-agents',
       'menu:conductor',
+      'menu:agent-full',
+      'menu:agent-keep',
       'menu:conductor-prev',
       'menu:conductor-next',
       'menu:conductor-move-up',

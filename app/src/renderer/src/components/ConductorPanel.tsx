@@ -698,6 +698,23 @@ export function ConductorPanel({
     if (id && known) switchTo(id)
     else if (shown[0]) switchTo(shown[0])
   }, [switchTo, shownOrder])
+  // ⌘⇧O / ⌥⌘K (Go menu): the opened agent's two header buttons, from the keyboard.
+  useEffect(() => {
+    const here = (): boolean => !!inspecting && (rootRef.current?.getClientRects().length ?? 0) > 0
+    const full = (): void => {
+      if (here()) open(inspecting!)
+    }
+    const keep = (): void => {
+      const s = here() ? state?.sessions.find((x) => x.chatId === inspecting) : undefined
+      if (s) void window.cove.conductorSetKeepUntilDone(workspaceId, s.chatId, !s.keepUntilDone)
+    }
+    window.addEventListener('cove:agent-full', full)
+    window.addEventListener('cove:agent-keep', keep)
+    return () => {
+      window.removeEventListener('cove:agent-full', full)
+      window.removeEventListener('cove:agent-keep', keep)
+    }
+  }, [inspecting, state, workspaceId])
   useEffect(() => {
     const live = (): boolean => {
       const root = rootRef.current

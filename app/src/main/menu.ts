@@ -253,6 +253,18 @@ export function buildMenu(): void {
           click: () => send('menu:agents-forward')
         },
         { type: 'separator' },
+        // The opened agent's two header buttons (answered by the Conductor's list: only an opened agent has them).
+        {
+          label: 'Open Agent as Full Chat',
+          accelerator: 'CmdOrCtrl+Shift+O',
+          click: () => send('menu:agent-full')
+        },
+        {
+          label: 'Keep Agent Going Until Done',
+          accelerator: 'Alt+CmdOrCtrl+K',
+          click: () => send('menu:agent-keep')
+        },
+        { type: 'separator' },
         {
           label: 'Newest Question for You',
           accelerator: 'CmdOrCtrl+Shift+I',

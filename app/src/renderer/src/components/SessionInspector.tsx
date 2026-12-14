@@ -211,12 +211,15 @@ export function SessionInspector({
                   onClick={() =>
                     void window.cove.conductorSetKeepUntilDone(workspaceId, session.chatId, !session.keepUntilDone)
                   }
-                  title={
+                  data-keytip={session.keepUntilDone ? 'Keeping it going until done' : 'Keep going until done'}
+                  data-keytip-keys="⌥⌘K"
+                  data-keytip-hint={
                     session.keepUntilDone
-                      ? 'Keeping it going until done. Click to switch off'
-                      : 'Keep going until done: send it on whenever it stops without DONE'
+                      ? 'It is sent on whenever it stops without DONE. Press to switch off'
+                      : 'Send it on whenever it stops without DONE. It never answers a question for you'
                   }
                   aria-label="Keep going until done"
+                  aria-keyshortcuts="Alt+Meta+K"
                   aria-pressed={!!session.keepUntilDone}
                   data-testid="conductor-inspector-keep"
                 >
@@ -234,13 +237,22 @@ export function SessionInspector({
                     <path d="M2.5 8h9M8.5 4l4 4-4 4" />
                     <path d="M13.5 3v10" />
                   </svg>
-                  {session.keepUntilDone ? (session.keepRunCount ? `${session.keepRunCount}` : 'On') : null}
+                  <span className="oa-keep-word">
+                    {session.keepUntilDone
+                      ? session.keepRunCount
+                        ? `Keeping going · ${session.keepRunCount}`
+                        : 'Keeping going'
+                      : 'Keep going'}
+                  </span>
                 </button>
                 <button
                   className="oa-full"
                   onClick={onOpenChat}
-                  title="Open as full chat"
+                  data-keytip="Open as full chat"
+                  data-keytip-keys="⌘⇧O"
+                  data-keytip-hint="The whole chat, with its browser and files"
                   aria-label="Open as full chat"
+                  aria-keyshortcuts="Meta+Shift+O"
                   data-testid="conductor-inspector-full"
                 >
                   <svg

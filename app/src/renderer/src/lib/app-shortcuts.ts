@@ -195,6 +195,10 @@ export function useAppShortcuts(opts: {
             return toggleAgentsColumn()
           case 'conductor':
             return void openThisConductor(o.startConductor)
+          case 'agent-full':
+          case 'agent-keep':
+            // Answered by the Conductor's list, where an agent is open.
+            return void window.dispatchEvent(new CustomEvent(`cove:${action}`))
           case 'conductor-prev':
             return void stepConductor(-1)
           case 'conductor-next':

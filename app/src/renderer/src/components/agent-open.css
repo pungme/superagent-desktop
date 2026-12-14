@@ -719,6 +719,9 @@
   outline: 2px solid var(--accent, #5b8def);
   outline-offset: 1px;
 }
+.oa-narrow .oa-keep-word {
+  display: none;
+}
 .cd-insp-head .oa-keep + .oa-full {
   margin-left: 4px;
 }

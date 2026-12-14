@@ -30,6 +30,8 @@ export const SHORTCUT_SHEET: readonly SheetSection[] = [
     title: 'Conductor',
     items: [
       { keys: [['⌘', '⇧', 'C']], label: "Open this project's Conductor" },
+      { keys: [['⌘', '⇧', 'O']], label: 'Open the agent as a full chat', when: 'with an agent open' },
+      { keys: [['⌥', '⌘', 'K']], label: 'Keep the agent going until done', when: 'with an agent open' },
       {
         keys: [
           ['⌥', '⌘', '↑'],
