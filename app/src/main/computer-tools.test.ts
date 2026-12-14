@@ -35,7 +35,8 @@ const state = vi.hoisted(() => ({
   after: 'ready' as 'ready' | 'restart' | 'timeout',
   relaunched: false,
   sealed: false,
-  frontApp: null as { id: string; name: string } | null
+  frontApp: null as { id: string; name: string } | null,
+  frontFails: false
 }))
 vi.mock('./computer-use', () => ({
   computerUseEnabled: () => state.enabled,
@@ -93,7 +94,10 @@ vi.mock('./computer-use', () => ({
     state.acted.push({ type: 'menu', path })
   },
   riskAt: async () => state.risk,
-  frontApp: async () => state.frontApp,
+  frontApp: async () => {
+    if (state.frontFails) throw new Error('lsappinfo failed')
+    return state.frontApp
+  },
   stepByStep: () => state.steps,
   controlAt: async () => ({ role: 'AXButton', label: state.under }),
   takeZoom: async () => ({ jpeg: Buffer.from('zoomed'), width: 800, height: 400 }),
@@ -812,6 +816,31 @@ describe("the agent's tools for using the Mac", () => {
         await call(c, 'computer_key', { keys: 'meta+return' })
         expect(shown).toHaveLength(6)
         state.frontApp = null
+      })
+    })
+
+    it('fails closed: when the app in front cannot be read, a key that could send gets the countdown', async () => {
+      state.consent = true
+      state.risk = null
+      await withClient(async (c) => {
+        await withUi('cancel')
+        state.frontFails = true
+        for (const keys of ['meta+return', 'cmd+return', 'return', 'meta+shift+d']) {
+          const before = shown.length
+          const r = await call(c, 'computer_key', { keys })
+          expect(r.isError, keys).toBe(true)
+          expect(shown, keys).toHaveLength(before + 1)
+        }
+        const t = await call(c, 'computer_type', { text: 'hi\n' })
+        expect(t.isError).toBe(true)
+        expect(shown).toHaveLength(5)
+        expect(state.acted).toEqual([])
+        // Keys that cannot send are not held up by it.
+        await call(c, 'computer_key', { keys: 'cmd+c' })
+        await call(c, 'computer_type', { text: 'plain' })
+        expect(shown).toHaveLength(5)
+        expect(state.acted).toHaveLength(2)
+        state.frontFails = false
       })
     })
 

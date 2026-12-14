@@ -447,26 +447,25 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       // A shortcut that quits, logs out or deletes is asked about every time,
       // and so is a click on a menu item or button named for the same things.
       // ⌘↩ sends in a mail or chat app: the same countdown as a Send button.
-      const sends = await (async (): Promise<string | null> => {
-        try {
-          return await sendReason()
-        } catch {
-          return null
-        }
-      })()
-      async function sendReason(): Promise<string | null> {
-        if (action.type === 'key') {
-          const k = action.keys
-          // In one spelling first: meta, command and cmd are the same key ("meta+return").
-          const norm = normalKeyCombo(k)
-          const maybe = /(^|\+)(return|d)$/.test(norm)
-          return maybe ? sendShortcutReason(k, (await frontApp())?.id) : null
-        }
-        // Typed text with a line break presses Return: it sends in a chat app.
-        if (action.type === 'type' && /[\r\n]/.test(action.text))
-          return returnSends((await frontApp())?.id) ? SENDS_REASON : null
-        return null
-      }
+      // Whether it could be a send at all, from the key or text alone (meta, command and
+      // cmd are the same key: "meta+return"). Only then is the app in front asked.
+      const couldSend =
+        action.type === 'key'
+          ? /(^|\+)(return|d)$/.test(normalKeyCombo(action.keys))
+          : action.type === 'type' && /[\r\n]/.test(action.text)
+      // Fails closed: when the app in front cannot be read, a key that could send is
+      // treated as a send (the countdown), never waved through.
+      const sends: string | null = !couldSend
+        ? null
+        : await (async (): Promise<string | null> => {
+            try {
+              const id = (await frontApp())?.id
+              if (action.type === 'key') return sendShortcutReason(action.keys, id)
+              return returnSends(id) ? SENDS_REASON : null
+            } catch {
+              return SENDS_REASON
+            }
+          })()
       const shortcut =
         action.type === 'key'
           ? (sends ?? riskyShortcut(action.keys))
