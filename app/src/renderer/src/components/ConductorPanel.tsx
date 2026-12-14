@@ -28,6 +28,8 @@ import {
   groupOf,
   GROUP_LABEL,
   stateLabel,
+  stateLabelShort,
+  shortWhy,
   nudgeChip,
   humanApproval,
   sameLine,
@@ -163,8 +165,19 @@ function slimReason(s: ConductorSession): string | null {
       ? 'No report'
       : w[0].toUpperCase() + w.slice(1)
   }
-  const why = g === 'waiting' || g === 'done' || g === 'ready' ? s.stateWhy?.trim() : ''
+  const why =
+    g === 'waiting' ? shortWhy(s.stateWhy) : g === 'done' || g === 'ready' ? s.stateWhy?.trim() : ''
   return why ? why[0].toUpperCase() + why.slice(1) : null
+}
+
+/**
+ * The progress pill's words: the state's word, and for a wait also why ("Waiting for prod digest
+ * runs 15 Dec…"; 2026-12-14, a Waiting meter said only "Waiting"). The whole reason is its tooltip.
+ */
+function meterWordOf(s: ConductorSession): string {
+  if (s.queued) return 'Queued'
+  if (s.slot?.state === 'waiting') return 'Build slot'
+  return groupOf(s) === 'waiting' ? stateLabelShort(s) : GROUP_LABEL[groupOf(s)]
 }
 
 /** The row as placed (a held card keeps its place), for the Stopped section. */
@@ -1333,13 +1346,7 @@ export function ConductorPanel({
               ) : prog ? (
                 <ProgressPill
                   progress={prog}
-                  word={
-                    s.queued
-                      ? 'Queued'
-                      : s.slot?.state === 'waiting'
-                        ? 'Build slot'
-                        : GROUP_LABEL[grp]
-                  }
+                  word={meterWordOf(s)}
                   group={grp}
                   title={stateLabel(s)}
                 />
@@ -1353,7 +1360,7 @@ export function ConductorPanel({
                   {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
                   <span className="cr-pill-t">
                     {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
-                      ? stateLabel(s)
+                      ? stateLabelShort(s)
                       : GROUP_LABEL[grp]}
                   </span>
                 </span>
@@ -1368,7 +1375,7 @@ export function ConductorPanel({
               title={slotPill(s) ?? stateLabel(s)}
             >
               {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
-                ? stateLabel(s)
+                ? stateLabelShort(s)
                 : GROUP_LABEL[grp]}
             </span>
             {(line || del) && (
@@ -1508,17 +1515,13 @@ export function ConductorPanel({
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
     const pillWords =
       groupWord ??
-      (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabel(s)))
+      (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabelShort(s)))
     // An open card's pill is its progress meter (2026-12-01): one width on every card, so every
     // card's progress sits at the same place, whatever the title or the state's words. It says the
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
     // in the background moves to the green count after the title (or the chips under the summary).
     const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
-    const meterWord = s.queued
-      ? 'Queued'
-      : s.slot?.state === 'waiting'
-        ? 'Build slot'
-        : GROUP_LABEL[groupOf(s)]
+    const meterWord = meterWordOf(s)
     const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
     const hasChips =
       !!nudge ||
@@ -1586,7 +1589,7 @@ export function ConductorPanel({
                 title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
               >
                 <i />
-                {meterWord}
+                <span className="hpk-pill-t">{meterWord}</span>
               </span>
             </div>
             {(doing || fallback) && (
@@ -1669,6 +1672,7 @@ export function ConductorPanel({
                 <ProgressPill
                   progress={meter}
                   word={meterWord}
+                  reason={groupOf(s) === 'waiting' ? slimReason(s) : null}
                   group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
                   title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
                 />

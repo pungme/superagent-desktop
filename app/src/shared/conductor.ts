@@ -1137,6 +1137,40 @@ export function groupOf(s: Pick<ConductorSession, 'status' | 'state'>): SessionG
   return stateOf(s)
 }
 
+/** Longest reason a card shows; the whole one is its tooltip. */
+const SHORT_WHY_MAX = 44
+
+/**
+ * A wait's reason in a short plain form (2026-12-14, "it should also say why it is in waiting
+ * state?"): no parentheses, only its first clause, at most ~44 characters cut on a word.
+ * "Prod digest runs 15 Dec 07:09 + 08:09 UTC (system clock still 14 Dec…)" → "Prod digest runs
+ * 15 Dec 07:09 + 08:09 UTC". Empty when there is nothing to say.
+ */
+export function shortWhy(why?: string): string {
+  let w = (why ?? '').replace(/\s+/g, ' ').trim()
+  // Parentheses hold the detail ("(abc1234 fix: …)", "(system clock …)"); nested ones too.
+  for (let i = 0; i < 3 && /\([^()]*\)/.test(w); i++) w = w.replace(/\s*\([^()]*\)/g, '')
+  w = w.replace(/\s*\([^)]*$/, '')
+  // The first clause: ";", " — ", " - ", or a sentence's end.
+  w = w.split(/\s*;\s*|\s+[—–-]\s+|(?<=[a-z0-9])\.\s+/i)[0].replace(/[.,:\s]+$/, '').trim()
+  if (w.length <= SHORT_WHY_MAX) return w
+  const cut = w.slice(0, SHORT_WHY_MAX + 1)
+  const sp = cut.lastIndexOf(' ')
+  return (sp > 20 ? cut.slice(0, sp) : cut.slice(0, SHORT_WHY_MAX)).replace(/[.,:;+&\s]+$/, '') + '…'
+}
+
+/**
+ * The state as a card shows it, the reason in its short form: "Waiting for prod digest runs 15
+ * Dec…", "Waiting · CI". Every card (open, slim, compact) and the hover peek; `stateLabel` with
+ * the whole reason is the tooltip.
+ */
+export function stateLabelShort(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
+  if (groupOf(s) !== 'waiting') return stateLabel(s)
+  // "on something that already happened: …" says nothing in a short pill; the check line says what.
+  if (/^already happened\b/i.test((s.stateWhy ?? '').trim())) return 'Waiting · already happened'
+  return stateLabel({ ...s, stateWhy: shortWhy(s.stateWhy) })
+}
+
 /** "Waiting for a build slot", "Done · not on main yet", "Needs you": the pill's words. */
 export function stateLabel(s: Pick<ConductorSession, 'status' | 'state' | 'stateWhy'>): string {
   const g = groupOf(s)

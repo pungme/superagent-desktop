@@ -97,7 +97,8 @@ export function ProgressPill({
   progress,
   word,
   group,
-  title
+  title,
+  reason
 }: {
   progress: AgentProgress
   /** The state's one word: Working, Needs you, Waiting. */
@@ -106,6 +107,8 @@ export function ProgressPill({
   group: string
   /** The full state line, before the progress words in the tooltip. */
   title: string
+  /** A wait's short reason alone, shown in place of the word where the column is narrow. */
+  reason?: string | null
 }): React.JSX.Element {
   return (
     <span
@@ -121,6 +124,7 @@ export function ProgressPill({
         style={{ width: `${progress.pct}%` }}
       />
       <span className="cr-meter-w">{word}</span>
+      {reason && <span className="cr-meter-r">{reason}</span>}
       <span className="cr-meter-n" data-testid="agent-progress">
         {progress.pct}%
       </span>

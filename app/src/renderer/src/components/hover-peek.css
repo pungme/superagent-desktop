@@ -79,8 +79,16 @@
   overflow: hidden;
 }
 .hpk-head .cd-pill {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 58%;
   white-space: nowrap;
+}
+/* A wait says why ("Waiting for prod digest runs…"): the title keeps its room, the words end in "…". */
+.hpk-pill-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hpk-sum {
   margin: 7px 0 0;

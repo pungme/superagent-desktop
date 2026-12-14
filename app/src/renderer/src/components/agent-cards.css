@@ -586,6 +586,14 @@
   overflow: hidden;
   font-variant-numeric: tabular-nums;
 }
+/* A wait's meter also says why ("Waiting for prod digest runs 15 Dec… 86%", 2026-12-14): it grows
+   from the one width for its reason, never past half the row, and the words end in "…". */
+.cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter.waiting {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 112px;
+  max-width: min(50%, 300px);
+}
 .cr-meter-fill {
   position: absolute;
   z-index: -1;
@@ -600,6 +608,13 @@
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .cr-meter-w {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-meter-r {
+  display: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -620,7 +635,10 @@
 /* A narrow column (where other pills are only their dot): the meter keeps its number only, one
    width on every card still. */
 @container cdcol (max-width: 400px) {
-  .cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter {
+  .cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter,
+  .cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter.waiting {
+    flex: none;
+    min-width: 0;
     justify-content: flex-end;
     width: 46px;
     height: 17px;
@@ -630,6 +648,19 @@
   }
   .cr-meter-w {
     display: none;
+  }
+  /* A wait keeps why, as its slim row does (the group label above says Waiting): "Prod digest
+     runs 15 Dec… 86%", up to 60% of the row, the title gives way first. */
+  .cd-list .cd-tree.cards:not(.compact) .cr .cr-top > .cr-pill.cr-meter.waiting:has(.cr-meter-r) {
+    flex: 0 1 auto;
+    width: auto;
+    min-width: 46px;
+    max-width: 60%;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .cr-meter.waiting .cr-meter-r {
+    display: inline;
   }
 }
 
