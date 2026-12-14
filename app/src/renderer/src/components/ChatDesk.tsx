@@ -629,7 +629,9 @@ export const ChatDesk = memo(function ChatDesk({
   const browserFirst = useStore((s) => s.browserFirst)
   const setBrowserFirst = useStore((s) => s.setBrowserFirst)
   const overlayCount = useStore((s) => s.overlayCount)
-  const pageOnDesk = browserOpen && !external && !openFilePath && !boardOpen
+  // A project that browses in the user's real browser (Brave, Chrome) shows its live tab on the desk too
+  // (ExternalBrowserPane): the chat floats over that picture just the same.
+  const pageOnDesk = browserOpen && !openFilePath && !boardOpen
   const projectIcon = useProjectIcon(ws.id, ws.path, ws.kind)
   const [ratio, setRatio] = useState(() => {
     const saved = localStorage.getItem(`split:${ws.id}`)
@@ -802,7 +804,7 @@ export const ChatDesk = memo(function ChatDesk({
         // is one), in its bottom-right corner; from below the page's address
         // bar down, so the whole chat never covers it.
         const d = el.getBoundingClientRect()
-        const bar = el.querySelector('.browser-toolbar')?.getBoundingClientRect()
+        const bar = el.querySelector('.browser-toolbar, .external-pane-bar')?.getBoundingClientRect()
         const top = bar && bar.bottom > d.top && bar.bottom < d.bottom ? bar.bottom + 8 : d.top
         const r = { left: d.left, top, width: d.width, height: d.bottom - top }
         if (r.width < 200 || r.height < 160) window.cove.floatPlace(null)

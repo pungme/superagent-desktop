@@ -219,6 +219,35 @@ test('a menu over the desk takes the floating chat down while it is open', async
   await expect.poll(async () => (await floatView())?.visible).toBe(true)
 })
 
+test('the project browses in the real browser (Brave): its live tab fills the desk and the chat floats over it too', async () => {
+  const scope = await window.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('.workspace-view[data-link-ws]:not([style*="none"])')!
+    return `${el.dataset.linkWs}::${el.dataset.desk}`
+  })
+  const pick = (id: string): Promise<void> =>
+    app.evaluate(
+      ({ BrowserWindow }, c) => {
+        BrowserWindow.getAllWindows()[0]?.webContents.send('browsers:changed', c)
+      },
+      { scope, id }
+    )
+  await pick('brave')
+  await expect(window.locator('.external-pane')).toBeVisible()
+  const sw = window.locator('.desk-mode-switch:visible')
+  await expect(sw).toBeVisible()
+  await sw.getByRole('button', { name: 'Side by side' }).click()
+  await expect(window.locator('.split-side-chat.floating')).toHaveCount(0)
+  await sw.getByRole('button', { name: 'Browser first' }).click()
+  await expect(window.locator('.split-side-chat.floating')).toHaveCount(1)
+  await expect(window.locator('.external-pane')).toBeVisible()
+  await expect.poll(async () => (await floatView())?.visible).toBe(true)
+  const v = (await floatView())!
+  const desk = (await window.locator('.split-side.desk').boundingBox())!
+  expect(v.bounds.x + v.bounds.width).toBeGreaterThan(desk.x + desk.width - 40)
+  await sw.getByRole('button', { name: 'Side by side' }).click()
+  await pick('builtin')
+})
+
 test('SHOT: the three layers put together, to look at', async () => {
   test.skip(!process.env.SHOT, 'set SHOT=1 to save pictures')
   const fl = await floatPage()
