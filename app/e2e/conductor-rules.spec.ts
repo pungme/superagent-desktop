@@ -211,6 +211,7 @@ test('conductor rules: set in Settings, changed by the Conductor in chat', async
     await expect(rows).toHaveCount(2)
     // Edit in place.
     await projectList.getByTestId('conductor-rule-text').click()
+    await projectList.getByTestId('conductor-rule-edit-btn').click()
     await projectList.getByTestId('conductor-rule-edit').fill('Answer status in 4 lines max')
     await projectList.getByTestId('conductor-rule-edit').press('Enter')
     await expect(projectList.getByTestId('conductor-rule-text')).toHaveText(
@@ -293,10 +294,12 @@ test('conductor rules: set in Settings, changed by the Conductor in chat', async
 
     // Settings shows it, and follows a change made while it is open.
     await openRules(page)
-    await expect(page.getByTestId('conductor-rule-text').first()).toHaveText(
+    const globalRules = page.locator('.crules-group[data-scope="global"]')
+    await expect(globalRules.getByTestId('conductor-rule-text').first()).toHaveText(
       'Show me screenshots before landing UI changes'
     )
-    await expect(page.locator('.crules-meta').first()).toContainText('Added in chat')
+    await globalRules.getByTestId('conductor-rule-text').first().click()
+    await expect(globalRules.locator('.crules-meta').first()).toContainText('Added in chat')
     const id = now[0].id
     expect(
       await tool('conductor_rules_update', { id, enabled: false }, made.wsId, mainId)

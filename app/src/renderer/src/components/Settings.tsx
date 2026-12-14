@@ -131,7 +131,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
     id: 'conductor',
     label: 'Conductor',
     blurb:
-      'The managers of your projects, the rules they follow, and how finished agents are tidied up.',
+      "Each project's Conductor runs its agents and follows your rules. You can also tell it a rule in chat.",
     keywords: 'rules cleanup finished agents done memory'
   },
   {
@@ -679,10 +679,13 @@ function AgentsPanel({
                   const chip = a.needsAuth
                     ? { kind: 'bad', text: 'Sign-in expired' }
                     : a.blockedReason
-                      ? { kind: 'bad', text: `Access refused · retry ${resetLabel(a.limitedUntil ?? Date.now(), readAt)}` }
+                      ? {
+                          kind: 'bad',
+                          text: `Access refused · retry ${resetLabel(a.limitedUntil ?? Date.now(), readAt)}`
+                        }
                       : a.limitedUntil
-                      ? { kind: 'warn', text: `Out until ${resetLabel(a.limitedUntil, readAt)}` }
-                      : { kind: 'ok', text: 'Active' }
+                        ? { kind: 'warn', text: `Out until ${resetLabel(a.limitedUntil, readAt)}` }
+                        : { kind: 'ok', text: 'Active' }
                   const items: MenuItem[] = [
                     ...(many && idx > 0
                       ? [{ label: 'Use first', onClick: () => void prioritizeFirst(p, a.id) }]
@@ -1361,10 +1364,10 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
   if (on === null) return <></>
   return (
     <>
-      <GroupLabel>Questions from agents</GroupLabel>
+      <GroupLabel>Automation</GroupLabel>
       <Row
         title="Answer simple questions for me"
-        desc="When an agent asks a low-risk question that one of your rules, saved decisions or earlier answers already settles, the Conductor answers it as if you clicked, tells you in one line, and the card says it was answered by the Conductor. Never for releases, merges, deleting, mail, tickets, payments, logins, system settings or permissions. Turn off to answer every question yourself."
+        desc="When your rules or earlier answers already settle an agent's low-risk question, the Conductor answers it and tells you in one line. Never for releases, merges, deleting, mail, tickets, payments, logins or permissions."
       >
         <Toggle
           checked={on}
@@ -2697,21 +2700,10 @@ export function Settings({
 
           {section === 'conductor' && (
             <section className="settings-section settings-conductor">
-              <p className="cset-intro">
-                A Conductor is the manager of one project: it starts agents, checks on them and only
-                comes to you when it needs a decision. A rule is a short sentence a Conductor
-                follows, like &ldquo;always ask before merging&rdquo;. Switch one off to pause it,
-                or click it to edit.
-              </p>
               <ConductorRules activeWorkspaceId={skillsProject?.id} onOpen={onClose} />
               <div className="cset-bottom">
-                <div>
-                  <ConductorSelfAnswerSetting />
-                </div>
-                <div>
-                  <GroupLabel>Finished agents</GroupLabel>
-                  <ConductorCleanupSetting />
-                </div>
+                <ConductorSelfAnswerSetting />
+                <ConductorCleanupSetting />
               </div>
             </section>
           )}

@@ -92,19 +92,6 @@ export function ConductorRules({
 
   return (
     <div className="crules" data-testid="conductor-rules">
-      <div className="crules-safety" data-testid="conductor-rules-safety">
-        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden>
-          <path
-            d="M10 2.5 4 5v4.6c0 3.7 2.6 6.6 6 7.9 3.4-1.3 6-4.2 6-7.9V5l-6-2.5Z"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinejoin="round"
-          />
-          <path d="m7.4 10 1.9 1.9 3.4-3.6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        </svg>
-        <span>{SAFETY_FLOOR_UI}</span>
-      </div>
       {rail.length === 0 && (
         <p className="cprj-empty" data-testid="conductor-projects-empty">
           No project has a Conductor yet. To start one, right-click a project in the sidebar and
@@ -115,7 +102,7 @@ export function ConductorRules({
       <div className={`cset-layout${sel ? '' : ' solo'}`}>
         {rail.length > 0 && (
           <nav className="cset-rail" data-testid="conductor-projects" aria-label="Conductors">
-            <span className="settings-group-label">Your Conductors</span>
+            <span className="cset-rail-label">Conductors</span>
             <div className="cprj">
               {rail.map((r) => (
                 <button
@@ -123,72 +110,82 @@ export function ConductorRules({
                   className={`cprj-row${r.id === sel?.id ? ' active' : ''}`}
                   data-ws={r.id}
                   aria-current={r.id === sel?.id}
+                  title={r.name}
                   onClick={() => setPicked(r.id)}
                 >
                   <span className="cprj-name">{r.name}</span>
-                  <span className="cprj-count">
-                    {r.total === null
-                      ? 'no Conductor'
-                      : `${r.total} ${r.total === 1 ? 'agent' : 'agents'}`}
-                  </span>
+                  <span className="cprj-count">{r.total === null ? '–' : r.total}</span>
                 </button>
               ))}
             </div>
           </nav>
         )}
 
-        <RuleList
-          head={<PaneHead title="Every project" sub="Every Conductor follows these" />}
-          label="every project"
-          scope={GLOBAL_SCOPE}
-          rules={global}
-          examples={none ? EXAMPLE_RULES : undefined}
-          onAct={act}
-          onRemove={remove}
-        />
+        <div className="cset-main">
+          {sel && (
+            <div className="crules-proj-head">
+              <div className="crules-head-text">
+                <span className="crules-proj-name">{sel.name}</span>
+                <span className="crules-group-note">
+                  {sel.total === null
+                    ? 'No Conductor yet. These rules wait until it has one.'
+                    : `${sel.total} ${sel.total === 1 ? 'agent' : 'agents'}`}
+                </span>
+              </div>
+              {sel.total !== null && (
+                <div className="crules-head-actions">
+                  <button
+                    className="cprj-btn"
+                    data-testid="conductor-projects-open"
+                    onClick={() => {
+                      onOpen?.()
+                      void openConductor(sel.id)
+                    }}
+                  >
+                    Open
+                  </button>
+                  <RowMenu name={sel.name} onRemove={() => askRemoveConductor(sel.id)} />
+                </div>
+              )}
+            </div>
+          )}
 
-        {sel && (
+          {sel && (
+            <RuleList
+              key={sel.id}
+              head={<ListHead title="This project" note="Wins over the shared rules" />}
+              label={sel.name}
+              scope={sel.id}
+              rules={inScope(sel.id)}
+              onAct={act}
+              onRemove={remove}
+            />
+          )}
+
           <RuleList
-            key={sel.id}
-            head={
-              <PaneHead
-                title={sel.name}
-                sub={
-                  sel.total === null
-                    ? 'No Conductor. These wait until it has one.'
-                    : 'Only this project. Wins over the rules for every project.'
-                }
-              >
-                {sel.total !== null && (
-                  <>
-                    <button
-                      className="cprj-btn"
-                      data-testid="conductor-projects-open"
-                      onClick={() => {
-                        onOpen?.()
-                        void openConductor(sel.id)
-                      }}
-                    >
-                      Open
-                    </button>
-                    <RowMenu name={sel.name} onRemove={() => askRemoveConductor(sel.id)} />
-                  </>
-                )}
-              </PaneHead>
-            }
-            label={sel.name}
-            scope={sel.id}
-            rules={inScope(sel.id)}
+            head={<ListHead title="Every project" note="All Conductors follow these" />}
+            label="every project"
+            scope={GLOBAL_SCOPE}
+            rules={global}
+            examples={none ? EXAMPLE_RULES : undefined}
             onAct={act}
             onRemove={remove}
           />
-        )}
+        </div>
       </div>
 
-      <p className="crules-foot">
-        You can also just tell a Conductor in its chat: “from now on, always…” or “drop the rule
-        about…”. It changes this list and tells you in one line.
-      </p>
+      <div className="crules-safety" data-testid="conductor-rules-safety">
+        <svg viewBox="0 0 20 20" width="13" height="13" aria-hidden>
+          <path
+            d="M10 2.5 4 5v4.6c0 3.7 2.6 6.6 6 7.9 3.4-1.3 6-4.2 6-7.9V5l-6-2.5Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span>{SAFETY_FLOOR_UI}</span>
+      </div>
 
       {undo && (
         <div className="crules-undo" role="status" data-testid="conductor-rules-undo">
@@ -208,22 +205,11 @@ export function ConductorRules({
   )
 }
 
-function PaneHead({
-  title,
-  sub,
-  children
-}: {
-  title: string
-  sub: string
-  children?: React.ReactNode
-}): React.JSX.Element {
+function ListHead({ title, note }: { title: string; note: string }): React.JSX.Element {
   return (
     <>
-      <div className="crules-head-text">
-        <span className="crules-proj-name">{title}</span>
-        <span className="crules-group-note">{sub}</span>
-      </div>
-      {children && <div className="crules-head-actions">{children}</div>}
+      <span className="crules-list-title">{title}</span>
+      <span className="crules-group-note">{note}</span>
     </>
   )
 }
@@ -369,9 +355,11 @@ function RuleRow({
   onRemove: () => void
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
+  const [open, setOpen] = useState(false)
   const [text, setText] = useState(rule.text)
   const startEdit = (): void => {
     setText(rule.text)
+    setOpen(true)
     setEditing(true)
   }
   const save = (): void => {
@@ -385,7 +373,7 @@ function RuleRow({
   const safety = touchesSafety(rule.text)
   return (
     <div
-      className={`crules-row${rule.enabled ? '' : ' off'}${dragging ? ' dragging' : ''}${over ? ' over' : ''}`}
+      className={`crules-row${rule.enabled ? '' : ' off'}${open ? ' open' : ''}${dragging ? ' dragging' : ''}${over ? ' over' : ''}`}
       data-testid="conductor-rule"
       data-rule-id={rule.id}
       onDragOver={(e) => {
@@ -437,22 +425,28 @@ function RuleRow({
         ) : (
           <button
             className="crules-text"
-            onClick={startEdit}
-            title="Click to edit"
+            onClick={() => setOpen((v) => !v)}
+            aria-expanded={open}
+            title={open ? 'Show less' : 'Show the whole rule'}
             data-testid="conductor-rule-text"
           >
             {rule.text}
           </button>
         )}
-        {(from || safety || !rule.enabled) && !editing && (
+        {open && !editing && (
           <span className="crules-meta">
-            {[
-              !rule.enabled && 'Paused',
-              from,
-              safety && 'Still asks you first for the things above'
-            ]
+            {[!rule.enabled && 'Paused', from, safety && 'Safety asks still apply']
               .filter(Boolean)
-              .join(' · ')}
+              .map((m, i) => (
+                <span key={i}>{m}</span>
+              ))}
+            <button
+              className="crules-edit-btn"
+              onClick={startEdit}
+              data-testid="conductor-rule-edit-btn"
+            >
+              Edit
+            </button>
           </span>
         )}
       </div>

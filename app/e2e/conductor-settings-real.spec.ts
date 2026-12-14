@@ -51,9 +51,13 @@ async function open(data: string): Promise<{ page: Page; close: () => Promise<vo
     w.webContents.setZoomFactor(1)
   })
   await page.reload()
-  await page.waitForSelector('.sidebar', { timeout: 60_000 })
-  await page.click('.sidebar-settings[title="Settings"]')
-  await page.click('.settings-nav-item:has-text("Conductor")')
+  await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+  await page.waitForTimeout(1500)
+  await page.evaluate(() =>
+    window.dispatchEvent(
+      new CustomEvent('cove:open-settings', { detail: { section: 'conductor' } })
+    )
+  )
   await page.waitForTimeout(1500)
   return { page, close: () => app.close() }
 }
@@ -88,6 +92,31 @@ test('real data: Settings → Conductor with every Conductor and several rules',
     })
     await page.waitForTimeout(1200)
     await shoot(page, 'real-rules')
+    // 12 rules for one project, some long, then expand one, then a narrow window.
+    await page.evaluate(async () => {
+      const tree = await window.cove.storeTree()
+      const id = tree.flatMap((g) => g.workspaces).find((w) => w.name === 'supercut')!.id
+      const long =
+        'Push work to the finish line myself: start requested work in the same turn, never park it as "later" without a real reason, and after an agent finishes do the next step right away. Ask-first actions still need my go.'
+      for (let i = 1; i <= 11; i++)
+        await window.cove.conductorRuleAction({
+          action: 'add',
+          scope: id,
+          text: i % 3 === 0 ? long : `Short rule number ${i}`
+        })
+    })
+    await page.waitForTimeout(800)
+    await page.locator('.cprj-row', { hasText: 'supercut' }).click()
+    await page.waitForTimeout(300)
+    await shoot(page, 'real-twelve')
+    await page.locator('.crules-text').nth(2).click()
+    await shoot(page, 'real-expanded')
+    const app = page.context().browser
+    void app
+    await page.setViewportSize({ width: 760, height: 900 }).catch(() => {})
+    await page.waitForTimeout(400)
+    await shoot(page, 'real-narrow')
+    await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {})
     await page.locator('.cprj-row').nth(1).click()
     await page.waitForTimeout(300)
     await shoot(page, 'real-rules-second')

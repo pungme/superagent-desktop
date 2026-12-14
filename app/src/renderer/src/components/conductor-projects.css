@@ -1,48 +1,62 @@
 /* Settings → Conductor: the rail of Conductors and the side-by-side rules (ConductorRules.tsx). */
 .cset-intro {
   margin: 0 2px 18px;
-  max-width: 760px;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--text-secondary);
 }
+/* A quiet list of Conductors on the left, one column of rules on the right. */
 .cset-layout {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
+  grid-template-columns: 188px minmax(0, 1fr);
+  gap: 28px;
   align-items: start;
 }
 .cset-layout.solo {
-  grid-template-columns: minmax(0, 620px);
+  grid-template-columns: minmax(0, 640px);
 }
 .cset-rail {
-  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  min-width: 0;
 }
-.cset-rail .settings-group-label {
+.cset-rail-label {
   display: block;
-  margin: 2px 2px 8px;
-  line-height: 20px;
+  margin: 0 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.cset-main {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+  max-width: 680px;
 }
 .cprj {
   display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 4px 6px;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 420px;
+  overflow-y: auto;
 }
 .cprj-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
-  max-width: 100%;
+  width: 100%;
   min-width: 0;
-  padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  border-radius: 999px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
   background: transparent;
   font: inherit;
   font-size: 13px;
   text-align: left;
-  color: var(--text-primary);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .cprj-row:hover {
@@ -50,7 +64,7 @@
 }
 .cprj-row.active {
   background: color-mix(in srgb, var(--text-primary) 9%, transparent);
-  border-color: color-mix(in srgb, var(--text-primary) 35%, transparent);
+  color: var(--text-primary);
 }
 .cprj-name {
   flex: 1;
@@ -58,7 +72,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 550;
+  font-weight: 500;
+}
+.cprj-row.active .cprj-name {
+  font-weight: 600;
 }
 .cprj-count {
   flex: none;
@@ -93,25 +110,38 @@
   font-weight: 400;
   color: var(--text-tertiary);
 }
-.cprj-row + .cprj-row {
-  border-top: 0;
-}
 .crules-head-actions .settings-account-popover {
   white-space: nowrap;
 }
 
 .cset-bottom {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0 18px;
-  align-items: start;
+  max-width: 680px;
+  margin-top: 30px;
 }
 
-/* Not enough room for two lists side by side: they stack. */
-@container settings-content (max-width: 760px) {
+/* Not enough room for the list beside the rules: it becomes one scrolling row above them. */
+@container settings-content (max-width: 640px) {
   .cset-layout,
-  .cset-layout.solo,
-  .cset-bottom {
+  .cset-layout.solo {
     grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .cset-rail {
+    position: static;
+  }
+  .cprj {
+    flex-direction: row;
+    gap: 6px;
+    max-height: none;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .cprj-row {
+    width: auto;
+    flex: none;
+    max-width: 220px;
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    border-radius: 999px;
+    padding: 5px 12px;
   }
 }
