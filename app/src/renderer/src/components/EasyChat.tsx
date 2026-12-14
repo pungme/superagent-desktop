@@ -8656,7 +8656,7 @@ export const EasyChat = memo(function EasyChat({
               if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop
             }}
             onKeyDown={(e) => {
-              if (cmdKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+              if (cmdKey(e) && !ctrlKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
                 e.preventDefault()
                 setAside()
                 return

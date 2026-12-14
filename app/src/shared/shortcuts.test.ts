@@ -8,6 +8,7 @@ import {
   cleanAccelerator,
   clashOf,
   comboOf,
+  isSidebarKeyEvent,
   sidebarKeyFrom
 } from './shortcuts'
 
@@ -78,5 +79,31 @@ describe('labels and conflicts', () => {
     expect(clashOf('Command+\\')).toEqual({ kind: 'global', who: '1Password (autofill)' })
     expect(clashOf('Command+Shift+\\')?.kind).toBe('global')
     expect(clashOf('Command+Alt+\\')?.kind).toBe('global')
+  })
+})
+
+describe('the sidebar key reaches the menu', () => {
+  // 2026-12-14 "hide sidebar shortcut doesnt work": the composer's ⌘S matched ⌃⌘S and called
+  // preventDefault, so the View menu's accelerator never fired while the message box had the keys.
+  it('knows ⌃⌘S and ⌘\\ by default, and nothing near them', () => {
+    expect(isSidebarKeyEvent(ev('KeyS', { metaKey: true, ctrlKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(true)
+    expect(isSidebarKeyEvent(ev('Backslash', { metaKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(true)
+    // ⌘S is Save for later / save a file, ⌘⇧S the snip: theirs, not the sidebar's.
+    expect(isSidebarKeyEvent(ev('KeyS', { metaKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(false)
+    expect(isSidebarKeyEvent(ev('KeyS', { metaKey: true, shiftKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(false)
+    expect(isSidebarKeyEvent(ev('KeyS', { metaKey: true, ctrlKey: true, altKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(false)
+    expect(isSidebarKeyEvent(ev('ControlLeft', { metaKey: true, ctrlKey: true }), DEFAULT_SIDEBAR_KEY)).toBe(false)
+  })
+
+  it('follows a rebinding, and ⌘\\ keeps working beside it', () => {
+    const key = 'Command+Alt+B'
+    expect(isSidebarKeyEvent(ev('KeyB', { metaKey: true, altKey: true }), key)).toBe(true)
+    expect(isSidebarKeyEvent(ev('KeyS', { metaKey: true, ctrlKey: true }), key)).toBe(false)
+    expect(isSidebarKeyEvent(ev('Backslash', { metaKey: true }), key)).toBe(true)
+  })
+
+  it('reads ⌘\\ as Ctrl+\\ off the Mac', () => {
+    expect(isSidebarKeyEvent(ev('Backslash', { ctrlKey: true }), DEFAULT_SIDEBAR_KEY, false)).toBe(true)
+    expect(isSidebarKeyEvent(ev('Backslash', { metaKey: true }), DEFAULT_SIDEBAR_KEY, false)).toBe(false)
   })
 })

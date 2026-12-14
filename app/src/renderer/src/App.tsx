@@ -1,4 +1,7 @@
 import { useSidebarKey } from './lib/sidebar-key'
+import { isSidebarKeyEvent } from '../../shared/shortcuts'
+import { isMac } from './lib/platform'
+import { toggleSidebarState } from '../../shared/sidebar-toggle'
 import { goBack, visited, type Visit } from '../../shared/visit-history'
 import { applySavedFromMac } from './lib/saved-prompts'
 import {
@@ -126,7 +129,9 @@ function SidebarResizer({ onCollapse }: { onCollapse: () => void }): React.JSX.E
  */
 function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
   useOverlayLock(true)
-  const active = useStore((s) => s.activeChatId)
+  // The chat on screen in each project, by content: the store rebuilds this map (same entries) on
+  // any refresh, and comparing the object closed the peek a moment after it opened.
+  const active = useStore((s) => JSON.stringify(Object.entries(s.activeChatId).sort()))
   const first = useRef(active)
   useEffect(() => {
     if (active !== first.current) onClose()
@@ -135,7 +140,6 @@ function SidebarPeekCloser({ onClose }: { onClose: () => void }): null {
     const down = (e: PointerEvent): void => {
       const t = e.target as Element | null
       if (t?.closest('.sidebar, .sidebar-show')) return
-      onClose()
     }
     const key = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
@@ -241,8 +245,6 @@ function App(): React.JSX.Element {
   useEffect(() => {
     const on = (e: Event): void => {
       const { key, fold } = (e as CustomEvent<{ key: string; fold: boolean }>).detail
-      // Room came back somewhere: a sidebar laid over the content goes away with the fold.
-      if (!fold) setSidebarPeek(false)
       setRoomFolds((m) => {
         if (!!m[key] === fold) return m
         const next = { ...m }
@@ -254,17 +256,22 @@ function App(): React.JSX.Element {
     window.addEventListener('cove:conductor-room', on)
     return () => window.removeEventListener('cove:conductor-room', on)
   }, [])
-  const autoFold = !sidebarCollapsed && Object.keys(roomFolds).length > 0
+  const folded = Object.keys(roomFolds).length > 0
+  const autoFold = !sidebarCollapsed && folded
+  // Room came back everywhere: a sidebar laid over the content goes away with the fold. (Not on
+  // any desk's "no fold": every Conductor desk reports its own, and one with room would wipe a
+  // peek another one's narrow window still needs.)
+  useEffect(() => {
+    if (!folded) setSidebarPeek(false)
+  }, [folded])
   const toggleSidebar = useCallback(() => {
-    if (autoFold) {
-      setSidebarPeek((v) => !v)
-      return
+    const next = toggleSidebarState({ collapsed: sidebarCollapsed, peek: sidebarPeek }, folded)
+    if (next.collapsed !== sidebarCollapsed) {
+      localStorage.setItem('cove.sidebarCollapsed', next.collapsed ? '1' : '0')
+      setSidebarCollapsed(next.collapsed)
     }
-    setSidebarCollapsed((v) => {
-      localStorage.setItem('cove.sidebarCollapsed', v ? '0' : '1')
-      return !v
-    })
-  }, [autoFold])
+    setSidebarPeek(next.peek)
+  }, [sidebarCollapsed, sidebarPeek, folded])
   const collapseSidebar = useCallback(() => {
     localStorage.setItem('cove.sidebarCollapsed', '1')
     setSidebarCollapsed(true)
@@ -279,6 +286,22 @@ function App(): React.JSX.Element {
       window.removeEventListener('cove:toggle-sidebar', toggleSidebar)
     }
   }, [toggleSidebar])
+  // ...but on a Mac the page hears a key before the menu does, and any handler that calls
+  // preventDefault on it keeps it from the menu: the composer's ⌘S (Save for later) matched ⌃⌘S, so
+  // the sidebar key did nothing while the message box had the keyboard. The sidebar key belongs to the
+  // menu: stop it here, before React's handlers (document capture runs before the root's), without
+  // preventDefault so the accelerator still fires. Settings' key recorder listens on window in the
+  // capture phase, earlier still, so recording the same chord again keeps working.
+  const sidebarKeyRef = useRef(sidebarKey.key)
+  sidebarKeyRef.current = sidebarKey.key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing) return
+      if (isSidebarKeyEvent(e, sidebarKeyRef.current, isMac)) e.stopPropagation()
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // The agent's open_file tool asks the app to display a file in-app (viewer for
   // text/markdown, pane for PDFs/images) instead of the OS default.

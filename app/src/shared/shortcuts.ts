@@ -227,6 +227,25 @@ export function acceleratorFromEvent(e: {
   return cleanAccelerator([...mods, key].join('+'))
 }
 
+/**
+ * Whether a keydown is the sidebar key (the person's, or ⌘\), so the page can let it through to the
+ * View menu untouched. On a Mac a key goes to the page first and reaches the menu's accelerator only
+ * when no handler called preventDefault: the composer's ⌘S (Save for later) also matched ⌃⌘S and
+ * swallowed it, so the sidebar key did nothing whenever the message box had the keyboard.
+ */
+export function isSidebarKeyEvent(
+  e: Parameters<typeof acceleratorFromEvent>[0],
+  sidebarKey: string,
+  mac = true
+): boolean {
+  const acc = acceleratorFromEvent(e)
+  if (!acc) return false
+  const got = comboOf(acc)
+  // CmdOrCtrl is ⌃ off the Mac.
+  const alt = mac ? comboOf(ALT_SIDEBAR_KEY) : comboOf('Control+\\')
+  return got !== null && (got === comboOf(sidebarKey) || got === alt)
+}
+
 const SYMBOLS: Record<string, string> = {
   space: 'Space',
   plus: '+',

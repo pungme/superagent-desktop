@@ -24,8 +24,18 @@ function setZoom(dir: 'in' | 'out' | 'reset'): void {
   wc.send('browser:resync')
 }
 
+/**
+ * The window a menu command goes to: the focused one, else the app's own window. A key pressed
+ * while an auxiliary window (the Dot, a banner) or no window of ours has focus used to go nowhere,
+ * so the sidebar key "did nothing".
+ */
+export function menuTarget(): BrowserWindow | null {
+  const live = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+  return BrowserWindow.getFocusedWindow() ?? live.find((w) => w.isVisible()) ?? live[0] ?? null
+}
+
 function send(channel: string): void {
-  BrowserWindow.getFocusedWindow()?.webContents.send(channel)
+  menuTarget()?.webContents.send(channel)
 }
 
 /** ⌘J and ⌘⇧J go to the floating chat when there is one; otherwise they turn browser first on. */
