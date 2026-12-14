@@ -1,0 +1,118 @@
+import { describe, expect, it } from 'vitest'
+import {
+  RING_LEAD_FIRST_MS,
+  RING_LEAD_FOLLOWING_MS,
+  addPhase,
+  changedShare,
+  median,
+  ringLead,
+  settleScreen,
+  timedStep
+} from './computer-timing'
+
+const frame = (v: number, n = 480 * 300): Uint8Array => new Uint8Array(n * 4).fill(v)
+const withPatch = (base: Uint8Array, px: number, v: number): Uint8Array => {
+  const out = base.slice()
+  for (let i = 0; i < px; i++) out.fill(v, i * 4, i * 4 + 3)
+  return out
+}
+
+/** A fake clock: sleeping moves time, nothing else does. */
+function clock() {
+  let t = 0
+  return { now: () => t, sleep: async (ms: number) => void (t += ms) }
+}
+
+describe('changedShare', () => {
+  it('sees a typed letter but not noise', () => {
+    const a = frame(255)
+    expect(changedShare(a, withPatch(a, 30, 0))).toBeGreaterThan(6 / 144000)
+    expect(changedShare(a, frame(250))).toBe(0)
+  })
+  it('treats different sizes as a change', () => {
+    expect(changedShare(frame(1, 10), frame(1, 20))).toBe(1)
+  })
+})
+
+describe('settleScreen', () => {
+  const base = frame(255)
+  it('ends as soon as the display has moved and stopped, long before the old 450 ms', async () => {
+    const c = clock()
+    const frames = [withPatch(base, 500, 0), withPatch(base, 900, 0), withPatch(base, 900, 0)]
+    let i = 0
+    const r = await settleScreen(base, async () => frames[Math.min(i++, 2)], c)
+    expect(r.how).toBe('stable')
+    expect(r.ms).toBeLessThanOrEqual(160)
+    expect(r.ms).toBeLessThan(450)
+  })
+  it('says unchanged when nothing moved, after the unchanged wait', async () => {
+    const c = clock()
+    const r = await settleScreen(base, async () => base.slice(), c)
+    expect(r.how).toBe('unchanged')
+    expect(r.ms).toBe(200)
+  })
+  it('stops at the cap when the display never stops moving', async () => {
+    const c = clock()
+    let n = 0
+    const r = await settleScreen(base, async () => withPatch(base, 100 + 50 * n++, 0), c)
+    expect(r.how).toBe('cap')
+    expect(r.ms).toBeGreaterThanOrEqual(1500)
+    expect(r.ms).toBeLessThan(1600)
+  })
+  it('falls back to a short wait when no picture can be taken', async () => {
+    const c = clock()
+    const none = await settleScreen(null, async () => base, c)
+    expect(none).toMatchObject({ how: 'blind', ms: 200 })
+    const c2 = clock()
+    const dies = await settleScreen(base, async () => null, c2)
+    expect(dies.how).toBe('blind')
+  })
+  it('waits for a slow app to move before calling it still', async () => {
+    const c = clock()
+    // Nothing for 120 ms (under the 200 ms unchanged wait), then it draws and settles.
+    let t0 = 0
+    const grab = async (): Promise<Uint8Array> => {
+      t0 += 40
+      return t0 < 120 ? base.slice() : withPatch(base, 800, 0)
+    }
+    const r = await settleScreen(base, grab, c)
+    expect(r.how).toBe('stable')
+  })
+})
+
+describe('the ring lead', () => {
+  it('is shorter when a ring was just up', () => {
+    expect(ringLead(undefined, 10_000)).toBe(RING_LEAD_FIRST_MS)
+    expect(ringLead(9_000, 10_000)).toBe(RING_LEAD_FOLLOWING_MS)
+    expect(ringLead(1_000, 10_000)).toBe(RING_LEAD_FIRST_MS)
+    expect(RING_LEAD_FIRST_MS).toBeLessThanOrEqual(250)
+  })
+})
+
+describe('step timing', () => {
+  it('adds up phases inside a step and ignores them outside', async () => {
+    addPhase('settle', 5)
+    const { result, timing } = await timedStep(async () => {
+      addPhase('settle', 100)
+      await Promise.resolve()
+      addPhase('settle', 20.4)
+      addPhase('capture', 33)
+      return 7
+    })
+    expect(result).toBe(7)
+    expect(timing.ms).toEqual({ settle: 120, capture: 33 })
+    expect(timing.total).toBeGreaterThanOrEqual(0)
+  })
+  it('keeps two steps apart', async () => {
+    const [a, b] = await Promise.all([
+      timedStep(async () => (addPhase('act', 1), await new Promise((r) => setTimeout(r, 5)), 'a')),
+      timedStep(async () => (addPhase('act', 9), 'b'))
+    ])
+    expect(a.timing.ms.act).toBe(1)
+    expect(b.timing.ms.act).toBe(9)
+  })
+  it('takes medians', () => {
+    expect(median([5, 1, 3])).toBe(3)
+    expect(median([])).toBe(0)
+  })
+})

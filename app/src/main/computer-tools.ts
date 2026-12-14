@@ -28,6 +28,7 @@ import {
   hasConsent,
   notReady,
   settle,
+  settleAfterAction,
   takeScreenshot,
   touchConsent,
   type ComputerAction,
@@ -49,7 +50,8 @@ import {
   type BehindApp
 } from './computer-use'
 import { hooksIntact, requestApproval } from './hooks'
-import { noteComputer } from './computer-log'
+import { noteComputer, noteTiming } from './computer-log'
+import { timedStep } from './computer-timing'
 import { within } from './promise-timeout'
 import {
   appCaution,
@@ -362,11 +364,25 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
   const STOPPED_MEANWHILE =
     'The user stopped computer use while that was being asked, so nothing was done. Ask again through the tool only if they want to go on.'
 
+  /** Run a tool body and keep what it cost, phase by phase (computer-timing.ts). */
+  const logged = async (tool: string, run: () => Promise<Result>): Promise<Result> => {
+    const { result, timing } = await timedStep(run)
+    noteTiming({
+      tool,
+      ms: timing.ms as Record<string, number>,
+      total: timing.total,
+      settled: timing.settled
+    })
+    return result
+  }
+
   /** Do it, let the screen catch up, and show what it looks like now. */
-  const doThen = async (
+  const doThen = (action: ComputerAction, said: string, opts: StepOpts = {}): Promise<Result> =>
+    logged(action.type, () => doThenRun(action, said, opts))
+  const doThenRun = async (
     action: ComputerAction,
     said: string,
-    opts: StepOpts = {}
+    opts: StepOpts
   ): Promise<Result> => {
     const no = await gate()
     if (no) return failed(no)
@@ -433,7 +449,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       }
       await act(owner, action)
       note(said)
-      await settle()
+      await settleAfterAction(owner)
       return opts.quiet ? said_(said) : await look(said)
     } catch (e) {
       return refused(e)
@@ -666,12 +682,19 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     )
 
   /** Act on a control by name: the same questions as for a click, then the screen. */
-  const byName = async (
+  const byName = (
     risky: string | null,
     what: string,
     doIt: () => Promise<void>,
     said: string,
     opts: StepOpts = {}
+  ): Promise<Result> => logged('by-name', () => byNameRun(risky, what, doIt, said, opts))
+  const byNameRun = async (
+    risky: string | null,
+    what: string,
+    doIt: () => Promise<void>,
+    said: string,
+    opts: StepOpts
   ): Promise<Result> => {
     const no = await gate()
     if (no) return failed(no)

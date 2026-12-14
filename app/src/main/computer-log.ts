@@ -39,6 +39,38 @@ export function noteComputer(entry: Omit<ComputerLogEntry, 'at'> & { at?: number
   }
 }
 
+/** What one action cost, in milliseconds per phase (see computer-timing.ts). Kept apart from the record above. */
+export interface ComputerTimingEntry {
+  at: number
+  tool: string
+  ms: Record<string, number>
+  total: number
+  settled?: string
+}
+
+const KEEP_TIMINGS = 1000
+
+function timingFile(): string {
+  const dir = app.getPath('userData')
+  mkdirSync(dir, { recursive: true })
+  return join(dir, 'computer-timing.jsonl')
+}
+
+/** One line per action: no owner, no app, nothing typed; only the numbers. */
+export function noteTiming(entry: Omit<ComputerTimingEntry, 'at'>): void {
+  try {
+    const path = timingFile()
+    appendFileSync(path, JSON.stringify({ at: Date.now(), ...entry }) + '\n')
+    if (Math.random() < 0.02 && existsSync(path)) {
+      const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean)
+      if (lines.length > KEEP_TIMINGS * 1.5)
+        writeFileSync(path, lines.slice(-KEEP_TIMINGS).join('\n') + '\n')
+    }
+  } catch {
+    // timing must never stop the work it times
+  }
+}
+
 /** The lines of the record, oldest first; a line that is not one is skipped. */
 export function parseLog(text: string): ComputerLogEntry[] {
   const out: ComputerLogEntry[] = []

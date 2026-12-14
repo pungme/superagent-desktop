@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   shots: 0,
   hooks: true,
   noted: [] as string[],
+  timings: [] as string[],
+  screenChanged: true,
   clipboard: 'copied earlier',
   known: {
     TextEdit: { id: 'com.apple.TextEdit', name: 'TextEdit' },
@@ -59,6 +61,8 @@ vi.mock('./computer-use', () => ({
     state.acted.push(action)
   },
   settle: async () => undefined,
+  settleAfterAction: async () => ({ changed: state.screenChanged }),
+  armSettle: async () => undefined,
   touchConsent: () => undefined,
   readUi: async () => state.ui,
   appNamed: async (name: string) => state.known[name] ?? null,
@@ -113,6 +117,9 @@ vi.mock('./sign-in-seal', () => ({ anySealed: () => state.sealed }))
 vi.mock('./computer-log', () => ({
   noteComputer: (e: { what: string; kind?: string }) => {
     state.noted.push(`${e.kind}: ${e.what}`)
+  },
+  noteTiming: (e: { tool: string; total: number }) => {
+    state.timings.push(e.tool)
   }
 }))
 vi.mock('./hooks', () => ({
@@ -157,6 +164,8 @@ beforeEach(() => {
     shots: 0,
     hooks: true,
     noted: [],
+    timings: [],
+    screenChanged: true,
     clipboard: 'copied earlier',
     risk: null,
     ui: { app: 'TextEdit', window: 'Untitled', lines: ['button "Save" at 100,40'] },
@@ -526,6 +535,16 @@ describe("the agent's tools for using the Mac", () => {
     await withClient(async (c) => {
       await call(c, 'computer_click', { x: 5, y: 5 })
       expect(state.asked).toEqual(['Click "Empty Trash": it deletes for good, with no way back.'])
+    })
+  })
+
+  it('times every action by phase', async () => {
+    state.consent = true
+    state.toAsk = []
+    await withClient(async (c) => {
+      await call(c, 'computer_press', { index: 3, name: 'Save' })
+      await call(c, 'computer_key', { keys: 'cmd+c' })
+      expect(state.timings).toEqual(['by-name', 'key'])
     })
   })
 

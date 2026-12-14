@@ -20,6 +20,7 @@ import { settingGet, settingSet } from './computer-settings'
 import { recentComputerLog } from './computer-log'
 import { broadcastToWindows } from './util'
 import { within } from './promise-timeout'
+import { WATCH_SIZE, addPhase, noteSettled, phase, ringLead, settleScreen } from './computer-timing'
 import type { AgentImage } from './agent-backend'
 import {
   appFrom,
@@ -182,8 +183,8 @@ export function stepByStep(): boolean {
   return stepsNow
 }
 
-/** How long the ring is up before the action it announces, so the eye gets there first. */
-const RING_LEAD_MS = 320
+/** When the last ring went up, per run of pointer actions: a following one needs a shorter lead. */
+let lastRingAt: number | undefined
 /** What was last announced, for a test to read. */
 export const ringShown: { x: number; y: number; label: string }[] = []
 
@@ -205,7 +206,9 @@ async function announce(x: number, y: number, label: string): Promise<void> {
   } catch {
     return
   }
-  await new Promise((r) => setTimeout(r, RING_LEAD_MS))
+  const lead = ringLead(lastRingAt, Date.now())
+  lastRingAt = Date.now()
+  await phase('ring', () => new Promise<void>((r) => setTimeout(r, lead)))
 }
 
 function cusePath(): string | null {
@@ -1323,16 +1326,21 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   if (at) pointerLeftAt.set(owner, at)
   else pointerLeftAt.delete(owner)
   const size = shotSize(chosen.bounds)
-  const before = await layoutBefore(owner)
-  const picture = await aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), size))
+  const before = await phase('guard', () => layoutBefore(owner))
+  const picture = await phase('capture', () =>
+    aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), size))
+  )
   const got = picture.image.getSize()
   const shot: Shot = { width: got.width, height: got.height, area: chosen.bounds }
-  const seen = await onlyAllowed(owner, picture.image, chosen.bounds, before)
+  const seen = await phase('guard', () => onlyAllowed(owner, picture.image, chosen.bounds, before))
   lastShot.set(owner, shot)
   lastVia = picture.via
+  const encodeStart = Date.now()
+  const jpeg = seen.image.toJPEG(72)
+  addPhase('encode', Date.now() - encodeStart)
   return {
     shot,
-    jpeg: seen.image.toJPEG(72),
+    jpeg,
     hidden: seen.hidden,
     displays: all.map((d, index) => ({
       index,
@@ -1951,6 +1959,9 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
   // Where it is about to land, shown first.
   if (action.type === 'click' || action.type === 'drag' || action.type === 'scroll')
     await announce(Number(args[1]), Number(args[2]), ringLabel(action))
+  // The display as it is just before the action, to tell afterwards when it has moved and stopped.
+  await armSettle(owner)
+  const actStart = Date.now()
   // Text with Return in it can open something else part-way (Spotlight, then
   // an app): it goes a line at a time, and stops if the app in front changes.
   const parts = action.type === 'type' ? typedLines(action.text) : null
@@ -1971,13 +1982,77 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     const res = await cuse(args)
     if (!res.ok) throw new Error(res.error || 'The action could not be carried out.')
   }
+  addPhase('act', Date.now() - actStart)
   const at = pointerNow()
   if (at) pointerLeftAt.set(owner, at)
   else pointerLeftAt.delete(owner)
 }
 
-/** Let what was just done show on screen before it is photographed. */
+/** Wait a fixed time (a deliberate pause the agent asked for, or a fallback). */
 export const settle = (ms = 450): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/** The display just before each conversation's last action, as a tiny picture. */
+const armed = new Map<string, Uint8Array | null>()
+
+/** Take the "before" picture for a conversation's next action, for tools that do not go through `act`. */
+export async function armSettle(owner: string): Promise<void> {
+  if (!settleDetectOn()) return
+  armed.set(owner, await grabWatch())
+}
+
+/**
+ * Settled-screen detection is OFF by default (measured 2026-12-14, T1): Electron's
+ * screen capturer costs ~280 ms a picture whatever the size, so watching the display
+ * by polling it takes longer than the fixed 450 ms wait it was meant to beat. It is
+ * kept for a faster frame source (T3's ScreenCaptureKit helper); COVE_SETTLE_DETECT=1
+ * turns it on to try one.
+ */
+export function settleDetectOn(): boolean {
+  return process.env.COVE_SETTLE_DETECT === '1'
+}
+
+/**
+ * A tiny picture of the display the pointer is on, in memory, only to compare
+ * with the next one. It is never kept, sent or shown, so what is on the screen
+ * (a password manager included) is not exposed by it; null when it cannot be had.
+ */
+async function grabWatch(): Promise<Uint8Array | null> {
+  try {
+    const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const sources = await within(
+      desktopCapturer.getSources({ types: ['screen'], thumbnailSize: WATCH_SIZE }),
+      2_000,
+      'watch capture timed out'
+    )
+    const src = sources.find((x) => x.display_id === String(d.id)) ?? sources[0]
+    if (!src || src.thumbnail.isEmpty()) return null
+    return new Uint8Array(src.thumbnail.toBitmap({ scaleFactor: 1 }))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Let what was just done show on screen before it is photographed: wait until
+ * the display has moved and stopped (usually 100-200 ms), never longer than
+ * 1.5 s, and say whether it moved at all. Without a picture to compare it
+ * waits a short fixed time. Replaces a fixed 450 ms sleep.
+ */
+export async function settleAfterAction(owner: string): Promise<{ changed: boolean }> {
+  if (!settleDetectOn()) {
+    const t = Date.now()
+    await settle()
+    addPhase('settle', Date.now() - t)
+    return { changed: true }
+  }
+  const before = armed.get(owner) ?? null
+  armed.delete(owner)
+  const t = Date.now()
+  const r = await settleScreen(before, grabWatch)
+  addPhase('settle', Date.now() - t)
+  noteSettled(r.how)
+  return { changed: r.how !== 'unchanged' }
+}
 
 // --- what remote control borrows -------------------------------------------
 // Remote control (main/remote-control/) is a phone working this Mac. It uses the
