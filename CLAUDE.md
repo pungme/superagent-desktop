@@ -522,7 +522,11 @@ only when docked (`inDock`).
   `viewport:<pane>`, so the agent's own mode, usually the "desktop" card, is back on close; a mode
   picked inside the modal wins). **Esc from the page**: a native view keeps its keys from the app, so
   WorkspaceView tells main which pane is big (`browser:big`) and the page's `before-input-event`
-  (browser.ts) turns a plain Esc into `browser:big-esc`, which closes the modal. The mini hides
+  (browser.ts) turns a plain Esc into `browser:big-esc`, which closes the modal. **A compact top bar** (2026-12-14, "the url bar should dominate right?"):
+  in the modal the header is 32px, the tab row and toolbar slim (24px icon buttons, 20px screen-size
+  buttons, the zoom as small text), so the chrome above the page is 91px (was 113) and the address takes
+  over half the toolbar (62% at 1440); under 720px of toolbar (`narrow` in BrowserPane) the screen-size
+  switch and zoom give way to it, all in `dock-big.css`. The mini hides
   while its page is big. Real data: `e2e/mini-browser-real.spec.ts` (one page view, inside the
   modal's `.browser-host` and filling it, left of the chat, at 1440/1100/900; the same transcript
   element before and after; Esc / ✕ / backdrop back, Esc on the page (its before-input-event; a

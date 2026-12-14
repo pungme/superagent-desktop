@@ -88,3 +88,94 @@
     opacity: 0;
   }
 }
+
+/* A compact top bar (2026-12-14, "this can be more compact. the url bar should dominate right?"):
+   in the modal the address takes the width, everything around it is a small icon button, and the
+   header, tab row and toolbar give their height back to the page. */
+.workspace-view.dock-big .dock-big-head {
+  height: 32px;
+  padding: 0 4px 0 12px;
+  font-size: 12.5px;
+}
+.workspace-view.dock-big .dock-big-close {
+  width: 24px;
+  height: 24px;
+}
+.workspace-view.dock-big .cbt-strip {
+  padding: 3px 6px 0;
+  border-left: 0;
+}
+.workspace-view.dock-big .cbt-tab {
+  padding: 3px 8px;
+  font-size: 11.5px;
+  border-radius: 6px 6px 0 0;
+}
+.workspace-view.dock-big .cbt-tab:hover,
+.workspace-view.dock-big .cbt-tab.on {
+  padding-right: 24px;
+}
+.workspace-view.dock-big .cbt-new {
+  width: 22px;
+  height: 22px;
+  font-size: 14px;
+}
+.workspace-view.dock-big .browser-toolbar {
+  gap: 2px;
+  padding: 3px 6px 4px;
+}
+.workspace-view.dock-big .browser-toolbar .browser-nav-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.workspace-view.dock-big .browser-toolbar .browser-nav-ic {
+  width: 14px;
+  height: 14px;
+}
+.workspace-view.dock-big .browser-omnibox {
+  flex: 1 1 auto;
+  margin: 0 4px;
+}
+.workspace-view.dock-big .browser-address {
+  height: 26px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+.workspace-view.dock-big .browser-viewport {
+  padding: 1px;
+  margin: 0;
+  border-radius: 6px;
+}
+.workspace-view.dock-big .browser-vp-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+.workspace-view.dock-big .browser-vp-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.workspace-view.dock-big .browser-zoom {
+  gap: 0;
+}
+.workspace-view.dock-big .browser-zoom .browser-nav-btn {
+  width: 20px;
+}
+.workspace-view.dock-big .browser-zoom-level {
+  min-width: 0;
+  height: 24px;
+  padding: 0 3px;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.workspace-view.dock-big .pane-source-wrap {
+  margin: 0 2px 0 2px;
+}
+/* A narrow modal (a small window): the address keeps the width; the screen-size switch and the
+   zoom give way (⌘+ / ⌘− / ⌘0 still zoom, and the page already fills while big). */
+.workspace-view.dock-big .browser-toolbar.narrow .browser-viewport,
+.workspace-view.dock-big .browser-toolbar.narrow .browser-zoom {
+  display: none;
+}

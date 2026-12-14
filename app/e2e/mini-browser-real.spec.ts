@@ -701,6 +701,13 @@ exec "${join(tmp, 'fake')}" "$@"
     report.bigBar = bar
     expect(bar!.y).toBeLessThan(modal!.y + 120)
     expect(host!.y - (bar!.y + bar!.height)).toBeLessThan(24)
+    // Compact top bar: the address dominates the toolbar, and the chrome above the page is slim.
+    const addr = await big.locator('.browser-address').first().boundingBox()
+    report.bigAddress = addr
+    report.bigChrome = host!.y - modal!.y
+    expect(bar!.height).toBeLessThanOrEqual(34)
+    expect(addr!.width / bar!.width).toBeGreaterThan(0.5)
+    expect(host!.y - modal!.y).toBeLessThan(96)
     // The layers as one picture (a page screenshot shows no native view): the HTML, then each
     // visible view at its place. Composed by scripts/_compose-layers.py.
     const layers = async (name: string): Promise<void> => {
@@ -771,7 +778,10 @@ exec "${join(tmp, 'fake')}" "$@"
       const v = await pageViews()
       const h2 = await big.locator('.browser-host').first().boundingBox()
       const c2 = await big.locator('.split-side-chat').boundingBox()
-      report[`big${w}`] = { views: v, host: h2, chat: c2 }
+      const bar2 = await big.locator('.browser-toolbar').first().boundingBox()
+      const addr2 = await big.locator('.browser-address').first().boundingBox()
+      report[`big${w}`] = { views: v, host: h2, chat: c2, bar: bar2, address: addr2 }
+      expect(addr2!.width / bar2!.width).toBeGreaterThan(0.5)
       console.log('BIG', w, JSON.stringify(report[`big${w}`]))
       expect(v.length).toBe(1)
       expect(inside(v[0], h2!)).toBe(true)
