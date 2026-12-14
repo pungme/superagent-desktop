@@ -132,5 +132,10 @@ jobs:
           v="${{ needs.release.outputs.version }}"
           gh release upload "v$v" dist/SuperAgent-Setup.exe dist/SuperAgent-Setup.exe.blockmap dist/latest.yml --clobber
           gh release view "v$v" --json assets -q '[.assets[].name]'
+          # The landing page and README link to windows-beta/SuperAgent-Setup.exe,
+          # so a stable release refreshes that installer too (betas leave it alone).
+          if [[ "$v" != *-* ]]; then
+            gh release upload windows-beta dist/SuperAgent-Setup.exe --clobber
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
