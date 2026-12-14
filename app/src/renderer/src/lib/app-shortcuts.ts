@@ -122,7 +122,7 @@ export function findQuestion(): boolean {
     const chat = row?.dataset.chat
     const ws = useStore.getState().activeWorkspaceId
     if (chat && ws) {
-      openAgentFull(ws, chat)
+      void openAgentFull(ws, chat)
       return true
     }
   }

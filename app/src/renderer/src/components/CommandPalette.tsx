@@ -346,7 +346,7 @@ export function CommandPalette({
         label: titleWithoutKey(h.agent.title) || h.agent.title || 'Agent',
         hit: h,
         workspace: wsById.get(ws),
-        run: () => openAgentFull(ws, chatId),
+        run: () => void openAgentFull(ws, chatId),
         beside: inTree ? () => void useStore.getState().openBeside(ws, chatId) : undefined,
         toConductor: () => {
           window.dispatchEvent(

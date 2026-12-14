@@ -1,21 +1,46 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 
+const order: string[] = []
 const selectChat = vi.fn()
 const setActive = vi.fn()
+// The tree holds only the active workspace's projects ('ws-1' here, never 'ws-other').
+const refresh = vi.fn(async () => undefined)
+const refreshChats = vi.fn(async () => undefined)
 vi.mock('../state', () => ({
-  useStore: { getState: () => ({ warmChat: {}, selectChat, setActive }) }
+  useStore: {
+    getState: () => ({
+      warmChat: {},
+      selectChat,
+      setActive,
+      refresh,
+      refreshChats,
+      tree: [{ workspaces: [{ id: 'ws-1' }] }]
+    })
+  }
 }))
 
-import { openConductor } from './open-conductor'
+import { openConductor, openAgentFull } from './open-conductor'
 
 describe('openConductor', () => {
   const events: { type: string; detail: unknown }[] = []
   beforeEach(() => {
     events.length = 0
     selectChat.mockClear()
+    setActive.mockClear()
+    refresh.mockClear()
+    refreshChats.mockClear()
+    order.length = 0
+    setActive.mockReset()
+    refresh.mockReset()
     const w = globalThis as unknown as Record<string, unknown>
     w.window = {
-      cove: { conductorGet: async () => ({ chatId: 'main-1' }) },
+      cove: {
+        conductorGet: async () => ({ chatId: 'main-1' }),
+        spacesReveal: async (id: string) => {
+          order.push(`reveal ${id}`)
+          return id === 'ws-other'
+        }
+      },
       dispatchEvent: (e: { type: string; detail: unknown }) => events.push({ type: e.type, detail: e.detail }),
       addEventListener: () => {},
       removeEventListener: () => {}
@@ -40,5 +65,27 @@ describe('openConductor', () => {
   it('an agent rectangle still opens that agent, and does not reset the list', async () => {
     await openConductor('ws-1', 'agent-9')
     expect(events.map((e) => e.type)).toEqual(['cove:conductor-inspect'])
+  })
+
+  it('a Conductor of another workspace switches to that workspace first, then opens', async () => {
+    refresh.mockImplementation(async () => void order.push('refresh'))
+    setActive.mockImplementation((id: string) => void order.push(`active ${id}`))
+    await openConductor('ws-other')
+    expect(order.slice(0, 3)).toEqual(['reveal ws-other', 'refresh', 'active ws-other'])
+    expect(refreshChats).toHaveBeenCalled()
+    expect(selectChat).toHaveBeenCalledWith('ws-other', 'main-1')
+  })
+
+  it('an agent of another workspace opens in full after the switch', async () => {
+    await openAgentFull('ws-other', 'agent-3')
+    expect(refresh).toHaveBeenCalled()
+    expect(setActive).toHaveBeenCalledWith('ws-other')
+    expect(selectChat).toHaveBeenCalledWith('ws-other', 'agent-3')
+  })
+
+  it('a project already on screen costs no switch', async () => {
+    await openConductor('ws-1')
+    expect(order.filter((o) => o.startsWith('reveal'))).toEqual([])
+    expect(refresh).not.toHaveBeenCalled()
   })
 })

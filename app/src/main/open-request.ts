@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { broadcastToWindows } from './util'
+import { revealSpaceOf } from './store'
 
 /**
  * "Show the user this conversation", asked from outside the window: by the
@@ -25,6 +26,12 @@ let pending: (OpenRequest & { at: number }) | null = null
 
 /** Tell every window that is listening, and keep it for one that is not yet. */
 export function askToOpen(workspaceId: string, chatId: string, now = Date.now()): void {
+  // A project of another workspace: show that workspace first, or there is nothing to open.
+  try {
+    revealSpaceOf(workspaceId)
+  } catch {
+    // no store yet (a test): nothing to switch
+  }
   pending = { workspaceId, chatId, at: now }
   broadcastToWindows('dot:open-chat', { workspaceId, chatId })
 }

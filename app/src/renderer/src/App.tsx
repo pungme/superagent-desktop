@@ -634,6 +634,8 @@ function App(): React.JSX.Element {
       const home = await window.cove.desktopChatHome?.()
       const s = useStore.getState()
       await s.refresh()
+      // main may have just switched workspace for this request (open-request.ts)
+      await s.refreshChats()
       if (home && home.workspaceId === workspaceId) show('chats')
       else {
         setOverlay(null)

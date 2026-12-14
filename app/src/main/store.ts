@@ -697,6 +697,13 @@ export function spaceOfWorkspace(workspaceId: string): string | undefined {
   return r?.spaceId ?? undefined
 }
 
+/** Switch to the Space a project lives in; true when that changed the Space on screen. */
+export function revealSpaceOf(workspaceId: string): boolean {
+  const want = spaceOfWorkspace(workspaceId)
+  if (!want || want === activeSpaceId()) return false
+  return setActiveSpace(want)
+}
+
 /** Is this project in the Space on screen? (notifications, the Conductor list, counts). */
 export function inActiveSpace(workspaceId: string): boolean {
   if (workspaceId === DESKTOP_WORKSPACE_ID) return true
@@ -2613,6 +2620,13 @@ export async function registerStoreIpc(): Promise<void> {
   ipcMain.handle('spaces:switch', (_e, id: string) => {
     setActiveSpace(String(id))
     return spacesChanged()
+  })
+  // Show the workspace a project lives in (⌘K to a Conductor or chat of another one).
+  // True when it had to switch; the tree and chats are then the new workspace's.
+  ipcMain.handle('spaces:reveal', (_e, workspaceId: string) => {
+    const switched = revealSpaceOf(String(workspaceId))
+    if (switched) spacesChanged()
+    return switched
   })
   ipcMain.handle('spaces:assign', (_e, workspaceId: string, spaceId: string) => {
     assignSpace(String(workspaceId), String(spaceId))

@@ -920,6 +920,8 @@ export interface CoveApi {
   spacesDelete: (id: string) => Promise<SpacesState>
   spacesSwitch: (id: string) => Promise<SpacesState>
   spacesAssign: (workspaceId: string, spaceId: string) => Promise<SpacesState>
+  /** Switch to the workspace a project lives in; true when it had to switch. */
+  spacesReveal: (workspaceId: string) => Promise<boolean>
   onSpacesChanged: (cb: () => void) => () => void
   /** The id of the ungrouped section, made on demand. */
   flatGroup: () => Promise<string>
@@ -2277,6 +2279,7 @@ const cove: CoveApi = {
   spacesRename: (id, name) => ipcRenderer.invoke('spaces:rename', id, name),
   spacesDelete: (id) => ipcRenderer.invoke('spaces:delete', id),
   spacesSwitch: (id) => ipcRenderer.invoke('spaces:switch', id),
+  spacesReveal: (workspaceId) => ipcRenderer.invoke('spaces:reveal', workspaceId),
   spacesAssign: (workspaceId, spaceId) => ipcRenderer.invoke('spaces:assign', workspaceId, spaceId),
   onSpacesChanged: (cb) => {
     const h = (): void => cb()

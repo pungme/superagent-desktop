@@ -1,4 +1,5 @@
 import { useStore } from '../state'
+import { revealWorkspace } from './reveal-workspace'
 
 /** An agent to open once the project's Conductor list is on screen (set by openConductor). */
 let pending: { workspaceId: string; chatId: string; at: number } | null = null
@@ -26,6 +27,7 @@ export function rememberMain(workspaceId: string, chatId: string): void {
  * opens in it (the sidebar row's agent rectangles).
  */
 export async function openConductor(workspaceId: string, chatId?: string): Promise<void> {
+  await revealWorkspace(workspaceId)
   // Show it at once from what is known (the chat id never changes while the Conductor exists);
   // the read from main (50+ ms with hundreds of agents) only confirms it afterwards.
   const known = mainOf.get(workspaceId) ?? useStore.getState().warmChat[workspaceId]
@@ -59,7 +61,8 @@ export async function openConductor(workspaceId: string, chatId?: string): Promi
  * A keyboard jump to an agent (⌘K's agent rows, ⌘⇧I): the agent's whole chat, the same as the
  * inspector's "Open as full chat". The Conductor is one ⌘⇧C (or its sidebar card) away.
  */
-export function openAgentFull(workspaceId: string, chatId: string): void {
+export async function openAgentFull(workspaceId: string, chatId: string): Promise<void> {
+  await revealWorkspace(workspaceId)
   const st = useStore.getState()
   st.setActive(workspaceId)
   st.selectChat(workspaceId, chatId)
