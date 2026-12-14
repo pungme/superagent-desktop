@@ -1266,6 +1266,11 @@ export function ConductorPanel({
           (s.deletesAt != null ? deletesLabel(s.deletesAt, Date.now(), !!state.cleanupAsks) : ''))
   const compactRow = (s: ConductorSession): React.JSX.Element => {
     const grp = groupOf(s)
+    // A wait's reason, shown on its own line under the pill (the pill keeps the word).
+    const compactWhy =
+      grp === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
+        ? slimReason(s)
+        : null
     const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []
     const b = busy[s.chatId]
@@ -1346,7 +1351,7 @@ export function ConductorPanel({
               ) : prog ? (
                 <ProgressPill
                   progress={prog}
-                  word={meterWordOf(s)}
+                  word={compactWhy ? GROUP_LABEL[grp] : meterWordOf(s)}
                   group={grp}
                   title={stateLabel(s)}
                 />
@@ -1359,10 +1364,23 @@ export function ConductorPanel({
                   <i />
                   {/* A wait says what it waits on ("Waiting for a build slot"), never a bare Waiting. */}
                   <span className="cr-pill-t">
-                    {grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
-                      ? stateLabelShort(s)
-                      : GROUP_LABEL[grp]}
+                    {compactWhy
+                      ? GROUP_LABEL[grp]
+                      : grp === 'waiting' || grp === 'working' || grp === 'ready' || grp === 'done'
+                        ? stateLabelShort(s)
+                        : GROUP_LABEL[grp]}
                   </span>
+                </span>
+              )}
+              {/* A wait's reason on a line of its own under the pill (2026-12-14: in the narrow
+                  column "Waiting · already happ…" left no reason to read). Up to two lines. */}
+              {compactWhy && !linger.lingers.has(s.chatId) && (
+                <span
+                  className="cr-why"
+                  data-testid="conductor-wait-why"
+                  title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+                >
+                  {compactWhy}
                 </span>
               )}
             </span>
@@ -1522,6 +1540,9 @@ export function ConductorPanel({
     // in the background moves to the green count after the title (or the chips under the summary).
     const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
     const meterWord = meterWordOf(s)
+    // The peek gives a wait's reason a line of its own (the pill keeps the word).
+    const peekWhy =
+      groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' ? slimReason(s) : null
     const runN = meter && !running.length ? countFromWhy(s.stateWhy) : 0
     const hasChips =
       !!nudge ||
@@ -1589,9 +1610,14 @@ export function ConductorPanel({
                 title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
               >
                 <i />
-                <span className="hpk-pill-t">{meterWord}</span>
+                <span className="hpk-pill-t">{peekWhy ? GROUP_LABEL.waiting : meterWord}</span>
               </span>
             </div>
+            {peekWhy && (
+              <p className="hpk-why" data-testid="agent-hover-peek-why">
+                {peekWhy}
+              </p>
+            )}
             {(doing || fallback) && (
               <p className="hpk-sum" data-testid="agent-hover-peek-summary">
                 {doing ? summaryLine(doing) : fallback}

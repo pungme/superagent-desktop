@@ -90,6 +90,19 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.hpk-why {
+  margin: 6px 0 0;
+  font-weight: 500;
+  color: #13808c;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+[data-theme='dark'] .hpk-why {
+  color: #5fd0dc;
+}
 .hpk-sum {
   margin: 7px 0 0;
   color: var(--text-secondary);

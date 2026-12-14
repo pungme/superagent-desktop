@@ -6,6 +6,7 @@ import {
   checkWait,
   desktopReleased,
   inferWait,
+  resolveUntil,
   installedAtLeast,
   parseWait,
   waitAction,
@@ -218,5 +219,32 @@ describe('#233: an ask answered in words, then the agent moved on', () => {
         { kind: 'assistant', text: 'It restarts the app.\n\nWAITING ON your pick', at: 3 }
       ])[0].closed
     ).toBe('resolved') // 2026-12-11: any typed message takes the ask up; the agent re-asks if it still needs it
+  })
+})
+
+// WD-374 (2026-12-14): "wake me after 08:30 UTC on 15 Dec", said on 14 Dec 16:32 UTC, was read as
+// 08:30 today: "already happened: it is past 08:30" and a false wake a day early.
+describe('a time wait keeps its date and zone', () => {
+  const said = Date.UTC(2026, 11, 14, 16, 32)
+  it('reads the day and the zone from its words', () => {
+    const text = 'Prod digest runs 15 Dec 07:09 + 08:09 UTC — wake me after 08:30 UTC on 15 Dec'
+    const spec = inferWait(text)
+    expect(spec).toEqual({ kind: 'time', until: '08:30' })
+    const at = resolveUntil('08:30', text, said)
+    expect(at).toBe(Date.UTC(2026, 11, 15, 8, 30))
+    const w = { kind: 'time' as const, until: '08:30', at: at! }
+    expect(checkWait(w, facts({ now: said + 60_000 }))).toEqual({ status: 'open' })
+    expect(checkWait(w, facts({ now: Date.UTC(2026, 11, 15, 8, 31) }))).toMatchObject({ status: 'met' })
+  })
+  it('other spellings: "Dec 15", an ISO day, CET, tomorrow', () => {
+    expect(resolveUntil('09:09', 'runs Dec 15 at 09:09 CET', said)).toBe(Date.UTC(2026, 11, 15, 8, 9))
+    expect(resolveUntil('07:00', 'the 2026-12-16 run at 07:00 UTC', said)).toBe(Date.UTC(2026, 11, 16, 7, 0))
+    expect(resolveUntil('06:00', 'tomorrow at 06:00 UTC', said)).toBe(Date.UTC(2026, 11, 15, 6, 0))
+    // "2 Jan" said in December is next year's.
+    expect(resolveUntil('10:00', 'until 2 Jan 10:00 UTC', said)).toBe(Date.UTC(2027, 0, 2, 10, 0))
+  })
+  it('no date: the first such time after it was said, never earlier that day', () => {
+    expect(resolveUntil('09:09', 'the cron at 09:09 UTC', said)).toBe(Date.UTC(2026, 11, 15, 9, 9))
+    expect(resolveUntil('18:00', 'the run at 18:00 UTC', said)).toBe(Date.UTC(2026, 11, 14, 18, 0))
   })
 })

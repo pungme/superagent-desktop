@@ -18,8 +18,9 @@ export type WaitSpec =
   | { kind: 'person_action'; what: string; version?: string }
   /** Outside the Mac: Apple review, a CI run (checkable by its run id), a deploy. */
   | { kind: 'external'; what: string; ci_run?: string }
-  /** Until a time: "21:00", or an ISO date-time. */
-  | { kind: 'time'; until: string }
+  /** Until a time: "21:00", or an ISO date-time. `at` is the exact moment (ms) once resolved with
+   *  the date, zone and the moment it was said (`resolveUntil`). */
+  | { kind: 'time'; until: string; at?: number }
   /** Free text, the last resort: re-asked after a while, never checked. */
   | { kind: 'other'; what: string }
 
@@ -249,7 +250,7 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
       return s === 'running' ? { status: 'open' } : { status: 'unknown' }
     }
     case 'time': {
-      const at = untilMs(w.until, f.now)
+      const at = w.at ?? untilMs(w.until, f.now)
       if (at == null) return { status: 'unknown' }
       return f.now >= at ? { status: 'met', what: `it is past ${w.until}` } : { status: 'open' }
     }
@@ -268,6 +269,73 @@ export function untilMs(until: string, now: number): number | null {
   }
   const t = Date.parse(until)
   return Number.isNaN(t) ? null : t
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?'
+
+/** Minutes east of UTC a wait's words name ("UTC" 0, "CET" 60, "CEST" 120); null = this Mac's. */
+function zoneOf(text: string): number | null {
+  if (/\b(?:utc|gmt)\b|\d{1,2}:\d{2}\s*z\b/i.test(text)) return 0
+  if (/\bcest\b/i.test(text)) return 120
+  if (/\bcet\b/i.test(text)) return 60
+  return null
+}
+
+/** The day a wait's words name: "15 Dec", "Dec 15", "2026-12-15", "tomorrow"; null when none. */
+function dayOf(text: string, since: number, zone: number | null): { y: number; m: number; d: number } | null {
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text)
+  if (iso) return { y: Number(iso[1]), m: Number(iso[2]) - 1, d: Number(iso[3]) }
+  const a = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MON}(?![a-z])`, 'i').exec(text)
+  const b = a ? null : new RegExp(`\\b${MON}\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'i').exec(text)
+  // The day as it is where the wait's clock is.
+  const shift = (zone ?? -new Date(since).getTimezoneOffset()) * 60_000
+  const here = new Date(since + shift)
+  const today = { y: here.getUTCFullYear(), m: here.getUTCMonth(), d: here.getUTCDate() }
+  if (a || b) {
+    const d = Number(a ? a[1] : b![2])
+    const m = MONTHS.indexOf((a ? a[2] : b![1]).slice(0, 3).toLowerCase())
+    if (m < 0 || d < 1 || d > 31) return null
+    // A month well behind the one it was said in is next year's ("2 Jan" said on 30 Dec).
+    const y = m < today.m - 6 ? today.y + 1 : m > today.m + 6 ? today.y - 1 : today.y
+    return { y, m, d }
+  }
+  if (/\btomorrow\b/i.test(text)) {
+    const t = new Date(Date.UTC(today.y, today.m, today.d + 1))
+    return { y: t.getUTCFullYear(), m: t.getUTCMonth(), d: t.getUTCDate() }
+  }
+  return null
+}
+
+/**
+ * The exact moment a time wait ends (2026-12-14, WD-374: "wake me after 08:30 UTC on 15 Dec" was
+ * read as 08:30 today, so on 14 Dec it was "already happened" and the agent was woken a day
+ * early). The date and zone in its words count; with no date, the first such time after it was
+ * said (an "until 01:00" said at 23:00 is tomorrow's). Null when it cannot be read.
+ */
+export function resolveUntil(until: string, text: string, since: number): number | null {
+  const hm = /^(\d{1,2}):(\d{2})$/.exec(until.trim())
+  if (!hm) {
+    const t = Date.parse(until)
+    return Number.isNaN(t) ? null : t
+  }
+  const zone = zoneOf(text)
+  const day = dayOf(text, since, zone)
+  const h = Number(hm[1])
+  const min = Number(hm[2])
+  const at = (y: number, m: number, d: number): number =>
+    zone == null
+      ? new Date(y, m, d, h, min, 0, 0).getTime()
+      : Date.UTC(y, m, d, h, min) - zone * 60_000
+  if (day) return at(day.y, day.m, day.d)
+  const shift = (zone ?? -new Date(since).getTimezoneOffset()) * 60_000
+  const here = new Date(since + shift)
+  let t = at(here.getUTCFullYear(), here.getUTCMonth(), here.getUTCDate())
+  if (zone == null) {
+    const l = new Date(since)
+    t = at(l.getFullYear(), l.getMonth(), l.getDate())
+  }
+  return t > since ? t : t + 24 * 60 * 60_000
 }
 
 /** An open wait as Superagent keeps it (kv), from the turn that said it. */

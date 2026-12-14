@@ -1148,9 +1148,17 @@ const SHORT_WHY_MAX = 44
  */
 export function shortWhy(why?: string): string {
   let w = (why ?? '').replace(/\s+/g, ' ').trim()
+  // "already happened: it is past 09:09": the card says only that; the check line has the rest.
+  if (/^already happened\b/i.test(w)) return 'already happened'
   // Parentheses hold the detail ("(abc1234 fix: …)", "(system clock …)"); nested ones too.
   for (let i = 0; i < 3 && /\([^()]*\)/.test(w); i++) w = w.replace(/\s*\([^()]*\)/g, '')
   w = w.replace(/\s*\([^)]*$/, '')
+  // Clock times and zones are detail ("15 Dec 07:09 + 08:09 UTC" → "15 Dec"); the tooltip has them.
+  w = w
+    .replace(/\s*(?:at\s+|~)?\d{1,2}:\d{2}(?:\s*(?:\+|and|&|–|-|\/)\s*\d{1,2}:\d{2})*(?:\s*(?:utc|gmt|cet|cest|z)\b)?/gi, '')
+    .replace(/\s+(?:on|at)\s*$/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
   // The first clause: ";", " — ", " - ", or a sentence's end.
   w = w.split(/\s*;\s*|\s+[—–-]\s+|(?<=[a-z0-9])\.\s+/i)[0].replace(/[.,:\s]+$/, '').trim()
   if (w.length <= SHORT_WHY_MAX) return w

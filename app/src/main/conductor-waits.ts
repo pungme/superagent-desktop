@@ -16,6 +16,7 @@ import { execFile } from 'child_process'
 import {
   checkWait,
   inferWait,
+  resolveUntil,
   stillWaitingText,
   waitAction,
   wakeText,
@@ -55,13 +56,21 @@ export function noteWait(
     d.kvDel(WAIT_KEY + chatId)
     return
   }
-  const spec = w.spec ?? inferWait(w.text)
+  const spec = timed(w.spec ?? inferWait(w.text), w.text, d.now())
   const prev = readWait(d, chatId)
   // The same wait said again keeps its age (the 2 h soft re-check counts from the first time) and
   // its marks, so a wake or a "still waiting?" is not sent twice for one wait.
   const same = prev && JSON.stringify(prev.spec) === JSON.stringify(spec)
   const next: OpenWait = same ? { ...prev!, text: w.text } : { spec, text: w.text, since: d.now() }
   d.kvSet(WAIT_KEY + chatId, JSON.stringify(next))
+}
+
+/** A time wait with its exact moment (date, zone and when it was said), so "08:30 UTC on 15 Dec"
+ *  said on 14 Dec is not over at 08:30 on the 14th. Other waits as they are. */
+function timed(spec: WaitSpec, text: string, since: number): WaitSpec {
+  if (spec.kind !== 'time' || spec.at != null) return spec
+  const at = resolveUntil(spec.until, text, since)
+  return at == null ? spec : { ...spec, at }
 }
 
 export function readWait(d: Pick<WaitDeps, 'kvGet'>, chatId: string): OpenWait | null {
@@ -100,7 +109,26 @@ export async function checkWaits(d: WaitDeps): Promise<{ chatId: string; did: st
     }
     const facts = await d.facts(chatId).catch(() => null)
     if (!facts) continue
+    // Changed while the facts were read (a turn ended, the start-up seed replaced it): the next
+    // look takes the new one; writing this copy back would undo it.
+    if (d.kvGet(row.key) !== row.value) continue
     const now = d.now()
+    // A time wait kept before its exact moment was worked out (it was read as "today"): work it
+    // out now from its words and when it was said, and take back an "already happened" that was
+    // given before that moment (WD-374, 2026-12-14).
+    if (w.spec.kind === 'time' && w.spec.at == null) {
+      const spec = timed(w.spec, w.text, w.since)
+      if (spec !== w.spec) {
+        w = { ...w, spec }
+        if (w.over && !w.over.stale && now < (spec as { at: number }).at) {
+          delete w.over
+          delete w.wokeAt
+          d.changed(chatId)
+          d.log?.(chatId, 'wait was marked over before its time: open again')
+        }
+        d.kvSet(row.key, JSON.stringify(w))
+      }
+    }
     const c = checkWait(w.spec, facts)
     if ((c.status === 'met' || c.status === 'stale') && !w.over) {
       w.over = { what: c.what, stale: c.status === 'stale', at: now }

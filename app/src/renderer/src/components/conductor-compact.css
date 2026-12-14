@@ -492,3 +492,27 @@
 .cd-compact-col.slim .cr-state-t {
   margin-left: 0;
 }
+
+/* A wait's reason on a line of its own under row 1 (2026-12-14, "it should also say why it is in
+   waiting state?"): the pill keeps "Waiting 86%", the reason gets the card's whole width, two
+   lines at most, in the wait's colour. Above the title (order 7). */
+.cd-tree.cards.compact .cr-top > .cr-why {
+  order: 6;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin: 5px 0 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: #13808c;
+}
+[data-theme='dark'] .cd-tree.cards.compact .cr-top > .cr-why {
+  color: #5fd0dc;
+}

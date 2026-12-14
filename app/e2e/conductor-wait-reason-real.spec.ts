@@ -46,6 +46,8 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     env: {
       ...process.env,
       COVE_E2E_QUIET: '1',
+      // The wait check's first look (seed, then a check) after 4 s, not 20 s.
+      COVE_E2E_WAIT_MS: '4000',
       COVE_USER_DATA: copy,
       COVE_E2E_MCP_URL_FILE: join(fake, 'mcp-url.txt'),
       COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
@@ -58,11 +60,15 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      // The copy may have the sidebar folded away; the Conductor row is the way in.
+      localStorage.setItem('cove.sidebarCollapsed', '0')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     mkdirSync(OUT!, { recursive: true })
+    // Let the wait check's first look settle (a stale wait is replaced, a dated one stays open).
+    await page.waitForTimeout(8000)
     const info = await page.evaluate(
       async ([name, key]) => {
         const tree = await window.cove.storeTree()
@@ -89,6 +95,8 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     const has = (t: string, want: string): boolean =>
       t.replace(/\s+/g, ' ').toLowerCase().includes(want.replace(/…$/, '').toLowerCase())
     console.log('WAIT expects', JSON.stringify({ reason, label }))
+    // What the person expects this agent to say (WD-374: the prod digest runs on 15 Dec).
+    if (CHECK && process.env.WAIT_EXPECT) expect(label).toBe(process.env.WAIT_EXPECT)
 
     await page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
     const panel = page.locator('[data-testid=conductor-panel]:visible')
@@ -109,12 +117,23 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
       await theme('light')
     }
     // Every Waiting pill or meter on screen says more than "Waiting".
+    // Every Waiting card on screen says why: in its pill, its meter, or its reason line.
     const bareWaits = (root: import('@playwright/test').Locator): Promise<string[]> =>
       root.evaluate((r) =>
-        [...r.querySelectorAll('[data-state=waiting] [data-testid=conductor-pill], .cr-compact .cd-pill.waiting')]
-          .filter((p) => (p as HTMLElement).offsetParent)
-          .map((p) => (p.querySelector('.cr-meter-w, .cr-pill-t') ?? p).textContent!.replace(/\s+/g, ' ').trim())
-          .filter((t) => /^waiting$/i.test(t))
+        [...r.querySelectorAll('[data-testid=conductor-session][data-state=waiting]')]
+          .filter((c) => (c as HTMLElement).offsetParent)
+          .map((c) => {
+            const pill = c.querySelector('[data-testid=conductor-pill]')
+            const words = (pill?.querySelector('.cr-meter-w, .cr-meter-r, .cr-pill-t') ?? pill)?.textContent ?? ''
+            const why = c.querySelector('[data-testid=conductor-wait-why]')?.textContent ?? ''
+            const meterWhy = pill?.querySelector('.cr-meter-r')
+            const shown = [words, meterWhy && getComputedStyle(meterWhy).display !== 'none' ? meterWhy.textContent : '', why]
+              .join(' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+            return shown
+          })
+          .filter((t) => /^(?:waiting)?$/i.test(t))
       )
 
     // 1. The full list: the slim row.
@@ -147,7 +166,12 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     const peekText = await peek.locator('.hpk-head .cd-pill').innerText()
     console.log('WAIT peek pill:', peekText)
     await both('peek')
-    if (CHECK) expect(peekText).toBe(label)
+    const peekWhy = (await peek.getByTestId('agent-hover-peek-why').innerText()).trim()
+    console.log('WAIT peek reason:', peekWhy)
+    if (CHECK) {
+      expect(peekText.trim()).toBe('Waiting')
+      expect(has(peekWhy, reason)).toBe(true)
+    }
 
     // 3. Expanded: the open card with its progress meter.
     await card.locator('.cr-act').first().click()
@@ -194,14 +218,28 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
       await page.mouse.move(5, 5)
       await page.waitForTimeout(400)
       const ct = await cc.getByTestId('conductor-pill').first().innerText()
+      const whyLine = cc.getByTestId('conductor-wait-why')
+      const whyText = (await whyLine.count()) ? (await whyLine.innerText()).trim() : '(none)'
+      const whyCut = (await whyLine.count())
+        ? await whyLine.evaluate((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1)
+        : true
+      console.log(`WAIT compact ${w} reason line:`, whyText, 'cut:', whyCut)
       const pillBox = (await cc.getByTestId('conductor-pill').first().boundingBox())!
       const cardBox = (await cc.boundingBox())!
       console.log(`WAIT compact ${w}:`, ct.replace(/\s+/g, ' '), 'pill', Math.round(pillBox.width), 'card', Math.round(cardBox.width))
       await both(`compact-${w}`, compact)
       if (CHECK) {
-        expect(has(ct, label)).toBe(true)
+        expect(ct.replace(/\s+/g, ' ').trim()).toMatch(/^Waiting \d+%$/)
+        expect(has(whyText, reason)).toBe(true)
+        expect(whyCut).toBe(false)
         expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(cardBox.x + cardBox.width + 0.5)
         expect(await bareWaits(compact)).toEqual([])
+        const clipped = await compact.evaluate((r) =>
+          [...r.querySelectorAll('[data-testid=conductor-wait-why]')]
+            .filter((e) => (e as HTMLElement).offsetParent && e.scrollWidth > e.clientWidth + 1)
+            .map((e) => e.textContent)
+        )
+        expect(clipped).toEqual([])
       }
     }
   } finally {

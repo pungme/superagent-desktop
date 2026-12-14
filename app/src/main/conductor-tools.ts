@@ -2474,12 +2474,33 @@ export function seedWaits(): number {
   let n = 0
   for (const w of projects)
     for (const r of listSessions(db, w.id)) {
-      if (r.saved?.state !== 'waiting' || r.saved.by !== 'agent' || readWait(waitStore, r.chatId)) continue
+      if (r.saved?.state !== 'waiting' || r.saved.by !== 'agent') continue
+      const kept = readWait(waitStore, r.chatId)
+      // A kept wait stays, unless it is marked over yet the agent's latest words wait on something
+      // else: a stale copy (the window used to write an old one back at every start; WD-374 kept a
+      // 3 Dec "already happened" under its 15 Dec wait, 2026-12-14). Then its latest words count.
+      if (kept && !kept.over) continue
+      const note = (what: string): void => {
+        if (kept)
+          void import('./agent-log')
+            .then(({ agentLog }) => agentLog('conductor-waits', r.chatId.slice(0, 8), what))
+            .catch(() => undefined)
+      }
       const { reply, after } = afterLastReply(tailChatEvents(r.chatId, 400))
-      if (!reply || after !== 'nothing') continue
+      if (!reply || after !== 'nothing') {
+        note(`kept the wait marked over: its last reply is followed by ${after}`)
+        continue
+      }
       const line = statusLine(reply)
-      if (line?.state !== 'waiting' || /^its own run\b/.test(line.why)) continue
-      noteWait(waitStore, r.chatId, { text: line.why })
+      if (line?.state !== 'waiting' || /^its own run\b/.test(line.why)) {
+        note(`kept the wait marked over: its last reply reads ${line?.state ?? 'no status'}`)
+        continue
+      }
+      const said = (t: string): string => t.replace(/\s+/g, ' ').trim().toLowerCase()
+      if (kept && [line.why, r.saved.why].some((t) => said(t) === said(kept.text))) continue
+      if (kept) noteWait(waitStore, r.chatId, null)
+      noteWait(waitStore, r.chatId, { text: r.saved.why?.trim() || line.why })
+      note('replaced a stale wait with its latest words')
       n++
     }
   return n

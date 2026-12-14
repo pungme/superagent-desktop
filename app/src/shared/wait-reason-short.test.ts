@@ -6,7 +6,7 @@ describe('a wait says why, short (2026-12-14, "it should also say why it is in w
   it('drops the parentheses and keeps the reason', () => {
     expect(
       shortWhy('Prod digest runs 15 Dec 07:09 + 08:09 UTC (system clock still 14 Dec 16:32 UTC)')
-    ).toBe('Prod digest runs 15 Dec 07:09 + 08:09 UTC')
+    ).toBe('Prod digest runs 15 Dec')
     expect(shortWhy('1-hour prod error monitor (ends ~20:05 UTC)')).toBe('1-hour prod error monitor')
     expect(shortWhy('its own run (still working)')).toBe('its own run')
   })
@@ -32,7 +32,8 @@ describe('a wait says why, short (2026-12-14, "it should also say why it is in w
       state: 'waiting' as const,
       stateWhy: 'Prod digest runs 15 Dec 07:09 + 08:09 UTC (system clock still 14 Dec 16:32 UTC)'
     }
-    expect(stateLabelShort(s)).toBe('Waiting for Prod digest runs 15 Dec 07:09 + 08:09 UTC')
+    expect(stateLabelShort(s)).toBe('Waiting for Prod digest runs 15 Dec')
+    expect(shortWhy('already happened: it is past 09:09')).toBe('already happened')
     expect(stateLabel(s)).toContain('system clock')
     expect(
       stateLabelShort({

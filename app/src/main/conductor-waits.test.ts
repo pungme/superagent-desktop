@@ -127,3 +127,83 @@ describe('Superagent re-checks open waits', () => {
     expect(h.kv.size).toBe(0)
   })
 })
+
+// WD-374 (2026-12-14): a dated time wait was "over" a day early and the agent was woken falsely.
+describe('a dated time wait is not over before its day', () => {
+  const said = Date.UTC(2026, 11, 14, 16, 32)
+  const text = 'Prod digest runs 15 Dec 07:09 + 08:09 UTC — wake me after 08:30 UTC on 15 Dec'
+  it('no wake on the 14th, a wake after 08:30 UTC on the 15th', async () => {
+    const h = harness()
+    h.at(said)
+    noteWait(h.deps, 'wd374', { text })
+    expect(readWait(h.deps, 'wd374')?.spec).toEqual({
+      kind: 'time',
+      until: '08:30',
+      at: Date.UTC(2026, 11, 15, 8, 30)
+    })
+    h.at(said + 3 * 60_000)
+    expect(await checkWaits(h.deps)).toEqual([])
+    expect(h.sent).toEqual([])
+    h.at(Date.UTC(2026, 11, 15, 8, 33))
+    expect((await checkWaits(h.deps)).map((x) => x.did)).toEqual(['met', 'wake'])
+  })
+  it('an old wait wrongly marked over is opened again (no `at` yet)', async () => {
+    const h = harness()
+    h.kv.set(
+      WAIT_KEY + 'wd374',
+      JSON.stringify({
+        spec: { kind: 'time', until: '08:30' },
+        text,
+        since: said,
+        over: { what: 'it is past 08:30', stale: false, at: said + 5_000 },
+        wokeAt: said + 5_000
+      })
+    )
+    h.at(said + 10 * 60_000)
+    await checkWaits(h.deps)
+    const w = readWait(h.deps, 'wd374')!
+    expect(w.over).toBeUndefined()
+    expect(w.wokeAt).toBeUndefined()
+    expect(h.sent).toEqual([])
+  })
+})
+
+describe('an old wait that really is past stays over, with no second wake', () => {
+  it('3 Dec wait for "4 Dec at 09:09 CET", looked at on 14 Dec', async () => {
+    const h = harness()
+    const said = Date.UTC(2026, 11, 3, 13, 4)
+    h.kv.set(
+      WAIT_KEY + 'old',
+      JSON.stringify({
+        spec: { kind: 'time', until: '09:09' },
+        text: 'the Ingenia test cron run on 4 Dec at 09:09 CET, then your go for prod.',
+        since: said,
+        over: { what: 'it is past 09:09', stale: false, at: said + 5_000 },
+        wokeAt: said + 5_000
+      })
+    )
+    h.at(Date.UTC(2026, 11, 14, 19, 0))
+    expect(await checkWaits(h.deps)).toEqual([])
+    expect(h.sent).toEqual([])
+    expect(readWait(h.deps, 'old')?.wokeAt).toBe(said + 5_000)
+  })
+})
+
+describe('a wait replaced while its facts are read is not written back', () => {
+  it('the newer wait stays', async () => {
+    let swap: (() => void) | null = null
+    const h = harness()
+    h.kv.set(
+      WAIT_KEY + 'a',
+      JSON.stringify({ spec: { kind: 'time', until: '09:09' }, text: 'old at 09:09 on 4 Dec', since: 1 })
+    )
+    const facts = h.deps.facts
+    h.deps.facts = async (id) => {
+      swap?.()
+      return facts(id)
+    }
+    swap = () => noteWait(h.deps, 'a', { text: 'Prod digest runs 15 Dec 07:09 + 08:09 UTC' })
+    await checkWaits(h.deps)
+    expect(readWait(h.deps, 'a')?.text).toBe('Prod digest runs 15 Dec 07:09 + 08:09 UTC')
+  })
+})
