@@ -65,7 +65,9 @@ import {
   stepText,
   shownText,
   validKeyCombo,
-  unchangedNote
+  unchangedNote,
+  uiDelta,
+  type UiSnapshot
 } from '../shared/computer-use'
 
 /**
@@ -92,6 +94,19 @@ type Content = { type: 'text'; text: string } | { type: 'image'; data: string; m
 type Result = { content: Content[]; isError?: boolean }
 
 const failed = (text: string): Result => ({ isError: true, content: [{ type: 'text', text }] })
+const said_ = (text: string): Result => ({ content: [{ type: 'text', text }] })
+
+/**
+ * How one step runs inside a batch (computer_do) or on its own. quiet: no
+ * picture afterwards, the batch looks once at the end. risky: called when the
+ * step turned out to be one that is asked about every time, so the batch can
+ * stop after it. picture: an AX action returns the screen as well as the text.
+ */
+interface StepOpts {
+  quiet?: boolean
+  risky?: () => void
+  picture?: boolean
+}
 
 export const CONSENT_PREVIEW =
   'Use this Mac: see the screen, move the pointer, click and type in your apps, for this task.\n' +
@@ -127,7 +142,8 @@ export const COMPUTER_TOOL_NAMES = [
   'computer_open_settings',
   'computer_clipboard_read',
   'computer_clipboard_write',
-  'computer_window_screenshot'
+  'computer_window_screenshot',
+  'computer_do'
 ] as const
 
 /**
@@ -347,11 +363,16 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     'The user stopped computer use while that was being asked, so nothing was done. Ask again through the tool only if they want to go on.'
 
   /** Do it, let the screen catch up, and show what it looks like now. */
-  const doThen = async (action: ComputerAction, said: string): Promise<Result> => {
+  const doThen = async (
+    action: ComputerAction,
+    said: string,
+    opts: StepOpts = {}
+  ): Promise<Result> => {
     const no = await gate()
     if (no) return failed(no)
     try {
       if (action.type === 'key' && isPaste(action.keys)) {
+        opts.risky?.()
         const stop = await mayPaste()
         if (stop) return failed(stop)
       }
@@ -362,6 +383,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
         ? `Press ${action.type === 'key' ? action.keys : ''}: it ${shortcut}.`
         : await riskAt(owner, action)
       if (risk) {
+        opts.risky?.()
         const yes = await requestApproval(
           ctx.workspaceId,
           ctx.sessionId,
@@ -412,7 +434,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       await act(owner, action)
       note(said)
       await settle()
-      return await look(said)
+      return opts.quiet ? said_(said) : await look(said)
     } catch (e) {
       return refused(e)
     }
@@ -488,7 +510,8 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     risky: string | null,
     what: string,
     doIt: (target: BehindApp) => Promise<string>,
-    said: string
+    said: string,
+    picture = false
   ): Promise<Result> => {
     const target = await behind(appName)
     if (typeof target === 'string') return failed(target)
@@ -509,9 +532,19 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       if (!risky && what && stepByStep() && !(await askStep(`${what} in ${target.app.name}`)))
         return failed(STEP_REFUSED)
       if (!hasConsent(owner)) return failed(STOPPED_MEANWHILE)
+      const snap = (): Promise<UiSnapshot | null> =>
+        readUiBehind(owner, target).then(
+          (u) => ({ app: u.app, window: u.window, lines: u.lines }),
+          () => null
+        )
+      const before = picture ? null : await snap()
       const extra = await doIt(target)
       note(`${said.replace(/\.$/, '')} in ${target.app.name}`)
       await settle()
+      if (!picture) {
+        const after = await snap()
+        return said_(`${said}${extra}${after ? ` ${uiDelta(before, after)}` : ''}`)
+      }
       return await lookBehind(target, `${said}${extra}`)
     } catch (e) {
       return refused(e)
@@ -625,12 +658,20 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     }
   )
 
+  /** The controls of the window in front now, or null when they cannot be read. */
+  const snapshot = (): Promise<UiSnapshot | null> =>
+    readUi(owner).then(
+      (u) => ({ app: u.app, window: u.window, lines: u.lines }),
+      () => null
+    )
+
   /** Act on a control by name: the same questions as for a click, then the screen. */
   const byName = async (
     risky: string | null,
     what: string,
     doIt: () => Promise<void>,
-    said: string
+    said: string,
+    opts: StepOpts = {}
   ): Promise<Result> => {
     const no = await gate()
     if (no) return failed(no)
@@ -652,6 +693,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
         approveApp(owner, app.id)
       }
       if (risky) {
+        opts.risky?.()
         const yes = await requestApproval(
           ctx.workspaceId,
           ctx.sessionId,
@@ -665,9 +707,17 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           )
       }
       if (!risky && what && stepByStep() && !(await askStep(what))) return failed(STEP_REFUSED)
+      // The controls before, to say afterwards what the action changed.
+      const before = opts.picture ? null : await snapshot()
       await doIt()
       note(said)
       await settle()
+      if (opts.quiet) return said_(said)
+      // The controls that changed, in words: no picture unless one was asked for.
+      if (!opts.picture) {
+        const after = await snapshot()
+        return said_(after ? `${said} ${uiDelta(before, after)}` : said)
+      }
       // The screen afterwards when it can be seen; the action stands either way.
       return await look(said).catch(() => ({ content: [{ type: 'text', text: said }] }) as Result)
     } catch (e) {
@@ -675,106 +725,276 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     }
   }
 
+  const PICTURE_ARG = z
+    .boolean()
+    .optional()
+    .describe(
+      'Also return a picture of the screen (of the window, with app). Leave it out: the result already says what changed.'
+    )
+
   const control = {
     index: z.number().int().min(0).describe('The number in brackets from computer_read_ui.'),
     name: z.string().max(300).describe('What computer_read_ui called it, exactly.')
+  }
+
+  const pressItem = (
+    index: number,
+    name: string,
+    app: string | undefined,
+    opts: StepOpts = {}
+  ): Promise<Result> => {
+    const press = (): Promise<Result> =>
+      app
+        ? byNameBehind(
+            app,
+            riskyControl('AXButton', name),
+            `Press "${name}"`,
+            (t) => pressBehind(owner, t, index, name),
+            `Pressed "${name}".`,
+            opts.picture
+          )
+        : byName(
+            riskyControl('AXButton', name),
+            `Press "${name}"`,
+            () => pressControl(owner, index, name),
+            `Pressed "${name}".`,
+            opts
+          )
+    // The Paste menu item pressed by its number is Edit > Paste: the same question.
+    if (!PASTE_LABEL.test(name.trim())) return press()
+    return gate().then(async (no) => {
+      opts.risky?.()
+      const stop = no ?? (await mayPaste())
+      return stop ? failed(stop) : press()
+    })
   }
 
   server.registerTool(
     'computer_press',
     {
       description:
-        'Press a button, checkbox, link or menu by its number and name from computer_read_ui, without moving the pointer. Surer than clicking at a point: prefer it whenever the control is in that list. Returns the screen afterwards. With app, in that app from behind (numbers from computer_read_ui with the same app), and returns its window.',
-      inputSchema: { ...control, app: APP_ARG }
+        'Press a button, checkbox, link or menu by its number and name from computer_read_ui, without moving the pointer. Surer than clicking at a point: prefer it whenever the control is in that list. Returns what changed (the window, the controls that are new or hold a new value) as text, not a picture, unless picture: true. With app, in that app from behind (numbers from computer_read_ui with the same app).',
+      inputSchema: { ...control, app: APP_ARG, picture: PICTURE_ARG }
     },
-    ({ index, name, app }) => {
-      const press = (): Promise<Result> =>
-        app
-          ? byNameBehind(
-              app,
-              riskyControl('AXButton', name),
-              `Press "${name}"`,
-              (t) => pressBehind(owner, t, index, name),
-              `Pressed "${name}".`
-            )
-          : byName(
-              riskyControl('AXButton', name),
-              `Press "${name}"`,
-              () => pressControl(owner, index, name),
-              `Pressed "${name}".`
-            )
-      // The Paste menu item pressed by its number is Edit > Paste: the same question.
-      if (!PASTE_LABEL.test(name.trim())) return press()
-      return gate().then(async (no) => {
-        const stop = no ?? (await mayPaste())
-        return stop ? failed(stop) : press()
-      })
-    }
+    ({ index, name, app, picture }) => pressItem(index, name, app, { picture })
   )
+
+  const fillItem = (
+    index: number,
+    name: string,
+    text: string,
+    app: string | undefined,
+    opts: StepOpts = {}
+  ): Promise<Result> =>
+    app
+      ? byNameBehind(
+          app,
+          null,
+          `Put this in "${name}": ${shownText(text)}`,
+          (t) => fillBehind(owner, t, index, name, text),
+          `Filled "${name}".`,
+          opts.picture
+        )
+      : byName(
+          null,
+          `Put this in "${name}": ${shownText(text)}`,
+          () => fillControl(owner, index, name, text),
+          `Filled "${name}".`,
+          opts
+        )
 
   server.registerTool(
     'computer_fill',
     {
       description:
-        'Put text in a text field by its number and name from computer_read_ui, replacing what is there, without clicking in it or typing key by key. Never works on a password field. Returns the screen afterwards. With app, in that app from behind, and returns its window.',
-      inputSchema: { ...control, text: z.string().max(4000), app: APP_ARG }
+        'Put text in a text field by its number and name from computer_read_ui, replacing what is there, without clicking in it or typing key by key. Never works on a password field. Returns the field and what changed as text, not a picture, unless picture: true. With app, in that app from behind.',
+      inputSchema: { ...control, text: z.string().max(4000), app: APP_ARG, picture: PICTURE_ARG }
     },
-    ({ index, name, text, app }) =>
+    ({ index, name, text, app, picture }) => fillItem(index, name, text, app, { picture })
+  )
+
+  const pickItem = (
+    path: string,
+    app: string | undefined,
+    opts: StepOpts = {}
+  ): Promise<Result> => {
+    // The levels as the helper will take them: it drops an empty one, so a
+    // path ending in ">" used to be judged by its nothing and pick its
+    // "Quit" unasked. What is judged and what is picked are the same list.
+    const levels = menuLevels(path)
+    if (levels.length < 2)
+      return Promise.resolve(
+        failed('Give the menu and the item, with ">" between them: "File > Save".')
+      )
+    const clean = levels.join(' > ')
+    const item = levels[levels.length - 1]
+    const pick = (): Promise<Result> =>
       app
         ? byNameBehind(
             app,
-            null,
-            `Put this in "${name}": ${shownText(text)}`,
-            (t) => fillBehind(owner, t, index, name, text),
-            `Filled "${name}".`
+            riskyControl('AXMenuItem', item),
+            `Pick ${clean}`,
+            (t) => menuBehind(owner, t, clean),
+            `Picked ${clean}.`,
+            opts.picture
           )
         : byName(
-            null,
-            `Put this in "${name}": ${shownText(text)}`,
-            () => fillControl(owner, index, name, text),
-            `Filled "${name}".`
+            riskyControl('AXMenuItem', item),
+            `Pick ${clean}`,
+            () => pickMenu(owner, clean),
+            `Picked ${clean}.`,
+            opts
           )
-  )
+    // Edit > Paste is ⌘V by another road.
+    if (!PASTE_LABEL.test(item)) return pick()
+    return gate().then(async (no) => {
+      opts.risky?.()
+      const stop = no ?? (await mayPaste())
+      return stop ? failed(stop) : pick()
+    })
+  }
 
   server.registerTool(
     'computer_menu',
     {
       description:
-        'Pick a menu item of the app in front by its path, written with ">" between the levels and the item spelled as the menu shows it: "File > Export > PDF…", "Edit > Select All". No clicking through menus. Returns the screen afterwards. With app, a menu item of that app from behind, without bringing it forward.',
-      inputSchema: { path: z.string().min(1).max(300), app: APP_ARG }
+        'Pick a menu item of the app in front by its path, written with ">" between the levels and the item spelled as the menu shows it: "File > Export > PDF…", "Edit > Select All". No clicking through menus. Returns what changed as text, not a picture, unless picture: true. With app, a menu item of that app from behind, without bringing it forward.',
+      inputSchema: { path: z.string().min(1).max(300), app: APP_ARG, picture: PICTURE_ARG }
     },
-    ({ path, app }) => {
-      // The levels as the helper will take them: it drops an empty one, so a
-      // path ending in ">" used to be judged by its nothing and pick its
-      // "Quit" unasked. What is judged and what is picked are the same list.
-      const levels = menuLevels(path)
-      if (levels.length < 2)
-        return Promise.resolve(
-          failed('Give the menu and the item, with ">" between them: "File > Save".')
+    ({ path, app, picture }) => pickItem(path, app, { picture })
+  )
+
+  // --- a batch of steps in one call ----------------------------------------
+
+  const BATCH_MAX = 8
+  const stepSchema = z.discriminatedUnion('do', [
+    z.object({
+      do: z.literal('click'),
+      ...point,
+      button: z.enum(['left', 'right', 'middle']).optional(),
+      count: z.number().int().min(1).max(3).optional()
+    }),
+    z.object({
+      do: z.literal('scroll'),
+      ...point,
+      dy: z.number().int().min(-50).max(50).default(-5),
+      dx: z.number().int().min(-50).max(50).default(0)
+    }),
+    z.object({ do: z.literal('type'), text: z.string().min(1).max(4000) }),
+    z.object({ do: z.literal('key'), keys: z.string().min(1).max(40) }),
+    z.object({ do: z.literal('press'), ...control }),
+    z.object({ do: z.literal('fill'), ...control, text: z.string().max(4000) }),
+    z.object({ do: z.literal('menu'), path: z.string().min(1).max(300) }),
+    z.object({ do: z.literal('open_app'), name: z.string().min(1).max(100) }),
+    z.object({ do: z.literal('wait'), seconds: z.number().min(0.5).max(5) })
+  ])
+  type BatchStep = z.infer<typeof stepSchema>
+
+  /** One step of a batch, through the same questions as the tool of that name, with no picture. */
+  const runStep = (step: BatchStep, opts: StepOpts): Promise<Result> => {
+    switch (step.do) {
+      case 'click':
+        return doThen(
+          { type: 'click', x: step.x, y: step.y, button: step.button, count: step.count },
+          `Clicked at ${step.x}, ${step.y}.`,
+          opts
         )
-      const clean = levels.join(' > ')
-      const item = levels[levels.length - 1]
-      const pick = (): Promise<Result> =>
-        app
-          ? byNameBehind(
-              app,
-              riskyControl('AXMenuItem', item),
-              `Pick ${clean}`,
-              (t) => menuBehind(owner, t, clean),
-              `Picked ${clean}.`
-            )
-          : byName(
-              riskyControl('AXMenuItem', item),
-              `Pick ${clean}`,
-              () => pickMenu(owner, clean),
-              `Picked ${clean}.`
-            )
-      // Edit > Paste is ⌘V by another road.
-      if (!PASTE_LABEL.test(item)) return pick()
-      return gate().then(async (no) => {
-        const stop = no ?? (await mayPaste())
-        return stop ? failed(stop) : pick()
-      })
+      case 'scroll':
+        return doThen(
+          { type: 'scroll', x: step.x, y: step.y, dx: step.dx, dy: step.dy },
+          `Scrolled at ${step.x}, ${step.y}.`,
+          opts
+        )
+      case 'type':
+        return doThen(
+          { type: 'type', text: step.text },
+          `Typed ${step.text.length} characters.`,
+          opts
+        )
+      case 'key': {
+        const keys = step.keys.trim()
+        return validKeyCombo(keys)
+          ? doThen({ type: 'key', keys }, `Pressed ${keys}.`, opts)
+          : Promise.resolve(failed(`"${step.keys}" is not a key or shortcut.`))
+      }
+      case 'press':
+        return pressItem(step.index, step.name, undefined, opts)
+      case 'fill':
+        return fillItem(step.index, step.name, step.text, undefined, opts)
+      case 'menu':
+        return pickItem(step.path, undefined, opts)
+      case 'open_app':
+        return openApp(step.name, false, true)
+      case 'wait':
+        return gate().then(async (no) => {
+          if (no) return failed(no)
+          touchConsent(owner)
+          await settle(Math.round(step.seconds * 1000))
+          return said_(`Waited ${step.seconds} s.`)
+        })
+    }
+  }
+
+  server.registerTool(
+    'computer_do',
+    {
+      description:
+        `Do up to ${BATCH_MAX} steps in a row in ONE call, then look once: far quicker than one call per step. Steps: click, scroll (by a point), type, key, press and fill (by number and name from computer_read_ui), menu (by path), open_app, wait. ` +
+        'Every step is checked and asked about exactly as the tool of its name would: a new app asks first, and nothing after it runs until answered. ' +
+        'The batch STOPS at the first step that is refused, fails, is one that is asked about every time (delete, quit, log out, paste), or finds the screen changed under it, and says which step it stopped at; do the rest yourself after looking. ' +
+        'A click or scroll by point is only allowed as the first step (what comes before could move things); after that use press, fill, menu or keys. ' +
+        'then: "ui" (default) returns what changed in the window as text, "screenshot" returns the screen, "none" returns only what was done. ' +
+        'Example: open_app TextEdit, key cmd+n, type the sentence, key cmd+s, type the name, key return.',
+      inputSchema: {
+        steps: z.array(stepSchema).min(1).max(BATCH_MAX),
+        then: z.enum(['ui', 'screenshot', 'none']).optional()
+      }
+    },
+    async ({ steps, then }) => {
+      const no = await gate()
+      if (no) return failed(no)
+      const before = then === 'screenshot' || then === 'none' ? null : await snapshot()
+      const done: string[] = []
+      const rest = (from: number): string =>
+        from < steps.length ? ` Steps ${from + 1}–${steps.length} were not done.` : ''
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i]
+        const n = `step ${i + 1} of ${steps.length} (${step.do})`
+        if ((step.do === 'click' || step.do === 'scroll') && i > 0) {
+          note(`Not done: batch stopped at ${n}`, 'refused')
+          return failed(
+            `Stopped at ${n}, before doing it: a point on the screen may no longer be where it was after the steps before it. ` +
+              `Done so far: ${done.join(' ') || 'nothing'}${rest(i)} Look (computer_screenshot), then click.`
+          )
+        }
+        if (!hasConsent(owner)) return failed(`Stopped at ${n}: ${STOPPED_MEANWHILE}`)
+        let asked = false
+        const r = await runStep(step, { quiet: true, risky: () => (asked = true) })
+        const said = r.content.map((c) => (c.type === 'text' ? c.text : '')).join(' ')
+        if (r.isError)
+          return failed(
+            `Stopped at ${n}: ${said} Done so far: ${done.join(' ') || 'nothing'}${rest(i)}`
+          )
+        done.push(said)
+        // A step that had to be asked about was something the batch should not
+        // run on past: look before the rest.
+        if (asked && i < steps.length - 1) {
+          note(`Batch paused after ${n}`)
+          return said_(
+            `Stopped after ${n}, which was asked about and allowed: ${done.join(' ')}${rest(i + 1)} Look, then go on.`
+          )
+        }
+      }
+      const summary = `Done, ${steps.length} step${steps.length === 1 ? '' : 's'}: ${done.join(' ')}`
+      note(`Did ${steps.length} step${steps.length === 1 ? '' : 's'} in one go`)
+      if (then === 'none') return said_(summary)
+      try {
+        if (then === 'screenshot') return await look(summary)
+        const after = await snapshot()
+        return said_(after ? `${summary}\n${uiDelta(before, after)}` : summary)
+      } catch (e) {
+        return said_(`${summary} (${(e as Error).message})`)
+      }
     }
   )
 
@@ -967,6 +1187,85 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           )
   )
 
+  /** Open an app (front or behind): the tool, and a step of computer_do (quiet: no picture). */
+  const openApp = async (
+    name: string,
+    background: boolean | undefined,
+    quiet = false
+  ): Promise<Result> => {
+    const no = await gate()
+    if (no) return failed(no)
+    // Which app that is, before it is opened: one that is out of bounds is
+    // not brought to the front at all, and any other is asked about first.
+    const which = await appNamed(name)
+    // Not known by that name: not opened on the chance that it is something.
+    // A path, or a name macOS resolves another way, would otherwise open an
+    // app nobody was asked about.
+    if (!which)
+      return failed(
+        `There is no app called "${name}" on this Mac that can be identified. Use its name as it appears in the Applications folder.`
+      )
+    // Never to be worked in from behind (a terminal, System Settings,
+    // Superagent): refused before it is asked about or opened, not after.
+    const never = background ? notBehindById(which.id) : null
+    if (never) return failed(never)
+    const asked = !appApproved(owner, which.id)
+    const stop = await mayWorkIn(which)
+    if (stop) return failed(stop)
+    // Step by step: bringing an app forward is a step too, unless the
+    // question about working in it was only just answered.
+    if (!asked && stepByStep() && !(await askStep(`Open ${which.name}`)))
+      return failed(STEP_REFUSED)
+    if (!hasConsent(owner)) return failed(STOPPED_MEANWHILE)
+    if (background) {
+      // The app the user is in, to give back if this one takes the front.
+      const before = await frontApp()
+      // By its bundle id, the app that was checked and asked about; -g keeps
+      // it behind, whatever the user is in stays in front.
+      const err = await new Promise<string>((resolve) =>
+        execFile('/usr/bin/open', ['-g', '-b', which.id], { timeout: 15_000 }, (e, _o, stderr) =>
+          resolve(e ? String(stderr || e.message).trim() : '')
+        )
+      )
+      if (err) return failed(`Could not open "${name}": ${err.slice(0, 200)}`)
+      note(`Opened ${which.name} behind`)
+      touchConsent(owner)
+      // A cold start takes a moment to have a process and a window. Only
+      // "not open yet" is waited out; any other answer is the answer.
+      let target: BehindApp | null = null
+      for (let i = 0; i < 20 && !target; i++) {
+        await settle(300)
+        try {
+          target = await behindApp(which)
+        } catch (e) {
+          const why = (e as Error).message
+          if (!/is not open/.test(why)) return failed(why)
+        }
+      }
+      if (!target)
+        return failed(`${which.name} did not start. Try again, or open it in front instead.`)
+      // Some apps bring themselves forward as they start: the user gets theirs back.
+      const back = await giveBack(before, target.app)
+      return await lookBehind(target, `Opened ${target.app.name} behind the user's windows.${back}`)
+    }
+    // By its bundle id: the app that was checked and asked about, not
+    // whatever another lookup of the name might find.
+    const opened = await new Promise<string>((resolve) =>
+      execFile('/usr/bin/open', ['-b', which.id], { timeout: 15_000 }, (err, _o, stderr) =>
+        resolve(err ? String(stderr || err.message).trim() : '')
+      )
+    )
+    if (opened) return failed(`Could not open "${name}": ${opened.slice(0, 200)}`)
+    note(`Opened ${name}`)
+    touchConsent(owner)
+    await settle(900)
+    try {
+      return quiet ? said_(`Opened ${name}.`) : await look(`Opened ${name}.`)
+    } catch (e) {
+      return failed((e as Error).message)
+    }
+  }
+
   server.registerTool(
     'computer_open_mac_app',
     {
@@ -980,82 +1279,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           .describe('Open it behind, leaving the user in the app they are using.')
       }
     },
-    async ({ name, background }) => {
-      const no = await gate()
-      if (no) return failed(no)
-      // Which app that is, before it is opened: one that is out of bounds is
-      // not brought to the front at all, and any other is asked about first.
-      const which = await appNamed(name)
-      // Not known by that name: not opened on the chance that it is something.
-      // A path, or a name macOS resolves another way, would otherwise open an
-      // app nobody was asked about.
-      if (!which)
-        return failed(
-          `There is no app called "${name}" on this Mac that can be identified. Use its name as it appears in the Applications folder.`
-        )
-      // Never to be worked in from behind (a terminal, System Settings,
-      // Superagent): refused before it is asked about or opened, not after.
-      const never = background ? notBehindById(which.id) : null
-      if (never) return failed(never)
-      const asked = !appApproved(owner, which.id)
-      const stop = await mayWorkIn(which)
-      if (stop) return failed(stop)
-      // Step by step: bringing an app forward is a step too, unless the
-      // question about working in it was only just answered.
-      if (!asked && stepByStep() && !(await askStep(`Open ${which.name}`)))
-        return failed(STEP_REFUSED)
-      if (!hasConsent(owner)) return failed(STOPPED_MEANWHILE)
-      if (background) {
-        // The app the user is in, to give back if this one takes the front.
-        const before = await frontApp()
-        // By its bundle id, the app that was checked and asked about; -g keeps
-        // it behind, whatever the user is in stays in front.
-        const err = await new Promise<string>((resolve) =>
-          execFile('/usr/bin/open', ['-g', '-b', which.id], { timeout: 15_000 }, (e, _o, stderr) =>
-            resolve(e ? String(stderr || e.message).trim() : '')
-          )
-        )
-        if (err) return failed(`Could not open "${name}": ${err.slice(0, 200)}`)
-        note(`Opened ${which.name} behind`)
-        touchConsent(owner)
-        // A cold start takes a moment to have a process and a window. Only
-        // "not open yet" is waited out; any other answer is the answer.
-        let target: BehindApp | null = null
-        for (let i = 0; i < 20 && !target; i++) {
-          await settle(300)
-          try {
-            target = await behindApp(which)
-          } catch (e) {
-            const why = (e as Error).message
-            if (!/is not open/.test(why)) return failed(why)
-          }
-        }
-        if (!target)
-          return failed(`${which.name} did not start. Try again, or open it in front instead.`)
-        // Some apps bring themselves forward as they start: the user gets theirs back.
-        const back = await giveBack(before, target.app)
-        return await lookBehind(
-          target,
-          `Opened ${target.app.name} behind the user's windows.${back}`
-        )
-      }
-      // By its bundle id: the app that was checked and asked about, not
-      // whatever another lookup of the name might find.
-      const opened = await new Promise<string>((resolve) =>
-        execFile('/usr/bin/open', ['-b', which.id], { timeout: 15_000 }, (err, _o, stderr) =>
-          resolve(err ? String(stderr || err.message).trim() : '')
-        )
-      )
-      if (opened) return failed(`Could not open "${name}": ${opened.slice(0, 200)}`)
-      note(`Opened ${name}`)
-      touchConsent(owner)
-      await settle(900)
-      try {
-        return await look(`Opened ${name}.`)
-      } catch (e) {
-        return failed((e as Error).message)
-      }
-    }
+    ({ name, background }) => openApp(name, background)
   )
 
   server.registerTool(

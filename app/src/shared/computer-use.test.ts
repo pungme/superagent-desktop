@@ -23,6 +23,7 @@ import {
   offLimitsApp,
   waitsOnUser,
   unchangedNote,
+  uiDelta,
   ringLabel,
   SETTINGS_PANES,
   settingsUrl,
@@ -623,5 +624,26 @@ describe('refusal words and unchanged screens', () => {
     expect(unchangedNote('a', 'a')).toMatch(/exactly the same/)
     expect(unchangedNote('a', 'b')).toBe('')
     expect(unchangedNote(null, 'b')).toBe('')
+  })
+})
+
+describe('uiDelta', () => {
+  const snap = (lines: string[], window = 'Untitled') => ({ app: 'TextEdit', window, lines })
+  it('names new, changed and gone controls without their numbers or points', () => {
+    const d = uiDelta(
+      snap(['[1] text field "Name" = "a" at 10,10', '[2] button "Save" at 5,5']),
+      snap(['[1] text field "Name" = "ab" at 10,10', '[2] button "Save" at 6,6'], 'Saved')
+    )
+    expect(d).toContain('Window: "Untitled" → "Saved"')
+    expect(d).toContain('New or changed (1)')
+    expect(d).toContain('= "ab"')
+    expect(d).toContain('Gone (1): text field "Name" = "a"')
+    expect(d).not.toContain('button "Save"')
+  })
+  it('says so when nothing changed, and lists the controls when there is no before', () => {
+    expect(uiDelta(snap(['[1] button "A" at 1,1']), snap(['[3] button "A" at 2,2']))).toContain(
+      'No control changed'
+    )
+    expect(uiDelta(null, snap(['[1] button "A" at 1,1']))).toContain('Controls:')
   })
 })

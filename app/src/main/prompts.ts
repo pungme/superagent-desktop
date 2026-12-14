@@ -289,7 +289,10 @@ const COMPUTER_PROMPT =
   'Points are pixels on the latest screenshot. computer_read_ui names the controls of the window in front, ' +
   'numbered; computer_press and computer_fill act on one by its number and name, and computer_menu picks a ' +
   'menu item by its path ("File > Export…"), all without the pointer: prefer them to clicking and typing ' +
-  'whenever the control is listed. Also computer_zoom enlarges a region to read small text, computer_wait waits a fixed time and computer_wait_for waits until a named control appears or goes, and ' +
+  'whenever the control is listed. Read the UI first (computer_read_ui) before a screenshot: it is faster and is often enough, and ' +
+  'computer_press, computer_fill and computer_menu answer with what changed, as text, not a picture. Do several steps in ONE call with ' +
+  'computer_do (up to 8: open_app, key, type, press, fill, menu, wait; a click by point only as the first step), which looks once at the end; ' +
+  'it stops at a step that is refused, asked about or fails, and says which. Take a screenshot only when the UI does not say enough. Also computer_zoom enlarges a region to read small text, computer_wait waits a fixed time and computer_wait_for waits until a named control appears or goes, and ' +
   'computer_windows says which apps are showing. ' +
   'To work in an app while the user goes on using the Mac, work from behind: give its name as app to ' +
   'computer_read_ui, computer_press, computer_fill, computer_menu and computer_wait_for, see its window with ' +

@@ -195,7 +195,7 @@ describe("the agent's tools for using the Mac", () => {
             : sch.type === 'boolean'
               ? false
               : sch.type === 'array'
-                ? [0, 0, 100, 100]
+                ? [{ do: 'wait', seconds: 1 }]
                 : 'TextEdit'
       for (const t of tools) {
         const sch = t.inputSchema as { properties?: Record<string, never>; required?: string[] }
@@ -560,6 +560,142 @@ describe("the agent's tools for using the Mac", () => {
       expect(no.isError).toBe(true)
       expect(state.asked.at(-1)).toContain('Press "Empty Trash…": it deletes for good')
       expect(state.acted).toHaveLength(5)
+    })
+  })
+
+  it('press and fill answer with what changed, as text, and a picture only when asked', async () => {
+    state.consent = true
+    await withClient(async (c) => {
+      const r = await call(c, 'computer_press', { index: 3, name: 'Save' })
+      expect(r.content.every((p) => p.type === 'text')).toBe(true)
+      expect(text(r)).toContain('Pressed "Save"')
+      expect(text(r)).toContain('Now in TextEdit')
+      expect(state.shots).toBe(0)
+      const pic = await call(c, 'computer_press', { index: 3, name: 'Save', picture: true })
+      expect(pic.content.some((p) => p.type === 'image')).toBe(true)
+    })
+  })
+
+  it('do a batch in one call, with one look at the end', async () => {
+    state.consent = true
+    await withClient(async (c) => {
+      const r = await call(c, 'computer_do', {
+        steps: [
+          { do: 'key', keys: 'cmd+n' },
+          { do: 'type', text: 'hello' },
+          { do: 'press', index: 3, name: 'Save' }
+        ]
+      })
+      expect(r.isError).toBeFalsy()
+      expect(state.acted).toEqual([
+        { type: 'key', keys: 'cmd+n' },
+        { type: 'type', text: 'hello' },
+        { type: 'press', index: 3, name: 'Save' }
+      ])
+      expect(text(r)).toContain('Done, 3 steps')
+      expect(state.shots).toBe(0)
+      const shot = await call(c, 'computer_do', {
+        steps: [{ do: 'key', keys: 'return' }],
+        then: 'screenshot'
+      })
+      expect(shot.content.some((p) => p.type === 'image')).toBe(true)
+    })
+  })
+
+  it('a batch stops at a step the user says no to, and runs nothing after it', async () => {
+    state.consent = true
+    state.risk = null
+    await withClient(async (c) => {
+      state.answer = false
+      const r = await call(c, 'computer_do', {
+        steps: [
+          { do: 'key', keys: 'cmd+q' },
+          { do: 'type', text: 'after' }
+        ]
+      })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toContain('Stopped at step 1 of 2')
+      expect(state.acted).toEqual([])
+    })
+  })
+
+  it('a batch asks about Delete and about a password manager, and stops there', async () => {
+    state.consent = true
+    await withClient(async (c) => {
+      // A button named Delete: asked, refused: the later step does not run.
+      state.answer = false
+      const no = await call(c, 'computer_do', {
+        steps: [
+          { do: 'press', index: 2, name: 'Delete' },
+          { do: 'type', text: 'x' }
+        ]
+      })
+      expect(no.isError).toBe(true)
+      expect(state.asked.at(-1)).toContain('Press "Delete"')
+      expect(state.acted).toEqual([])
+      // Allowed: it runs, and the batch stops after it rather than going on.
+      state.answer = true
+      const yes = await call(c, 'computer_do', {
+        steps: [
+          { do: 'press', index: 2, name: 'Delete' },
+          { do: 'type', text: 'x' }
+        ]
+      })
+      expect(yes.isError).toBeFalsy()
+      expect(text(yes)).toContain('Stopped after step 1 of 2')
+      expect(state.acted).toEqual([{ type: 'press', index: 2, name: 'Delete' }])
+      // A password manager: refused by the app check, nothing opens.
+      state.acted = []
+      const pm = await call(c, 'computer_do', {
+        steps: [
+          { do: 'open_app', name: '1Password' },
+          { do: 'type', text: 'x' }
+        ]
+      })
+      expect(pm.isError).toBe(true)
+      expect(text(pm)).toContain('Stopped at step 1')
+      expect(state.acted).toEqual([])
+    })
+  })
+
+  it('a step in an app not yet allowed asks once, and nothing later runs on a no', async () => {
+    state.consent = true
+    state.toAsk = [{ id: 'com.apple.TextEdit', name: 'TextEdit' }]
+    await withClient(async (c) => {
+      state.answer = false
+      const r = await call(c, 'computer_do', {
+        steps: [
+          { do: 'type', text: 'a' },
+          { do: 'type', text: 'b' }
+        ]
+      })
+      expect(r.isError).toBe(true)
+      expect(state.asked).toEqual([expect.stringContaining('Work in TextEdit')])
+      expect(state.acted).toEqual([])
+      state.answer = true
+      const ok = await call(c, 'computer_do', {
+        steps: [
+          { do: 'type', text: 'a' },
+          { do: 'type', text: 'b' }
+        ]
+      })
+      expect(ok.isError).toBeFalsy()
+      expect(state.acted).toHaveLength(2)
+    })
+  })
+
+  it('a batch takes a click by point only as its first step', async () => {
+    state.consent = true
+    await withClient(async (c) => {
+      const r = await call(c, 'computer_do', {
+        steps: [
+          { do: 'key', keys: 'cmd+n' },
+          { do: 'click', x: 10, y: 10 }
+        ]
+      })
+      expect(r.isError).toBe(true)
+      expect(text(r)).toContain('Stopped at step 2')
+      expect(state.acted).toEqual([{ type: 'key', keys: 'cmd+n' }])
     })
   })
 

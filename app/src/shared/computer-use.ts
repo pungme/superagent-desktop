@@ -298,6 +298,57 @@ export function unchangedNote(before: string | null, after: string): string {
     : ''
 }
 
+/** The controls of a window at one moment, as computer_read_ui lists them. */
+export interface UiSnapshot {
+  app: string
+  window: string
+  lines: string[]
+}
+
+/** A control line without its number and its point: what it is, not where it sits. */
+const lineKey = (l: string): string =>
+  l
+    .replace(/^\[\d+\] /, '')
+    .replace(/ at -?\d+,-?\d+$/, '')
+    .replace(/ \(not on this display: use its number\)$/, '')
+
+/**
+ * What an action changed, in words, from the controls before and after: the
+ * window, the controls that are new or hold a new value, the ones that went.
+ * The text an AX action returns in place of a picture (the numbers on the new
+ * lines are good for computer_press and computer_fill right away).
+ */
+export function uiDelta(before: UiSnapshot | null, after: UiSnapshot): string {
+  const head = `Now in ${after.app || 'the window in front'}${after.window ? ` — ${after.window}` : ''}.`
+  if (!before) {
+    const shown = after.lines.slice(0, 15)
+    return `${head} Controls:\n${shown.join('\n')}${after.lines.length > shown.length ? `\n… and ${after.lines.length - shown.length} more (computer_read_ui lists them all).` : ''}`
+  }
+  const had = new Set(before.lines.map(lineKey))
+  const has = new Set(after.lines.map(lineKey))
+  const added = after.lines.filter((l) => !had.has(lineKey(l)))
+  const gone = before.lines.filter((l) => !has.has(lineKey(l)))
+  const out = [head]
+  if (before.window !== after.window) out.push(`Window: "${before.window}" → "${after.window}".`)
+  if (before.app !== after.app && before.app) out.push(`App: ${before.app} → ${after.app}.`)
+  if (added.length)
+    out.push(
+      `New or changed (${added.length}):\n${added.slice(0, 12).join('\n')}${added.length > 12 ? `\n… and ${added.length - 12} more.` : ''}`
+    )
+  if (gone.length)
+    out.push(
+      `Gone (${gone.length}): ${gone
+        .slice(0, 6)
+        .map((l) => lineKey(l).slice(0, 60))
+        .join('; ')}${gone.length > 6 ? '; …' : ''}`
+    )
+  if (!added.length && !gone.length && before.window === after.window)
+    out.push(
+      'No control changed: the action may not have landed, or the app has not reacted yet. computer_wait_for a result, or computer_screenshot to look.'
+    )
+  return out.join('\n')
+}
+
 /** Superagent itself, packaged and when run from source. */
 const SELF_APPS = ['dev.superagent.app', 'com.github.electron']
 
