@@ -56,6 +56,9 @@ test('real data: Recents replaces the Activity switch', async () => {
     expect(await page.evaluate(() => localStorage.getItem('cove.sidebarMode'))).toBeNull()
 
     const shot = async (name: string): Promise<void> => {
+      // No window vibrancy in a quiet run: give a dark sidebar its backdrop (lost on every reload).
+      if (name.startsWith('dark'))
+        await page.addStyleTag({ content: '.sidebar { background: #1e1e20 !important; }' })
       await page.screenshot({
         path: join(OUT!, `${name}.png`),
         clip: { x: 0, y: 0, width: 560, height: 900 }
@@ -86,11 +89,40 @@ test('real data: Recents replaces the Activity switch', async () => {
       await shot('dark-more')
       await more.click()
     }
+    // Fold it: rows go, the count shows, it is remembered across a reload, and it opens again.
+    const toggle = section.locator('.recents-toggle')
+    const total = await rows.count()
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(rows.first()).not.toBeVisible()
+    await expect(section.locator('.sidebar-chats-count')).toBeVisible()
+    await shot('dark-folded')
+    await page.reload()
+    await page.waitForSelector('[data-testid="sidebar-recents"]', { timeout: 30_000 })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(rows.first()).not.toBeVisible()
+    await toggle.click()
+    await expect(rows.first()).toBeVisible()
+    expect(await rows.count()).toBe(total)
     // A click opens that chat.
     const second = rows.nth(1)
     await second.click()
     await expect(second).toHaveClass(/\bon\b/)
     await shot('dark-clicked')
+    await page.evaluate(() => localStorage.setItem('sidebar.recentsCollapsed', '1'))
+    await page.reload()
+    await page.waitForSelector('[data-testid="sidebar-recents"]')
+    for (const w of [244, 380]) {
+      await page.evaluate(
+        (w) => document.documentElement.style.setProperty('--sidebar-width', `${w}px`),
+        w
+      )
+      await shot(`dark-folded-${w}`)
+    }
+    await page.evaluate(() => localStorage.setItem('cove.theme', 'light'))
+    await page.reload()
+    await page.waitForSelector('[data-testid="sidebar-recents"]')
+    await shot('light-folded')
   } finally {
     await app.close().catch(() => {})
   }

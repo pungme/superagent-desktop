@@ -2689,6 +2689,15 @@ function RecentsSection(): React.JSX.Element | null {
   const tree = useStore((s) => s.tree)
   const chats = useAllChats()
   const [more, setMore] = useState(false)
+  // Folded away with a click on the header, and kept that way next time.
+  const [collapsed, setCollapsed] = useState(
+    () => localStorage.getItem('sidebar.recentsCollapsed') === '1'
+  )
+  const toggleCollapsed = (): void =>
+    setCollapsed((v) => {
+      localStorage.setItem('sidebar.recentsCollapsed', v ? '0' : '1')
+      return !v
+    })
 
   const info = new Map<string, { name: string; kind: string; path: string }>()
   for (const g of tree)
@@ -2702,24 +2711,42 @@ function RecentsSection(): React.JSX.Element | null {
   const shown = more ? all : all.slice(0, RECENTS_SHOWN)
   return (
     <div className="sidebar-recents" data-testid="sidebar-recents">
-      <div className="pinned-section-label">Recents</div>
-      {shown.map((c) => {
-        const w = info.get(c.workspaceId)!
-        return (
-          <RecentRow
-            key={c.id}
-            chat={c}
-            projectName={w.name}
-            projectKind={w.kind}
-            projectPath={w.path}
-          />
-        )
-      })}
-      {all.length > RECENTS_SHOWN && (
-        <button className="recents-more" onClick={() => setMore((m) => !m)}>
-          {more ? 'Show less' : `Show more (${all.length - RECENTS_SHOWN})`}
-        </button>
-      )}
+      <button
+        className="pinned-section-label recents-toggle"
+        onClick={toggleCollapsed}
+        aria-expanded={!collapsed}
+        title={collapsed ? 'Show recents' : 'Hide recents'}
+      >
+        <span>Recents</span>
+        <span
+          className="sidebar-chats-caret"
+          style={{ transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+        >
+          <Chevron size={11} />
+        </span>
+        {collapsed && <span className="sidebar-chats-count">{all.length}</span>}
+      </button>
+      <div className={`recents-fold ${collapsed ? 'closed' : ''}`} inert={collapsed}>
+        <div className="recents-fold-inner">
+          {shown.map((c) => {
+            const w = info.get(c.workspaceId)!
+            return (
+              <RecentRow
+                key={c.id}
+                chat={c}
+                projectName={w.name}
+                projectKind={w.kind}
+                projectPath={w.path}
+              />
+            )
+          })}
+          {all.length > RECENTS_SHOWN && (
+            <button className="recents-more" onClick={() => setMore((m) => !m)}>
+              {more ? 'Show less' : `Show more (${all.length - RECENTS_SHOWN})`}
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

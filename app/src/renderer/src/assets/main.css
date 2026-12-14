@@ -278,6 +278,46 @@ button {
 .sidebar-recents {
   padding: 0 6px 4px;
 }
+.recents-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+}
+.recents-toggle:hover .sidebar-chats-caret,
+.recents-toggle[aria-expanded='false'] .sidebar-chats-caret {
+  opacity: 1;
+}
+.recents-toggle .sidebar-chats-count {
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* Folds with a quiet slide: the grid row eases between its height and none. */
+.recents-fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.18s ease;
+}
+.recents-fold.closed {
+  grid-template-rows: 0fr;
+}
+.recents-fold-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+/* Hidden once it has slid shut, so a folded row is neither seen nor tabbed to. */
+.recents-fold.closed .recents-fold-inner {
+  visibility: hidden;
+  transition: visibility 0s 0.18s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .recents-fold {
+    transition: none;
+  }
+}
 .recents-more {
   width: 100%;
   text-align: left;
