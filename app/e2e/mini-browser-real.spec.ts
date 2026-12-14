@@ -644,14 +644,23 @@ exec "${join(tmp, 'fake')}" "$@"
     await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible()
     report.foldStillWorks = true
 
+    const savedMode = await page.evaluate(
+      (id) => localStorage.getItem(`viewport:${id}`),
+      `${ws}::${pick}`
+    )
+    report.savedViewport = savedMode
     // Open it again and leave it open. This quiet run's window is never focused, so main's focus
     // guard keeps every page out of the window while the agent browses (with the app in front,
     // as for the person, it attaches at once); the page comes in once the agent pauses.
     await docked.locator('[data-testid=mini-browser-open]').click()
     await expect(big).toHaveCount(1, { timeout: 5_000 })
+    // The stand-in's turn over (it ends "Looked at 3 pages."): the guard lets the page in for good.
+    await expect(big.getByText(/Looked at \d+ pages/).first()).toBeVisible({ timeout: 280_000 })
     await expect
-      .poll(async () => (await pageViews()).length, { timeout: 280_000, intervals: [2000] })
+      .poll(async () => (await pageViews()).length, { timeout: 30_000, intervals: [1000] })
       .toBe(1)
+    await page.waitForTimeout(3000)
+    expect((await pageViews()).length).toBe(1)
     await page.waitForTimeout(1200)
     const host = await big.locator('.browser-host').first().boundingBox()
     const modal = await big.boundingBox()
@@ -677,7 +686,21 @@ exec "${join(tmp, 'fake')}" "$@"
       v.y + v.h <= h.y + h.height + 2
     expect(inside(views[0], host!)).toBe(true)
     expect(views[0].x + views[0].w).toBeLessThanOrEqual(chatCol!.x + 2)
-    expect(views[0].w).toBeGreaterThan(300)
+    // Fill mode while big: the page is the whole page area, no bands above or below, and the
+    // address bar sits right under the tab row (no device card in the middle).
+    const fills = (
+      v: { x: number; y: number; w: number; h: number },
+      h: { x: number; y: number; width: number; height: number }
+    ): boolean =>
+      Math.abs(v.x - h.x) <= 2 &&
+      Math.abs(v.y - h.y) <= 2 &&
+      Math.abs(v.w - h.width) <= 3 &&
+      Math.abs(v.h - h.height) <= 3
+    expect(fills(views[0], host!)).toBe(true)
+    const bar = await big.locator('.browser-toolbar').first().boundingBox()
+    report.bigBar = bar
+    expect(bar!.y).toBeLessThan(modal!.y + 120)
+    expect(host!.y - (bar!.y + bar!.height)).toBeLessThan(24)
     // The layers as one picture (a page screenshot shows no native view): the HTML, then each
     // visible view at its place. Composed by scripts/_compose-layers.py.
     const layers = async (name: string): Promise<void> => {
@@ -699,24 +722,40 @@ exec "${join(tmp, 'fake')}" "$@"
           out.push({ png: main.toPNG().toString('base64'), x: 0, y: 0, w: sz[0], h: sz[1] })
           return out
         })
-        for (const v of await pageViews()) {
-          const jpeg = await page.evaluate(
-            async ([id, w]) => {
-              let p: Awaited<ReturnType<typeof window.cove.browserPeek>> | null = null
-              for (let i = 0; i < 6 && !p?.jpeg?.length; i++) {
-                if (i) await new Promise((r) => setTimeout(r, 700))
-                p = await window.cove.browserPeek(id, w).catch(() => null)
-              }
-              if (!p?.jpeg?.length) return null
-              let bin = ''
-              for (const c of new Uint8Array(p.jpeg as ArrayLike<number>))
-                bin += String.fromCharCode(c)
-              return btoa(bin)
-            },
-            [`${ws}::${pick}`, v.w * 2] as [string, number]
-          )
-          if (jpeg) parts.push({ png: jpeg, x: v.x, y: v.y, w: v.w, h: v.h })
-        }
+        const pageShots = await app.evaluate(async ({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0]
+          const [cw, ch] = win.getContentSize()
+          const out: { png: string; x: number; y: number; w: number; h: number }[] = []
+          for (const v of win.contentView.children as Electron.WebContentsView[]) {
+            const wc = v.webContents
+            if (!wc || !v.getVisible() || !/^https?:/.test(wc.getURL())) continue
+            const b = v.getBounds()
+            if (b.width < 2 || b.x < 0 || b.y < 0 || b.x + 40 > cw || b.y + 40 > ch) continue
+            const dbg = wc.debugger
+            const mine = !dbg.isAttached()
+            try {
+              if (mine) dbg.attach('1.3')
+              const r = (await dbg.sendCommand('Page.captureScreenshot', {
+                format: 'png',
+                captureBeyondViewport: false
+              })) as { data: string }
+              out.push({ png: r.data, x: b.x, y: b.y, w: b.width, h: b.height })
+            } catch {
+              const img = await wc.capturePage()
+              out.push({
+                png: img.toPNG().toString('base64'),
+                x: b.x,
+                y: b.y,
+                w: b.width,
+                h: b.height
+              })
+            } finally {
+              if (mine && dbg.isAttached()) dbg.detach()
+            }
+          }
+          return out
+        })
+        parts.push(...pageShots)
         await style.evaluate((el) => el.remove())
         writeFileSync(
           join(OUT, `${name}-${dark ? 'dark' : 'light'}.layers.json`),
@@ -736,15 +775,61 @@ exec "${join(tmp, 'fake')}" "$@"
       console.log('BIG', w, JSON.stringify(report[`big${w}`]))
       expect(v.length).toBe(1)
       expect(inside(v[0], h2!)).toBe(true)
+      expect(fills(v[0], h2!)).toBe(true)
       expect(v[0].x + v[0].w).toBeLessThanOrEqual(c2!.x + 2)
       await layers(`${w}-big-browser`)
     }
     await size(1440)
     await page.waitForTimeout(800)
-    await page.keyboard.press('Escape')
+    report.bigProbe = {
+      preload: await page.evaluate(() => typeof window.cove.browserBig),
+      ipc: await app.evaluate(({ ipcMain }) => ipcMain.listenerCount('browser:big')),
+      log: existsSync(join(data, 'pane-debug.log'))
+        ? readFileSync(join(data, 'pane-debug.log'), 'utf8')
+            .split('\n')
+            .filter((l) => / big /.test(l))
+            .slice(-6)
+        : []
+    }
+    console.log('BIGPROBE', JSON.stringify(report.bigProbe))
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const [cw, ch] = win.getContentSize()
+      // The page on screen, not a pane parked at the window's corner.
+      const v = (win.contentView.children as Electron.WebContentsView[]).find((x) => {
+        if (!x.webContents || !x.getVisible() || !/^https?:/.test(x.webContents.getURL()))
+          return false
+        const b = x.getBounds()
+        return b.width > 2 && b.x >= 0 && b.y >= 0 && b.x + 40 < cw && b.y + 40 < ch
+      })!
+      // A key typed into the page reaches main as the page's before-input-event (sendInputEvent
+      // skips that event, so the test emits it as a real key would arrive).
+      let stopped = false
+      v.webContents.emit(
+        'before-input-event',
+        { preventDefault: () => (stopped = true) },
+        {
+          type: 'keyDown',
+          key: 'Escape',
+          code: 'Escape',
+          meta: false,
+          control: false,
+          alt: false,
+          shift: false
+        }
+      )
+      if (!stopped)
+        throw new Error(
+          `Esc on the page was not taken: listeners=${v.webContents.listenerCount('before-input-event')}`
+        )
+    })
     await expect(big).toHaveCount(0, { timeout: 3_000 })
+    report.escFromPage = true
     await page.waitForTimeout(800)
     expect(await pageViews()).toEqual([])
+    expect(
+      await page.evaluate((id) => localStorage.getItem(`viewport:${id}`), `${ws}::${pick}`)
+    ).toBe(savedMode)
     await expect(docked.locator('.easy-transcript[data-e2e-mark=same]')).toHaveCount(1)
     report.escBackNoPage = true
     await layers('1440-after-esc')

@@ -517,11 +517,20 @@ only when docked (`inDock`).
   ✕ and a click on the backdrop close it too. Native views: Main's own page or simulator get
   `visible=false` while it shows (`underBig`), the pane's own "close preview" ✕ is hidden (it would
   close Main's), SessionInspector's live slot-follow skips `.dock-big`, and the HTML overlay lock
-  still covers the modal's page for a lightbox or menu. Esc does not reach the app while the page
-  itself has the keyboard (a native view): the ✕ or a click on the chat side then. The mini hides
+  still covers the modal's page for a lightbox or menu. **The page fills its area** while big
+  (`forceFill` on BrowserTabs/BrowserPane: viewport 'none' without touching the saved
+  `viewport:<pane>`, so the agent's own mode, usually the "desktop" card, is back on close; a mode
+  picked inside the modal wins). **Esc from the page**: a native view keeps its keys from the app, so
+  WorkspaceView tells main which pane is big (`browser:big`) and the page's `before-input-event`
+  (browser.ts) turns a plain Esc into `browser:big-esc`, which closes the modal. The mini hides
   while its page is big. Real data: `e2e/mini-browser-real.spec.ts` (one page view, inside the
-  modal's `.browser-host`, left of the chat, at 1440/1100/900; the same transcript element before and
-  after; Esc / ✕ / backdrop back; fold still works; `*.layers.json` → `scripts/_compose-layers.py`).
+  modal's `.browser-host` and filling it, left of the chat, at 1440/1100/900; the same transcript
+  element before and after; Esc / ✕ / backdrop back, Esc on the page (its before-input-event; a
+  `sendInputEvent` key skips that event); the saved viewport unchanged; fold still works;
+  `*.layers.json` → `scripts/_compose-layers.py`, the page drawn by CDP `Page.captureScreenshot`,
+  since a hidden test window's `capturePage` of a view is blank). In a quiet run main's focus guard
+  keeps pages out of the unfocused window while an agent browses, so the spec measures the page
+  after the stand-in's turn.
 - **The card**: `BrowsingHint`: "🌐 Browsing" at the start of row 2's live line on an open card (the hover
   toolbar covers row 1's end), a globe beside the title on a slim row and in the compact column.
 - Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the

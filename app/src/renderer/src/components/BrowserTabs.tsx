@@ -48,7 +48,8 @@ export function BrowserTabs({
   initialUrl,
   visible,
   closable,
-  mini = false
+  mini = false,
+  forceFill = false
 }: {
   basePaneId: string
   workspaceId?: string
@@ -58,6 +59,8 @@ export function BrowserTabs({
   closable?: boolean
   /** A mini inside a narrow window of a split: no tab strip, the page fitted. */
   mini?: boolean
+  /** Every tab fills its pane for now (the page shown big over the Conductor). */
+  forceFill?: boolean
 }): React.JSX.Element {
   const [tabs, setTabs] = useState<Tab[]>(() => load(basePaneId, initialUrl))
   const [chosenId, setChosenId] = useState<string | null>(null)
@@ -200,6 +203,7 @@ export function BrowserTabs({
               initialUrl={t.initialUrl}
               visible={visible && t.id === activeId}
               mini={mini}
+              forceFill={forceFill}
               // "Close this preview pane" (closable's own ✕) closes the whole
               // browser surface for the chat — only the base tab should ever
               // offer that. An extra tab's own ✕ lives in the tab strip above

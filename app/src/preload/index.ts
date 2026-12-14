@@ -435,6 +435,10 @@ export interface CoveApi {
   /** Free ALL of a workspace's panes (the bare id + every per-chat pane). */
   browserDestroyWorkspace: (workspaceId: string) => void
   browserZoom: (id: string, action: 'in' | 'out' | 'reset') => Promise<number>
+  /** The chat pane whose page shows big over the Conductor (null: none); Esc on it closes it. */
+  browserBig: (id: string | null) => void
+  /** Esc pressed on the big page (it had the keyboard). */
+  onBrowserBigEsc: (cb: (id: string) => void) => () => void
   browserSetZoom: (id: string, factor: number) => void
   /** Corner radius of the native view; uniform, so it's chosen per viewport mode. */
   browserSetRadius: (id: string, radius: number) => void
@@ -2084,6 +2088,8 @@ const cove: CoveApi = {
   onBrowserResync: (cb) => subscribe('browser:resync', () => cb()),
   onAppFocus: (cb) => subscribe('app:focus', (v) => cb(v as boolean)),
   browserZoom: (id, action) => ipcRenderer.invoke('browser:zoom', id, action),
+  browserBig: (id) => ipcRenderer.send('browser:big', id),
+  onBrowserBigEsc: (cb) => subscribe('browser:big-esc', (id) => cb(id as string)),
   browserSetZoom: (id, factor) => ipcRenderer.send('browser:set-zoom-factor', id, factor),
   browserSetRadius: (id, radius) => ipcRenderer.send('browser:set-radius', id, radius),
   browserTwinBounds: (id, bounds, zoom) =>

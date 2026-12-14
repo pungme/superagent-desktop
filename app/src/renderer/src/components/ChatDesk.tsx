@@ -337,6 +337,7 @@ export const ChatDesk = memo(function ChatDesk({
       visible={paneVisible}
       closable={ws.kind !== 'browser'}
       mini={miniWanted}
+      forceFill={big}
     />
   ) : null
 

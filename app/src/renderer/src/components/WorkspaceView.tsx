@@ -124,8 +124,18 @@ export function WorkspaceView({
       useStore.getState().setDockBig(null)
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [bigOn])
+    // The page itself has the keyboard after a click in it: main catches Esc there.
+    const bigChat = dock?.chatId
+    window.cove.browserBig?.(bigChat ? `${ws.id}::${bigChat}` : null)
+    const offEsc = window.cove.onBrowserBigEsc?.(() => useStore.getState().setDockBig(null))
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      offEsc?.()
+      window.cove.browserBig?.(null)
+    }
+    // dock.chatId only changes with bigOn (a new agent clears dockBig).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bigOn, ws.id])
 
   // ONE shape whatever the mode: the keyed list, then the project desk slot.
   // Two different returns (a bare list for a split, list + slot otherwise) are

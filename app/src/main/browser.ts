@@ -1106,6 +1106,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   })
   // ⌘/Ctrl +/-/0 zoom while the native pane has focus (the renderer never sees
   // these keys then). Mirrors the toolbar buttons and reports back the new level.
+  wireBigEsc(id, wc)
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !(input.meta || input.control)) return
     const key = input.key
@@ -1120,6 +1121,37 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
       event.preventDefault()
     }
   })
+}
+
+/**
+ * Esc while this page shows big over the Conductor (a click on the agent's mini browser): the
+ * page has the keyboard, so the app never sees the key; close the modal instead. On every pane,
+ * whichever way it was made: an agent that browses while docked gets an offscreen pane
+ * (`ensureOffscreenPane`), and that is the one the modal then shows.
+ */
+function wireBigEsc(id: string, wc: Electron.WebContents): void {
+  wc.on('before-input-event', (event, input) => {
+    if (
+      input.type !== 'keyDown' ||
+      input.key !== 'Escape' ||
+      input.meta ||
+      input.control ||
+      input.alt ||
+      input.shift ||
+      !bigPaneOf(id)
+    )
+      return
+    event.preventDefault()
+    const pane = panes.get(id)
+    if (pane && !pane.window.isDestroyed()) pane.window.webContents.send('browser:big-esc', id)
+  })
+}
+
+/** The chat pane (base id) whose page shows big in the Conductor's modal, if any. */
+let bigPane: string | null = null
+/** This pane (or one of its tabs, "<base>::t…") is the big modal's page. */
+function bigPaneOf(id: string): boolean {
+  return !!bigPane && (id === bigPane || id.startsWith(`${bigPane}::`))
 }
 
 // Track the intended zoom per pane. getZoomFactor() doesn't reflect a just-set
@@ -1157,6 +1189,7 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   applyBrowserIdentity(view.webContents)
   panes.set(id, { id, view, window, visible: false, partition, radius: 0 })
   watchPaneState(id, view.webContents)
+  wireBigEsc(id, view.webContents)
 }
 
 /**
@@ -1646,6 +1679,10 @@ export function registerBrowserIpc(): void {
       }
     }
   }, 1000).unref?.()
+  ipcMain.on('browser:big', (_e, id: string | null) => {
+    bigPane = typeof id === 'string' && id ? id : null
+    paneLog('big', bigPane ?? 'none')
+  })
   ipcMain.on('browser:hide', (_e, id: string) => {
     const pane = panes.get(id)
     watchdogHidden.delete(id)

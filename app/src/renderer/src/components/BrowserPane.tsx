@@ -45,6 +45,8 @@ interface BrowserPaneProps {
    * it. A browser tab is not a preview of anything: it should fill its window.
    */
   fill?: boolean
+  /** Fill the pane whatever the saved viewport, for now (the big page over the Conductor). */
+  forceFill?: boolean
   /** Shown as a mini inside a narrow window of a split: fitted from desktop width, no chrome. */
   mini?: boolean
 }
@@ -156,6 +158,7 @@ export function BrowserPane({
   closable = false,
   fill = false,
   occluded = false,
+  forceFill = false,
   positionKey,
   radius = 0,
   mini = false
@@ -249,11 +252,16 @@ export function BrowserPane({
   // Device simulation: 'none' fills the pane (raw); 'desktop'/'mobile' render the
   // page as a correctly-proportioned screen centered in the pane and zoomed to
   // fit — so a desktop site isn't squeezed into the narrow pane. Persisted per pane.
-  const [viewport, setViewport] = useState<'none' | 'desktop' | 'mobile' | 'both'>(
+  const [savedViewport, setViewport] = useState<'none' | 'desktop' | 'mobile' | 'both'>(
     () =>
       (localStorage.getItem(`viewport:${paneId}`) as 'none' | 'desktop' | 'mobile' | 'both') ||
       (fill ? 'none' : 'desktop')
   )
+  // `forceFill` (the page shown big over the Conductor): the page fills the pane until the person
+  // picks a mode there; the saved mode is untouched and comes back when it closes.
+  const [pickedWhileForced, setPickedWhileForced] = useState(false)
+  if (!forceFill && pickedWhileForced) setPickedWhileForced(false)
+  const viewport = forceFill && !pickedWhileForced ? 'none' : savedViewport
   // syncBounds reads the mode through this ref so it can stay stable (deps: paneId
   // only) — otherwise recreating it on every mode change would re-run the pane's
   // setup effect and re-navigate to the initial URL.
@@ -275,6 +283,7 @@ export function BrowserPane({
     localStorage.setItem(`viewport:${paneId}`, v)
     viewportRef.current = v
     setViewport(v)
+    if (forceFill) setPickedWhileForced(true)
   }
   // The agent's browser_set_viewport: the same switch as the buttons, so it
   // checks a phone layout in the real mobile viewport instead of building a
@@ -751,6 +760,13 @@ export function BrowserPane({
     })
     window.setTimeout(syncBounds, 220)
   }, [syncBounds])
+
+  // The effective mode changed without a pick (forceFill on or off): follow it, and place the page.
+  useEffect(() => {
+    if (viewportRef.current === viewport) return
+    viewportRef.current = viewport
+    syncBoundsSettled()
+  }, [viewport, syncBoundsSettled])
 
   // The omnibox dropdown is HTML and nothing renders above the native view, so
   // while it's open the pane freezes (same trick as modals): the dropdown floats
