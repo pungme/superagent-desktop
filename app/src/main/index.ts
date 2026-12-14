@@ -1178,6 +1178,23 @@ app.whenReady().then(async () => {
     }
   )
 
+  // "Move to Workspace ▸" for a project (its Conductor goes with it). One path for the
+  // project row's menu and the Conductor card / header menus.
+  const moveToWorkspaceItem = (wsId: string): Electron.MenuItemConstructorOptions => ({
+    label: 'Move to Workspace',
+    enabled: listSpaces().length > 1,
+    submenu: listSpaces().map((sp) => ({
+      label: sp.name,
+      type: 'radio' as const,
+      checked: sp.id === (spaceOfWorkspace(wsId) ?? activeSpaceId()),
+      click: () => {
+        assignSpace(wsId, sp.id)
+        broadcastToWindows('projects:changed', {})
+        broadcastToWindows('spaces:changed', {})
+      }
+    }))
+  })
+
   // Right-click (or ⋯) a card in the sidebar's Conductor section.
   // Also the Conductor view's header menu (`where` 'view': it is open already).
   ipcMain.on('conductor:card-menu', (e, wsId: unknown, where: unknown, rawAt: unknown) => {
@@ -1196,6 +1213,7 @@ app.whenReady().then(async () => {
         { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
         { label: 'Conductor Settings…', click: () => send('conductor-settings') },
         { label: 'Name and Icon…', click: () => send('look') },
+        moveToWorkspaceItem(wsId),
         { type: 'separator' },
         { label: 'Remove Conductor…', click: () => send('remove-conductor') }
       ],
@@ -1244,20 +1262,7 @@ app.whenReady().then(async () => {
         { label: 'Remove Conductor…', visible: !!conductor, click: () => send('remove-conductor') },
         { label: 'Rename…', click: () => send('rename') },
         // File the project under another workspace (work, hobby…); it leaves this one's list.
-        {
-          label: 'Move to Workspace',
-          enabled: listSpaces().length > 1,
-          submenu: listSpaces().map((sp) => ({
-            label: sp.name,
-            type: 'radio' as const,
-            checked: sp.id === (spaceOfWorkspace(ws.id) ?? activeSpaceId()),
-            click: () => {
-              assignSpace(ws.id, sp.id)
-              broadcastToWindows('projects:changed', {})
-              broadcastToWindows('spaces:changed', {})
-            }
-          }))
-        }
+        moveToWorkspaceItem(ws.id)
       ]
       // This row IS the conversation that works in the folder — it has no row of
       // its own — so the only place to empty it is here.
