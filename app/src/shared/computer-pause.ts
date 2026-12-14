@@ -41,6 +41,27 @@ const SENDING_APPS = [
   'com.apple.iChat'
 ]
 
+/**
+ * Chat apps where a plain Return sends (Mail's Return is a new line, so it is not here).
+ * Typing a Return into one, or pressing it, is a Send by another road.
+ */
+const SEND_ON_RETURN = [
+  'com.apple.MobileSMS',
+  'com.tinyspeck.slackmacgap',
+  'com.microsoft.teams',
+  'ru.keepcoder.Telegram',
+  'net.whatsapp.WhatsApp',
+  'com.hnc.Discord',
+  'com.apple.iChat'
+]
+
+/** Whether pressing Return, or typing text with a line break in it, sends in the app in front. */
+export function returnSends(frontBundleId: string | null | undefined): boolean {
+  if (!frontBundleId) return false
+  const id = frontBundleId.toLowerCase()
+  return SEND_ON_RETURN.some((p) => id.startsWith(p.toLowerCase()))
+}
+
 /** The reason for a key combo that sends in the app in front, or null. */
 export function sendShortcutReason(
   combo: string,
@@ -51,6 +72,7 @@ export function sendShortcutReason(
   if (!SENDING_APPS.some((p) => id.startsWith(p.toLowerCase()))) return null
   const k = normalKeyCombo(combo)
   if (k === 'cmd+return' || k === 'cmd+enter') return SENDS_REASON
+  if ((k === 'return' || k === 'enter') && returnSends(frontBundleId)) return SENDS_REASON
   if (k === 'cmd+shift+d' && id.startsWith('com.apple.mail')) return SENDS_REASON
   return null
 }

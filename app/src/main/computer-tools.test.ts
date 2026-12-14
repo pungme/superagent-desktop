@@ -34,7 +34,8 @@ const state = vi.hoisted(() => ({
   requested: [] as string[],
   after: 'ready' as 'ready' | 'restart' | 'timeout',
   relaunched: false,
-  sealed: false
+  sealed: false,
+  frontApp: null as { id: string; name: string } | null
 }))
 vi.mock('./computer-use', () => ({
   computerUseEnabled: () => state.enabled,
@@ -92,6 +93,7 @@ vi.mock('./computer-use', () => ({
     state.acted.push({ type: 'menu', path })
   },
   riskAt: async () => state.risk,
+  frontApp: async () => state.frontApp,
   stepByStep: () => state.steps,
   controlAt: async () => ({ role: 'AXButton', label: state.under }),
   takeZoom: async () => ({ jpeg: Buffer.from('zoomed'), width: 800, height: 400 }),
@@ -752,6 +754,35 @@ describe("the agent's tools for using the Mac", () => {
         expect(text(no)).toContain('cancelled it in the review pause')
         expect(state.acted).toHaveLength(1)
         expect(state.asked).toEqual([])
+      })
+    })
+
+    it('Return sends in a chat app (pressed, or typed as a line break), and not in Mail or a text editor', async () => {
+      state.consent = true
+      state.risk = null
+      await withClient(async (c) => {
+        await withUi('cancel')
+        state.frontApp = { id: 'com.tinyspeck.slackmacgap', name: 'Slack' }
+        const k = await call(c, 'computer_key', { keys: 'return' })
+        expect(k.isError).toBe(true)
+        expect(shown).toHaveLength(1)
+        expect(shown[0].what).toContain('sends a message')
+        const t = await call(c, 'computer_type', { text: 'hello\n' })
+        expect(t.isError).toBe(true)
+        expect(shown).toHaveLength(2)
+        expect(state.acted).toEqual([])
+        // Text with no line break in a chat app is just typing.
+        await call(c, 'computer_type', { text: 'hello' })
+        expect(shown).toHaveLength(2)
+        expect(state.acted).toHaveLength(1)
+        // Return in Mail or a text editor is a new line.
+        for (const id of ['com.apple.mail', 'com.apple.TextEdit']) {
+          state.frontApp = { id, name: id }
+          await call(c, 'computer_key', { keys: 'return' })
+          await call(c, 'computer_type', { text: 'a\nb' })
+        }
+        expect(shown).toHaveLength(2)
+        state.frontApp = null
       })
     })
 

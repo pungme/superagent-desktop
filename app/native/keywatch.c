@@ -27,11 +27,17 @@
 #include <unistd.h>
 
 static pid_t parent;
+static CFMachPortRef tapRef;  // kept so a disabled tap can be switched back on
 
 static CGEventRef onEvent(CGEventTapProxy proxy, CGEventType type, CGEventRef e, void *ref) {
   (void)proxy;
   (void)ref;
-  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) return e;
+  // macOS switches a tap off when it is slow or on a burst of input; without this the
+  // helper goes deaf while still running, and the app believes it is listening.
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    if (tapRef) CGEventTapEnable(tapRef, true);
+    return e;
+  }
   // Posted by a program, not a person.
   if (CGEventGetIntegerValueField(e, kCGEventSourceUnixProcessID) != 0) return e;
   if (type == kCGEventKeyDown) {
@@ -52,6 +58,8 @@ static void checkParent(CFRunLoopTimerRef t, void *info) {
   (void)t;
   (void)info;
   if (getppid() != parent) exit(0);
+  // Belt and braces: the disabled callback can be missed, so look once a second too.
+  if (tapRef && !CGEventTapIsEnabled(tapRef)) CGEventTapEnable(tapRef, true);
 }
 
 int main(int argc, char **argv) {
@@ -85,7 +93,7 @@ int main(int argc, char **argv) {
   CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventMouseMoved) |
                      CGEventMaskBit(kCGEventLeftMouseDragged) |
                      CGEventMaskBit(kCGEventRightMouseDragged);
-  CFMachPortRef tap = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
+  CFMachPortRef tap = tapRef = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap,
                                        kCGEventTapOptionListenOnly, mask, onEvent, NULL);
   if (!tap) {
     printf("{\"ok\":false}\n");

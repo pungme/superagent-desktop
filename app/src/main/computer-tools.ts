@@ -73,7 +73,12 @@ import {
   type UiSnapshot
 } from '../shared/computer-use'
 import { QUITS_FRONT_REASON, QUITS_REASON, SENDS_REASON } from '../shared/computer-use'
-import { looksSensitive, reviewMode, sendShortcutReason } from '../shared/computer-pause'
+import {
+  looksSensitive,
+  returnSends,
+  reviewMode,
+  sendShortcutReason
+} from '../shared/computer-pause'
 
 /**
  * A Paste menu item, in the languages macOS most often shows it in: Edit >
@@ -437,15 +442,36 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       // A shortcut that quits, logs out or deletes is asked about every time,
       // and so is a click on a menu item or button named for the same things.
       // ⌘↩ sends in a mail or chat app: the same countdown as a Send button.
-      const sends =
-        action.type === 'key' &&
-        /\b(cmd|command)\b/i.test(action.keys) &&
-        /return|enter|\bd$/i.test(action.keys)
-          ? sendShortcutReason(action.keys, (await frontApp())?.id)
-          : null
-      const shortcut = action.type === 'key' ? (sends ?? riskyShortcut(action.keys)) : null
+      const sends = await (async (): Promise<string | null> => {
+        try {
+          return await sendReason()
+        } catch {
+          return null
+        }
+      })()
+      async function sendReason(): Promise<string | null> {
+        if (action.type === 'key') {
+          const k = action.keys
+          const maybe =
+            (/\b(cmd|command)\b/i.test(k) && /return|enter|\bd$/i.test(k)) ||
+            /^(return|enter)$/i.test(k.trim())
+          return maybe ? sendShortcutReason(k, (await frontApp())?.id) : null
+        }
+        // Typed text with a line break presses Return: it sends in a chat app.
+        if (action.type === 'type' && /[\r\n]/.test(action.text))
+          return returnSends((await frontApp())?.id) ? SENDS_REASON : null
+        return null
+      }
+      const shortcut =
+        action.type === 'key'
+          ? (sends ?? riskyShortcut(action.keys))
+          : action.type === 'type'
+            ? sends
+            : null
       const risk = shortcut
-        ? `Press ${action.type === 'key' ? action.keys : ''}: it ${shortcut}.`
+        ? action.type === 'type'
+          ? `Type text with a line break: it ${shortcut}.`
+          : `Press ${action.type === 'key' ? action.keys : ''}: it ${shortcut}.`
         : await riskAt(owner, action)
       if (risk) {
         opts.risky?.()

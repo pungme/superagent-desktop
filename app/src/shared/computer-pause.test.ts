@@ -45,6 +45,9 @@ describe('review pause classes', () => {
     expect(sendShortcutReason('cmd+return', 'com.apple.Terminal')).toBeNull()
     expect(sendShortcutReason('cmd+shift+d', 'com.tinyspeck.slackmacgap')).toBeNull()
     expect(sendShortcutReason('return', 'com.apple.mail')).toBeNull()
+    expect(sendShortcutReason('return', 'com.apple.MobileSMS')).toBe(SENDS_REASON)
+    expect(sendShortcutReason('Enter', 'com.hnc.Discord')).toBe(SENDS_REASON)
+    expect(sendShortcutReason('return', 'com.apple.TextEdit')).toBeNull()
   })
   it('decides: pause only for the lower tier, with a countdown to show', () => {
     const base = { alwaysAsk: false, canShow: true }

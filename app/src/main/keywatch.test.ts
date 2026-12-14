@@ -1,7 +1,13 @@
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { keyWatchState, startKeyWatch, stopKeyWatch, writeToKeyWatch } from './keywatch'
+import {
+  keyWatchPid,
+  keyWatchState,
+  startKeyWatch,
+  stopKeyWatch,
+  writeToKeyWatch
+} from './keywatch'
 
 const bin = join(__dirname, '../../native/keywatch')
 const built = existsSync(bin)
@@ -60,5 +66,52 @@ describe('keywatch, dry (nothing is listened to; its stdin stands in for the key
   it('without the helper it is simply not there, and says so', () => {
     startKeyWatch({ bin: '/nonexistent/keywatch', acting: () => true, onVerdict: () => {} })
     expect(keyWatchState()).toBe('missing')
+  })
+})
+
+describe('a killed keywatch', () => {
+  it.skipIf(!built)(
+    'is started again and the person is told; after three in a minute it says it gave up',
+    async () => {
+      const lost: boolean[] = []
+      startKeyWatch({
+        bin,
+        args: ['--dry'],
+        acting: () => false,
+        onVerdict: () => {},
+        onLost: (r) => lost.push(r),
+        restartAfterMs: 30
+      })
+      await wait(300)
+      expect(keyWatchState()).toBe('on')
+      for (let i = 0; i < 3; i++) {
+        process.kill(keyWatchPid()!, 'SIGKILL')
+        await wait(400)
+        expect(keyWatchState()).toBe('on')
+      }
+      expect(lost).toEqual([true, true, true])
+      // The fourth death within the minute is not restarted, and is said.
+      process.kill(keyWatchPid()!, 'SIGKILL')
+      await wait(400)
+      expect(lost).toEqual([true, true, true, false])
+      expect(keyWatchPid()).toBeUndefined()
+      expect(keyWatchState()).toBe('off')
+    }
+  )
+  it.skipIf(!built)('stopping it on purpose is not a death', async () => {
+    const lost: boolean[] = []
+    startKeyWatch({
+      bin,
+      args: ['--dry'],
+      acting: () => false,
+      onVerdict: () => {},
+      onLost: (r) => lost.push(r),
+      restartAfterMs: 30
+    })
+    await wait(300)
+    stopKeyWatch()
+    await wait(300)
+    expect(lost).toEqual([])
+    expect(keyWatchPid()).toBeUndefined()
   })
 })

@@ -286,6 +286,50 @@ describe('a person halting an action by hand (keys or mouse)', () => {
   })
 })
 
+describe('a takeover also stops press, fill and menu steps, and a batch of them', () => {
+  const grant = (owner: string): void => {
+    stopComputerUse()
+    front = 'com.apple.TextEdit'
+    under = null
+    pointer = { x: 0, y: 0 }
+    grantConsent(owner)
+    sawFront(owner, 'com.apple.TextEdit')
+    byName.length = 0
+  }
+  it('every by-name step after a halt is refused and nothing reaches the helper', async () => {
+    const { noteTakeover, TOOK_OVER } = await import('./computer-use')
+    grant('b')
+    noteTakeover()
+    // A batch of press steps carries on no further.
+    for (let i = 0; i < 5; i++)
+      await expect(pressControl('b', i, 'Next')).rejects.toThrow(TOOK_OVER)
+    await expect(fillControl('b', 4, 'Title', 'x')).rejects.toThrow(TOOK_OVER)
+    await expect(pickMenu('b', 'File > Save')).rejects.toThrow(TOOK_OVER)
+    expect(byName).toEqual([])
+    stopComputerUse()
+  })
+  it.skipIf(!helperBuilt)('a by-name step counts as an action being carried out', async () => {
+    const { acting } = await import('./computer-use')
+    grant('c')
+    await new Promise((r) => setTimeout(r, 700))
+    expect(acting()).toBe(false)
+    await pressControl('c', 1, 'Save')
+    expect(acting()).toBe(true)
+    stopComputerUse()
+  })
+  it('the behind-app path reads the same flag before it acts', async () => {
+    const { readFileSync } = await import('fs')
+    const src = readFileSync(join(__dirname, 'computer-use.ts'), 'utf8')
+    const body = src.slice(
+      src.indexOf('async function actBehind'),
+      src.indexOf('export async function giveBack')
+    )
+    expect(body).toMatch(/if \(userTookOver\) throw new Error\(TOOK_OVER\)\s+didAct\(owner, true\)/)
+    const by = src.slice(src.indexOf('async function mayActByName'), src.indexOf('function didAct'))
+    expect(by).toMatch(/if \(userTookOver\) throw new Error\(TOOK_OVER\)/)
+  })
+})
+
 describe('what the mouse would land on', () => {
   const shotFor = async (owner: string): Promise<void> => {
     // A click needs a screenshot to point on; borrow the mapping through a move

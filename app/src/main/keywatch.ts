@@ -16,16 +16,32 @@ let child: ChildProcess | null = null
 
 export const keyWatchState = (): KeyWatchState => state
 
-export function startKeyWatch(opts: {
+type StartOpts = {
   bin: string | null
   acting: () => boolean
   onVerdict: (v: Exclude<TakeoverVerdict, null>) => void
+  /** The helper died without being asked to: whether it was started again. */
+  onLost?: (restarted: boolean) => void
   /** For a test: how to start it, and the clock. */
   spawnFn?: typeof spawn
   now?: () => number
   args?: string[]
-}): void {
+  restartAfterMs?: number
+}
+
+/** Wanted while computer use has a yes; a death while it is wanted is restarted. */
+let wanted: StartOpts | null = null
+let restarts: number[] = []
+const MAX_RESTARTS = 3
+const RESTART_WINDOW_MS = 60_000
+
+export function startKeyWatch(opts: StartOpts): void {
   if (child) return
+  wanted = opts
+  launch(opts)
+}
+
+function launch(opts: StartOpts): void {
   if (!opts.bin || !existsSync(opts.bin)) {
     state = 'missing'
     return
@@ -52,18 +68,37 @@ export function startKeyWatch(opts: {
     const v = detect.feed(line, now())
     if (v) opts.onVerdict(v)
   })
-  p.on('exit', () => {
-    if (child === p) child = null
-    if (!ready && state !== 'needs-permission') state = 'missing'
+  const gone = (): void => {
+    if (child !== p) return
+    child = null
+    const refused = state === 'needs-permission'
+    if (!ready && !refused) state = 'missing'
     else if (state === 'on') state = 'off'
-  })
-  p.on('error', () => {
-    if (child === p) child = null
-    state = 'missing'
-  })
+    // Killed or crashed while still wanted (not refused, not stopped): start it
+    // again, a few times, and say so either way.
+    if (!ready || refused || wanted !== opts) return
+    const t = (opts.now ?? Date.now)()
+    restarts = restarts.filter((x) => t - x < RESTART_WINDOW_MS)
+    if (restarts.length >= MAX_RESTARTS) {
+      opts.onLost?.(false)
+      return
+    }
+    restarts.push(t)
+    opts.onLost?.(true)
+    setTimeout(() => {
+      if (wanted === opts && !child) launch(opts)
+    }, opts.restartAfterMs ?? 500)
+  }
+  p.on('exit', gone)
+  p.on('error', gone)
 }
 
+/** For a test. */
+export const keyWatchPid = (): number | undefined => child?.pid
+
 export function stopKeyWatch(): void {
+  wanted = null
+  restarts = []
   const p = child
   child = null
   if (state === 'on') state = 'off'

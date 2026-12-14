@@ -10,7 +10,8 @@ import {
   powerMonitor,
   screen,
   shell,
-  systemPreferences
+  systemPreferences,
+  Notification
 } from 'electron'
 import { existsSync, unlinkSync } from 'fs'
 import { tmpdir } from 'os'
@@ -695,6 +696,8 @@ export async function readUi(
   if (!ok && error) throw new Error(error)
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   touchConsent(owner)
+  // Looked again: a halt by the person is over.
+  userTookOver = false
   return {
     app: typeof out.app === 'string' ? cleanAppName(out.app) : (front?.name ?? ''),
     window: typeof out.window === 'string' ? out.window : '',
@@ -712,6 +715,8 @@ export async function readUi(
  * in front, which is the one the controls were read from.
  */
 async function mayActByName(owner: string): Promise<AppRef> {
+  // A person's key or mouse halted the last action: nothing more until the agent looks again.
+  if (userTookOver) throw new Error(TOOK_OVER)
   const front = await frontApp()
   const no = offLimitsMessage(front) ?? offLimitsMessage(front, true)
   if (no) throw new Error(no)
@@ -745,7 +750,11 @@ async function mayActByName(owner: string): Promise<AppRef> {
   return front
 }
 
-function didAct(owner: string): void {
+function didAct(owner: string, behind = false): void {
+  // In front, the person's keys and mouse during this are a takeover. From behind
+  // the person is meant to be using the Mac: their input is not (the flag, set
+  // by a front action, still stops it, and Esc twice and Stop always do).
+  if (!behind) actingUntil = Date.now() + 600
   touchConsent(owner)
   actionsDone.set(owner, (actionsDone.get(owner) ?? 0) + 1)
   setActive(true)
@@ -1039,6 +1048,7 @@ export async function readUiBehind(
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
   touchConsent(owner)
+  userTookOver = false
   return {
     app: target.app.name,
     window: typeof out.window === 'string' ? out.window : '',
@@ -1053,7 +1063,8 @@ async function actBehind(owner: string, target: BehindApp, args: string[]): Prom
   const before = await frontApp()
   // The last moment to notice a stop before the press.
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
-  didAct(owner)
+  if (userTookOver) throw new Error(TOOK_OVER)
+  didAct(owner, true)
   const res = await cuse(['--pid', String(target.pid), ...args])
   if (!res.ok) throw new Error(byNameError(res.error))
   // Some apps bring themselves forward when a button is pressed. Working from
@@ -1571,6 +1582,19 @@ function ensureKeyWatch(): void {
   startKeyWatch({
     bin: keywatchPath(),
     acting,
+    onLost: (restarted) => {
+      broadcastToWindows('computer:keywatch-lost', restarted)
+      try {
+        new Notification({
+          title: restarted ? 'Key listener restarted' : 'Key listener stopped',
+          body: restarted
+            ? 'Superagent’s listener for Esc, keys and the mouse stopped unexpectedly and was started again.'
+            : 'Double Esc and taking over by hand are off. The Stop button and ⌥Esc still work.'
+        }).show()
+      } catch {
+        // no notification support: the Settings row still says it
+      }
+    },
     onVerdict: (v) => {
       if (v === 'stop') return stopFromKey()
       noteTakeover()
