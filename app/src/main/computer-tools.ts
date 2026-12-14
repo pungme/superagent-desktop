@@ -72,7 +72,12 @@ import {
   uiDelta,
   type UiSnapshot
 } from '../shared/computer-use'
-import { QUITS_FRONT_REASON, QUITS_REASON, SENDS_REASON } from '../shared/computer-use'
+import {
+  normalKeyCombo,
+  QUITS_FRONT_REASON,
+  QUITS_REASON,
+  SENDS_REASON
+} from '../shared/computer-use'
 import {
   looksSensitive,
   returnSends,
@@ -452,9 +457,9 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       async function sendReason(): Promise<string | null> {
         if (action.type === 'key') {
           const k = action.keys
-          const maybe =
-            (/\b(cmd|command)\b/i.test(k) && /return|enter|\bd$/i.test(k)) ||
-            /^(return|enter)$/i.test(k.trim())
+          // In one spelling first: meta, command and cmd are the same key ("meta+return").
+          const norm = normalKeyCombo(k)
+          const maybe = /(^|\+)(return|d)$/.test(norm)
           return maybe ? sendShortcutReason(k, (await frontApp())?.id) : null
         }
         // Typed text with a line break presses Return: it sends in a chat app.

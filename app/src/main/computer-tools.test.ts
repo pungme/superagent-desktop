@@ -786,6 +786,35 @@ describe("the agent's tools for using the Mac", () => {
       })
     })
 
+    it('meta+return and meta+shift+d in Mail get the countdown like cmd+return does', async () => {
+      state.consent = true
+      state.risk = null
+      await withClient(async (c) => {
+        await withUi('cancel')
+        state.frontApp = { id: 'com.apple.mail', name: 'Mail' }
+        for (const keys of [
+          'meta+return',
+          'Meta+Enter',
+          'cmd+return',
+          'command+return',
+          'meta+shift+d',
+          'shift+meta+d'
+        ]) {
+          const before = shown.length
+          const r = await call(c, 'computer_key', { keys })
+          expect(r.isError, keys).toBe(true)
+          expect(shown, keys).toHaveLength(before + 1)
+        }
+        expect(state.acted).toEqual([])
+        // Not a send: plain d, meta+d in Mail, meta+return in an editor.
+        await call(c, 'computer_key', { keys: 'meta+d' })
+        state.frontApp = { id: 'com.apple.TextEdit', name: 'TextEdit' }
+        await call(c, 'computer_key', { keys: 'meta+return' })
+        expect(shown).toHaveLength(6)
+        state.frontApp = null
+      })
+    })
+
     it('Delete, Empty Trash, payments and logout keep the blocking ask, with no countdown', async () => {
       state.consent = true
       await withClient(async (c) => {

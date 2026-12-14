@@ -44,6 +44,8 @@ describe('review pause classes', () => {
     expect(sendShortcutReason('cmd+shift+d', 'com.apple.mail')).toBe(SENDS_REASON)
     expect(sendShortcutReason('cmd+return', 'com.apple.Terminal')).toBeNull()
     expect(sendShortcutReason('cmd+shift+d', 'com.tinyspeck.slackmacgap')).toBeNull()
+    expect(sendShortcutReason('meta+return', 'com.apple.mail')).toBe(SENDS_REASON)
+    expect(sendShortcutReason('meta+shift+d', 'com.apple.mail')).toBe(SENDS_REASON)
     expect(sendShortcutReason('return', 'com.apple.mail')).toBeNull()
     expect(sendShortcutReason('return', 'com.apple.MobileSMS')).toBe(SENDS_REASON)
     expect(sendShortcutReason('Enter', 'com.hnc.Discord')).toBe(SENDS_REASON)
