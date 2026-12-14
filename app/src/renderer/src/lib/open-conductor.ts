@@ -54,3 +54,13 @@ export async function openConductor(workspaceId: string, chatId?: string): Promi
     new CustomEvent('cove:conductor-inspect', { detail: { chatId, workspaceId } })
   )
 }
+
+/**
+ * A keyboard jump to an agent (⌘K's agent rows, ⌘⇧I): the agent's whole chat, the same as the
+ * inspector's "Open as full chat". The Conductor is one ⌘⇧C (or its sidebar card) away.
+ */
+export function openAgentFull(workspaceId: string, chatId: string): void {
+  const st = useStore.getState()
+  st.setActive(workspaceId)
+  st.selectChat(workspaceId, chatId)
+}

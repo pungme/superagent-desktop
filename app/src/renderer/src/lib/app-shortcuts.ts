@@ -1,7 +1,7 @@
 import { cmdKey, ctrlKey } from './platform'
 import { useEffect, useRef } from 'react'
 import { useStore } from '../state'
-import { openConductor } from './open-conductor'
+import { openAgentFull, openConductor } from './open-conductor'
 import { digitOf, stepIn } from '../../../shared/shortcut-sheet'
 import { moveBy, numberedTargets } from '../../../shared/conductor-order'
 import { caretAtEnd, cmdOnly, isComposer, isEditable, overlayOpen, plain, shown } from './keyboard'
@@ -119,9 +119,10 @@ export function findQuestion(): boolean {
         '[data-testid="conductor-session"][data-state="needs-you"]'
       )
     ].find(shown)
-    const open = row?.querySelector<HTMLElement>('.cr-open')
-    if (open) {
-      open.click()
+    const chat = row?.dataset.chat
+    const ws = useStore.getState().activeWorkspaceId
+    if (chat && ws) {
+      openAgentFull(ws, chat)
       return true
     }
   }

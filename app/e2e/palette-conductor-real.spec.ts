@@ -209,8 +209,22 @@ test('real data: ⌘K finds Conductors and agents and draws them as themselves',
       await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await expect(page.locator('.cmdk-panel')).toHaveCount(0)
-    await expect(page.getByTestId('conductor-inspector').first()).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId('conductor-inspector').first()).toContainText(EXPECT)
+    // The agent's full chat (as "Open as full chat"), not the inspector beside Main.
+    await expect(page.getByTestId('conductor-panel').filter({ visible: true })).toHaveCount(0, {
+      timeout: 10_000
+    })
+    await expect(page.getByTestId('conductor-inspector')).toHaveCount(0)
+    await page.waitForTimeout(1500)
+    if (OUT) await page.screenshot({ path: join(OUT, 'palette-enter-full-chat.png') })
+    // Back to the Conductor: ⌘⇧C.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0]?.webContents.send('menu:conductor')
+    })
+    await expect(page.getByTestId('conductor-panel').filter({ visible: true })).toHaveCount(1, {
+      timeout: 10_000
+    })
+    await page.waitForTimeout(1200)
+    if (OUT) await page.screenshot({ path: join(OUT, 'palette-back-to-conductor.png') })
 
     // 5. ⌥↩: its Conductor, nothing open over it.
     await openPalette()

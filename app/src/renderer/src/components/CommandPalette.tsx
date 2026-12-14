@@ -23,7 +23,7 @@ import { AgentIcon } from './AgentIcon'
 import { AgentRef, refColumn } from './AgentRef'
 import { askRemoveConductor } from '../lib/remove-conductor'
 import { askStartConductor, folderProjects } from '../lib/start-surface'
-import { openConductor } from '../lib/open-conductor'
+import { openAgentFull, openConductor } from '../lib/open-conductor'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import type { Workspace } from '../../../preload'
 import type { SplitTile } from '../lib/split'
@@ -346,7 +346,7 @@ export function CommandPalette({
         label: titleWithoutKey(h.agent.title) || h.agent.title || 'Agent',
         hit: h,
         workspace: wsById.get(ws),
-        run: () => void openConductor(ws, chatId),
+        run: () => openAgentFull(ws, chatId),
         beside: inTree ? () => void useStore.getState().openBeside(ws, chatId) : undefined,
         toConductor: () => {
           window.dispatchEvent(
