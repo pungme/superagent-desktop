@@ -1,3 +1,4 @@
+import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace } from './chat-spaces'
 import { linkPath } from './platform-shell'
 import {
   initTranscripts,
@@ -445,6 +446,13 @@ export function initStore(): void {
       'Default'
     )
   db.prepare('UPDATE workspaces SET spaceId = ? WHERE spaceId IS NULL').run(
+    (db.prepare('SELECT id FROM spaces ORDER BY position LIMIT 1').get() as { id: string }).id
+  )
+
+  // Loose chats (no project) carry their own Space: the one they were made in; older ones, the first.
+  ensureChatSpaceColumn(
+    db,
+    DESKTOP_WORKSPACE_ID,
     (db.prepare('SELECT id FROM spaces ORDER BY position LIMIT 1').get() as { id: string }).id
   )
 
@@ -1548,7 +1556,7 @@ export function createChat(workspaceId: string, cwd?: string, incognito = false)
   // that had never run — including ones made weeks earlier. They are supposed to
   // be independent; a per-chat choice must not reach into other chats.
   db.prepare(
-    'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd, provider, incognito) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd, provider, incognito, spaceId) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)'
   ).run(
     id,
     workspaceId,
@@ -1558,7 +1566,8 @@ export function createChat(workspaceId: string, cwd?: string, incognito = false)
     '[]',
     cwd ?? null,
     toProvider(kvGet('cove.provider')),
-    incognito ? 1 : 0
+    incognito ? 1 : 0,
+    activeSpaceId()
   )
   return id
 }
@@ -2870,10 +2879,10 @@ function registerStoreIpcTail(): void {
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
          FROM chats
-         WHERE workspaceId IN (SELECT id FROM workspaces WHERE spaceId = ? OR spaceId IS NULL OR id = ?)
+         WHERE ${VISIBLE_CHATS_WHERE}
          ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC`
       )
-      .all(activeSpaceId(), DESKTOP_WORKSPACE_ID)
+      .all({ space: activeSpaceId(), desk: DESKTOP_WORKSPACE_ID })
   )
   // The same search the phone uses (chat.search over the companion RPC),
   // exposed to the app's own sidebar. Unlike the phone, Computer's own
@@ -2881,7 +2890,7 @@ function registerStoreIpcTail(): void {
   // the way here, so hiding them would just be a hole in the results.
   ipcMain.handle('chat:search', (_e, query: string, limit?: number) =>
     searchChats(query, 3 * (limit ?? 30))
-      .filter((r) => inActiveSpace(r.workspaceId))
+      .filter((r) => chatInSpace(db, r.chatId, activeSpaceId(), DESKTOP_WORKSPACE_ID))
       .slice(0, limit ?? 30)
   )
   ipcMain.on('events:record', (_e, kind: string, workspaceId?: string, n?: number) =>
@@ -2935,8 +2944,8 @@ function registerStoreIpcTail(): void {
           .get(workspaceId) as { p: number | null } | undefined
       )?.p ?? -1) + 1
     db.prepare(
-      'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?)'
-    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null)
+      'INSERT INTO chats (id, workspaceId, title, claudeSessionId, position, updatedAt, data, cwd, spaceId) VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?)'
+    ).run(id, workspaceId, next, Date.now(), '[]', cwd ?? null, activeSpaceId())
     return id
   })
   /**
