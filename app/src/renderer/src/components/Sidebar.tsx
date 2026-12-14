@@ -2615,73 +2615,111 @@ function PinnedShortcuts(): React.JSX.Element | null {
   )
 }
 
-function ActivityList(): React.JSX.Element {
-  const tree = useStore((s) => s.tree)
+/** How many recent sessions show before "Show more", and the most "Show more" opens. */
+const RECENTS_SHOWN = 6
+const RECENTS_MAX = 30
+
+/** One recent session: its project's icon (carrying the working / unread state), title, time, project. */
+function RecentRow({
+  chat,
+  projectName,
+  projectKind,
+  projectPath
+}: {
+  chat: Chat
+  projectName: string
+  projectKind: string
+  projectPath: string
+}): React.JSX.Element {
   const setActive = useStore((s) => s.setActive)
   const selectChat = useStore((s) => s.selectChat)
-  const unread = useStore((s) => s.unread)
-  const busy = useStore((s) => s.busy)
-  const activeChatId = useStore((s) => s.activeChatId)
-  const activeWorkspaceId = useStore((s) => s.activeWorkspaceId)
-  const chats = useAllChats()
-
-  const names = new Map<string, string>()
-  for (const g of tree) for (const w of g.workspaces) names.set(w.id, w.name)
-
-  const byRecency = (a: Chat, b: Chat): number => b.updatedAt - a.updatedAt
-  // Fixed by when it was pinned, not by its latest activity — see PinnedShortcuts.
-  const byPinOrder = (a: Chat, b: Chat): number =>
-    (b.pinnedAt ?? b.updatedAt) - (a.pinnedAt ?? a.updatedAt)
-  const pinned = chats.filter((c) => c.pinned).sort(byPinOrder)
-  const rest = chats.filter((c) => !c.pinned).sort(byRecency)
-
-  const row = (c: Chat): React.JSX.Element => {
-    const open = c.id === activeChatId[c.workspaceId] && c.workspaceId === activeWorkspaceId
-    return (
-      <button
-        key={c.id}
-        className={`activity-row ${open ? 'on' : ''}`}
-        data-split-chat={c.id}
-        data-split-ws={c.workspaceId}
-        onClick={() => {
-          setActive(c.workspaceId)
-          selectChat(c.workspaceId, c.id)
-        }}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          window.cove.chatMenu(c.id, c.workspaceId, c.cwd, chatIsUnread(c))
-        }}
-      >
-        {busy[c.id]?.generating ? (
-          <span className="chat-tree-spinner" title="Working…" />
-        ) : (busy[c.id]?.background ?? 0) > 0 ? (
-          <span className="chat-tree-bg" title="Background work running (e.g. a monitor)" />
-        ) : (
-          <span className={`activity-dot ${unread[c.id] || movedSinceSeen(c) ? 'unread' : ''}`} />
-        )}
-        <span className="activity-body">
-          <span className="activity-top">
-            <span className="activity-title">{c.title || 'New chat'}</span>
-            <span className="activity-when">{when(c.updatedAt)}</span>
-          </span>
-          <span className="activity-where">{names.get(c.workspaceId) ?? ''}</span>
-          <NowLine live={Boolean(busy[c.id]?.generating)} doing={busy[c.id]?.doing} saved={c.now} />
-        </span>
-      </button>
-    )
-  }
-
+  const unread = useStore((s) => s.unread[chat.id])
+  const busy = useStore((s) => s.busy[chat.id])
+  const open = useStore(
+    (s) => s.activeChatId[chat.workspaceId] === chat.id && s.activeWorkspaceId === chat.workspaceId
+  )
+  const projectIcon = useProjectIcon(chat.workspaceId, projectPath, projectKind)
+  const live = Boolean(busy?.generating)
+  const background = (busy?.background ?? 0) > 0
   return (
-    <div className="sidebar-activity">
-      {chats.length === 0 && <div className="activity-empty">Nothing here yet.</div>}
-      {pinned.length > 0 && (
-        <>
-          <div className="pinned-section-label">Pinned</div>
-          {pinned.map(row)}
-          {rest.length > 0 && <div className="pinned-section-label">Chats</div>}
-        </>
+    <button
+      className={`activity-row ${open ? 'on' : ''}`}
+      data-split-chat={chat.id}
+      data-split-ws={chat.workspaceId}
+      data-testid="recent-row"
+      onClick={() => {
+        setActive(chat.workspaceId)
+        selectChat(chat.workspaceId, chat.id)
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        window.cove.chatMenu(chat.id, chat.workspaceId, chat.cwd, chatIsUnread(chat))
+      }}
+    >
+      <span className="activity-icon-stack">
+        <ProjectIcon icon={projectIcon} kind={projectKind} size={18} />
+        {live ? (
+          <span className="activity-badge chat-tree-spinner" title="Working…" />
+        ) : background ? (
+          <span
+            className="activity-badge chat-tree-bg"
+            title="Background work running (e.g. a monitor)"
+          />
+        ) : unread || movedSinceSeen(chat) ? (
+          <span className="activity-badge activity-dot unread" />
+        ) : null}
+      </span>
+      <span className="activity-body">
+        <span className="activity-top">
+          <span className="activity-title">{chat.title || 'New chat'}</span>
+          <span className="activity-when">{when(chat.updatedAt)}</span>
+        </span>
+        <span className="activity-where">{projectName}</span>
+        <NowLine live={live} doing={busy?.doing} saved={chat.now} />
+      </span>
+    </button>
+  )
+}
+
+/**
+ * Recents, under Today and Routines: the sessions you had most recently in this workspace,
+ * newest first — the old Activity view, as a short list in the one sidebar.
+ */
+function RecentsSection(): React.JSX.Element | null {
+  const tree = useStore((s) => s.tree)
+  const chats = useAllChats()
+  const [more, setMore] = useState(false)
+
+  const info = new Map<string, { name: string; kind: string; path: string }>()
+  for (const g of tree)
+    for (const w of g.workspaces) info.set(w.id, { name: w.name, kind: w.kind, path: w.path })
+  // Only chats of a project that is in the sidebar; main already limits them to this workspace.
+  const all = chats
+    .filter((c) => info.has(c.workspaceId))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, RECENTS_MAX)
+  if (all.length === 0) return null
+  const shown = more ? all : all.slice(0, RECENTS_SHOWN)
+  return (
+    <div className="sidebar-recents" data-testid="sidebar-recents">
+      <div className="pinned-section-label">Recents</div>
+      {shown.map((c) => {
+        const w = info.get(c.workspaceId)!
+        return (
+          <RecentRow
+            key={c.id}
+            chat={c}
+            projectName={w.name}
+            projectKind={w.kind}
+            projectPath={w.path}
+          />
+        )
+      })}
+      {all.length > RECENTS_SHOWN && (
+        <button className="recents-more" onClick={() => setMore((m) => !m)}>
+          {more ? 'Show less' : `Show more (${all.length - RECENTS_SHOWN})`}
+        </button>
       )}
-      {rest.map(row)}
     </div>
   )
 }
@@ -3265,12 +3303,10 @@ export function Sidebar(): React.JSX.Element {
     position: 0,
     workspaces: []
   }
-  const [mode, setMode] = useState<'activity' | 'projects'>(() =>
-    localStorage.getItem('cove.sidebarMode') === 'activity' ? 'activity' : 'projects'
-  )
+  // The old Activity | Projects switch is gone; clear what it saved.
   useEffect(() => {
-    localStorage.setItem('cove.sidebarMode', mode)
-  }, [mode])
+    localStorage.removeItem('cove.sidebarMode')
+  }, [])
 
   const [namingGroup, setNamingGroup] = useState(false)
   const newTab = async (): Promise<void> => {
@@ -3472,24 +3508,6 @@ export function Sidebar(): React.JSX.Element {
     >
       <div className="sidebar-drag-region" />
       <WorkspaceSwitcher />
-      {/* Two ways of reading the same Mac. Projects is where a conversation
-          lives; Activity is what happened, newest first — which is the question
-          you actually have after being away from the machine for an hour. The
-          phone has had both for a while; this is the same pair. */}
-      <div className="sidebar-modes" role="tablist" aria-label="Sidebar view">
-        {(['activity', 'projects'] as const).map((m) => (
-          <button
-            key={m}
-            role="tab"
-            aria-selected={mode === m}
-            className={`sidebar-mode ${mode === m ? 'on' : ''}`}
-            onClick={() => setMode(m)}
-          >
-            {m === 'activity' ? 'Activity' : 'Projects'}
-          </button>
-        ))}
-      </div>
-      {mode === 'activity' && <ActivityList />}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -3502,10 +3520,7 @@ export function Sidebar(): React.JSX.Element {
         onDragCancel={onDragCancel}
         onDragEnd={onDragEnd}
       >
-        <div
-          className="sidebar-scroll"
-          style={mode === 'activity' ? { display: 'none' } : undefined}
-        >
+        <div className="sidebar-scroll">
           <button
             className={`sidebar-dash-row ${overlay === 'today' ? 'on' : ''}`}
             onClick={() => window.dispatchEvent(new CustomEvent('cove:open-today'))}
@@ -3553,6 +3568,7 @@ export function Sidebar(): React.JSX.Element {
               <span className="sidebar-dash-badge">{failedRoutines} failed</span>
             )}
           </button>
+          <RecentsSection />
           <ConductorSection />
           {/* Under Today: the fixed way in first, then what you made. */}
           <SplitsSection />
@@ -3567,7 +3583,7 @@ export function Sidebar(): React.JSX.Element {
               projects and made them read as browse items. The two ways to add
               something are now two buttons on the one header. */}
               <div className="sidebar-group">
-                <div className="sidebar-group-head tabs-head">
+                <div className="sidebar-group-head tabs-head" data-testid="projects-head">
                   <span className="sidebar-group-title">Projects</span>
                   <span className="sidebar-head-actions">
                     <button className="group-add" title="New tab" onClick={() => void newTab()}>

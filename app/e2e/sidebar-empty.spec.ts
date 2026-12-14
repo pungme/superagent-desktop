@@ -31,7 +31,6 @@ async function launch(
   await page.evaluate(() => {
     localStorage.setItem('cove.onboarded', '1')
     localStorage.setItem('cove.connectionsOffered', '1')
-    localStorage.setItem('cove.sidebarMode', 'projects')
   })
   await page.reload()
   return { app, page }

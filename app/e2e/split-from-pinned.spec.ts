@@ -92,9 +92,8 @@ test('split view opens from Pinned and Activity rows too', async () => {
     await expect(desks(window)).toHaveCount(3)
     await expect(desk(window, ids.three)).toBeVisible()
 
-    // Activity rows carry the same marker, so ⌘/⌥-click and drag work there too.
-    await window.getByRole('tab', { name: 'Activity' }).click()
-    const activity = window.locator('.activity-row[data-split-chat]')
+    // Recents rows carry the same marker, so ⌘/⌥-click and drag work there too.
+    const activity = window.locator('.sidebar-recents .activity-row[data-split-chat]')
     await expect(activity.first()).toBeVisible()
     await activity
       .filter({ hasNotText: 'Pinned chat' })
