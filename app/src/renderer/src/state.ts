@@ -346,6 +346,13 @@ interface CoveState {
     d: { ws: string; chatId: string; rect: { x: number; y: number; w: number; h: number } } | null
   ) => void
   setDockFocused: (focused: boolean) => void
+  /**
+   * The opened agent whose page shows big (2026-12-14, "when i click on the mini browser … just
+   * open big browser"): its docked desk becomes a modal over the Conductor, the page big and its
+   * chat beside it. Cleared with the dock (another agent, closed).
+   */
+  dockBig: string | null
+  setDockBig: (chatId: string | null) => void
   /** Make window `i` the focused one: its chat becomes the active chat. */
   focusTile: (i: number) => void
   /** Take window `i` off screen (its chat keeps running). One left ends the split. */
@@ -895,7 +902,7 @@ export const useStore = create<CoveState>((set, get) => ({
   setDock: (d) => {
     const cur = get().dock
     if (!d) {
-      if (cur) set({ dock: null })
+      if (cur) set({ dock: null, dockBig: null })
       return
     }
     if (
@@ -909,7 +916,16 @@ export const useStore = create<CoveState>((set, get) => ({
     )
       return
     // A different agent starts with the keys where they were (Main) until it is clicked.
-    set({ dock: { ...d, focused: cur?.chatId === d.chatId ? cur.focused : false } })
+    const same = cur?.chatId === d.chatId && cur.ws === d.ws
+    set({
+      dock: { ...d, focused: same ? cur.focused : false },
+      ...(same ? {} : { dockBig: null })
+    })
+  },
+  dockBig: null,
+  setDockBig: (chatId) => {
+    const d = get().dock
+    set({ dockBig: chatId && d?.chatId === chatId ? chatId : null })
   },
   setDockFocused: (focused) => {
     const cur = get().dock

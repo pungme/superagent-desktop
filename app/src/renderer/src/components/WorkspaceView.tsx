@@ -4,6 +4,13 @@ import { useMountedChats } from '../hooks/useMountedChats'
 import { ErrorBoundary } from './ErrorBoundary'
 import { ChatDesk, type DeskTile } from './ChatDesk'
 import type { Workspace } from '../../../preload'
+import {
+  isComposer,
+  isEditable,
+  isEmptyComposer,
+  overlayOpen,
+  plain as noMods
+} from '../lib/keyboard'
 
 /** A conversation of this project in a window of the split, and where it sits. */
 export interface WorkspaceTile extends DeskTile {
@@ -100,6 +107,26 @@ export function WorkspaceView({
     }
   }, [dockId, setDockFocused])
 
+  // The opened agent's page shown big (its mini browser clicked): a backdrop over the Conductor,
+  // the docked desk itself becomes the modal (ChatDesk `big`). Esc, the ✕ or a click on the
+  // backdrop brings the Conductor back as it was.
+  const bigOn = useStore((s) => !!dock && s.dockBig === dock.chatId)
+  useEffect(() => {
+    if (!bigOn) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || !noMods(e) || e.defaultPrevented || e.isComposing) return
+      // A menu, the lightbox or a dialog in the chat closes first; typed text keeps its Esc.
+      if (overlayOpen()) return
+      const t = e.target
+      if (isEditable(t) && !(isComposer(t) && isEmptyComposer(t))) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      useStore.getState().setDockBig(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [bigOn])
+
   // ONE shape whatever the mode: the keyed list, then the project desk slot.
   // Two different returns (a bare list for a split, list + slot otherwise) are
   // two different trees to React, and switching between them remounted every
@@ -107,6 +134,13 @@ export function WorkspaceView({
   const shown = !tiles && mounted.some((c) => c.id === activeChatId)
   return (
     <>
+      {bigOn && (
+        <div
+          className="dock-big-backdrop"
+          data-testid="dock-big-backdrop"
+          onPointerDown={() => useStore.getState().setDockBig(null)}
+        />
+      )}
       {mounted.map((c) => {
         if (tiles) {
           const t = tileOf.get(c.id)

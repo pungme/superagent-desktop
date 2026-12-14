@@ -505,9 +505,23 @@ only when docked (`inDock`).
   `COVE_E2E_PEEK=1` (unpackaged only) takes pictures in a quiet run. Every 1.5 s while the agent touched
   the page in the last 8 s, 5 s otherwise, nothing while folded or the window is hidden.
 - The chat keeps room under its newest message (`--mb-room`, the mini's measured height); under 480px of
-  chat the mini is 184px wide. A click opens the agent as a full chat with its browser
-  (`toggleBrowser` + `selectChat`). The – folds it to a pill, kept per agent (localStorage
+  chat the mini is 184px wide. The – folds it to a pill, kept per agent (localStorage
   `cove.miniBrowser.folded`).
+- **A click shows the page big** (2026-12-14, "it should not go to the single agent view, it should
+  just open big browser" + "modal mode of the agent and browser"): never the agent's full chat. The
+  store's `dockBig` (= the docked chat; cleared with the dock) turns the SAME docked desk into a modal
+  over the Conductor (ChatDesk `big`, `dock-big.css`: inset 14px in the content, its page left via
+  the normal `BrowserTabs` / `ExternalBrowserPane`, the same mounted EasyChat right at
+  `clamp(380px, 34%, 520px)`, a header with the title and ✕), never a second chat. WorkspaceView
+  draws the backdrop and owns Esc (capture; not while a menu/lightbox is open or the box has text);
+  ✕ and a click on the backdrop close it too. Native views: Main's own page or simulator get
+  `visible=false` while it shows (`underBig`), the pane's own "close preview" ✕ is hidden (it would
+  close Main's), SessionInspector's live slot-follow skips `.dock-big`, and the HTML overlay lock
+  still covers the modal's page for a lightbox or menu. Esc does not reach the app while the page
+  itself has the keyboard (a native view): the ✕ or a click on the chat side then. The mini hides
+  while its page is big. Real data: `e2e/mini-browser-real.spec.ts` (one page view, inside the
+  modal's `.browser-host`, left of the chat, at 1440/1100/900; the same transcript element before and
+  after; Esc / ✕ / backdrop back; fold still works; `*.layers.json` → `scripts/_compose-layers.py`).
 - **The card**: `BrowsingHint`: "🌐 Browsing" at the start of row 2's live line on an open card (the hover
   toolbar covers row 1's end), a globe beside the title on a slim row and in the compact column.
 - Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the

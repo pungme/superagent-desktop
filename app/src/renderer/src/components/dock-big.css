@@ -1,0 +1,88 @@
+/* The big browser (2026-12-14): a click on an opened agent's mini browser turns its docked desk
+   (the same mounted chat) into a modal over the Conductor: its page big on the left, its chat
+   beside it, a header with the way back. The backdrop is WorkspaceView's `.dock-big-backdrop`.
+   The page itself is a native view above all HTML, placed where `.browser-host` is: no transform
+   animation on the modal, or the view would be measured mid-move. */
+.dock-big-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: rgba(10, 10, 14, 0.32);
+  backdrop-filter: blur(2px);
+  animation: dock-big-fade 0.16s ease-out;
+}
+.workspace-view.docked.dock-big {
+  position: absolute;
+  inset: 14px;
+  z-index: 41;
+  border-radius: 14px;
+  overflow: hidden;
+  clip-path: none;
+  background: var(--bg-content);
+  border: 1px solid var(--border-strong);
+  box-shadow:
+    0 24px 64px var(--shadow),
+    0 2px 8px var(--shadow);
+}
+.workspace-view.docked.dock-big .split-side-chat {
+  flex-basis: clamp(380px, 34%, 520px) !important;
+  border-left: 1px solid var(--border);
+}
+.workspace-view.docked.dock-big .split-side.desk {
+  padding: 0;
+}
+/* The modal's own ✕ closes it; the pane's "Close this preview pane" would close Main's. */
+.workspace-view.dock-big .browser-close-btn {
+  display: none;
+}
+.dock-big-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 14px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.dock-big-globe {
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.dock-big-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dock-big-hint {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 16px;
+}
+.dock-big-close {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.dock-big-close:hover {
+  background: var(--border);
+  color: var(--text-primary);
+}
+@keyframes dock-big-fade {
+  from {
+    opacity: 0;
+  }
+}

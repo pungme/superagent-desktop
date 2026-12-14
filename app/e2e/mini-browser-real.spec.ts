@@ -18,7 +18,8 @@ import { tmpdir } from 'os'
  * The mini browser on a COPY of the real stores: the project's Conductor with all its agents, one
  * agent opened, and that agent driving the browser through the real browser_* tools. The mini
  * appears in the opened agent, shows the page, keeps the newest message clear, folds (kept per
- * agent), opens the full chat with its browser, fades after the agent stops, and the card shows the
+ * agent), shows its page big in a modal over the Conductor beside the same chat (Esc, the close
+ * button or the backdrop bring the Conductor back), fades after the agent stops, and the card shows the
  * browsing hint. It also measures what the pictures cost.
  *
  *   COVE_PERF_DATA=<data_copy folder> MINI_SHOTS=<dir> npx playwright test e2e/mini-browser-real.spec.ts
@@ -141,7 +142,7 @@ async function appCpu(
 }
 
 test('real data: the mini browser of an agent that browses', async () => {
-  test.setTimeout(LIVE ? 900_000 : 420_000)
+  test.setTimeout(LIVE ? 900_000 : 720_000)
   const tmp = mkdtempSync(join(tmpdir(), 'cove-mini-real-'))
   const data = join(tmp, 'data')
   mkdirSync(data)
@@ -284,7 +285,8 @@ exec "${join(tmp, 'fake')}" "$@"
       console.log('FIT', w, JSON.stringify(l))
       if (process.env.MINI_EXPECT_FIT !== '0') {
         const right = Math.min(l.inner, l.content?.[1] ?? l.inner)
-        if (l.insp) expect(l.insp[1], `pane inside the window at ${w}`).toBeLessThanOrEqual(right + 1)
+        if (l.insp)
+          expect(l.insp[1], `pane inside the window at ${w}`).toBeLessThanOrEqual(right + 1)
         if (l.docked)
           expect(l.docked[1], `chat inside the window at ${w}`).toBeLessThanOrEqual(right + 1)
         if (l.mini && l.docked) {
@@ -366,7 +368,8 @@ exec "${join(tmp, 'fake')}" "$@"
           c.height = img.naturalHeight
           const g = c.getContext('2d')!
           g.drawImage(img, 0, 0)
-          const px = (x: number, y: number): number[] => [...g.getImageData(x, y, 1, 1).data].slice(0, 3)
+          const px = (x: number, y: number): number[] =>
+            [...g.getImageData(x, y, 1, 1).data].slice(0, 3)
           return {
             w: c.width,
             h: c.height,
@@ -375,10 +378,13 @@ exec "${join(tmp, 'fake')}" "$@"
           }
         })
       const zoomTo = (f: number): Promise<void> =>
-        app.evaluate(({ webContents }, [b, z]) => {
-          for (const w of webContents.getAllWebContents())
-            if (w.getURL().startsWith(b as string)) w.setZoomFactor(z as number)
-        }, [base, f] as [string, number])
+        app.evaluate(
+          ({ webContents }, [b, z]) => {
+            for (const w of webContents.getAllWebContents())
+              if (w.getURL().startsWith(b as string)) w.setZoomFactor(z as number)
+          },
+          [base, f] as [string, number]
+        )
       for (const z of [0.67, 1.5, 1]) {
         await zoomTo(z)
         await page.waitForTimeout(4000)
@@ -386,7 +392,9 @@ exec "${join(tmp, 'fake')}" "$@"
         report[`zoom${z}`] = e
         console.log('ZOOM', z, JSON.stringify(e))
         const white = (p: number[]): boolean => p.every((v) => v > 235)
-        expect(e && !white(e.tr), `zoom ${z}: the header reaches the picture's right edge`).toBe(true)
+        expect(e && !white(e.tr), `zoom ${z}: the header reaches the picture's right edge`).toBe(
+          true
+        )
         if (z === 0.67) await shot('1440-zoomed-out-page')
       }
     }
@@ -561,29 +569,178 @@ exec "${join(tmp, 'fake')}" "$@"
       }
     await theme(false)
 
-    // Back in, click the mini: the agent's full chat with its browser.
+    // Back in, click the mini: its page big in a modal over the Conductor, beside the same chat
+    // (2026-12-14, "it should not go to the single agent view, it should just open big browser").
     await card.locator('.cr-open').evaluate((el) => (el as HTMLElement).click())
     await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible({ timeout: 15_000 })
+    // A mark on the mounted chat: still the same element afterwards (never remounted, never a
+    // second copy).
+    await page.evaluate(() => {
+      const d = [...document.querySelectorAll<HTMLElement>('[data-testid=agent-docked-chat]')].find(
+        (e) => e.offsetParent
+      )!
+      d.querySelector<HTMLElement>('.easy-transcript')!.dataset.e2eMark = 'same'
+    })
+    // Page views on screen (parked ones sit off the window's edge and are left out).
+    const pageViews = (): Promise<{ url: string; x: number; y: number; w: number; h: number }[]> =>
+      app.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        const [cw, ch] = win.getContentSize()
+        return (win.contentView.children as Electron.WebContentsView[])
+          .filter((v) => v.webContents && v.getVisible())
+          .map((v) => ({ url: v.webContents.getURL(), b: v.getBounds() }))
+          .filter(
+            (v) =>
+              /^https?:/.test(v.url) &&
+              v.b.width > 2 &&
+              v.b.x >= 0 &&
+              v.b.y >= 0 &&
+              v.b.x + 40 < cw &&
+              v.b.y + 40 < ch
+          )
+          .map((v) => ({ url: v.url, x: v.b.x, y: v.b.y, w: v.b.width, h: v.b.height }))
+      })
+    report.viewsBeforeBig = await pageViews()
+    const dockedCount = await page.locator('[data-testid=agent-docked-chat]').count()
     await docked.locator('[data-testid=mini-browser-open]').click()
+    const big = page.locator('.workspace-view.dock-big')
+    await expect(big).toHaveCount(1, { timeout: 5_000 })
+    await expect(page.getByTestId('dock-big-head')).toBeVisible()
+    await expect(page.getByTestId('dock-big-backdrop')).toBeVisible()
+    await expect(big.locator('.easy-transcript[data-e2e-mark=same]')).toHaveCount(1)
+    await expect(page.locator('[data-testid=agent-docked-chat]')).toHaveCount(dockedCount)
+    await expect(big.locator('[data-testid=mini-browser]')).toHaveCount(0, { timeout: 3_000 })
+    // Still the Conductor: its panel and Main's header stay, the agent stays opened in the list.
+    await expect(panel).toHaveCount(1)
+    await expect(page.locator('[data-testid=conductor-mainhead]:visible')).toHaveCount(1)
+    await expect(
+      page.locator(`[data-testid=conductor-inspector][data-chat="${pick}"]:visible`)
+    ).toHaveCount(1)
+    report.bigOpensInConductor = true
+
+    // Esc: back to the Conductor as it was, the agent still open with its mini.
+    await page.keyboard.press('Escape')
+    await expect(big).toHaveCount(0, { timeout: 3_000 })
+    await expect(page.getByTestId('dock-big-backdrop')).toHaveCount(0)
+    await expect(docked.locator('.easy-transcript[data-e2e-mark=same]')).toHaveCount(1)
+    await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible({ timeout: 10_000 })
+    report.escBack = true
+    // The close button brings it back too, and so does a click on the backdrop.
+    await docked.locator('[data-testid=mini-browser-open]').click()
+    await expect(big).toHaveCount(1, { timeout: 5_000 })
+    await page.getByTestId('dock-big-close').click()
+    await expect(big).toHaveCount(0, { timeout: 3_000 })
+    await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible({ timeout: 10_000 })
+    await docked.locator('[data-testid=mini-browser-open]').click()
+    await expect(big).toHaveCount(1, { timeout: 5_000 })
+    const mb = await big.boundingBox()
+    await page.mouse.click(mb!.x - 6, mb!.y + mb!.height / 2)
+    await expect(big).toHaveCount(0, { timeout: 3_000 })
+    report.closeButtonAndBackdrop = true
+    // The – still folds it, and the pill unfolds it.
+    await docked.locator('[data-testid=mini-browser-fold]').click()
+    await expect(docked.locator('[data-testid=mini-browser-unfold]')).toBeVisible()
+    await docked.locator('[data-testid=mini-browser-unfold]').click()
+    await expect(docked.locator('[data-testid=mini-browser-open]')).toBeVisible()
+    report.foldStillWorks = true
+
+    // Open it again and leave it open. This quiet run's window is never focused, so main's focus
+    // guard keeps every page out of the window while the agent browses (with the app in front,
+    // as for the person, it attaches at once); the page comes in once the agent pauses.
+    await docked.locator('[data-testid=mini-browser-open]').click()
+    await expect(big).toHaveCount(1, { timeout: 5_000 })
     await expect
-      .poll(
-        () =>
-          page.evaluate((id) => {
-            const s = (
-              window as unknown as { __coveStore?: { getState(): { activeChatId: string | null } } }
-            ).__coveStore
-            return s
-              ? s.getState().activeChatId
-              : document.querySelector(`[data-chat-view="${id}"]`)
-                ? id
-                : null
-          }, pick),
-        { timeout: 10_000 }
-      )
-      .toBe(pick)
-    report.openedFullChat = true
-    await page.waitForTimeout(1500)
-    await shot('1440-full-chat-browser')
+      .poll(async () => (await pageViews()).length, { timeout: 280_000, intervals: [2000] })
+      .toBe(1)
+    await page.waitForTimeout(1200)
+    const host = await big.locator('.browser-host').first().boundingBox()
+    const modal = await big.boundingBox()
+    const chatCol = await big.locator('.split-side-chat').boundingBox()
+    const views = await pageViews()
+    report.big = { modal, host, chatCol, views }
+    console.log('BIG', JSON.stringify(report.big))
+    // The page is a native view: one on screen, inside the modal's browser host, left of the chat.
+    expect(views.length).toBe(1)
+    expect(views[0].url).toMatch(/127\.0\.0\.1/)
+    expect(host).toBeTruthy()
+    // Inside the page area (a pane in a device or fitted viewport sits centred in it).
+    const inside = (
+      v: { x: number; y: number; w: number; h: number },
+      h: { x: number; y: number; width: number; height: number }
+    ): boolean =>
+      v.x >= h.x - 2 &&
+      v.y >= h.y - 2 &&
+      v.x + v.w <= h.x + h.width + 2 &&
+      v.y + v.h <= h.y + h.height + 2
+    expect(inside(views[0], host!)).toBe(true)
+    expect(views[0].x + views[0].w).toBeLessThanOrEqual(chatCol!.x + 2)
+    expect(views[0].w).toBeGreaterThan(300)
+    // The layers as one picture (a page screenshot shows no native view): the HTML, then each
+    // visible view at its place. Composed by scripts/_compose-layers.py.
+    const layers = async (name: string): Promise<void> => {
+      if (!OUT) return
+      for (const dark of [false, true]) {
+        await theme(dark)
+        await page.waitForTimeout(500)
+        const style = await page.addStyleTag({
+          content: `.sidebar{background:${dark ? '#26272e' : '#ececef'}!important}`
+        })
+        await page.waitForTimeout(350)
+        // The window's HTML, then the page where its view sits. A hidden test window's view
+        // captures blank, so the page comes from the app's own peek (the mini's picture path).
+        const parts = await app.evaluate(async ({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0]
+          const out: { png: string; x: number; y: number; w: number; h: number }[] = []
+          const sz = win.getContentSize()
+          const main = await win.webContents.capturePage()
+          out.push({ png: main.toPNG().toString('base64'), x: 0, y: 0, w: sz[0], h: sz[1] })
+          return out
+        })
+        for (const v of await pageViews()) {
+          const jpeg = await page.evaluate(
+            async ([id, w]) => {
+              const p = await window.cove.browserPeek(id, w).catch(() => null)
+              if (!p?.jpeg?.length) return null
+              let bin = ''
+              for (const c of new Uint8Array(p.jpeg as ArrayLike<number>))
+                bin += String.fromCharCode(c)
+              return btoa(bin)
+            },
+            [`${ws}::${pick}`, v.w * 2] as [string, number]
+          )
+          if (jpeg) parts.push({ png: jpeg, x: v.x, y: v.y, w: v.w, h: v.h })
+        }
+        await style.evaluate((el) => el.remove())
+        writeFileSync(
+          join(OUT, `${name}-${dark ? 'dark' : 'light'}.layers.json`),
+          JSON.stringify(parts)
+        )
+      }
+      await theme(false)
+    }
+    await layers('1440-big-browser')
+    for (const w of [1100, 900]) {
+      await size(w)
+      await page.waitForTimeout(1500)
+      const v = await pageViews()
+      const h2 = await big.locator('.browser-host').first().boundingBox()
+      const c2 = await big.locator('.split-side-chat').boundingBox()
+      report[`big${w}`] = { views: v, host: h2, chat: c2 }
+      console.log('BIG', w, JSON.stringify(report[`big${w}`]))
+      expect(v.length).toBe(1)
+      expect(inside(v[0], h2!)).toBe(true)
+      expect(v[0].x + v[0].w).toBeLessThanOrEqual(c2!.x + 2)
+      await layers(`${w}-big-browser`)
+    }
+    await size(1440)
+    await page.waitForTimeout(800)
+    await page.keyboard.press('Escape')
+    await expect(big).toHaveCount(0, { timeout: 3_000 })
+    await page.waitForTimeout(800)
+    expect(await pageViews()).toEqual([])
+    await expect(docked.locator('.easy-transcript[data-e2e-mark=same]')).toHaveCount(1)
+    report.escBackNoPage = true
+    await layers('1440-after-esc')
 
     // When the agent stops, the mini fades out.
     await page.keyboard.press('Escape')

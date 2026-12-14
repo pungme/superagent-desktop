@@ -29,16 +29,17 @@ const SHOT_CSS_W = 248
  *
  * Appears with the agent's first browser call, refreshes about every 1.5 s while it acts (5 s
  * while it reads or thinks), and fades out a few seconds after it stops (shared/mini-browser.ts).
- * A click opens the agent as a full chat with its browser. It folds to a one-line pill, kept per
+ * A click shows its page big over the Conductor, beside this same chat (the store's `dockBig`,
+ * ChatDesk's `big`); Esc or ✕ brings the Conductor back. It folds to a one-line pill, kept per
  * agent. Pictures are taken only while it is unfolded and the window is in front; the chat keeps
  * room under its newest message so the mini never covers it.
  */
 export function MiniBrowser({
-  workspaceId,
   chatId,
   toolName
 }: {
-  workspaceId: string
+  /** The agent's project (kept for callers; the big page needs only the docked chat). */
+  workspaceId?: string
   chatId: string
   /** The agent's latest tool call, for the live line ("Clicking"). */
   toolName?: string
@@ -51,7 +52,9 @@ export function MiniBrowser({
     return !!(b?.generating || b?.turnActive) || s.guardrailAsks.some((a) => a.sessionId === chatId)
   })
   const [now, setNow] = useState(() => Date.now())
-  const browsing = isBrowsing(rec?.at, now, working)
+  // Its page already shows big beside this chat: no mini over it.
+  const big = useStore((s) => s.dockBig === chatId)
+  const browsing = isBrowsing(rec?.at, now, working) && !big
 
   // One timer to the moment browsing ends (no poll); a new call or the turn's end re-arms it.
   useEffect(() => {
@@ -211,13 +214,9 @@ export function MiniBrowser({
   const where = browserLabel(page?.external)
   const acting = isActingNow(rec?.at, now, working)
   const doing = browseAction(toolName)
-  const openFull = (): void => {
-    const st = useStore.getState()
-    // The browser shows in its full chat; opening it from here is the person's choice, so it
-    // clears a "keep it closed" from earlier in the turn too.
-    if (!st.browserOpen[chatId]) st.toggleBrowser(workspaceId, false, chatId)
-    st.selectChat(workspaceId, chatId)
-  }
+  // The page big, over the Conductor, beside this same chat (2026-12-14: "it should not go to
+  // the single agent view, it should just open big browser instead"). The Conductor stays.
+  const openBig = (): void => useStore.getState().setDockBig(chatId)
 
   if (folded) {
     return (
@@ -259,9 +258,9 @@ export function MiniBrowser({
     >
       <button
         className="mb-open"
-        onClick={openFull}
-        title={`${title}\n${url}\nOpen the browser (${where})`}
-        aria-label={`Open the browser: ${title}`}
+        onClick={openBig}
+        title={`${title}\n${url}\nShow the page big (${where})`}
+        aria-label={`Show the page big: ${title}`}
         data-testid="mini-browser-open"
       >
         <span className="mb-shot">

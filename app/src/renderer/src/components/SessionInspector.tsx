@@ -68,7 +68,8 @@ function useDock(
       const docked =
         live && cur?.chatId === chatId && cur.ws === workspaceId
           ? cb.querySelector<HTMLElement>(
-              `.workspace-view.docked[data-desk="${CSS.escape(chatId)}"]`
+              // Not while its page shows big: the modal keeps its own place (dock-big.css).
+              `.workspace-view.docked:not(.dock-big)[data-desk="${CSS.escape(chatId)}"]`
             )
           : null
       if (docked) {
