@@ -24,6 +24,12 @@ clang -O2 -fobjc-arc -mmacosx-version-min=11.0 \
   -framework Cocoa -framework QuartzCore \
   -o ring ring.m && echo "ring: built" || echo "ring: not built, skipping"
 
+# The ears of the review pause (keywatch.c): listen-only, so a person's Esc, key
+# or mouse move is noticed. Without it only the Stop button and its shortcut stop.
+clang -O2 -mmacosx-version-min=11.0 \
+  -framework ApplicationServices -framework CoreFoundation \
+  -o keywatch keywatch.c && echo "keywatch: built" || echo "keywatch: not built, skipping"
+
 # Simulator input the way Xcode 27 takes it (siminput.m): through dtuhidd.
 # Without it input goes through baguette, which Xcode 27 silently ignores.
 clang -O2 -fobjc-arc -mmacosx-version-min=11.0 \

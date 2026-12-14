@@ -26,6 +26,7 @@ import {
   pauseAlwaysAsk,
   setPauseSettings
 } from './computer-pause'
+import { startKeyWatch, stopKeyWatch, keyWatchState } from './keywatch'
 import { within } from './promise-timeout'
 import { WATCH_SIZE, addPhase, noteSettled, phase, ringLead, settleScreen } from './computer-timing'
 import type { AgentImage } from './agent-backend'
@@ -312,6 +313,8 @@ export interface ComputerStatus {
   pauseSecs?: number
   /** A Send or a quit waits for a yes instead of a countdown. */
   pauseAlwaysAsk?: boolean
+  /** Whether a person's Esc, keys and mouse are heard: on, off, needs Input Monitoring, or no helper. */
+  keyWatch?: 'off' | 'on' | 'needs-permission' | 'missing'
   /** Apps it never works in: the built-in ones by name, and the user's own. */
   builtInDenied: string[]
   denied: AppRef[]
@@ -335,6 +338,7 @@ export function computerStatus(): ComputerStatus {
     askApps: askBeforeApps(),
     pauseSecs: pauseMs() / 1000,
     pauseAlwaysAsk: pauseAlwaysAsk(),
+    keyWatch: keyWatchState(),
     builtInDenied: OFF_LIMITS_NAMES,
     denied: deniedApps(),
     rules: appRules()
@@ -1371,6 +1375,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   const shot: Shot = { width: got.width, height: got.height, area: chosen.bounds }
   const seen = await phase('guard', () => onlyAllowed(owner, picture.image, chosen.bounds, before))
   lastShot.set(owner, shot)
+  userTookOver = false
   lastVia = picture.via
   const encodeStart = Date.now()
   const jpeg = seen.image.toJPEG(72)
@@ -1481,6 +1486,7 @@ export function setOwnSurfaceProbe(fn: (x: number, y: number) => boolean): void 
 }
 
 export function grantConsent(owner: string, now = Date.now()): void {
+  userTookOver = false
   grantedAt.set(owner, now)
   actionsDone.set(owner, 0)
   // From the moment of the yes, not only from the first action.
@@ -1536,20 +1542,66 @@ export function releaseStopKeyFor(who: string): void {
   if (!anyConsent() && stopHolders.size === 0) releaseStopKey()
 }
 
+/** Everything stops, and everything that waits on the stop key hears it: ⌥Esc and a double Esc. */
+function stopFromKey(): void {
+  stopComputerUse()
+  for (const fn of stopListeners) {
+    try {
+      fn()
+    } catch {
+      // one listener failing must not keep the others from stopping
+    }
+  }
+  broadcastToWindows('computer:stopped')
+}
+
+/** An action is being carried out, or was a moment ago: a hand on the mouse or keys now is a takeover. */
+let actingUntil = 0
+let userTookOver = false
+export const acting = (): boolean => Date.now() < actingUntil || running.size > 0
+
+/**
+ * Keys and the mouse, listened to (never posted) while computer use has a
+ * yes: a double Esc stops everything, and any key or mouse move during an
+ * action halts it. Not in a test run, which has no person at the keys.
+ */
+function ensureKeyWatch(): void {
+  if ((process.env.COVE_USER_DATA || process.env.VITEST) && process.env.COVE_E2E_KEYWATCH !== '1')
+    return
+  startKeyWatch({
+    bin: keywatchPath(),
+    acting,
+    onVerdict: (v) => {
+      if (v === 'stop') return stopFromKey()
+      noteTakeover()
+      broadcastToWindows('computer:tookover')
+    }
+  })
+}
+
+/** A person's hand: cut short what is being posted, and post nothing more until the agent looks again. */
+export function noteTakeover(): void {
+  userTookOver = true
+  for (const child of [...running, ...remoteRunning]) child.kill('SIGKILL')
+  stopPauses()
+}
+
+/** For a test: whether the last action was halted by a person. */
+export const tookOver = (): boolean => userTookOver
+
+function keywatchPath(): string | null {
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'keywatch')]
+    : [join(__dirname, '../../native/keywatch'), join(process.cwd(), 'native/keywatch')]
+  for (const p of candidates) if (existsSync(p)) return p
+  return null
+}
+
 function holdStopKey(): void {
+  ensureKeyWatch()
   if (stopHeld) return
   try {
-    stopHeld = globalShortcut.register(COMPUTER_STOP_HOTKEY, () => {
-      stopComputerUse()
-      for (const fn of stopListeners) {
-        try {
-          fn()
-        } catch {
-          // one listener failing must not keep the others from stopping
-        }
-      }
-      broadcastToWindows('computer:stopped')
-    })
+    stopHeld = globalShortcut.register(COMPUTER_STOP_HOTKEY, stopFromKey)
   } catch {
     stopHeld = false
   }
@@ -1557,6 +1609,7 @@ function holdStopKey(): void {
 }
 
 function releaseStopKey(): void {
+  stopKeyWatch()
   if (!stopHeld) return
   globalShortcut.unregister(COMPUTER_STOP_HOTKEY)
   stopHeld = false
@@ -1956,6 +2009,9 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     throw new Error(
       'The user has not allowed this conversation to use the Mac. Ask again through the tool.'
     )
+  // A person's key or mouse move halted the last action: nothing more until the agent has looked again.
+  if (userTookOver) throw new Error(TOOK_OVER)
+  actingUntil = Date.now() + 1500
   claim(owner)
   const keys = action.type === 'type' || action.type === 'key'
   // Not knowing where keys would go is a reason not to send them.
@@ -2025,6 +2081,7 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     if (!res.ok) throw new Error(res.error || 'The action could not be carried out.')
   }
   addPhase('act', Date.now() - actStart)
+  actingUntil = Date.now() + 600
   const at = pointerNow()
   if (at) pointerLeftAt.set(owner, at)
   else pointerLeftAt.delete(owner)
@@ -2227,6 +2284,13 @@ export function registerComputerUseIpc(): void {
   ipcMain.handle('computer:set-ask-apps', (_e, on: boolean) => {
     askAppsNow = !!on
     settingSet(ASK_APPS_KEY, on ? '1' : '0')
+    return computerStatus()
+  })
+  ipcMain.handle('computer:request-keywatch', async () => {
+    const bin = keywatchPath()
+    if (bin)
+      await new Promise<void>((r) => execFile(bin, ['request'], { timeout: 5000 }, () => r()))
+    ensureKeyWatch()
     return computerStatus()
   })
   ipcMain.handle('computer:set-pause', async (_e, p: { secs?: number; alwaysAsk?: boolean }) => {

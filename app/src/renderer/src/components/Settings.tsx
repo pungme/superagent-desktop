@@ -2489,6 +2489,27 @@ export function Settings({
               )}
               {computer.enabled && (
                 <Row
+                  title="Take over by moving the mouse, pressing a key, or Esc twice"
+                  desc={
+                    computer.keyWatch === 'on'
+                      ? 'On. While an agent is acting, moving the mouse or pressing a key halts it and nothing more is done until it has looked again; pressing Esc twice stops computer use. Only the fact of a key or a move is noticed, never which key or what you type.'
+                      : computer.keyWatch === 'missing'
+                        ? 'Not available in this build. The Stop button and ⌥Esc still stop it.'
+                        : 'Needs Input Monitoring to notice your keys and mouse. Without it, only the Stop button, ⌥Esc and moving the mouse before a click stop it.'
+                  }
+                >
+                  {computer.keyWatch !== 'on' && computer.keyWatch !== 'missing' && (
+                    <button
+                      className="settings-agent-btn"
+                      onClick={() => void window.cove.requestKeyWatch().then(setComputer)}
+                    >
+                      Allow…
+                    </button>
+                  )}
+                </Row>
+              )}
+              {computer.enabled && (
+                <Row
                   title="Always ask before it sends"
                   desc="Instead of a countdown, a Send, Post, Submit or quit waits until you say yes."
                 >

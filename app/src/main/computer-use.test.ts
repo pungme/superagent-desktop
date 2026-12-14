@@ -269,6 +269,23 @@ describe('the person taking over while an action is about to happen', () => {
   })
 })
 
+describe('a person halting an action by hand (keys or mouse)', () => {
+  it('posts nothing more until the agent has looked again', async () => {
+    const { noteTakeover, tookOver, TOOK_OVER } = await import('./computer-use')
+    stopComputerUse()
+    front = 'com.apple.finder'
+    grantConsent('m2')
+    sawFront('m2', 'com.apple.finder')
+    expect(tookOver()).toBe(false)
+    noteTakeover()
+    await expect(act('m2', { type: 'key', keys: 'cmd+a' })).rejects.toThrow(TOOK_OVER)
+    await expect(act('m2', { type: 'type', text: 'x' })).rejects.toThrow(TOOK_OVER)
+    // A new yes starts from a clean slate.
+    grantConsent('m2')
+    expect(tookOver()).toBe(false)
+  })
+})
+
 describe('what the mouse would land on', () => {
   const shotFor = async (owner: string): Promise<void> => {
     // A click needs a screenshot to point on; borrow the mapping through a move

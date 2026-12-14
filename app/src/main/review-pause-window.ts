@@ -19,7 +19,7 @@ export function pauseHtml(what: string, ms: number): string {
 html,body{margin:0;height:100%;background:transparent;font:13px -apple-system,system-ui,sans-serif;color:var(--fg);-webkit-user-select:none;overflow:hidden}
 .card{position:absolute;inset:6px;background:var(--bg);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.28);padding:11px 14px 0;box-sizing:border-box;overflow:hidden}
 .top{display:flex;gap:10px;align-items:center}
-.t{flex:1;min-width:0}.h{font-weight:600}.w{color:var(--mut);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px;line-height:1.3}
+.t{flex:1;min-width:0}.h{font-weight:600}.w{color:var(--mut);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px;line-height:1.3}
 a{display:inline-block;text-decoration:none;color:var(--fg);background:var(--btn);border:1px solid var(--line);border-radius:8px;padding:5px 11px;font-weight:500}
 a.go{background:var(--go);color:#fff;border-color:transparent}
 .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--bar);width:100%;transform-origin:left;animation:b ${ms}ms linear forwards}
@@ -38,7 +38,7 @@ export function createPauseWindow(onAnswer: (id: string, c: 'cancel' | 'now') =>
       const w = 440
       const win = new BrowserWindow({
         width: w,
-        height: 92,
+        height: 106,
         x: Math.round(wa.x + (wa.width - w) / 2),
         y: wa.y + 8,
         frame: false,

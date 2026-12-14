@@ -220,6 +220,8 @@ export interface ComputerStatus {
   pauseSecs?: number
   /** A Send or a quit waits for a yes instead of a countdown. */
   pauseAlwaysAsk?: boolean
+  /** Whether a person's Esc, keys and mouse are heard. */
+  keyWatch?: 'off' | 'on' | 'needs-permission' | 'missing'
   /** Standing answers: apps it may always work in ('allow') or only look at ('look'). */
   rules?: { id: string; name: string; level: 'allow' | 'look' }[]
   /** Apps it never works in: the built-in ones by name, and the user's own. */
@@ -1400,6 +1402,7 @@ export interface CoveApi {
   setComputerFocused: (on: boolean) => Promise<ComputerStatus>
   setComputerSteps: (on: boolean) => Promise<ComputerStatus>
   setComputerPause: (p: { secs?: number; alwaysAsk?: boolean }) => Promise<ComputerStatus>
+  requestKeyWatch: () => Promise<ComputerStatus>
   setComputerAskApps: (on: boolean) => Promise<ComputerStatus>
   /** What agents have done with the Mac lately, newest first. */
   computerLog: () => Promise<
@@ -2563,6 +2566,7 @@ const cove: CoveApi = {
   setComputerFocused: (on) => ipcRenderer.invoke('computer:set-focused', on),
   setComputerSteps: (on) => ipcRenderer.invoke('computer:set-steps', on),
   setComputerPause: (p) => ipcRenderer.invoke('computer:set-pause', p),
+  requestKeyWatch: () => ipcRenderer.invoke('computer:request-keywatch'),
   setComputerAskApps: (on) => ipcRenderer.invoke('computer:set-ask-apps', on),
   computerLog: () => ipcRenderer.invoke('computer:log'),
   computerRulePick: (level) => ipcRenderer.invoke('computer:rule-pick', level),

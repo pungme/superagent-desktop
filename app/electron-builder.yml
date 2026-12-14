@@ -51,6 +51,8 @@ mac:
       to: cuse
     - from: native/ring
       to: ring
+    - from: native/keywatch
+      to: keywatch
     # Dictation's on-device speech engine (Apple's SpeechTranscriber). Optional:
     # without it dictation uses Whisper in the page.
     - from: native/dictate
