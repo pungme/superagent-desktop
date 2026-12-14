@@ -26,6 +26,15 @@ import {
   type DotTask
 } from './dot-state'
 import { dotHotkeyLabel, talkAction } from '../../../shared/dot-hotkey'
+import {
+  IDLE_END_MS,
+  decide,
+  finalAction,
+  onPartial,
+  startVoice,
+  type VoiceAction,
+  type VoiceState
+} from '../../../shared/voice-session'
 import './dot.css'
 
 interface Project {
@@ -316,12 +325,99 @@ export function Dot(): React.JSX.Element {
     } else if (dictation.state === 'idle') await dictation.start()
   }
 
+  // The voice session ("Talk to it"): keeps listening while the agent works.
+  // A pause ends a sentence and sends it (a second one while the agent runs
+  // reaches the same conversation as a follow-up); a spoken "stop" or "wait"
+  // takes the same Stop path as the banner and ⌥Esc. Audio never leaves the
+  // Mac; only the words do. Rules: shared/voice-session.ts.
+  const [talking, setTalking] = useState(false)
+  const talkingRef = useRef(false)
+  const voiceRef = useRef<VoiceState>(startVoice(Date.now()))
+  const lastHeardAt = useRef(0)
+  const busyRef = useRef(false)
+  const askRef = useRef(ask)
+  const taskRef = useRef(task)
+  const dictRef = useRef(dictation)
+  useEffect(() => {
+    askRef.current = ask
+    taskRef.current = task
+    dictRef.current = dictation
+  })
+  const endTalk = useCallback((): void => {
+    talkingRef.current = false
+    setTalking(false)
+    dictRef.current.cancel()
+  }, [])
+  const startTalk = (): void => {
+    if (talkingRef.current) return
+    talkingRef.current = true
+    voiceRef.current = startVoice(Date.now())
+    lastHeardAt.current = Date.now()
+    setError('')
+    setTalking(true)
+    if (!openRef.current) show()
+  }
+  const stopByVoice = useCallback((): void => {
+    // Same ends as the banner's Stop: the Mac's mouse and keyboard, and the turn.
+    void window.cove.computerStop()
+    const t = taskRef.current
+    if (t && (t.status === 'working' || t.status === 'needs')) void window.cove.dotStop(t.chatId)
+    voiceRef.current = startVoice(Date.now())
+    dictRef.current.cancel()
+  }, [])
+  // The microphone is on exactly while a session is: one segment at a time.
+  useEffect(() => {
+    if (talking && dictation.state === 'idle' && !dictation.micDenied && !dictation.error)
+      void dictation.start()
+  }, [talking, dictation.state, dictation.micDenied, dictation.error]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Microphone refused (or the engine failed): say so in place and drop the session; typing still works.
+  useEffect(() => {
+    if (talking && (dictation.micDenied || dictation.error)) endTalk()
+  }, [talking, dictation.micDenied, dictation.error, endTalk])
+  useEffect(() => {
+    if (!talking) return
+    const act = async (a: VoiceAction): Promise<void> => {
+      if (a.kind === 'stop') stopByVoice()
+      else if (a.kind === 'send') {
+        busyRef.current = true
+        try {
+          const heard = await dictRef.current.stop()
+          const f = finalAction(heard || a.text)
+          if (f.kind === 'stop') stopByVoice()
+          else if (f.kind === 'send') await askRef.current(f.text)
+        } finally {
+          voiceRef.current = startVoice(Date.now())
+          busyRef.current = false
+        }
+      }
+    }
+    const tick = setInterval(() => {
+      if (busyRef.current || !talkingRef.current) return
+      const d = dictRef.current
+      if (d.state !== 'recording') return
+      const before = voiceRef.current
+      voiceRef.current = onPartial(before, d.partial, Date.now())
+      if (voiceRef.current !== before) lastHeardAt.current = Date.now()
+      const a = decide(voiceRef.current, Date.now())
+      if (a.kind !== 'none') void act(a)
+      else if (Date.now() - lastHeardAt.current > IDLE_END_MS) endTalk()
+    }, 120)
+    return () => clearInterval(tick)
+  }, [talking, stopByVoice, endTalk])
+  // Closing the panel's window or leaving the page never leaves the microphone open.
+  useEffect(() => () => dictRef.current.cancel(), [])
+
   // The talk shortcut: one press opens the dot listening, the next sends what
   // was said, with nothing to click in between.
   const talkRef = useRef<() => void>(() => {})
   // Kept current after every render, so the press sees what is typed and picked now.
   useEffect(() => {
     talkRef.current = (): void => {
+      // A voice session is on: the shortcut ends it (and closes the microphone).
+      if (talking) {
+        endTalk()
+        return
+      }
       const what = talkAction(dictation.state)
       if (what === 'listen') {
         if (!openRef.current) show()
@@ -335,7 +431,7 @@ export function Dot(): React.JSX.Element {
   })
   useEffect(() => window.cove.onDotTalk?.(() => talkRef.current()), [])
 
-  const listening = dictation.state === 'recording'
+  const listening = dictation.state === 'recording' || talking
   const state = controlling
     ? 'controlling'
     : listening
@@ -617,6 +713,20 @@ export function Dot(): React.JSX.Element {
                     }
                   }}
                 />
+                <button
+                  className={`dot-talk ${talking ? 'on' : ''}`}
+                  data-testid="dot-talk"
+                  title={
+                    talking
+                      ? 'End the voice session (the microphone goes off)'
+                      : 'Talk to it: it acts as you speak. Say "stop" to stop it.'
+                  }
+                  aria-label={talking ? 'End voice session' : 'Talk to it'}
+                  aria-pressed={talking}
+                  onClick={() => (talking ? endTalk() : startTalk())}
+                >
+                  {talking ? 'Listening' : 'Talk'}
+                </button>
                 <button
                   className={`dot-mic ${listening ? 'on' : ''}`}
                   title={listening ? 'Stop and use what I said' : 'Speak instead of typing'}

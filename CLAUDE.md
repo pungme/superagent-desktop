@@ -1218,3 +1218,15 @@ suite skips itself, which is why CI stays green.
 ## Chrome for Testing
 
 Any Playwright/Puppeteer Chromium launch (scripts, e2e) passes `--use-mock-keychain` and `--password-store=basic`, or macOS asks for "Chromium Safe Storage" in the login keychain. Agents are told this in `app/src/main/prompts.ts`.
+
+## The dot's voice session (2026-12-14, Skydive plan T6)
+
+"Talk" beside the dot's mic: a session that keeps the on-device dictation engine listening one segment at a time
+(`renderer/src/dot/Dot.tsx`, rules in `shared/voice-session.ts`, no Electron). A 900 ms pause sends the sentence through
+`dot:ask` (a second one while the agent works goes `into` the same chat as a follow-up, queued like any follow-up: it does
+not interrupt the running turn); a whole-utterance "stop" / "wait" / "cancel" / "hold on" (never a sentence that only
+contains the word) is checked on every partial and takes the Stop path (`computer:stop` + `dot:stop`). The microphone is
+closed (`dictation.cancel`) when the session ends: the button, the talk shortcut, 2 idle minutes, a refused microphone
+(the error line with Open System Settings stays; typing still works) or the dot closing. Audio stays on the Mac. Nothing
+here grants permissions; every action still goes through computer-use's gate, review pause and Stop paths.
+Tests `shared/voice-session.test.ts`; e2e `e2e/dot-voice.spec.ts` (stand-in engine and agent, fake microphone, SHOTS=<dir>).

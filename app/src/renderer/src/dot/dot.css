@@ -330,6 +330,24 @@ html.dot-window #root {
   line-height: 1.45;
   padding: 2px 0;
 }
+.dot-talk {
+  flex: none;
+  height: 24px;
+  border: none;
+  border-radius: 12px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.12);
+}
+.dot-talk:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+.dot-talk.on {
+  color: #fff;
+  background: rgba(224, 86, 140, 0.4);
+}
 .dot-mic {
   flex: none;
   width: 24px;
