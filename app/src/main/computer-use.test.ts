@@ -247,6 +247,28 @@ describe('when the user takes the mouse', () => {
   })
 })
 
+describe('the person taking over while an action is about to happen', () => {
+  it('halts within one 40 ms look, with nothing posted', async () => {
+    const { leadWatch, TOOK_OVER } = await import('./computer-use')
+    let at = { x: 100, y: 100 }
+    let slept = 0
+    let hand = true
+    const sleep = async (n: number): Promise<void> => {
+      slept += n
+      // The hand moves 80 ms in.
+      if (hand && slept >= 80) at = { x: 300, y: 260 }
+    }
+    await expect(leadWatch(900, () => at, sleep)).rejects.toThrow(TOOK_OVER)
+    expect(slept).toBeLessThanOrEqual(80 + 40)
+    // A still pointer waits the whole time and goes ahead.
+    slept = 0
+    hand = false
+    at = { x: 5, y: 5 }
+    await expect(leadWatch(320, () => at, sleep)).resolves.toBeUndefined()
+    expect(slept).toBe(320)
+  })
+})
+
 describe('what the mouse would land on', () => {
   const shotFor = async (owner: string): Promise<void> => {
     // A click needs a screenshot to point on; borrow the mapping through a move

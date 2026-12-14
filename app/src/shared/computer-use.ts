@@ -89,9 +89,15 @@ export function normalKeyCombo(combo: string): string {
   return [...mods, KEY_NAMES[key] ?? key].join('+')
 }
 
+/** What a Send / Post / Submit does. A lower-tier risk: it gets a timed review pause (computer-pause.ts). */
+export const SENDS_REASON = 'sends a message, post or form'
+/** What quitting does. Also lower tier. */
+export const QUITS_REASON = 'quits an app, and anything unsaved in it may be lost'
+export const QUITS_FRONT_REASON = 'quits the app in front, and anything unsaved in it may be lost'
+
 /** Shortcuts that end, lose or destroy something, and what each does. */
 const RISKY_SHORTCUTS: Record<string, string> = {
-  'cmd+q': 'quits the app in front, and anything unsaved in it may be lost',
+  'cmd+q': QUITS_FRONT_REASON,
   'cmd+opt+q': 'quits the app in front and forgets its windows',
   'cmd+shift+q': 'logs you out of this Mac, closing every app',
   'cmd+opt+shift+q': 'logs you out of this Mac at once, without asking',
@@ -646,13 +652,11 @@ const RISKY_LABELS: [RegExp, string][] = [
   [/^(show clipboard|zwischenablage einblenden)$/, 'shows what you copied'],
   // Common German labels, as macOS shows them on a German Mac.
   [/^(löschen|in den papierkorb legen|papierkorb entleeren)$/, 'deletes something'],
-  [/^beenden\b|\bbeenden$/, 'quits an app, and anything unsaved in it may be lost'],
-  [/^(senden|jetzt senden|bezahlen|kaufen)$/, 'sends something or spends money'],
+  [/^beenden\b|\bbeenden$/, QUITS_REASON],
+  [/^(senden|jetzt senden|absenden)$/, SENDS_REASON],
+  [/^(bezahlen|kaufen)$/, 'sends something or spends money'],
   [/^force quit/, 'force quits an app, losing anything unsaved'],
-  [
-    /^(quit|quit and .*|quit all.*)$|^quit \S/,
-    'quits an app, and anything unsaved in it may be lost'
-  ],
+  [/^(quit|quit and .*|quit all.*)$|^quit \S/, QUITS_REASON],
   [/^(sign out|sign out of .*)$/, 'signs you out of an account'],
   [
     /^(reset|erase all content and settings|restore defaults|factory reset).*$/,
@@ -660,7 +664,11 @@ const RISKY_LABELS: [RegExp, string][] = [
   ],
   [/^(uninstall|remove account|delete account).*$/, 'removes an app or an account'],
   [
-    /^(send|send now|send message|send email|send all|send again|send to .*|pay|pay now|buy|buy now|purchase|place order|confirm payment|confirm purchase|subscribe|transfer)$/,
+    /^(send|send now|send message|send email|send all|send again|send to (?!.*(money|payment)).*|post|post now|post reply|reply|reply all|submit|submit form|publish|tweet)$/,
+    SENDS_REASON
+  ],
+  [
+    /^(pay|pay now|buy|buy now|purchase|place order|confirm payment|confirm purchase|subscribe|transfer|send money|send payment)$/,
     'sends something or spends money'
   ]
 ]

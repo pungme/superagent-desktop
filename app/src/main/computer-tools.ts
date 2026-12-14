@@ -50,6 +50,7 @@ import {
   type BehindApp
 } from './computer-use'
 import { hooksIntact, requestApproval } from './hooks'
+import { canShowPause, pauseAlwaysAsk, loadPauseSettings, reviewPause } from './computer-pause'
 import { noteComputer, noteTiming } from './computer-log'
 import { timedStep } from './computer-timing'
 import { within } from './promise-timeout'
@@ -71,6 +72,8 @@ import {
   uiDelta,
   type UiSnapshot
 } from '../shared/computer-use'
+import { QUITS_FRONT_REASON, QUITS_REASON, SENDS_REASON } from '../shared/computer-use'
+import { looksSensitive, reviewMode, sendShortcutReason } from '../shared/computer-pause'
 
 /**
  * A Paste menu item, in the languages macOS most often shows it in: Edit >
@@ -335,6 +338,45 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       `Next step: ${step}.`,
       'permission'
     )
+  /**
+   * A risk, put to the user: a countdown with Cancel / Do now for the lower
+   * tier (a send, a quit; shared/computer-pause.ts), the blocking question for
+   * everything else, and always the question when the user chose "always ask",
+   * when no countdown can be shown, or when it reads like a login or a card.
+   */
+  const confirmRisk = async (text: string): Promise<'yes' | 'no' | 'cancelled' | 'stopped'> => {
+    const reason = text.includes(SENDS_REASON)
+      ? SENDS_REASON
+      : text.includes(QUITS_REASON)
+        ? QUITS_REASON
+        : text.includes(QUITS_FRONT_REASON)
+          ? QUITS_FRONT_REASON
+          : text
+    const canShow = canShowPause()
+    if (canShow) await loadPauseSettings()
+    const mode = reviewMode({
+      reason,
+      alwaysAsk: pauseAlwaysAsk(),
+      canShow,
+      sensitive: looksSensitive(text)
+    })
+    if (mode === 'pause') {
+      const r = await reviewPause(text)
+      note(`Review pause: ${text.slice(0, 100)} (${r === 'go' ? 'went ahead' : r})`)
+      return r === 'go' ? 'yes' : r === 'stopped' ? 'stopped' : 'cancelled'
+    }
+    const yes = await requestApproval(
+      ctx.workspaceId,
+      ctx.sessionId,
+      'mcp__cove-browser__computer_use',
+      text,
+      'permission'
+    )
+    return yes ? 'yes' : 'no'
+  }
+  const CANCELLED =
+    'The user cancelled it in the review pause, so nothing was done. Do not do it another way; ask what they would like instead.'
+
   const STEP_REFUSED =
     'The user did not allow that step. Do not do it another way; stop and ask what they would like instead.'
 
@@ -394,20 +436,23 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       }
       // A shortcut that quits, logs out or deletes is asked about every time,
       // and so is a click on a menu item or button named for the same things.
-      const shortcut = action.type === 'key' ? riskyShortcut(action.keys) : null
+      // ⌘↩ sends in a mail or chat app: the same countdown as a Send button.
+      const sends =
+        action.type === 'key' &&
+        /\b(cmd|command)\b/i.test(action.keys) &&
+        /return|enter|\bd$/i.test(action.keys)
+          ? sendShortcutReason(action.keys, (await frontApp())?.id)
+          : null
+      const shortcut = action.type === 'key' ? (sends ?? riskyShortcut(action.keys)) : null
       const risk = shortcut
         ? `Press ${action.type === 'key' ? action.keys : ''}: it ${shortcut}.`
         : await riskAt(owner, action)
       if (risk) {
         opts.risky?.()
-        const yes = await requestApproval(
-          ctx.workspaceId,
-          ctx.sessionId,
-          'mcp__cove-browser__computer_use',
-          risk,
-          'permission'
-        )
-        if (!yes)
+        const answer = await confirmRisk(risk)
+        if (answer === 'stopped') return failed(STOPPED_MEANWHILE)
+        if (answer === 'cancelled') return failed(CANCELLED)
+        if (answer === 'no')
           return failed(
             shortcut
               ? 'The user did not allow that shortcut. Do not press it another way; ask what they would like instead.'
@@ -533,14 +578,10 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     if (typeof target === 'string') return failed(target)
     try {
       if (risky) {
-        const yes = await requestApproval(
-          ctx.workspaceId,
-          ctx.sessionId,
-          'mcp__cove-browser__computer_use',
-          `${what} in ${target.app.name}: it ${risky}.`,
-          'permission'
-        )
-        if (!yes)
+        const answer = await confirmRisk(`${what} in ${target.app.name}: it ${risky}.`)
+        if (answer === 'stopped') return failed(STOPPED_MEANWHILE)
+        if (answer === 'cancelled') return failed(CANCELLED)
+        if (answer === 'no')
           return failed(
             'The user did not allow that. Do not reach it another way; ask what they would like instead.'
           )
@@ -717,14 +758,10 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       }
       if (risky) {
         opts.risky?.()
-        const yes = await requestApproval(
-          ctx.workspaceId,
-          ctx.sessionId,
-          'mcp__cove-browser__computer_use',
-          `${what}: it ${risky}.`,
-          'permission'
-        )
-        if (!yes)
+        const answer = await confirmRisk(`${what}: it ${risky}.`)
+        if (answer === 'stopped') return failed(STOPPED_MEANWHILE)
+        if (answer === 'cancelled') return failed(CANCELLED)
+        if (answer === 'no')
           return failed(
             'The user did not allow that. Do not reach it another way; ask what they would like instead.'
           )

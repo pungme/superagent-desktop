@@ -19,6 +19,13 @@ import { getChat } from './store'
 import { settingGet, settingSet } from './computer-settings'
 import { recentComputerLog } from './computer-log'
 import { broadcastToWindows } from './util'
+import {
+  stopPauses,
+  loadPauseSettings,
+  pauseMs,
+  pauseAlwaysAsk,
+  setPauseSettings
+} from './computer-pause'
 import { within } from './promise-timeout'
 import { WATCH_SIZE, addPhase, noteSettled, phase, ringLead, settleScreen } from './computer-timing'
 import type { AgentImage } from './agent-backend'
@@ -208,7 +215,31 @@ async function announce(x: number, y: number, label: string): Promise<void> {
   }
   const lead = ringLead(lastRingAt, Date.now())
   lastRingAt = Date.now()
-  await phase('ring', () => new Promise<void>((r) => setTimeout(r, lead)))
+  await phase('ring', () => leadWatch(lead))
+}
+
+/** What the agent is told when the person's hand was on the mouse while an action was about to happen. */
+export const TOOK_OVER =
+  'The user moved the mouse just before this, so nothing was done: they took over. Do nothing more until they say to go on, then take a screenshot first.'
+
+/**
+ * Wait `ms` before an action, looking at the pointer every 40 ms. If the
+ * person moves it, the action does not happen (within one look, well under
+ * 200 ms) and nothing is posted. `read` and `sleep` are for a test.
+ */
+export async function leadWatch(
+  ms: number,
+  read: () => { x: number; y: number } | null = pointerNow,
+  sleep: (n: number) => Promise<void> = (n) => new Promise((r) => setTimeout(r, n))
+): Promise<void> {
+  const from = read()
+  let left = ms
+  while (left > 0) {
+    const step = Math.min(40, left)
+    await sleep(step)
+    left -= step
+    if (pointerMoved(from, read())) throw new Error(TOOK_OVER)
+  }
 }
 
 function cusePath(): string | null {
@@ -277,6 +308,10 @@ export interface ComputerStatus {
   steps: boolean
   /** Each app is asked about the first time a conversation works in it. */
   askApps: boolean
+  /** Seconds the review pause counts down before a Send or a quit goes ahead. */
+  pauseSecs?: number
+  /** A Send or a quit waits for a yes instead of a countdown. */
+  pauseAlwaysAsk?: boolean
   /** Apps it never works in: the built-in ones by name, and the user's own. */
   builtInDenied: string[]
   denied: AppRef[]
@@ -298,6 +333,8 @@ export function computerStatus(): ComputerStatus {
     focused: focusedView(),
     steps: stepByStep(),
     askApps: askBeforeApps(),
+    pauseSecs: pauseMs() / 1000,
+    pauseAlwaysAsk: pauseAlwaysAsk(),
     builtInDenied: OFF_LIMITS_NAMES,
     denied: deniedApps(),
     rules: appRules()
@@ -1465,6 +1502,8 @@ export function stopComputerUse(): string[] {
   actionsDone.clear()
   approved.clear()
   holder = null
+  // A countdown that is up ends as stopped: what it was for never happens.
+  stopPauses()
   for (const id of stopped) onStop?.(id)
   setActive(false)
   return stopped
@@ -1966,8 +2005,11 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
   // an app): it goes a line at a time, and stops if the app in front changes.
   const parts = action.type === 'type' ? typedLines(action.text) : null
   if (parts && parts.length > 1) {
+    const typingFrom = pointerNow()
     for (let i = 0; i < parts.length; i++) {
       if (i > 0) {
+        // Typing never moves the pointer: if it moved, a hand is on the mouse.
+        if (pointerMoved(typingFrom, pointerNow())) throw new Error(TOOK_OVER)
         const now = await frontApp()
         if (!hasConsent(owner)) throw new Error('Stopped by the user.')
         if (!now || now.id.toLowerCase() !== front?.id.toLowerCase())
@@ -2116,6 +2158,7 @@ export function ownWindows(): {
 }
 
 export function registerComputerUseIpc(): void {
+  void loadPauseSettings()
   // Known from the start: a Mac locked before the first call from behind counts too.
   watchLock()
   ipcMain.handle('computer:status', () => computerStatus())
@@ -2184,6 +2227,13 @@ export function registerComputerUseIpc(): void {
   ipcMain.handle('computer:set-ask-apps', (_e, on: boolean) => {
     askAppsNow = !!on
     settingSet(ASK_APPS_KEY, on ? '1' : '0')
+    return computerStatus()
+  })
+  ipcMain.handle('computer:set-pause', async (_e, p: { secs?: number; alwaysAsk?: boolean }) => {
+    await setPauseSettings({
+      secs: typeof p?.secs === 'number' ? p.secs : undefined,
+      alwaysAsk: typeof p?.alwaysAsk === 'boolean' ? p.alwaysAsk : undefined
+    })
     return computerStatus()
   })
   ipcMain.handle('computer:set-steps', (_e, on: boolean) => {

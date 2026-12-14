@@ -2465,6 +2465,43 @@ export function Settings({
               )}
               {computer.enabled && (
                 <Row
+                  title="Pause before it sends"
+                  desc="Before a Send, Post or Submit button, ⌘↩ in a mail or chat app, or quitting an app, a countdown shows what is about to happen. Cancel stops it; it goes ahead when the time is up. Deleting for good, emptying the Trash, payments, logins and logging out always wait for your yes."
+                >
+                  <select
+                    className="settings-select"
+                    aria-label="Review pause length"
+                    value={String(computer.pauseSecs ?? 4)}
+                    disabled={computer.pauseAlwaysAsk === true}
+                    onChange={(e) =>
+                      void window.cove
+                        .setComputerPause({ secs: Number(e.target.value) })
+                        .then(setComputer)
+                    }
+                  >
+                    {[2, 4, 6, 10].map((n) => (
+                      <option key={n} value={n}>
+                        {n} seconds
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+              )}
+              {computer.enabled && (
+                <Row
+                  title="Always ask before it sends"
+                  desc="Instead of a countdown, a Send, Post, Submit or quit waits until you say yes."
+                >
+                  <Toggle
+                    checked={computer.pauseAlwaysAsk === true}
+                    onChange={(v) =>
+                      void window.cove.setComputerPause({ alwaysAsk: v }).then(setComputer)
+                    }
+                  />
+                </Row>
+              )}
+              {computer.enabled && (
+                <Row
                   title="Ask before each step"
                   desc="Every click, keystroke and piece of typing is put to you first, in words, and happens only if you allow it. Slower, and nothing happens that you did not see coming. Looking, scrolling and moving the pointer are not asked about."
                 >

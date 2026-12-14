@@ -718,6 +718,97 @@ describe("the agent's tools for using the Mac", () => {
     })
   })
 
+  describe('the review pause', () => {
+    const SEND = 'Click "Send": it sends a message, post or form.'
+    let shown: { id: string; what: string; ms: number }[]
+    const withUi = async (answer: 'cancel' | 'now'): Promise<typeof import('./computer-pause')> => {
+      const pause = await import('./computer-pause')
+      shown = []
+      pause.setPauseUiForTest({
+        show: (p) => {
+          shown.push(p)
+          queueMicrotask(() => pause.answerPause(p.id, answer))
+        },
+        hide: () => undefined
+      })
+      return pause
+    }
+
+    it('a Send shows the countdown, Do now lets it through, Cancel posts nothing', async () => {
+      state.consent = true
+      state.risk = SEND
+      await withClient(async (c) => {
+        await withUi('now')
+        const ok = await call(c, 'computer_click', { x: 5, y: 5 })
+        expect(ok.isError).toBeFalsy()
+        expect(shown).toHaveLength(1)
+        expect(shown[0].what).toContain('Send')
+        expect(state.asked).toEqual([])
+        expect(state.acted).toHaveLength(1)
+
+        await withUi('cancel')
+        const no = await call(c, 'computer_click', { x: 5, y: 5 })
+        expect(no.isError).toBe(true)
+        expect(text(no)).toContain('cancelled it in the review pause')
+        expect(state.acted).toHaveLength(1)
+        expect(state.asked).toEqual([])
+      })
+    })
+
+    it('Delete, Empty Trash, payments and logout keep the blocking ask, with no countdown', async () => {
+      state.consent = true
+      await withClient(async (c) => {
+        await withUi('now')
+        for (const risk of [
+          'Click "Empty Trash": it deletes for good, with no way back.',
+          'Click "Delete": it deletes what is selected.',
+          'Click "Buy Now": it sends something or spends money.',
+          'Click "Log Out": it logs you out of this Mac, closing every app.'
+        ]) {
+          state.risk = risk
+          state.asked = []
+          await call(c, 'computer_click', { x: 5, y: 5 })
+          expect(state.asked, risk).toEqual([risk])
+        }
+        expect(shown).toEqual([])
+      })
+    })
+
+    it('"always ask" turns the countdown into the ask; Stop ends it unposted', async () => {
+      state.consent = true
+      state.risk = SEND
+      await withClient(async (c) => {
+        const pause = await withUi('now')
+        await pause.setPauseSettings({ alwaysAsk: true })
+        await call(c, 'computer_click', { x: 5, y: 5 })
+        expect(state.asked).toEqual([SEND])
+        expect(shown).toEqual([])
+        await pause.setPauseSettings({ alwaysAsk: false })
+        state.asked = []
+        const stopper = await import('./computer-pause')
+        stopper.setPauseUiForTest({
+          show: () => queueMicrotask(() => stopper.stopPauses()),
+          hide: () => undefined
+        })
+        const before = state.acted.length
+        const r = await call(c, 'computer_click', { x: 5, y: 5 })
+        expect(r.isError).toBe(true)
+        expect(state.acted).toHaveLength(before)
+      })
+    })
+
+    it('a login or password control is never paused, even if it reads like a Send', async () => {
+      state.consent = true
+      state.risk = 'Click "Send password": it sends a message, post or form.'
+      await withClient(async (c) => {
+        await withUi('now')
+        await call(c, 'computer_click', { x: 5, y: 5 })
+        expect(shown).toEqual([])
+        expect(state.asked).toHaveLength(1)
+      })
+    })
+  })
+
   it('are refused, unasked, to an agent whose own shell runs unseen', async () => {
     const { setShellGapProbe } = await import('./computer-tools')
     setShellGapProbe(() => 'Computer use is not available to Codex in Full mode.')
