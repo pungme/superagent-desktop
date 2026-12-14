@@ -1,10 +1,10 @@
 /* The big browser (2026-12-14): a click on an opened agent's mini browser turns its docked desk
-   (the same mounted chat) into a modal over the Conductor: its page big on the left, its chat
+   (the same mounted chat) into a modal over the window: its page big on the left, its chat
    beside it, a header with the way back. The backdrop is WorkspaceView's `.dock-big-backdrop`.
    The page itself is a native view above all HTML, placed where `.browser-host` is: no transform
    animation on the modal, or the view would be measured mid-move. */
 .dock-big-backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 40;
   background: rgba(10, 10, 14, 0.32);
@@ -12,8 +12,10 @@
   animation: dock-big-fade 0.16s ease-out;
 }
 .workspace-view.docked.dock-big {
-  position: absolute;
-  inset: 14px;
+  /* The whole window, sidebar too, below the traffic lights: the page gets the width (a chat's
+     page in its default "desktop" viewport is fitted to the pane's width, so width is size). */
+  position: fixed;
+  inset: 38px 12px 12px;
   z-index: 41;
   border-radius: 14px;
   overflow: hidden;

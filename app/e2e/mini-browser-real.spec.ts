@@ -660,6 +660,9 @@ exec "${join(tmp, 'fake')}" "$@"
     report.big = { modal, host, chatCol, views }
     console.log('BIG', JSON.stringify(report.big))
     // The page is a native view: one on screen, inside the modal's browser host, left of the chat.
+    // Over the whole window, sidebar too: the page gets the width.
+    expect(modal!.x).toBeLessThan(20)
+    expect(modal!.width).toBeGreaterThan(1380)
     expect(views.length).toBe(1)
     expect(views[0].url).toMatch(/127\.0\.0\.1/)
     expect(host).toBeTruthy()
@@ -699,7 +702,11 @@ exec "${join(tmp, 'fake')}" "$@"
         for (const v of await pageViews()) {
           const jpeg = await page.evaluate(
             async ([id, w]) => {
-              const p = await window.cove.browserPeek(id, w).catch(() => null)
+              let p: Awaited<ReturnType<typeof window.cove.browserPeek>> | null = null
+              for (let i = 0; i < 6 && !p?.jpeg?.length; i++) {
+                if (i) await new Promise((r) => setTimeout(r, 700))
+                p = await window.cove.browserPeek(id, w).catch(() => null)
+              }
               if (!p?.jpeg?.length) return null
               let bin = ''
               for (const c of new Uint8Array(p.jpeg as ArrayLike<number>))

@@ -510,7 +510,7 @@ only when docked (`inDock`).
 - **A click shows the page big** (2026-12-14, "it should not go to the single agent view, it should
   just open big browser" + "modal mode of the agent and browser"): never the agent's full chat. The
   store's `dockBig` (= the docked chat; cleared with the dock) turns the SAME docked desk into a modal
-  over the Conductor (ChatDesk `big`, `dock-big.css`: inset 14px in the content, its page left via
+  over the whole window (ChatDesk `big`, `dock-big.css`: fixed, below the traffic lights, its page left via
   the normal `BrowserTabs` / `ExternalBrowserPane`, the same mounted EasyChat right at
   `clamp(380px, 34%, 520px)`, a header with the title and ✕), never a second chat. WorkspaceView
   draws the backdrop and owns Esc (capture; not while a menu/lightbox is open or the box has text);
