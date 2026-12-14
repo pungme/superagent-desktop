@@ -54,6 +54,7 @@
   color: var(--text-tertiary);
 }
 .ws-switch-row {
+  position: relative;
   display: flex;
   align-items: center;
   border-radius: 6px;
@@ -87,22 +88,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ws-switch-mini {
-  display: none;
-  border: none;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 10.5px;
-  padding: 3px 5px;
-  border-radius: 4px;
-}
-.ws-switch-row:hover .ws-switch-mini {
-  display: block;
-}
-.ws-switch-mini:hover {
-  color: var(--text-primary);
-  background: var(--active);
-}
 .ws-switch-new {
   display: block;
   width: 100%;
@@ -129,4 +114,83 @@
   background: var(--bg-content);
   color: var(--text-primary);
   outline: none;
+}
+
+.ws-switch-icon {
+  flex-shrink: 0;
+  border-radius: 4.5px;
+  object-fit: cover;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ws-switch-letters {
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
+}
+.ws-switch-neutral {
+  background: var(--active);
+  color: var(--text-secondary);
+}
+.ws-switch-pick .ws-switch-icon {
+  margin: 0 2px 0 2px;
+}
+
+/* Rename and Delete live behind a ⋯ at the row's far end, in a menu of their own, so the pick
+   button is never next to a destructive click. */
+.ws-switch-more {
+  visibility: hidden;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  width: 22px;
+  padding: 3px 0;
+  margin-right: 2px;
+  border-radius: 4px;
+}
+.ws-switch-row:hover .ws-switch-more,
+.ws-switch-more[aria-expanded='true'] {
+  visibility: visible;
+}
+.ws-switch-more:hover {
+  color: var(--text-primary);
+  background: var(--active);
+}
+.ws-switch-sub {
+  position: absolute;
+  z-index: 61;
+  top: calc(100% - 2px);
+  right: 2px;
+  min-width: 120px;
+  padding: 4px;
+  border-radius: 8px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 6px 18px var(--shadow);
+}
+.ws-switch-sub button {
+  display: block;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 5px;
+}
+.ws-switch-sub button:hover {
+  background: var(--hover);
+}
+.ws-switch-sub .danger {
+  color: #e5484d;
+}
+.ws-switch-sep {
+  height: 1px;
+  margin: 3px 2px;
+  background: var(--border-strong);
 }

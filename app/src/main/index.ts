@@ -86,6 +86,8 @@ import {
   listAllChats,
   getTree,
   listSpaces,
+  getFullTree,
+  DEFAULT_SPACE_ID,
   activeSpaceId,
   assignSpace,
   spaceOfWorkspace,
@@ -100,6 +102,7 @@ import {
   kvSet
 } from './store'
 import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
+import { pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
 import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
@@ -1740,14 +1743,12 @@ export const ICON_FORCE_GAP_MS = 10 * 60_000
 const iconForcedAt = new Map<string, number>()
 let iconQueue: Promise<unknown> = Promise.resolve()
 const breath = (): Promise<void> => new Promise((r) => setTimeout(r, 15))
-ipcMain.handle(
-  'project:icon',
-  async (
-    _e,
-    workspaceId: string,
-    path: string,
-    force?: boolean
-  ): Promise<DetectedIcon | { source: 'custom'; dataUri: string } | null> => {
+async function resolveProjectIcon(
+  workspaceId: string,
+  path: string,
+  force?: boolean
+): Promise<DetectedIcon | { source: 'custom'; dataUri: string } | null> {
+  {
     const override = kvGet(iconKvKey(workspaceId))
     if (override) return { source: 'custom', dataUri: override }
     if (force) {
@@ -1784,7 +1785,30 @@ ipcMain.handle(
     iconQueue = run.catch(() => undefined)
     return run
   }
+}
+ipcMain.handle(
+  'project:icon',
+  (_e, workspaceId: string, path: string, force?: boolean) =>
+    resolveProjectIcon(workspaceId, path, force)
 )
+
+/** The picture each workspace (Space) wears in the picker, from its projects' own pictures
+ *  (shared/space-icon.ts). Answers one at a time through the same queue as the sidebar rows. */
+ipcMain.handle('spaces:icons', async () => {
+  const out: Record<string, SpaceIcon> = {}
+  const tree = getFullTree()
+  for (const sp of listSpaces()) {
+    const pictures: (string | null)[] = []
+    for (const g of tree)
+      for (const w of g.workspaces) {
+        if ((w.spaceId ?? DEFAULT_SPACE_ID) !== sp.id) continue
+        const ic = w.kind === 'app' ? await resolveProjectIcon(w.id, w.path) : null
+        pictures.push(ic && ic.source !== 'kind' ? ic.dataUri : null)
+      }
+    out[sp.id] = pickSpaceIcon(sp, pictures)
+  }
+  return out
+})
 
 ipcMain.handle('project:set-icon', async (e, workspaceId: string) => {
   const win = BrowserWindow.fromWebContents(e.sender)

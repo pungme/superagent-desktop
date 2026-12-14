@@ -5,6 +5,7 @@ import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
 import type { ChoiceSpec } from '../shared/ask-block'
 import type { AgentDetails } from '../shared/agent-card'
+import type { SpaceIcon } from '../shared/space-icon'
 import type {
   ConductorCleanupView,
   ConductorCleanupPreviewItem,
@@ -915,6 +916,8 @@ export interface CoveApi {
   storeTree: () => Promise<TreeGroup[]>
   /** The person's workspaces (Spaces): work, hobby… Only the active one's projects are shown. */
   spacesList: () => Promise<SpacesState>
+  /** The icon each workspace wears, by id (shared/space-icon.ts). */
+  spacesIcons: () => Promise<Record<string, SpaceIcon>>
   spacesCreate: (name: string, andSwitch?: boolean) => Promise<SpacesState & { id: string }>
   spacesRename: (id: string, name: string) => Promise<SpacesState>
   spacesDelete: (id: string) => Promise<SpacesState>
@@ -2275,6 +2278,7 @@ const cove: CoveApi = {
 
   storeTree: () => ipcRenderer.invoke('store:tree'),
   spacesList: () => ipcRenderer.invoke('spaces:list'),
+  spacesIcons: () => ipcRenderer.invoke('spaces:icons'),
   spacesCreate: (name, andSwitch) => ipcRenderer.invoke('spaces:create', name, andSwitch),
   spacesRename: (id, name) => ipcRenderer.invoke('spaces:rename', id, name),
   spacesDelete: (id) => ipcRenderer.invoke('spaces:delete', id),
