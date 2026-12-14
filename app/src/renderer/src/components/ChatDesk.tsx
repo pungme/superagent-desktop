@@ -1094,10 +1094,13 @@ export const ChatDesk = memo(function ChatDesk({
           title={activeChat?.title || 'Agent'}
           onClose={() => useStore.getState().setDockBig(null)}
         />
-      ) : plain || dock ? null : (
-        <div className="workspace-toolbar">
+      ) : dock ? null : (
+        // A chat with no project (`plain`) gets the same bar, without what only a
+        // project has (Files, Todo, its name, path and branch): it is where the
+        // Browser button and the Side by side / Browser first switch live.
+        <div className={`workspace-toolbar${plain ? ' plain-toolbar' : ''}`}>
           {/* Leads the toolbar because the pane it opens is the leftmost column. */}
-          {ws.kind !== 'browser' && (
+          {ws.kind !== 'browser' && !plain && (
             <button
               className={`toolbar-btn toolbar-icon tile-files-btn ${filesOpen ? 'on' : ''}`}
               onClick={() => toggleFiles(ws.id, chatId)}
@@ -1111,22 +1114,24 @@ export const ChatDesk = memo(function ChatDesk({
           )}
           {/* Sits next to Files, top-left: both open a left-hand surface for this
             project, so they read as a pair. */}
-          <button
-            className={`toolbar-btn toolbar-icon tile-todo-btn ${boardOpen ? 'on' : ''}`}
-            onClick={() =>
-              setBoardOpen((v) => {
-                if (!v) widenForBoard()
-                localStorage.setItem(`boardOpen:${deskKey}`, v ? '0' : '1')
-                return !v
-              })
-            }
-            title="Todo: what's left, and what the agent finished"
-          >
-            <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-              <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
-            </svg>
-            <span className="toolbar-label">Todo</span>
-          </button>
+          {!plain && (
+            <button
+              className={`toolbar-btn toolbar-icon tile-todo-btn ${boardOpen ? 'on' : ''}`}
+              onClick={() =>
+                setBoardOpen((v) => {
+                  if (!v) widenForBoard()
+                  localStorage.setItem(`boardOpen:${deskKey}`, v ? '0' : '1')
+                  return !v
+                })
+              }
+              title="Todo: what's left, and what the agent finished"
+            >
+              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
+              </svg>
+              <span className="toolbar-label">Todo</span>
+            </button>
+          )}
           {/* The third of the pair: the browser, without waiting for the agent to
             open a page. A browser project's own toggle is on the right. */}
           {ws.kind !== 'browser' && (
@@ -1142,7 +1147,11 @@ export const ChatDesk = memo(function ChatDesk({
               <span className="toolbar-label">Browser</span>
             </button>
           )}
-          {ws.kind === 'browser' ? (
+          {plain ? (
+            <span className="workspace-title" title={activeChat?.title || 'New chat'}>
+              {activeChat?.title || 'New chat'}
+            </span>
+          ) : ws.kind === 'browser' ? (
             <>
               <span className="workspace-title">{site.title || hostOf(site.url) || 'New tab'}</span>
               <span className="workspace-path">{site.url}</span>
