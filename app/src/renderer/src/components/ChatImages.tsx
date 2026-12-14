@@ -144,6 +144,8 @@ export function Lightbox({
   onClose: () => void
 }): React.JSX.Element {
   const [image, setImage] = useState(opened)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   const [at, setAt] = useState(() => placeIn(gallery, opened))
   // Pictures found missing (their file deleted): left out of the count and skipped.
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set())
@@ -212,6 +214,15 @@ export function Lightbox({
   )
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      // Esc closes the picture wherever it was opened (a chat, an agent's card, a question), and
+      // only the picture: other Esc handlers stand back while it is open (`overlayOpen`).
+      if (e.key === 'Escape') {
+        if (e.isComposing) return
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        closeRef.current()
+        return
+      }
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
       if (cmdKey(e) || ctrlKey(e) || e.altKey) return
       // Caught before the composer, where the arrows would move its cursor.

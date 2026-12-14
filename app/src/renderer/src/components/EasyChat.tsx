@@ -3003,19 +3003,8 @@ export const EasyChat = memo(function EasyChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [items.length, generating, imagesOpen]
   )
-  // Esc closes the picture, and only the picture: caught before the composer
-  // sees it, where Esc would also stop the agent mid-reply.
-  useEffect(() => {
-    if (lightbox === null) return
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      setLightbox(null)
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [lightbox, setLightbox])
+  // Esc closing the picture (and only the picture, before the composer's Esc
+  // stops the agent) is the Lightbox's own: see ChatImages.tsx.
   // A pending permission/guardrail ask belonging to THIS chat — rendered
   // inline, prominently, right above the composer (see the return below).
   const guardrailAsks = useStore((s) => s.guardrailAsks)

@@ -4388,6 +4388,10 @@ button {
   padding: 40px;
   background: rgba(0, 0, 0, 0.7);
   cursor: zoom-out;
+  /* The window's drag strips (toolbars, title bars) are hit-tested by macOS before the page,
+     whatever is drawn over them: without this the ✕ and Download at the top were a window drag
+     and the click never arrived. no-drag subtracts the whole window while the picture is open. */
+  -webkit-app-region: no-drag;
 }
 
 .easy-lightbox img {
@@ -21569,7 +21573,8 @@ body.cd-resizing * {
 .easy-lightbox-caption {
   position: absolute;
   top: 14px;
-  left: 16px;
+  /* Clear of the macOS traffic lights (x18/y18, about 58px wide), which draw over everything. */
+  left: 88px;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -21594,6 +21599,20 @@ body.cd-resizing * {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Windows and Linux: no traffic lights on the left, but on Windows the system's minimise /
+   maximise / close sit over a 32px strip at the top right (titleBarOverlay), over the ✕. */
+html.platform-win .easy-lightbox-caption,
+html.platform-linux .easy-lightbox-caption {
+  left: 16px;
+}
+html.platform-win .easy-lightbox-bar {
+  top: 44px;
+}
+html.platform-win .easy-lightbox,
+html.platform-win .easy-lightbox.gallery {
+  padding-top: 84px;
 }
 
 :root[data-theme='light'] .easy-lightbox {
