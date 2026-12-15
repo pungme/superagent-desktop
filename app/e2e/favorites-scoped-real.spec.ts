@@ -45,12 +45,25 @@ test('real data: Favorites show only the workspace on screen', async () => {
   const shoot = async (name: string): Promise<void> => {
     if (!OUT) return
     mkdirSync(OUT, { recursive: true })
+    for (const theme of ['light', 'dark']) {
+      // The sidebar is see-through over the desktop; a hidden test window has none, so give it the Mac's tone.
+      await page.evaluate((t) => {
+        document.documentElement.setAttribute('data-theme', t)
+        let st = document.getElementById('fav-backdrop')
+        if (!st) {
+          st = document.createElement('style')
+          st.id = 'fav-backdrop'
+          document.head.appendChild(st)
+        }
+        st.textContent = `.sidebar{background:${t === 'dark' ? '#26272e' : '#ececef'}!important}`
+      }, theme)
+      await page.waitForTimeout(300)
+      await page.screenshot({ path: join(OUT, `${name}-${theme}.png`) })
+    }
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
-    await page.waitForTimeout(300)
-    await page.screenshot({ path: join(OUT, `${name}.png`) })
   }
-  const leaks = async (step: string): Promise<string[]> => {
-    await page.waitForTimeout(1500)
+  const leaks = async (step: string, wait = 1500): Promise<string[]> => {
+    await page.waitForTimeout(wait)
     const r = await page.evaluate(async () => {
       const mine = new Set((await window.cove.chatListAll()).map((c) => c.id))
       const rows = [...document.querySelectorAll<HTMLElement>('[data-fav-chat]')]
@@ -63,10 +76,13 @@ test('real data: Favorites show only the workspace on screen', async () => {
     if (STRICT) expect(r.foreign, step).toEqual([])
     return r.foreign
   }
+  // Rows on screen vs the chats main lists for this workspace (chatListAll is scoped; the window's memory is not).
+  const leaksInMemory = (step: string): Promise<string[]> => leaks(step, 100)
   try {
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.e2e', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1920, 1080))
@@ -81,6 +97,12 @@ test('real data: Favorites show only the workspace on screen', async () => {
     }
     await page.waitForTimeout(3000)
     await leaks('Default at start')
+    // The favorite chats of Default's projects, as the window holds them in memory.
+    const heldFavs = await page.evaluate(() => {
+      const st = (window as unknown as { __store: { getState(): { chats: Record<string, unknown[]> } } }).__store.getState()
+      return Object.entries(st.chats).filter(([w, l]) => w !== '__desktop_chat__' && (l as { favorite?: number }[]).some((c) => c.favorite))
+    })
+    console.log('FAV chats held in memory for projects with favorites:', heldFavs.length)
     await shoot('1-default')
 
     // A click on a Favorites row opens that chat: exactly one row selected, no new chat made.
@@ -130,6 +152,37 @@ test('real data: Favorites show only the workspace on screen', async () => {
     await page.locator(SWITCH).click()
     await page.getByRole('menuitemradio', { name: new RegExp(SPACE) }).click()
     await leaks(`${SPACE} again`)
+
+    // A workspace made just now, empty (the person's "new workspace" case), by the real menu path: it
+    // switches to it; then back to Default and to it again, then the chats-only view (no project).
+    const fresh = await page.evaluate(() => window.cove.spacesCreate('Fresh e2e', true))
+    await page.waitForTimeout(1500)
+    await leaks('a new empty workspace')
+    // Other projects' chats left in memory (parked, or loaded before the switch) must not leak in.
+    await page.evaluate((held) => {
+      const st = (window as unknown as { __store: { setState(f: (s: { chats: Record<string, unknown[]> }) => unknown): void } }).__store
+      // Once as they are (parked or not), once under a project id main no longer parks.
+      const ghosts = (held as [string, { id: string; workspaceId: string }[]][]).map(([w, l]) => [
+        `${w}-left-over`,
+        l.map((c) => ({ ...c, id: `${c.id}-left-over`, workspaceId: `${w}-left-over` }))
+      ])
+      st.setState((s) => ({
+        chats: { ...s.chats, ...Object.fromEntries(held as [string, unknown[]][]), ...Object.fromEntries(ghosts) }
+      }))
+    }, heldFavs)
+    expect(heldFavs.length).toBeGreaterThan(0)
+    await leaksInMemory('a new empty workspace with other projects\' chats left in memory')
+    await shoot('5-new-empty-workspace')
+    await page.evaluate((d) => window.cove.spacesSwitch(d), def)
+    await leaks('Default after the new one')
+    await page.evaluate((d) => window.cove.spacesSwitch(d), fresh.id)
+    await leaks('the new empty one again')
+    await page.reload()
+    await page.waitForSelector('.sidebar', { timeout: 90_000 })
+    await leaks('the new empty one after reload')
+    await shoot('6-new-empty-after-reload')
+    await page.evaluate((d) => window.cove.spacesSwitch(d), st.spaces.find((x) => x.name === SPACE)!.id)
+    await leaks(`${SPACE} after the new one`)
 
     await page.evaluate(() => window.cove.favoritesSweep())
     await leaks(`${SPACE} after the daily sweep`)

@@ -2146,7 +2146,6 @@ function FavStar({ chat, className = '' }: { chat: Chat; className?: string }): 
 function FavoritesSection(): React.JSX.Element | null {
   const tree = useStore((s) => s.tree)
   const all = useStore((s) => s.chats)
-  const parked = useStore((s) => s.parked)
   const setActive = useStore((s) => s.setActive)
   const selectChat = useStore((s) => s.selectChat)
   const unread = useStore((s) => s.unread)
@@ -2173,11 +2172,8 @@ function FavoritesSection(): React.JSX.Element | null {
       kinds.set(w.id, w.kind)
       paths.set(w.id, w.path)
     }
-  // Only this workspace's: parked projects of another one keep their chats in memory.
-  const favs = favoriteChats(
-    all,
-    parked.map((w) => w.id)
-  )
+  // Only this workspace's: projects of another one can keep their chats in memory.
+  const favs = favoriteChats(all, names.keys())
   if (favs.length === 0) return null
   const shown = showAll ? favs : favs.slice(0, FAV_SHOWN)
 
