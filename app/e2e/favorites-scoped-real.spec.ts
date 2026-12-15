@@ -42,7 +42,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
     env: { ...process.env, COVE_E2E_QUIET: '1', COVE_USER_DATA: data, COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), NODE_ENV: 'production' }
   })
   const page = await app.firstWindow()
-  const shoot = async (name: string, quick = false): Promise<void> => {
+  const shoot = async (name: string, quick = false, reinject?: () => Promise<void>): Promise<void> => {
     if (!OUT) return
     mkdirSync(OUT, { recursive: true })
     for (const theme of ['light', 'dark']) {
@@ -57,7 +57,10 @@ test('real data: Favorites show only the workspace on screen', async () => {
         }
         st.textContent = `.sidebar{background:${t === 'dark' ? '#26272e' : '#ececef'}!important}`
       }, theme)
-      await page.waitForTimeout(quick ? 40 : 300)
+      // A quick shot puts the in-memory chats back after the theme change: the window's own refresh
+      // clears them within about a second, and the second theme's shot comes later than that.
+      if (reinject) await reinject()
+      await page.waitForTimeout(quick ? 150 : 300)
       await page.screenshot({ path: join(OUT, `${name}-${theme}.png`) })
     }
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
@@ -159,7 +162,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
     await page.waitForTimeout(1500)
     await leaks('a new empty workspace')
     // Other projects' chats left in memory (parked, or loaded before the switch) must not leak in.
-    await page.evaluate((held) => {
+    const inject = (): Promise<void> => page.evaluate((held) => {
       const st = (window as unknown as { __store: { setState(f: (s: { chats: Record<string, unknown[]> }) => unknown): void } }).__store
       // Once as they are (parked or not), once under a project id main no longer parks.
       const ghosts = (held as [string, { id: string; workspaceId: string }[]][]).map(([w, l]) => [
@@ -170,9 +173,10 @@ test('real data: Favorites show only the workspace on screen', async () => {
         chats: { ...s.chats, ...Object.fromEntries(held as [string, unknown[]][]), ...Object.fromEntries(ghosts) }
       }))
     }, heldFavs)
+    await inject()
     expect(heldFavs.length).toBeGreaterThan(0)
     await leaksInMemory('a new empty workspace with other projects\' chats left in memory')
-    await shoot('5b-empty-with-other-chats-in-memory', true)
+    await shoot('5b-empty-with-other-chats-in-memory', true, inject)
     await shoot('5-new-empty-workspace')
     await page.evaluate((d) => window.cove.spacesSwitch(d), def)
     await leaks('Default after the new one')
