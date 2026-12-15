@@ -184,6 +184,10 @@ export const ChatDesk = memo(function ChatDesk({
   // The opened agent's page shown big (a click on its mini browser): this docked desk becomes a
   // modal over the Conductor, the page and the same mounted chat side by side (`dockBig`).
   const big = useStore((s) => !!dock && !!chatId && s.dockBig === chatId)
+  // The modal with the agent's page beside the chat, or (opened from the header's icon on an agent
+  // that has no page) the chat alone.
+  const bigPageOn = useStore((s) => s.dockBigPage)
+  const bigPage = big && bigPageOn
   // Main under that modal: its own page or simulator (native views, above all HTML) step off
   // screen while it shows, or they would cover it.
   const underBig = useStore(
@@ -306,11 +310,11 @@ export const ChatDesk = memo(function ChatDesk({
     >
       <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
     </div>
-  ) : boardOpen && !big ? (
+  ) : boardOpen && !bigPage ? (
     boardEl
-  ) : openFilePath && !big ? (
+  ) : openFilePath && !bigPage ? (
     fileEl
-  ) : (browserOpen || big) && external ? (
+  ) : (browserOpen || bigPage) && external ? (
     <ExternalBrowserPane
       paneId={browserPaneId}
       browserName={EXTERNAL_NAMES[projectBrowser] ?? projectBrowser}
@@ -319,7 +323,7 @@ export const ChatDesk = memo(function ChatDesk({
         big ? useStore.getState().setDockBig(null) : toggleBrowser(ws.id, true, chatId)
       }
     />
-  ) : browserOpen || big ? (
+  ) : browserOpen || bigPage ? (
     <BrowserTabs
       basePaneId={browserPaneId}
       workspaceId={ws.id}
@@ -338,13 +342,13 @@ export const ChatDesk = memo(function ChatDesk({
       visible={paneVisible}
       closable={ws.kind !== 'browser'}
       mini={miniWanted}
-      forceFill={big}
+      forceFill={bigPage}
     />
   ) : null
 
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
-    ? big
+    ? bigPage
     : conductorView || browserOpen || !!openFilePath || simOpen || boardOpen
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
@@ -939,7 +943,7 @@ export const ChatDesk = memo(function ChatDesk({
 
   return (
     <div
-      className={`workspace-view${tile ? ' in-tile' : ''}${tile?.focused ? ' tile-focused' : ''}${dock ? ' docked' : ''}${big ? ' dock-big' : ''}`}
+      className={`workspace-view${tile ? ' in-tile' : ''}${tile?.focused ? ' tile-focused' : ''}${dock ? ' docked' : ''}${big ? ' dock-big' : ''}${big && !bigPage ? ' chat-only' : ''}`}
       data-desk={chatId ?? ws.id}
       data-link-ws={ws.id}
       data-testid={dock ? 'agent-docked-chat' : undefined}
@@ -1093,7 +1097,13 @@ export const ChatDesk = memo(function ChatDesk({
       ) : big ? (
         <DockBigHead
           title={activeChat?.title || 'Agent'}
+          page={bigPage}
           onClose={() => useStore.getState().setDockBig(null)}
+          onFull={() => {
+            // What Open as full chat does: leave the Conductor for the normal full chat.
+            useStore.getState().setDockBig(null)
+            useStore.getState().selectChat(ws.id, chatId!)
+          }}
         />
       ) : dock ? null : (
         // A chat with no project (`plain`) gets the same bar, without what only a
@@ -1371,7 +1381,7 @@ export const ChatDesk = memo(function ChatDesk({
                 className="split-side desk"
                 ref={deskSideRef}
                 style={
-                  big
+                  bigPage
                     ? // The page takes what the chat beside it leaves (dock-big.css).
                       { flexBasis: 0, flexGrow: 1, minWidth: 0 }
                     : floating
@@ -1413,13 +1423,13 @@ export const ChatDesk = memo(function ChatDesk({
                     className="desk-card"
                     style={{
                       flexBasis:
-                        simOpen && !boardOpen && !conductorView && !big ? `${deskRatio * 100}%` : '100%'
+                        simOpen && !boardOpen && !conductorView && !bigPage ? `${deskRatio * 100}%` : '100%'
                     }}
                   >
                     {surface}
                   </div>
                 )}
-                {surface && simOpen && !boardOpen && !conductorView && !big && (
+                {surface && simOpen && !boardOpen && !conductorView && !bigPage && (
                   <div
                     className={`desk-divider ${dragging ? 'dragging' : ''}`}
                     onPointerDown={onDeskDividerDown}
@@ -1429,7 +1439,7 @@ export const ChatDesk = memo(function ChatDesk({
                 {/* The list takes the whole desk while it's open. Sharing it with
                   the simulator squeezed the list to ~200px, which is too narrow
                   to read an item in, let alone open one. */}
-                {simOpen && !boardOpen && !conductorView && !big && (
+                {simOpen && !boardOpen && !conductorView && !bigPage && (
                   <div
                     className="desk-card desk-card-sim"
                     style={{ flexBasis: surface ? `${(1 - deskRatio) * 100}%` : '100%' }}
@@ -1919,10 +1929,20 @@ function MiniPane({
 }
 
 /** The big browser modal's header: whose page it is and the way back (Esc too, WorkspaceView). */
-function DockBigHead({ title, onClose }: { title: string; onClose: () => void }): React.JSX.Element {
+function DockBigHead({
+  title,
+  page,
+  onClose,
+  onFull
+}: {
+  title: string
+  page: boolean
+  onClose: () => void
+  onFull: () => void
+}): React.JSX.Element {
   return (
     <div className="dock-big-head" data-testid="dock-big-head">
-      <svg className="dock-big-globe" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      {page && <svg className="dock-big-globe" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
         <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
         <path
           d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8Z"
@@ -1930,13 +1950,32 @@ function DockBigHead({ title, onClose }: { title: string; onClose: () => void })
           stroke="currentColor"
           strokeWidth="1.1"
         />
-      </svg>
+      </svg>}
       <span className="dock-big-title" title={title}>
         {title}
       </span>
       <span className="dock-big-hint" aria-hidden="true">
         esc
       </span>
+      <button
+        type="button"
+        className="dock-big-close dock-big-full"
+        onClick={onFull}
+        title="Full screen: open it as a full chat"
+        aria-label="Full screen"
+        data-testid="dock-big-full"
+      >
+        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path
+            d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
       <button
         type="button"
         className="dock-big-close"

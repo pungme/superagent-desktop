@@ -124,7 +124,10 @@ test('real data: the opened agent header icons do what their tooltips say', asyn
     const full = page.getByTestId('conductor-inspector-full').filter({ visible: true })
     const viaKey = process.env.ICONS_KEY === '1'
     if (viaKey) await menu('menu:agent-full')
-    else await full.click()
+    else {
+      await full.click()
+      await page.getByTestId('dock-big-full').click()
+    }
     await page.waitForTimeout(1500)
     const state = {
       inspector: await insp.count(),

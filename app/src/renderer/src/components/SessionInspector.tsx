@@ -249,11 +249,9 @@ export function SessionInspector({
                 <button
                   className="oa-full"
                   onClick={onOpenChat}
-                  data-keytip="Open as full chat"
-                  data-keytip-keys="⌘⇧O"
-                  data-keytip-hint="The whole chat, with its browser and files"
-                  aria-label="Open as full chat"
-                  aria-keyshortcuts="Meta+Shift+O"
+                  data-keytip="Open big"
+                  data-keytip-hint="Over the Conductor, with its page when it has one. Esc comes back"
+                  aria-label="Open big"
                   data-testid="conductor-inspector-full"
                 >
                   <svg

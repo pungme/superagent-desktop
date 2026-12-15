@@ -360,7 +360,9 @@ interface CoveState {
    * chat beside it. Cleared with the dock (another agent, closed).
    */
   dockBig: string | null
-  setDockBig: (chatId: string | null) => void
+  /** The big modal shows the agent's page beside its chat (false: the chat alone, no page to show). */
+  dockBigPage: boolean
+  setDockBig: (chatId: string | null, page?: boolean) => void
   /** Make window `i` the focused one: its chat becomes the active chat. */
   focusTile: (i: number) => void
   /** Take window `i` off screen (its chat keeps running). One left ends the split. */
@@ -941,7 +943,7 @@ export const useStore = create<CoveState>((set, get) => ({
   setDock: (d) => {
     const cur = get().dock
     if (!d) {
-      if (cur) set({ dock: null, dockBig: null })
+      if (cur) set({ dock: null, dockBig: null, dockBigPage: false })
       return
     }
     if (
@@ -958,13 +960,15 @@ export const useStore = create<CoveState>((set, get) => ({
     const same = cur?.chatId === d.chatId && cur.ws === d.ws
     set({
       dock: { ...d, focused: same ? cur.focused : false },
-      ...(same ? {} : { dockBig: null })
+      ...(same ? {} : { dockBig: null, dockBigPage: false })
     })
   },
   dockBig: null,
-  setDockBig: (chatId) => {
+  dockBigPage: false,
+  setDockBig: (chatId, page = true) => {
     const d = get().dock
-    set({ dockBig: chatId && d?.chatId === chatId ? chatId : null })
+    const on = !!chatId && d?.chatId === chatId
+    set({ dockBig: on ? chatId : null, dockBigPage: on && page })
   },
   setDockFocused: (focused) => {
     const cur = get().dock

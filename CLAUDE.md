@@ -535,6 +535,7 @@ only when docked (`inDock`).
   since a hidden test window's `capturePage` of a view is blank). In a quiet run main's focus guard
   keeps pages out of the unfocused window while an agent browses, so the spec measures the page
   after the stand-in's turn.
+- **The header icon opens the agent as the same modal** (2026-12-15, "when i click open, it should open modal as well so i can go back to conductor easily"): SessionInspector's icon ("Open big", no longer the full chat) calls `setDockBig(chatId, hasPage)`; `dockBigPage` says whether the page sits beside the chat (the agent has a `browsingAt` or a saved `paneUrl`) or the chat is alone (`.chat-only`: centred, ~920px). The modal header has a Full screen button (`dock-big-full`) that does what the icon used to: closes the modal and `selectChat`. ⌘⇧O (`cove:agent-full`) still opens the full chat directly. Real data: `e2e/agent-open-modal-real.spec.ts` (COVE_PERF_DATA, AGENT_MODAL_SHOTS, AGENT_MODAL_PROJECT).
 - **The card**: `BrowsingHint`: "🌐 Browsing" at the start of row 2's live line on an open card (the hover
   toolbar covers row 1's end), a globe beside the title on a slim row and in the compact column.
 - Cost (real data, 17 agents, a page every 4 s): the app's processes 0–6 % of a core more with the

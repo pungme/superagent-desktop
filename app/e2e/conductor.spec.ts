@@ -536,8 +536,11 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     for (const gone of ['Live beside the Conductor', 'Detach', 'Close', 'Open chat'])
       await expect(insp.getByRole('button', { name: gone, exact: true })).toHaveCount(0)
     const full = insp.getByTestId('conductor-inspector-full')
-    await expect(full).toHaveAttribute('title', 'Open as full chat')
+    await expect(full).toHaveAttribute('aria-label', 'Open big')
     await full.click()
+    // A modal over the Conductor; its Full screen button leaves for the agent's own full chat.
+    await expect(page.getByTestId('dock-big-head')).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId('dock-big-full').click()
     await expect(page.getByTestId('conductor-inspector')).toHaveCount(0, { timeout: 10_000 })
     await expect(page.locator('textarea.easy-input:visible')).toHaveCount(1, { timeout: 10_000 })
     expect(await tool('conductor_forget', { key: 'campaign table' })).toContain('Forgot')

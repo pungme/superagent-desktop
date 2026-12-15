@@ -238,6 +238,7 @@ test('real data: a Conductor opens at its newest message on the first frame', as
       await panel.locator('.cr .cr-open').first().dispatchEvent('click')
       await expect(page.getByTestId('conductor-inspector')).toBeVisible({ timeout: 10_000 })
       await page.getByTestId('conductor-inspector-full').click()
+      await page.getByTestId('dock-big-full').click()
       await expect(page.locator('.easy-chat[data-conductor-main]:visible')).toHaveCount(0, {
         timeout: 10_000
       })

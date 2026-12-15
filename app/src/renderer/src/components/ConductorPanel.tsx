@@ -2175,7 +2175,15 @@ export function ConductorPanel({
             setFilter(f)
             setInspecting(null)
           }}
-          onOpenChat={() => open(id)}
+          onOpenChat={() => {
+            // A modal over the Conductor (its ⤢ header button leaves for the full chat); with the
+            // agent's page beside the chat when it has one.
+            const st = useStore.getState()
+            const hasPage =
+              !!st.browsingAt[id] || !!localStorage.getItem(`paneUrl:${workspaceId}::${id}`)
+            if (st.dock?.chatId === id) st.setDockBig(id, hasPage)
+            else open(id)
+          }}
         />
       ) : (
         <div className={`cd-list ${mini ? 'compact' : 'cards'}`}>

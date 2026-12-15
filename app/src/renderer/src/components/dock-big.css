@@ -179,3 +179,16 @@
 .workspace-view.dock-big .browser-toolbar.narrow .browser-zoom {
   display: none;
 }
+
+/* Opened from the agent header's icon, an agent with no page: its chat alone, a modal in the middle. */
+.workspace-view.docked.dock-big.chat-only {
+  inset: 38px auto 12px max(16px, calc(50% - 460px));
+  width: min(920px, calc(100% - 32px));
+}
+.workspace-view.docked.dock-big.chat-only .split-side-chat {
+  flex-basis: 100% !important;
+  border-left: 0;
+}
+.dock-big-full {
+  margin-right: 2px;
+}

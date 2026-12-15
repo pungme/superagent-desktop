@@ -216,7 +216,8 @@ test('real data: composer buttons show their name and key on hover', async () =>
     // 3. A plain chat that runs: Stop is ⌘. or Esc; Send says what a click does mid-turn.
     await theme(false)
     // The same agent as a full chat (the real data has a Conductor in every project): there Esc stops.
-    await page.getByRole('button', { name: 'Open as full chat' }).first().click()
+    await page.getByRole('button', { name: 'Open big' }).first().click()
+    await page.getByTestId('dock-big-full').click()
     await page.waitForTimeout(1500)
     // The plain chat's own box: on screen, not the Conductor's, not an opened agent's.
     await page.waitForFunction(
