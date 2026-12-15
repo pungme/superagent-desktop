@@ -146,6 +146,9 @@ const PANE_RADIUS = 10
 /** Per pane, the previewSeq already navigated for — survives remounts. */
 const handledPreviewSeq = new Map<string, number>()
 
+/** The width a mini's page lays itself out at (a desktop layout), scaled to fit. */
+export const MINI_LAYOUT_W = 1280
+
 /** The corner of a mini's page: the card's 12px less its 3px inset. */
 const MINI_PAGE_RADIUS = 9
 
@@ -626,6 +629,18 @@ export function BrowserPane({
     if (mode !== 'both') {
       setTwinFrame(null)
       window.cove.browserTwinBounds?.(paneId, null, 1)
+    }
+    if (miniRef.current) {
+      // A mini shows the DESKTOP layout scaled down: the page lays itself out
+      // at MINI_LAYOUT_W (zoom = pane width / that), never at the mini's own
+      // narrow width (that gave a site its mobile layout, e.g. GitLab's hamburger).
+      setSimFrame(null)
+      const scale = Math.min(1, W / MINI_LAYOUT_W)
+      window.cove.browserSetZoom?.(paneId, scale)
+      simZoomedRef.current = true
+      window.cove.browserSetRadius?.(paneId, MINI_PAGE_RADIUS)
+      emit({ x: x0, y: y0, width: W, height: H })
+      return
     }
     if (mode === 'none') {
       setSimFrame(null)

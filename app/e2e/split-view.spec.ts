@@ -409,7 +409,7 @@ test('split view: a narrow window shows its browser as a mini, and big docks it'
     // out about 1280px wide and is zoomed to the mini's width.
     writeFileSync(
       join(proj, 'wide.html'),
-      '<title>wide</title><body style="margin:0">desktop</body>'
+      '<title>wide</title><style>body{margin:0;font:32px sans-serif}.m{display:none;background:#c0392b;color:#fff;padding:24px}.d{background:#1f6feb;color:#fff;padding:24px}@media (max-width:800px){.m{display:block}.d{display:none}}</style><body><div class="m">MOBILE layout (hamburger)</div><div class="d">DESKTOP layout, nav, sidebar, content, footer</div></body>'
     )
     await window.evaluate(({ a, one, url }) => window.cove.browserNavigate(`${a}::${one}`, url), {
       ...ids,
@@ -438,6 +438,52 @@ test('split view: a narrow window shows its browser as a mini, and big docks it'
     expect(page.zoom).toBeLessThan(0.4)
     await settled(window)
     if (shots) await window.screenshot({ path: shots('4-mini') })
+    // Light and dark: the layout width does not depend on the theme.
+    for (const scheme of ['dark', 'light'] as const) {
+      await window.emulateMedia({ colorScheme: scheme })
+      await settled(window)
+      if (shots) {
+        // A native view is not in the window's picture: draw the page by CDP and lay it over the mini.
+        const b64 = await app.evaluate(async ({ webContents }) => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('wide.html'))!
+          wc.debugger.attach('1.3')
+          const r = (await wc.debugger.sendCommand('Page.captureScreenshot', {
+            format: 'png'
+          })) as { data: string }
+          wc.debugger.detach()
+          return r.data
+        })
+        writeFileSync(shots(`4-mini-${scheme}-page`), Buffer.from(b64, 'base64'))
+        writeFileSync(
+          shots(`4-mini-${scheme}-box`).replace('.png', '.json'),
+          JSON.stringify(await miniPane.boundingBox())
+        )
+        await window.screenshot({ path: shots(`4-mini-${scheme}`) })
+      }
+    }
+    // The mini keeps up while the window resizes: still ~1280px laid out, the zoom follows its width.
+    const layout = (): Promise<{ inner: number; zoom: number }> =>
+      app.evaluate(async ({ webContents }) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith('wide.html'))!
+        return {
+          inner: (await wc.executeJavaScript('innerWidth')) as number,
+          zoom: wc.getZoomFactor()
+        }
+      })
+    const zoomBefore = page.zoom
+    await miniPane.getByRole('button', { name: 'Make it small' }).click()
+    await desk(window, ids.one).locator('.mini-chip').click()
+    for (const dx of [-120, 120]) {
+      await window.setViewportSize({ width: 1440 + dx, height: 900 })
+      await settled(window)
+      const now = await layout()
+      expect(now.inner).toBeGreaterThan(1100)
+      expect(now.inner).toBeLessThan(1500)
+      expect(now.zoom).toBeLessThan(1)
+    }
+    await window.setViewportSize({ width: 1440, height: 900 })
+    await settled(window)
+    expect(Math.abs((await layout()).zoom - zoomBefore)).toBeLessThan(0.05)
     // Small: a chip; the chip brings it back.
     await miniPane.getByRole('button', { name: 'Make it small' }).click()
     await expect(desk(window, ids.one).locator('.mini-chip')).toBeVisible()
@@ -449,6 +495,9 @@ test('split view: a narrow window shows its browser as a mini, and big docks it'
     await expect(desk(window, ids.one).locator('.mini-pane')).toHaveCount(0)
     await expect(desk(window, ids.one).locator('.split-side.desk')).toBeVisible()
     await settled(window)
+    // The full-size pane is back to its own mode (the saved "desktop" card: a 1440px
+    // layout), not the mini's 1280px fit.
+    await expect.poll(async () => (await layout()).inner, { timeout: 5_000 }).toBeGreaterThan(1380)
     if (shots) await window.screenshot({ path: shots('5-big') })
     // Back to the split: a mini again.
     await desk(window, ids.one).getByRole('button', { name: 'Back to the split' }).click()
