@@ -260,3 +260,19 @@ describe('the combined check counts only what agents changed themselves (MOFF 20
     expect(d.check).toBe(true)
   })
 })
+
+import { titledReviewer } from './conductor-review'
+import { judgeReviewer } from './conductor-state'
+describe('a reviewer by its title (WD-479, 2026-12-15)', () => {
+  it('knows the agent the person asked about', () => {
+    expect(titledReviewer('WD-479 Wrapped independent review')).toBe(true)
+    expect(titledReviewer('Review: Screener prizes promo page')).toBe(true)
+    expect(titledReviewer('Audit: payout rules')).toBe(true)
+    expect(titledReviewer('Review deadline changes')).toBe(false)
+    expect(titledReviewer('Wrapped fix')).toBe(false)
+  })
+  it('its "Verdict: pass with notes" report is Done, a report without one is not judged here', () => {
+    expect(judgeReviewer('**Verdict: pass with notes.** This covers #201...')?.state).toBe('done')
+    expect(judgeReviewer('Interim audit: no verdict yet.')).toBeNull()
+  })
+})

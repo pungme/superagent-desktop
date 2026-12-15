@@ -59,7 +59,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 11
+export const STATE_RULES_VERSION = 12
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that

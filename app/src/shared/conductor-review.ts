@@ -320,3 +320,13 @@ export function combinedRequestText(i: { titles: string[]; shared: string[] }): 
     'It must build the real production app and look at the screens in light and dark when anything visible is involved.'
   )
 }
+
+/**
+ * A title that names a reviewer's job: "Review: …", "Audit: …", or an independent / second review or
+ * audit anywhere in it ("WD-479 Wrapped independent review"). 2026-12-15: that agent ended with
+ * "Verdict: pass with notes" but was not taken for a reviewer, so its card read "Ready to check 78%"
+ * and the person asked "this is also done right? wtf". With a VERDICT line a reviewer is Done.
+ */
+export const titledReviewer = (title: string | null | undefined): boolean =>
+  /^(?:review|audit)\s*:/i.test(title ?? '') ||
+  /\b(?:independent|second)\s+(?:review|audit)\b/i.test(title ?? '')

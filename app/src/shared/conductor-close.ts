@@ -139,3 +139,30 @@ export function relayedAndAnswered(
   const after = personMessages.filter((t) => t > relay)
   return after.length ? Math.min(...after) : null
 }
+
+/**
+ * Do the person's words SAY an agent is finished ("mark it done", "u can move to done then", "it's
+ * done")? A question never does, nor "when it's done" / "if it is done" (2026-12-15: "why is it in
+ * waiting?" about #268 was taken for "the person confirmed it is finished" and the card went Done
+ * before its build had reached review).
+ */
+export function saysDone(text: string): boolean {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (!t || /\?/.test(t) || /^(?:why|what|who|how|where|when|is|are|does|did|do|can|could)\b/i.test(t)) return false
+  if (/\b(?:when|once|if|until|unless)\b/i.test(t)) return false
+  if (/\b(?:do not|don't|dont|never|not|no need to|stop)\b/i.test(t)) return false
+  return (
+    /\b(?:mark|move|put|set|call)\b.{0,25}\bdone\b/i.test(t) ||
+    /\b(?:it'?s|its|is|are|all|now)\s+(?:all\s+)?(?:done|finished)\b/i.test(t) ||
+    /\bdone\b.{0,12}\bnow\b/i.test(t)
+  )
+}
+
+/** The person's own recent words, quoted verbatim, that say the agent is finished. */
+export function confirmedDoneByPerson(
+  messages: { text: string; ts: number }[],
+  quote: string | undefined,
+  now: number
+): boolean {
+  return quotedByPerson(messages, quote, now) && saysDone(quote ?? '')
+}

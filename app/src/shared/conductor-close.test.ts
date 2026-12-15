@@ -5,7 +5,9 @@ import {
   mainSeenCounts,
   mayCloseNow,
   closeAskStanding,
-  personAsksToClose
+  personAsksToClose,
+  saysDone,
+  confirmedDoneByPerson
 } from './conductor-close'
 
 describe('what counts as the person asking to close', () => {
@@ -112,5 +114,30 @@ describe('a close request stands after the person complains about the refusal (2
     expect(r.ok).toBe(false)
     expect(JSON.stringify(r)).not.toMatch(/24 h/)
     expect(mayCloseNow({ state: 'done', finishedAt: 10, seenAt: null, personAskedClose: true }, '#300').ok).toBe(true)
+  })
+})
+
+describe('the person saying an agent is finished (#268, 2026-12-15)', () => {
+  it.each(['u can move to done then', 'you can move to done as well', 'mark it done', "it's done, close it", 'WD-534 is done'])(
+    'says done: %s',
+    (t) => expect(saysDone(t)).toBe(true)
+  )
+  it.each([
+    'and why is it in waiting?',
+    'agent #268 "To-do streak refresh fix" this as well?',
+    'can u just mark 534 is done when its done please',
+    'is it done',
+    "don't mark it done"
+  ])('does not say done: %s', (t) => expect(saysDone(t)).toBe(false))
+  it('a question taken for a confirmation is refused, their real words are not', () => {
+    const now = Date.now()
+    const msgs = [
+      { text: 'and why is it in waiting?', ts: now - 1000 },
+      { text: 'u can move to done then', ts: now - 2000 }
+    ]
+    expect(confirmedDoneByPerson(msgs, 'and why is it in waiting?', now)).toBe(false)
+    expect(confirmedDoneByPerson(msgs, 'move to done', now)).toBe(true)
+    expect(confirmedDoneByPerson(msgs, 'it is done', now)).toBe(false) // never said
+    expect(confirmedDoneByPerson(msgs, undefined, now)).toBe(false)
   })
 })

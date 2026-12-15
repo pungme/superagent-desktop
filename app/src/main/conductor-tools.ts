@@ -269,6 +269,7 @@ import {
   mainSeenCounts,
   mayCloseNow,
   quotedByPerson,
+  confirmedDoneByPerson,
   relayedAndAnswered
 } from '../shared/conductor-close'
 import { readySatisfied, readyDeviceOnly } from '../shared/conductor-ready'
@@ -322,6 +323,7 @@ import {
   reviewerBrief,
   reviewRequestText,
   stateOfVerdict,
+  titledReviewer,
   verdictMessage,
   workSignature,
   type AgentEdits,
@@ -507,7 +509,7 @@ let keeperPending: (chatId: string) => boolean = () => false
  */
 /** A reviewer's row: started by conductor_review, or titled "Review: …" (rules v10: its job is the verdict). */
 function isReviewerRow(r: Pick<SessionRow, 'reviewOf' | 'title'>): boolean {
-  return !!r.reviewOf || /^review\s*:/i.test(r.title ?? '')
+  return !!r.reviewOf || titledReviewer(r.title)
 }
 
 function statusOfRow(
@@ -1125,7 +1127,7 @@ export async function heldWork(
       projectPath: row.projectPath ?? '',
       title: row.title ?? '',
       ticket: row.ticket,
-      reviewer: !!row.reviewOf || /^review\s*:/i.test(row.title ?? '')
+      reviewer: !!row.reviewOf || titledReviewer(row.title)
     },
     { write: false, strict: true }
   ).catch(() => null)
@@ -1180,7 +1182,7 @@ export async function closeIfSafe(
         projectPath: row.projectPath ?? '',
         title: row.title ?? '',
         ticket: row.ticket,
-        reviewer: !!row.reviewOf || /^review\s*:/i.test(row.title ?? '')
+        reviewer: !!row.reviewOf || titledReviewer(row.title)
       },
       { write: !!cwd && closeWrite(cwd), strict: true }
     ).finally(() => settling.delete(chatId))
@@ -3198,7 +3200,7 @@ function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?:
 }
 
 function isReviewerChat(chatId: string): boolean {
-  return reviewOfChat(getDb(), chatId) != null || /^review\s*:/i.test(getChat(chatId)?.title ?? '')
+  return reviewOfChat(getDb(), chatId) != null || titledReviewer(getChat(chatId)?.title)
 }
 
 /**
@@ -3218,7 +3220,15 @@ export function recomputeStates(): number {
       // The person's own marks are theirs. Conductor's other marks hold; its Done is judged again
       // (#200 was marked done while its own report ended "WAITING ON you to install a build").
       if (r.saved && r.saved.by === 'person') continue
-      if (r.saved && r.saved.by === 'conductor' && (r.saved.state !== 'done' || /^the person confirmed/.test(r.saved.why)))
+      // A "the person confirmed it is finished" Done that quotes the person ASKING something (#268:
+      // "why is it in waiting?" was taken for a yes, 2026-12-15) is judged again; other ones hold.
+      const askedNotConfirmed = !!r.saved && /^the person confirmed.*\((?:\w+|the person) asked\b/i.test(r.saved.why)
+      if (
+        r.saved &&
+        r.saved.by === 'conductor' &&
+        !askedNotConfirmed &&
+        (r.saved.state !== 'done' || /^the person confirmed/.test(r.saved.why))
+      )
         continue
       const j = judgeLatest(r.chatId)
       setState(db, r.chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
@@ -6334,13 +6344,33 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .boolean()
           .optional()
           .describe(
-            "Only with state 'done': true when the person said in their own words that it is finished. Without it, 'done' is refused unless the agent's own latest report ends with DONE and leaves nothing open."
+            "Only with state 'done': true when the person said in their own words that it is finished. Needs person_quote. Without it, 'done' is refused unless the agent's own latest report ends with DONE and leaves nothing open."
+          ),
+        person_quote: z
+          .string()
+          .max(300)
+          .optional()
+          .describe(
+            "With person_confirmed: the person's words, verbatim, from the last 30 minutes, that say it is finished (\"mark it done\", \"move it to done\"). A question (\"why is it waiting?\") never counts."
           )
       }
     },
-    async ({ ticket, key, chatId, state, why, note, person_confirmed }) => {
+    async ({ ticket, key, chatId, state, why, note, person_confirmed: confirmedClaim, person_quote }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
+      // The person's word is checked, not taken: their own quoted words must say it is finished.
+      const mainOf = conductorOfWorker(getDb(), s.chatId)
+      const mainChat = mainOf ? getConductor(getDb(), mainOf.workspaceId)?.chatId : undefined
+      const person_confirmed =
+        !!confirmedClaim &&
+        !!mainChat &&
+        confirmedDoneByPerson(personMessages(mainChat), person_quote, Date.now())
+      if (state === 'done' && confirmedClaim && !person_confirmed)
+        return said(
+          `Not marked done: person_confirmed needs person_quote, the person's own words (last 30 min, verbatim) saying it is finished. A question or "when it is done" is not that. Its card stays as it is.`,
+          true,
+          s.chatId
+        )
       // Done is strict (rules v6): the agent's own report must say so, unless the person did.
       if (state === 'done' && !person_confirmed) {
         const v = honestVerdictOf(s.chatId, s.saved)
