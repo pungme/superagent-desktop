@@ -59,7 +59,7 @@ export interface ReplyJudgement {
  * Bump when the rules below change: saved states from an older version are judged again from each
  * agent's last reply on the next start (`recomputeStates` in main).
  */
-export const STATE_RULES_VERSION = 12
+export const STATE_RULES_VERSION = 13
 
 /**
  * How a worker asks the person anything: as buttons on its card, never a question in prose that
@@ -668,8 +668,13 @@ function agentStatusQuiet(
   // Something of its is still alive or about to happen: not done, whatever the words say.
   if (i.keeperPending) return { state: 'waiting', why: 'Conductor nudge' }
   // A follow-up it has not taken up yet: its last report is not the end of its work.
-  if ((i.unread ?? 0) > 0)
+  if ((i.unread ?? 0) > 0) {
+    // Its report said what it waits on (a build, CI, a review): the card keeps saying THAT, never
+    // "a new message" (2026-12-15, #268: "why is it in waiting?").
+    if (saved === 'waiting' && savedWhy && !/^(?:a new message|\d+ new messages)$/i.test(savedWhy.trim()))
+      return { state: 'waiting', why: savedWhy }
     return { state: 'waiting', why: i.unread === 1 ? 'a new message' : `${i.unread} new messages` }
+  }
   if (i.review === 'reviewing') return { state: 'waiting', why: 'review' }
   if (saved === 'done') {
     if (i.review === 'needs-fixes') return { state: 'waiting', why: 'review fixes' }

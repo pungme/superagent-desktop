@@ -619,3 +619,15 @@ describe('a wait names what it waits on in plain words', () => {
     expect(stateLabel({ status: 'idle', state: 'waiting', stateWhy: why })).toBe(label)
   })
 })
+
+describe('#268 (2026-12-15): a message it has not taken up never hides what it waits on', () => {
+  const reply = 'Fix is on main.\n\nWAITING ON Xcode Cloud build of main 871de8d'
+  it('says the real wait, not "a new message"', () => {
+    const s = after2(reply, { unread: 1 })
+    expect(s.state).toBe('waiting')
+    expect(s.why).toContain('Xcode Cloud build of main 871de8d')
+  })
+  it('without a named wait it still says it has a message to pick up', () => {
+    expect(after2('Done: nothing is left.\n\nDONE', { unread: 1 }).why).toBe('a new message')
+  })
+})

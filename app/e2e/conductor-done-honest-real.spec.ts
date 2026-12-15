@@ -59,7 +59,7 @@ test('real data: what the cards say', async () => {
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.setItem('cove.sidebarCollapsed', '0')
     })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(2200, 1300))
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     mkdirSync(OUT!, { recursive: true })
@@ -105,10 +105,24 @@ test('real data: what the cards say', async () => {
           console.log('CARDS not on screen:', row.ticket)
           continue
         }
-        await card.scrollIntoViewIfNeeded()
-        await page.mouse.move(5, 5)
-        await page.waitForTimeout(250)
-        await card.screenshot({ path: join(OUT!, `${TAG}-${row.ticket}-${t}.png`) })
+        try {
+          await card.scrollIntoViewIfNeeded({ timeout: 5000 })
+          // The whole card: opened (its pill, meter and reason line), not the slim row.
+          // The list as the person sees it: the card in its section (slim row, pill, group label).
+          await page.mouse.move(5, 5)
+          await page.waitForTimeout(400)
+          await page.screenshot({ path: join(OUT!, `${TAG}-${row.ticket}-${t}-list.png`) })
+          const bb = (await card.boundingBox())!
+          await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2)
+          await page.waitForTimeout(500)
+          const show = card.getByLabel('Show details')
+          if (await show.count()) await show.first().click({ timeout: 3000, force: true }).catch(() => undefined)
+          await page.mouse.move(5, 5)
+          await page.waitForTimeout(500)
+          await card.screenshot({ path: join(OUT!, `${TAG}-${row.ticket}-${t}.png`), timeout: 8000, animations: 'disabled' })
+        } catch (e) {
+          console.log('CARDS shot failed:', row.ticket, String(e).slice(0, 80))
+        }
       }
     }
   } finally {

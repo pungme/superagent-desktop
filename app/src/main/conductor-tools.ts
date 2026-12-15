@@ -3183,7 +3183,11 @@ function mainSaidSince(
  */
 function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?: boolean } {
   const { reply, after } = afterLastReply(tailChatEvents(chatId, 400))
-  if (after !== 'nothing') return { state: 'waiting', why: after }
+  if (after !== 'nothing') {
+    // A message it has not taken up yet: if its last report named a wait, the card keeps saying it.
+    const j = reply && after === 'a new message' ? judgeReply(reply) : null
+    return j && j.state === 'waiting' && j.why ? j : { state: 'waiting', why: after }
+  }
   if (!reply) return { state: 'idle', why: 'no report yet' }
   if (isLimitReply(reply))
     return { state: 'waiting', why: 'usage limit' }
