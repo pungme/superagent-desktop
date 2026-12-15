@@ -81,7 +81,7 @@ export function scanDecision(i: {
 }
 
 /**
- * Too loaded for a background chore: over load-policy.ts calmRatio (1.5 × the cores). Stricter
+ * Too loaded for a background chore: over load-policy.ts calmRatio (1 × the cores). Stricter
  * than the agents' "busy" on purpose: a cleanup can always wait, an agent's work should not.
  */
 export function loadHigh(s: { load1: number; cores: number }): boolean {

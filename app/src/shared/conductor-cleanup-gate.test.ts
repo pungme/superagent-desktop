@@ -70,8 +70,8 @@ describe('scanDecision: rarely, idle, not busy', () => {
   })
   it('is skipped when the load is high', () => {
     expect(scanDecision({ ...calm, load1: 135 })).toBe('busy')
-    expect(scanDecision({ ...calm, load1: 27.1 })).toBe('busy')
-    expect(scanDecision({ ...calm, load1: 27 })).toBe('run')
+    expect(scanDecision({ ...calm, load1: 18.1 })).toBe('busy')
+    expect(scanDecision({ ...calm, load1: 18 })).toBe('run')
   })
   it('is skipped while a heavy job (e2e, build, xcodebuild) runs', () => {
     expect(scanDecision({ ...calm, heavyJobs: 1 })).toBe('busy')

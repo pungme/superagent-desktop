@@ -223,7 +223,7 @@ describe('heavy gate: the settings apply live', () => {
     await Promise.resolve()
     expect(c).toBe('granted')
     expect(d).toBe('')
-    load = 30 // 1.7 ×: not busy (no latch here): no limit
+    load = 20 // 1.1 ×: not busy (no latch here): no limit
     gate.recheck()
     await Promise.resolve()
     expect(d).toBe('granted')

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  memoryTight,
   AGENT_LIMITS,
   LOAD_POLICY,
   agentRoom,
@@ -17,13 +18,13 @@ import {
 } from './load-policy'
 
 describe('load policy: the numbers', () => {
-  it('busy at 2.5 × cores, calm below 1.5 ×, overloaded at 4 ×', () => {
-    expect(LOAD_POLICY.busyRatio).toBe(2.5)
-    expect(LOAD_POLICY.calmRatio).toBe(1.5)
-    expect(overBusyLine({ load1: 44.9, cores: 18 })).toBe(false)
-    expect(overBusyLine({ load1: 45, cores: 18 })).toBe(true)
-    expect(isCalm({ load1: 26.9, cores: 18 })).toBe(true)
-    expect(isCalm({ load1: 27, cores: 18 })).toBe(false)
+  it('busy at 1.5 × cores, calm below 1 ×, overloaded at 3 ×', () => {
+    expect(LOAD_POLICY.busyRatio).toBe(1.5)
+    expect(LOAD_POLICY.calmRatio).toBe(1)
+    expect(overBusyLine({ load1: 26.9, cores: 18 })).toBe(false)
+    expect(overBusyLine({ load1: 27, cores: 18 })).toBe(true)
+    expect(isCalm({ load1: 17.9, cores: 18 })).toBe(true)
+    expect(isCalm({ load1: 18, cores: 18 })).toBe(false)
     expect(overBusyLine({ load1: 5, cores: 0 })).toBe(false) // unknown cores: never busy
   })
 
@@ -55,7 +56,7 @@ describe('load policy: the numbers', () => {
   })
 
   it('says its lines in words', () => {
-    expect(thresholdsText(18)).toBe('busy at load 45 (2.5 × 18 cores), calm again below 27')
+    expect(thresholdsText(18)).toBe('busy at load 27 (1.5 × 18 cores), calm again below 18')
   })
 })
 
@@ -63,13 +64,13 @@ describe('load policy: the busy latch', () => {
   it('turns on at the busy line, stays on until calm, does not flap in between', () => {
     const busy = createBusyLatch()
     const at = (l: number): boolean => busy({ load1: l, cores: 18 })
-    expect(at(30)).toBe(false) // rising, under 2.5 ×
-    expect(at(44)).toBe(false)
-    expect(at(46)).toBe(true)
-    expect(at(40)).toBe(true) // falling, still over 1.5 ×
+    expect(at(20)).toBe(false) // rising, under 1.5 ×
+    expect(at(26)).toBe(false)
     expect(at(28)).toBe(true)
-    expect(at(26)).toBe(false) // calm
-    expect(at(40)).toBe(false) // rising again: not busy until 45
+    expect(at(22)).toBe(true) // falling, still over 1 ×
+    expect(at(19)).toBe(true)
+    expect(at(17)).toBe(false) // calm
+    expect(at(22)).toBe(false) // rising again: not busy until 27
     expect(at(89)).toBe(true)
   })
 })
@@ -158,5 +159,14 @@ describe('crash storm', () => {
     expect(loadDuringCrashStorm(calm, 20)).toEqual(calm)
     expect(overBusyLine(loadDuringCrashStorm(calm, 95))).toBe(true)
     expect(loadDuringCrashStorm({ load1: 60, cores: 18 }, 95).load1).toBe(60)
+  })
+})
+
+describe('load policy: memory counts', () => {
+  it('tight memory is busy on its own', () => {
+    expect(memoryTight({ availableMb: 1500, pressure: 'normal' })).toBe(true)
+    expect(memoryTight({ availableMb: 9000, pressure: 'warn' })).toBe(true)
+    expect(memoryTight({ availableMb: 9000, pressure: 'normal' })).toBe(false)
+    expect(memoryTight(null)).toBe(false)
   })
 })

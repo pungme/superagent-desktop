@@ -10,7 +10,7 @@ import {
   type OutsideJob
 } from '../shared/conductor-load'
 import { crashReporterCpu, findHeavy, parsePs, type SimOwner } from '../shared/mac-procs'
-import { AGENT_LIMITS, agentRoom, createBusyLatch, loadDuringCrashStorm, type Room } from '../shared/load-policy'
+import { AGENT_LIMITS, agentRoom, createBusyLatch, memoryTight, loadDuringCrashStorm, type Room } from '../shared/load-policy'
 import { availableMbFromVmStat, pressureFromLevel, type MacMemory } from '../shared/mac-memory'
 
 /**
@@ -28,7 +28,10 @@ const CORES = availableParallelism?.() ?? cpus().length
  * calm. Test-only variables are stripped from a packaged build (harden.ts).
  */
 const latch = createBusyLatch()
-const latched = (s: LoadSample): LoadSample => ({ ...s, busy: latch(s) })
+const latched = (s: LoadSample): LoadSample => {
+  const byLoad = latch(s)
+  return { ...s, busy: byLoad || memoryTight(macMemory()) }
+}
 
 export function loadSample(): LoadSample {
   return latched(rawSample())

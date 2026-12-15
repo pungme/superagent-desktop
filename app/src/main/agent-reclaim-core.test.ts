@@ -215,3 +215,49 @@ describe('stopPids: the Conductor asks to stop processes', () => {
     expect(w.killed).toEqual([])
   })
 })
+
+describe('reclaim: test apps go when the turn ends', () => {
+  const electron = '/w/a/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron --remote-debugging-port=0'
+  const tsc = 'node /w/a/node_modules/.bin/tsc --noEmit'
+
+  async function turnEnds(w: ReturnType<typeof world>) {
+    await w.r.sample()
+    w.state.generating.add('A')
+    w.add(p(110, 100, 'zsh -c npx playwright test'), p(111, 110, electron), p(112, 111, 'Electron Helper (Renderer)'))
+    w.add(p(113, 100, tsc))
+    await w.r.sample()
+    w.state.generating.delete('A')
+    w.r.noteTurnEnd('A')
+  }
+
+  it('stops its Electron app and playwright run at once, keeps the rest for the idle rule, and spares B', async () => {
+    const w = world()
+    await turnEnds(w)
+    w.add(p(210, 200, electron))
+    await w.r.reclaimTestApps('A')
+    expect(w.pids()).not.toContain(111)
+    expect(w.pids()).not.toContain(112)
+    expect(w.pids()).toContain(113) // not a test app: the idle rule decides
+    expect(w.pids()).toContain(210) // another agent's
+    expect(w.pids()).toContain(104) // its own tool server
+  })
+
+  it('never while its turn runs or while it waits on a background task', async () => {
+    const w = world()
+    await turnEnds(w)
+    w.state.waiting.set('A', 1)
+    await w.r.reclaimTestApps('A')
+    expect(w.pids()).toContain(111)
+    w.state.waiting.delete('A')
+    w.state.generating.add('A')
+    await w.r.reclaimTestApps('A')
+    expect(w.pids()).toContain(111)
+  })
+
+  it('leaves its simulator alone (the hand-over rules own it)', async () => {
+    const w = world()
+    await turnEnds(w)
+    await w.r.reclaimTestApps('A')
+    expect(w.state.sims.get('A')).toBe(1)
+  })
+})

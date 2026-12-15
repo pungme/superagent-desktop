@@ -11,6 +11,7 @@ import {
   type Freed,
   type LeftoverKind,
   type Proc,
+  isTestApp,
   type ReclaimReason
 } from '../shared/agent-leftovers'
 
@@ -49,7 +50,7 @@ export interface ReclaimDeps {
   now?: () => number
   log?: (line: string) => void
   /** Something of this agent's was stopped (for the quiet chat note). */
-  onStopped?: (chatId: string, procs: Proc[], sims: number, reason: ReclaimReason | 'idle-sweep' | 'asked') => void
+  onStopped?: (chatId: string, procs: Proc[], sims: number, reason: ReclaimReason | 'turn-end' | 'idle-sweep' | 'asked') => void
 }
 
 export interface Held {
@@ -90,11 +91,15 @@ export function createReclaimer(deps: ReclaimDeps) {
   }
 
   /** Stop this agent's leftovers and shut its simulators. Returns what was freed. */
-  async function reclaim(chatId: string, reason: ReclaimReason): Promise<Freed> {
+  async function reclaim(
+    chatId: string,
+    reason: ReclaimReason | 'turn-end',
+    only?: (p: { args: string }) => boolean
+  ): Promise<Freed> {
     let live = await sample()
     // The agent's own backend is not ours to stop here (a Done agent can still be talked to): only
     // what it left. Stop what it still waits on? No: callers never ask while it waits (dueReason).
-    const first = reclaimTargets({ chatId, ledger, live, selfPid: deps.selfPid })
+    const first = reclaimTargets({ chatId, ledger, live, selfPid: deps.selfPid, only })
     for (const p of first) deps.kill(p.pid, 'SIGTERM')
     if (first.length) {
       await sleep(TERM_GRACE_MS)
@@ -109,7 +114,7 @@ export function createReclaimer(deps: ReclaimDeps) {
     last = live
     ledger.prune(chatId, live)
     let sims = 0
-    if (deps.ownsSims(chatId)) sims = await deps.shutSims(chatId).catch(() => 0)
+    if (!only && deps.ownsSims(chatId)) sims = await deps.shutSims(chatId).catch(() => 0)
     const f: Freed = { sims, procs: gone.length }
     if (f.sims || f.procs) {
       deps.onStopped?.(chatId, gone, sims, reason)
@@ -120,8 +125,20 @@ export function createReclaimer(deps: ReclaimDeps) {
         `reclaim ${chatId.slice(0, 8)} (${reason}): ${freedLine(f)}${gone.length ? ` [${gone.map((p) => `${p.pid} ${p.args.slice(0, 60)}`).join(' | ')}]` : ''}`
       )
     }
-    reclaimed.add(chatId)
+    if (!only) reclaimed.add(chatId)
     return f
+  }
+
+  /**
+   * Its turn ended a moment ago and it waits on nothing live: stop the test apps it started (Electron,
+   * Playwright's browsers, dev servers, watchers) now, not after the idle rule's 5 minutes. Never while
+   * a turn runs or it waits on a background task, an approval or a build slot. Simulators stay with
+   * their own rule (sim-handoff).
+   */
+  async function reclaimTestApps(chatId: string): Promise<Freed> {
+    if (deps.generating(chatId) || deps.waitingOn(chatId) > 0) return noFreed()
+    if (!ledger.of(chatId).some((e) => isTestApp(e.args))) return noFreed()
+    return reclaim(chatId, 'turn-end', (p) => isTestApp(p.args))
   }
 
   /** One look at every chat that may hold something: free those that are due. */
@@ -194,6 +211,7 @@ export function createReclaimer(deps: ReclaimDeps) {
 
   return {
     stopPids,
+    reclaimTestApps,
     sample,
     reclaim,
     tick,

@@ -16,6 +16,7 @@ import {
   type ProcRow
 } from '../shared/agent-processes'
 import { realpathSync } from 'fs'
+import { LOAD_POLICY } from '../shared/load-policy'
 import { tmpdir } from 'os'
 import { descendants } from '../shared/agent-leftovers'
 import { agentBus, agentPidsOf, listSessions } from './agent'
@@ -173,6 +174,9 @@ export function startReclaim(
     // Record what its turn started before anything can orphan it, then start the idle clock.
     void r.sample().catch(() => undefined)
     r.noteTurnEnd(chatId)
+    // Test apps (Electron, Playwright's browsers, dev servers) go a few seconds after the turn ends,
+    // unless the agent waits on something live; the rest keeps the idle rule.
+    setTimeout(() => void r.reclaimTestApps(chatId).catch(() => undefined), LOAD_POLICY.testAppGraceMs).unref?.()
   })
   agentBus.on('exit', ({ chatId }: { chatId?: string }) => {
     if (!chatId) return

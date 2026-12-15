@@ -167,13 +167,17 @@ export function reclaimTargets(input: {
   live: Proc[]
   selfPid: number
   keep?: ReadonlySet<number>
+  /** Only roots (and what they started) passing this: e.g. just the test apps. */
+  only?: (p: { args: string }) => boolean
 }): Proc[] {
   const { chatId, ledger, live, selfPid } = input
   const safe = protectedPids(live, selfPid)
   const mine = new Set(ledger.of(chatId).map(procKey))
   // A recorded root that is Superagent, an ancestor of it or the agent's plumbing is dropped with
   // everything under it: its tree holds other agents' processes.
-  const roots = live.filter((p) => mine.has(procKey(p)) && !safe.has(p.pid) && !isInfra(p.args))
+  const roots = live.filter(
+    (p) => mine.has(procKey(p)) && !safe.has(p.pid) && !isInfra(p.args) && (!input.only || input.only(p))
+  )
   const picked = new Map<number, Proc>()
   const add = (p: Proc): void => {
     if (safe.has(p.pid) || input.keep?.has(p.pid) || isInfra(p.args)) return
@@ -193,6 +197,12 @@ export function reclaimTargets(input: {
     return n
   }
   return [...picked.values()].sort((a, b) => depth(b) - depth(a))
+}
+
+/** What an agent's turn leaves that nobody needs once it ends: test apps, browsers, dev servers, watchers. */
+export function isTestApp(args: string): boolean {
+  const k = classify(args)
+  return k === 'electron' || k === 'playwright' || k === 'server' || k === 'watcher'
 }
 
 export type ReclaimReason = 'closed' | 'exited' | 'done' | 'idle'

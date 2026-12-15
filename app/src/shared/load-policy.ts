@@ -4,7 +4,8 @@
  * the build-slot queue (conductor-watch.ts) and the cleanup jobs (conductor-cleanup.ts).
  *
  * History: #129/#141 (2026-11-29) set "busy" at 1.5 × cores and 2 heavy jobs at once (1 while busy),
- * after six agents running tsc, vitest, Playwright and an iOS build at once took an 18-core Mac to
+ * (2026-12-15: busy lowered again to 1.5 × cores, calm below 1 ×, memory counts: at 2.5 × the gate woke up only at load 45
+ * while the Mac already crawled at 35.) after six agents running tsc, vitest, Playwright and an iOS build at once took an 18-core Mac to
  * load 89. That was far too careful: at load 4 on 18 cores two jobs ran while six waited up to 7
  * minutes, and the cards flashed "Waiting for a build slot" all day. Now (2026-11-30):
  *  - no slot count at all unless the Mac is busy: typechecks, tests, lint, installs, app builds and
@@ -22,11 +23,11 @@ import { memoryText, type MacMemory } from './mac-memory'
 
 export const LOAD_POLICY = {
   /** The Mac turns busy when the 1-minute load reaches this many times its cores. */
-  busyRatio: 2.5,
+  busyRatio: 1.5,
   /** …and is calm again only once it falls below this (held spawns start, waiting agents go on). */
-  calmRatio: 1.5,
+  calmRatio: 1,
   /** Over this the Mac is melting down: one heavy job at a time. */
-  overloadRatio: 4,
+  overloadRatio: 3,
   /** Under this the Mac is idle: nothing waits, not even a second Xcode build. */
   idleRatio: 1,
   /** Past a limit, on an idle Mac, one more job starts at most this often (the load lags). */
@@ -78,7 +79,7 @@ export const LOAD_POLICY = {
    * under contention the window, WindowServer and the person's own apps go first. It costs nothing on a
    * Mac with room: nice only orders who runs when cores are short.
    */
-  agentNice: 5,
+  agentNice: 10,
   /**
    * macOS's crash reporter (ReportCrash / ReportCrashService) using this much CPU (% of one core, summed)
    * means a crash storm: every crashing process costs it a second or more, and a test run that crashes
@@ -86,6 +87,18 @@ export const LOAD_POLICY = {
    * so agents and heavy jobs wait for it to drain instead of piling on more work.
    */
   crashReporterCpu: 50,
+  /**
+   * Memory counts as busy too (2026-12-15, "superagent should be better at managing resources"): the kernel says
+   * warn / critical, or less than this much can be handed out at once. Heavy jobs and new agents hold early,
+   * before the Mac swaps, not when the load is already 40+.
+   */
+  tightMemoryMb: 2048,
+  /**
+   * An agent's test apps (Electron, Playwright / headless Chrome, dev servers, watchers) it started are
+   * stopped this long after its turn ends, when it waits on nothing live (no background task, approval or
+   * build slot): they sat 5+ minutes (the idle rule) burning 60-140 % CPU each for a finished agent.
+   */
+  testAppGraceMs: 6_000,
   /** Kinds that never wait for a slot (and do not take one). */
   ungated: ['typecheck'] as readonly string[]
 } as const
@@ -152,14 +165,6 @@ export function agentRoom(input: {
       short: 'agent limit'
     }
   if (!input.holdBack) return { ok: true }
-  const busy = sample.busy ?? overBusyLine(sample)
-  if (busy)
-    return {
-      ok: false,
-      kind: 'busy',
-      why: `Mac busy: load ${Math.round(sample.load1)} on ${sample.cores} cores`,
-      short: 'Mac busy'
-    }
   const mem = input.memory
   if (mem) {
     // Real pressure only: the kernel says warn or critical, or what can be handed out at once is truly
@@ -176,6 +181,14 @@ export function agentRoom(input: {
         short: pressured ? 'memory pressure' : 'low memory'
       }
   }
+  const busy = sample.busy ?? overBusyLine(sample)
+  if (busy)
+    return {
+      ok: false,
+      kind: 'busy',
+      why: `Mac busy: load ${Math.round(sample.load1)} on ${sample.cores} cores`,
+      short: 'Mac busy'
+    }
   return { ok: true }
 }
 
@@ -188,6 +201,12 @@ export function crashStorm(reporterCpu: number): boolean {
 export function loadDuringCrashStorm(s: Load, reporterCpu: number): Load {
   if (!crashStorm(reporterCpu) || s.cores <= 0) return s
   return { ...s, load1: Math.max(s.load1, s.cores * LOAD_POLICY.busyRatio) }
+}
+
+/** The Mac is short of memory: pressure warn / critical, or little left to hand out. */
+export function memoryTight(mem: MacMemory | null | undefined): boolean {
+  if (!mem) return false
+  return mem.pressure === 'warn' || mem.pressure === 'critical' || mem.availableMb < LOAD_POLICY.tightMemoryMb
 }
 
 export interface Load {

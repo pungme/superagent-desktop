@@ -80,12 +80,12 @@ describe('slots', () => {
     expect(defaultSlots(24)).toBe(3)
     expect(defaultSlots(64)).toBe(7)
   })
-  it('busy from load ≥ 2.5 × cores; the limit applies while busy, 1 when overloaded (≥ 4 ×)', () => {
-    expect(loadHigh(44, 18)).toBe(false)
-    expect(loadHigh(45, 18)).toBe(true)
-    expect(slotsNow({ cores: 18, load1: 50 })).toBe(2)
+  it('busy from load ≥ 1.5 × cores; the limit applies while busy, 1 when overloaded (≥ 3 ×)', () => {
+    expect(loadHigh(26, 18)).toBe(false)
+    expect(loadHigh(27, 18)).toBe(true)
+    expect(slotsNow({ cores: 18, load1: 30 })).toBe(2)
     expect(slotsNow({ cores: 18, load1: 89 })).toBe(1) // the meltdown of 2026-11-29
-    expect(slotsNow({ cores: 18, load1: 50, setting: 3 })).toBe(3)
+    expect(slotsNow({ cores: 18, load1: 30, setting: 3 })).toBe(3)
     expect(slotsNow({ cores: 18, load1: 238, setting: 3 })).toBe(1)
   })
 })
@@ -133,7 +133,7 @@ describe('the two switches', () => {
     expect(parseGovernor({ maxAgents: 0 }).maxAgents).toBe(2)
     expect(DEFAULT_GOVERNOR.maxAgents).toBe(12)
     expect(governorNow(DEFAULT_GOVERNOR, 18, 4)).toEqual({ slots: Infinity, holdBack: false })
-    expect(governorNow(DEFAULT_GOVERNOR, 18, 40)).toEqual({ slots: Infinity, holdBack: false })
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 20)).toEqual({ slots: Infinity, holdBack: false })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 50)).toEqual({ slots: 2, holdBack: true })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 238)).toEqual({ slots: 1, holdBack: true })
     // The latch says busy on the way down from a peak.
