@@ -18,7 +18,7 @@ const CHECK = process.env.COLS_CHECK !== '0'
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 test.skip(!DATA, 'set COVE_PERF_DATA')
 
-type Edge = { what: string; icon?: number; label?: number }
+type Edge = { what: string; icon?: number; label?: number; bare?: number }
 
 /** Left x of each icon and label, relative to the sidebar. Labels are measured on their text. */
 const measure = (page: Page): Promise<Edge[]> =>
@@ -44,7 +44,7 @@ const measure = (page: Page): Promise<Edge[]> =>
       }
       return undefined
     }
-    const out: { what: string; icon?: number; label?: number }[] = []
+    const out: { what: string; icon?: number; label?: number; bare?: number }[] = []
     const ws = document.querySelector('[data-testid="workspace-switcher"]')
     if (ws)
       out.push({
@@ -61,10 +61,12 @@ const measure = (page: Page): Promise<Edge[]> =>
     for (const head of document.querySelectorAll('.sidebar-scroll .sidebar-group-head')) {
       const title = head.querySelector('.sidebar-group-title')
       if (!title) continue
+      const mark = head.querySelector('.sidebar-conductor-mark, .sidebar-head-mark')
+      // A header with no mark has no icon to make room for: its title starts on the icon column.
       out.push({
         what: `head:${title.textContent!.trim()}`,
-        icon: x(head.querySelector('.sidebar-conductor-mark, .sidebar-head-mark')),
-        label: textX(title)
+        icon: x(mark),
+        ...(mark ? { label: textX(title) } : { bare: textX(title) })
       })
     }
     const recent = document.querySelector('[data-testid="recent-row"]')
@@ -96,14 +98,19 @@ const measure = (page: Page): Promise<Edge[]> =>
     for (const more of document.querySelectorAll(
       '.sidebar .recents-more, .sidebar .sidebar-chats-more'
     ))
-      out.push({ what: `more:${more.textContent!.trim()}`, label: textX(more) })
+      // Under rows with icons it starts at their titles, under chat rows (no icon) at the icon column.
+      out.push({
+        what: `more:${more.textContent!.trim()}`,
+        ...(more.closest('.sidebar-favorites, .sidebar-recents')
+          ? { label: textX(more) }
+          : { bare: textX(more) })
+      })
     for (const chat of [
       ...document.querySelectorAll('.sidebar .sidebar-chat-row:not(.sidebar-conductor-row)')
     ].slice(0, 3)) {
       out.push({
         what: 'row:chat',
-        icon: x(chat.firstElementChild),
-        label: textX(chat.querySelector('.sidebar-item-name'))
+        bare: textX(chat.querySelector('.sidebar-item-name'))
       })
     }
     for (const project of [
@@ -139,7 +146,7 @@ test('real data: the sidebar keeps one icon column and one label column', async 
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(2000, 1000))
     for (const theme of ['light', 'dark'])
       for (const folded of [false, true])
         for (const w of [306, 220]) {
@@ -148,6 +155,7 @@ test('real data: the sidebar keeps one icon column and one label column', async 
               localStorage.setItem('cove.theme', t as string)
               localStorage.setItem('sidebar.recentsCollapsed', f ? '1' : '0')
               localStorage.setItem('cove.sidebarWidth', String(w))
+              localStorage.setItem('cove.sidebarCollapsed', '0')
             },
             [theme, folded, w] as const
           )
@@ -175,6 +183,13 @@ test('real data: the sidebar keeps one icon column and one label column', async 
           }
           const icons = edges.filter((e) => e.icon !== undefined)
           const labels = edges.filter((e) => e.label !== undefined)
+          // Rows and headers with no icon start on the icon column, not out on the label column.
+          const iconCol = Math.min(...icons.map((e) => e.icon!))
+          for (const e of edges.filter((e) => e.bare !== undefined))
+            if (Math.abs(e.bare! - iconCol) > 1)
+              failures.push(
+                `${tag}: ${e.what} (no icon) starts at ${e.bare}, icon column is ${iconCol}`
+              )
           const spread = (xs: number[]): number => Math.max(...xs) - Math.min(...xs)
           const iconSpread = spread(icons.map((e) => e.icon!))
           const labelSpread = spread(labels.map((e) => e.label!))

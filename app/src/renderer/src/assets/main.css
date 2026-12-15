@@ -22668,9 +22668,11 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   height: var(--sb-mark);
   margin: 0;
 }
+/* A header with no mark (Favorites, Chats, Projects) has no icon to make room for: its title starts
+   on the icon column, over the rows' icons, instead of hanging out on the label column. */
 .sidebar .sidebar-group-head .sidebar-group-title:first-child,
 .sidebar .sidebar-chats-toggle > .sidebar-group-title:first-child {
-  margin-left: var(--sb-slot);
+  margin-left: 0;
 }
 .sidebar .sidebar-chats-toggle > .sidebar-chats-caret,
 .sidebar .sidebar-chats-toggle > .sidebar-chats-count {
@@ -22685,7 +22687,8 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 }
 .sidebar .sidebar-pinned-shortcuts .pinned-section-label,
 .sidebar .sidebar-scroll .pinned-section-label {
-  padding-left: calc(var(--sb-pad) + var(--sb-slot));
+  /* Pinned and Splits: no mark either, so on the icon column like the other headers. */
+  padding-left: var(--sb-pad);
   padding-right: var(--sb-pad);
 }
 /* Recents and Pinned: the project's icon on the icon column, the title on the label column. */
@@ -22729,14 +22732,26 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .sidebar .recents-more,
 .sidebar .sidebar-chats-more {
   margin-left: 0;
+  padding-left: var(--sb-pad);
+}
+/* Under rows that have icons it starts where their titles do. */
+.sidebar .recents-more,
+.sidebar .sidebar-favorites .sidebar-chats-more {
   padding-left: calc(var(--sb-pad) + var(--sb-slot));
 }
 /* A chat row: its dot (or spinner) on the icon column, its title on the label column. */
-.sidebar .sidebar-chat-row > .sidebar-chat-dot:first-child {
-  margin-right: calc(var(--sb-slot) - 6px - var(--sb-gap));
+/* A chat row has no icon: its title starts on the icon column, and the unread dot or the spinner
+   hangs in the row's left padding instead of pushing the title across to the label column. */
+.sidebar .sidebar-chat-row:not(.sidebar-conductor-row) > .sidebar-chat-dot:first-child,
+.sidebar .sidebar-chat-row:not(.sidebar-conductor-row) > .chat-tree-spinner:first-child {
+  position: absolute;
+  left: calc((var(--sb-pad) - 6px) / 2);
+  top: 50%;
+  margin: -3px 0 0;
 }
-.sidebar .sidebar-chat-row > .chat-tree-spinner:first-child {
-  margin-right: calc(var(--sb-slot) - 8px - var(--sb-gap));
+.sidebar .sidebar-chat-row:not(.sidebar-conductor-row) > .chat-tree-spinner:first-child {
+  left: calc((var(--sb-pad) - 8px) / 2);
+  margin-top: -4px;
 }
 .sidebar .sidebar-conductor-row {
   padding-left: var(--sb-pad);
