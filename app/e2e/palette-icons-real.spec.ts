@@ -53,6 +53,23 @@ test('real data: ⌘K Conductor and agent rows show the project icon', async () 
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 90_000 })
     await expect(page.getByTestId('sidebar-conductor-row').first()).toBeVisible({ timeout: 30_000 })
+    // From another Space than the Conductors' projects: the window's tree then lacks them (the
+    // 2026-12-15 screenshot). PALI_SPACE=WePush switches there, quickly and several times.
+    if (process.env.PALI_SPACE) {
+      const ids = await page.evaluate(async (name) => {
+        const st = await window.cove.spacesList()
+        const all = st.spaces as { id: string; name: string }[]
+        return { to: all.find((x) => x.name === name)?.id, back: all.find((x) => x.name !== name)?.id }
+      }, process.env.PALI_SPACE)
+      expect(ids.to).toBeTruthy()
+      for (const id of [ids.back, ids.to, ids.back, ids.to])
+        await page.evaluate((i) => window.cove.spacesSwitch(i as string), id)
+      await page.waitForTimeout(800)
+      const inTree = await page.evaluate(
+        () => document.querySelectorAll('.sidebar-conductor-row, [data-testid="sidebar-conductor-row"]').length
+      )
+      console.log('conductor rows in sidebar after switch', inTree)
+    }
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0]?.webContents.send('menu:command-palette')
     })
@@ -69,6 +86,12 @@ test('real data: ⌘K Conductor and agent rows show the project icon', async () 
       }))
     )
     console.log(JSON.stringify(info, null, 1))
+    if (process.env.PALI_DEBUG) {
+      console.log(await page.evaluate(async () => {
+        const d = await window.cove.conductorDirectory()
+        return JSON.stringify(d.map((c) => [c.name, c.path, c.kind])) + document.querySelector('.cmdk-conductor .cmdk-ptile, [data-kind="conductor"] .cmdk-ptile')?.outerHTML.slice(0, 300)
+      }))
+    }
     if (OUT) {
       mkdirSync(OUT, { recursive: true })
       for (const dark of [false, true]) {

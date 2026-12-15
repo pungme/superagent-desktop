@@ -955,7 +955,12 @@ export function CommandPalette({
                     ) : kind === 'conductor' && item.conductor ? (
                       <ConductorRow c={item.conductor} ws={item.workspace} query={query} />
                     ) : kind === 'send' && item.send ? (
-                      <SendRow label={item.label} text={item.send.text} ws={item.workspace} />
+                      <SendRow
+                        label={item.label}
+                        text={item.send.text}
+                        ws={item.workspace}
+                        c={item.send.conductor}
+                      />
                     ) : (
                       <>
                         {item.workspace && <PaletteIcon ws={item.workspace} />}
@@ -1105,7 +1110,7 @@ function ConductorRow({
   const line = conductorLine(c)
   return (
     <>
-      <ConductorTile ws={ws} />
+      <ConductorTile ws={ws} c={c} />
       <span className="cmdk-item-label">
         <MatchText text={c.name} query={query} />
       </span>
@@ -1122,24 +1127,31 @@ function ConductorRow({
 function SendRow({
   label,
   text,
-  ws
+  ws,
+  c
 }: {
   label: string
   text: string
   ws?: Workspace
+  c?: PaletteConductor
 }): React.JSX.Element {
   return (
     <>
-      <ConductorTile ws={ws} />
+      <ConductorTile ws={ws} c={c} />
       <span className="cmdk-item-label">{label}</span>
       <span className="cmdk-send-text">{text.trim() ? `“${text.trim()}”` : 'Type a message'}</span>
     </>
   )
 }
 
-function ConductorTile({ ws }: { ws?: Workspace }): React.JSX.Element {
-  const icon = useProjectIcon(ws?.id ?? '', ws?.path ?? '', ws?.kind ?? 'folder')
-  return <ProjectTile icon={icon} kind={ws?.kind ?? ''} className="cmdk-ptile" />
+/** A Conductor's project tile. A project of another Space is not in the window's tree: the
+ *  directory's own path and kind draw its icon, never the generic folder. */
+function ConductorTile({ ws, c }: { ws?: Workspace; c?: PaletteConductor }): React.JSX.Element {
+  const id = ws?.id ?? c?.workspaceId ?? ''
+  const path = ws?.path ?? c?.path ?? ''
+  const kind = ws?.kind ?? c?.kind ?? ''
+  const icon = useProjectIcon(id, path, kind || 'folder')
+  return <ProjectTile icon={icon} kind={kind} className="cmdk-ptile" />
 }
 
 /** The Conductor's mark, as the sidebar draws it: a root with three agents branching off it. */

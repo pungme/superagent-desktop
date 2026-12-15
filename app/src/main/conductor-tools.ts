@@ -6856,8 +6856,8 @@ export function conductorOverview(): ConductorOverview[] {
 export function conductorDirectory(): PaletteConductor[] {
   const db = getDb()
   const rows = db
-    .prepare('SELECT id, name FROM workspaces WHERE conductorChatId IS NOT NULL')
-    .all() as { id: string; name: string }[]
+    .prepare('SELECT id, name, path, kind FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string; name: string; path: string; kind: string }[]
   const out: PaletteConductor[] = []
   for (const w of rows) {
     const info = getConductor(db, w.id)
@@ -6883,7 +6883,15 @@ export function conductorDirectory(): PaletteConductor[] {
         updatedAt: r.updatedAt
       }
     })
-    out.push({ workspaceId: w.id, name: w.name, mainChatId: info.chatId, counts, agents })
+    out.push({
+      workspaceId: w.id,
+      name: w.name,
+      mainChatId: info.chatId,
+      path: w.path,
+      kind: w.kind,
+      counts,
+      agents
+    })
   }
   return applyOrder(out, parseOrder(kvGet(ORDER_KEY)), (o) => o.workspaceId)
 }

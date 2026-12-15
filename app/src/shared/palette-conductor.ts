@@ -25,6 +25,12 @@ export interface PaletteConductor {
   workspaceId: string
   name: string
   mainChatId: string
+  /**
+   * The project's folder and kind, so its icon can be drawn for a project the window's tree does
+   * not hold (the window lists only the active Space; Conductors of every Space are searched).
+   */
+  path?: string
+  kind?: string
   /** Live agents per state (closed ones are not counted). */
   counts: Partial<Record<AgentState, number>>
   agents: PaletteAgent[]
