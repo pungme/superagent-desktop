@@ -42,6 +42,7 @@ async function launch(withProject: boolean): Promise<void> {
     localStorage.setItem('cove.onboarded', '1')
     localStorage.setItem('cove.connectionsOffered', '1')
   })
+  if (process.env.MIC_DARK) await win.evaluate(() => localStorage.setItem('cove.theme', 'dark'))
   await win.reload()
   await win.waitForSelector('.sidebar', { timeout: 20_000 })
 }
