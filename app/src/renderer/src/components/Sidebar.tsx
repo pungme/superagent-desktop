@@ -175,17 +175,6 @@ function hostOfUrl(url: string): string {
   }
 }
 
-/**
- * The branch chip, truncated in the row. On hover the SAME pill simply widens in
- * place to show the full name (max-width lifts, the row's name span gives way) —
- * no clone, no tooltip, nothing floating. A fixed-position "expansion" pinned
- * over the chip was tried and read as a popup: different background, a shadow,
- * and any misalignment showed both pills at once.
- */
-function BranchChip({ branch }: { branch: string }): React.JSX.Element {
-  return <span className="sidebar-item-branch">⎇ {branch}</span>
-}
-
 /** A simulator is attached to the project — shown at the row's right. */
 function PhoneIcon({ size = 14 }: { size?: number }): React.JSX.Element {
   return (
@@ -1184,25 +1173,9 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
         {unreadHere && !active && (
           <span className="sidebar-unread" title="Claude finished something you haven't read" />
         )}
-        {selfBranch && <BranchChip branch={selfBranch} />}
-        {/* Something to pull (behind upstream) and/or push (ahead), from the last
-            fetch — a quiet ↓/↑ badge so you know the branch has drifted. */}
-        {aheadBehind && aheadBehind.behind > 0 && (
-          <span
-            className="sidebar-item-git behind"
-            title={`${aheadBehind.behind} commit${aheadBehind.behind === 1 ? '' : 's'} to pull (behind upstream, as of last fetch)`}
-          >
-            ↓{aheadBehind.behind}
-          </span>
-        )}
-        {aheadBehind && aheadBehind.ahead > 0 && (
-          <span
-            className="sidebar-item-git ahead"
-            title={`${aheadBehind.ahead} commit${aheadBehind.ahead === 1 ? '' : 's'} to push (ahead of upstream)`}
-          >
-            ↑{aheadBehind.ahead}
-          </span>
-        )}
+        {/* No branch pill and no ↓/↑ counts on a project row ("lets not show the branch here
+            anymore", 2026-12-15): the name gets the width. The branch and what is to pull or push
+            are in the row's tooltip, and the branch rows under it still show theirs. */}
         {/* The project row is the root of its repos: its own caret folds them
             away, rather than a separate "N repos" row that stayed on screen
             under every project even when collapsed. Last on the row, after the

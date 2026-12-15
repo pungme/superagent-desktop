@@ -1390,53 +1390,6 @@ button {
   outline: none;
 }
 
-.sidebar-item-branch {
-  /* No fixed clamp: max-width 90px truncated "wepush-dev-env" in a row full of
-     empty space. Natural width when the row has room; when it doesn't, the
-     high shrink factor makes the CHIP give way (ellipsize) before the name. */
-  flex: 0 4 auto;
-  min-width: 48px;
-  font-size: 10px;
-  color: var(--text-tertiary);
-  background: var(--hover);
-  border-radius: 999px;
-  padding: 1px 7px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* Hovering the ROW un-clamps the pill so the whole branch shows in place — the
-   name span yields (it has min-width 0 + ellipsis). Same pill, just wider; no
-   floating clone. */
-.sidebar-item:hover .sidebar-item-branch {
-  max-width: none;
-}
-/* "Something to pull/push" badge next to the branch: ↓N behind (accent, the one
-   that matters), ↑N ahead (muted). Small and quiet — a status, not a button. */
-.sidebar-item-git {
-  flex: 0 0 auto;
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 999px;
-  font-variant-numeric: tabular-nums;
-}
-.sidebar-item-git.behind {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-}
-.sidebar-item-git.ahead {
-  color: var(--text-tertiary);
-  background: var(--hover);
-}
-
-/* The chip grown to full width on hover. Same pill metrics as
-   .sidebar-item-branch (font, padding, radius) and pinned to the chip's own
-   left/top, so it reads as the chip widening in place rather than a tooltip.
-   position:fixed escapes the sidebar's horizontal overflow clip; a soft shadow
-   lifts it clear of whatever it overlaps. */
-
 .routine-tree-run {
   flex: 0 0 auto;
   border: none;
@@ -14230,17 +14183,6 @@ button {
   display: none;
 }
 
-/* A project row too narrow for its name and its git details: the name wins,
-   and the branch chip and ↑/↓ counts step out (the name's tooltip has them). */
-.sidebar-item {
-  container-type: inline-size;
-}
-@container (max-width: 200px) {
-  .sidebar-item-branch,
-  .sidebar-item-git {
-    display: none;
-  }
-}
 
 /* Settings → Agents → Accounts: one list per agent, with an inline add form. */
 .settings-accounts {

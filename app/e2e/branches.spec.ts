@@ -150,14 +150,14 @@ test("the folder's own chat lives on the project row, not in the list", async ()
   // The project row IS the root conversation, and says which branch the folder
   // is on. Repeating it as a child of itself made the root look like just
   // another branch beneath it.
-  await expect(window.locator('.sidebar-item-branch', { hasText: 'main' }).first()).toBeVisible()
+  await expect(window.locator('.sidebar-item-branch')).toHaveCount(0)
   const listed = await shownBranches()
   expect(listed).not.toContain('main')
   // Everything in the list below is an extra.
   expect(listed.length).toBeGreaterThan(0)
 })
 
-test('a narrow sidebar keeps the project name whole and drops the branch chip', async () => {
+test('a narrow sidebar keeps the project name whole, with no branch chip', async () => {
   const row = window.locator('.sidebar-item:has-text("e2e-project")').first()
   const nameCut = (): Promise<boolean> =>
     row.locator('.sidebar-item-name').evaluate((el) => el.scrollWidth > el.clientWidth + 1)
@@ -168,11 +168,10 @@ test('a narrow sidebar keeps the project name whole and drops the branch chip', 
     )
   // Wide: the name and its branch both show.
   await setWidth(360)
-  await expect(row.locator('.sidebar-item-branch')).toBeVisible()
+  await expect(row.locator('.sidebar-item-branch')).toHaveCount(0)
   expect(await nameCut()).toBe(false)
   // Narrow: the name wins; the branch steps out (it's in the name's tooltip).
   await setWidth(200)
-  await expect(row.locator('.sidebar-item-branch')).toBeHidden()
   expect(await nameCut()).toBe(false)
   expect(await row.locator('.sidebar-item-name').getAttribute('title')).toContain('⎇ main')
   await window.evaluate(() => document.documentElement.style.removeProperty('--sidebar-width'))
@@ -217,7 +216,7 @@ test('every worktree git has is reachable in the sidebar — none hidden', async
     )
     .toBe(true)
   // And the folder's own branch is on the project row.
-  await expect(window.locator('.sidebar-item-branch', { hasText: 'main' }).first()).toBeVisible()
+  await expect(window.locator('.sidebar-item-branch')).toHaveCount(0)
 })
 
 test("a project's list folds away with the caret on its row, and stays folded", async () => {
