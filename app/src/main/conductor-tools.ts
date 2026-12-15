@@ -254,6 +254,7 @@ import {
   WAIT_TICK_MS,
   checkWaits,
   ciRunState,
+  buildOfCommit,
   noteWait,
   readWait,
   releaseFacts,
@@ -261,7 +262,7 @@ import {
   waitOverOf,
   type WaitDeps
 } from './conductor-waits'
-import { describeWait, type WaitFacts } from '../shared/agent-wait'
+import { buildCommitIn, describeWait, type WaitFacts } from '../shared/agent-wait'
 import { autoCloseDecision, autoCloseNote } from '../shared/conductor-autoclose'
 import {
   closeAskStanding,
@@ -2518,8 +2519,12 @@ async function waitFactsFor(chatId: string): Promise<WaitFacts | null> {
     w?.spec.kind === 'external' && w.spec.ci_run
       ? await ciRunState(w.spec.ci_run, getChat(chatId)?.cwd ?? ws?.path ?? undefined)
       : null
+  const sha =
+    w && (w.spec.kind === 'external' || w.spec.kind === 'other') ? buildCommitIn(w.spec.what) : null
+  const built = sha ? await buildOfCommit(projectRepos(ws?.path ?? null), sha) : null
   return {
     now: Date.now(),
+    builtIn: () => built,
     agent: (ref) => agentWhere(info.workspaceId, ref),
     desktopTags: rel.tags,
     testflight: rel.testflight,

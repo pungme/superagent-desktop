@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   SOFT_RECHECK_MS,
+  buildCommitIn,
   checkWait,
   desktopReleased,
   inferWait,
@@ -246,5 +247,33 @@ describe('a time wait keeps its date and zone', () => {
   it('no date: the first such time after it was said, never earlier that day', () => {
     expect(resolveUntil('09:09', 'the cron at 09:09 UTC', said)).toBe(Date.UTC(2026, 11, 15, 9, 9))
     expect(resolveUntil('18:00', 'the run at 18:00 UTC', said)).toBe(Date.UTC(2026, 11, 14, 18, 0))
+  })
+})
+
+describe('#268 (2026-12-15): "Xcode Cloud build of main 871de8d" stayed Waiting after a newer build shipped it', () => {
+  const text = 'Xcode Cloud build of main 871de8d'
+  it('reads the commit from the words', () => {
+    expect(buildCommitIn(text)).toBe('871de8d')
+    expect(buildCommitIn('Xcode Cloud TestFlight build of main 6dc03a0')).toBe('6dc03a0')
+    expect(buildCommitIn('Apple review of 8.6.3')).toBeNull()
+    expect(buildCommitIn('CI run of main 871de8d')).toBeNull()
+  })
+  it('is over once a TestFlight build contains the commit, whatever kind the agent filed it as', () => {
+    for (const spec of [
+      inferWait(text),
+      { kind: 'other' as const, what: text },
+      { kind: 'external' as const, what: text }
+    ]) {
+      const c = checkWait(spec, facts({ builtIn: () => ({ build: 583 }) }))
+      expect(c).toEqual({ status: 'met', what: 'TestFlight build 583 already contains 871de8d' })
+    }
+  })
+  it('can no longer happen as written once main moved on (a build of the tip carries it)', () => {
+    const c = checkWait(inferWait(text), facts({ builtIn: () => ({ newer: '1b19f41' }) }))
+    expect(c.status).toBe('stale')
+  })
+  it('stays open while it is the tip, and unknown when nothing can look', () => {
+    expect(checkWait(inferWait(text), facts({ builtIn: () => null })).status).toBe('open')
+    expect(checkWait(inferWait(text), facts()).status).toBe('unknown')
   })
 })

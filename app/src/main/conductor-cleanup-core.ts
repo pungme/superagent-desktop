@@ -333,7 +333,7 @@ export async function isMerged(wt: string): Promise<boolean | null> {
   const bases = new Set<string>()
   const rec = await recordedBase(wt)
   if (rec) bases.add(rec)
-  for (const b of ['main', 'master', 'origin/main', 'origin/master']) bases.add(b)
+  for (const b of ['main', 'master', 'origin/main', 'origin/master', 'origin/development']) bases.add(b)
   let known = false
   for (const b of bases) {
     if ((await git(wt, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) continue

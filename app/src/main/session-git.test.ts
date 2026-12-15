@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { execFileSync } from 'child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { cachedGit, forgetGit, freshGit, ownEdits, setGitUpdateHandler } from './session-git'
@@ -39,6 +39,40 @@ describe('session git cache', () => {
     const f = await freshGit(repo)
     expect(f.unmerged).toBe(1)
     expect(f.files).toEqual(['b.txt', 'c.txt'])
+  })
+  it('commits that only hold .preview/ pictures are not unmerged work (WD-534, 2026-12-15)', async () => {
+    mkdirSync(join(repo, '.preview'))
+    writeFileSync(join(repo, '.preview', 'SUMMARY.md'), 's\n')
+    git('add', '.')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'preview')
+    expect((await freshGit(repo)).unmerged).toBe(0)
+    writeFileSync(join(repo, 'b.txt'), 'b\n')
+    git('add', '.')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'b')
+    forgetGit()
+    expect((await freshGit(repo)).unmerged).toBe(2)
+  })
+  it('counts against origin/development when main is only the prod snapshot behind it (wepush-backend, 2026-12-15)', async () => {
+    const c = (m: string): string =>
+      git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', m)
+    const init = git('rev-parse', 'main').trim()
+    git('checkout', '-q', '-b', 'dev', 'main')
+    for (const f of ['d1.txt', 'd2.txt', 'd3.txt']) {
+      writeFileSync(join(repo, f), f)
+      git('add', '.')
+      c(f)
+    }
+    git('update-ref', 'refs/remotes/origin/development', 'HEAD')
+    git('branch', '-q', '-f', 'main', init)
+    git('checkout', '-q', '-B', 'work', 'refs/remotes/origin/development')
+    expect((await freshGit(repo)).unmerged).toBe(0) // all of it is development's, nothing of its own
+    writeFileSync(join(repo, 'own.txt'), 'own\n')
+    git('add', '.')
+    c('own')
+    forgetGit()
+    const f = await freshGit(repo)
+    expect(f.unmerged).toBe(1)
+    expect(f.files).toEqual(['own.txt'])
   })
   it('tells the windows only when something changed', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })

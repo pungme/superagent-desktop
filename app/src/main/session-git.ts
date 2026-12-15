@@ -246,9 +246,39 @@ interface Base {
   behind?: number
   /** Branch name without the remote, e.g. "main". */
   name: string
+  /**
+   * The project's integration branch for a branch cut from it (origin/development: main is the
+   * prod snapshot, work is cut from development). A commit on it is not the agent's own work, so
+   * the count leaves it out: wepush-backend read "227 commits not on main" for a branch 0-4
+   * commits off development (2026-12-15, #245 / #243 / #257 sat in Waiting and Stopped for it).
+   */
+  integrationRef?: string
+  /** origin/development's commit when the repository has one (looked at with the other refs). */
+  devOid?: string
 }
 
-async function findBase(cwd: string): Promise<Base | null> {
+const integrationFor = new Map<string, boolean>()
+
+async function findBase(cwd: string, headOid?: string): Promise<Base | null> {
+  const b = await findMainBase(cwd)
+  if (!b || !b.devOid) return b
+  // Only for a branch cut from development: it has far fewer commits of its own against it than
+  // against main (main and development may have diverged, wepush-backend: 791 and 273 apart).
+  const dk = `${headOid ?? ''}|${b.key}|${b.devOid}`
+  let cut = headOid ? integrationFor.get(dk) : undefined
+  if (cut === undefined) {
+    const [vsMain, vsDev] = await Promise.all([
+      git(cwd, ['rev-list', '--count', 'HEAD', '--not', b.ref]),
+      git(cwd, ['rev-list', '--count', 'HEAD', '--not', 'origin/development'])
+    ])
+    if (vsMain === null || vsDev === null) return b
+    cut = Number(vsDev) < Number(vsMain)
+    if (headOid) keep(integrationFor, dk, cut)
+  }
+  return cut ? { ...b, integrationRef: 'origin/development', key: `${b.key}:${b.devOid}` } : b
+}
+
+async function findMainBase(cwd: string): Promise<Base | null> {
   const refs = await git(cwd, [
     'for-each-ref',
     '--format=%(refname) %(objectname) %(symref)',
@@ -256,7 +286,8 @@ async function findBase(cwd: string): Promise<Base | null> {
     'refs/heads/master',
     'refs/remotes/origin/main',
     'refs/remotes/origin/master',
-    'refs/remotes/origin/HEAD'
+    'refs/remotes/origin/HEAD',
+    'refs/remotes/origin/development'
   ])
   if (refs === null) return null
   const have = new Set<string>()
@@ -274,6 +305,7 @@ async function findBase(cwd: string): Promise<Base | null> {
   }
   const exists = (n: string): boolean =>
     have.has(`refs/heads/${n}`) || have.has(`refs/remotes/origin/${n}`)
+  const devOid = oid.get('refs/remotes/origin/development')
   const name =
     head && exists(head) ? head : exists('main') ? 'main' : exists('master') ? 'master' : null
   if (!name) return null
@@ -301,10 +333,11 @@ async function findBase(cwd: string): Promise<Base | null> {
       localRef,
       remoteRef,
       behind: behind || 0,
-      name
+      name,
+      devOid
     }
   }
-  return { ref: (remoteRef ?? localRef)!, key, localRef, remoteRef, name }
+  return { ref: (remoteRef ?? localRef)!, key, localRef, remoteRef, name, devOid }
 }
 
 /**
@@ -345,7 +378,7 @@ async function countUnmerged(
     if (out === null) seen.gaveUp = true
     return out
   }
-  const not = [b.localRef, b.remoteRef].filter((x): x is string => !!x)
+  const not = [b.localRef, b.remoteRef, b.integrationRef].filter((x): x is string => !!x)
   const listed = await git(cwd, ['rev-list', '--no-merges', 'HEAD', '--not', ...not])
   if (listed === null) return null
   const unmerged = new Set(listed.split('\n').filter(Boolean))
@@ -364,6 +397,11 @@ async function countUnmerged(
   // Squash merges: the whole branch is in the base as one commit, or its content is.
   const mb = (await git(cwd, ['merge-base', b.ref, 'HEAD']))?.trim()
   if (mb) {
+    // Only screenshots and notes in .preview/ and .superagent/ are off main: no work of its own.
+    const names = await git(cwd, ['diff', '--name-only', '-z', mb, 'HEAD'])
+    const files = names?.split('\0').filter(Boolean) ?? []
+    if (files.length > 0 && files.every((f) => /^(?:\.preview|\.superagent)\//.test(f)))
+      return { unmerged: 0, landedAdjusted: [] }
     if (touched.length && touched.length <= MAX_PATHS) {
       const differs = await git(cwd, ['diff', '--name-only', b.ref, 'HEAD', '--', ...touched])
       if (differs !== null) {
@@ -412,14 +450,14 @@ async function read(cwd: string): Promise<GitFacts> {
       dirty.push(path.split('\t')[0])
     } else if (line.startsWith('? ')) dirty.push(line.slice(2))
   }
-  const [base, commonDir] = await Promise.all([findBase(cwd), commonDirOf(cwd)])
+  const [base, commonDir] = await Promise.all([findBase(cwd, headOid && headOid !== '(initial)' ? headOid : undefined), commonDirOf(cwd)])
   if (!base) return { branch }
   if (base.remoteRef && commonDir) fetchSoon(commonDir, cwd)
   const countKey =
     headOid && headOid !== '(initial)' ? `${commonDir}|${headOid}|${base.ref}|${base.key}` : ''
   let known = countKey ? counts.get(countKey) : undefined
   if (!known) {
-    const diff = await git(cwd, ['diff', '--name-only', `${base.ref}...HEAD`])
+    const diff = await git(cwd, ['diff', '--name-only', `${base.integrationRef ?? base.ref}...HEAD`])
     const committedNow = (diff ?? '').split('\n').filter(Boolean)
     const seen = { gaveUp: false }
     known = {
@@ -502,6 +540,7 @@ export function forgetGit(cwd?: string): void {
     touched.clear()
     counts.clear()
     aheadBehind.clear()
+    integrationFor.clear()
   }
 }
 

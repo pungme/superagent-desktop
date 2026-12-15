@@ -89,7 +89,8 @@ function git(
   )
 }
 
-const BASES = ['main', 'master', 'origin/main', 'origin/master']
+// origin/development: work of a project whose main is the prod snapshot is cut from it (wepush).
+const BASES = ['main', 'master', 'origin/main', 'origin/master', 'origin/development']
 
 async function basesOf(path: string): Promise<string[]> {
   const out: string[] = []
@@ -102,11 +103,33 @@ async function basesOf(path: string): Promise<string[]> {
   return out
 }
 
+/** Pictures and notes agents keep beside their work; never product work (2026-12-15). */
+export const BOOKKEEPING_PATHS = /^(?:\.preview|\.superagent)\//
+
+/**
+ * Does the branch differ from main ONLY in `.preview/` and `.superagent/` files (screenshots, summary,
+ * user-flow notes)? Then no work of its own is left: 2026-12-15, WD-534 / #243 / #249 were "Not
+ * finished: unmerged work" and "Waiting" for days, the person asked "this is done?" four times, and
+ * what sat off main was their preview pictures.
+ */
+export async function bookkeepingOnly(path: string): Promise<boolean> {
+  for (const b of await basesOf(path)) {
+    const mb = (await git(path, ['merge-base', b, 'HEAD'])).out.trim()
+    if (!mb) continue
+    const d = await git(path, ['diff', '--name-only', '-z', mb, 'HEAD'])
+    if (d.code !== 0) continue
+    const files = d.out.split('\0').filter(Boolean)
+    if (files.length > 0 && files.every((f) => BOOKKEEPING_PATHS.test(f))) return true
+  }
+  return false
+}
+
 /**
  * Is everything this branch changed already in main, even when main got it by a squash merge or a
  * rebase? Merging the branch into main would change nothing: the merge's tree IS main's tree.
  */
 export async function contentOnMain(path: string): Promise<boolean> {
+  if (await bookkeepingOnly(path)) return true
   for (const b of await basesOf(path)) {
     const want = await git(path, ['rev-parse', `${b}^{tree}`])
     const got = await git(path, ['merge-tree', '--write-tree', '--no-messages', b, 'HEAD'])

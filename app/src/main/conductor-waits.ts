@@ -233,6 +233,38 @@ export async function releaseFacts(
   return entry
 }
 
+/**
+ * A build of a commit of main, from the project's repos: the TestFlight build commit that holds
+ * `sha` when there is one; else the tip's short id when main moved past `sha` (Xcode Cloud builds
+ * the tip, so a build of `sha` alone never comes); null while `sha` is the tip.
+ */
+export async function buildOfCommit(
+  repos: string[],
+  sha: string
+): Promise<{ build: number } | { newer: string } | null> {
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) return null
+  for (const repo of repos) {
+    if ((await run('git', ['-C', repo, 'cat-file', '-e', `${sha}^{commit}`])) === null) continue
+    for (const base of ['origin/main', 'main']) {
+      const tf = await run('git', ['-C', repo, 'log', base, '-1', '--format=%H%x09%s', '--grep=for TestFlight'])
+      if (tf == null) continue
+      const m = /^(\w+)\t.*\bbuild (\d+) for TestFlight/i.exec(tf.trim())
+      if (m && (await run('git', ['-C', repo, 'merge-base', '--is-ancestor', sha, m[1]])) !== null)
+        return { build: Number(m[2]) }
+      break
+    }
+    for (const base of ['origin/main', 'main']) {
+      const tip = (await run('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', base]))?.trim()
+      if (!tip) continue
+      const full = (await run('git', ['-C', repo, 'rev-parse', sha]))?.trim()
+      if (full && full !== tip && (await run('git', ['-C', repo, 'merge-base', '--is-ancestor', full, tip])) !== null)
+        return { newer: tip.slice(0, 7) }
+      break
+    }
+  }
+  return null
+}
+
 const ciCache = new Map<string, { at: number; state: 'running' | 'success' | 'failure' | null }>()
 /** A GitHub Actions run's state through `gh` (absent on most Macs: then unknown). */
 export async function ciRunState(

@@ -195,6 +195,23 @@ export interface WaitFacts {
   installed: string | null
   /** A CI run's state, when it can be asked. */
   ciRun?: (id: string) => 'running' | 'success' | 'failure' | null
+  /**
+   * A build of a commit of main: `build` when a TestFlight build commit contains it, `newer` (the
+   * tip's short id) when main moved on and the build now carries the newer commit (a build of
+   * that exact commit may never exist: Xcode Cloud builds the tip), null while it is the tip.
+   */
+  builtIn?: (sha: string) => { build: number } | { newer: string } | null
+}
+
+/**
+ * The commit of main a wait on an iOS build names: "Xcode Cloud build of main 871de8d",
+ * "TestFlight build of commit 871de8d". Null when the words name none (2026-12-15: #268 sat in
+ * Waiting on such a build long after a newer build had shipped it; nothing could check it).
+ */
+export function buildCommitIn(text: string): string | null {
+  if (!/\b(?:xcode cloud|testflight)\b/i.test(text)) return null
+  const m = /\b(?:main|commit|head|of)\s+([0-9a-f]{7,40})\b/i.exec(text)
+  return m ? m[1].toLowerCase() : null
 }
 
 export type WaitCheck =
@@ -205,6 +222,19 @@ export type WaitCheck =
   | { status: 'stale'; what: string }
   /** Nothing here can check it (free text, Apple review): re-asked after a while. */
   | { status: 'unknown' }
+
+/** A wait on a build of a commit of main: over when a build holds it, stale once main moved on. */
+function buildWait(text: string, f: WaitFacts): WaitCheck | null {
+  const sha = buildCommitIn(text)
+  if (!sha || !f.builtIn) return null
+  const b = f.builtIn(sha)
+  if (!b) return { status: 'open' }
+  if ('build' in b) return { status: 'met', what: `TestFlight build ${b.build} already contains ${sha}` }
+  return {
+    status: 'stale',
+    what: `main moved on to ${b.newer}, so the build now carries ${sha} inside the newer one (no build of ${sha} alone is coming)`
+  }
+}
 
 /** Is this wait over? */
 export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
@@ -243,6 +273,8 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
       return have === false ? { status: 'open' } : { status: 'unknown' }
     }
     case 'external': {
+      const built = buildWait(w.what, f)
+      if (built) return built
       if (!w.ci_run || !f.ciRun) return { status: 'unknown' }
       const s = f.ciRun(w.ci_run)
       if (s === 'success' || s === 'failure')
@@ -254,8 +286,9 @@ export function checkWait(w: WaitSpec, f: WaitFacts): WaitCheck {
       if (at == null) return { status: 'unknown' }
       return f.now >= at ? { status: 'met', what: `it is past ${w.until}` } : { status: 'open' }
     }
-    case 'other':
-      return { status: 'unknown' }
+    case 'other': {
+      return buildWait(w.what, f) ?? { status: 'unknown' }
+    }
   }
 }
 

@@ -686,6 +686,20 @@ export const JUDGEMENT_PROMPT = [
     'running") is read again in THIS turn (the done check, the agent\'s log, git, the page itself) and the answer carries the ' +
     'result of that look. The state block\'s STALE WAITS and the clock beat anything you remember or an agent said earlier. ' +
     'Never repeat a "waiting on X" you did not re-check.',
+  'Check it yourself, never hedge, never ask for a step already ordered (2026-12-15: the person pushed four times for one release: ' +
+    '"and resubmit them", "fucking hell all the small fixes just merge to main and resubmit", "this as well?", "and why is it in ' +
+    'waiting?"; Main wrote "I haven\'t re-checked git for each one just now", said a fix "is in the resubmit" before any build ' +
+    'existed, and asked "Should I release a beta?" right after "we need this fix"). (1) A line like "I haven\'t checked" or ' +
+    '"I didn\'t re-check" never goes to the person: the check is yours and costs one tool call (conductor_check on_main / release, ' +
+    'git log on the repo, conductor_verify); run it in this turn, then state the result and how you looked, in a few words. ' +
+    '(2) "X is in build/submission N" is true only after a check shows N contains X\'s commit; until then say "on main, not in ' +
+    'a build yet" and name what produces the build. (3) What the person already ordered, once or twice, in their own words ' +
+    '(merge, resubmit, release a beta, "we need this") is done now, with no ask block and no "should I": ask only for a step they ' +
+    'never named. An order that covers a group ("all the small iOS and Android fixes") means list them from git yourself and ' +
+    'do them all in one go. (4) "Why is it waiting?" is a request to fix the card, not to explain it: read its why (and STALE ' +
+    'WAITS), then do the thing that clears it (tell the agent, conductor_mark_session done when verified, conductor_tidy) and ' +
+    'answer in ONE line with the new state; an agent whose work is on main and whose only wait is a build someone else makes ' +
+    'is Done or Ready to check, never Waiting. (5) Status answers are at most three short sentences.',
   'Act first, then one line (2026-12-11: after "i said this so many times", "what the fuck?" the replies explained). When the ' +
     'person is angry, repeats themselves or says "again", do what they asked in this same turn (start, send, merge-ready, ' +
     'check), apply every saved decision of theirs instead of asking again, and answer in ONE line of what you did and what ' +

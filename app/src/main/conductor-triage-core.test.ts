@@ -29,7 +29,7 @@ vi.mock('./store', () => ({
 vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
 
 import { type Deps } from './conductor-cleanup-core'
-import { contentOnMain, triageAgents } from './conductor-triage-core'
+import { bookkeepingOnly, contentOnMain, triageAgents } from './conductor-triage-core'
 import type { TriageItem } from '../shared/conductor-triage'
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -120,6 +120,20 @@ describe('commits that look unmerged', () => {
     const r = (await run([a.id]))[a.id]
     expect(r.verdict).toBe('clear')
     expect(git(proj, 'branch', '--list', 'rescue/*').trim()).toBe('')
+  })
+
+  it('only .preview/ and .superagent/ files off main is no work of its own (WD-534, 2026-12-15)', async () => {
+    const a = agent('pictures')
+    mkdirSync(join(a.wt, '.preview'))
+    writeFileSync(join(a.wt, '.preview', 'SUMMARY.md'), 'shots\n')
+    commit(a.wt, 'preview pictures')
+    expect(await bookkeepingOnly(a.wt)).toBe(true)
+    expect(await contentOnMain(a.wt)).toBe(true)
+    // one product file beside them is work again
+    writeFileSync(join(a.wt, 'real.txt'), 'x\n')
+    commit(a.wt, 'code')
+    expect(await bookkeepingOnly(a.wt)).toBe(false)
+    expect(await contentOnMain(a.wt)).toBe(false)
   })
 
   it('a truly unmerged branch is saved on a rescue branch first, then asked about in plain words', async () => {
