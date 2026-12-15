@@ -130,6 +130,12 @@ interface AgentSession {
    * turn finishes where it started and the agent restarts on this account right after.
    */
   moveAfterTurn?: string
+  /**
+   * Its window let go of it mid-turn (the chat's view went away: a workspace switch, a project
+   * closed, any UI change). The turn runs on, owned by main like a phone-run chat, and the process
+   * stops once it ends, unless a window shows the chat again first (agent:start adopts it).
+   */
+  releasedWhy?: string
   /** The account this run is on (its CLAUDE_CONFIG_DIR / token / CODEX_HOME). */
   accountId?: string
   provider?: AgentProvider
@@ -206,6 +212,7 @@ export function listSessions(): AgentSessionInfo[] {
  */
 function adoptSession(session: AgentSession, owner: WebContents): void {
   session.owner = owner
+  session.releasedWhy = undefined
   watchOwner(owner)
   const init = session.lastInit
   if (init) {
@@ -675,6 +682,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       }
       const o = session?.owner
       if (o && !o.isDestroyed()) o.send(`agent:event:${id}`, event)
+      // A turn its window let go of has ended and no window took it back: now it may stop.
+      if (event?.type === 'result') {
+        const s = sessions.get(id)
+        if (s?.releasedWhy && !s.owner && !s.inTurn)
+          setTimeout(() => {
+            const now = sessions.get(id)
+            if (now?.releasedWhy && !now.owner && !now.inTurn)
+              stopAgent(id, `${now.releasedWhy}, after its turn ended`)
+          }, 0)
+      }
     },
     stderr(text) {
       const refused = authFailureFrom(text)
@@ -1529,6 +1546,25 @@ export function stopAgent(id: string, why = 'unspecified', opts: { quiet?: boole
   }
 }
 
+/**
+ * A chat's view went away (any UI action: switching workspace, project or view). A UI change must
+ * never stop a running turn (2026-12-15, "switch workspace cause the other agent in another
+ * workspace to stop", "this should never happen"): mid-turn the agent is handed to main, which
+ * keeps it running and saving like a chat no window has open, and stops it when the turn ends.
+ * Idle, it stops now, as before.
+ */
+export function releaseAgent(id: string, why = 'unspecified'): void {
+  const session = sessions.get(id)
+  if (!session) return
+  if (!session.inTurn) {
+    stopAgent(id, why)
+    return
+  }
+  agentLog('release', id, `chat=${session.chatId ?? '-'} why=${why} (turn running: kept)`)
+  session.owner = null
+  session.releasedWhy = why
+}
+
 export function killAllAgents(): void {
   for (const id of [...sessions.keys()]) stopAgent(id, 'the app is quitting')
 }
@@ -1619,6 +1655,9 @@ export function registerAgentIpc(): void {
   })
   ipcMain.on('agent:stop', (_e, id: string, why?: string) =>
     stopAgent(id, `window: ${why ?? 'unspecified'}`)
+  )
+  ipcMain.on('agent:release', (_e, id: string, why?: string) =>
+    releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
   ipcMain.handle('agent:hard-interrupt', (_e, id: string) => hardInterruptAgent(id))
 }

@@ -5323,6 +5323,17 @@ export const EasyChat = memo(function EasyChat({
     handleEventRef.current = handleEvent
   }, [handleEvent])
 
+  // True while this view is going away for good. Declared before the agent's effect, so on unmount
+  // its cleanup runs first and the agent's cleanup can tell "the view closed" (hand a running turn
+  // to main: agentRelease) from "the agent restarts" (a model or provider change: agentStop).
+  const unmountingRef = useRef(false)
+  useEffect(() => {
+    unmountingRef.current = false
+    return () => {
+      unmountingRef.current = true
+    }
+  }, [])
+
   useEffect(() => {
     // Dormant: nothing to start. wake() clears the flag and bumps resetKey, which
     // re-runs this effect to do the actual spawn.
@@ -5498,8 +5509,13 @@ export const EasyChat = memo(function EasyChat({
       offUser?.()
       offStderr?.()
       offExit?.()
-      if (agentIdRef.current)
-        window.cove.agentStop(agentIdRef.current, 'chat view restarting or closing')
+      if (agentIdRef.current) {
+        // No UI change may stop a running turn: a view that goes away hands its agent to main,
+        // which lets the turn finish (and save) and stops it after. A restart stops it now.
+        if (unmountingRef.current && window.cove.agentRelease)
+          window.cove.agentRelease(agentIdRef.current, 'chat view closed')
+        else window.cove.agentStop(agentIdRef.current, 'chat view restarting')
+      }
     }
     // model and provider are dependencies on purpose: changing either must restart the
     // agent or the picker silently does nothing to the conversation you are in. Model

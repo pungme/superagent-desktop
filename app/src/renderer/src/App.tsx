@@ -204,6 +204,9 @@ function App(): React.JSX.Element {
   const startRoutinesListener = useStore((s) => s.startRoutinesListener)
   const startGuardrailListener = useStore((s) => s.startGuardrailListener)
   const allWorkspaces = tree.flatMap((g) => g.workspaces)
+  // Projects of the other workspaces: an opened one stays mounted (hidden) through a switch, so its
+  // agents keep running and switching back shows it at once instead of rebuilding it.
+  const parked = useStore((s) => s.parked)
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('general')
   const [connectionsOffered, setConnectionsOffered] = useState(
     () => localStorage.getItem('cove.connectionsOffered') === '1'
@@ -471,7 +474,7 @@ function App(): React.JSX.Element {
     }
   }, [])
   const openedWorkspaces = opened
-    .map((id) => allWorkspaces.find((w) => w.id === id))
+    .map((id) => allWorkspaces.find((w) => w.id === id) ?? parked.find((w) => w.id === id))
     .filter((w): w is (typeof allWorkspaces)[number] => Boolean(w))
   const chatsOpen0 = useStore((s) => s.overlay === 'chats')
   const homeInSplit = !!homeWs && !!split?.tiles.some((t) => t.ws === homeWs.id)

@@ -13,7 +13,7 @@ import {
   withoutTile
 } from './lib/split'
 import { useEffect } from 'react'
-import type { TreeGroup, Routine, Chat, GuardrailAsk } from '../../preload'
+import type { TreeGroup, Routine, Chat, GuardrailAsk, Workspace } from '../../preload'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
 import { inWorktree, worktreeProject } from '../../shared/worktree-path'
@@ -314,6 +314,14 @@ export interface TodoItem {
 
 interface CoveState {
   tree: TreeGroup[]
+  /**
+   * The projects of the other workspaces (Spaces). Not in the sidebar, but the ones the window has
+   * open stay mounted, hidden, through a switch (App), with their chat lists kept (refreshChats):
+   * unmounting a chat view stops its agent, and a switch used to stop every agent it left behind.
+   */
+  parked: Workspace[]
+  /** The workspace (Space) on screen; each remembers the project it was on. */
+  space: string | null
   activeWorkspaceId: string | null
   /**
    * Split view (lib/split.ts): the conversations on screen together, or null
@@ -884,6 +892,8 @@ function sameData(a: unknown, b: unknown): boolean {
 
 export const useStore = create<CoveState>((set, get) => ({
   tree: [],
+  parked: [],
+  space: null,
   activeWorkspaceId: null,
   splits: initialSplits,
   // Restored for real once the projects are known (refresh → focusTile), so the
@@ -1258,17 +1268,29 @@ export const useStore = create<CoveState>((set, get) => ({
   },
 
   refresh: async () => {
-    const fresh = await window.cove.storeTree()
+    const [fresh, parkedNow] = await Promise.all([
+      window.cove.storeTree(),
+      window.cove.storeParked?.().catch(() => null) ?? Promise.resolve(null)
+    ])
     // The same projects again (an event came, nothing changed): keep the old object, so nothing
     // that reads the tree draws again. A new array on every event kept the whole window re-rendering.
     const tree = sameData(get().tree, fresh) ? get().tree : fresh
-    if (tree !== get().tree) set({ tree })
+    // In one set with the tree: a frame with the new tree and the old parked list would unmount
+    // the projects the switch just left.
+    const parked = sameData(get().parked, parkedNow?.workspaces ?? [])
+      ? get().parked
+      : (parkedNow?.workspaces ?? [])
+    const space = parkedNow?.space ?? null
+    if (tree !== get().tree || parked !== get().parked || space !== get().space)
+      set({ tree, parked, space })
     const active = get().activeWorkspaceId
     const allIds = tree.flatMap((g) => g.workspaces.map((w) => w.id))
     if (!active || !allIds.includes(active)) {
-      // Land where you left off, falling back to the first project.
+      // Land where you left off in this workspace, else where you last were, else the first project.
+      const mine = space ? localStorage.getItem(`activeWorkspace:${space}`) : null
       const saved = localStorage.getItem('activeWorkspace')
-      set({ activeWorkspaceId: saved && allIds.includes(saved) ? saved : (allIds[0] ?? null) })
+      const back = [mine, saved].find((id) => id && allIds.includes(id))
+      set({ activeWorkspaceId: back ?? allIds[0] ?? null })
     }
     await get().refreshChats()
     // The split you were in comes back with its windows, once the projects and
@@ -1293,8 +1315,15 @@ export const useStore = create<CoveState>((set, get) => ({
     const byWs: Record<string, Chat[]> = {}
     for (const c of all) (byWs[c.workspaceId] ??= []).push(c)
     set((s) => {
+      // The chat list holds the workspace on screen only. A project of another workspace keeps the
+      // list it had, so its views (and their agents) stay mounted while it is out of sight.
+      for (const w of s.parked) if (!byWs[w.id] && s.chats[w.id]?.length) byWs[w.id] = s.chats[w.id]
       // Nothing changed in the list: no new `chats` / `activeChatId` objects, no redraw.
-      if (sameData(s.chats, byWs) && Object.entries(byWs).every(([w, l]) => l.some((c) => c.id === s.activeChatId[w]))) return s
+      if (
+        sameData(s.chats, byWs) &&
+        Object.entries(byWs).every(([w, l]) => l.some((c) => c.id === s.activeChatId[w]))
+      )
+        return s
       const active = { ...s.activeChatId }
       for (const [wsId, list] of Object.entries(byWs)) {
         // Keep the open conversation selected. Failing that, the one that was
@@ -1325,6 +1354,9 @@ export const useStore = create<CoveState>((set, get) => ({
 
   setActive: (id) => {
     localStorage.setItem('activeWorkspace', id)
+    const space = get().space
+    if (space && get().tree.some((g) => g.workspaces.some((w) => w.id === id)))
+      localStorage.setItem(`activeWorkspace:${space}`, id)
     // Showing a workspace MEANS leaving whatever is covering it. Computer,
     // Chats, Dashboard, Skills, Routines and Settings all cover the workspace
     // entirely, so activating one underneath a surface changes nothing you can
@@ -1618,24 +1650,32 @@ export const useStore = create<CoveState>((set, get) => ({
       // chats whenever anything changes, so deleting your only chat recreated it
       // instantly and delete looked like it had done nothing. Clicking the
       // project row opens one when you actually want it.
-      set((s) => ({
-        chats: { ...s.chats, [workspaceId]: list },
-        activeChatId: {
-          ...s.activeChatId,
-          [workspaceId]:
-            // `||`, not `??`: removeChat writes '' when it deletes the last
-            // chat, and ?? kept that empty string — so the replacement chat was
-            // created and then never selected, leaving the pane on "Starting…"
-            // with no way back.
-            s.activeChatId[workspaceId] ||
-            // Prefer the chat that was on screen last run, if it still exists.
-            (() => {
-              if (list.length === 0) return ''
-              const saved = localStorage.getItem(`activeChat:${workspaceId}`)
-              return saved && list.some((c) => c.id === saved) ? saved : list[list.length - 1].id
-            })()
+      set((s) => {
+        // The same list again (every project row reads its chats when it mounts, 34 of them at a
+        // workspace switch): keep the objects, or each read redraws everything that reads chats.
+        if (sameData(s.chats[workspaceId], list) && s.activeChatId[workspaceId]) return s
+        // chat:list answers for the workspace on screen only: a project of another workspace keeps
+        // the list it had, or its views (and their agents) would be unmounted while it is hidden.
+        if (s.parked.some((w) => w.id === workspaceId) && s.chats[workspaceId]?.length) return s
+        return {
+          chats: { ...s.chats, [workspaceId]: list },
+          activeChatId: {
+            ...s.activeChatId,
+            [workspaceId]:
+              // `||`, not `??`: removeChat writes '' when it deletes the last
+              // chat, and ?? kept that empty string — so the replacement chat was
+              // created and then never selected, leaving the pane on "Starting…"
+              // with no way back.
+              s.activeChatId[workspaceId] ||
+              // Prefer the chat that was on screen last run, if it still exists.
+              (() => {
+                if (list.length === 0) return ''
+                const saved = localStorage.getItem(`activeChat:${workspaceId}`)
+                return saved && list.some((c) => c.id === saved) ? saved : list[list.length - 1].id
+              })()
+          }
         }
-      }))
+      })
       return list
     })()
     chatLoadInflight.set(workspaceId, run)

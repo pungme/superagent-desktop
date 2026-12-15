@@ -296,13 +296,15 @@ export function CommandPalette({
   }, [directory])
   const mainChats = useMemo(() => new Map(directory.map((c) => [c.mainChatId, c])), [directory])
 
-  const allChats = useMemo(
-    () =>
-      Object.entries(chats).flatMap(([workspaceId, list]) =>
-        list.map((c) => ({ ...c, workspaceId }))
-      ),
-    [chats]
-  )
+  // The chat list also keeps the open projects of other workspaces (mounted, hidden); the palette
+  // lists the workspace on screen, as before.
+  const parked = useStore((s) => s.parked)
+  const allChats = useMemo(() => {
+    const away = new Set(parked.map((w) => w.id))
+    return Object.entries(chats).flatMap(([workspaceId, list]) =>
+      away.has(workspaceId) ? [] : list.map((c) => ({ ...c, workspaceId }))
+    )
+  }, [chats, parked])
 
   const projectNames = useMemo(() => {
     const m = new Map<string, string>()

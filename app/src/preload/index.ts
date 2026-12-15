@@ -924,6 +924,8 @@ export interface CoveApi {
   updateNotes: (version: string) => Promise<string | null>
 
   storeTree: () => Promise<TreeGroup[]>
+  /** The projects of the other workspaces (Spaces), and the id of the one on screen. */
+  storeParked: () => Promise<{ space: string; workspaces: Workspace[] }>
   /** The person's workspaces (Spaces): work, hobby… Only the active one's projects are shown. */
   spacesList: () => Promise<SpacesState>
   /** The icon each workspace wears, by id (shared/space-icon.ts). */
@@ -1956,6 +1958,8 @@ export interface CoveApi {
   ) => Promise<{ mediaType: string; data: string } | null>
   agentInterrupt: (id: string) => void
   agentStop: (id: string, why?: string) => void
+  /** The chat's view went away: a running turn goes on in main and the agent stops after it. */
+  agentRelease: (id: string, why?: string) => void
   /** This chat came on screen or left it (main never puts an agent on screen to sleep). */
   agentOnScreen: (chatId: string, shown: boolean) => void
   onAgentEvent: (id: string, cb: (event: Record<string, unknown>) => void) => () => void
@@ -2291,6 +2295,7 @@ const cove: CoveApi = {
     ipcRenderer.invoke('logins:offer-answer', offerId, action, scope),
 
   storeTree: () => ipcRenderer.invoke('store:tree'),
+  storeParked: () => ipcRenderer.invoke('store:parked'),
   spacesList: () => ipcRenderer.invoke('spaces:list'),
   spacesIcons: () => ipcRenderer.invoke('spaces:icons'),
   spacesCreate: (name, andSwitch) => ipcRenderer.invoke('spaces:create', name, andSwitch),
@@ -2810,6 +2815,7 @@ const cove: CoveApi = {
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),
+  agentRelease: (id, why) => ipcRenderer.send('agent:release', id, why),
   agentOnScreen: (chatId, shown) => ipcRenderer.send('agent:on-screen', chatId, shown),
   onAgentEvent: (id, cb) =>
     subscribe(`agent:event:${id}`, (event) => cb(event as Record<string, unknown>)),

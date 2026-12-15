@@ -2604,6 +2604,18 @@ export async function registerStoreIpc(): Promise<void> {
     return spacesState()
   }
   ipcMain.handle('spaces:list', () => spacesState())
+  // The projects of the OTHER Spaces. The window keeps the ones it has open mounted (hidden) through
+  // a switch: unmounting a chat view stops its agent, so a switch used to stop every agent of the
+  // workspace left behind and rebuild its views on the way back.
+  ipcMain.handle('store:parked', () => {
+    const shown = new Set(getTree().flatMap((g) => g.workspaces.map((w) => w.id)))
+    return {
+      space: activeSpaceId(),
+      workspaces: getFullTree()
+        .flatMap((g) => g.workspaces)
+        .filter((w) => !shown.has(w.id))
+    }
+  })
   ipcMain.handle('spaces:create', (_e, name: string, andSwitch?: boolean) => {
     const id = createSpace(String(name ?? ''))
     if (andSwitch) setActiveSpace(id)
@@ -2886,10 +2898,14 @@ function registerStoreIpcTail(): void {
     else kvDel(nowKey(String(chatId)))
     return true
   })
+  // The same columns, in the same order, as chat:list: the window compares the two answers to
+  // keep its objects when nothing changed, and a missing column made every project row's read and
+  // every full read replace each other (34 redraws of the whole sidebar at a workspace switch).
   ipcMain.handle('chat:listAll', () =>
     db
       .prepare(
-        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, conductorParentId,
+        `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt,
+                ticketNumber, conductorParentId, conductorClosedAt,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
          FROM chats
