@@ -1230,3 +1230,5 @@ closed (`dictation.cancel`) when the session ends: the button, the talk shortcut
 (the error line with Open System Settings stays; typing still works) or the dot closing. Audio stays on the Mac. Nothing
 here grants permissions; every action still goes through computer-use's gate, review pause and Stop paths.
 Tests `shared/voice-session.test.ts`; e2e `e2e/dot-voice.spec.ts` (stand-in engine and agent, fake microphone, SHOTS=<dir>).
+
+- **Computer use pauses (2026-12-15)**: the wait after an action is `pauseAfter(kind, quiet)` in computer-timing.ts (type/fill 250, plain key and scroll 300, everything that can open a window 450; quiet steps of `computer_do` less, and the batch waits the rest once before it looks); `open_app` waits for the app to be in front (`waitForFront`), not 900 ms. Numbers and the local-model / Haiku evaluation: `.superagent/computer-speed/REPORT.md`; opt-in bench `computer-bench.test.ts` (COMPUTER_BENCH=1).

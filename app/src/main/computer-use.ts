@@ -39,7 +39,16 @@ import {
   type OverlayColor,
   type OverlaySpec
 } from '../shared/computer-overlay'
-import { WATCH_SIZE, addPhase, noteSettled, phase, ringLead, settleScreen } from './computer-timing'
+import {
+  WATCH_SIZE,
+  addPhase,
+  noteSettled,
+  pauseAfter,
+  phase,
+  ringLead,
+  settleScreen,
+  type PauseKind
+} from './computer-timing'
 import type { AgentImage } from './agent-backend'
 import {
   appFrom,
@@ -2298,10 +2307,14 @@ async function grabWatch(): Promise<Uint8Array | null> {
  * 1.5 s, and say whether it moved at all. Without a picture to compare it
  * waits a short fixed time. Replaces a fixed 450 ms sleep.
  */
-export async function settleAfterAction(owner: string): Promise<{ changed: boolean }> {
+export async function settleAfterAction(
+  owner: string,
+  kind: PauseKind = 'click',
+  quiet = false
+): Promise<{ changed: boolean }> {
   if (!settleDetectOn()) {
     const t = Date.now()
-    await settle()
+    await settle(pauseAfter(kind, quiet))
     addPhase('settle', Date.now() - t)
     return { changed: true }
   }

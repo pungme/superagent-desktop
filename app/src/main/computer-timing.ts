@@ -178,3 +178,88 @@ export function ringLead(lastRingAt: number | undefined, now: number): number {
     ? RING_LEAD_FOLLOWING_MS
     : RING_LEAD_FIRST_MS
 }
+
+// --- how long to let an action show ------------------------------------------
+
+/** What was done, for how long the app is given to answer before the next thing. */
+export type PauseKind = 'click' | 'scroll' | 'type' | 'key' | 'chord' | 'press' | 'fill' | 'menu'
+
+/** Before 2026-12-15 every action waited this long, whatever it was. */
+export const FULL_PAUSE_MS = 450
+
+/**
+ * The wait after an action. Measured on real apps (T1, 2026-12-14): a typed character
+ * shows in 30-45 ms, a folder opens in ~140 ms and a Save sheet in ~260 ms. So what only
+ * puts text into the field in front needs little; what can open a window, sheet or menu
+ * (a click, a press, a menu item, a shortcut with a modifier, Return) keeps the full wait.
+ *
+ * `quiet` is a step inside a batch (computer_do): no picture follows it, the keys and
+ * events of the next step queue behind it in the app's own order, and the batch waits
+ * the full time once, before it looks. Only steps that cannot open anything are cut
+ * further there.
+ */
+export function pauseAfter(kind: PauseKind, quiet: boolean): number {
+  switch (kind) {
+    case 'type':
+      return quiet ? 100 : 250
+    case 'fill':
+      return quiet ? 100 : 250
+    case 'scroll':
+      return quiet ? 150 : 300
+    case 'key':
+      // Letters, arrows, Tab, Delete: text and caret moves, no Return, Escape or chords.
+      return quiet ? 200 : 300
+    default:
+      return FULL_PAUSE_MS
+  }
+}
+
+/** A key or combination that only edits text or moves the caret: no window can come of it. */
+export function isPlainKey(keys: string): boolean {
+  const parts = keys.trim().toLowerCase().split('+')
+  const name = parts[parts.length - 1]
+  const mods = parts.slice(0, -1)
+  if (mods.some((m) => m !== 'shift')) return false
+  return !/^(return|enter|esc|escape|space|f\d{1,2})$/.test(name)
+}
+
+export function keyPauseKind(keys: string): PauseKind {
+  return isPlainKey(keys) ? 'key' : 'chord'
+}
+
+/**
+ * Wait until `frontIs` says the app asked for is in front, then a short grace for its
+ * window to be drawn. Replaces a fixed 900 ms after "open": an app already running is
+ * in front within ~100 ms, a cold start is waited for rather than guessed at.
+ * Returns how long it took and whether the app was seen in front.
+ */
+export const OPEN_GRACE_MS = 350
+export const OPEN_POLL_MS = 60
+export const OPEN_CAP_MS = 2500
+
+export async function waitForFront(
+  frontIs: () => Promise<boolean>,
+  sleep: (ms: number) => Promise<void>,
+  now: () => number = Date.now
+): Promise<{ ms: number; seen: boolean }> {
+  const start = now()
+  // The loop is bounded by looks as well as by time, so a clock that does not move cannot spin it.
+  const maxLooks = Math.ceil(OPEN_CAP_MS / OPEN_POLL_MS)
+  for (let i = 0; i < maxLooks; i++) {
+    let yes = false
+    try {
+      yes = await frontIs()
+    } catch {
+      yes = false
+    }
+    if (yes) {
+      await sleep(OPEN_GRACE_MS)
+      return { ms: now() - start, seen: true }
+    }
+    if (now() - start >= OPEN_CAP_MS) break
+    await sleep(OPEN_POLL_MS)
+  }
+  // Never seen in front (it may be behind a launcher, or lsappinfo failed): the old fixed wait.
+  await sleep(900)
+  return { ms: now() - start, seen: false }
+}

@@ -36,7 +36,9 @@ const state = vi.hoisted(() => ({
   relaunched: false,
   sealed: false,
   frontApp: null as { id: string; name: string } | null,
-  frontFails: false
+  frontFails: false,
+  settles: [] as string[],
+  pauses: [] as number[]
 }))
 vi.mock('./computer-use', () => ({
   computerUseEnabled: () => state.enabled,
@@ -62,8 +64,13 @@ vi.mock('./computer-use', () => ({
   act: async (_owner: string, action: unknown) => {
     state.acted.push(action)
   },
-  settle: async () => undefined,
-  settleAfterAction: async () => ({ changed: state.screenChanged }),
+  settle: async (ms?: number) => {
+    state.pauses.push(ms ?? 450)
+  },
+  settleAfterAction: async (_o: string, kind?: string, quiet?: boolean) => {
+    state.settles.push(`${kind}${quiet ? ':quiet' : ''}`)
+    return { changed: state.screenChanged }
+  },
   armSettle: async () => undefined,
   touchConsent: () => undefined,
   readUi: async () => state.ui,
@@ -182,6 +189,8 @@ beforeEach(() => {
     wrote: null,
     whileAsked: null,
     toGrant: [],
+    settles: [],
+    pauses: [],
     requested: [],
     after: 'ready',
     relaunched: false,
@@ -624,6 +633,29 @@ describe("the agent's tools for using the Mac", () => {
         then: 'screenshot'
       })
       expect(shot.content.some((p) => p.type === 'image')).toBe(true)
+    })
+  })
+
+  it('a batch waits only as long as each step needs, and the full time once before it looks', async () => {
+    state.consent = true
+    await withClient(async (c) => {
+      await call(c, 'computer_do', {
+        steps: [
+          { do: 'key', keys: 'cmd+n' },
+          { do: 'type', text: 'hello' },
+          { do: 'key', keys: 'tab' },
+          { do: 'fill', index: 2, name: 'Name', text: 'x' }
+        ]
+      })
+      // The chord keeps its full wait; text and plain keys are told they are quiet.
+      expect(state.settles).toEqual(['chord:quiet', 'type:quiet', 'key:quiet'])
+      // fill's own pause, then the last step's remaining time (full - quiet) before the look.
+      expect(state.pauses).toEqual([100, 150])
+      state.settles = []
+      state.pauses = []
+      // Not in a batch: the single tools use the full table.
+      await call(c, 'computer_type', { text: 'hi' })
+      expect(state.settles).toEqual(['type'])
     })
   })
 

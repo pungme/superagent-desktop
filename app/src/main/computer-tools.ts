@@ -53,7 +53,7 @@ import {
 import { hooksIntact, requestApproval } from './hooks'
 import { canShowPause, pauseAlwaysAsk, loadPauseSettings, reviewPause } from './computer-pause'
 import { noteComputer, noteTiming } from './computer-log'
-import { timedStep } from './computer-timing'
+import { addPhase, keyPauseKind, pauseAfter, timedStep, waitForFront, type PauseKind } from './computer-timing'
 import { within } from './promise-timeout'
 import {
   appCaution,
@@ -120,6 +120,8 @@ const said_ = (text: string): Result => ({ content: [{ type: 'text', text }] })
  */
 interface StepOpts {
   quiet?: boolean
+  /** What kind of action it is, for how long it is given to show (pauseAfter). */
+  kind?: PauseKind
   risky?: () => void
   picture?: boolean
 }
@@ -526,7 +528,15 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       }
       await act(owner, action)
       note(said)
-      await settleAfterAction(owner)
+      await settleAfterAction(
+        owner,
+        action.type === 'key'
+          ? keyPauseKind(action.keys)
+          : action.type === 'type' || action.type === 'scroll'
+            ? action.type
+            : 'click',
+        !!opts.quiet
+      )
       return opts.quiet ? said_(said) : await look(said)
     } catch (e) {
       return refused(e)
@@ -803,7 +813,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       const before = opts.picture ? null : await snapshot()
       await doIt()
       note(said)
-      await settle()
+      await settle(pauseAfter(opts.kind ?? 'press', !!opts.quiet))
       if (opts.quiet) return said_(said)
       // The controls that changed, in words: no picture unless one was asked for.
       if (!opts.picture) {
@@ -850,7 +860,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             `Press "${name}"`,
             () => pressControl(owner, index, name),
             `Pressed "${name}".`,
-            opts
+            { ...opts, kind: 'press' }
           )
     // The Paste menu item pressed by its number is Edit > Paste: the same question.
     if (!PASTE_LABEL.test(name.trim())) return press()
@@ -892,7 +902,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
           `Put this in "${name}": ${shownText(text)}`,
           () => fillControl(owner, index, name, text),
           `Filled "${name}".`,
-          opts
+          { ...opts, kind: 'fill' }
         )
 
   server.registerTool(
@@ -935,7 +945,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             `Pick ${clean}`,
             () => pickMenu(owner, clean),
             `Picked ${clean}.`,
-            opts
+            { ...opts, kind: 'menu' }
           )
     // Edit > Paste is ⌘V by another road.
     if (!PASTE_LABEL.test(item)) return pick()
@@ -1047,6 +1057,7 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       if (no) return failed(no)
       const before = then === 'screenshot' || then === 'none' ? null : await snapshot()
       const done: string[] = []
+      let lastKind: PauseKind | undefined
       const rest = (from: number): string =>
         from < steps.length ? ` Steps ${from + 1}–${steps.length} were not done.` : ''
       for (let i = 0; i < steps.length; i++) {
@@ -1068,6 +1079,12 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
             `Stopped at ${n}: ${said} Done so far: ${done.join(' ') || 'nothing'}${rest(i)}`
           )
         done.push(said)
+        lastKind =
+          step.do === 'key'
+            ? keyPauseKind(step.keys.trim())
+            : step.do === 'open_app' || step.do === 'wait'
+              ? undefined
+              : step.do
         // A step that had to be asked about was something the batch should not
         // run on past: look before the rest.
         if (asked && i < steps.length - 1) {
@@ -1080,6 +1097,9 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
       const summary = `Done, ${steps.length} step${steps.length === 1 ? '' : 's'}: ${done.join(' ')}`
       note(`Did ${steps.length} step${steps.length === 1 ? '' : 's'} in one go`)
       if (then === 'none') return said_(summary)
+      // The steps inside the batch waited only as long as the next one needed; what the
+      // last one did gets its full time to show before the batch looks.
+      if (lastKind) await settle(Math.max(0, pauseAfter(lastKind, false) - pauseAfter(lastKind, true)))
       try {
         if (then === 'screenshot') return await look(summary)
         const after = await snapshot()
@@ -1394,7 +1414,12 @@ export function registerComputerTools(outer: McpServer, ctx: ComputerContext): v
     if (opened) return failed(`Could not open "${name}": ${opened.slice(0, 200)}`)
     note(`Opened ${name}`)
     touchConsent(owner)
-    await settle(900)
+    // Until it is in front (and has drawn), not a guessed 900 ms.
+    const shown = await waitForFront(
+      async () => (await frontApp())?.id === which.id,
+      (ms) => settle(ms)
+    )
+    addPhase('settle', shown.ms)
     try {
       return quiet ? said_(`Opened ${name}.`) : await look(`Opened ${name}.`)
     } catch (e) {

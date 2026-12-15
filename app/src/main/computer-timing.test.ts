@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FULL_PAUSE_MS,
   RING_LEAD_FIRST_MS,
   RING_LEAD_FOLLOWING_MS,
   addPhase,
   changedShare,
+  isPlainKey,
+  keyPauseKind,
   median,
+  pauseAfter,
   ringLead,
   settleScreen,
-  timedStep
+  timedStep,
+  waitForFront
 } from './computer-timing'
 
 const frame = (v: number, n = 480 * 300): Uint8Array => new Uint8Array(n * 4).fill(v)
@@ -114,5 +119,64 @@ describe('step timing', () => {
   it('takes medians', () => {
     expect(median([5, 1, 3])).toBe(3)
     expect(median([])).toBe(0)
+  })
+})
+
+describe('how long an action is given to show', () => {
+  it('keeps the full wait for anything that can open a window, sheet or menu', () => {
+    for (const k of ['click', 'press', 'menu', 'chord'] as const) {
+      expect(pauseAfter(k, false)).toBe(FULL_PAUSE_MS)
+      expect(pauseAfter(k, true)).toBe(FULL_PAUSE_MS)
+    }
+  })
+  it('gives text going into a field less, and less again inside a batch', () => {
+    expect(pauseAfter('type', false)).toBeLessThan(FULL_PAUSE_MS)
+    expect(pauseAfter('type', true)).toBeLessThan(pauseAfter('type', false))
+    expect(pauseAfter('fill', true)).toBeLessThan(pauseAfter('fill', false))
+    expect(pauseAfter('key', true)).toBeLessThan(pauseAfter('key', false))
+  })
+  it('tells a plain key from one that opens something', () => {
+    for (const k of ['a', 'tab', 'shift+tab', 'shift+right', 'delete', 'left'])
+      expect(keyPauseKind(k)).toBe('key')
+    for (const k of ['cmd+s', 'ctrl+a', 'alt+tab', 'return', 'escape', 'space', 'cmd+shift+n', 'f5'])
+      expect(keyPauseKind(k)).toBe('chord')
+    expect(isPlainKey('shift+a')).toBe(true)
+  })
+})
+
+describe('waiting for an opened app to be in front', () => {
+  const clock = () => {
+    let t = 0
+    return { now: () => t, sleep: async (ms: number) => void (t += ms) }
+  }
+  it('is done a grace after it is seen, not 900 ms after it was asked for', async () => {
+    const c = clock()
+    let looks = 0
+    const r = await waitForFront(async () => ++looks >= 2, c.sleep, c.now)
+    expect(r.seen).toBe(true)
+    expect(r.ms).toBeLessThan(900)
+  })
+  it('waits out a slow start, longer than the old fixed wait', async () => {
+    const c = clock()
+    const r = await waitForFront(async () => c.now() >= 1400, c.sleep, c.now)
+    expect(r.seen).toBe(true)
+    expect(r.ms).toBeGreaterThanOrEqual(1400)
+  })
+  it('falls back to the old wait when it is never seen, and a failing look is not a yes', async () => {
+    const c = clock()
+    const r = await waitForFront(
+      async () => {
+        throw new Error('lsappinfo failed')
+      },
+      c.sleep,
+      c.now
+    )
+    expect(r.seen).toBe(false)
+  })
+  it('cannot spin on a clock that does not move', async () => {
+    let looks = 0
+    const r = await waitForFront(async () => (looks++, false), async () => undefined, () => 0)
+    expect(r.seen).toBe(false)
+    expect(looks).toBeLessThan(100)
   })
 })
