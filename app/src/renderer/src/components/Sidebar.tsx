@@ -57,6 +57,7 @@ import {
 import { applyOrder } from '../../../shared/conductor-order'
 import { FAV_SHOWN } from '../../../shared/favorites'
 import { favoriteChats } from '../lib/favorites-list'
+import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
 import '../assets/favorites.css'
@@ -2214,8 +2215,14 @@ function FavoritesSection(): React.JSX.Element | null {
                 background={(busy[c.id]?.background ?? 0) > 0}
                 doing={busy[c.id]?.doing}
                 unread={Boolean(unread[c.id]) || movedSinceSeen(c)}
-                onOpen={() => {
-                  if (!project) {
+                onOpen={async () => {
+                  // A chat of another workspace's project: switch to that workspace first
+                  // (as ⌘K does), or setActive finds no such project and nothing opens.
+                  if (!project) await revealWorkspace(c.workspaceId)
+                  const inTree = useStore
+                    .getState()
+                    .tree.some((g) => g.workspaces.some((w) => w.id === c.workspaceId))
+                  if (!inTree) {
                     selectChat(c.workspaceId, c.id)
                     window.dispatchEvent(new CustomEvent('cove:open-chats'))
                     return
