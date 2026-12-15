@@ -818,3 +818,15 @@ html.fl-resizing .fl-card {
 .fl-card .fl-box input {
   padding-left: 4px;
 }
+.fl-dcomp .field-mic,
+.fl-box .field-mic {
+  color: #8e8e93;
+}
+.fl-box .field-mic:hover:not(:disabled),
+.fl-dcomp .field-mic:hover:not(:disabled) {
+  color: #1d1d1f;
+}
+.fl-box .field-mic.recording,
+.fl-dcomp .field-mic.recording {
+  color: #fff;
+}

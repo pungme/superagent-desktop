@@ -1,3 +1,4 @@
+import { FieldMic } from './FieldMic'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../state'
 import { openConductor } from '../lib/open-conductor'
@@ -325,6 +326,7 @@ export function StartAsk({
         />
         <div className="ss-ask-foot">
           <span className="ss-ask-note">{note}</span>
+          <FieldMic field={() => box.current} setValue={setText} />
           <button
             type="submit"
             className="ss-send"

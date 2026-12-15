@@ -1,3 +1,4 @@
+import { FieldMic } from './FieldMic'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { composerKey, type CardImage } from '../lib/card-composer'
 import './card-composer.css'
@@ -170,6 +171,7 @@ export const CardComposer = memo(function CardComposer({
             e.stopPropagation()
           }}
         />
+        <FieldMic field={() => ref.current} setValue={setDraft} />
         <button
           className="cc-send"
           aria-label="Send"

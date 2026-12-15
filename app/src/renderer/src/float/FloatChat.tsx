@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CARD_W, DRAWER_W, type FloatCommand, type FloatState } from '../../../shared/float-chat'
 import { ProviderLogo } from '../components/ProviderLogo'
+import { FieldMic } from '../components/FieldMic'
 import './float.css'
 
 /**
@@ -375,6 +376,7 @@ export function FloatChat(): React.JSX.Element {
               }
             }}
           />
+          <FieldMic field={() => inputRef.current} setValue={setDraft} />
           <span className="fl-esc" title="Make it small again">
             esc
           </span>
@@ -441,6 +443,7 @@ export function FloatChat(): React.JSX.Element {
               }
             }}
           />
+          <FieldMic field={() => fullInputRef.current} setValue={setDraft} />
           <button
             className={`fl-go ${draft.trim() ? 'ready' : ''}`}
             aria-label="Send"
