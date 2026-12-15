@@ -145,8 +145,14 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
 /** Panes whose current document has fired its load event (or failed). */
 const docLoaded = new Set<string>()
 
+/** How long after the document is ready a page may keep loading before the toolbar calls it loaded. */
+const READY_GRACE_MS = 2500
+
 function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void): void {
+  let timer: ReturnType<typeof setTimeout> | undefined
   const done = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = undefined
     docLoaded.add(id)
     emit()
   }
@@ -154,10 +160,26 @@ function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void):
   wc.on('did-fail-load', (_e, _c, _d, _u, isMainFrame) => {
     if (isMainFrame) done()
   })
-  wc.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) docLoaded.delete(id)
+  // A stalled image, stylesheet or frame blocks the load event for good; the
+  // page is usable once its document is ready, so give the rest a short grace.
+  wc.on('dom-ready', () => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = undefined
+      if (!wc.isDestroyed() && wc.isLoading()) done()
+    }, READY_GRACE_MS)
   })
-  wc.once('destroyed', () => docLoaded.delete(id))
+  wc.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) {
+      docLoaded.delete(id)
+      if (timer) clearTimeout(timer)
+      timer = undefined
+    }
+  })
+  wc.once('destroyed', () => {
+    if (timer) clearTimeout(timer)
+    docLoaded.delete(id)
+  })
 }
 
 /** Report navigation on a pane, whether or not anything is showing it. */
