@@ -90,7 +90,7 @@ test('real data: Recents replaces the Activity switch', async () => {
       await more.click()
     }
     // Fold it: rows go, the count shows, it is remembered across a reload, and it opens again.
-    const toggle = section.locator('.recents-toggle')
+    const toggle = section.locator('.sidebar-chats-toggle')
     const total = await rows.count()
     await toggle.click()
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')

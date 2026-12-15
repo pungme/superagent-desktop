@@ -2710,22 +2710,26 @@ function RecentsSection(): React.JSX.Element | null {
   if (all.length === 0) return null
   const shown = more ? all : all.slice(0, RECENTS_SHOWN)
   return (
-    <div className="sidebar-recents" data-testid="sidebar-recents">
-      <button
-        className="pinned-section-label recents-toggle"
-        onClick={toggleCollapsed}
-        aria-expanded={!collapsed}
-        title={collapsed ? 'Show recents' : 'Hide recents'}
-      >
-        <span>Recents</span>
-        <span
-          className="sidebar-chats-caret"
-          style={{ transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+    <div className="sidebar-recents sidebar-chats" data-testid="sidebar-recents">
+      {/* Headed exactly like Conductor and Chats: the same row, a small mark, the caret. */}
+      <div className="sidebar-group-head tabs-head sidebar-chats-head">
+        <button
+          className="sidebar-chats-toggle"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Show recents' : 'Hide recents'}
         >
-          <Chevron size={11} />
-        </span>
-        {collapsed && <span className="sidebar-chats-count">{all.length}</span>}
-      </button>
+          <RecentsMark />
+          <span className="sidebar-group-title">Recents</span>
+          <span
+            className="sidebar-chats-caret"
+            style={{ transform: collapsed ? 'rotate(-90deg)' : 'none' }}
+          >
+            <Chevron size={11} />
+          </span>
+          {collapsed && <span className="sidebar-chats-count">{all.length}</span>}
+        </button>
+      </div>
       <div className={`recents-fold ${collapsed ? 'closed' : ''}`} inert={collapsed}>
         <div className="recents-fold-inner">
           {shown.map((c) => {
@@ -3028,6 +3032,22 @@ function AgentStack({
 }
 
 /** The Conductor's mark: a root with three agents branching off it, as the agents list draws it. */
+function RecentsMark(): React.JSX.Element {
+  return (
+    <svg className="sidebar-conductor-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+      <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.1" />
+      <path
+        d="M6 3.4V6l1.7 1"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.1"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 function ConductorMark(): React.JSX.Element {
   return (
     <svg className="sidebar-conductor-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden>

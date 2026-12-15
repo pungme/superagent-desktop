@@ -276,24 +276,11 @@ button {
 
 /* Recents, under Today and Routines. */
 .sidebar-recents {
-  padding: 0 6px 4px;
+  padding: 0 0 4px;
 }
-.recents-toggle {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  width: 100%;
-  border: none;
-  background: none;
-  text-align: left;
-}
-.recents-toggle:hover .sidebar-chats-caret,
-.recents-toggle[aria-expanded='false'] .sidebar-chats-caret {
-  opacity: 1;
-}
-.recents-toggle .sidebar-chats-count {
-  text-transform: none;
-  letter-spacing: 0;
+/* The header runs edge to edge like Conductor's; only the rows are inset. */
+.sidebar-recents .recents-fold-inner {
+  padding: 0 6px;
 }
 /* Folds with a quiet slide: the grid row eases between its height and none. */
 .recents-fold {
