@@ -2,7 +2,7 @@ import { isMac, keyLabel } from '../lib/platform'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useStore, useOverlayLock } from '../state'
+import { useStore, useOverlayLock, isChatHomeWorkspace } from '../state'
 import { useEscapeClose } from '../hooks/useEscapeClose'
 import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
@@ -312,6 +312,12 @@ export function CommandPalette({
     return m
   }, [workspaces])
 
+  // Any project's chat and any loose chat (Chats) can share the window.
+  const canSplit = useCallback(
+    (wsId: string): boolean => projectNames.has(wsId) || isChatHomeWorkspace(wsId),
+    [projectNames]
+  )
+
   // What dragging a project out carries: the chat it shows, or its newest.
   const projectTile = useCallback(
     (wsId: string): SplitTile | undefined => {
@@ -576,12 +582,10 @@ export function CommandPalette({
                 workspace: wsById.get(c.workspaceId),
                 thenType: true,
                 run: () => openChat(c.workspaceId, c.id),
-                beside: projectNames.has(c.workspaceId)
+                beside: canSplit(c.workspaceId)
                   ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
                   : undefined,
-                tile: projectNames.has(c.workspaceId)
-                  ? { ws: c.workspaceId, chat: c.id }
-                  : undefined
+                tile: canSplit(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
               }
         return { updatedAt: c.updatedAt, item }
       })
@@ -608,6 +612,7 @@ export function CommandPalette({
     workspaces,
     projectRecency,
     projectNames,
+    canSplit,
     openChat,
     projectTile,
     agentByChat,
@@ -674,10 +679,10 @@ export function CommandPalette({
         workspace: wsById.get(c.workspaceId),
         thenType: true,
         run: () => openChat(c.workspaceId, c.id),
-        beside: projectNames.has(c.workspaceId)
+        beside: canSplit(c.workspaceId)
           ? () => void useStore.getState().openBeside(c.workspaceId, c.id)
           : undefined,
-        tile: projectNames.has(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
+        tile: canSplit(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
       }))
     return [
       ...currentChatCommands,
@@ -695,6 +700,7 @@ export function CommandPalette({
     workspaces,
     allChats,
     projectNames,
+    canSplit,
     openChat,
     projectTile,
     agentByChat,

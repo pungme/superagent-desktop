@@ -187,6 +187,18 @@ function placeOfEarly(placed: ConductorSession[], x: ConductorSession): Conducto
 
 const STOPPED_KEY = 'cove.stoppedOpen'
 
+/**
+ * ⌘-click or ⌥-click on an agent's card puts its chat in a window beside the one on screen, as it
+ * does on a sidebar row. True when it did (the click is then not an open).
+ */
+function openBesideKey(e: React.MouseEvent, workspaceId: string, chatId: string): boolean {
+  if (!(cmdKey(e) || e.altKey)) return false
+  e.preventDefault()
+  e.stopPropagation()
+  useStore.getState().openBeside(workspaceId, chatId)
+  return true
+}
+
 export function ConductorPanel({
   workspaceId,
   mini = false,
@@ -1323,7 +1335,10 @@ export function ConductorPanel({
         <button
           className="cr-open"
           {...dragProps(s)}
-          onClick={inspect}
+          onClick={(e) => {
+            if (openBesideKey(e, workspaceId, s.chatId)) return
+            inspect()
+          }}
           title={`${label ? label + ' · ' : ''}${title}\n${stateLabel(s)}${line ? ' · ' + line : ''}`}
         >
           <i
@@ -1657,7 +1672,8 @@ export function ConductorPanel({
         <button
           className="cr-open"
           {...dragProps(s)}
-          onClick={() => {
+          onClick={(e) => {
+            if (openBesideKey(e, workspaceId, s.chatId)) return
             setPicked(s.chatId)
             setInspecting(s.chatId)
           }}

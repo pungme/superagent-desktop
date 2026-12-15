@@ -265,6 +265,13 @@ export function useConductorReorder(
       begin(d)
       if (!d.on) return
     }
+    // Carried out of the sidebar, a card is on its way into a split window (Sidebar's pointer
+    // follower): the reorder lets go and puts it back.
+    const aside = listRef.current?.closest('aside')
+    if (aside && e.clientX > aside.getBoundingClientRect().right) {
+      end(d, false)
+      return
+    }
     e.preventDefault()
     layout(d)
     if (!d.raf) d.raf = requestAnimationFrame(() => autoScroll(d))

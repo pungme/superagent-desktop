@@ -40,7 +40,14 @@ import {
   verticalListSortingStrategy
 } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { useStore, normalizeCwd, movedSinceSeen, chatIsUnread, WorkspaceStatus } from '../state'
+import {
+  useStore,
+  normalizeCwd,
+  movedSinceSeen,
+  chatIsUnread,
+  isChatHomeWorkspace,
+  WorkspaceStatus
+} from '../state'
 import type { Workspace, Routine, Chat } from '../../../preload'
 import { chatPending, isFolderRoot } from '../lib/folder-root'
 import { when } from '../lib/relative-time'
@@ -1982,6 +1989,8 @@ function ChatsSection(): React.JSX.Element {
                 c.incognito === 1 ? 'incognito' : ''
               }`}
               data-chat-id={c.id}
+              data-split-chat={c.id}
+              data-split-ws={c.workspaceId}
               onClick={() => open(c.id)}
               onDoubleClick={() => {
                 setDraft(c.title ?? '')
@@ -2747,8 +2756,10 @@ function splitTileOf(el: Element | null): SplitTile | null {
   const ws = row?.dataset.splitWs
   // '' is a project row with no conversation yet: its folder chat is made where it lands.
   if (chat === undefined || !ws) return null
-  // A chat in Chats belongs to no project here; it cannot share the window.
-  const known = useStore.getState().tree.some((g) => g.workspaces.some((w) => w.id === ws))
+  // A project of the workspace on screen, or the loose chats' home (Chats): both have windows.
+  const known =
+    isChatHomeWorkspace(ws) ||
+    useStore.getState().tree.some((g) => g.workspaces.some((w) => w.id === ws))
   return known ? { ws, chat } : null
 }
 
@@ -2867,6 +2878,7 @@ function ConductorRow({
     s.tree.flatMap((g) => g.workspaces).find((w) => w.id === row.workspaceId)
   )
   const icon = useProjectIcon(row.workspaceId, ws?.path ?? '', ws?.kind ?? '')
+  const mainChat = useStore((s) => s.warmChat[row.workspaceId])
   // The project's name as the tree has it now: a rename shows here at once, not at the next overview.
   const name = ws?.name ?? row.name
   const line = leadLine(row)
@@ -2881,6 +2893,10 @@ function ConductorRow({
       className={`sidebar-item sidebar-chat-row sidebar-conductor-row ${here ? 'active' : ''}`}
       data-testid="sidebar-conductor-row"
       data-ws={row.workspaceId}
+      // The Conductor's Main carries into a split like any chat; its id is known once the card
+      // was warmed (pointer over it), else the drop asks main (split-drag's folderChat).
+      data-split-chat={mainChat ?? ''}
+      data-split-ws={row.workspaceId}
       data-needs={row.needsYou > 0 ? '1' : undefined}
       title={`${name}: ${overviewText(row)}${progressHover(row.progress)}`}
       onClick={open}
@@ -2938,7 +2954,12 @@ function ConductorRow({
             </span>
           ))}
         </span>
-        <AgentStack agents={row.agents ?? []} total={row.total} openAgent={openAgent} />
+        <AgentStack
+          ws={row.workspaceId}
+          agents={row.agents ?? []}
+          total={row.total}
+          openAgent={openAgent}
+        />
       </span>
     </div>
   )
@@ -2960,10 +2981,12 @@ const STACK = { cell: 20, step: 16, plus: 32, max: 8 }
  * state; a click opens that agent.
  */
 function AgentStack({
+  ws,
   agents,
   total,
   openAgent
 }: {
+  ws: string
   agents: OverviewAgent[]
   total: number
   openAgent: (chatId: string) => void
@@ -2993,6 +3016,8 @@ function AgentStack({
           className={`sc-card ${stripKind(a.state)}`}
           style={{ zIndex: visible.length - i }}
           data-testid="sidebar-conductor-agent"
+          data-split-chat={a.chatId}
+          data-split-ws={ws}
           data-state={a.state}
           title={`${titleWithoutKey(a.title).trim() || a.title.trim() || 'Untitled'} — ${stripStateWord(a.state)}`}
           aria-label={`${a.title} (${stripStateWord(a.state)})`}

@@ -12,6 +12,7 @@ import './agent-state-menu.css'
 import './agent-groups.css'
 import './delete-agent.css'
 import { deleteAgent, deleteTip } from '../lib/delete-agent'
+import { useStore } from '../state'
 
 export type GroupMenuTarget =
   | { kind: 'card'; s: ConductorSession; x: number; y: number; running?: boolean }
@@ -194,6 +195,10 @@ export function AgentGroupMenu({
     const mine = groupOfAgent(groups, target.s.chatId)
     body = (
       <>
+        {item('split', 'Open in Split', () => {
+          useStore.getState().openBeside(workspaceId, target.s.chatId)
+          onClose()
+        })}
         <div className="agm-head">Move to group</div>
         {orderedGroups(groups).map((g) =>
           item(

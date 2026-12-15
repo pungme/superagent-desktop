@@ -1,5 +1,5 @@
-import { useStore, screenTile, isPendingBranch } from '../state'
-import { dropPlan, type DropPlan, type SplitTile } from './split'
+import { useStore, screenTile, isPendingBranch, isChatHomeWorkspace } from '../state'
+import { dropPlan, type DropPlan, type SplitOrient, type SplitTile } from './split'
 
 /**
  * Carrying a chat into split view: from the sidebar's list, or a window by its
@@ -22,6 +22,13 @@ export function planAt(tile: SplitTile, x: number, y: number): DropPlan {
   const s = useStore.getState()
   const on = screenTile(s)
   const current: SplitTile[] = s.split?.tiles ?? (on ? [on] : [])
+  // Nothing on screen (start screen, a project with no chat open): dropping opens it, whole.
+  if (current.length === 0) {
+    const x0 = x - box.left
+    const y0 = y - box.top
+    if (x0 < 0 || y0 < 0 || x0 > box.width || y0 > box.height) return null
+    return { kind: 'insert', tiles: [tile], at: 0, orient: 'row' }
+  }
   return dropPlan(
     current,
     s.split?.orient ?? 'row',
@@ -47,18 +54,39 @@ export function finishChatDrag(x: number, y: number): boolean {
   const plan = planAt(d.tile, x, y)
   if (plan?.kind !== 'insert') return false
   if (d.tile.chat) {
-    s.arrangeSplit(plan.tiles, plan.at, plan.orient)
-    focusComposerSoon()
+    land(plan.tiles, plan.at, plan.orient)
     return true
   }
   // A project with no conversation yet: carrying it into a window is asking for one there.
   void folderChat(d.tile.ws).then((chat) => {
     if (!chat) return
     const tiles = plan.tiles.map((t, i) => (i === plan.at ? { ws: t.ws, chat } : t))
-    useStore.getState().arrangeSplit(tiles, plan.at, plan.orient)
-    focusComposerSoon()
+    land(tiles, plan.at, plan.orient)
   })
   return true
+}
+
+/** The plan's windows go on screen; one window alone is no split: that chat just opens. */
+function land(tiles: SplitTile[], at: number, orient: SplitOrient): void {
+  const st = useStore.getState()
+  if (tiles.length < 2) {
+    const t = tiles[at]
+    if (!t) return
+    openAlone(t.ws, t.chat)
+  } else st.arrangeSplit(tiles, at, orient)
+  focusComposerSoon()
+}
+
+/** Show one chat on its own, wherever it lives (a project, or Chats). */
+export function openAlone(ws: string, chat: string): void {
+  const st = useStore.getState()
+  if (isChatHomeWorkspace(ws)) {
+    st.selectChat(ws, chat)
+    window.dispatchEvent(new CustomEvent('cove:open-chats'))
+  } else {
+    st.setActive(ws)
+    st.selectChat(ws, chat)
+  }
 }
 
 /**
@@ -69,6 +97,9 @@ export function finishChatDrag(x: number, y: number): boolean {
 export async function folderChat(ws: string): Promise<string | null> {
   const isRoot = (c: { cwd?: string | null; pending?: number; id: string }, n: number): boolean =>
     !c.cwd && (!(c.pending === 1 || isPendingBranch(c.id)) || n === 1)
+  // A Conductor's row carries its Main: ask main for it before taking a folder chat.
+  const main = await window.cove.conductorGet?.(ws).catch(() => null)
+  if (main?.chatId) return main.chatId
   let list = await window.cove.chatList(ws)
   let id = list.find((c) => isRoot(c, list.length))?.id ?? null
   if (!id) {

@@ -874,6 +874,10 @@ if (typeof window !== 'undefined')
     if (h) chatHomeId = h.workspaceId
   })
 
+/** The workspace loose chats live in (not a project: it is not in the tree). */
+export const isChatHomeWorkspace = (id: string | null | undefined): boolean =>
+  !!id && id === chatHomeId
+
 /**
  * The workspace whose chat is on screen. Chats and the Computer show loose chats,
  * which live in the chat home, never the active project: asking only
@@ -980,7 +984,18 @@ export const useStore = create<CoveState>((set, get) => ({
     let sp = s.split
     if (!sp) {
       const on = screenTile(s)
-      if (!on || (on.ws === workspaceId && on.chat === chatId)) return false
+      // Nothing to put it beside (start screen, a project with no chat open): it just opens.
+      if (!on) {
+        if (isChatHomeWorkspace(workspaceId)) {
+          get().selectChat(workspaceId, chatId)
+          window.dispatchEvent(new CustomEvent('cove:open-chats'))
+        } else {
+          get().setActive(workspaceId)
+          get().selectChat(workspaceId, chatId)
+        }
+        return true
+      }
+      if (on.ws === workspaceId && on.chat === chatId) return false
       const aw = on.ws
       const ac = on.chat
       const { w, h } = s.splitCanvas
