@@ -171,6 +171,13 @@ test('switching workspace lands where you were in that workspace', async () => {
     }
 
     const misses: string[] = []
+    // Every chat id of the workspace on screen: a switch must never make one (a browser project
+    // with an empty list used to be given a "New chat" while its list had not loaded).
+    const chatIds = (): Promise<string[]> =>
+      page.evaluate(async () => (await window.cove.chatListAll()).map((c) => c.id))
+    const before: Record<string, string[]> = {}
+    before[spaceA] = []
+    before[spaceB] = []
     const check = async (label: string, want: { ws: string; chat: string }): Promise<void> => {
       const got = await where(page)
       const ok = got.ws === want.ws && (!want.chat || got.chat === want.chat)
@@ -181,8 +188,10 @@ test('switching workspace lands where you were in that workspace', async () => {
     }
 
     // 1. By a sidebar click in both.
+    before[(await where(page)).space!] = await chatIds()
     let a = await pick('sidebar')
     await switchTo(spaceB)
+    before[(await where(page)).space!] = await chatIds()
     let b = await pick('sidebar')
     for (let i = 0; i < 4; i++) {
       await switchTo(spaceA)
@@ -276,12 +285,126 @@ test('switching workspace lands where you were in that workspace', async () => {
       if (lb && gb !== lb) misses.push(`loose B #${i}`)
     }
 
+    // 5. Fast repeated switches (the IPC straight, no waiting between), a chat mid-load, then settle:
+    // each workspace still lands on its own last project and chat, never a first-in-list fallback.
+    await switchTo(spaceA)
+    a = await pick('sidebar', 3)
+    await switchTo(spaceB)
+    b = await pick('sidebar', 0)
+    for (const gap of [0, 5, 15, 40]) {
+      for (let round = 0; round < 3; round++) {
+        await page.evaluate(
+          async ({ ids, gap }) => {
+            for (let i = 0; i < 9; i++) {
+              await window.cove.spacesSwitch(ids[i % 2])
+              if (gap) await new Promise((r) => setTimeout(r, gap))
+            }
+          },
+          { ids: [spaceA, spaceB], gap }
+        )
+        // Ends on spaceB (9 calls, the last index is even => spaceA)... settle then check what is on screen.
+        await page.waitForTimeout(1500)
+        const g = await where(page)
+        const want = g.space === spaceA ? a : b
+        await check(`burst gap ${gap}ms #${round} (on ${nameOf(g.space!)})`, want)
+      }
+    }
+
+    // 6. The remembered chat is gone (moved to another project): the project shows its Conductor's Main
+    // (never a worker agent, never the first of the list), and a switch away and back keeps it.
+    type Moved = { ws: string; want: string } | null
+    const tryMove = (): Promise<Moved> =>
+      page.evaluate(async () => {
+        type C = {
+          id: string
+          conductorParentId?: string | null
+          conductorClosedAt?: number | null
+        }
+        const st = (
+          window as unknown as {
+            __store: {
+              getState: () => {
+                tree: { workspaces: { id: string }[] }[]
+                chats: Record<string, C[]>
+                setActive: (w: string) => void
+                selectChat: (w: string, c: string) => void
+                moveChatOut: (c: string, w: string, f?: boolean) => Promise<boolean>
+              }
+            }
+          }
+        ).__store.getState()
+        const ws = st.tree.flatMap((g) => g.workspaces)
+        // A project with a Conductor (workers are the newest in its list) and a plain chat to lose.
+        const p = ws.find((w) => {
+          const l = st.chats[w.id] ?? []
+          return (
+            l.some((c) => c.conductorParentId) &&
+            l.filter((c) => !c.conductorParentId).length >= 2 &&
+            !!l[l.length - 1].conductorParentId
+          )
+        })
+        const to = ws.find((w) => w.id !== p?.id)
+        if (!p || !to) return null
+        const list = st.chats[p.id]
+        const mainId = list.find((c) => c.conductorParentId)!.conductorParentId!
+        const first = list.find((c) => !c.conductorParentId && c.id !== mainId)!
+        st.setActive(p.id)
+        st.selectChat(p.id, first.id)
+        await st.moveChatOut(first.id, to.id, false)
+        const want = { id: mainId }
+        return { ws: p.id, want: want.id }
+      })
+    let moved: Moved = null
+    let spaceM = spaceA
+    for (const sp of [spaceA, spaceB]) {
+      await switchTo(sp)
+      moved = await tryMove()
+      if (moved) {
+        spaceM = sp
+        break
+      }
+    }
+    if (moved) {
+      await page.waitForTimeout(600)
+      await check('remembered chat moved away: its Conductor Main, not a worker', {
+        ws: moved.ws,
+        chat: moved.want
+      })
+      const other = spaceM === spaceA ? spaceB : spaceA
+      for (let i = 0; i < 2; i++) {
+        await switchTo(other)
+        await switchTo(spaceM)
+        await check(`moved-away chat, back in ${nameOf(spaceM)} #${i}`, {
+          ws: moved.ws,
+          chat: moved.want
+        })
+      }
+    } else
+      console.log(
+        'WSL (no project with a Conductor and a plain chat besides its Main: step 6 skipped)'
+      )
+
+    // Nothing was created by switching: both workspaces hold the chats they had (New chat in
+    // step 2 added one in B, a loose chat is none of these).
+    for (const sp of [spaceA, spaceB]) {
+      await switchTo(sp)
+      const now = await chatIds()
+      const made = now.filter((id) => !before[sp].includes(id))
+      console.log(
+        `WSL ${made.length <= 1 ? 'ok  ' : 'MISS'} chats made in ${nameOf(sp)}: ${made.length}`
+      )
+      if (made.length > (sp === spaceB ? 1 : 0)) misses.push(`chats made in ${nameOf(sp)}`)
+    }
+
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true })
-      await switchTo(spaceA)
-      await page.screenshot({ path: join(SHOTS, `back-in-${nameOf(spaceA)}.png`) })
-      await switchTo(spaceB)
-      await page.screenshot({ path: join(SHOTS, `back-in-${nameOf(spaceB)}.png`) })
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme })
+        for (const sp of [spaceA, spaceB]) {
+          await switchTo(sp)
+          await page.screenshot({ path: join(SHOTS, `back-in-${nameOf(sp)}-${scheme}.png`) })
+        }
+      }
     }
     expect(misses, 'switches that did not land where you were').toEqual([])
   } finally {

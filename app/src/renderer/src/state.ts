@@ -13,6 +13,7 @@ import {
   withoutTile
 } from './lib/split'
 import { useEffect } from 'react'
+import { defaultChat } from './lib/default-chat'
 import type { TreeGroup, Routine, Chat, GuardrailAsk, Workspace } from '../../preload'
 import { toProvider, type AgentProvider } from '../../shared/agent-provider'
 import { announceAnswered, onAnswered } from './lib/permission-answered'
@@ -1365,7 +1366,7 @@ export const useStore = create<CoveState>((set, get) => ({
         // falling straight to the newest here is what reopened every project
         // on its latest chat after an update, not the one you were reading.
         if (list.some((c) => c.id === active[wsId])) continue
-        active[wsId] = savedChat(s.space, wsId, list) ?? list[list.length - 1].id
+        active[wsId] = savedChat(s.space, wsId, list) ?? defaultChat(list) ?? ''
       }
       return { chats: byWs, activeChatId: active }
     })
@@ -1708,7 +1709,7 @@ export const useStore = create<CoveState>((set, get) => ({
               // Prefer the chat that was on screen last run, if it still exists.
               (() => {
                 if (list.length === 0) return ''
-                return savedChat(s.space, workspaceId, list) ?? list[list.length - 1].id
+                return savedChat(s.space, workspaceId, list) ?? defaultChat(list) ?? ''
               })()
           }
         }
@@ -1944,7 +1945,7 @@ export const useStore = create<CoveState>((set, get) => ({
         // Deleting the open chat falls back to the newest survivor.
         activeChatId: {
           ...s.activeChatId,
-          [workspaceId]: active === chatId ? (list[list.length - 1]?.id ?? '') : active
+          [workspaceId]: active === chatId ? (defaultChat(list) ?? '') : active
         }
       }
     })
@@ -2195,7 +2196,7 @@ export const useStore = create<CoveState>((set, get) => ({
       await get().loadChats(from)
       set((s) => {
         const active = { ...s.activeChatId }
-        if (active[from] === chatId) active[from] = (s.chats[from] ?? [])[0]?.id ?? ''
+        if (active[from] === chatId) active[from] = defaultChat(s.chats[from] ?? []) ?? ''
         return { activeChatId: active }
       })
     }
@@ -2225,7 +2226,7 @@ export const useStore = create<CoveState>((set, get) => ({
     if (existing.length > 0) {
       set((s) => ({
         chats: { ...s.chats, [workspaceId]: existing },
-        activeChatId: { ...s.activeChatId, [workspaceId]: existing[existing.length - 1].id }
+        activeChatId: { ...s.activeChatId, [workspaceId]: defaultChat(existing) ?? '' }
       }))
       return
     }

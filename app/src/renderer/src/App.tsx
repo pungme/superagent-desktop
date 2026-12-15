@@ -1,4 +1,5 @@
 import { useSidebarKey } from './lib/sidebar-key'
+import { defaultChat } from './lib/default-chat'
 import { isSidebarKeyEvent } from '../../shared/shortcuts'
 import { isMac } from './lib/platform'
 import { toggleSidebarState } from '../../shared/sidebar-toggle'
@@ -750,7 +751,7 @@ function App(): React.JSX.Element {
       useStore.setState((s) => {
         if (s.activeChatId[workspaceId] !== chatId) return s
         const rest = (s.chats[workspaceId] ?? []).filter((c) => c.id !== chatId)
-        return { activeChatId: { ...s.activeChatId, [workspaceId]: rest[0]?.id ?? '' } }
+        return { activeChatId: { ...s.activeChatId, [workspaceId]: defaultChat(rest) ?? '' } }
       })
     })
   }, [])
