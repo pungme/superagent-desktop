@@ -478,6 +478,8 @@ export interface CoveApi {
   onChatOpenBeside: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   /** The chat menu's Move to: put this chat under that project (or Chats). */
   onChatMoveRequest: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
+  /** The chat menu's Move to Workspace went through: the chat left `workspaceId` (its old project / Chats). */
+  onChatLeftWorkspace: (cb: (p: { chatId: string; workspaceId: string }) => void) => () => void
   /** A worktree chat asked to be merged back and finished. */
   onChatMergeWorktree: (
     cb: (p: { chatId: string; workspaceId: string; projectPath: string; wtPath: string }) => void
@@ -994,6 +996,8 @@ export interface CoveApi {
   chatCreate: (workspaceId: string, cwd?: string, incognito?: boolean) => Promise<string>
   /** Move a conversation to another workspace — Chats, to take it out of its project. */
   chatMoveToWorkspace: (chatId: string, toWorkspaceId: string) => Promise<boolean>
+  /** Put a chat in another workspace (Space): same as the chat menu's Move to Workspace. */
+  chatMoveToSpace: (chatId: string, spaceId: string) => Promise<boolean>
   /** The desktop's own chat: a workspace that belongs to no project. */
   desktopChatHome: () => Promise<{ workspaceId: string; cwd: string }>
   /** Mirror the desktop's files into that chat's working directory. */
@@ -2135,6 +2139,8 @@ const cove: CoveApi = {
   chatMenu: (chatId, workspaceId, cwd, unread) =>
     ipcRenderer.send('chat:menu', chatId, workspaceId, cwd, unread),
   onChatMark: (cb) => subscribe('chat:mark', (p) => cb(p as { chatId: string; unread: boolean })),
+  onChatLeftWorkspace: (cb) =>
+    subscribe('chat:left-workspace', (p) => cb(p as { chatId: string; workspaceId: string })),
   onChatMoveRequest: (cb) =>
     subscribe('chat:move-request', (p) => cb(p as { chatId: string; workspaceId: string })),
   onChatOpenBeside: (cb) =>
@@ -2352,6 +2358,7 @@ const cove: CoveApi = {
   chatSearch: (query, limit) => ipcRenderer.invoke('chat:search', query, limit),
   chatCreate: (workspaceId, cwd, incognito) =>
     ipcRenderer.invoke('chat:create', workspaceId, cwd, incognito),
+  chatMoveToSpace: (chatId, spaceId) => ipcRenderer.invoke('chat:move-to-space', chatId, spaceId),
   chatMoveToWorkspace: (chatId, toWorkspaceId) =>
     ipcRenderer.invoke('chat:move-to-workspace', chatId, toWorkspaceId),
   desktopChatHome: () => ipcRenderer.invoke('desktop:chat-home'),

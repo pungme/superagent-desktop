@@ -1432,6 +1432,30 @@ export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): bool
   return true
 }
 
+/**
+ * Put a chat in another workspace (Space). A loose chat (the shared Chats home)
+ * only changes its own `spaceId`: same folder, same session, so a running agent
+ * keeps running. A chat inside a project leaves it for the other workspace's
+ * Chats (as "Move to Chats" does); one in its own worktree stays with its project.
+ */
+export function spaceOfChat(chatId: string): string {
+  const r = db.prepare('SELECT workspaceId, spaceId FROM chats WHERE id = ?').get(chatId) as
+    | { workspaceId: string; spaceId: string | null }
+    | undefined
+  if (!r) return activeSpaceId()
+  if (r.workspaceId === DESKTOP_WORKSPACE_ID) return r.spaceId ?? activeSpaceId()
+  return spaceOfWorkspace(r.workspaceId) ?? activeSpaceId()
+}
+
+export function moveChatToSpace(chatId: string, toSpaceId: string): boolean {
+  const chat = getChat(chatId)
+  if (!chat || !listSpaces().some((x) => x.id === toSpaceId)) return false
+  if (chat.workspaceId !== DESKTOP_WORKSPACE_ID) {
+    if (!moveChatToWorkspace(chatId, DESKTOP_WORKSPACE_ID)) return false
+  }
+  return db.prepare('UPDATE chats SET spaceId = ? WHERE id = ?').run(toSpaceId, chatId).changes > 0
+}
+
 export function isIncognitoChat(chatId: string): boolean {
   const row = db.prepare('SELECT incognito FROM chats WHERE id = ?').get(chatId) as
     { incognito: number } | undefined

@@ -93,6 +93,8 @@ import {
   spaceOfWorkspace,
   DESKTOP_WORKSPACE_ID,
   moveChatToWorkspace,
+  moveChatToSpace,
+  spaceOfChat,
   registerStoreIpc,
   setChatPinned,
   reorderPinned,
@@ -1056,6 +1058,22 @@ app.whenReady().then(async () => {
     return win ? duplicateAndShow(win, String(chatId)) : null
   })
 
+  // The chat menu's Move to Workspace, and the same call for a test: the chat changes workspace,
+  // the window that asked drops it from its lists, every other view reloads.
+  const moveChatToSpaceAndTell = (win: BrowserWindow, chatId: string, spaceId: string): boolean => {
+    const from = getChat(chatId)?.workspaceId
+    if (!from || !moveChatToSpace(chatId, spaceId)) return false
+    if (from !== DESKTOP_WORKSPACE_ID) markContextLost(chatId)
+    win.webContents.send('chat:left-workspace', { chatId, workspaceId: from })
+    broadcastToWindows('projects:changed', {})
+    pushChats()
+    return true
+  }
+  ipcMain.handle('chat:move-to-space', (e, chatId: string, spaceId: string) => {
+    const win = BrowserWindow.fromWebContents(e.sender)
+    return win ? moveChatToSpaceAndTell(win, String(chatId), String(spaceId)) : false
+  })
+
   ipcMain.on(
     'chat:menu',
     (e, chatId: string, workspaceId: string, cwd?: string | null, unread?: boolean) => {
@@ -1090,6 +1108,22 @@ app.whenReady().then(async () => {
           click: () => win.webContents.send('chat:move-request', { chatId, workspaceId: t.id })
         }))
       })
+      // File it under another workspace (work, hobby…): it leaves this one's Chats and
+      // Favorites and shows up in that one's. Running agents keep running.
+      {
+        const spaces = listSpaces()
+        const here = spaceOfChat(chatId)
+        template.push({
+          label: 'Move to Workspace',
+          enabled: !ownCopy && spaces.length > 1,
+          submenu: spaces
+            .filter((sp) => sp.id !== here)
+            .map((sp) => ({
+              label: sp.name,
+              click: () => moveChatToSpaceAndTell(win, chatId, sp.id)
+            }))
+        })
+      }
       // Come back to it later: the dot goes back on until it is opened again.
       // Which way it reads is the window's to say — the marks live there.
       template.push({

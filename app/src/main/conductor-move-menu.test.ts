@@ -8,7 +8,8 @@ const src = readFileSync(join(__dirname, 'index.ts'), 'utf8')
 
 describe('Move to Workspace in the Conductor menu', () => {
   it('defines the move item once', () => {
-    expect(src.match(/label: 'Move to Workspace'/g)).toHaveLength(1)
+    // (the chat menu has its own item for a chat, through moveChatToSpace)
+    expect(src.match(/const moveToWorkspaceItem = /g)).toHaveLength(1)
     expect(src.match(/assignSpace\(wsId, sp\.id\)/g)).toHaveLength(1)
   })
   it('the Conductor card menu and the project row menu both use it', () => {

@@ -742,6 +742,18 @@ function App(): React.JSX.Element {
       void useStore.getState().moveChatOut(chatId, workspaceId, true)
     })
   }, [])
+  // Moved to another workspace from the chat menu: it left this one's list, so the list is read
+  // again and a window that had it open falls back to another chat.
+  useEffect(() => {
+    return window.cove.onChatLeftWorkspace?.(async ({ chatId, workspaceId }) => {
+      await useStore.getState().loadChats(workspaceId)
+      useStore.setState((s) => {
+        if (s.activeChatId[workspaceId] !== chatId) return s
+        const rest = (s.chats[workspaceId] ?? []).filter((c) => c.id !== chatId)
+        return { activeChatId: { ...s.activeChatId, [workspaceId]: rest[0]?.id ?? '' } }
+      })
+    })
+  }, [])
   useEffect(() => {
     return window.cove.onChatOpenBeside?.(({ chatId, workspaceId }) => {
       useStore.getState().openBeside(workspaceId, chatId)
