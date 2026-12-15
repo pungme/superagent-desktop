@@ -61,3 +61,42 @@ export function insertChip(
   const out = before + lead + label + trail + after
   return { text: out, caret: before.length + lead.length + label.length + 1 }
 }
+
+/** An `agent WD-516 (#251) "title"` reference found in a sent message (what `agentChip().sent` writes). */
+export interface AgentRefPart {
+  ref: AgentRefMatch
+}
+export interface AgentRefMatch {
+  /** The tracker key ("WD-516"), when the reference has one. */
+  key: string | null
+  /** The Conductor's number (251), when the reference has one. */
+  ticket: number | null
+  /** The title as it was written, quotes and all removed; '' when there is none. */
+  title: string
+}
+
+const AGENT_REF_RE =
+  /(^|[\s(])agent ([A-Z][A-Z0-9]{1,9}-\d{1,6})(?: \(#(\d{1,6})\))?(?: "([^"\n]*)")?|(^|[\s(])agent #(\d{1,6})(?: "([^"\n]*)")?/g
+
+/**
+ * Split a sent message into plain text and the agent references the drop wrote into it, so the
+ * bubble can draw them as chips. The text itself is untouched (the model gets all of it).
+ */
+export function splitAgentRefs(text: string): Array<string | AgentRefPart> {
+  const out: Array<string | AgentRefPart> = []
+  let last = 0
+  for (const m of text.matchAll(AGENT_REF_RE)) {
+    const lead = (m[1] ?? m[5] ?? '').length
+    const start = (m.index ?? 0) + lead
+    if (start > last) out.push(text.slice(last, start))
+    const key = m[2] ?? null
+    const num = m[3] ?? m[6]
+    out.push({
+      ref: { key, ticket: num ? Number(num) : null, title: m[4] ?? m[7] ?? '' }
+    })
+    last = (m.index ?? 0) + m[0].length
+  }
+  if (last === 0 && out.length === 0) return [text]
+  if (last < text.length) out.push(text.slice(last))
+  return out
+}

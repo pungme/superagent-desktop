@@ -134,7 +134,7 @@ import {
   useAgents,
   type ReceiptRef
 } from './ConductorReceipt'
-import { agentIdOf, stateLabel, type ConductorSession } from '../../../shared/conductor'
+import { agentIdOf, stateLabel, titleWithoutKey, type ConductorSession } from '../../../shared/conductor'
 import { runAge, runTitle, type RunningItem } from '../../../shared/running-mini'
 import { agentStatus } from '../../../shared/conductor-state'
 import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
@@ -158,7 +158,15 @@ import {
   registerMention,
   type MentionMap
 } from '../lib/mention-pills'
-import { AGENT_REF_MIME, draggedAgent, insertChip, type AgentChip } from '../lib/agent-chips'
+import {
+  AGENT_REF_MIME,
+  draggedAgent,
+  insertChip,
+  splitAgentRefs,
+  type AgentChip,
+  type AgentRefMatch
+} from '../lib/agent-chips'
+import { AgentRef } from './AgentRef'
 import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
 import type { LoginOffer } from '../../../preload'
@@ -2142,6 +2150,69 @@ function PastedText({ text }: { text: string }): React.JSX.Element {
   )
 }
 
+/**
+ * An agent the person dropped on the Conductor, as it sits in a sent message ("agent WD-516 (#251)
+ * "title""): its id pill and title as a chip that opens the agent. The text the model got is
+ * unchanged; only the bubble draws it. Looked up by number so a rename or close shows.
+ */
+function SentAgentChip({
+  workspaceId,
+  match
+}: {
+  workspaceId: string
+  match: AgentRefMatch
+}): React.JSX.Element {
+  const agents = useAgents(workspaceId)
+  const found = agents ? findAgent(agents, { ticket: match.ticket ?? undefined }) : undefined
+  const s = found ?? { title: match.title, ticket: match.ticket, key: match.key ?? undefined }
+  const title = found ? titleWithoutKey(found.title) : match.title
+  const body = (
+    <>
+      <AgentRef s={s} className="easy-sent-chip-ref" />
+      {title && <span className="easy-sent-chip-title">{title}</span>}
+    </>
+  )
+  if (!found?.chatId)
+    return (
+      <span className="easy-sent-chip plain" data-testid="sent-agent-chip">
+        {body}
+      </span>
+    )
+  return (
+    <button
+      type="button"
+      className="easy-sent-chip"
+      data-testid="sent-agent-chip"
+      data-chat={found.chatId}
+      title={`Open ${found.title}`}
+      onClick={() =>
+        window.dispatchEvent(
+          new CustomEvent('cove:conductor-inspect', { detail: { chatId: found.chatId } })
+        )
+      }
+    >
+      {body}
+    </button>
+  )
+}
+
+/** A sent message's text: agent references drawn as chips, the rest as before (PastedText). */
+function UserText({ text, workspaceId }: { text: string; workspaceId: string }): React.JSX.Element {
+  const parts = useMemo(() => splitAgentRefs(text), [text])
+  if (parts.length === 1 && typeof parts[0] === 'string') return <PastedText text={text} />
+  return (
+    <>
+      {parts.map((p, i) =>
+        typeof p === 'string' ? (
+          <span key={i}>{p}</span>
+        ) : (
+          <SentAgentChip key={i} workspaceId={workspaceId} match={p.ref} />
+        )
+      )}
+    </>
+  )
+}
+
 /** A pushpin, drawn upright: the emoji is a different colour on every Mac and
  * font, and a tilted sketch reads as a scribble at 13px. Filled once pinned. */
 const PIN_GLYPH = (
@@ -2405,7 +2476,11 @@ const MessageRow = memo(function MessageRow({
               Auto: asked whether anything is left
             </span>
           ) : (
-            <PastedText text={loopSplit?.main ?? msg.text} />
+            msg.role === 'user' ? (
+              <UserText text={loopSplit?.main ?? msg.text} workspaceId={workspaceId ?? ''} />
+            ) : (
+              <PastedText text={loopSplit?.main ?? msg.text} />
+            )
           )}
         </>
       )}

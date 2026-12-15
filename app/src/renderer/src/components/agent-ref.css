@@ -49,3 +49,39 @@
 .ar-pill.phone { --ar-c: #7474e0; }
 .ar-pill.design { --ar-c: #9b72e0; }
 .ar-pill.performance { --ar-c: #d05a90; }
+
+/* An agent dropped on the Conductor, drawn in the sent message's bubble (EasyChat SentAgentChip).
+   The bubble is the accent colour, so the pill and the chip are light-on-tint, not the list's. */
+.easy-sent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  vertical-align: middle;
+  margin: 1px 0;
+  padding: 2px 8px 2px 3px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.easy-sent-chip.plain {
+  cursor: default;
+}
+.easy-sent-chip:not(.plain):hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+.easy-sent-chip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.easy-user .easy-sent-chip .ar-pill {
+  color: inherit;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: none;
+}
