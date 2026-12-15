@@ -885,6 +885,21 @@ export function onScreenWorkspace(
     : s.activeWorkspaceId
 }
 
+/**
+ * The chat to bring back in a project: the one last open there in this workspace (Space), else the
+ * one last open there at all. The loose chats' home is one project shared by every workspace, each
+ * showing its own chats, so a memory without the workspace pointed at the other one's chat and a
+ * switch fell back to the newest ("it goes to a random session").
+ */
+function savedChat(space: string | null, wsId: string, list: { id: string }[]): string | null {
+  const keys = [space ? `activeChat:${space}:${wsId}` : null, `activeChat:${wsId}`]
+  for (const k of keys) {
+    const id = k ? localStorage.getItem(k) : null
+    if (id && list.some((c) => c.id === id)) return id
+  }
+  return null
+}
+
 /** Same data by value (IPC answers are plain JSON): a refresh that found nothing new keeps its objects. */
 function sameData(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
@@ -1331,8 +1346,7 @@ export const useStore = create<CoveState>((set, get) => ({
         // falling straight to the newest here is what reopened every project
         // on its latest chat after an update, not the one you were reading.
         if (list.some((c) => c.id === active[wsId])) continue
-        const saved = localStorage.getItem(`activeChat:${wsId}`)
-        active[wsId] = saved && list.some((c) => c.id === saved) ? saved : list[list.length - 1].id
+        active[wsId] = savedChat(s.space, wsId, list) ?? list[list.length - 1].id
       }
       return { chats: byWs, activeChatId: active }
     })
@@ -1662,16 +1676,20 @@ export const useStore = create<CoveState>((set, get) => ({
           activeChatId: {
             ...s.activeChatId,
             [workspaceId]:
-              // `||`, not `??`: removeChat writes '' when it deletes the last
-              // chat, and ?? kept that empty string — so the replacement chat was
-              // created and then never selected, leaving the pane on "Starting…"
-              // with no way back.
-              s.activeChatId[workspaceId] ||
+            // `||`, not `??`: removeChat writes '' when it deletes the last
+            // chat, and ?? kept that empty string — so the replacement chat was
+            // created and then never selected, leaving the pane on "Starting…"
+            // with no way back.
+            // The loose chats' home is shared by every workspace: the chat it had open may
+            // belong to the workspace just left, and is then not in this list.
+              (s.activeChatId[workspaceId] &&
+              (list.length === 0 || list.some((c) => c.id === s.activeChatId[workspaceId]))
+                ? s.activeChatId[workspaceId]
+                : '') ||
               // Prefer the chat that was on screen last run, if it still exists.
               (() => {
                 if (list.length === 0) return ''
-                const saved = localStorage.getItem(`activeChat:${workspaceId}`)
-                return saved && list.some((c) => c.id === saved) ? saved : list[list.length - 1].id
+                return savedChat(s.space, workspaceId, list) ?? list[list.length - 1].id
               })()
           }
         }
@@ -2318,6 +2336,38 @@ useStore.subscribe((st, prev) => {
   } else if (ws) {
     persistSplits(st.splits, null)
     useStore.setState({ split: null })
+  }
+})
+
+// Each workspace (Space) remembers the project and the chats it was on, however they changed: the
+// sidebar (setActive), a split's window, an agent focusing its project, a preview or file opening,
+// New chat. Only setActive used to write it, so a switch back landed on an older project.
+useStore.subscribe((st, prev) => {
+  if (st.activeWorkspaceId === prev.activeWorkspaceId && st.activeChatId === prev.activeChatId)
+    return
+  const space = st.space
+  try {
+    const ws = st.activeWorkspaceId
+    // Only a project of the workspace on screen: right after a switch the old one is still active
+    // for a moment, before refresh lands on the new workspace's.
+    if (
+      ws &&
+      ws !== prev.activeWorkspaceId &&
+      st.tree.some((g) => g.workspaces.some((w) => w.id === ws))
+    ) {
+      localStorage.setItem('activeWorkspace', ws)
+      if (space) localStorage.setItem(`activeWorkspace:${space}`, ws)
+    }
+    if (st.activeChatId !== prev.activeChatId)
+      for (const [wsId, chatId] of Object.entries(st.activeChatId)) {
+        if (!chatId || chatId === prev.activeChatId[wsId]) continue
+        // Not a chat this workspace does not list (a parked project's, or the old one's).
+        if (!(st.chats[wsId] ?? []).some((c) => c.id === chatId)) continue
+        localStorage.setItem(`activeChat:${wsId}`, chatId)
+        if (space) localStorage.setItem(`activeChat:${space}:${wsId}`, chatId)
+      }
+  } catch {
+    /* storage unavailable: nothing to remember with */
   }
 })
 
