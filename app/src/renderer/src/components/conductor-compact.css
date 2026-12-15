@@ -516,3 +516,52 @@
 [data-theme='dark'] .cd-tree.cards.compact .cr-top > .cr-why {
   color: #5fd0dc;
 }
+
+/* The agents search in a narrow list (2026-12-15, "why is the search gone when its narrow like this?"):
+   no room for the box in the header, so a magnifier after the filter opens it in place, under the
+   header on the cards' left edge. Esc or an empty box folds it back to the icon. */
+.cd-list .cd-search-open {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.cd-list .cd-search-open:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+  color: var(--text-primary);
+}
+.cd-list .cd-search-open:focus-visible {
+  outline: 2px solid var(--accent, #4a7dff);
+  outline-offset: 1px;
+}
+.cd-list.compact .cd-search {
+  width: auto;
+  display: block;
+  margin: 8px 10px 0 var(--gut);
+  padding: 4px 9px;
+  font-size: 12px;
+}
+.cd-head-tools.wide {
+  display: contents;
+}
+.cd-list.compact .cd-head-tools {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.cd-list.compact .cd-head-tools .af {
+  margin-left: 0;
+}
+.cd-compact-col.slim .cd-list.compact .cd-head-tools {
+  margin-left: 0;
+}

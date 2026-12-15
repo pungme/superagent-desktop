@@ -155,6 +155,12 @@ export function find(openPalette: () => void): void {
     search.select()
     return
   }
+  // A narrow agents list shows the search as an icon: open it (it takes the focus itself).
+  const opener = [...document.querySelectorAll<HTMLButtonElement>('.cd-search-open')].find(shown)
+  if (opener) {
+    opener.click()
+    return
+  }
   openPalette()
 }
 

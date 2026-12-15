@@ -1,0 +1,207 @@
+import { test, expect, _electron as electron, type Page, type Locator } from '@playwright/test'
+import { join } from 'path'
+import { mkdirSync, mkdtempSync, writeFileSync, chmodSync, rmSync, existsSync, copyFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { execFileSync } from 'child_process'
+
+/**
+ * The agents search stays reachable at every width (the person, 2026-12-15: "why is the search gone
+ * when its narrow like this?", the wepush Conductor's 35 agents in the narrow list with no box).
+ * Real data on a CLONE (COVE_PERF_DATA, cloned with cp -c): the compact column at 240–420px and the
+ * narrow full list (a small window), light and dark: a magnifier opens the box in place, focused;
+ * typing narrows the cards; Esc folds it back with every card; ⌘F opens it too. The wide list keeps
+ * its box. Opt-in. NSEARCH_SHOTS=<dir>, NSEARCH_PROJECT (default wepush), NSEARCH_TAG,
+ * COVE_APP_OUT (an old build inside app/ for "before" pictures: checks are skipped).
+ */
+const DATA = process.env.COVE_PERF_DATA
+const OUT = process.env.NSEARCH_SHOTS
+const PROJECT = process.env.NSEARCH_PROJECT ?? 'wepush'
+const TAG = process.env.NSEARCH_TAG ?? 'after'
+const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
+const BEFORE = !!process.env.COVE_APP_OUT
+
+const FAKE = `#!${process.execPath}
+const args = process.argv.slice(2)
+const [cmd, sub] = args
+if (cmd === '--version') { console.log('2.1.314 (Claude Code)'); process.exit(0) }
+if (cmd === 'auth' && sub === 'status') { console.log(JSON.stringify({ loggedIn: true, email: 'e2e@example.com', subscriptionType: 'max' })); process.exit(0) }
+if (cmd === 'mcp' || cmd === 'update') process.exit(0)
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n')
+out({ type: 'system', subtype: 'init', session_id: 's-n', model: 'claude-opus-5-5', tools: [] })
+setInterval(() => {}, 1000)
+`
+
+test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and NSEARCH_SHOTS')
+
+let findMenu: () => Promise<void> = async () => {}
+
+async function theme(page: Page, t: string): Promise<void> {
+  await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), t)
+  await page.waitForTimeout(250)
+}
+
+/** Open the search in `root`, type a word, Esc it away; checks the cards narrow and come back. */
+async function trySearch(page: Page, root: Locator, word: string, label: string): Promise<void> {
+  const cards = root.locator('.cr-card, .cr-compact')
+  const all = await cards.count()
+  const icon = root.getByTestId('agents-search-open')
+  await expect(icon, `search icon at ${label}`).toBeVisible()
+  const ib = (await icon.boundingBox())!
+  const rb = (await root.boundingBox())!
+  expect(ib.x + ib.width, `icon inside the list at ${label}`).toBeLessThanOrEqual(rb.x + rb.width + 0.5)
+  await icon.click()
+  const box = root.getByTestId('agents-search')
+  await expect(box).toBeVisible()
+  await expect(box).toBeFocused()
+  await box.pressSequentially(word)
+  await page.waitForTimeout(300)
+  const found = await cards.count()
+  console.log('NSEARCH', label, 'cards', all, '→', found, `for "${word}"`)
+  expect(found).toBeGreaterThan(0)
+  expect(found).toBeLessThan(all)
+  if (OUT) await root.screenshot({ path: join(OUT, `${TAG}-${label}-typed.png`) })
+  await box.press('Escape')
+  await expect(box).toHaveCount(0)
+  await expect(icon).toBeVisible()
+  await expect(cards).toHaveCount(all)
+  // ⌘F (Edit → Find…, a menu accelerator) opens it as well.
+  await findMenu()
+  await expect(box).toBeFocused()
+  await box.press('Escape')
+  await expect(box).toHaveCount(0)
+}
+
+test('agents search: reachable at every width of the narrow list', async () => {
+  test.setTimeout(300_000)
+  const copy = mkdtempSync(join(tmpdir(), 'cove-nsearch-data-'))
+  for (const f of ['cove.db', 'cove.db-wal', 'cove.db-shm', 'transcripts.sqlite', 'transcripts.sqlite-wal', 'transcripts.sqlite-shm'])
+    if (existsSync(join(DATA!, f))) execFileSync('cp', ['-c', join(DATA!, f), join(copy, f)])
+  const fake = mkdtempSync(join(tmpdir(), 'cove-nsearch-fake-'))
+  writeFileSync(join(fake, 'claude'), FAKE)
+  chmodSync(join(fake, 'claude'), 0o755)
+  const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  const app = await electron.launch({
+    args: [entry],
+    env: {
+      ...process.env,
+      COVE_E2E_QUIET: '1',
+      COVE_USER_DATA: copy,
+      COVE_E2E_MCP_URL_FILE: join(fake, 'mcp-url.txt'),
+      COVE_E2E_CLAUDE_BIN: join(fake, 'claude'),
+      NODE_ENV: 'production'
+    }
+  })
+  findMenu = async () => {
+    await app.evaluate(({ Menu, BrowserWindow }) => {
+      const walk = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
+        for (const it of items) {
+          if (it.label === 'Find…') return it
+          const sub = it.submenu ? walk(it.submenu.items) : undefined
+          if (sub) return sub
+        }
+        return undefined
+      }
+      const it = walk(Menu.getApplicationMenu()!.items)!
+      it.click(undefined, BrowserWindow.getAllWindows()[0], undefined as never)
+    })
+  }
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(() => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
+    })
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1700, 1000))
+    await page.reload()
+    await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
+    await page.waitForTimeout(1500)
+    if (!(await page.locator('.sidebar').isVisible())) {
+      await page.screenshot({ path: join(OUT!, `${TAG}-start.png`) })
+      console.log('NSEARCH sidebar hidden; classes', await page.evaluate(() => document.querySelector('.app, #root > div')?.className))
+    }
+    // A word from a real agent's title: the first long word of an open agent.
+    const info = await page.evaluate(async (name) => {
+      const tree = await window.cove.storeTree()
+      const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!
+      const st = (await window.cove.conductorGet(w.id))!
+      const live = st.sessions.filter((s) => s.status !== 'closed')
+      const t = live.map((s) => s.title).find((x) => /[A-Za-z]{6,}/.test(x)) ?? ''
+      return { n: live.length, word: (t.match(/[A-Za-z]{6,}/) ?? [''])[0] }
+    }, PROJECT)
+    const word = info.word
+    console.log('NSEARCH agents', info.n, 'word', word)
+    await page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first().click()
+    await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, { timeout: 30_000 })
+    mkdirSync(OUT!, { recursive: true })
+    const panel = page.locator('[data-testid=conductor-panel]:visible')
+    // The wide list: the box as before.
+    for (const t of ['light', 'dark']) {
+      await theme(page, t)
+      await panel.screenshot({ path: join(OUT!, `${TAG}-full-${t}.png`) })
+    }
+    await theme(page, 'light')
+    if (!BEFORE) {
+      // A wide list shows the box; a narrow one (the person's screenshot) the magnifier.
+      if (await panel.locator('.cd-list.compact').count()) await trySearch(page, panel.locator('.cd-list'), word, 'full')
+      else await expect(panel.getByTestId('agents-search')).toBeVisible()
+    }
+
+    // The narrow full list: a small window, where the agents pane turns into compact cards.
+    for (const ww of [900, 1000]) {
+      await app.evaluate(({ BrowserWindow }, a) => BrowserWindow.getAllWindows()[0].setSize(a, 800), ww)
+      await page.waitForTimeout(800)
+      const list = page.locator('.cd-list.compact:visible').first()
+      if (!(await list.count())) {
+        console.log('NSEARCH window', ww, 'no compact list')
+        await page.screenshot({ path: join(OUT!, `${TAG}-window${ww}-whole.png`) })
+        continue
+      }
+      for (const t of ['light', 'dark']) {
+        await theme(page, t)
+        await list.screenshot({ path: join(OUT!, `${TAG}-window${ww}-${t}.png`) })
+      }
+      await theme(page, 'light')
+      if (!BEFORE) await trySearch(page, list, word, `window${ww}`)
+    }
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1700, 1000))
+    await page.waitForTimeout(800)
+
+    // The compact column beside a page, 240–420px.
+    const compact = page.getByTestId('conductor-compact')
+    // The person's Conductor may already have its page open (then the column is up).
+    if (!(await compact.isVisible())) await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
+    await expect(compact).toBeVisible({ timeout: 15_000 })
+    for (const w of [240, 260, 300, 360, 420]) {
+      await compact.evaluate((el, px) => {
+        const e = el as HTMLElement
+        e.style.width = `${px}px`
+        e.style.minWidth = `${px}px`
+        e.style.flex = 'none'
+        e.classList.toggle('slim', px < 260)
+      }, w)
+      await page.waitForTimeout(400)
+      for (const t of ['light', 'dark']) {
+        await theme(page, t)
+        await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-${t}.png`) })
+      }
+      await theme(page, 'light')
+      if (BEFORE) continue
+      await trySearch(page, compact, word, `col${w}`)
+      // The open box, as the person sees it, light and dark.
+      await compact.getByTestId('agents-search-open').click()
+      for (const t of ['light', 'dark']) {
+        await theme(page, t)
+        await compact.screenshot({ path: join(OUT!, `${TAG}-col${w}-open-${t}.png`) })
+      }
+      await theme(page, 'light')
+      await compact.getByTestId('agents-search').press('Escape')
+    }
+  } finally {
+    await app.close()
+    rmSync(fake, { recursive: true, force: true })
+    rmSync(copy, { recursive: true, force: true })
+  }
+})

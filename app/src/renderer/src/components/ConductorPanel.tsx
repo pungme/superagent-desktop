@@ -246,6 +246,10 @@ export function ConductorPanel({
     void window.cove.conductorCleanupView(workspaceId).then((v) => setCleanDays(v.days || 30))
   }, [cleanOpen, workspaceId])
   const [query, setQuery] = useState('')
+  // The compact column and the narrow list have no room for the search box in their header, so a
+  // magnifier there opens it in place (⌘F too); Esc or leaving it empty folds it back.
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchShown = !mini || searchOpen || query.trim() !== ''
   const [filter, setFilter] = useAgentFilter(workspaceId)
   // A filter picked: its first cards in the click's frame, the rest the frame after (306 closed
   // cards were one 70 ms task before anything changed on screen).
@@ -1137,7 +1141,7 @@ export function ConductorPanel({
     ? (x: ConductorSession): number => frozen.get(x.chatId) ?? activityAt(x)
     : activityAt
   const groups: AgentGroup[] = state.groups ?? []
-  const flatAll = orderAgents(placed, filter, mini ? '' : query, heldAt, groups).map(
+  const flatAll = orderAgents(placed, filter, query, heldAt, groups).map(
     (x) => real.get(x.chatId) ?? x
   )
   // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
@@ -1247,7 +1251,7 @@ export function ConductorPanel({
   const liveCount = sessions.filter((x) => x.status !== 'closed').length
   const searching = query.trim() !== ''
   // The letters the search found, marked in each card's title (MatchText).
-  const searchQuery = mini ? '' : query
+  const searchQuery = query
   const open = (chatId: string): void => selectChat(workspaceId, chatId)
 
   /**
@@ -2204,16 +2208,46 @@ export function ConductorPanel({
                 ↪ Connect agent
               </button>
             )}
-            <AgentFilters
-              value={filter}
-              onChange={(f) => {
-                setFilter(f)
-                setCap(FIRST_CARDS)
-              }}
-              counts={counts}
-              waitingWhy={waitingReasons(sessions)}
-              compact={mini}
-            />
+            {/* In a narrow list the filter and the search icon move as one: a slim column wraps the
+                pair under "Agents n" instead of leaving the icon alone on a line. */}
+            <span className={mini ? 'cd-head-tools' : 'cd-head-tools wide'}>
+              <AgentFilters
+                value={filter}
+                onChange={(f) => {
+                  setFilter(f)
+                  setCap(FIRST_CARDS)
+                }}
+                counts={counts}
+                waitingWhy={waitingReasons(sessions)}
+                compact={mini}
+              />
+              {sessions.length > 8 && mini && !searchShown && (
+                <button
+                  className="cd-search-open"
+                  data-testid="agents-search-open"
+                  aria-label="Search agents"
+                  title="Search agents (⌘F)"
+                  onClick={() => setSearchOpen(true)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle
+                      cx="7"
+                      cy="7"
+                      r="4.75"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                    />
+                    <path
+                      d="M10.5 10.5 14 14"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
+            </span>
           </div>
           {/* Under the header, on the cards' left edge. */}
           {state.mainBehind && (
@@ -2265,14 +2299,28 @@ export function ConductorPanel({
               )}
             </div>
           )}
-          {sessions.length > 8 && !mini && (
+          {sessions.length > 8 && searchShown && (
             <input
               className="cd-search"
               type="search"
-              placeholder="Search agents, #142 or WD-299"
+              placeholder={mini ? 'Search agents' : 'Search agents, #142 or WD-299'}
               aria-label="Search agents"
+              data-testid="agents-search"
+              autoFocus={mini && searchOpen}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape' || !mini) return
+                // Esc folds the box back to its icon here; it never also closes an opened agent.
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+                setSearchOpen(false)
+                e.currentTarget.blur()
+              }}
+              onBlur={(e) => {
+                if (mini && !e.currentTarget.value.trim()) setSearchOpen(false)
+              }}
             />
           )}
           {!mini && (
@@ -2329,7 +2377,7 @@ export function ConductorPanel({
           )}
           {flat.length === 0 && !stoppedCollapsed && (
             <p className="cd-hint" data-testid="conductor-empty">
-              {searching && !mini
+              {searching
                 ? filter === 'active'
                   ? 'No agent matches.'
                   : `No match in ${FILTER_LABEL[filter]}.`
