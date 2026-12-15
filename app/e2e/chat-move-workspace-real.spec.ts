@@ -1,4 +1,4 @@
-import { test, expect, _electron as electron, type Page } from '@playwright/test'
+import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
 import { execFileSync } from 'child_process'
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs'
@@ -44,8 +44,12 @@ test('real data: a chat moved to another workspace is listed there once and open
     if (!OUT) return
     mkdirSync(OUT, { recursive: true })
     for (const theme of ['light', 'dark']) {
-      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-      await page.waitForTimeout(300)
+      await app.evaluate(({ nativeTheme }, t) => (nativeTheme.themeSource = t as 'light' | 'dark'), theme)
+      await page.evaluate((t) => {
+        localStorage.setItem('cove.theme', t)
+        document.documentElement.setAttribute('data-theme', t)
+      }, theme)
+      await page.waitForTimeout(3500)
       await page.screenshot({ path: join(OUT, `${name}-${theme}.png`) })
     }
   }
@@ -57,6 +61,7 @@ test('real data: a chat moved to another workspace is listed there once and open
   }
   const ids = (): Promise<string[]> =>
     page.evaluate(async () => (await window.cove.chatListAll()).map((c) => c.id))
+  let menuUsed = false
   const count = (list: string[], id: string): number => list.filter((x) => x === id).length
   try {
     await page.waitForLoadState('domcontentloaded')
@@ -83,9 +88,10 @@ test('real data: a chat moved to another workspace is listed there once and open
       const all = await window.cove.chatListAll()
       const loose = all.filter((c) => c.workspaceId === home.workspaceId && !c.incognito)
       const fav = loose.find((c) => c.favorite) ?? null
-      const plainLoose = loose.find((c) => !c.favorite) ?? null
+      const shown = new Set([...document.querySelectorAll<HTMLElement>('.sidebar [data-chat-id]')].map((e) => e.dataset.chatId))
+      const plainLoose = loose.find((c) => !c.favorite && shown.has(c.id)) ?? loose.find((c) => !c.favorite) ?? null
       const inProject = all.find((c) => c.workspaceId !== home.workspaceId && !c.cwd && !c.conductorParentId) ?? null
-      return { loose: plainLoose?.id ?? null, fav: fav?.id ?? null, proj: inProject?.id ?? null }
+      return { dom: [...shown].length, looseInDom: loose.filter((c) => shown.has(c.id)).length, loose: plainLoose?.id ?? null, fav: fav?.id ?? null, proj: inProject?.id ?? null }
     })
     console.log(`MOVE picks: ${JSON.stringify(picks)}`)
     const chosen = [picks.loose, picks.fav, picks.proj].filter(Boolean) as string[]
@@ -95,8 +101,22 @@ test('real data: a chat moved to another workspace is listed there once and open
     for (const id of chosen) {
       const before = await ids()
       expect(count(before, id)).toBe(1)
-      const ok = await page.evaluate(([c, s]) => window.cove.chatMoveToSpace(c, s), [id, target])
-      expect(ok, `move ${id}`).toBe(true)
+      const row = page.locator(`.sidebar [data-chat-id="${id}"]`).first()
+      console.log(`MOVE row ${id}: ${await row.count()} in sidebar`)
+      if ((await row.count()) >= 1) {
+        // The person's way: right-click the row, hover Move to Workspace, pick the workspace.
+        await row.click({ button: 'right' })
+        const item = page.getByRole('menuitem', { name: /Move to Workspace/ })
+        await expect(item).toBeVisible()
+        await item.hover()
+        await expect(page.locator('.ctx-submenu').getByRole('menuitem', { name: new RegExp(SPACE) })).toBeVisible()
+        if (!menuUsed) await shoot('1b-menu')
+        await page.locator('.ctx-submenu').getByRole('menuitem', { name: new RegExp(SPACE) }).click()
+        menuUsed = true
+      } else {
+        const ok = await page.evaluate(([c, s]) => window.cove.chatMoveToSpace(c, s), [id, target])
+        expect(ok, `move ${id}`).toBe(true)
+      }
       await page.waitForTimeout(1500)
       const after = await ids()
       console.log(`MOVE ${id}: Default list ${before.length} -> ${after.length}`)
@@ -122,6 +142,7 @@ test('real data: a chat moved to another workspace is listed there once and open
         await expect(page.locator(`[data-chat-id="${id}"].active`)).toHaveCount(1)
       }
     }
+    expect(menuUsed).toBe(true)
     await shoot('3-other-workspace')
 
     // Back in Default it is still gone, and after a reload nothing changed.
