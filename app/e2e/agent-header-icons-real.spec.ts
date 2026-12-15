@@ -48,6 +48,7 @@ test('real data: the opened agent header icons do what their tooltips say', asyn
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))

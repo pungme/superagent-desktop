@@ -99,6 +99,7 @@ test('real data: composer buttons show their name and key on hover', async () =>
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
     const size = (w: number, h: number): Promise<void> =>

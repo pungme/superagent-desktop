@@ -451,7 +451,7 @@ test('conductor: Main starts a worker, which gets its brief and leaves a summary
     const said = readFileSync(log, 'utf8')
     expect(said).toContain('[structure] campaign table')
     // Recalled for it, not left to the model: the matching entry in full.
-    expect(said).toContain('From your saved memory, matching this message')
+    expect(said).toContain('Your saved memory (conductor_recall reads an entry in full')
     expect(said).toContain('t800_campaigns: id, status, deleted')
     // Superagent keeps its own record of each session, whatever the model saves.
     expect(await tool('conductor_recall', { query: 'header' })).toContain(
