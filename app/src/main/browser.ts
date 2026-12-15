@@ -127,7 +127,10 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
     title: empty ? 'New tab' : errUrl ? `Couldn't load ${hostOf(errUrl)}` : wc.getTitle(),
     canGoBack: !empty && wc.navigationHistory.canGoBack(),
     canGoForward: !empty && wc.navigationHistory.canGoForward(),
-    loading: !empty && wc.isLoading()
+    // isLoading() also stays true while one subresource (a long-poll, a stalled
+    // request) never finishes, which left the reload button spinning on a page
+    // that had long since loaded. The document's load event ends the spinner.
+    loading: !empty && wc.isLoading() && !docLoaded.has(id)
   }
   lastState.set(id, state)
   browserBus.emit('state', { paneId: id, state })
@@ -139,6 +142,24 @@ function emitPaneState(id: string, wc: Electron.WebContents, window?: BrowserWin
   }
 }
 
+/** Panes whose current document has fired its load event (or failed). */
+const docLoaded = new Set<string>()
+
+function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void): void {
+  const done = (): void => {
+    docLoaded.add(id)
+    emit()
+  }
+  wc.on('did-finish-load', done)
+  wc.on('did-fail-load', (_e, _c, _d, _u, isMainFrame) => {
+    if (isMainFrame) done()
+  })
+  wc.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) docLoaded.delete(id)
+  })
+  wc.once('destroyed', () => docLoaded.delete(id))
+}
+
 /** Report navigation on a pane, whether or not anything is showing it. */
 function watchPaneState(id: string, wc: Electron.WebContents, window?: BrowserWindow): void {
   const send = (): void => emitPaneState(id, wc, window)
@@ -147,6 +168,7 @@ function watchPaneState(id: string, wc: Electron.WebContents, window?: BrowserWi
   wc.on('page-title-updated', send)
   wc.on('did-start-loading', send)
   wc.on('did-stop-loading', send)
+  trackDocLoaded(id, wc, send)
 }
 
 /** The live panes and what they are showing (a page, not the empty state). */
@@ -1016,6 +1038,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   wc.on('page-title-updated', sendState)
   wc.on('did-start-loading', sendState)
   wc.on('did-stop-loading', sendState)
+  trackDocLoaded(id, wc, sendState)
   // Hide the page's scrollbars for a clean preview — scrolling still works with the
   // wheel/trackpad; only the bar is gone. Re-applied per navigation (dom-ready).
   wc.on('dom-ready', () => {
