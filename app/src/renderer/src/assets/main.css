@@ -22626,3 +22626,118 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .relay-upgrade {
   margin-top: 10px;
 }
+
+/* The sidebar's two columns (2026-12-15, "you cant be serious with this alignment"). Every icon at
+   the top of the sidebar starts on one x and every label on another: the workspace, Today and
+   Routines, each section header's mark and title, Recents and Pinned rows, the chat rows' dot, the
+   project rows' status dot and the Conductor cards' tile. Rows keep their highlight from the content
+   edge, so the columns sit --sb-pad inside it; an icon takes an --sb-slot wide slot, the label
+   starts after it. Measured by e2e/sidebar-columns-real.spec.ts. */
+.sidebar {
+  --sb-pad: 8px;
+  --sb-slot: 28px;
+  --sb-mark: 12px;
+  --sb-tile: 20px;
+  --sb-icon: 18px;
+  --sb-gap: 8px;
+}
+.sidebar .ws-switch {
+  margin-inline: 0;
+}
+.sidebar .ws-switch-btn,
+.sidebar .sidebar-scroll > .sidebar-dash-row {
+  display: grid;
+  grid-template-columns: var(--sb-slot) minmax(0, 1fr) auto;
+  gap: 0;
+  padding-inline: var(--sb-pad);
+}
+.sidebar .sidebar-scroll > .sidebar-dash-row {
+  width: 100%;
+  margin-inline: 0;
+}
+/* Section headers: the mark on the icon column, the title on the label column, with or without a
+   mark. */
+.sidebar .sidebar-scroll .sidebar-group-head {
+  padding-left: var(--sb-pad);
+}
+.sidebar .sidebar-chats-toggle {
+  gap: 0;
+}
+.sidebar .sidebar-chats-toggle > .sidebar-conductor-mark {
+  width: var(--sb-slot);
+  height: var(--sb-mark);
+  margin: 0;
+}
+.sidebar .sidebar-group-head .sidebar-group-title:first-child,
+.sidebar .sidebar-chats-toggle > .sidebar-group-title:first-child {
+  margin-left: var(--sb-slot);
+}
+.sidebar .sidebar-chats-toggle > .sidebar-chats-caret,
+.sidebar .sidebar-chats-toggle > .sidebar-chats-count {
+  margin-left: 4px;
+}
+.sidebar .sidebar-group-header {
+  gap: 0;
+  padding-left: var(--sb-pad);
+}
+.sidebar .sidebar-group-header .group-caret {
+  margin-right: calc(var(--sb-slot) - 16px);
+}
+.sidebar .sidebar-pinned-shortcuts .pinned-section-label,
+.sidebar .sidebar-scroll .pinned-section-label {
+  padding-left: calc(var(--sb-pad) + var(--sb-slot));
+  padding-right: var(--sb-pad);
+}
+/* Recents and Pinned: the project's icon on the icon column, the title on the label column. */
+.sidebar .sidebar-recents .recents-fold-inner {
+  padding-inline: 0;
+}
+.sidebar .activity-row {
+  gap: 0;
+  padding-inline: var(--sb-pad);
+}
+.sidebar .activity-row > .activity-icon-stack {
+  width: var(--sb-tile);
+  justify-content: flex-start;
+  margin-right: calc(var(--sb-slot) - var(--sb-tile));
+}
+.sidebar .sidebar-item:not(.sidebar-conductor-row) {
+  gap: var(--sb-gap);
+  padding-left: var(--sb-pad);
+}
+/* A project row: its icon on the icon column, its name on the label column, the state on the
+   icon's corner. */
+.sidebar .sidebar-item > .sidebar-item-kind {
+  margin-right: calc(var(--sb-slot) - var(--sb-icon) - var(--sb-gap));
+}
+.sidebar-item-status {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  display: flex;
+  pointer-events: none;
+}
+.sidebar-item-status:empty {
+  display: none;
+}
+.sidebar-item-status .status-spinner {
+  margin: 0;
+  width: 8px;
+  height: 8px;
+}
+/* "Show more" under a list starts where its rows' titles do. */
+.sidebar .recents-more,
+.sidebar .sidebar-chats-more {
+  margin-left: 0;
+  padding-left: calc(var(--sb-pad) + var(--sb-slot));
+}
+/* A chat row: its dot (or spinner) on the icon column, its title on the label column. */
+.sidebar .sidebar-chat-row > .sidebar-chat-dot:first-child {
+  margin-right: calc(var(--sb-slot) - 6px - var(--sb-gap));
+}
+.sidebar .sidebar-chat-row > .chat-tree-spinner:first-child {
+  margin-right: calc(var(--sb-slot) - 8px - var(--sb-gap));
+}
+.sidebar .sidebar-conductor-row {
+  padding-left: var(--sb-pad);
+}

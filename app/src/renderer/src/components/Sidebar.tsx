@@ -1086,7 +1086,6 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
         {...attributes}
         {...listeners}
       >
-        <StatusDot status={status} live={agentLive} browsing={browsingHere} />
         <span
           className="sidebar-item-kind"
           title={
@@ -1112,6 +1111,11 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
             // right now (after the name).
             <ProjectIcon icon={projectIcon} kind={ws.kind} />
           )}
+          {/* The agent's state rides the icon's top corner, as on Recents and Pinned rows, so
+              the icon starts on the sidebar's icon column like every other row. */}
+          <span className="sidebar-item-status">
+            <StatusDot status={status} live={agentLive} browsing={browsingHere} />
+          </span>
           {/* A dev server is running. An attached simulator has its own phone
               at the row's right, so the dot means one thing. */}
           {serverPorts.length > 0 && (
@@ -3040,7 +3044,15 @@ function AgentStack({
 /** The Conductor's mark: a root with three agents branching off it, as the agents list draws it. */
 function RecentsMark(): React.JSX.Element {
   return (
-    <svg className="sidebar-conductor-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+    <svg
+      className="sidebar-conductor-mark"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      // Drawn at the left of its slot, so every mark starts on the icon column.
+      preserveAspectRatio="xMinYMid meet"
+      aria-hidden
+    >
       <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.1" />
       <path
         d="M6 3.4V6l1.7 1"
@@ -3056,7 +3068,15 @@ function RecentsMark(): React.JSX.Element {
 
 function ConductorMark(): React.JSX.Element {
   return (
-    <svg className="sidebar-conductor-mark" width="12" height="12" viewBox="0 0 12 12" aria-hidden>
+    <svg
+      className="sidebar-conductor-mark"
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      // Drawn at the left of its slot, so every mark starts on the icon column.
+      preserveAspectRatio="xMinYMid meet"
+      aria-hidden
+    >
       <circle cx="2.4" cy="6" r="1.7" fill="currentColor" />
       <path
         d="M4.1 6h1.4M5.5 6c0-2.6 1-3.4 3.2-3.4M5.5 6c0 2.6 1 3.4 3.2 3.4M5.5 6h3.2"
