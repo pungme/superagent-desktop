@@ -131,8 +131,9 @@ describe('commits that look unmerged', () => {
     expect(r.verdict).toBe('ask')
     expect(r.recommend).toBe('delete')
     expect(r.words).toContain('2 files')
-    expect(r.words).toContain('saved a copy')
-    expect(r.words).not.toMatch(/commit|branch|\.env/i)
+    // says where it was saved, in one line (2026-12-15)
+    expect(r.words).toContain('Saved first on the branch rescue/201-task-unmerged')
+    expect(r.words).not.toMatch(/commit|\.env/i)
     const branches = git(proj, 'branch', '--list', 'rescue/*')
     expect(branches).toMatch(/rescue\/201-task-unmerged/)
     // the rescue branch holds the work and outlives the agent's own branch
@@ -210,13 +211,18 @@ describe('files git does not keep (.env, data)', () => {
     expect(existsSync(join(rescueDir('datadir'), 'data', 'same.json'))).toBe(false)
   })
 
-  it('too much to copy keeps the agent instead of guessing', async () => {
+  it('too much to copy is said and skipped; the rest is saved and the agent can go', async () => {
     const a = agent('huge')
     mkdirSync(join(a.wt, 'data'))
     for (let i = 0; i < 5_001; i++) writeFileSync(join(a.wt, 'data', `f${i}`), 'x')
+    writeFileSync(join(a.wt, '.env'), 'KEY=mine\n')
     const r = (await run([a.id]))[a.id]
-    expect(r.verdict).toBe('keep')
-    expect(r.words).toMatch(/stays/)
+    // never "it stays": the person's Delete deletes (2026-12-15)
+    expect(r.verdict).toBe('clear')
+    expect(r.words).toMatch(/^Not saved: data\/: too big to copy \(over [\d,]+ files/)
+    expect(r.words).toContain('Delete still deletes the agent')
+    expect(readFileSync(join(rescueDir('huge'), '.env'), 'utf8')).toBe('KEY=mine\n')
+    expect(existsSync(join(rescueDir('huge'), 'data'))).toBe(false)
   }, 60_000)
 })
 
@@ -287,4 +293,51 @@ describe('a link git lists as new', () => {
     const r = (await run([a.id]))[a.id]
     expect(r.verdict).toBe('clear')
   })
+})
+
+describe('#109: a copy of several repos with a worktree the agent made itself (2026-12-15)', () => {
+  it('saves that worktree as a repo (its node_modules never walked) and lets the agent go', async () => {
+    // wepush: the project is not a repo; its repos sit in it, the agent's copy in .worktrees.
+    const ws = join(root, 'ws')
+    const front = join(ws, 'songpushapp', 'songpush-frontend')
+    mkdirSync(front, { recursive: true })
+    git(front, 'init', '-q', '-b', 'master')
+    writeFileSync(join(front, '.gitignore'), 'node_modules/\n')
+    writeFileSync(join(front, 'app.ts'), 'v1\n')
+    commit(front, 'init')
+    const wt = join(ws, '.worktrees', 'wt-x')
+    mkdirSync(wt, { recursive: true })
+    // its own release worktree of a nested repo, under a name the project does not have
+    const rel = join(wt, 'fe-release')
+    git(front, 'worktree', 'add', '-q', '-b', 'release/wd79', rel)
+    writeFileSync(join(rel, 'app.ts'), 'v2\n')
+    commit(rel, 'invite page')
+    mkdirSync(join(rel, 'node_modules', 'pkg'), { recursive: true })
+    for (let i = 0; i < 5_200; i++) writeFileSync(join(rel, 'node_modules', 'pkg', `f${i}.js`), 'x')
+    db.prepare("INSERT INTO workspaces VALUES ('w2', 'wepush', ?, 'main2')").run(ws)
+    db.prepare(
+      `INSERT INTO chats (id, workspaceId, title, updatedAt, incognito, conductorParentId, ticketNumber,
+         conductorClosedAt, conductorSummary, cwd, pinned)
+       VALUES ('c109', 'w2', 'Discovery apps store status', 1, 0, 'main2', 109, NULL, 'Done.', ?, 0)`
+    ).run(wt)
+    const [r] = await triageAgents(db, 'w2', ['c109'], deps(), { write: true })
+    expect(r.verdict).toBe('ask')
+    expect(r.words).not.toMatch(/stays|Not saved/)
+    expect(r.words).toContain('rescue/109-discovery-apps-store-status-fe-release')
+    // the commit lives on in the nested repo itself, after the worktree is gone
+    git(front, 'worktree', 'remove', '--force', rel)
+    git(front, 'branch', '-D', 'release/wd79')
+    expect(
+      git(
+        front,
+        'log',
+        '--format=%s',
+        '-n1',
+        'rescue/109-discovery-apps-store-status-fe-release'
+      ).trim()
+    ).toBe('invite page')
+    expect(existsSync(join(ws, '.superagent', 'from-agents', 'wt-x-unsaved', 'fe-release'))).toBe(
+      false
+    )
+  }, 60_000)
 })

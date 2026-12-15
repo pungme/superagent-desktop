@@ -487,7 +487,7 @@
 .bd-btn.primary {
   background: var(--accent, #4a7dff);
   border-color: var(--accent, #4a7dff);
-  color: #fff;
+  color: var(--accent-fg, #fff);
   font-weight: 600;
 }
 .bd-btn.primary:hover:not(:disabled) {

@@ -1,16 +1,8 @@
 import { linkPathAsync } from './platform-shell'
 import type Database from 'better-sqlite3'
 import { execFile } from 'child_process'
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  readlink,
-  writeFile
-} from 'fs/promises'
-import { basename, dirname, join, resolve, isAbsolute } from 'path'
+import { copyFile, lstat, mkdir, readdir, readFile, readlink, rm, writeFile } from 'fs/promises'
+import { basename, dirname, join, relative, resolve, isAbsolute } from 'path'
 import { isRepoSet, setMembers } from './repo-set'
 import { trackChild } from './cleanup-children'
 import {
@@ -26,8 +18,15 @@ import {
   type BulkCandidate,
   type Deps
 } from './conductor-cleanup-core'
-import { unsavedIgnored } from '../shared/conductor-cleanup'
-import { askWords, keepWords, rescueName, type TriageItem } from '../shared/conductor-triage'
+import { isRebuildable, unsavedIgnored } from '../shared/conductor-cleanup'
+import {
+  askWords,
+  keepWords,
+  lostWords,
+  rescueName,
+  savedWhere,
+  type TriageItem
+} from '../shared/conductor-triage'
 
 /**
  * "Sort these out for me": settles every agent the delete dialog flagged, so the person never has
@@ -146,9 +145,20 @@ interface Found {
   copied: number
   details: string[]
   budget: { files: number; bytes: number }
+  /**
+   * What could not be saved, each in plain words with where it is ("fe-release/data/: 6,000
+   * files, too many to copy"). Never a reason to keep the agent: the person's Delete deletes.
+   */
+  lost: string[]
+  /** Rescue branches made (or that would be made, `write: false`), with the repo they are in. */
+  branches: string[]
+  /** Files were copied (or would be) to the project's `.superagent/from-agents/…` folder. */
+  folder: string | null
 }
 
 class CannotSave extends Error {}
+/** One path was too big to copy: skipped (said in `lost`), the rest is still saved. */
+class TooBig extends Error {}
 
 const safeRel = (rel: string): boolean =>
   !!rel && !rel.startsWith('/') && !isAbsolute(rel) && !rel.split(/[\\/]/).includes('..')
@@ -175,7 +185,13 @@ interface Ctx {
   main: string | null
   /** A copy of this entry was made (for the details). */
   noteDest: () => Promise<void>
+  /** The repo's folder name in a copy of several ("wepush-admin"); '' for the copy itself. */
+  label?: string
 }
+
+/** Where a path is, for the person: "wepush-admin/data/", "fe-release/". */
+const where = (ctx: { label?: string }, name: string): string =>
+  ctx.label ? `${ctx.label}/${name}` : name
 
 /** One file or folder the agent has and git does not keep: identical in the project, or saved. */
 async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): Promise<void> {
@@ -190,19 +206,22 @@ async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): P
     return
   }
   const f = ctx.found
+  const before = { ...f.budget }
   const walk = async (path: string, relPath: string): Promise<'same' | 'copied'> => {
     const s = await lstat(path)
     if (s.isDirectory()) {
       let any: 'same' | 'copied' = 'same'
       for (const e of await readdir(path)) {
         if (e === '.DS_Store' || e === '.git') continue
+        // node_modules, dist, build… inside a loose folder: rebuilt, never somebody's work.
+        if (isRebuildable(e) && (await lstat(join(path, e))).isDirectory()) continue
         if ((await walk(join(path, e), `${relPath}/${e}`)) === 'copied') any = 'copied'
       }
       return any
     }
     f.budget.files++
     f.budget.bytes += s.size
-    if (f.budget.files > MAX_FILES || f.budget.bytes > MAX_BYTES) throw new CannotSave('too big')
+    if (f.budget.files > MAX_FILES || f.budget.bytes > MAX_BYTES) throw new TooBig()
     const there = ctx.main ? join(ctx.main, relPath) : null
     if (s.isSymbolicLink()) {
       const target = await readlink(path)
@@ -227,8 +246,24 @@ async function savePath(ctx: Ctx, root: string, rel: string, source: boolean): P
     }
     return 'copied'
   }
-  const r = await walk(src, clean)
   const name = st.isDirectory() ? `${top}/` : clean
+  let r: 'same' | 'copied'
+  try {
+    r = await walk(src, clean)
+  } catch (e) {
+    if (!(e instanceof TooBig)) throw e
+    // Too much to copy (somebody's data folder): skipped and said, the rest is still saved.
+    const files = f.budget.files - before.files
+    const mb = Math.round((f.budget.bytes - before.bytes) / 1e6)
+    f.budget = before
+    // No half copy: what was copied of it before the count ran over goes (our own rescue folder).
+    if (ctx.write)
+      await rm(join(ctx.dest, clean), { recursive: true, force: true }).catch(() => undefined)
+    f.lost.push(
+      `${where(ctx, name)}: too big to copy (over ${files.toLocaleString('en-US')} files, ${mb} MB)`
+    )
+    return
+  }
   if (r === 'same') {
     f.same++
     f.details.push(`${name}: the same as in your project folder`)
@@ -265,6 +300,7 @@ async function saveMember(
   const dest = join(rescueDir, label)
   let noted = false
   const noteDest = async (): Promise<void> => {
+    found.folder = rescueDir
     if (noted || !opts.write) return
     noted = true
     await mkdir(rescueDir, { recursive: true, mode: 0o700 })
@@ -274,7 +310,7 @@ async function saveMember(
       `Saved by Superagent when the agent "${c.title}"${c.ticket != null ? ` (#${c.ticket})` : ''} was cleared.\nFiles keep their folder layout. Nothing here is needed unless you want it back.\n`
     )
   }
-  const ctx: Ctx = { write: opts.write, found, dest, main, noteDest }
+  const ctx: Ctx = { write: opts.write, found, dest, main, noteDest, label }
 
   // 1. Commits: on main already (also squash-merged), or saved on a branch of their own.
   const merged = await isMerged(path)
@@ -295,12 +331,16 @@ async function saveMember(
     for (const s of subj.out.split('\n').filter(Boolean)) found.details.push(`Change: ${s}`)
     for (const f of names.out.split('\n').filter(Boolean).slice(0, 12))
       found.details.push(`File: ${f}`)
+    const name = rescueName(c.ticket, c.title) + (label ? `-${label}` : '')
     if (opts.write) {
-      const name = rescueName(c.ticket, c.title) + (label ? `-${label}` : '')
       const made = await rescueBranch(path, name)
       if (!made) throw new CannotSave('could not save the commits')
+      found.branches.push(made)
       found.details.push(`Saved on the branch ${made} in ${label || 'your project'}`)
-    } else found.details.push('Would be saved on a branch of its own')
+    } else {
+      found.branches.push(name)
+      found.details.push(`Would be saved on the branch ${name} in ${label || 'your project'}`)
+    }
   }
 
   // 2. Uncommitted work: a patch for what git tracks, copies for the rest.
@@ -321,6 +361,7 @@ async function saveMember(
     found.work = true
     found.files += tracked.length
     for (const t of tracked.slice(0, 12)) found.details.push(`Unsaved edit: ${t}`)
+    found.folder = rescueDir
     if (opts.write) {
       const diff = await git(path, ['diff', 'HEAD', '--binary'], 128 * 1024 * 1024)
       if (diff.code !== 0) throw new CannotSave('could not read its edits')
@@ -347,10 +388,7 @@ async function saveMember(
   for (const rel of left) await savePath(ctx, path, rel, false)
 }
 
-async function saveAgent(
-  c: BulkCandidate,
-  opts: TriageOptions
-): Promise<{ found: Found } | { failed: string }> {
+async function saveAgent(c: BulkCandidate, opts: TriageOptions): Promise<{ found: Found }> {
   const wt = resolve(c.cwd!.trim())
   const found: Found = {
     files: 0,
@@ -360,32 +398,57 @@ async function saveAgent(
     same: 0,
     copied: 0,
     details: [],
-    budget: { files: 0, bytes: 0 }
+    budget: { files: 0, bytes: 0 },
+    lost: [],
+    branches: [],
+    folder: null
   }
   const rescueDir = join(c.projectPath, '.superagent', 'from-agents', `${basename(wt)}-unsaved`)
-  try {
-    const set = isRepoSet(wt)
-    const members = set ? setMembers(wt) : [{ name: '', path: wt }]
-    if (!members.length) throw new CannotSave('no repos')
-    for (const m of members) await saveMember(c, m.name, m.path, rescueDir, opts, found)
-    if (set) {
-      // Loose things at the top of a copy of several repos: compared with the project's own top.
-      const ctx: Ctx = {
-        write: opts.write,
-        found,
-        dest: rescueDir,
-        main: c.projectPath,
-        noteDest: async () => {
-          if (!opts.write) return
-          await mkdir(rescueDir, { recursive: true, mode: 0o700 })
-          keepOutOfGit(c.projectPath)
-        }
-      }
-      for (const rel of looseUnsaved(wt)) await savePath(ctx, wt, rel, false)
+  // Each part on its own: one that cannot be saved is said in `lost`, the others are still saved.
+  const part = async (what: string, f: () => Promise<void>): Promise<void> => {
+    try {
+      await f()
+    } catch (e) {
+      found.lost.push(`${what}: ${e instanceof CannotSave ? e.message : 'could not be read'}`)
     }
-    return { found }
-  } catch (e) {
-    return { failed: e instanceof CannotSave ? e.message : 'unexpected error' }
+  }
+  const set = isRepoSet(wt)
+  const members = set ? setMembers(wt) : [{ name: '', path: wt }]
+  if (!members.length && !set) found.lost.push('its folder: no repo in it')
+  for (const m of members)
+    await part(m.name || 'its folder', () => saveMember(c, m.name, m.path, rescueDir, opts, found))
+  if (set) {
+    // Loose things at the top of a copy of several repos: compared with the project's own top.
+    const ctx: Ctx = {
+      write: opts.write,
+      found,
+      dest: rescueDir,
+      main: c.projectPath,
+      noteDest: async () => {
+        found.folder = rescueDir
+        if (!opts.write) return
+        await mkdir(rescueDir, { recursive: true, mode: 0o700 })
+        keepOutOfGit(c.projectPath)
+      }
+    }
+    for (const rel of looseUnsaved(wt)) {
+      const name = rel.replace(/\/+$/, '')
+      // A worktree the agent made itself (fe-release of songpush-frontend, #109): a repo of its
+      // own, saved as one (commits on a rescue branch, edits as a patch), never walked file by file.
+      if (await isWorktree(join(wt, name)))
+        await part(name, () => saveMember(c, name, join(wt, name), rescueDir, opts, found))
+      else await part(name, () => savePath(ctx, wt, rel, false))
+    }
+  }
+  return { found }
+}
+
+/** A folder that is a git worktree (its `.git` is a file pointing at its repo). */
+async function isWorktree(path: string): Promise<boolean> {
+  try {
+    return (await lstat(join(path, '.git'))).isFile()
+  } catch {
+    return false
   }
 }
 
@@ -416,23 +479,39 @@ async function triageOne(
   const look = await lookBulk(db, c, ctx, deps, true)
   const v = look.verdict
   if (v.safe) return item(c, 'clear', 'Nothing is lost.')
+  // Only an agent working right now stays: anything else goes when the person says Delete
+  // (2026-12-15). What could be saved is saved first; what could not is said in one line.
   if (v.reason === 'running') return item(c, 'keep', keepWords('running'))
   if (CHAT_ONLY.includes(v.reason))
     return item(c, 'clear', 'Only the chat goes; your folders are not touched.')
-  if (v.reason === 'shared') return item(c, 'keep', keepWords('shared'))
+  if (v.reason === 'shared')
+    return item(c, 'clear', 'Only the chat goes; another chat still uses its folder, so it stays.')
   if (v.reason !== 'dirty' && v.reason !== 'unmerged')
-    return item(c, 'keep', keepWords('unreadable'))
-  const r = await saveAgent(c, opts)
-  if ('failed' in r) return item(c, 'keep', keepWords('save-failed'), [`Why: ${r.failed}`])
-  const f = r.found
-  if (f.work)
-    return item(c, 'ask', askWords({ files: f.files, changes: f.changes }), f.details, 'delete')
+    return item(c, 'clear', lostWords(['its folder: could not be read, so it stays on disk']), [
+      `Folder: ${c.cwd ?? 'none'}`
+    ])
+  const f = (await saveAgent(c, opts)).found
+  const details = [...f.lost.map((l) => `Not saved: ${l}`), ...f.details]
+  if (f.work) {
+    const words = askWords(
+      { files: f.files, changes: f.changes },
+      savedWhere(f.branches, f.folder && relative(c.projectPath, f.folder))
+    )
+    return item(
+      c,
+      'ask',
+      f.lost.length ? `${words} ${lostWords(f.lost)}` : words,
+      details,
+      'delete'
+    )
+  }
+  if (f.lost.length) return item(c, 'clear', lostWords(f.lost), details)
   const words = f.copied
     ? 'Its settings files were saved first.'
     : f.same
       ? 'Its files are already in your project folder.'
       : 'Its work is already on main.'
-  return item(c, 'clear', words, f.details)
+  return item(c, 'clear', words, details)
 }
 
 /**
@@ -456,7 +535,7 @@ export async function triageAgents(
     try {
       it = await triageOne(db, c, ctx, deps, opts)
     } catch {
-      it = item(c, 'keep', keepWords('unreadable'))
+      it = item(c, 'clear', lostWords(['its folder: could not be checked, so nothing was saved']))
     }
     out.push(it)
     opts.onProgress?.(out.length, list.length)

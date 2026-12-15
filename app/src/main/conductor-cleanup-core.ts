@@ -1017,31 +1017,37 @@ export async function applyBulk(
         keep(c, verdict.reason)
         continue
       }
-      // The person's own tick: judged as if the work were safe, so only the folder rules can still refuse.
-      const v = facts
-        ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
-        : verdict
-      if (v.safe) folder = v.remove
-      else if (['project-folder', 'outside-worktrees', 'link', 'edited-shared'].includes(v.reason))
-        folder = false
-      else {
-        keep(c, v.reason)
-        continue
-      }
+      // The person's own tick: the agent goes (2026-12-15, "if i want to delete something i should
+      // let me delete"). Its work was saved first where it could be; the folder rules only decide
+      // whether its folder goes too. A folder another chat uses, or one that could not be read,
+      // stays where it is and only the chat goes.
+      const v =
+        facts && !facts.sharedWithOther
+          ? judgeWorktree({ ...facts, dirty: false, merged: true, sharedWithOther: false })
+          : null
+      folder = !!v && v.safe && v.remove
     }
     // A folder that is not the agent's own (the project's checkout, shared by every read-only agent)
     // is never removed, reset or cleaned, whatever the verdict said.
     if (sharesProjectFolder(c, ctx.projects) || keepFolder.has(c.chatId)) folder = false
     if (folder && verdict.safe && verdict.rescue && !(await deps.rescue?.(c))) {
-      keep(c, 'failed')
-      continue
+      // Its work could not be saved: the folder stays on disk. Ticked, the chat still goes.
+      if (!force.has(c.chatId)) {
+        keep(c, 'failed')
+        continue
+      }
+      folder = false
     }
     if (folder) {
       if (
         !(await removeFolderOf(db, c, verdict.safe ? true : (facts?.merged ?? null), deps, now))
       ) {
-        keep(c, 'failed')
-        continue
+        // The person said delete: the chat goes, the folder that would not go stays on disk.
+        if (!force.has(c.chatId)) {
+          keep(c, 'failed')
+          continue
+        }
+        writeHistory(db, c, null, now)
       }
     } else writeHistory(db, c, null, now)
     deps.deleteChat(c.chatId)

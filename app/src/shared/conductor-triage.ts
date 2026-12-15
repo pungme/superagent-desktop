@@ -9,8 +9,8 @@
  *    Goes on the one Delete button, silently.
  *  - `ask`: real work that never reached main. It was saved first (a branch / a folder), so Delete
  *    is always safe; the only question left is "do you still want this agent?".
- *  - `keep`: it could not be settled with certainty (still working, could not be saved, could not
- *    be read). Never deleted, said in one plain line.
+ *  - `keep`: it is working right now. Never deleted, said in one plain line. Anything else goes
+ *    when the person says Delete (2026-12-15): what could not be saved is said, never a reason to stay.
  */
 
 export type TriageVerdict = 'clear' | 'ask' | 'keep'
@@ -54,10 +54,35 @@ export interface WorkFound {
   changes: number
 }
 
-/** "It changed 3 files that never reached your main code. I saved a copy first." */
-export function askWords(w: WorkFound): string {
+/** "It changed 3 files that never reached your main code. Saved on the branch rescue/… first." */
+export function askWords(w: WorkFound, where = ''): string {
   const what = w.files > 0 ? plural(w.files, 'file') : plural(Math.max(w.changes, 1), 'change')
-  return `It made ${what} that never reached your main code. I saved a copy first, so nothing is lost.`
+  return `It made ${what} that never reached your main code. ${
+    where ? `${where}, so nothing is lost.` : 'I saved a copy first, so nothing is lost.'
+  }`
+}
+
+/**
+ * Where its work was saved, in one phrase: "Saved first on the branch rescue/109-x" or "Saved
+ * first on 6 branches (rescue/109-x-wepush-admin, …) and in .superagent/from-agents/wt-…-unsaved".
+ */
+export function savedWhere(branches: readonly string[], folder: string | null | false): string {
+  const parts: string[] = []
+  if (branches.length === 1) parts.push(`on the branch ${branches[0]}`)
+  else if (branches.length > 1) parts.push(`on ${branches.length} branches (${branches[0]}, …)`)
+  if (folder) parts.push(`in ${folder}`)
+  return parts.length ? `Saved first ${parts.join(' and ')}` : ''
+}
+
+/**
+ * What deleting it loses, in one plain line with where: "Not saved: fe-release/data/ (too big to
+ * copy). Deleting removes it." Saving never blocks a Delete the person asked for (2026-12-15).
+ */
+export function lostWords(lost: readonly string[]): string {
+  if (!lost.length) return ''
+  const shown = lost.slice(0, 2).join('; ')
+  const more = lost.length > 2 ? ` and ${lost.length - 2} more` : ''
+  return `Not saved: ${shown}${more}. Delete still deletes the agent.`
 }
 
 /** Why an agent is kept, in plain words. */

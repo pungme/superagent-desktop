@@ -195,6 +195,8 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
   const [progress, setProgress] = useState({ done: 0, total: 0 })
   const [answers, setAnswers] = useState<Record<string, 'delete' | 'keep'>>({})
   const [listOpen, setListOpen] = useState(false)
+  /** Delete was pressed while it was still saving: it deletes the moment the check is done. */
+  const [pressed, setPressed] = useState(false)
   useEffect(() => {
     enter()
     return () => exit()
@@ -237,22 +239,33 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
   const asks = (found ?? []).filter((i) => i.verdict === 'ask')
   const kept = (found ?? []).filter((i) => i.verdict === 'keep')
   const nextAsk = asks.find((i) => answers[i.chatId] === undefined) ?? null
-  const yes = (found ?? []).length ? deletable(found ?? [], answers) : []
+  // The person's Delete deletes (2026-12-15): a question left open counts as yes (its work was
+  // saved first), only an explicit "Keep it" or an agent working right now stays.
+  const yes = (found ?? []).length
+    ? deletable(found ?? [], {
+        ...Object.fromEntries(asks.map((i) => [i.chatId, 'delete' as const])),
+        ...answers
+      })
+    : []
   const count = goRows.length + yes.length
   const one = items.length === 1 ? items[0] : null
   const total = items.length - refuseRows.length
+  useEffect(() => {
+    if (pressed && !checking) answer(yes)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pressed, checking])
   const said = (i: BulkItem): string => {
     if (i.outcome === 'refuse') return i.flag ?? 'Still working, so it stays.'
     if (i.outcome === 'go') return 'Nothing to lose. Deleted.'
     const t = found?.find((x) => x.chatId === i.chatId)
-    if (!t) return failed ? 'I could not check it, so it stays.' : 'Checking…'
+    if (!t) return failed ? 'Could not be checked: nothing was saved from it.' : 'Checking…'
     const done = answers[i.chatId]
     if (t.verdict === 'ask')
       return done === 'delete'
         ? 'Work saved. Deleted.'
         : done === 'keep'
           ? 'You kept it.'
-          : 'Waiting for your answer.'
+          : 'Goes with Delete; its work is saved first.'
     return t.words
   }
   return (
@@ -299,7 +312,7 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
               {!one && (
                 <p className="bd-headline" data-testid="bulk-headline">
                   {failed
-                    ? 'I could not check some of these safely, so they stay.'
+                    ? 'Some could not be checked, so nothing was saved from them. Delete still deletes them.'
                     : triageHeadline({
                         cleared: goRows.length + cleared.length,
                         asks: nextAsk ? asks.length : 0,
@@ -331,8 +344,10 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
                   Thanks, that is everything.
                 </p>
               )}
-              {one && !nextAsk && found && kept.length > 0 && (
-                <p className="bd-headline">{kept[0].words}</p>
+              {one && !nextAsk && found && (kept[0] ?? cleared[0]) && (
+                <p className="bd-headline" data-testid="bulk-one-words">
+                  {(kept[0] ?? cleared[0]).words}
+                </p>
               )}
             </>
           )}
@@ -363,18 +378,18 @@ function Confirm({ ask, onDone }: { ask: BulkAsk; onDone: () => void }): React.J
         <div className="bd-foot">
           <span className="bd-count">
             {checking
-              ? 'Checking…'
-              : nextAsk
-                ? `${count} ready · ${asks.filter((i) => answers[i.chatId] === undefined).length} to answer`
-                : `${count} to delete${items.length - count > 0 ? ` · ${items.length - count} stay` : ''}`}
+              ? pressed
+                ? 'Saving its work first…'
+                : 'Checking…'
+              : `${count} to delete${items.length - count > 0 ? ` · ${items.length - count} stay` : ''}`}
           </span>
           <button className="bd-btn" onClick={() => answer(null)} data-testid="bulk-cancel">
             Cancel
           </button>
           <button
             className="bd-btn danger"
-            disabled={count === 0 || checking}
-            onClick={() => answer(yes)}
+            disabled={pressed}
+            onClick={() => (checking ? setPressed(true) : answer(yes))}
             data-testid="bulk-delete"
             autoFocus
           >

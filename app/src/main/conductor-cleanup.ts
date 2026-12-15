@@ -25,7 +25,7 @@ import {
 } from './conductor-bulk-flow'
 import type { BulkFilter, BulkPlan } from '../shared/conductor-bulk-delete'
 import { triageAgents } from './conductor-triage-core'
-import type { TriageItem } from '../shared/conductor-triage'
+import { lostWords, type TriageItem } from '../shared/conductor-triage'
 import { broadcastToWindows } from './util'
 import {
   agentFolders,
@@ -1040,14 +1040,14 @@ export function startTriage(requestId: string): boolean {
       logLine(`triage failed: ${String(err)}`)
     }
     if (sig.aborted) return
-    // Anything it did not reach stays: only what was settled can go.
+    // Anything it did not reach still goes when the person says Delete (2026-12-15): said, never kept.
     const have = new Set(items.map((i) => i.chatId))
     for (const id of ids)
       if (!have.has(id))
         items.push({
           chatId: id,
-          verdict: 'keep',
-          words: 'I could not check its folder, so it stays.',
+          verdict: 'clear',
+          words: lostWords(['its folder: could not be checked, so nothing was saved']),
           details: []
         })
     triaged.set(requestId, items)

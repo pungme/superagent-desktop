@@ -185,7 +185,11 @@ describe('refusal rules', () => {
     const wt = worktree('dirty')
     writeFileSync(join(wt, 'note.txt'), 'x')
     const id = agent(wt, { closedDaysAgo: null })
-    expect((await plan({ kind: 'numbers', tickets: [101] } as BulkFilter)).items[0]).toMatchObject({ chatId: id, outcome: 'tick', reason: 'dirty' })
+    expect((await plan({ kind: 'numbers', tickets: [101] } as BulkFilter)).items[0]).toMatchObject({
+      chatId: id,
+      outcome: 'tick',
+      reason: 'dirty'
+    })
   })
 
   it('a running agent is refused, even when listed by number', async () => {
@@ -218,7 +222,9 @@ describe('refusal rules', () => {
     const ok = agent(null, { closedDaysAgo: null })
     const busy = agent(null, { closedDaysAgo: null })
     running.add(busy)
-    expect((await plan({ kind: 'numbers', tickets: [101, 102, 103] })).items.map((i) => i.chatId)).toEqual([ok, ahead, busy])
+    expect(
+      (await plan({ kind: 'numbers', tickets: [101, 102, 103] })).items.map((i) => i.chatId)
+    ).toEqual([ok, ahead, busy])
   })
 })
 
@@ -229,7 +235,10 @@ describe('closed agents are never held back (2026-12-09)', () => {
     writeFileSync(join(wt, 'note.txt'), 'x')
     const b = agent(wt)
     const p = await plan()
-    expect(Object.fromEntries(p.items.map((i) => [i.chatId, i.outcome]))).toEqual({ [a]: 'go', [b]: 'go' })
+    expect(Object.fromEntries(p.items.map((i) => [i.chatId, i.outcome]))).toEqual({
+      [a]: 'go',
+      [b]: 'go'
+    })
     expect(p.items.every((i) => !i.flag && !i.reason)).toBe(true)
   })
 })
@@ -273,6 +282,30 @@ describe('deleting', () => {
     expect(deleted).toEqual([id])
     expect(existsSync(wt)).toBe(true)
     expect(git(proj, 'branch', '--list', 'ahead5').trim()).toContain('ahead5')
+  })
+
+  it("the person's Delete deletes even when its folder will not go: the chat goes, the folder stays (2026-12-15)", async () => {
+    const wt = worktree('stuck', true)
+    const id = agent(wt)
+    const r = await applyBulk(
+      db,
+      'w1',
+      [id],
+      new Set([id]),
+      deps({ removeCopy: async () => false })
+    )
+    expect(r.kept).toEqual([])
+    expect(r.removed.map((x) => x.chatId)).toEqual([id])
+    expect(deleted).toEqual([id])
+    expect(existsSync(wt)).toBe(true)
+  })
+
+  it('an unticked one whose folder will not go is still kept', async () => {
+    const wt = worktree('stuck2')
+    const id = agent(wt)
+    const r = await applyBulk(db, 'w1', [id], new Set(), deps({ removeCopy: async () => false }))
+    expect(r.removed).toEqual([])
+    expect(r.kept[0].reason).toBe('failed')
   })
 
   it('a tick never reaches a running agent', async () => {
