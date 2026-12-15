@@ -1048,7 +1048,11 @@ function App(): React.JSX.Element {
             </div>
           )
         })}
-        {!contentCovered && <SplitLayer canvas={canvas} />}
+        {/* Over a loose chat in Chats too: ⌘-click already opened beside it, but a drag found no
+            drop target there, so a project carried out of the sidebar did nothing. */}
+        {(!contentCovered || (chatsOpen && !settingsOpen && !chatsEmpty)) && (
+          <SplitLayer canvas={canvas} />
+        )}
         {/* Mounted from the first time it is opened and hidden thereafter, the
             same as a workspace: unmounting it stopped the desktop chat's agent
             and tore down its browser tabs, so stepping out of the Computer for

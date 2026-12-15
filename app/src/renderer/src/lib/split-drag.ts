@@ -1,4 +1,4 @@
-import { useStore } from '../state'
+import { useStore, screenTile, isPendingBranch } from '../state'
 import { dropPlan, type DropPlan, type SplitTile } from './split'
 
 /**
@@ -20,11 +20,8 @@ export function planAt(tile: SplitTile, x: number, y: number): DropPlan {
   const box = dropTarget.rect()
   if (!box) return null
   const s = useStore.getState()
-  const current: SplitTile[] =
-    s.split?.tiles ??
-    (s.activeWorkspaceId && s.activeChatId[s.activeWorkspaceId]
-      ? [{ ws: s.activeWorkspaceId, chat: s.activeChatId[s.activeWorkspaceId] }]
-      : [])
+  const on = screenTile(s)
+  const current: SplitTile[] = s.split?.tiles ?? (on ? [on] : [])
   return dropPlan(
     current,
     s.split?.orient ?? 'row',
@@ -49,9 +46,37 @@ export function finishChatDrag(x: number, y: number): boolean {
   if (!d) return false
   const plan = planAt(d.tile, x, y)
   if (plan?.kind !== 'insert') return false
-  s.arrangeSplit(plan.tiles, plan.at, plan.orient)
-  focusComposerSoon()
+  if (d.tile.chat) {
+    s.arrangeSplit(plan.tiles, plan.at, plan.orient)
+    focusComposerSoon()
+    return true
+  }
+  // A project with no conversation yet: carrying it into a window is asking for one there.
+  void folderChat(d.tile.ws).then((chat) => {
+    if (!chat) return
+    const tiles = plan.tiles.map((t, i) => (i === plan.at ? { ws: t.ws, chat } : t))
+    useStore.getState().arrangeSplit(tiles, plan.at, plan.orient)
+    focusComposerSoon()
+  })
   return true
+}
+
+/**
+ * The conversation in a project's folder, made if there is none (a project row carried into the
+ * split before it ever had a chat: `chat` is '' on its tile). Asks the database, as openBranch
+ * does, so a chat made a moment ago is never made twice.
+ */
+export async function folderChat(ws: string): Promise<string | null> {
+  const isRoot = (c: { cwd?: string | null; pending?: number; id: string }, n: number): boolean =>
+    !c.cwd && (!(c.pending === 1 || isPendingBranch(c.id)) || n === 1)
+  let list = await window.cove.chatList(ws)
+  let id = list.find((c) => isRoot(c, list.length))?.id ?? null
+  if (!id) {
+    id = await window.cove.chatCreate(ws)
+    list = await window.cove.chatList(ws)
+  }
+  useStore.setState((st) => ({ chats: { ...st.chats, [ws]: list } }))
+  return id
 }
 
 export function cancelChatDrag(): void {

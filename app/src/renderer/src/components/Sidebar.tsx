@@ -65,7 +65,7 @@ import { KindIcon, ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import { UsageFooter } from './UsageFooter'
 import { SplitsSection } from './SplitsSection'
-import { cancelChatDrag, finishChatDrag, moveChatDrag } from '../lib/split-drag'
+import { cancelChatDrag, finishChatDrag, folderChat, moveChatDrag } from '../lib/split-drag'
 import type { SplitTile } from '../lib/split'
 import { idleForThrottled } from '../lib/idle-for'
 
@@ -1058,8 +1058,10 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
         // The row stands for the folder's own conversation, so ⌘-click and a
         // drag into the window (split view) know which chat it is.
         data-root-chat-id={folderChatId ?? undefined}
-        data-split-chat={folderChatId ?? undefined}
-        data-split-ws={folderChatId ? ws.id : undefined}
+        // A project with no conversation yet carries '' (one is made where it lands, split-drag's
+        // folderChat): before, it carried nothing and a drag into the window did nothing.
+        data-split-chat={ws.kind === 'browser' ? undefined : (folderChatId ?? '')}
+        data-split-ws={ws.kind === 'browser' ? undefined : ws.id}
         onClick={() => {
           setActive(ws.id)
           // This row IS the conversation in the folder itself — the root chat.
@@ -2168,7 +2170,10 @@ function FavoritesSection(): React.JSX.Element | null {
       paths.set(w.id, w.path)
     }
   // Only this workspace's: parked projects of another one keep their chats in memory.
-  const favs = favoriteChats(all, parked.map((w) => w.id))
+  const favs = favoriteChats(
+    all,
+    parked.map((w) => w.id)
+  )
   if (favs.length === 0) return null
   const shown = showAll ? favs : favs.slice(0, FAV_SHOWN)
 
@@ -2767,7 +2772,8 @@ function splitTileOf(el: Element | null): SplitTile | null {
   const row = el?.closest<HTMLElement>('[data-split-chat]')
   const chat = row?.dataset.splitChat
   const ws = row?.dataset.splitWs
-  if (!chat || !ws) return null
+  // '' is a project row with no conversation yet: its folder chat is made where it lands.
+  if (chat === undefined || !ws) return null
   // A chat in Chats belongs to no project here; it cannot share the window.
   const known = useStore.getState().tree.some((g) => g.workspaces.some((w) => w.id === ws))
   return known ? { ws, chat } : null
@@ -3549,7 +3555,11 @@ export function Sidebar(): React.JSX.Element {
         if (!tile) return
         e.preventDefault()
         e.stopPropagation()
-        useStore.getState().openBeside(tile.ws, tile.chat)
+        if (tile.chat) useStore.getState().openBeside(tile.ws, tile.chat)
+        else
+          void folderChat(tile.ws).then((chat) => {
+            if (chat) useStore.getState().openBeside(tile.ws, chat)
+          })
       }}
       onKeyDown={onSidebarKeyDown}
     >

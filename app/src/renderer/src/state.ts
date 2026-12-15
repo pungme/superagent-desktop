@@ -900,6 +900,20 @@ function savedChat(space: string | null, wsId: string, list: { id: string }[]): 
   return null
 }
 
+/**
+ * The chat on screen as a split window, when there is no split yet: the project's open chat, or a
+ * loose chat while the Chats page shows. ⌘-click (openBeside) and a drag (lib/split-drag) start
+ * the split from it; the drag used to read only the active project, so carrying a project out of
+ * the sidebar over an open loose chat did nothing (2026-12-15).
+ */
+export function screenTile(
+  s: Pick<CoveState, 'overlay' | 'activeWorkspaceId' | 'activeChatId'>
+): { ws: string; chat: string } | null {
+  const ws = s.overlay === 'chats' && chatHomeId ? chatHomeId : s.activeWorkspaceId
+  const chat = ws ? s.activeChatId[ws] : undefined
+  return ws && chat ? { ws, chat } : null
+}
+
 /** Same data by value (IPC answers are plain JSON): a refresh that found nothing new keeps its objects. */
 function sameData(a: unknown, b: unknown): boolean {
   return a === b || JSON.stringify(a) === JSON.stringify(b)
@@ -960,9 +974,10 @@ export const useStore = create<CoveState>((set, get) => ({
     const s = get()
     let sp = s.split
     if (!sp) {
-      const aw = s.overlay === 'chats' && chatHomeId ? chatHomeId : s.activeWorkspaceId
-      const ac = aw ? s.activeChatId[aw] : undefined
-      if (!aw || !ac || (aw === workspaceId && ac === chatId)) return false
+      const on = screenTile(s)
+      if (!on || (on.ws === workspaceId && on.chat === chatId)) return false
+      const aw = on.ws
+      const ac = on.chat
       const { w, h } = s.splitCanvas
       sp = {
         id: newSplitId(),
