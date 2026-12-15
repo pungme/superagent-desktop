@@ -3075,7 +3075,7 @@ export function watchConductor(
           // Where it stands now, from what it said: done only when it reported the task finished.
           // A hand mark set during this turn holds: only a new turn (a user event) clears it.
           if (!getHandMark(getDb(), chatId)) {
-            const j = (isReviewerChat(chatId) ? judgeReviewer(text) : null) ?? judgeReply(text)
+            const j = (isReviewerChat(chatId) ? reviewerVerdict(chatId, text) : null) ?? judgeReply(text)
             if (j.state === 'done') piled.delete(chatId)
             setState(getDb(), chatId, { ...j, by: 'agent', version: STATE_RULES_VERSION })
             if (j.state === 'done') refreshShipOf(chatId, true)
@@ -3190,13 +3190,38 @@ function judgeLatest(chatId: string): { state: ReplyState; why: string; marked?:
   // A reviewer's job is its verdict: once it reported one it is Done (rules v10).
   try {
     if (isReviewerChat(chatId)) {
-      const v = judgeReviewer(reply)
+      const v = reviewerVerdict(chatId, reply)
       if (v) return v
     }
   } catch {
     // the store is gone (quitting)
   }
   return judgeReply(reply)
+}
+
+/**
+ * A reviewer's verdict: in its latest reply, else in an earlier turn of it when the latest reply
+ * only tidies up and waits on nothing (WD-479: "Verdict: pass with notes" came turns before its last
+ * "nothing to commit" report, and the card read Ready to check 78%, 2026-12-15).
+ */
+function reviewerVerdict(chatId: string, latest: string): ReturnType<typeof judgeReviewer> {
+  const now = judgeReviewer(latest)
+  if (now) return now
+  const j = judgeReply(latest)
+  if (j.state === 'waiting' || j.state === 'needs-you') return null
+  const rows = tailChatTexts(chatId, 80)
+  for (let i = rows.length - 1; i >= 0; i--) {
+    try {
+      const d = JSON.parse(rows[i].data) as { kind?: string; text?: string }
+      if (d.kind === 'assistant' && d.text) {
+        const v = judgeReviewer(d.text)
+        if (v) return v
+      }
+    } catch {
+      // skip a row that does not read
+    }
+  }
+  return null
 }
 
 function isReviewerChat(chatId: string): boolean {
