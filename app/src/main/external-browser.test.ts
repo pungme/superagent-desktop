@@ -3,6 +3,8 @@ import { existsSync } from 'fs'
 import { execSync } from 'child_process'
 import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
+import { PassThrough } from 'node:stream'
+import { EventEmitter } from 'node:events'
 import { join } from 'path'
 
 // The real Brave these tests start runs headless: no window on the user's screen.
@@ -52,8 +54,6 @@ describe('talking to the browser', () => {
     vi.useFakeTimers()
     try {
       // A browser that reads commands and never replies.
-      const { PassThrough } = await import('stream')
-      const { EventEmitter } = await import('events')
       const proc = Object.assign(new EventEmitter(), {
         stdio: [null, null, null, new PassThrough(), new PassThrough()]
       })
