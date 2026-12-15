@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import Database from 'better-sqlite3'
-import { ensureChatSpaceColumn, visibleChatIds, chatInSpace } from './chat-spaces'
+import { ensureChatSpaceColumn, visibleChatIds, chatInSpace, VISIBLE_CHATS_WHERE } from './chat-spaces'
 
 const DESK = '__desktop_chat__'
 
@@ -44,5 +44,22 @@ describe('chats and workspaces', () => {
   it('migrating twice changes nothing', () => {
     ensureChatSpaceColumn(db, DESK, 'default')
     expect(seeAs('default')).toEqual(['loose-old', 'proj-default'])
+  })
+
+  it('chat:list of the desktop row (New chat) stays scoped to the active workspace', () => {
+    db.prepare('INSERT INTO chats (id, workspaceId, spaceId) VALUES (?, ?, ?)').run('loose-new', DESK, 'new')
+    // the exact query chat:list runs for one project row
+    const list = (space: string): string[] =>
+      (
+        db
+          .prepare(`SELECT id FROM chats WHERE workspaceId = @ws AND ${VISIBLE_CHATS_WHERE} ORDER BY id`)
+          .all({ ws: DESK, space, desk: DESK }) as { id: string }[]
+      ).map((r) => r.id)
+    expect(list('new')).toEqual(['loose-new'])
+    expect(list('default')).toEqual(['loose-old'])
+    // before and after "New chat" the other workspace's chats never reappear
+    db.prepare('INSERT INTO chats (id, workspaceId, spaceId) VALUES (?, ?, ?)').run('made-now', DESK, 'new')
+    expect(list('new')).toEqual(['loose-new', 'made-now'])
+    expect(list('default')).toEqual(['loose-old'])
   })
 })

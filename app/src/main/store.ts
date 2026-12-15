@@ -2861,9 +2861,9 @@ function registerStoreIpcTail(): void {
                 ticketNumber, conductorParentId, conductorClosedAt,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
-         FROM chats WHERE workspaceId = ? ORDER BY pinned DESC, position ASC, updatedAt ASC`
+         FROM chats WHERE workspaceId = @ws AND ${VISIBLE_CHATS_WHERE} ORDER BY pinned DESC, position ASC, updatedAt ASC`
       )
-      .all(workspaceId)
+      .all({ ws: workspaceId, space: activeSpaceId(), desk: DESKTOP_WORKSPACE_ID })
   )
   // Every chat in one query — the sidebar lists conversations for projects that
   // aren't open, so it can't wait for each WorkspaceView to mount.
