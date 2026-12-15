@@ -42,7 +42,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
     env: { ...process.env, COVE_E2E_QUIET: '1', COVE_USER_DATA: data, COVE_E2E_CLAUDE_BIN: join(tmp, 'claude'), NODE_ENV: 'production' }
   })
   const page = await app.firstWindow()
-  const shoot = async (name: string): Promise<void> => {
+  const shoot = async (name: string, quick = false): Promise<void> => {
     if (!OUT) return
     mkdirSync(OUT, { recursive: true })
     for (const theme of ['light', 'dark']) {
@@ -57,7 +57,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
         }
         st.textContent = `.sidebar{background:${t === 'dark' ? '#26272e' : '#ececef'}!important}`
       }, theme)
-      await page.waitForTimeout(300)
+      await page.waitForTimeout(quick ? 40 : 300)
       await page.screenshot({ path: join(OUT, `${name}-${theme}.png`) })
     }
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
@@ -172,6 +172,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
     }, heldFavs)
     expect(heldFavs.length).toBeGreaterThan(0)
     await leaksInMemory('a new empty workspace with other projects\' chats left in memory')
+    await shoot('5b-empty-with-other-chats-in-memory', true)
     await shoot('5-new-empty-workspace')
     await page.evaluate((d) => window.cove.spacesSwitch(d), def)
     await leaks('Default after the new one')
