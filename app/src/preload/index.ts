@@ -1658,6 +1658,16 @@ export interface CoveApi {
   ) => Promise<import('../shared/conductor-rules').ConductorRule[]>
   /** Settings → Conductor: may it answer low-risk asks from the person's saved decisions (default on). */
   conductorSelfAnswerGet: () => Promise<boolean>
+  /** Auto-allow agents' permission prompts for one Conductor (shared/auto-allow.ts). */
+  conductorAutoAllowGet: (workspaceId: string) => Promise<{ on: boolean; keep: boolean }>
+  conductorAutoAllowSet: (
+    workspaceId: string,
+    on: boolean,
+    keep?: boolean
+  ) => Promise<{ on: boolean; keep: boolean }>
+  onConductorAutoAllow: (
+    cb: (p: { workspaceId: string; on: boolean; keep: boolean }) => void
+  ) => () => void
   conductorSelfAnswerSet: (on: boolean) => Promise<boolean>
   conductorRuleAction: (a: import('../main/conductor-tools').RuleAction) => Promise<{
     ok: boolean
@@ -2714,6 +2724,13 @@ const cove: CoveApi = {
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
   conductorSelfAnswerGet: () => ipcRenderer.invoke('conductor:self-answer-get'),
+  conductorAutoAllowGet: (ws) => ipcRenderer.invoke('conductor:auto-allow-get', ws),
+  conductorAutoAllowSet: (ws, on, keep) =>
+    ipcRenderer.invoke('conductor:auto-allow-set', ws, on, keep),
+  onConductorAutoAllow: (cb) =>
+    subscribe('conductor:auto-allow-changed', (p) =>
+      cb(p as { workspaceId: string; on: boolean; keep: boolean })
+    ),
   conductorSelfAnswerSet: (on) => ipcRenderer.invoke('conductor:self-answer-set', on),
   onConductorRulesChanged: (cb) =>
     subscribe('conductor:rules-changed', (p) => cb(p as { scope: string })),

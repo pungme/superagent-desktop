@@ -156,7 +156,9 @@ import {
   restartRowFacts,
   isConductorWorker,
   sweepKeepUntilDone,
-  resumeAfterRestart
+  resumeAfterRestart,
+  autoAllowState,
+  setAutoAllow
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
 import { getDb } from './store'
@@ -1216,6 +1218,12 @@ app.whenReady().then(async () => {
         { label: 'Open Conductor', visible: where !== 'view', click: () => send('open-sessions') },
         { label: 'Conductor Settings…', click: () => send('conductor-settings') },
         { label: 'Name and Icon…', click: () => send('look') },
+        {
+          label: 'Auto-allow Permission Requests',
+          type: 'checkbox',
+          checked: autoAllowState(wsId).on,
+          click: () => void setAutoAllow(wsId, !autoAllowState(wsId).on)
+        },
         moveToWorkspaceItem(wsId),
         { type: 'separator' },
         { label: 'Remove Conductor…', click: () => send('remove-conductor') }

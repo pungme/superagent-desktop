@@ -275,7 +275,9 @@ function buildServer(
         sessionId,
         tool_name,
         preview,
-        'permission'
+        'permission',
+        undefined,
+        true
       )
       const verdict = approved
         ? { behavior: 'allow', updatedInput: input ?? {} }

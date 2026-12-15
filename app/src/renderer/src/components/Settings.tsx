@@ -1,4 +1,5 @@
 import { isMac } from '../lib/platform'
+import { useAutoAllow } from './AutoAllow'
 import { AccountSignInButton } from './SignInCard'
 import { defaultSlots, SLOT_CHOICES, type SlotChoice } from '../../../shared/heavy-jobs'
 import { AGENT_CEILING_CHOICES, AGENT_LIMITS, parseCeiling } from '../../../shared/load-policy'
@@ -1377,6 +1378,54 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
           }}
         />
       </Row>
+    </>
+  )
+}
+
+/** Auto-allow agents' permission requests, one switch per Conductor (AutoAllow.tsx). */
+function ConductorAutoAllowSettings(): React.JSX.Element {
+  const [list, setList] = useState<{ workspaceId: string; name: string }[] | null>(null)
+  useEffect(() => {
+    void window.cove
+      .conductorOverview()
+      .then((rows) => setList(rows.map((r) => ({ workspaceId: r.workspaceId, name: r.name }))))
+  }, [])
+  if (!list?.length) return <></>
+  return (
+    <>
+      <GroupLabel>Permission requests</GroupLabel>
+      {list.map((c) => (
+        <ConductorAutoAllowSetting key={c.workspaceId} workspaceId={c.workspaceId} name={c.name} />
+      ))}
+    </>
+  )
+}
+
+function ConductorAutoAllowSetting({
+  workspaceId,
+  name
+}: {
+  workspaceId: string
+  name: string
+}): React.JSX.Element {
+  const [st, set] = useAutoAllow(workspaceId)
+  if (!st) return <></>
+  return (
+    <>
+      <Row
+        title={`Auto-allow in ${name}`}
+        desc="Every permission request of this Conductor's agents is allowed at once, with one line in its chat. Computer use, saved logins and the phone remote still ask. Off again when Superagent restarts."
+      >
+        <Toggle checked={st.on} onChange={(v) => set(v)} />
+      </Row>
+      {st.on && (
+        <Row
+          title="Keep on after restart"
+          desc={`Leave Auto-allow on for ${name} when Superagent starts again.`}
+        >
+          <Toggle checked={st.keep} onChange={(v) => set(true, v)} />
+        </Row>
+      )}
     </>
   )
 }
@@ -2800,6 +2849,7 @@ export function Settings({
               <ConductorRules activeWorkspaceId={skillsProject?.id} onOpen={onClose} />
               <div className="cset-bottom">
                 <ConductorSelfAnswerSetting />
+                <ConductorAutoAllowSettings />
                 <ConductorCleanupSetting />
               </div>
             </section>

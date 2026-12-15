@@ -97,6 +97,11 @@ interface PendingGate {
   timer: ReturnType<typeof setTimeout>
   /** A yes has to be given at the Mac itself; a no can come from anywhere. */
   macOnly: boolean
+  workspaceId: string
+  toolName: string
+  preview: string
+  /** Claude Code's own permission prompt (decidePermission): the only kind Auto-allow answers. */
+  cli: boolean
 }
 const pendingGates = new Map<string, PendingGate>()
 
@@ -123,6 +128,42 @@ export function hasPendingGate(chatId: string): boolean {
   for (const g of pendingGates.values())
     if (g.sessionId === chatId || getChatIdBySession(g.sessionId) === chatId) return true
   return false
+}
+
+/**
+ * Auto-allow (shared/auto-allow.ts): handed in by conductor-tools (an import would be a cycle).
+ * Answers true when this agent's Conductor has the switch on and the request is not a hard floor;
+ * it also posts the quiet "Auto-allowed: …" line.
+ */
+type AutoAllowProbe = (q: {
+  workspaceId: string
+  sessionId: string
+  toolName: string
+  preview: string
+  macOnly: boolean
+  login: boolean
+}) => boolean
+let autoAllowProbe: AutoAllowProbe = () => false
+export function setAutoAllowProbe(fn: AutoAllowProbe): void {
+  autoAllowProbe = fn
+}
+
+/** The switch was just turned on: answer Allow to every open prompt it covers. How many it answered. */
+export function autoAllowOpenGates(): number {
+  let n = 0
+  for (const [id, g] of [...pendingGates]) {
+    if (!g.cli) continue
+    const q = {
+      workspaceId: g.workspaceId,
+      sessionId: g.sessionId,
+      toolName: g.toolName,
+      preview: g.preview,
+      macOnly: g.macOnly,
+      login: !!g.login
+    }
+    if (autoAllowProbe(q) && resolveGate(id, true, false, 'desktop')) n++
+  }
+  return n
 }
 
 export function gateIsMacOnly(requestId: string): boolean {
@@ -172,8 +213,24 @@ export function requestApproval(
   toolName: string,
   preview: string,
   kind: ApprovalKind = 'guardrail',
-  onLoginRest?: (rest: boolean) => void
+  onLoginRest?: (rest: boolean) => void,
+  cli = false
 ): Promise<boolean> {
+  // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
+  // has Auto-allow on: yes at once, no card, one quiet line in Main's chat (shared/auto-allow.ts).
+  if (
+    cli &&
+    kind === 'permission' &&
+    autoAllowProbe({
+      workspaceId,
+      sessionId,
+      toolName,
+      preview,
+      macOnly: MAC_ONLY_TOOLS.has(toolName),
+      login: false
+    })
+  )
+    return Promise.resolve(true)
   return new Promise((resolve) => {
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
@@ -198,6 +255,10 @@ export function requestApproval(
       resolve,
       timer,
       macOnly,
+      workspaceId,
+      toolName,
+      preview,
+      cli: cli && kind === 'permission',
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
     broadcastToWindows('guardrail:ask', {
@@ -234,11 +295,33 @@ async function decidePermission(
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
   const preview = toolPreview(toolName, body.tool_input)
+  // The agent's Conductor has Auto-allow on: yes at once, no strip, one quiet line in Main's chat.
+  if (
+    autoAllowProbe({
+      workspaceId,
+      sessionId,
+      toolName,
+      preview,
+      macOnly: MAC_ONLY_TOOLS.has(toolName),
+      login: false
+    })
+  )
+    return JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } }
+    })
   // A heavy command took its build slot in PreToolUse; nobody else should wait while the person
   // decides. Given back now, taken again (in turn) only if they say yes.
   const chatId = toolName === 'Bash' ? getChatIdBySession(sessionId) : null
   const paused = chatId ? gate.pauseChat(chatId) : []
-  const approved = await requestApproval(workspaceId, sessionId, toolName, preview, 'permission')
+  const approved = await requestApproval(
+    workspaceId,
+    sessionId,
+    toolName,
+    preview,
+    'permission',
+    undefined,
+    true
+  )
   if (approved) for (const j of paused) await gate.acquire(j).catch(() => undefined)
   return JSON.stringify({
     hookSpecificOutput: {

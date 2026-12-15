@@ -1,4 +1,5 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
+import { AutoAllowChip } from './AutoAllow'
 import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
@@ -1544,6 +1545,7 @@ export const ChatDesk = memo(function ChatDesk({
                     />
                   </svg>
                 </button>
+                <AutoAllowChip workspaceId={ws.id} />
               </div>
             )}
             {activeChat && (

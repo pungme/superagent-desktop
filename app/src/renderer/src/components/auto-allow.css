@@ -1,0 +1,89 @@
+/* Auto-allow (AutoAllow.tsx): the amber chip in the Conductor's header while it is on, its popover,
+   and the strip's "Auto-allow all" link. */
+.aa-wrap {
+  position: relative;
+  margin-left: auto;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+.aa-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px 0 8px;
+  border-radius: 11px;
+  border: 1px solid rgba(224, 145, 47, 0.55);
+  background: rgba(224, 145, 47, 0.14);
+  color: #f3b766;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aa-chip:hover,
+.aa-chip[aria-expanded='true'] {
+  background: rgba(224, 145, 47, 0.22);
+}
+.aa-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.aa-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f0a840;
+  box-shadow: 0 0 0 2px rgba(240, 168, 64, 0.25);
+}
+.aa-pop {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 40;
+  width: 260px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-content);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  font-size: 12.5px;
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.aa-pop-say {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+.aa-keep {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.aa-off {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.aa-off:hover {
+  background: var(--bg-hover, rgba(127, 127, 127, 0.12));
+}
+.aps-link.aa-strip {
+  color: #f3b766;
+}
+:root[data-theme='light'] .aa-chip,
+:root[data-theme='light'] .aps-link.aa-strip {
+  color: #a35f0c;
+}

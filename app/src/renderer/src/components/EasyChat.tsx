@@ -1,4 +1,5 @@
 import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
@@ -2299,11 +2300,12 @@ const MessageRow = memo(function MessageRow({
   // to the next row has to make room for.
   const hasMeta = (at !== null && showTime) || (isAssistant && !msg.streaming && !!msg.tokens)
   // Superagent's own notices to the agent are not the person talking: a quiet line, no bubble.
-  if (!isAssistant && isSystemNotice(msg))
+  // An Auto-allowed permission (shared/auto-allow.ts) is the same kind of quiet line.
+  if ((!isAssistant && isSystemNotice(msg)) || (msg.system && isAutoAllowLine(msg.text)))
     return (
       <SystemNoticeRow
         text={msg.text}
-        line={msg.noticeLine}
+        line={msg.noticeLine ?? (isAutoAllowLine(msg.text) ? msg.text : undefined)}
         workspaceId={workspaceId}
         at={at}
         timeLabel={at !== null ? msgTime(at) : ''}

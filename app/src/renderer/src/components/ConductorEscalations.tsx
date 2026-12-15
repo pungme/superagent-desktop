@@ -13,6 +13,7 @@ import {
 import { CommandPreview } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
+import { AutoAllowStripButton } from './AutoAllow'
 import './approval-strip.css'
 
 type Asking = ConductorSession & { approval: NonNullable<ConductorSession['approval']> }
@@ -156,17 +157,20 @@ export function ConductorEscalations({
         open={open}
         onOpen={(v) => setOpenFor(v ? cur.approval.requestId : null)}
         more={
-          several ? (
-            <button
-              className={`aps-more${list ? ' on' : ''}`}
-              aria-expanded={list}
-              title={`${asking.length - 1} more waiting (${hintOf('prev')} / ${hintOf('next')} to step through)`}
-              onClick={() => setList((v) => !v)}
-              data-testid="approval-strip-more"
-            >
-              +{asking.length - 1} more
-            </button>
-          ) : null
+          <>
+            <AutoAllowStripButton workspaceId={workspaceId} />
+            {several ? (
+              <button
+                className={`aps-more${list ? ' on' : ''}`}
+                aria-expanded={list}
+                title={`${asking.length - 1} more waiting (${hintOf('prev')} / ${hintOf('next')} to step through)`}
+                onClick={() => setList((v) => !v)}
+                data-testid="approval-strip-more"
+              >
+                +{asking.length - 1} more
+              </button>
+            ) : null}
+          </>
         }
         buttons={
           <PermissionButtons

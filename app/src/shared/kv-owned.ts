@@ -33,6 +33,8 @@ const OWNED = [
   'agentTitle.',
   // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
   'conductor.selfAnswer',
+  // Which Conductors keep Auto-allow on across a restart (main/auto-allow.ts).
+  'conductor.autoAllowKeep',
   // What each Conductor agent waits on (main/conductor-waits.ts). The window's copy was written
   // back at every start, so WD-374 kept a 3 Dec wait "already happened" (2026-12-14).
   'conductor.wait:',

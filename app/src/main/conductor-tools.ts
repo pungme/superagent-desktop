@@ -157,6 +157,8 @@ import {
 import { broadcastToWindows, conductorChangedStamp } from './util'
 import { createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
+import { AutoAllow } from './auto-allow'
+import { autoAllowFloor, autoAllowLine } from '../shared/auto-allow'
 import {
   asksInChat,
   forgetAsksOf,
@@ -175,7 +177,15 @@ import {
   withStatus,
   type AgentStatusCall
 } from '../shared/agent-status'
-import { countQueuedSends, inActiveSpace, kvByPrefix, kvDel, kvGet, kvSet } from './store'
+import {
+  countQueuedSends,
+  getChatIdBySession,
+  inActiveSpace,
+  kvByPrefix,
+  kvDel,
+  kvGet,
+  kvSet
+} from './store'
 import {
   agentJobs,
   createSpawnQueue,
@@ -929,6 +939,59 @@ export function setConfirmCloseProbe(
 ): void {
   confirmCloseProbe = fn
 }
+/** Auto-allow (shared/auto-allow.ts): made in registerConductorIpc, once the store is open. */
+let autoAllow: AutoAllow | null = null
+
+/** May this permission prompt be answered Allow at once? Posts the quiet line when it is. */
+function autoAllowDecide(q: {
+  sessionId: string
+  toolName: string
+  preview: string
+  macOnly: boolean
+  login: boolean
+}): boolean {
+  if (!autoAllow) return false
+  try {
+    const db = getDb()
+    const chatId = getChatIdBySession(q.sessionId) ?? q.sessionId
+    const info = conductorOfWorker(db, chatId)
+    if (!info || !autoAllow.isOn(info.workspaceId)) return false
+    if (autoAllowFloor(q.toolName, { macOnly: q.macOnly, login: q.login })) return false
+    const t = db.prepare('SELECT ticketNumber t FROM chats WHERE id = ?').get(chatId) as
+      | { t: number | null }
+      | undefined
+    const line = autoAllowLine(t?.t != null ? `#${t.t}` : '', q.preview)
+    broadcastToWindows('chat:notice', { chatId: info.chatId, text: line })
+    void import('./companion/log').then(({ record }) =>
+      record(info.chatId, { kind: 'notice', text: line })
+    )
+    return true
+  } catch {
+    return false // the switch is a convenience: on any doubt the person is asked as before
+  }
+}
+
+export function autoAllowState(workspaceId: string): { on: boolean; keep: boolean } {
+  return autoAllow?.state(workspaceId) ?? { on: false, keep: false }
+}
+
+/** The one way to flip the switch (strip, header menu, Settings). Turned on, what already waits is
+ *  answered too, each with its own line. */
+export async function setAutoAllow(
+  workspaceId: string,
+  on: boolean,
+  keep?: boolean
+): Promise<{ on: boolean; keep: boolean }> {
+  if (!autoAllow) return { on: false, keep: false }
+  const st = autoAllow.set(workspaceId, on, keep)
+  broadcastToWindows('conductor:auto-allow-changed', { workspaceId, ...st })
+  if (st.on) {
+    const { autoAllowOpenGates } = await import('./hooks')
+    if (autoAllowOpenGates() > 0) changed(workspaceId)
+  }
+  return st
+}
+
 function nameOfChat(chatId: string): string {
   const r = getDb().prepare('SELECT title, ticketNumber t FROM chats WHERE id = ?').get(chatId) as
     | { title: string | null; t: number | null }
@@ -7077,6 +7140,13 @@ export function registerConductorIpc(): void {
     }
   })
   // Settings → Conductor: may the Conductor answer low-risk asks from the person's saved decisions?
+  // Auto-allow: per Conductor, off at start unless "Keep on" (shared/auto-allow.ts).
+  autoAllow = new AutoAllow({ get: (k) => kvGet(k), set: (k, v) => kvSet(k, v) })
+  void import('./hooks').then(({ setAutoAllowProbe }) => setAutoAllowProbe(autoAllowDecide))
+  ipcMain.handle('conductor:auto-allow-get', (_e, ws: unknown) => autoAllowState(String(ws)))
+  ipcMain.handle('conductor:auto-allow-set', (_e, ws: unknown, on: unknown, keep: unknown) =>
+    setAutoAllow(String(ws), on === true, typeof keep === 'boolean' ? keep : undefined)
+  )
   ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
   ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
     kvSet(SELF_ANSWER_KEY, on === false ? '0' : '1')
