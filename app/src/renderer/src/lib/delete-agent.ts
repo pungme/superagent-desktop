@@ -13,13 +13,42 @@ export interface DeleteChoose {
   ticket: number | null
   unmerged: number | null
   branch: string | null
+  /**
+   * The sheet is up at the click and main is still reading the folders: the title is the card's own,
+   * the options wait (nothing is decided yet), and the real answer replaces or closes it.
+   */
+  checking?: boolean
 }
 
+export const DELETE_CLOSE = 'cove:delete-agent-close'
 export const DELETE_CHOOSE = 'cove:delete-agent-choose'
 export const DELETE_NOTE = 'cove:delete-agent-note'
 
-export async function deleteAgent(workspaceId: string, chatId: string): Promise<OneResult> {
-  const r = await window.cove.conductorDeleteOne(workspaceId, chatId)
+export async function deleteAgent(
+  workspaceId: string,
+  chatId: string,
+  title = ''
+): Promise<OneResult> {
+  // The sheet opens at once; what main has to read (every process's folder, git of the project and
+  // of the agent's copy) arrives after and only fills it in or closes it. Never blocks the delete.
+  window.dispatchEvent(
+    new CustomEvent<DeleteChoose>(DELETE_CHOOSE, {
+      detail: {
+        workspaceId,
+        chatId,
+        title,
+        ticket: null,
+        unmerged: null,
+        branch: null,
+        checking: true
+      }
+    })
+  )
+  const r = await window.cove
+    .conductorDeleteOne(workspaceId, chatId)
+    .catch((): OneResult => ({ kind: 'failed', why: 'Something went wrong. Nothing was deleted.' }))
+  if (r.kind !== 'choose')
+    window.dispatchEvent(new CustomEvent<string>(DELETE_CLOSE, { detail: chatId }))
   if (r.kind === 'choose')
     window.dispatchEvent(
       new CustomEvent<DeleteChoose>(DELETE_CHOOSE, {

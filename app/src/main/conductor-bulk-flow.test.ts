@@ -205,6 +205,34 @@ describe("one card's Delete", () => {
     expect(s.applied).toEqual([])
   })
 
+  it('the branch read runs beside the plan, and a failing read never blocks the choice', async () => {
+    const order: string[] = []
+    // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+    const mk = (read: () => Promise<{ unmerged: number | null; branch: string | null }>) =>
+      createBulkFlow({
+        plan: async () => {
+          order.push('plan-start')
+          await new Promise((r) => setTimeout(r, 30))
+          order.push('plan-end')
+          return plan(unmerged())
+        },
+        ask: async () => null,
+        apply: async () => ({ removed: [], kept: [] }),
+        unmergedOf: () => {
+          order.push('git-start')
+          return read()
+        },
+        announce: () => {},
+        undoMs: 5000
+      })
+    const ok = await mk(async () => ({ unmerged: 2, branch: 'b' })).deleteOne('w', 'u')
+    // git is started before the plan finishes (it used to start after it)
+    expect(order.indexOf('git-start')).toBeLessThan(order.indexOf('plan-end'))
+    expect(ok).toMatchObject({ kind: 'choose', unmerged: 2, branch: 'b' })
+    const bad = await mk(async () => Promise.reject(new Error('git died'))).deleteOne('w', 'u')
+    expect(bad).toMatchObject({ kind: 'choose', unmerged: null, branch: null })
+  })
+
   it('keep branch: only the chat goes (forced, folder kept)', async () => {
     vi.useFakeTimers()
     const s = one([plan(unmerged())])

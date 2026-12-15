@@ -191,6 +191,14 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
   ): Promise<OneResult> => {
     const filter: BulkFilter = { kind: 'chats', ids: [chatId] }
     if (d.prepare?.(chatId) === 'working') return { kind: 'running' }
+    // The branch's commit count is read beside the plan, not after it: the two git reads used to
+    // run one behind the other before the window heard anything. Never blocks, never throws.
+    const branchRead = d.unmergedOf
+      ? d.unmergedOf(chatId).then(
+          (g) => g,
+          () => null
+        )
+      : Promise.resolve(null)
     let plan = await d.plan(workspaceId, filter)
     let item = plan.items[0]
     if (!item) return { kind: 'gone' }
@@ -207,7 +215,7 @@ export function createBulkFlow(d: FlowDeps): BulkFlow {
       return { kind: 'asked' }
     }
     if (!choice) {
-      const g = (await d.unmergedOf?.(chatId).catch(() => null)) ?? null
+      const g = await branchRead
       return {
         kind: 'choose',
         title: item.title,

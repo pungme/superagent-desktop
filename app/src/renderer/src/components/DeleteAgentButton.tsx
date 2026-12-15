@@ -29,7 +29,7 @@ export function DeleteAgentButton({
       onClick={(e) => {
         e.stopPropagation()
         if (running) return
-        void deleteAgent(workspaceId, s.chatId)
+        void deleteAgent(workspaceId, s.chatId, s.title)
       }}
     >
       <svg

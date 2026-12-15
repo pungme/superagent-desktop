@@ -129,7 +129,7 @@ export function AgentGroupMenu({
       'Delete Agent…',
       () => {
         onClose()
-        void deleteAgent(workspaceId, sess.chatId)
+        void deleteAgent(workspaceId, sess.chatId, sess.title)
       },
       { danger: true, ...(running ? { off: deleteTip(true), hint: 'running' } : {}) }
     )

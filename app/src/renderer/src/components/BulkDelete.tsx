@@ -16,7 +16,13 @@ import {
 } from '../../../shared/conductor-bulk-delete'
 import { titleWithoutKey, trackerKey } from '../../../shared/conductor'
 import type { BulkEvent, OneChoice } from '../../../main/conductor-bulk-flow'
-import { DELETE_CHOOSE, DELETE_NOTE, deleteAgentAs, type DeleteChoose } from '../lib/delete-agent'
+import {
+  DELETE_CHOOSE,
+  DELETE_CLOSE,
+  DELETE_NOTE,
+  deleteAgentAs,
+  type DeleteChoose
+} from '../lib/delete-agent'
 import './bulk-delete.css'
 
 /**
@@ -423,14 +429,14 @@ function ChooseSheet({
   }, [enter, exit])
   useEffect(() => {
     const k = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !busy) {
+      if (e.key === 'Escape' && !busy && !ask.checking) {
         e.preventDefault()
         onDone()
       }
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [busy, onDone])
+  }, [busy, onDone, ask.checking])
   const key = trackerKey(ask.title)
   const name = titleWithoutKey(ask.title) || ask.title || 'this agent'
   const commits =
@@ -463,7 +469,7 @@ function ChooseSheet({
     <button
       type="button"
       className={`da-opt${extra.tone ? ` ${extra.tone}` : ''}`}
-      disabled={!!busy || extra.disabled}
+      disabled={!!busy || extra.disabled || ask.checking}
       onClick={() => void pick(c)}
       data-testid={`delete-choose-${c}`}
       autoFocus={extra.auto}
@@ -477,7 +483,7 @@ function ChooseSheet({
   return (
     <div
       className="sc-scrim"
-      onMouseDown={(e) => e.target === e.currentTarget && !busy && onDone()}
+      onMouseDown={(e) => e.target === e.currentTarget && !busy && !ask.checking && onDone()}
       data-testid="delete-choose-scrim"
     >
       <div
@@ -490,10 +496,21 @@ function ChooseSheet({
         <h2 id="da-title">
           Delete {key ? <b className="da-key">{key}</b> : null} {name}?
         </h2>
-        <p className="sc-sub" id="da-sub">
-          {commits} on {ask.branch ? <code className="da-branch">{ask.branch}</code> : 'its branch'}{' '}
-          {ask.unmerged === 1 ? 'is' : 'are'} not on main yet. What should happen to{' '}
-          {ask.unmerged === 1 ? 'it' : 'them'}?
+        <p
+          className="sc-sub"
+          id="da-sub"
+          data-testid={ask.checking ? 'delete-choose-checking' : undefined}
+        >
+          {ask.checking ? (
+            'Checking its work…'
+          ) : (
+            <>
+              {commits} on{' '}
+              {ask.branch ? <code className="da-branch">{ask.branch}</code> : 'its branch'}{' '}
+              {ask.unmerged === 1 ? 'is' : 'are'} not on main yet. What should happen to{' '}
+              {ask.unmerged === 1 ? 'it' : 'them'}?
+            </>
+          )}
         </p>
         <div className="da-opts">
           {opt(
@@ -530,7 +547,7 @@ function ChooseSheet({
           <button
             className="bd-btn"
             onClick={onDone}
-            disabled={!!busy}
+            disabled={!!busy || ask.checking}
             data-testid="delete-choose-cancel"
           >
             Cancel
@@ -563,9 +580,13 @@ export function BulkDeleteLayer(): React.JSX.Element | null {
         undo: false,
         ms: 4500
       })
+    const onClose = (e: Event): void =>
+      setChoose((c) => (c?.checking && c.chatId === (e as CustomEvent<string>).detail ? null : c))
     window.addEventListener(DELETE_CHOOSE, onChoose)
+    window.addEventListener(DELETE_CLOSE, onClose)
     window.addEventListener(DELETE_NOTE, onNote)
     return () => {
+      window.removeEventListener(DELETE_CLOSE, onClose)
       window.removeEventListener(DELETE_CHOOSE, onChoose)
       window.removeEventListener(DELETE_NOTE, onNote)
     }
