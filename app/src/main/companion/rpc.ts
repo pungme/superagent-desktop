@@ -139,6 +139,7 @@ import { isGenerating, logBus, record } from './log'
 import { isChatActive } from './reaper'
 import { loopCommand, loopFor, setUnattendedSend } from '../loops'
 import { pushChats } from './index'
+import { SPACES_METHODS, handleSpacesRpc } from './spaces-rpc'
 import { broadcastToWindows } from '../util'
 import type {
   RpcMethod,
@@ -410,6 +411,11 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
     const named = (params as { chatId?: unknown } | null)?.chatId
     if (typeof named === 'string' && isIncognitoChat(named))
       return fail('not-found', 'no such chat')
+    // Workspaces and Favorites live in their own file.
+    if ((SPACES_METHODS as readonly string[]).includes(method)) {
+      const done = await handleSpacesRpc(method, params)
+      if (done) return done as RpcResult
+    }
     switch (method) {
       case 'tree.list':
         return { ok: true, result: listTree() }
@@ -1735,7 +1741,8 @@ export function listTree(): WireGroup[] {
       branch: w.kind === 'app' ? gitBranch(w.path) : null,
       browserUrl: w.browserUrl ?? null,
       subrepos: w.kind === 'app' ? gitSubrepos(w.path) : [],
-      iconRev: iconRev(kvGet(iconKvKey(w.id)))
+      iconRev: iconRev(kvGet(iconKvKey(w.id))),
+      spaceId: w.spaceId ?? undefined
     }))
   }))
   // The Computer row exists on the Mac from its first click; a phone may be first.
@@ -1788,7 +1795,11 @@ export function listChats(): WireChat[] {
       provider: getChatProvider(c.id),
       cwd: c.cwd ?? '',
       pending: isPendingBranch(c.id),
-      loop: loopFor(c.id)
+      loop: loopFor(c.id),
+      favorite: Boolean(c.favorite),
+      favoriteAt: c.favoriteAt ?? null,
+      // Only the Computer row's chats carry their own workspace; a project's follow the project.
+      spaceId: c.workspaceId === DESKTOP_WORKSPACE_ID ? (c.spaceId ?? undefined) : undefined
     }))
 }
 

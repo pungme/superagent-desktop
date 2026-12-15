@@ -937,6 +937,8 @@ export interface ChatRow {
   /** Favorites (shared/favorites.ts): 0 no, 1 starred by hand, 2 added by the daily sweep. */
   favorite?: number
   favoriteAt?: number | null
+  /** The workspace (Space) a no-project chat lives in; read by listAllChats only. */
+  spaceId?: string | null
 }
 
 export function getChat(chatId: string): ChatRow | undefined {
@@ -1200,7 +1202,7 @@ export function listAllChats(): ChatRow[] {
   return (
     db
       .prepare(
-        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
+        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, spaceId FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
       )
       .all() as ChatRow[]
   ).map((row) => ({ ...row, provider: toProvider(row.provider) }))

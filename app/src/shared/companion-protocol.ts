@@ -189,6 +189,20 @@ export interface WireWorkspace {
    * icon found in the folder). The phone keys its icon cache on it, so a new icon shows at once.
    */
   iconRev?: string
+  /**
+   * The workspace (Space) this project belongs to. A phone shows only the one it has selected.
+   * Absent from older Macs, and from the Computer row (which no workspace owns).
+   */
+  spaceId?: string
+}
+
+/** One of the person's workspaces (work, hobby…), as `spaces.list` answers. */
+export interface WireSpace {
+  id: string
+  name: string
+  position: number
+  /** What it wears in the switcher: the project picture most of its projects share, else letters. */
+  icon: { kind: 'neutral' } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */
@@ -247,6 +261,15 @@ export interface WireChat {
   conductor?: 'main' | 'session'
   ticket?: number
   closed?: boolean
+  /** In the sidebar's Favorites (starred by hand, or added by the daily sweep). Absent from older Macs. */
+  favorite?: boolean
+  /** When it was starred or last worked in: Favorites list newest first by this. */
+  favoriteAt?: number | null
+  /**
+   * The workspace (Space) a chat of the Computer row lives in (its project's chats follow the
+   * project's `spaceId`). Absent from older Macs.
+   */
+  spaceId?: string
 }
 
 /** A /loop repeating a prompt in a conversation until it's stopped (see main/loops.ts). */
@@ -596,6 +619,18 @@ export type RpcMethod =
   | 'workspace.remove'
   | 'workspace.rename'
   | 'chat.move'
+  /** The workspaces (Spaces) and the one the Mac shows: `{spaces: WireSpace[], active}`. */
+  | 'spaces.list'
+  /** `{name}` → the new list and `id`. Does not switch the Mac's window. */
+  | 'spaces.create'
+  | 'spaces.rename'
+  | 'spaces.delete'
+  /** `{workspaceId, spaceId}`: file a project under another workspace. Answers `{tree}`. */
+  | 'spaces.assign'
+  /** `{chatId, spaceId}`: put a chat in another workspace; a project's chat leaves for that one's Chats. */
+  | 'chat.moveSpace'
+  /** `{chatId, on}`: star or unstar a conversation (Favorites). */
+  | 'chat.favorite'
   | 'group.create'
   | 'group.rename'
   | 'group.delete'
