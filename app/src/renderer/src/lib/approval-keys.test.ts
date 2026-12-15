@@ -29,9 +29,17 @@ describe('approval strip keys', () => {
     expect(approvalKeyAction(k('I', { metaKey: true }), idle)).toBe('inspect')
   })
 
-  it('a field with text keeps its own keys: ⌘↩ sends, ⌘⌫ deletes', () => {
+  it('⌘↩ approves even with text typed (2026-12-15: it sent the text instead)', () => {
     const typing = { ...idle, typing: true }
-    expect(approvalKeyAction(k('Enter', { metaKey: true }), typing)).toBeNull()
+    expect(approvalKeyAction(k('Enter', { metaKey: true }), typing)).toBe('approve')
+    // A plain Enter or ⇧Enter in the box is still the box's own.
+    expect(approvalKeyAction(k('Enter'), typing)).toBeNull()
+    expect(approvalKeyAction(k('Enter', { shiftKey: true }), typing)).toBeNull()
+    expect(approvalKeyAction(k('Enter', { metaKey: true, shiftKey: true }), typing)).toBeNull()
+  })
+
+  it('a field with text keeps its other keys: ⌘⌫ deletes, ⌘I is the field\'s', () => {
+    const typing = { ...idle, typing: true }
     expect(approvalKeyAction(k('Backspace', { metaKey: true }), typing)).toBeNull()
     expect(approvalKeyAction(k('i', { metaKey: true }), typing)).toBeNull()
   })

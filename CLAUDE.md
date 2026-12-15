@@ -809,7 +809,7 @@ pure helpers, `components/ConductorPanel.tsx` the agents list). Plan and mockup:
   Inspect**, macOS's words, the same pills; the chat card adds a quieter "Allow for this turn".
   Keys (`lib/approval-keys.ts` + `lib/use-permission-keys.ts`, hints on the buttons and in their
   tooltips): ⌘↩ Allow, ⌘⌫ Deny (Esc while the request has focus), ⌘I Inspect, ⌘⇧↑/↓ page; only ⌘
-  chords, and a focused field with text keeps its own keys (⌘↩ sends, ⌘⌫ deletes); with nothing
+  chords; ⌘↩ approves even with text typed (2026-12-15, the text stays unsent), other chords give way to a field with text (⌘⌫ deletes); with nothing
   pending nothing listens. Picked against #216's sheet (⌥↑/↓ and ⌥⌘↑/↓ and ⌘⇧I are taken there).
   Where the keys do not reach the request right now the hints stay, faded (`keysLive`): removing
   them changed the buttons' width under the pointer and the first click into an opened agent

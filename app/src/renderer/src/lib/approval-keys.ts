@@ -7,9 +7,11 @@ import { cmdKey, ctrlKey } from './platform'
  * Rules (2026-12-01, "also include the keyboard shortcut"):
  * - Only ⌘ chords, and Esc only while the strip itself has focus: a bare key never answers a
  *   request while someone types.
- * - The keys work while the strip shows, the message box focused or not, but a field with text in
- *   it keeps its own keys: ⌘⏎ then still sends (interrupting the agent), ⌘⌫ deletes to the line
- *   start, ⌘⇧↑/↓ select. With no request pending nothing here listens, so ⌘⏎ is always Send then.
+ * - The keys work while the strip shows, the message box focused or not. ⌘⏎ ALWAYS approves while
+ *   a request is open, text typed or not (2026-12-15, "when i press cmd enter to accept while theres
+ *   a text, it send text instead of accept the command"): the typed text stays in the box, unsent.
+ *   The other chords give way to a field with text: ⌘⌫ deletes to the line start, ⌘I and ⌘⇧↑/↓
+ *   keep the field's meaning. With no request pending nothing here listens, so ⌘⏎ is Send then.
  * - Chosen against the cheat sheet of #216 (shared/shortcut-sheet.ts there): ⌥↑/⌥↓ already move
  *   through the agents while typing, ⌥⌘↑/↓ switch projects, ⌘⇧I goes to the newest question; ⌘I,
  *   ⌘⌫ and ⌘⇧↑/↓ were free.
@@ -69,7 +71,7 @@ interface KeyLike {
 
 /**
  * What a key does to the strip, or null. `typing` = the focused field has text in it (its own
- * keys win); `onStrip` = focus is inside the strip (Esc denies there); `several` = more than one
+ * keys win, except ⌘⏎, which always approves); `onStrip` = focus is inside the strip (Esc denies there); `several` = more than one
  * request waits (paging).
  */
 export function approvalKeyAction(
@@ -78,9 +80,11 @@ export function approvalKeyAction(
 ): ApprovalAction | null {
   if (e.key === 'Escape' && !cmdKey(e) && !ctrlKey(e) && !e.altKey && !e.shiftKey)
     return onStrip ? 'deny' : null
-  if (!cmdKey(e) || ctrlKey(e) || e.altKey || typing) return null
+  if (!cmdKey(e) || ctrlKey(e) || e.altKey) return null
+  // ⌘⏎ answers the open request even over typed text: the person means Approve, not Send.
+  if (!e.shiftKey && e.key === 'Enter') return 'approve'
+  if (typing) return null
   if (!e.shiftKey) {
-    if (e.key === 'Enter') return 'approve'
     if (e.key === 'Backspace') return 'deny'
     if (e.key.toLowerCase() === 'i') return 'inspect'
     return null

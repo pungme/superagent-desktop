@@ -3,7 +3,7 @@ import { approvalKeyAction, fieldHasText, type ApprovalAction } from './approval
 
 /**
  * The keys of a permission request: listen while it shows and this chat has the keyboard. A field
- * with text keeps its own keys; Esc denies only while focus is inside `box`; never under a dialog.
+ * with text keeps its own keys except ⌘⏎, which always approves; Esc denies only while focus is inside `box`; never under a dialog.
  * Returns whether the focused field has text (the hints step back then).
  */
 export function usePermissionKeys({

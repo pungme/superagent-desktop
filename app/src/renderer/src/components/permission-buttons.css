@@ -52,7 +52,9 @@
   opacity: 0.55;
   transition: opacity 120ms;
 }
-.typing .perm-btns kbd,
+/* While typing only ⌘⏎ (Allow) still reaches the request, so only the others fade. */
+.typing .perm-btns .perm-deny kbd,
+.typing .perm-btns .perm-inspect kbd,
 .perm-btns.keys-off kbd {
   opacity: 0.22;
 }
