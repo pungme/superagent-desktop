@@ -730,8 +730,16 @@ const WAIT_PHRASES: Record<string, string> = {
   'review unclear': 'for a clear review',
   'review fixes': 'for its review fixes'
 }
+/**
+ * An agent often writes the wait's kind into its words ("person_action: Pung picks what to
+ * release…", "external: CI run 123"): internal words, never shown on a card.
+ */
+export function withoutWaitKind(why: string): string {
+  return why.replace(/^\s*(?:person[_ ]?action|external|release|agent|time|other)\s*:\s*/i, '')
+}
+
 export function waitPhrase(why?: string): string {
-  const w = (why ?? '').trim().replace(/[.\s]+$/, '')
+  const w = withoutWaitKind((why ?? '').trim()).replace(/[.\s]+$/, '')
   const key = w.toLowerCase()
   if (!w || key === 'not finished' || key === 'later' || key === 'stopped' || key === 'no report')
     return 'stopped before finishing'

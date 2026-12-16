@@ -30,6 +30,7 @@ import {
   stateLabel,
   stateLabelShort,
   shortWhy,
+  LONG_WHY_MAX,
   nudgeChip,
   humanApproval,
   sameLine,
@@ -1285,7 +1286,14 @@ export function ConductorPanel({
     // A wait's reason, shown on its own line under the pill (the pill keeps the word).
     const compactWhy =
       grp === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
-        ? slimReason(s)
+        ? (() => {
+            const why = s.stateWhy?.trim() ?? ''
+            // "a new message" alone says nothing: say what the agent is going to do.
+            if (/^(?:a new message|\d+ new messages)$/i.test(why))
+              return why[0] === 'a' ? 'It has a new message to pick up' : `It has ${why} to pick up`
+            const long = why ? shortWhy(why, LONG_WHY_MAX) : ''
+            return long ? long[0].toUpperCase() + long.slice(1) : slimReason(s)
+          })()
         : null
     const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []

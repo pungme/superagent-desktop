@@ -69,6 +69,17 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     mkdirSync(OUT!, { recursive: true })
     // Let the wait check's first look settle (a stale wait is replaced, a dated one stays open).
     await page.waitForTimeout(8000)
+    // The project may sit in another space of the copy: switch to its space first.
+    await page.evaluate(async (name) => {
+      const tree = await window.cove.storeTree()
+      if (tree.flatMap((g) => g.workspaces).some((x) => x.name === name)) return
+      const st = (await window.cove.spacesList()) as { spaces: { id: string }[] }
+      for (const sp of st.spaces) {
+        await window.cove.spacesSwitch(sp.id)
+        const t = await window.cove.storeTree()
+        if (t.flatMap((g) => g.workspaces).some((x) => x.name === name)) return
+      }
+    }, PROJECT)
     const info = await page.evaluate(
       async ([name, key]) => {
         const tree = await window.cove.storeTree()

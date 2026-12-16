@@ -49,3 +49,7 @@ describe('a wait says why, short (2026-12-14, "it should also say why it is in w
     expect(stateLabelShort({ status: 'idle', state: 'done', stateWhy: 'x' })).toBe('Done · x')
   })
 })
+
+it('a too-long reason ends on its comma, not on half a date', () => {
+  expect(shortWhy('the first prod run of the manager digest, 2026-12-17 ~08:02 UTC')).toBe('the first prod run of the manager digest…')
+})

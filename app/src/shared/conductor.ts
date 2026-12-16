@@ -9,7 +9,7 @@ import { WORKING_RULES_PROMPT } from './conductor-capacity'
 import type { ReviewInfo } from './conductor-review'
 import type { ChoiceSpec } from './ask-block'
 import { askRef } from './ask-link'
-import { STATE_WORD, waitPhrase, type AgentState } from './conductor-state'
+import { STATE_WORD, waitPhrase, withoutWaitKind, type AgentState } from './conductor-state'
 import type { AgentProgress } from './agent-progress'
 import type { RunningItem } from './running-mini'
 import { describeApproval, type ApprovalWords } from './approval-words'
@@ -1153,6 +1153,9 @@ export function groupOf(s: Pick<ConductorSession, 'status' | 'state'>): SessionG
 
 /** Longest reason a card shows; the whole one is its tooltip. */
 const SHORT_WHY_MAX = 44
+/** What the compact card's own line (two lines wide) shows. */
+export const LONG_WHY_MAX = 96
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
 /**
  * A wait's reason in a short plain form (2026-12-14, "it should also say why it is in waiting
@@ -1160,8 +1163,13 @@ const SHORT_WHY_MAX = 44
  * "Prod digest runs 15 Dec 07:09 + 08:09 UTC (system clock still 14 Dec…)" → "Prod digest runs
  * 15 Dec 07:09 + 08:09 UTC". Empty when there is nothing to say.
  */
-export function shortWhy(why?: string): string {
-  let w = (why ?? '').replace(/\s+/g, ' ').trim()
+export function shortWhy(why?: string, max = SHORT_WHY_MAX): string {
+  let w = withoutWaitKind((why ?? '').replace(/\s+/g, ' ').trim())
+  // "2026-12-17" → "17 Dec": a card says it the way a person does.
+  w = w.replace(/\b\d{4}-(\d{2})-(\d{2})\b/g, (m, mo: string, d: string) => {
+    const name = SHORT_MONTHS[Number(mo) - 1]
+    return name ? `${Number(d)} ${name}` : m
+  })
   // "already happened: it is past 09:09": the card says only that; the check line has the rest.
   if (/^already happened\b/i.test(w)) return 'already happened'
   // Parentheses hold the detail ("(abc1234 fix: …)", "(system clock …)"); nested ones too.
@@ -1175,10 +1183,16 @@ export function shortWhy(why?: string): string {
     .trim()
   // The first clause: ";", " — ", " - ", or a sentence's end.
   w = w.split(/\s*;\s*|\s+[—–-]\s+|(?<=[a-z0-9])\.\s+/i)[0].replace(/[.,:\s]+$/, '').trim()
-  if (w.length <= SHORT_WHY_MAX) return w
-  const cut = w.slice(0, SHORT_WHY_MAX + 1)
+  if (w.length <= max) return w
+  const cut = w.slice(0, max + 1)
+  // A comma inside the room ends the thought cleanly ("…of the manager digest, 17 Dec" → "…digest").
+  const comma = cut.lastIndexOf(', ')
+  if (comma > 20) return cut.slice(0, comma) + '…'
   const sp = cut.lastIndexOf(' ')
-  return (sp > 20 ? cut.slice(0, sp) : cut.slice(0, SHORT_WHY_MAX)).replace(/[.,:;+&\s]+$/, '') + '…'
+  let out = (sp > 20 ? cut.slice(0, sp) : cut.slice(0, max)).replace(/[.,:;+&\s]+$/, '')
+  // Never end on a dangling word ("…what to release for…").
+  out = out.replace(/(?:\s+(?:for|to|of|the|a|an|and|or|on|in|at|by|with|then|until|that|is|are))+$/i, '')
+  return out + '…'
 }
 
 /**
