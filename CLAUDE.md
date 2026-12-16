@@ -211,10 +211,8 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
   its change events (`settleFromChanges`: moved then 110 ms quiet, never under 250 ms for what can
   open a window (`stableFloor`: a button's pressed look comes first); nothing moved = the old fixed
   pause; already moving before the action = the old fixed pause). The frame's moment is taken AFTER
-  the listing (`listedAt`) and a stream frame always gets the after-listing check (`before ?? []`). Changes where Superagent's own
-  window or the menu bar is ON TOP are ignored by the helper (`not_the_apps`: the window list,
-  cached 150 ms; its chats animate all the time). By the window on top, not by rectangle: a
-  rectangle test let Superagent's big window behind the worked-in app swallow that app's changes. Stops
+  the listing (`listedAt`) and a stream frame always gets the after-listing check (`before ?? []`). Changes wholly inside
+  Superagent's own windows are ignored (`ownWindowsOnly`: its chats animate all the time). Stops
   after 60 s unused, on lock / user switch, Stop, and when no conversation has a yes; the dot is
   left out of frames (`dotWindowNumbers`, trusted only after the helper's `excluded` for that
   request's number, sent only when every window was found; older frames are forgotten; unanswered
@@ -222,10 +220,7 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
   (`team_of_pid`), so a copy taken out of the .app does not run from a shell; a build from source
   keeps the Electron-parent rule (the bench relies on it; Electron itself can capture anyway). Off in test
   runs unless `COVE_E2E_STREAM=1`; `COVE_STREAM=0` turns it off. Without the helper everything
-  captures as before. Real app: `STREAM_REAL=1 npx playwright test e2e/computer-stream-real.spec.ts` (quiet run,
-  `COVE_E2E_STREAM=1` + `COVE_E2E_SHOW_DOT=1`, a stand-in password manager `.app` from
-  `e2e/fixtures/fake-secret.m`, the test hook `installStreamTestHook`; pictures in
-  `.superagent/skydive/real`). A locked Mac makes every look refuse: that is the guard. Bench: `BENCH_ALLOW_SCREEN=1 node scripts/computer-stream-bench.mjs`
+  captures as before. Bench: `BENCH_ALLOW_SCREEN=1 node scripts/computer-stream-bench.mjs`
   (2026-12-16 after the safety review's fixes, M-series 1728x1117: step 285-412 ms vs 533-733
   before, look 19-26 ms, helper CPU 0.1 %). Approach after Freefall's Capture.swift / FrameGate.swift (MIT).
 - What is still open from the 2026-10-10 safety review is on the board
