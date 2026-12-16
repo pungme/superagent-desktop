@@ -277,10 +277,7 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
   the listing (`listedAt`) and a stream frame always gets the after-listing check (`before ?? []`). Changes where Superagent's own
   window or the menu bar is ON TOP are ignored by the helper (`not_the_apps`: the window list,
   cached 150 ms; its chats animate all the time). By the window on top, not by rectangle: a
-  rectangle test let Superagent's big window behind the worked-in app swallow that app's changes.
-  A see-through overlay as large as a display above the apps (the Dock keeps one at layer 20) is
-  looked under. Real app, 2026-12-16 (Safari in front, the person's Superagent behind): click step
-  474 ms (settle 263, look 191) vs ~1010 before (450 pause + ~560 capture look); typing 340 vs ~810. Stops
+  rectangle test let Superagent's big window behind the worked-in app swallow that app's changes. Stops
   after 60 s unused, on lock / user switch, Stop, and when no conversation has a yes; the dot is
   left out of frames (`dotWindowNumbers`, trusted only after the helper's `excluded` for that
   request's number, sent only when every window was found; older frames are forgotten; unanswered
