@@ -30,6 +30,7 @@ import {
   type RoomFit
 } from '../../../shared/conductor-split'
 import { FileViewer } from './FileViewer'
+import { TerminalPane } from './TerminalPane'
 import { RoutineRunView } from './RoutineRunView'
 import { BranchMenu } from './BranchMenu'
 import type { Workspace, Routine } from '../../../preload'
@@ -223,6 +224,11 @@ export const ChatDesk = memo(function ChatDesk({
   const [boardOpen, setBoardOpen] = useState(
     () => localStorage.getItem(`boardOpen:${deskKey}`) === '1'
   )
+  // The person's own terminal: a surface like the board, remembered per conversation. The shells
+  // live in main and outlive the pane (main/terminal.ts).
+  const [termOpen, setTermOpen] = useState(
+    () => localStorage.getItem(`termOpen:${deskKey}`) === '1'
+  )
   // In Main the agents list is the right-hand surface. A page, To-dos, a file or the file tree
   // takes the desk like in any chat, and the agents move to a compact column right of the chat:
   // view | Conductor | agents (`cdCompact`). Closing them brings the full layout back.
@@ -237,7 +243,7 @@ export const ChatDesk = memo(function ChatDesk({
     return () => window.removeEventListener('cove:agents-column', on)
   }, [])
   const conductorView =
-    isMain && !agentsHidden && !browserOpen && !boardOpen && !openFilePath && !filesOpen
+    isMain && !agentsHidden && !browserOpen && !boardOpen && !termOpen && !openFilePath && !filesOpen
   const cdCompact = isMain && !agentsHidden && !conductorView
   const deskSideRef = useRef<HTMLDivElement>(null)
   // The full view's agents pane, measured: narrower than its full cards need (a small window) it
@@ -265,7 +271,7 @@ export const ChatDesk = memo(function ChatDesk({
     // chat's own state (per-chat isolation preserved), and an explicit saved
     // value for the new key always wins.
     const fromWorkspace = seededKey === ws.id
-    const reseed = (kind: 'simOpen' | 'boardOpen', cur: boolean): boolean => {
+    const reseed = (kind: 'simOpen' | 'boardOpen' | 'termOpen', cur: boolean): boolean => {
       const saved = localStorage.getItem(`${kind}:${deskKey}`)
       if (saved !== null) return saved === '1'
       if (fromWorkspace && cur) {
@@ -277,6 +283,7 @@ export const ChatDesk = memo(function ChatDesk({
     setSeededKey(deskKey)
     setSimOpen(reseed('simOpen', simOpen))
     setBoardOpen(reseed('boardOpen', boardOpen))
+    setTermOpen(reseed('termOpen', termOpen))
   }
   /**
    * Four columns need about 620px to be worth looking at, and the pane half is
@@ -311,6 +318,16 @@ export const ChatDesk = memo(function ChatDesk({
     >
       <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
     </div>
+  ) : termOpen && !bigPage ? (
+    <TerminalPane
+      deskKey={deskKey}
+      cwd={filesRoot}
+      visible={paneVisible}
+      onClose={() => {
+        localStorage.setItem(`termOpen:${deskKey}`, '0')
+        setTermOpen(false)
+      }}
+    />
   ) : boardOpen && !bigPage ? (
     boardEl
   ) : openFilePath && !bigPage ? (
@@ -350,7 +367,7 @@ export const ChatDesk = memo(function ChatDesk({
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
     ? bigPage
-    : conductorView || browserOpen || !!openFilePath || simOpen || boardOpen
+    : conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
   // scaled from desktop width. ⤢ makes the window full size, where it docks.
@@ -411,8 +428,12 @@ export const ChatDesk = memo(function ChatDesk({
       localStorage.setItem(`boardOpen:${deskKey}`, '0')
       setBoardOpen(false)
     }
+    if (openFilePath && openFilePath !== lastFile.current && termOpen) {
+      localStorage.setItem(`termOpen:${deskKey}`, '0')
+      setTermOpen(false)
+    }
     lastFile.current = openFilePath
-  }, [openFilePath, boardOpen, deskKey])
+  }, [openFilePath, boardOpen, termOpen, deskKey])
 
   // No manual toggle, same as the browser: the pane appears when the agent
   // boots or launches something on a simulator, and closes from its own ✕.
@@ -592,6 +613,11 @@ export const ChatDesk = memo(function ChatDesk({
       localStorage.setItem(`boardOpen:${deskKey}`, next ? '1' : '0')
       setBoardOpen(next)
     }
+    const onToggleTerm = (): void => {
+      const next = !termOpen
+      localStorage.setItem(`termOpen:${deskKey}`, next ? '1' : '0')
+      setTermOpen(next)
+    }
     // Asked for by an agent (app_open_view): open one of this project's panes.
     // Opening only: asked to show the board twice, it stays shown.
     const onPane = (e: Event): void => {
@@ -611,6 +637,8 @@ export const ChatDesk = memo(function ChatDesk({
     window.addEventListener('cove:menu-skills', onSkills)
     window.addEventListener('cove:menu-routines', onRoutines)
     window.addEventListener('cove:menu-toggle-preview', onToggle)
+    window.addEventListener('cove:menu-toggle-terminal', onToggleTerm)
+    window.addEventListener('cove:command-toggle-terminal', onToggleTerm)
     window.addEventListener('cove:menu-reload-page', onReload)
     window.addEventListener('cove:menu-reload-page-hard', onReload)
     window.addEventListener('cove:command-open-simulator', onOpenSimulator)
@@ -620,6 +648,8 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('cove:menu-skills', onSkills)
       window.removeEventListener('cove:menu-routines', onRoutines)
       window.removeEventListener('cove:menu-toggle-preview', onToggle)
+      window.removeEventListener('cove:menu-toggle-terminal', onToggleTerm)
+      window.removeEventListener('cove:command-toggle-terminal', onToggleTerm)
       window.removeEventListener('cove:menu-reload-page', onReload)
       window.removeEventListener('cove:menu-reload-page-hard', onReload)
       window.removeEventListener('cove:command-open-simulator', onOpenSimulator)
@@ -636,6 +666,7 @@ export const ChatDesk = memo(function ChatDesk({
     filesOpen,
     simOpen,
     boardOpen,
+    termOpen,
     deskKey
   ])
 
@@ -1043,6 +1074,23 @@ export const ChatDesk = memo(function ChatDesk({
                 <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
               </svg>
             </button>
+            {!plain && (
+              <button
+                className={`toolbar-btn toolbar-icon ${termOpen ? 'on' : ''}`}
+                onClick={() =>
+                  setTermOpen((v) => {
+                    localStorage.setItem(`termOpen:${deskKey}`, v ? '0' : '1')
+                    return !v
+                  })
+                }
+                title="Terminal (⌃`)"
+                aria-label="Terminal"
+              >
+                <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
+              </svg>
+              </button>
+            )}
             <button
               className={`toolbar-btn toolbar-icon ${browserOpen ? 'on' : ''}`}
               onClick={() => toggleBrowser(ws.id, browserOpen, chatId)}
@@ -1142,6 +1190,23 @@ export const ChatDesk = memo(function ChatDesk({
                 <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
               </svg>
               <span className="toolbar-label">Todo</span>
+            </button>
+          )}
+          {!plain && (
+            <button
+              className={`toolbar-btn toolbar-icon tile-term-btn ${termOpen ? 'on' : ''}`}
+              onClick={() =>
+                setTermOpen((v) => {
+                  localStorage.setItem(`termOpen:${deskKey}`, v ? '0' : '1')
+                  return !v
+                })
+              }
+              title="Terminal: your own shell in this chat's folder (⌃`)"
+            >
+              <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
+              </svg>
+              <span className="toolbar-label">Terminal</span>
             </button>
           )}
           {/* The third of the pair: the browser, without waiting for the agent to
@@ -1626,7 +1691,9 @@ export const ChatDesk = memo(function ChatDesk({
           both={!!surface && simOpen && !boardOpen}
           onShow={setMiniShows}
           surfaceLabel={
-            boardOpen
+            termOpen
+              ? 'Terminal'
+              : boardOpen
               ? 'Todo'
               : openFilePath
                 ? openFilePath.split('/').pop() || 'File'
@@ -1638,6 +1705,9 @@ export const ChatDesk = memo(function ChatDesk({
               localStorage.setItem(`simOpen:${deskKey}`, '0')
               setSimOpen(false)
               if (activeChatId) void window.cove.simNoteClosed?.(activeChatId)
+            } else if (termOpen) {
+              localStorage.setItem(`termOpen:${deskKey}`, '0')
+              setTermOpen(false)
             } else if (boardOpen) {
               localStorage.setItem(`boardOpen:${deskKey}`, '0')
               setBoardOpen(false)

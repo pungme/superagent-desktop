@@ -1,0 +1,124 @@
+/* The Terminal pane (TerminalPane.tsx). Its own surface: always a terminal's dark / light
+   ground rather than the content colour, so colours keep their meaning. */
+.term-pane {
+  --term-bg: #17181c;
+  --term-fg-dim: rgba(255, 255, 255, 0.5);
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--term-bg);
+  border-radius: 12px;
+  overflow: hidden;
+  animation: pane-in 0.24s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+:root[data-theme='light'] .term-pane {
+  --term-bg: #fbfbfc;
+  --term-fg-dim: rgba(0, 0, 0, 0.5);
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-pane {
+    animation: none;
+  }
+}
+.term-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 6px 12px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+}
+.term-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.term-head-spacer {
+  flex: 1;
+}
+.term-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  padding: 3px 6px 3px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: default;
+  white-space: nowrap;
+}
+.term-tab:hover {
+  background: var(--hover);
+}
+.term-tab.on {
+  background: var(--active);
+  color: var(--text-primary);
+}
+.term-tab.ended .term-tab-title {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.term-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-tab-x,
+.term-add {
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  line-height: 1;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  cursor: pointer;
+  padding: 0;
+}
+.term-add {
+  width: 22px;
+  height: 22px;
+  font-size: 16px;
+}
+.term-tab-x {
+  opacity: 0;
+}
+.term-tab:hover .term-tab-x,
+.term-tab.on .term-tab-x {
+  opacity: 1;
+}
+.term-tab-x:hover,
+.term-add:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.term-add:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.term-error {
+  padding: 6px 12px;
+  font-size: 12px;
+  color: #ff7b72;
+}
+.term-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 8px 4px 6px 12px;
+}
+.term-host {
+  position: absolute;
+  inset: 8px 4px 6px 12px;
+}
+.term-host .xterm {
+  height: 100%;
+}
+.term-host .xterm-viewport {
+  background: transparent !important;
+}

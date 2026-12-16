@@ -452,6 +452,12 @@ export function CommandPalette({
             ]
           : []),
         {
+          id: 'cmd.toggle-terminal',
+          label: 'Toggle terminal',
+          keywords: 'shell command line zsh bash console',
+          run: () => dispatch('cove:command-toggle-terminal')
+        },
+        {
           id: 'cmd.toggle-board',
           label: 'Toggle todo board',
           keywords: 'todo tasks',

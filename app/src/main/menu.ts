@@ -190,6 +190,12 @@ export function buildMenu(): void {
           accelerator: 'CmdOrCtrl+B',
           click: () => send('menu:toggle-preview')
         },
+        // The person's own terminal beside the chat (⌃` as in VS Code; ⌘` is the Mac's window switch).
+        {
+          label: 'Toggle Terminal',
+          accelerator: 'Control+`',
+          click: () => send('menu:toggle-terminal')
+        },
         // Browser first: the page fills the window and the chat floats over it.
         {
           label: 'Browser First',

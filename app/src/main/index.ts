@@ -1,4 +1,5 @@
 // Before everything: what the released app will not be started with.
+import { registerTerminalIpc } from './terminal'
 import { registerContactsIpc } from './contacts'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
@@ -612,6 +613,7 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
   // The built-in pane took the agent's hands off for a Google sign-in (or Google
   // refused anyway): the pane says so.

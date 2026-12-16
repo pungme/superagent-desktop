@@ -22,8 +22,10 @@ files:
   - '!scripts/*'
 asarUnpack:
   - resources/**
-  # node-pty's spawn-helper must stay executable outside the asar
-  - '**/node_modules/node-pty/**'
+  # The Terminal pane (node-pty): pty.node and spawn-helper must sit outside the asar, the helper
+  # executable (scripts/fix-node-pty.mjs). electron-builder signs both with the app's identity, so
+  # the hardened runtime's library validation accepts pty.node. Only the prebuilds are needed.
+  - '**/node_modules/node-pty/prebuilds/**'
 # superagent://prompt?text=… opens the app with a prompt drafted (src/main/prompt-links.ts).
 protocols:
   - name: Superagent prompt link

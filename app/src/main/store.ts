@@ -1,4 +1,5 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace } from './chat-spaces'
+import { deskGone } from './terminal-gone'
 import {
   ensureArchiveColumn,
   setChatsArchived,
@@ -616,6 +617,7 @@ export function deleteWorkspace(id: string): void {
     id: string
   }[])
     void transcriptRequest('clear', row.id).catch(console.error)
+  deskGone(id)
   db.prepare('DELETE FROM workspaces WHERE id = ?').run(id)
   db.prepare('DELETE FROM chat_data WHERE id IN (SELECT id FROM chats WHERE workspaceId = ?)').run(
     id
@@ -1586,6 +1588,7 @@ export function deleteChat(chatId: string): void {
       sessionHomes(app.getPath('userData'))
     )
   void transcriptRequest('clear', chatId).catch(console.error)
+  deskGone(chatId)
   db.prepare('DELETE FROM chats WHERE id = ?').run(chatId)
   db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
   kvDel(pendingKey(chatId))

@@ -1,5 +1,6 @@
 import type { LoginMeta, LoginInput } from '../shared/logins'
 const transcriptFlushers = new Set<() => Promise<void>>()
+import type { TermTab } from '../shared/terminal'
 import type { ConductorSession } from '../shared/conductor'
 import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
@@ -761,6 +762,20 @@ export interface CoveApi {
   onOpenSimulator: (
     cb: (p: { workspaceId: string; udid?: string; chatId?: string | null }) => void
   ) => () => void
+  /** The Terminal pane: the person's own shells (main/terminal.ts). No agent tool reaches these. */
+  termList: (desk: string) => Promise<TermTab[]>
+  termCreate: (
+    desk: string,
+    cwd: string,
+    cols?: number,
+    rows?: number
+  ) => Promise<{ tab: TermTab } | { error: string }>
+  termKept: (id: string) => Promise<string>
+  termWrite: (id: string, data: string) => void
+  termResize: (id: string, cols: number, rows: number) => void
+  termClose: (id: string) => void
+  onTermData: (cb: (p: { id: string; data: string }) => void) => () => void
+  onTermExit: (cb: (p: { id: string; code: number }) => void) => () => void
   onBrowserCrashed: (id: string, cb: () => void) => () => void
   browserStopAutomation: (id: string) => void
   /** The agent's page for the mini browser: address, title and a small JPEG (main/automation.ts peek). */
@@ -2329,6 +2344,14 @@ const cove: CoveApi = {
   updateNotes: (version) => ipcRenderer.invoke('update:notes', version),
   // The agent asked to open a file in-app (open_file tool) → {workspaceId, path}.
   simForChat: (chatId) => ipcRenderer.invoke('sim:for-chat', chatId),
+  termList: (desk) => ipcRenderer.invoke('term:list', desk),
+  termCreate: (desk, cwd, cols, rows) => ipcRenderer.invoke('term:create', desk, cwd, cols, rows),
+  termKept: (id) => ipcRenderer.invoke('term:kept', id),
+  termWrite: (id, data) => ipcRenderer.send('term:write', id, data),
+  termResize: (id, cols, rows) => ipcRenderer.send('term:resize', id, cols, rows),
+  termClose: (id) => ipcRenderer.send('term:close', id),
+  onTermData: (cb) => subscribe('term:data', (p) => cb(p as { id: string; data: string })),
+  onTermExit: (cb) => subscribe('term:exit', (p) => cb(p as { id: string; code: number })),
   onOpenSimulator: (cb) =>
     subscribe('app:open-simulator', (p) =>
       cb(p as { workspaceId: string; udid?: string; chatId?: string | null })
@@ -2537,6 +2560,7 @@ const cove: CoveApi = {
       'menu:reload-page',
       'menu:reload-page-hard',
       'menu:toggle-preview',
+      'menu:toggle-terminal',
       'menu:toggle-sidebar',
       'menu:browser-first',
       'menu:close-tab',
