@@ -300,7 +300,7 @@ test('the live stream covers secrets, leaves the dot out, falls back when stale,
       .toBe('stream')
     report.stale = { via: stale.via, ms: stale.ms, thenVia: back!.via, thenMs: back!.ms }
 
-    console.log('DIAG', JSON.stringify(await app.evaluate(() => (globalThis as unknown as { __coveStreamTest: { diag: () => unknown } }).__coveStreamTest.diag())), Date.now())
+    if (process.env.STREAM_DIAG === '1') console.log('DIAG', JSON.stringify(await app.evaluate(() => (globalThis as unknown as { __coveStreamTest: { diag: () => unknown } }).__coveStreamTest.diag())), Date.now())
     // 4. Step times. In real use the windows of the Superagent that runs computer use
     // are its own; here that is the person's running copy (which animates all the
     // time), so its process is named as own, as the app's is to its helper.
@@ -316,7 +316,9 @@ test('the live stream covers secrets, leaves the dot out, falls back when stale,
       live
     )
     report.ownPids = live
-    await new Promise((r) => setTimeout(r, 400))
+    await new Promise((r) => setTimeout(r, 1500))
+    if (process.env.STREAM_DIAG === '1')
+      console.log('DIAG2', JSON.stringify(await app.evaluate(() => (globalThis as unknown as { __coveStreamTest: { diag: () => unknown } }).__coveStreamTest.diag())), Date.now())
     // Then: something changes on screen (the stand-in's colour), the settle, the look.
     const steps: { kind: string; settleMs: number; lookMs: number; via: string; totalMs: number }[] = []
     for (const kind of ['click', 'type'] as const)
