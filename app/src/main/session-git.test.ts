@@ -88,6 +88,20 @@ describe('session git cache', () => {
     await freshGit(repo)
     vi.advanceTimersByTime(300)
     expect(seen).toHaveBeenCalledTimes(2)
+    // It names the folder that changed, so only that project's Conductor looks again.
+    expect(seen).toHaveBeenLastCalledWith([repo])
+    vi.useRealTimers()
+  })
+  it('a fetch by any agent (FETCH_HEAD moved) is not a change', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const seen = vi.fn()
+    setGitUpdateHandler(seen)
+    await freshGit(repo)
+    vi.advanceTimersByTime(300)
+    writeFileSync(join(repo, '.git', 'FETCH_HEAD'), '')
+    await freshGit(repo)
+    vi.advanceTimersByTime(300)
+    expect(seen).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
   })
   it('is empty for a folder that is not a repository, and does not throw', async () => {

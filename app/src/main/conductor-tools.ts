@@ -6616,6 +6616,26 @@ function stateOf(workspaceId: string): ConductorState | null {
   }
 }
 
+/**
+ * The Conductors a git change concerns: those whose project folder holds one of these folders (an agent's
+ * worktree lives in the project's .worktrees), or every Conductor when the folders are unknown or none
+ * fits. Cheap (one query); conductorOverview() was computed here just to list the ids.
+ */
+function conductorsFor(cwds: string[] | null): string[] {
+  const rows = getDb()
+    .prepare('SELECT id, path FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .all() as { id: string; path: string | null }[]
+  if (!cwds) return rows.map((r) => r.id)
+  const hit = new Set<string>()
+  let unknown = false
+  for (const c of cwds) {
+    const r = rows.find((w) => w.path && (c === w.path || c.startsWith(w.path.replace(/\/+$/, '') + '/')))
+    if (r) hit.add(r.id)
+    else unknown = true
+  }
+  return unknown ? rows.map((r) => r.id) : [...hit]
+}
+
 // Several panels ask for the same state on one event; compute it once until something changes.
 const stateCache = new Map<string, { at: number; stamp: number; state: ConductorState | null }>()
 function cachedStateOf(workspaceId: string): ConductorState | null {
@@ -7154,8 +7174,8 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle('governor:load', () => macLoad())
   // A background git read that found a session changed: every open Conductor looks again.
-  setGitUpdateHandler(() => {
-    for (const o of conductorOverview()) changed(o.workspaceId)
+  setGitUpdateHandler((cwds) => {
+    for (const ws of conductorsFor(cwds)) changed(ws)
   })
   ipcMain.handle('conductor:peek', (_e, chatId: string) => digest(String(chatId), 3))
   ipcMain.handle('conductor:details', (_e, chatId: string) => detailsOf(String(chatId)))

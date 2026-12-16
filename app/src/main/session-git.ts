@@ -39,19 +39,30 @@ const DEFAULT_MAX_AGE = 8_000
 const MAX_PARALLEL = 4
 let running = 0
 const waiting: (() => void)[] = []
-let onUpdate: (() => void) | null = null
+let onUpdate: ((cwds: string[] | null) => void) | null = null
 let notifyTimer: ReturnType<typeof setTimeout> | null = null
+/** The folders whose facts changed in this burst; null: anything may have (a fetch, a pull). */
+let changedCwds: Set<string> | null = new Set()
 
-/** Called (once the burst is over) when a read found a session that changed. */
-export function setGitUpdateHandler(fn: (() => void) | null): void {
+/**
+ * Called (once the burst is over) when a read found a session that changed, with the folders that did
+ * (null when it cannot say). Only their Conductors look again: telling every project on every change
+ * made all 8 re-read their whole state 1.3 times a second while one project's agents worked (2026-12-16).
+ */
+export function setGitUpdateHandler(fn: ((cwds: string[] | null) => void) | null): void {
   onUpdate = fn
 }
 
-function notifySoon(): void {
-  if (!onUpdate || notifyTimer) return
+function notifySoon(cwd?: string): void {
+  if (!onUpdate) return
+  if (cwd === undefined) changedCwds = null
+  else changedCwds?.add(cwd)
+  if (notifyTimer) return
   notifyTimer = setTimeout(() => {
     notifyTimer = null
-    onUpdate?.()
+    const cwds = changedCwds ? [...changedCwds] : null
+    changedCwds = new Set()
+    onUpdate?.(cwds)
   }, 200)
 }
 
@@ -489,7 +500,12 @@ async function read(cwd: string): Promise<GitFacts> {
   return facts
 }
 
-const same = (a: GitFacts, b: GitFacts): boolean => JSON.stringify(a) === JSON.stringify(b)
+/**
+ * Whether a read says anything new. `baseAt` is FETCH_HEAD's time: any agent's `git fetch` in the shared
+ * repository moves it, and counting that as a change woke every Conductor on every fetch.
+ */
+const same = (a: GitFacts, b: GitFacts): boolean =>
+  JSON.stringify({ ...a, baseAt: undefined }) === JSON.stringify({ ...b, baseAt: undefined })
 
 /** Read now (waiting for git), cache the answer, and say so if it differs from what was cached. */
 export function freshGit(cwd: string): Promise<GitFacts> {
@@ -501,7 +517,7 @@ export function freshGit(cwd: string): Promise<GitFacts> {
     .then((facts) => {
       const before = cache.get(cwd)?.facts
       cache.set(cwd, { at: Date.now(), facts, gen })
-      if (!before || !same(before, facts)) notifySoon()
+      if (!before || !same(before, facts)) notifySoon(cwd)
       return facts
     })
     .finally(() => inflight.delete(cwd))

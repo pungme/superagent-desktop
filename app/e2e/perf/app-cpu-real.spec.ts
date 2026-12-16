@@ -42,7 +42,7 @@ test.skip(!DATA || process.env.APP_CPU !== '1', 'set COVE_PERF_DATA and APP_CPU=
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 test('real data: Superagent CPU, visible, agents streaming', async () => {
-  test.setTimeout(400_000)
+  test.setTimeout(900_000)
   const data = mkdtempSync(join(tmpdir(), 'cove-cpu-data-'))
   for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
   const fake = mkdtempSync(join(tmpdir(), 'cove-cpu-fake-'))
@@ -80,7 +80,8 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
       },
       [PROJECT, STREAMING] as [string, number]
     )
-    await page.waitForTimeout(8000)
+    // Past the start-up burst (every agent's git and ship facts are read once): APP_CPU_SETTLE seconds.
+    await page.waitForTimeout(Number(process.env.APP_CPU_SETTLE ?? 8) * 1000)
     const info = await page.evaluate(() => ({
       cards: document.querySelectorAll('[data-testid=conductor-session]').length,
       working: document.querySelectorAll('[data-testid=conductor-session][data-state=working]').length,
@@ -123,6 +124,11 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
       wc.send = (ch: string, ...a: unknown[]) => {
         let n = 0
         try { n = JSON.stringify(a).length } catch { n = 0 }
+        if (ch === 'conductor:changed') {
+          const w = String((a[0] as any)?.workspaceId ?? '?').slice(0, 8)
+          g.__ws = g.__ws ?? new Map()
+          g.__ws.set(w, (g.__ws.get(w) ?? 0) + 1)
+        }
         const e = g.__ipc.get(ch) ?? [0, 0]
         e[0]++; e[1] += n
         g.__ipc.set(ch, e)
@@ -131,6 +137,7 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
     })
     await sample('front')
     const ipc = await app.evaluate(() => [...((globalThis as any).__ipc as Map<string, [number, number]>).entries()])
+    console.log('CHANGED by workspace', JSON.stringify(await app.evaluate(() => [...((globalThis as any).__ws ?? new Map()).entries()])))
     console.log('IPC per second over ~22 s (msgs, KB):')
     for (const [ch, [n, b]] of ipc.sort((a, b) => b[1][1] - a[1][1]).slice(0, 10))
       console.log('  ', ch.padEnd(36), (n / 22).toFixed(1).padStart(6), 'msg/s', (b / 22 / 1024).toFixed(0).padStart(6), 'KB/s')
@@ -145,7 +152,7 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
     await cdp.send('Profiler.setSamplingInterval', { interval: 500 })
     await cdp.send('Profiler.start')
     await app.evaluate(async () => {
-      const inspector = require('inspector')
+      const inspector = (process as any).getBuiltinModule('node:inspector')
       const g = globalThis as any
       g.__mainSession = new inspector.Session()
       g.__mainSession.connect()
