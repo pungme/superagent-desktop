@@ -236,6 +236,15 @@ const projectLook = z.object({
   icon: z.string().max(400_000).nullable().optional(),
   undo: z.boolean().optional()
 })
+const conductorAgent = z.object({
+  workspaceId: z.string().min(1),
+  chatId: z.string().min(1),
+  action: z.enum(['mark', 'keepGoing', 'keepUntilDone', 'startNow', 'runNow']),
+  // mark: 'idle' (Not finished) | 'later' | 'done' (Finished), with an optional one-line note
+  state: z.enum(['idle', 'later', 'done']).optional(),
+  note: z.string().max(300).optional(),
+  on: z.boolean().optional()
+})
 const conductorAutoAllow = z.object({
   workspaceId: z.string().min(1),
   on: z.boolean(),
@@ -606,6 +615,32 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return setConductorRouting(p.data.workspaceId, p.data.routing)
           ? { ok: true, result: {} }
           : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.agent': {
+        // The agent card's actions the Mac has on its ⋯ menu and hover bar (Conductor level 13).
+        const p = conductorAgent.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const ct = await import('../conductor-tools')
+        const { conductorOfWorker } = await import('../conductor-store')
+        const d = p.data
+        if (d.action !== 'startNow' && !conductorOfWorker(getDb(), d.chatId)) return fail('not-found', 'not an agent')
+        let ok = false
+        if (d.action === 'mark') {
+          ct.setHandState(d.chatId, d.state ?? 'idle', 'person', d.note?.trim() || undefined)
+          ok = true
+        } else if (d.action === 'keepGoing') {
+          const { setKeepOff } = await import('../conductor-store')
+          ok = setKeepOff(getDb(), d.chatId, d.on === false)
+        } else if (d.action === 'keepUntilDone') {
+          ok = ct.setKeepGoingUntilDone(d.chatId, d.on === true)
+        } else if (d.action === 'startNow') {
+          ok = !!(await ct.spawnQueue.release(d.chatId))
+        } else {
+          const { gate } = await import('../governor')
+          ok = gate.skip(d.chatId)
+        }
+        ct.conductorChanged(d.workspaceId)
+        return ok ? { ok: true, result: {} } : fail('unavailable', 'that did not apply to this agent now')
       }
       case 'conductor.autoAllow': {
         const p = conductorAutoAllow.safeParse(params)

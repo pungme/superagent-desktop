@@ -6873,6 +6873,11 @@ const cue = (workspaceId: string, chatId: string, kind: 'send' | 'spawn'): void 
   broadcastToWindows('conductor:cue', { workspaceId, chatId, kind })
 }
 
+/** Tell every window and phone that this Conductor's agents changed (companion actions). */
+export function conductorChanged(workspaceId: string): void {
+  changed(workspaceId)
+}
+
 const changed = (workspaceId: string): void => {
   // An agent closed or finished: its folder may be due for the fast cleanup.
   pokeFolderCleanup()

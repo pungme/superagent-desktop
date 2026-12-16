@@ -397,7 +397,8 @@ export interface WireMachine {
    * picture from the agent card's composer on the phone (2026-12-16).
    * 13 = `conductor.autoAllow {workspaceId, on, keep?}` and `autoAllow {on, keep}` in the Conductor's
    * state: the phone shows and flips the Auto-allow switch; `project.setLook {id, icon?: png data URI | null,
-   * undo?}` changes a project's icon from the phone (2026-12-16).
+   * undo?}` changes a project's icon from the phone; `conductor.agent {workspaceId, chatId, action: mark | keepGoing |
+   * keepUntilDone | startNow | runNow, state?, note?, on?}` does the agent card's ⋯ actions (2026-12-16).
    */
   conductor?: number
 }
@@ -560,6 +561,7 @@ export type RpcMethod =
   | 'conductor.routing'
   | 'conductor.autoAllow'
   | 'project.setLook'
+  | 'conductor.agent'
   | 'conductor.enable'
   | 'conductor.removePreview'
   | 'conductor.remove'
