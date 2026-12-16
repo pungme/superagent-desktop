@@ -3237,6 +3237,7 @@ function ConductorSection(): React.JSX.Element | null {
     }[]
   >([])
   const [open, setOpen] = useState(true)
+  const [choosing, setChoosing] = useState(false)
   // No Conductor yet is only known once the overview has answered (no empty state flashing first).
   const [loaded, setLoaded] = useState(false)
   const activeId = useStore((s) => s.activeWorkspaceId)
@@ -3310,6 +3311,8 @@ function ConductorSection(): React.JSX.Element | null {
     return () => window.removeEventListener('cove:conductor-order', on)
   }, [slideTo])
   if (rows.length === 0) return loaded ? <ConductorEmpty /> : null
+  const have = new Set(rows.map((r) => r.workspaceId))
+  const without = folderProjects(tree).filter((p) => !have.has(p.id))
   const needs = rows.reduce((n, r) => n + r.needsYou, 0)
   return (
     <div
@@ -3346,7 +3349,49 @@ function ConductorSection(): React.JSX.Element | null {
             </span>
           )}
         </button>
+        {without.length > 0 && (
+          <span className="sidebar-head-actions">
+            <button
+              className="group-add"
+              title="Start another Conductor"
+              aria-label="Start another Conductor"
+              aria-expanded={without.length > 1 ? choosing : undefined}
+              data-testid="sidebar-conductor-add"
+              onClick={() =>
+                without.length === 1 ? askStartConductor(without[0].id) : setChoosing((v) => !v)
+              }
+            >
+              <svg
+                viewBox="0 0 16 16"
+                width="13"
+                height="13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+          </span>
+        )}
       </div>
+      {choosing && without.length > 1 && (
+        <ul className="scs-choose" aria-label="Start a Conductor for">
+          {without.slice(0, 8).map((p) => (
+            <li key={p.id}>
+              <button
+                onClick={() => {
+                  setChoosing(false)
+                  askStartConductor(p.id)
+                }}
+              >
+                {p.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {open &&
         rows.map((r) => {
           const here = r.workspaceId === activeId && activeChat[r.workspaceId] === r.mainChatId
