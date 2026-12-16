@@ -5,6 +5,8 @@ export interface RemoteUserMessage {
   imageCount: number
   /** Sent by Superagent itself, not the person: the window draws it as a notice. */
   source?: 'superagent'
+  /** Written by the Conductor and routed here: drawn as its own quiet bubble. */
+  via?: 'conductor'
 }
 
 /** The live renderer event must identify the same logged message whose thumbnails it fetches. */
@@ -12,7 +14,8 @@ export function remoteUserMessage(
   id: string,
   text: string,
   imageCount: number,
-  source?: 'superagent'
+  source?: 'superagent',
+  via?: 'conductor'
 ): RemoteUserMessage {
-  return { id, text, from: 'ios', imageCount, ...(source ? { source } : {}) }
+  return { id, text, from: 'ios', imageCount, ...(source ? { source } : {}), ...(via ? { via } : {}) }
 }

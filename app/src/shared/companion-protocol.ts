@@ -56,6 +56,12 @@ export type WireEventData =
        * everything the person wrote and on events from before this field; old devices ignore it.
        */
       source?: 'superagent'
+      /**
+       * Written by the Conductor and routed to this agent (a brief, a follow-up), not typed by the
+       * person: drawn as a quiet "From the Conductor" bubble. Absent on the person's own messages and
+       * on events from before this field.
+       */
+      via?: 'conductor'
     }
   | { kind: 'assistant'; id: string; text: string }
   | { kind: 'thinking'; id: string; text: string }

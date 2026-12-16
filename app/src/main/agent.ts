@@ -1321,6 +1321,8 @@ export function sendToAgent(
     glance?: boolean
     /** Sent by Superagent itself (a Conductor notice), not typed by the person: shown as a notice. */
     source?: 'superagent'
+    /** Written by the Conductor and routed to this agent: shown as its own bubble, never as the person's. */
+    via?: 'conductor'
     /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
     standalone?: boolean
   } = { from: 'desktop' }
@@ -1378,13 +1380,14 @@ export function sendToAgent(
     from: origin.from,
     localId: messageId,
     replyTo: origin.replyTo,
-    ...(origin.source ? { source: origin.source } : {})
+    ...(origin.source ? { source: origin.source } : {}),
+    ...(origin.via ? { via: origin.via } : {})
   })
   // A prompt from the phone also has to reach the window showing this chat.
   if (origin.from !== 'desktop' || origin.notifyOwner) {
     const o = session.owner
     if (o && !o.isDestroyed())
-      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source))
+      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source, origin.via))
   }
   // The account this session runs on is out (a "continue" typed after the limit, a
   // nudge, a message from the phone): move first and send it there, rather than

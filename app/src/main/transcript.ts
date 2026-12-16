@@ -371,6 +371,8 @@ export type LegacyItem =
         system?: boolean
         /** Sent by Superagent itself (see shared/system-notice.ts). */
         source?: 'superagent'
+        /** Written by the Conductor and routed to this agent (not the person). */
+        via?: 'conductor'
         images?: string[]
         /** Pictures whose bytes are not here: ask `chat:image` for them. */
         imageCount?: number
@@ -424,7 +426,8 @@ export function projectLegacyItems(items: LegacyItem[]): WireEventData[] {
           ...(it.msg.images?.length
             ? { images: it.msg.images.map((u) => ({ mediaType: dataUrlType(u), size: u.length })) }
             : {}),
-          ...(it.msg.replyTo ? { replyTo: it.msg.replyTo } : {})
+          ...(it.msg.replyTo ? { replyTo: it.msg.replyTo } : {}),
+          ...(it.msg.via ? { via: it.msg.via } : {})
         })
       else out.push({ kind: 'assistant', id: it.msg.id, text: it.msg.text ?? '' })
     } else if (it.kind === 'tool' && it.tool) {
@@ -463,7 +466,8 @@ export function toLegacyItems(events: WireEventData[]): LegacyItem[] {
           ...(e.replyTo ? { replyTo: e.replyTo } : {}),
           // A notice from Superagent keeps its mark in the saved transcript, and counts as an
           // app-generated row (never "the last thing the person said").
-          ...(e.source ? { source: e.source, system: true } : {})
+          ...(e.source ? { source: e.source, system: true } : {}),
+          ...(e.via ? { via: e.via } : {})
         }
       })
     else if (e.kind === 'assistant')

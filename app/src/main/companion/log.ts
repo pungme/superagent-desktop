@@ -417,7 +417,8 @@ export function startCompanionLog(): void {
       localId,
       owned,
       replyTo,
-      source
+      source,
+      via
     }: {
       id: string
       chatId?: string
@@ -430,6 +431,7 @@ export function startCompanionLog(): void {
       owned?: boolean
       replyTo?: { role: 'user' | 'assistant'; text: string }
       source?: 'superagent'
+      via?: 'conductor'
     }) => {
       if (!chatId) return
       setGenerating(chatId, workspaceId, true)
@@ -440,7 +442,8 @@ export function startCompanionLog(): void {
         from,
         ...(images.length ? { images } : {}),
         ...(replyTo ? { replyTo } : {}),
-        ...(source ? { source } : {})
+        ...(source ? { source } : {}),
+        ...(via ? { via } : {})
       }
       const ev = record(chatId, data)
       // Keep a thumbnail under the id the event actually carries, so a device

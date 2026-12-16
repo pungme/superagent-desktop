@@ -1902,7 +1902,7 @@ function noteSent(localId: string): void {
 }
 
 async function sendToChat(
-  p: ChatSendParams & { source?: 'superagent' }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' }
 ): Promise<Awaited<RpcResult>> {
   const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
@@ -1961,7 +1961,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent' }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2082,7 +2082,8 @@ async function sendToChatOnce(
     // A tapped option (it arrives as plain text) or a quoted late pick is an answer: never folded.
     standalone: !!p.replyTo || pickOfOpenAsk(chat.id, p.text),
     glance: p.glance,
-    ...(p.source ? { source: p.source } : {})
+    ...(p.source ? { source: p.source } : {}),
+    ...(p.via ? { via: p.via } : {})
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
@@ -2139,12 +2140,13 @@ export async function askFromDot(
   chatId: string,
   text: string,
   images: { mediaType: string; data: string }[] = [],
-  source?: 'superagent'
+  source?: 'superagent',
+  via?: 'conductor'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   // Every send of the Conductor's is its own words, never the person asking for their browser
   // (browser-ask.ts): the brief that merely says "my browser" used to count and sent agents to Brave.
   noteConductorSend(chatId, text)
-  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source })
+  const r = await sendToChat({ chatId, text, images, glance: images.length > 0, source, ...(via ? { via } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 
@@ -2156,9 +2158,10 @@ export async function askFromDot(
 export async function sendFromCard(
   chatId: string,
   text: string,
-  images: { mediaType: string; data: string }[] = []
+  images: { mediaType: string; data: string }[] = [],
+  via?: 'conductor'
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  const r = await sendToChat({ chatId, text, ...(images.length ? { images } : {}) })
+  const r = await sendToChat({ chatId, text, ...(images.length ? { images } : {}), ...(via ? { via } : {}) })
   return r.ok ? { ok: true } : { ok: false, error: r.error.message }
 }
 

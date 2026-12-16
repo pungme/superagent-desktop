@@ -3903,17 +3903,29 @@ const HELD_KEY = 'conductor.held:'
  * pictures its text names) as real attachments: the agent's chat shows the thumbnails, the model
  * sees them, and their paths leave the shown text (shared/routed-images.ts).
  */
+const recentRouted = new Map<string, number>()
+/** The same words to the same agent inside this window are one send (a doubled tool call, a retry). */
+const ROUTED_DUPLICATE_MS = 20_000
+
 async function deliverRouted(
   chatId: string,
   text: string,
   explicit: readonly string[] = []
 ): Promise<{ ok: true; images: number; missing: string[] } | { ok: false; error: string }> {
+  // The log showed the same brief twice, 1-3 s apart (two real sends, not a display double): the
+  // second is dropped and answered as sent, so the agent and the chat see it once.
+  const key = `${chatId}\u0000${text.trim()}`
+  const now = Date.now()
+  for (const [k, at] of recentRouted) if (now - at > ROUTED_DUPLICATE_MS) recentRouted.delete(k)
+  if (text.trim() && !explicit.length && recentRouted.has(key)) return { ok: true, images: 0, missing: [] }
+  recentRouted.set(key, now)
   const { askFromDot, sendFromCard } = await import('./companion/rpc')
   const load = await loadRouted(text, explicit)
   noteConductorSend(chatId, load.text)
   const r = load.images.length
-    ? await sendFromCard(chatId, load.text, load.images)
-    : await askFromDot(chatId, text)
+    ? await sendFromCard(chatId, load.text, load.images, 'conductor')
+    : await askFromDot(chatId, text, [], undefined, 'conductor')
+  if (!r.ok) recentRouted.delete(key) // a failed send may be tried again at once
   return r.ok ? { ok: true, images: load.images.length, missing: load.missing } : r
 }
 

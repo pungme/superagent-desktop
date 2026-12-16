@@ -185,6 +185,8 @@ interface ChatMessage {
   system?: boolean // app-generated notice (e.g. a failed/empty turn), not from Claude
   /** Sent by Superagent itself to the agent (a Conductor notice): drawn as a notice row, never as the person's bubble. */
   source?: 'superagent'
+  /** Written by the Conductor and routed to this agent: its own quiet bubble, not the person's. */
+  via?: 'conductor'
   /** For a notice: the line it is drawn as (shared/quiet-turns.ts), set only for drawing. */
   noticeLine?: string
   /** Kept at the top of the conversation until unpinned. Saved with the message. */
@@ -2384,7 +2386,7 @@ const MessageRow = memo(function MessageRow({
     )
   return (
     <div
-      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${
+      className={`easy-msg easy-${msg.role} ${msg.system ? 'easy-system' : ''} ${msg.via === 'conductor' && !isAssistant ? 'easy-from-conductor' : ''} ${
         !msg.streaming && !showTime ? 'easy-msg-grouped' : ''
       } ${hasMeta ? 'easy-msg-has-meta' : ''} ${loopSplit?.note ? 'easy-loop-round' : ''}`}
       onWheel={(e) => onWheelMsg(e, msg)}
@@ -2404,6 +2406,14 @@ const MessageRow = memo(function MessageRow({
             {msg.replyTo.text.replace(/\s+/g, ' ').trim().slice(0, 120)}
           </span>
         </div>
+      )}
+      {msg.via === 'conductor' && !isAssistant && (
+        <span className="easy-from-conductor-label" title="The Conductor sent this to the agent; you did not type it">
+          <span className="easy-from-conductor-mark" aria-hidden="true">
+            ◆
+          </span>
+          From the Conductor
+        </span>
       )}
       {msg.images && msg.images.length > 0 ? (
         <div className="easy-msg-images">
@@ -2508,7 +2518,7 @@ const MessageRow = memo(function MessageRow({
         </button>
       )}
       {isAssistant && !msg.streaming && msg.text && <CopyReply text={msg.text} />}
-      {showEdit && msg.text && (
+      {showEdit && msg.text && msg.via !== 'conductor' && (
         <button className="easy-msg-edit" title="Edit & resend" onClick={() => onEdit(msg)}>
           Edit
         </button>
@@ -5493,7 +5503,7 @@ export const EasyChat = memo(function EasyChat({
           offEvent = window.cove.onAgentEvent(id, (e) => handleEventRef.current(e))
           // A prompt typed on the paired phone: show it here too, and treat the
           // turn as ours to render (generating/thinking, exactly like a local send).
-          offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount, source }) => {
+          offUser = window.cove.onAgentUser?.(id, ({ id: messageId, text, imageCount, source, via }) => {
             setItems((prev) => [
               ...prev,
               {
@@ -5504,7 +5514,8 @@ export const EasyChat = memo(function EasyChat({
                   role: 'user',
                   text,
                   ...(imageCount ? { imageCount } : {}),
-                  ...(source ? { source, system: true } : {})
+                  ...(source ? { source, system: true } : {}),
+                  ...(via ? { via } : {})
                 }
               }
             ])

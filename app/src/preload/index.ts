@@ -1999,6 +1999,7 @@ export interface CoveApi {
       from: string
       imageCount: number
       source?: 'superagent'
+      via?: 'conductor'
     }) => void
   ) => () => void
   /** Raw stderr from the Claude CLI — carries its real diagnostics (auth, org access…). */
@@ -2873,6 +2874,7 @@ const cove: CoveApi = {
           from: string
           imageCount: number
           source?: 'superagent'
+          via?: 'conductor'
         }
       )
     ),
