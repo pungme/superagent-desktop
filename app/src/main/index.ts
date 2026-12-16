@@ -904,8 +904,9 @@ app.whenReady().then(async () => {
     // done, idle for 5 min, closed or killed; the cards and the Mac popover say how much.
     const { shutDownSimulatorsOf, releaseStaleClaims, bootWaiting, bootedByChat, bootedCount } =
       await import('./sim-cleanup')
-    const { startSimHandoff, simHoldLines, freeSimulatorOf } = await import('./sim-handoff')
+    const { startSimHandoff, simHoldLines, freeSimulatorOf, registerSimFloatIpc } = await import('./sim-handoff')
     startSimHandoff(agentBus)
+    registerSimFloatIpc()
     const reclaim = startReclaim(agentBus, {
       generating: chatIsGenerating,
       approvalOpen: hasOpenApprovalFor,

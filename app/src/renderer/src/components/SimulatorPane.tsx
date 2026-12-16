@@ -60,11 +60,20 @@ export function SimulatorPane({
   chatId,
   onClose,
   onNothingToShow,
-  mini = false
+  mini = false,
+  bare = false,
+  onAspect,
+  onFloat
 }: {
   visible?: boolean
   /** Shown small inside a split window: no Snip button over the little screen. */
   mini?: boolean
+  /** The floating preview: just the screen, no toolbar (the float draws its own chrome). */
+  bare?: boolean
+  /** Shrink this pane into the floating preview. */
+  onFloat?: () => void
+  /** The device's screen size in points once known, so a float can be shaped like it. */
+  onAspect?: (w: number, h: number) => void
   /** So the sidebar can say this project has a simulator attached. */
   workspaceId?: string
   /**
@@ -364,6 +373,11 @@ export function SimulatorPane({
     },
     [workspaceId, claimKey]
   )
+
+  useEffect(() => {
+    if (frame?.width && frame?.height) onAspect?.(frame.width, frame.height)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame?.width, frame?.height])
 
   const refresh = useCallback(async (): Promise<Device[]> => {
     const list = await window.cove.simList()
@@ -1316,7 +1330,7 @@ export function SimulatorPane({
     )
 
   return (
-    <div className="sim-pane">
+    <div className={`sim-pane${bare ? ' sim-pane-bare' : ''}`}>
       <div className="sim-toolbar">
         <button className="sim-device" onClick={() => setPicking((v) => !v)}>
           <span className={`sim-dot ${device?.state === 'Booted' ? 'on' : ''}`} />
@@ -1448,6 +1462,16 @@ export function SimulatorPane({
         >
           ↗
         </button>
+        {onFloat && (
+          <button
+            className="sim-btn sim-float-out"
+            data-testid="sim-to-float"
+            title="Shrink to a floating preview"
+            onClick={onFloat}
+          >
+            ⤡
+          </button>
+        )}
         {onClose && (
           <button className="sim-btn sim-close" title="Close the simulator" onClick={onClose}>
             ✕

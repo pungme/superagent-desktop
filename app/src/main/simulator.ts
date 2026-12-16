@@ -572,6 +572,10 @@ export function attachSimOwners(
 }
 
 /** The device this conversation drives: what its pane shows, else what it owns. */
+export function simForChat(chatId: string): string | null {
+  return mineOf(chatId) ?? null
+}
+
 function mineOf(chatId: string): string | undefined {
   return simByChat.get(chatId) ?? simOwners.latestOf(chatId) ?? undefined
 }

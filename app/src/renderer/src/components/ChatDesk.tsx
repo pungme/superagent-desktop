@@ -9,6 +9,8 @@ import { BrowserTabs } from './BrowserTabs'
 import { ExternalBrowserPane } from './ExternalBrowserPane'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import { SimulatorPane } from './SimulatorPane'
+import { SimulatorFloat } from './SimulatorFloat'
+import { dismissSimFloat } from '../lib/sim-float'
 import { BoardPanel } from './BoardPanel'
 import { AGENTS_HIDDEN } from '../lib/app-shortcuts'
 import { ConductorCompactColumn } from './ConductorCompactColumn'
@@ -313,7 +315,9 @@ export const ChatDesk = memo(function ChatDesk({
   // window crossed the slim width, and an agent opened in it closed by itself.
   const surface = conductorView ? (
     <div
-      className={slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : 'cd-full-pane'}
+      className={
+        slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : 'cd-full-pane'
+      }
       data-testid={slimAgents ? 'conductor-slim-pane' : 'conductor-full-pane'}
     >
       <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
@@ -778,7 +782,9 @@ export const ChatDesk = memo(function ChatDesk({
         const byPerson = !!app?.classList.contains('sidebar-collapsed') && !auto
         const sidebar = byPerson
           ? 0
-          : parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width')) || 244
+          : parseFloat(
+              getComputedStyle(document.documentElement).getPropertyValue('--sidebar-width')
+            ) || 244
         // The row's width as if the sidebar were shown: what the content's left edge has now, minus
         // what it has beside a shown sidebar (its width + 3px). Constant while the sidebar animates,
         // so a fold half-way through never reads as "no room" and drops the agents for a frame
@@ -790,20 +796,27 @@ export const ChatDesk = memo(function ChatDesk({
         const split = splitRef.current
         const pad =
           conductorView && split
-            ? parseFloat(getComputedStyle(split).paddingLeft) + parseFloat(getComputedStyle(split).paddingRight)
+            ? parseFloat(getComputedStyle(split).paddingLeft) +
+              parseFloat(getComputedStyle(split).paddingRight)
             : 0
         const open = conductorView && agentOpen
         let chrome: number | undefined
         if (open) {
           const desk = deskSideRef.current?.getBoundingClientRect().width ?? 0
-          const slot = deskSideRef.current?.querySelector('.oa-chat-slot')?.getBoundingClientRect().width ?? 0
+          const slot =
+            deskSideRef.current?.querySelector('.oa-chat-slot')?.getBoundingClientRect().width ?? 0
           if (desk > 0 && slot > 0) {
             chrome = Math.round(desk - slot)
             setOpenChrome((c) => (c !== null && Math.abs(c - chrome!) < 2 ? c : chrome!))
           }
         }
         const layout = open ? 'open' : conductorView ? 'full' : 'compact'
-        const next = roomFit(room, sidebar, roomNeed(layout, pad, chrome ?? openChrome ?? undefined), auto)
+        const next = roomFit(
+          room,
+          sidebar,
+          roomNeed(layout, pad, chrome ?? openChrome ?? undefined),
+          auto
+        )
         setFit((f) =>
           f.collapseSidebar === next.collapseSidebar && f.hideAgents === next.hideAgents ? f : next
         )
@@ -857,7 +870,9 @@ export const ChatDesk = memo(function ChatDesk({
         // is one), in its bottom-right corner; from below the page's address
         // bar down, so the whole chat never covers it.
         const d = el.getBoundingClientRect()
-        const bar = el.querySelector('.browser-toolbar, .external-pane-bar')?.getBoundingClientRect()
+        const bar = el
+          .querySelector('.browser-toolbar, .external-pane-bar')
+          ?.getBoundingClientRect()
         const top = bar && bar.bottom > d.top && bar.bottom < d.bottom ? bar.bottom + 8 : d.top
         const r = { left: d.left, top, width: d.width, height: d.bottom - top }
         if (r.width < 200 || r.height < 160) window.cove.floatPlace(null)
@@ -985,24 +1000,24 @@ export const ChatDesk = memo(function ChatDesk({
           : big
             ? // The modal: dock-big.css places it over the Conductor (the slot's rect waits).
               undefined
-          : dock
-            ? {
-                position: 'absolute',
-                left: dock.rect.x,
-                top: dock.rect.y,
-                width: dock.rect.w,
-                height: dock.rect.h,
-                zIndex: 6
-              }
-            : tile
+            : dock
               ? {
                   position: 'absolute',
-                  left: tile.rect.x,
-                  top: tile.rect.y,
-                  width: tile.rect.w,
-                  height: tile.rect.h
+                  left: dock.rect.x,
+                  top: dock.rect.y,
+                  width: dock.rect.w,
+                  height: dock.rect.h,
+                  zIndex: 6
                 }
-              : undefined
+              : tile
+                ? {
+                    position: 'absolute',
+                    left: tile.rect.x,
+                    top: tile.rect.y,
+                    width: tile.rect.w,
+                    height: tile.rect.h
+                  }
+                : undefined
       }
       onPointerDownCapture={tile && !tile.focused ? () => focusTile(tile.index) : undefined}
     >
@@ -1455,30 +1470,30 @@ export const ChatDesk = memo(function ChatDesk({
                     ? // The page takes what the chat beside it leaves (dock-big.css).
                       { flexBasis: 0, flexGrow: 1, minWidth: 0 }
                     : floating
-                    ? {
-                        flexBasis: '100%',
-                        paddingRight: floatInset,
-                        transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
-                      }
-                    : {
-                        flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
-                        // Beside the Conductor chat a page or To-dos keep a usable width too.
-                        ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
-                        // The agents take what the chat leaves, never less than their minimum.
-                        ...(conductorView
-                          ? {
-                              flexGrow: 1,
-                              // 360, but in a window too small for both columns the agents give way
-                              // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
-                              // An opened agent is a chat of its own: its pane keeps a chat's room
-                              // (`openPaneMin`), and Main beside it keeps CHAT_MIN or steps aside.
-                              minWidth:
-                                agentOpen && conductorView
-                                  ? `min(100%, ${openPaneMin(openChrome ?? undefined)}px)`
-                                  : `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
-                            }
-                          : {})
-                      }
+                      ? {
+                          flexBasis: '100%',
+                          paddingRight: floatInset,
+                          transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
+                        }
+                      : {
+                          flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
+                          // Beside the Conductor chat a page or To-dos keep a usable width too.
+                          ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
+                          // The agents take what the chat leaves, never less than their minimum.
+                          ...(conductorView
+                            ? {
+                                flexGrow: 1,
+                                // 360, but in a window too small for both columns the agents give way
+                                // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
+                                // An opened agent is a chat of its own: its pane keeps a chat's room
+                                // (`openPaneMin`), and Main beside it keeps CHAT_MIN or steps aside.
+                                minWidth:
+                                  agentOpen && conductorView
+                                    ? `min(100%, ${openPaneMin(openChrome ?? undefined)}px)`
+                                    : `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
+                              }
+                            : {})
+                        }
                 }
               >
                 {conductorView && !floating && !mainAside && (
@@ -1493,7 +1508,9 @@ export const ChatDesk = memo(function ChatDesk({
                     className="desk-card"
                     style={{
                       flexBasis:
-                        simOpen && !boardOpen && !conductorView && !bigPage ? `${deskRatio * 100}%` : '100%'
+                        simOpen && !boardOpen && !conductorView && !bigPage
+                          ? `${deskRatio * 100}%`
+                          : '100%'
                     }}
                   >
                     {surface}
@@ -1518,9 +1535,20 @@ export const ChatDesk = memo(function ChatDesk({
                       visible={paneVisible}
                       workspaceId={ws.id}
                       chatId={activeChatId ?? undefined}
+                      onFloat={() => {
+                        if (activeChatId)
+                          localStorage.removeItem(`cove.simFloatOff:${activeChatId}`)
+                        localStorage.setItem(`simOpen:${deskKey}`, '0')
+                        setSimOpen(false)
+                      }}
                       onClose={() => {
                         localStorage.setItem(`simOpen:${deskKey}`, '0')
                         setSimOpen(false)
+                        // Closed means closed: the floating preview stays away too.
+                        if (activeChatId)
+                          void window.cove
+                            .simForChat?.(activeChatId)
+                            .then((u) => dismissSimFloat(activeChatId, `${u ?? ''}|`))
                         // The phone's mirror follows: closed here is closed there.
                         if (activeChatId) void window.cove.simNoteClosed?.(activeChatId)
                       }}
@@ -1683,6 +1711,9 @@ export const ChatDesk = memo(function ChatDesk({
           <ConductorCompactColumn workspaceId={ws.id} />
         )}
       </div>
+      {!!activeChatId && !simOpen && !mini && !hidden && paneVisible && focused && (
+        <SimulatorFloat key={activeChatId} chatId={activeChatId} workspaceId={ws.id} active />
+      )}
       {mini && tile && (
         <MiniPane
           deskId={chatId ?? ws.id}
@@ -2017,15 +2048,23 @@ function DockBigHead({
 }): React.JSX.Element {
   return (
     <div className="dock-big-head" data-testid="dock-big-head">
-      {page && <svg className="dock-big-globe" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        <path
-          d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8Z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.1"
-        />
-      </svg>}
+      {page && (
+        <svg
+          className="dock-big-globe"
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path
+            d="M1.8 8h12.4M8 1.8c1.9 1.8 2.8 3.9 2.8 6.2S9.9 12.4 8 14.2C6.1 12.4 5.2 10.3 5.2 8S6.1 3.6 8 1.8Z"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.1"
+          />
+        </svg>
+      )}
       <span className="dock-big-title" title={title}>
         {title}
       </span>

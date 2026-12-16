@@ -759,6 +759,19 @@ export interface CoveApi {
   /** The agent booted or launched something on a simulator — reveal the pane. */
   /** The simulator main holds for this conversation, or null. */
   simForChat: (chatId: string) => Promise<string | null>
+  /** Floating simulator: who holds the device this conversation waits for, and what is free. */
+  simBusyState: (chatId: string) => Promise<{
+    mine: string | null
+    waiting: {
+      device: string
+      holder: string
+      kind: 'working' | 'testing' | 'idle' | 'finished' | 'gone'
+      line: string
+      since: number
+    } | null
+    free: { udid: string; name: string; runtime: string; state: string }[]
+  }>
+  simTakeFree: (chatId: string, udid: string) => Promise<boolean>
   onOpenSimulator: (
     cb: (p: { workspaceId: string; udid?: string; chatId?: string | null }) => void
   ) => () => void
@@ -2365,6 +2378,8 @@ const cove: CoveApi = {
   termClose: (id) => ipcRenderer.send('term:close', id),
   onTermData: (cb) => subscribe('term:data', (p) => cb(p as { id: string; data: string })),
   onTermExit: (cb) => subscribe('term:exit', (p) => cb(p as { id: string; code: number })),
+  simBusyState: (chatId) => ipcRenderer.invoke('sim:busy-state', chatId),
+  simTakeFree: (chatId, udid) => ipcRenderer.invoke('sim:take-free', chatId, udid),
   onOpenSimulator: (cb) =>
     subscribe('app:open-simulator', (p) =>
       cb(p as { workspaceId: string; udid?: string; chatId?: string | null })

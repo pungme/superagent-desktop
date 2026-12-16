@@ -1,0 +1,155 @@
+/* The floating simulator (SimulatorFloat.tsx): a fixed box over the app, above the chat's own surfaces. */
+.sim-float {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--sim-bg, #141518);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  contain: layout paint;
+  color: var(--text-primary);
+}
+.sim-float.is-modal {
+  z-index: 70;
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+}
+.sim-float-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  background: rgba(0, 0, 0, 0.45);
+}
+.sim-float-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 10px;
+  flex-shrink: 0;
+  cursor: grab;
+  font-size: 11px;
+  color: var(--text-secondary);
+  user-select: none;
+}
+.sim-float.is-modal .sim-float-head {
+  cursor: default;
+  height: 34px !important;
+  font-size: 12px;
+}
+.sim-float-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sim-float-btn {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sim-float-btn:hover {
+  background: var(--border);
+  color: var(--text-primary);
+}
+.sim-float.is-modal .sim-float-btn {
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
+}
+/* Small: only the screen; a click anywhere on it expands (the device is worked in the modal). */
+.sim-float .sim-pane-bare .sim-toolbar {
+  display: none;
+}
+.sim-float.is-mini .sim-pane {
+  pointer-events: none;
+}
+.sim-float-hit {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: 26px;
+  cursor: zoom-in;
+}
+.sim-float-wait {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 6px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  background: rgba(20, 21, 24, 0.85);
+  color: #f2c14e;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sim-float-busy {
+  flex: 1;
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: zoom-in;
+}
+.sim-float.is-modal .sim-float-busy {
+  cursor: default;
+  padding: 16px 22px 22px;
+}
+.sim-float-busy-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.sim-float-busy-detail {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.sim-float-busy-hint {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.sim-float-free {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+.sim-float-free-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+.sim-float-free-row:hover:not(:disabled) {
+  background: var(--border);
+}
+.sim-float-free-rt {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+
+/* The streamed-picture badge is for the docked pane; over a 150px preview it only gets in the way. */
+.sim-float.is-mini .sim-streaming {
+  display: none;
+}

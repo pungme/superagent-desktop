@@ -9,10 +9,15 @@
  *  - `simHolds` / `freeSimulatorOf`: what the Conductor's state block lists, and its tool to free a holder.
  */
 import { EventEmitter } from 'events'
+import { ipcMain } from 'electron'
 import { getChat, getDb } from './store'
 import {
+  bootDevice,
   chatsOnSimulator,
   isMirroring,
+  listDevices,
+  noteSimulatorOpen,
+  simForChat,
   releaseSimulatorClaims,
   simOwners
 } from './simulator'
@@ -34,6 +39,7 @@ import {
   holdLines,
   holderKind,
   type HandoffResult,
+  type HolderKind,
   type Holder,
   type SimHold
 } from '../shared/sim-handoff'
@@ -44,7 +50,9 @@ export function agentLabel(chatId: string): string {
     const r = getDb()
       .prepare('SELECT title, ticketNumber AS t FROM chats WHERE id = ?')
       .get(chatId) as { title: string | null; t: number | null } | undefined
-    const label = [r?.t != null ? `#${r.t}` : '', (r?.title ?? '').slice(0, 40)].filter(Boolean).join(' ')
+    const label = [r?.t != null ? `#${r.t}` : '', (r?.title ?? '').slice(0, 40)]
+      .filter(Boolean)
+      .join(' ')
     return label || getChat(chatId)?.title || 'another agent'
   } catch {
     return 'another agent'
@@ -52,7 +60,10 @@ export function agentLabel(chatId: string): string {
 }
 
 /** Who waits for which device right now: chatId → { udid, line, since }. */
-const waiters = new Map<string, { udid: string; device: string; since: number; line: string; holder: string }>()
+const waiters = new Map<
+  string,
+  { udid: string; device: string; since: number; line: string; holder: string; kind: HolderKind }
+>()
 export const simHandoffBus = new EventEmitter()
 
 /** The holder of `udid` that matters: the busiest of everyone on it (owner and sharers), not the asker. */
@@ -79,7 +90,9 @@ export async function holderOf(udid: string, askerChatId: string | null): Promis
 
 function takeOver(udid: string, h: Holder): void {
   releaseSimulatorClaims(udid)
-  healthLog(`simulator ${udid.slice(0, 8)} handed over from chat ${h.chatId.slice(0, 8)} (${h.kind})`)
+  healthLog(
+    `simulator ${udid.slice(0, 8)} handed over from chat ${h.chatId.slice(0, 8)} (${h.kind})`
+  )
 }
 
 /** `asker` wants `udid`, which someone holds: take it over, or wait in the queue and then take it. */
@@ -93,7 +106,14 @@ export function waitForSimulator(
     takeOver: async (h) => takeOver(udid, h),
     waiting: (line, since, h) => {
       if (!askerChatId) return
-      waiters.set(askerChatId, { udid: udid.toUpperCase(), device: device.name, since, line, holder: h.name })
+      waiters.set(askerChatId, {
+        udid: udid.toUpperCase(),
+        device: device.name,
+        since,
+        line,
+        holder: h.name,
+        kind: h.kind
+      })
       noteSimWaiting(askerChatId, since)
       simHandoffBus.emit('changed')
     },
@@ -120,7 +140,10 @@ export async function simHolds(): Promise<SimHold[]> {
   const devices = await scanSimulators().catch(() => [])
   const out: SimHold[] = []
   const byUdid = new Map(devices.map((d) => [d.udid.toUpperCase(), d] as const))
-  const udids = new Set<string>([...simOwners.entries().map(([u]) => u.toUpperCase()), ...[...waiters.values()].map((w) => w.udid)])
+  const udids = new Set<string>([
+    ...simOwners.entries().map(([u]) => u.toUpperCase()),
+    ...[...waiters.values()].map((w) => w.udid)
+  ])
   for (const udid of udids) {
     const d = byUdid.get(udid)
     if (!d) continue
@@ -137,7 +160,9 @@ export async function simHolds(): Promise<SimHold[]> {
 }
 
 /** The Conductor frees an idle or finished agent's simulators now. Returns what was freed (device names). */
-export async function freeSimulatorOf(chatId: string): Promise<{ freed: string[]; kept: string[] }> {
+export async function freeSimulatorOf(
+  chatId: string
+): Promise<{ freed: string[]; kept: string[] }> {
   const devices = await scanSimulators().catch(() => [])
   const freed: string[] = []
   const kept: string[] = []
@@ -146,10 +171,13 @@ export async function freeSimulatorOf(chatId: string): Promise<{ freed: string[]
     const d = devices.find((x) => x.udid.toUpperCase() === udid.toUpperCase())
     const h = await holderOf(udid, null)
     if (h && h.kind !== 'idle' && h.kind !== 'finished' && h.kind !== 'gone') {
-      kept.push(`${deviceWord(d?.name ?? 'simulator')} (${h.kind === 'testing' ? 'running a test' : 'its agent is working'})`)
+      kept.push(
+        `${deviceWord(d?.name ?? 'simulator')} (${h.kind === 'testing' ? 'running a test' : 'its agent is working'})`
+      )
       continue
     }
-    if (d?.state === 'Booted' && !isMirroring(udid)) await shutDown(d.udid, 'the Conductor freed it', devices)
+    if (d?.state === 'Booted' && !isMirroring(udid))
+      await shutDown(d.udid, 'the Conductor freed it', devices)
     releaseSimulatorClaims(udid)
     freed.push(deviceWord(d?.name ?? 'simulator'))
   }
@@ -162,7 +190,10 @@ export async function freeSimulatorOf(chatId: string): Promise<{ freed: string[]
  */
 export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
   if (!idleRulesOn() || isAgentBusy(chatId)) return []
-  const mine = simOwners.entries().filter(([, o]) => o.chatId === chatId).map(([u]) => u)
+  const mine = simOwners
+    .entries()
+    .filter(([, o]) => o.chatId === chatId)
+    .map(([u]) => u)
   if (!mine.length) return []
   const devices = await scanSimulators().catch(() => [])
   const named = await namedByCommands(mine)
@@ -174,7 +205,8 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     const d = devices.find((x) => x.udid.toUpperCase() === udid.toUpperCase())
     if (!d) continue
     if (isMirroring(udid)) continue
-    if (d.state === 'Booted') await shutDown(d.udid, 'its agent finished a turn and runs nothing on it', devices)
+    if (d.state === 'Booted')
+      await shutDown(d.udid, 'its agent finished a turn and runs nothing on it', devices)
     releaseSimulatorClaims(udid)
     out.push(udid)
   }
@@ -189,7 +221,6 @@ export function startSimHandoff(agentBus: EventEmitter): void {
     setTimeout(() => void releaseAtTurnEnd(chatId).catch(() => []), 2_000).unref?.()
   })
 }
-
 
 let holdCache = { at: 0, lines: [] as string[] }
 /** The Conductor's lines about who holds which simulator (refreshed in the background, at most every 5 s). */
@@ -207,3 +238,46 @@ export function simHoldLines(): string[] {
 simHandoffBus.on('changed', () => {
   holdCache.at = 0
 })
+
+export interface SimBusyState {
+  /** The device main holds for this conversation (what the floating preview shows), or null. */
+  mine: string | null
+  /** Set while this conversation's agent waits for a device someone else holds. */
+  waiting: { device: string; holder: string; kind: HolderKind; line: string; since: number } | null
+  /** Devices nobody holds, offered to the person while they wait. Empty unless waiting. */
+  free: { udid: string; name: string; runtime: string; state: string }[]
+}
+
+/** What the floating simulator needs to say in plain words: whose device it is and what else is free. */
+export async function simBusyState(chatId: string): Promise<SimBusyState> {
+  const w = waiters.get(chatId)
+  const mine = simForChat(chatId)
+  if (!w) return { mine, waiting: null, free: [] }
+  const taken = simOwners.takenBy(chatId)
+  const free = (await listDevices().catch(() => []))
+    .filter((d) => !taken.has(d.udid.toUpperCase()) && d.udid.toUpperCase() !== w.udid)
+    .map((d) => ({ udid: d.udid, name: d.name, runtime: d.runtime, state: d.state }))
+  return {
+    mine,
+    waiting: { device: w.device, holder: w.holder, kind: w.kind, line: w.line, since: w.since },
+    free
+  }
+}
+
+/** The person picked a free device from the busy card: it becomes this conversation's to look at. */
+export async function takeFreeDevice(chatId: string, udid: string): Promise<boolean> {
+  const taken = simOwners.takenBy(chatId)
+  if (taken.has(udid.toUpperCase())) return false
+  const d = (await listDevices().catch(() => [])).find((x) => x.udid === udid)
+  if (!d) return false
+  if (d.state !== 'Booted') await bootDevice(udid).catch(() => undefined)
+  noteSimulatorOpen(chatId, udid)
+  return true
+}
+
+export function registerSimFloatIpc(): void {
+  ipcMain.handle('sim:busy-state', (_e, chatId: unknown) => simBusyState(String(chatId)))
+  ipcMain.handle('sim:take-free', (_e, chatId: unknown, udid: unknown) =>
+    takeFreeDevice(String(chatId), String(udid))
+  )
+}
