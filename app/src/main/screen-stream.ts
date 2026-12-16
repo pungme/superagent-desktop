@@ -43,7 +43,7 @@ export interface StreamOptions {
 
 type Event =
   | { ev: 'ready'; w: number; h: number }
-  | { ev: 'change'; t: number; seq: number; rect: number[] }
+  | { ev: 'change'; t: number; seq: number; rects?: number[][]; rect?: number[] }
   | { ev: 'excluded' }
   | { ev: 'error'; why: string }
   | { ev: 'frame'; seq?: number; t?: number; asOf?: number; w?: number; h?: number; bytes: number }
@@ -66,6 +66,12 @@ export class ScreenStream {
   private excludeWanted: string
   /** Why it stopped, for the log and the Settings check. */
   why: string | null = null
+  /**
+   * Changes to leave out of `lastChange`: ones wholly inside Superagent's own
+   * windows (its chats stream and animate all the time, and computer use never
+   * acts there). The rectangle is in stream pixels.
+   */
+  ignore: ((rect: number[]) => boolean) | null = null
 
   constructor(private readonly opts: StreamOptions) {
     this.displayId = opts.displayId
@@ -150,8 +156,12 @@ export class ScreenStream {
     if (this.ready) this.send(`exclude ${want || '-'}`)
   }
 
-  /** The newest picture, or null when none comes in time. */
-  snap(timeoutMs = 600): Promise<StreamFrame | null> {
+  /**
+   * The newest picture, or null when none comes in time. With `notBefore`, it
+   * comes at once when the stream has already seen the screen as of then;
+   * otherwise the helper waits for its next look.
+   */
+  snap(timeoutMs = 600, notBefore?: number): Promise<StreamFrame | null> {
     if (!this.running) return Promise.resolve(null)
     return new Promise((resolve) => {
       let over = false
@@ -167,7 +177,7 @@ export class ScreenStream {
         resolve(f)
       }
       this.frameWaiters.push(take)
-      this.send('snap')
+      this.send(notBefore ? `snap ${notBefore.toFixed(1)}` : 'snap')
     })
   }
 
@@ -216,7 +226,15 @@ export class ScreenStream {
         continue
       }
       if (e.ev === 'change') {
-        if (typeof e.t === 'number' && e.t > this.last) this.last = e.t
+        // It counts when any of its rectangles is outside what is ignored.
+        const rects = Array.isArray(e.rects) ? e.rects : Array.isArray(e.rect) ? [e.rect] : []
+        let skip = false
+        try {
+          skip = !!this.ignore && rects.length > 0 && rects.every((r) => this.ignore!(r))
+        } catch {
+          skip = false
+        }
+        if (!skip && typeof e.t === 'number' && e.t > this.last) this.last = e.t
       } else if (e.ev === 'excluded') {
         this.excludedOk = true
       } else if (e.ev === 'frame') {

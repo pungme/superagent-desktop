@@ -108,6 +108,31 @@ describe('ScreenStream', () => {
     expect(s.running).toBe(false)
   })
 
+  it('passes the moment a look needs, and leaves out changes the filter ignores', async () => {
+    const h = fakeHelper()
+    const s = new ScreenStream({ bin, displayId: 1, width: 2, height: 2, spawnFn: h.spawnFn })
+    s.ignore = (r) => r[0] >= 100 // "Superagent's own window" on the right
+    const started = s.start()
+    h.say({ ev: 'ready', w: 2, h: 2 })
+    await started
+    h.say({ ev: 'change', t: 500, seq: 1, rect: [120, 0, 50, 50] })
+    await tick()
+    expect(s.lastChange()).toBe(-1)
+    h.say({ ev: 'change', t: 600, seq: 2, rect: [10, 0, 50, 50] })
+    await tick()
+    expect(s.lastChange()).toBe(600)
+    // Several rectangles in one frame: ignored only when every one is.
+    h.say({ ev: 'change', t: 700, seq: 3, rects: [[120, 0, 5, 5], [130, 0, 5, 5]] })
+    await tick()
+    expect(s.lastChange()).toBe(600)
+    h.say({ ev: 'change', t: 800, seq: 4, rects: [[120, 0, 5, 5], [10, 10, 5, 5]] })
+    await tick()
+    expect(s.lastChange()).toBe(800)
+    void s.snap(10, 1234.5)
+    await tick()
+    expect(h.cmds).toContain('snap 1234.5')
+  })
+
   it('a frame of the wrong size is refused', async () => {
     const h = fakeHelper()
     const s = new ScreenStream({ bin, displayId: 1, width: 2, height: 2, spawnFn: h.spawnFn })

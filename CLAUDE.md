@@ -203,6 +203,20 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
 - `computer.enabled` and the keep-out list are read from the store once and
   then held in memory, changed only through IPC: the store's file is writable
   by an agent's shell. Do not go back to reading them with `kvGet` each time.
+- **Live stream (T3, 2026-12-16)**: `native/screenstream.m` (ScreenCaptureKit, 15 fps, no cursor,
+  frames in memory only, refuses unless Superagent started it, exits when stdin closes) and
+  `src/main/screen-stream.ts` (the client). While a conversation has a yes and looks or acts,
+  `takeScreenshot` reads the newest frame (only when it shows the screen as of a moment after the
+  windows were listed, `frameUsable`; same `onlyAllowed` covering) and `settleAfterAction` ends on
+  its change events (`settleFromChanges`: moved then 110 ms quiet; nothing moved = the old fixed
+  pause; already moving before the action = the old fixed pause). Changes wholly inside
+  Superagent's own windows are ignored (`ownWindowsOnly`: its chats animate all the time). Stops
+  after 60 s unused, on lock / user switch, Stop, and when no conversation has a yes; the dot is
+  left out of frames (`dotWindowNumbers`, trusted only after the helper's `excluded`). Off in test
+  runs unless `COVE_E2E_STREAM=1`; `COVE_STREAM=0` turns it off. Without the helper everything
+  captures as before. Bench: `BENCH_ALLOW_SCREEN=1 node scripts/computer-stream-bench.mjs`
+  (2026-12-16, M-series 1728x1117: step 223-488 ms vs 533-733 before, look 27-42 ms, helper CPU
+  0.2 %). Approach after Freefall's Capture.swift / FrameGate.swift (MIT).
 - What is still open from the 2026-10-10 safety review is on the board
   ("Computer use: close what the safety review found…").
 - `prompts.ts` learns whether it is on through `setComputerUseProbe`, not an

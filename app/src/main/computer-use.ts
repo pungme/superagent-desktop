@@ -1,6 +1,7 @@
 import { execFile, type ChildProcess } from 'child_process'
 import {
   app,
+  BrowserWindow,
   clipboard,
   desktopCapturer,
   dialog,
@@ -710,6 +711,7 @@ function streamFor(displayId: number, size: { width: number; height: number }): 
     return null
   }
   const next = new ScreenStream({ bin, displayId, ...size, exclude: streamExclusions() })
+  next.ignore = ownWindowsOnly(displayId, size)
   liveStream = next
   streamStarting = next.start().then((ok) => {
     streamStarting = null
@@ -719,6 +721,32 @@ function streamFor(displayId: number, size: { width: number; height: number }): 
     return ok
   })
   return null
+}
+
+/**
+ * Whether a change the stream saw (a rectangle in its pixels) lies wholly inside
+ * Superagent's own windows: its chats stream and animate all the time, and
+ * computer use never acts there, so such a change says nothing about the app
+ * an action went to. Measured against the windows as they are when it arrives.
+ */
+function ownWindowsOnly(
+  displayId: number,
+  size: { width: number; height: number }
+): (rect: number[]) => boolean {
+  return (rect) => {
+    const d = screen.getAllDisplays().find((x) => x.id === displayId)
+    if (!d || rect.length < 4) return false
+    const k = d.bounds.width / size.width
+    const x = d.bounds.x + rect[0] * k
+    const y = d.bounds.y + rect[1] * k
+    const r = x + rect[2] * k
+    const b = y + rect[3] * k
+    return BrowserWindow.getAllWindows().some((w) => {
+      if (w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false
+      const o = w.getBounds()
+      return x >= o.x && y >= o.y && r <= o.x + o.width && b <= o.y + o.height
+    })
+  }
 }
 
 /** The stream of the display the pointer is on, at screenshot size, if it streams now. */
@@ -1631,7 +1659,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   const listedAt = Date.now()
   const before = await phase('guard', () => layoutBefore(owner))
   const picture = await phase('capture', async () => {
-    const f = live ? await live.snap() : null
+    const f = live ? await live.snap(600, listedAt) : null
     if (frameUsable(f, listedAt, size))
       return {
         image: nativeImage.createFromBitmap(f.bgra, { width: f.width, height: f.height }),
@@ -2378,14 +2406,24 @@ export const settle = (ms = 450): Promise<void> => new Promise((r) => setTimeout
 
 /** The display just before each conversation's last action, as a tiny picture. */
 const armed = new Map<string, Uint8Array | null>()
-/** With the live stream: when each conversation's last action was about to be posted. */
-const armedAt = new Map<string, number>()
+/**
+ * With the live stream: when each conversation's last action was about to be
+ * posted, and whether the screen was already moving then (outside Superagent's
+ * own windows: a video, an animation), in which case the stream cannot tell the
+ * action's change from the rest and the fixed pause is kept.
+ */
+const armedAt = new Map<string, { at: number; busy: boolean }>()
+/** Moving this recently before an action counts as already moving. */
+const BUSY_BEFORE_MS = 150
 
 /** Take the "before" picture for a conversation's next action, for tools that do not go through `act`. */
 export async function armSettle(owner: string): Promise<void> {
   // The live stream needs no picture: only the moment, to tell its changes from older ones.
-  if (streamHere()) {
-    armedAt.set(owner, Date.now())
+  const live = streamHere()
+  if (live) {
+    const now = Date.now()
+    const last = live.lastChange()
+    armedAt.set(owner, { at: now, busy: last !== null && last > now - BUSY_BEFORE_MS })
     armed.delete(owner)
     return
   }
@@ -2440,12 +2478,12 @@ export async function settleAfterAction(
   // The live stream: done once the screen moved and went still; when nothing moves,
   // never sooner than the fixed pause this kind of action had (an app that starts
   // drawing late is waited for as before). A step inside a batch keeps its short pause.
-  const since = armedAt.get(owner)
+  const arm = armedAt.get(owner)
   armedAt.delete(owner)
-  const live = since !== undefined && !quiet ? liveStream : null
+  const live = arm && !arm.busy && !quiet ? liveStream : null
   if (live?.running) {
     const t = Date.now()
-    const r = await settleFromChanges(since!, () => live.lastChange(), {
+    const r = await settleFromChanges(arm!.at, () => live.lastChange(), {
       unchangedMs: pauseAfter(kind, false)
     })
     if (r.how !== 'blind') {

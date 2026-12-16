@@ -53,6 +53,10 @@ mac:
       to: ring
     - from: native/keywatch
       to: keywatch
+    # Computer use's live stream of the display (T3). Optional: without it each
+    # look is a fresh capture.
+    - from: native/screenstream
+      to: screenstream
     # Dictation's on-device speech engine (Apple's SpeechTranscriber). Optional:
     # without it dictation uses Whisper in the page.
     - from: native/dictate
