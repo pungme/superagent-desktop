@@ -693,6 +693,9 @@ export function assignSpace(workspaceId: string, spaceId: string): boolean {
 }
 
 export function spaceOfWorkspace(workspaceId: string): string | undefined {
+  // The no-project row belongs to no workspace (its chats carry their own spaceId). An old
+  // migration stamped it 'default', so revealing it switched a WePush favorite's click to Default.
+  if (workspaceId === DESKTOP_WORKSPACE_ID) return undefined
   const r = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
     | { spaceId: string | null }
     | undefined

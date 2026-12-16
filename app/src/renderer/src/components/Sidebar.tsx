@@ -63,7 +63,7 @@ import {
 } from '../lib/start-surface'
 import { applyOrder } from '../../../shared/conductor-order'
 import { FAV_SHOWN } from '../../../shared/favorites'
-import { favoriteChats } from '../lib/favorites-list'
+import { favoriteChats, DESK_WORKSPACE } from '../lib/favorites-list'
 import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
@@ -2205,7 +2205,7 @@ function FavoritesSection(): React.JSX.Element | null {
                 onOpen={async () => {
                   // A chat of another workspace's project: switch to that workspace first
                   // (as ⌘K does), or setActive finds no such project and nothing opens.
-                  if (!project) await revealWorkspace(c.workspaceId)
+                  if (!project && c.workspaceId !== DESK_WORKSPACE) await revealWorkspace(c.workspaceId)
                   const inTree = useStore
                     .getState()
                     .tree.some((g) => g.workspaces.some((w) => w.id === c.workspaceId))

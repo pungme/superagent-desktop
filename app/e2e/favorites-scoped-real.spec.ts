@@ -33,6 +33,8 @@ test('real data: Favorites show only the workspace on screen', async () => {
   const data = join(tmp, 'data')
   mkdirSync(data)
   for (const f of ['cove.db', 'transcripts.sqlite']) execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
+  // The person may keep the sidebar folded; this test needs it shown (the clone only).
+  execFileSync('sqlite3', [join(data, 'cove.db'), "UPDATE kv SET value = '0' WHERE key = 'cove.sidebarCollapsed'"])
   writeFileSync(join(tmp, 'claude'), FAKE)
   chmodSync(join(tmp, 'claude'), 0o755)
   const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
@@ -110,24 +112,41 @@ test('real data: Favorites show only the workspace on screen', async () => {
 
     // A click on a Favorites row opens that chat: exactly one row selected, no new chat made.
     // (The person's 2026-12-15 picture: three rows lit, a stray "Hello!" chat under Chats.)
-    const clickCheck = async (step: string): Promise<void> => {
+    const clickCheck = async (step: string, every = false): Promise<void> => {
       const rows = page.locator('[data-fav-chat]')
       const n = await rows.count()
-      for (const i of [Math.min(1, n - 1), n - 1].filter((x) => x >= 0)) {
+      const space = (await page.locator(SWITCH).innerText()).trim()
+      const pick = every ? [...Array(n).keys()] : [Math.min(1, n - 1), n - 1].filter((x) => x >= 0)
+      for (const i of pick) {
         const before = await page.evaluate(async () => (await window.cove.chatListAll()).length)
         const row = rows.nth(i)
         const id = await row.getAttribute('data-fav-chat')
+        const title = (await row.locator('.activity-row').innerText()).split('\n')[0]
         await row.locator('.activity-row').click()
         await page.waitForTimeout(1200)
         const after = await page.evaluate(async () => (await window.cove.chatListAll()).length)
         const lit = await page.locator('[data-fav-chat] .activity-row.on').count()
         const mineLit = await page.locator(`[data-fav-chat="${id}"] .activity-row.on`).count()
-        console.log(`FAV ${step} click #${i}: lit rows ${lit}, clicked lit ${mineLit}, chats ${before} -> ${after}`)
+        const spaceAfter = (await page.locator(SWITCH).innerText()).trim()
+        // The chat on screen: the visible desk is that chat's (data-desk = its chat id).
+        const onScreen = await page.evaluate(
+          (want) =>
+            [...document.querySelectorAll<HTMLElement>('[data-desk]')].some(
+              (d) => d.dataset.desk === want && d.offsetParent !== null && d.getBoundingClientRect().width > 200
+            ),
+          id
+        )
+        console.log(
+          `FAV ${step} click #${i} "${title}": lit ${lit}, clicked lit ${mineLit}, chats ${before} -> ${after}, workspace ${space} -> ${spaceAfter}, on screen ${onScreen}`
+        )
         if (STRICT) {
-          expect(lit, step).toBe(1)
-          expect(mineLit, step).toBe(1)
-          expect(after, step).toBe(before)
+          expect(lit, `${step} ${title}`).toBe(1)
+          expect(mineLit, `${step} ${title}`).toBe(1)
+          expect(after, `${step} ${title}`).toBe(before)
+          expect(spaceAfter, `${step} ${title}`).toBe(space)
+          expect(onScreen, `${step} ${title} on screen`).toBe(true)
         }
+        if (OUT && every && i === 1) await shoot(`3b-${step}-after-click-${i}`)
       }
     }
     await clickCheck('Default')
@@ -146,7 +165,7 @@ test('real data: Favorites show only the workspace on screen', async () => {
       .first()
       .dispatchEvent('click')
     await leaks(`${SPACE} after New chat`)
-    await clickCheck(SPACE)
+    await clickCheck(SPACE, true)
     await shoot(`3-${SPACE}-after-new-chat`)
 
     await page.locator(SWITCH).click()
