@@ -180,7 +180,6 @@ typedef struct {
   CGRect b;
   int pid;
   int layer;
-  BOOL wholeDisplay;  // as large as the display it is on
 } OnScreen;
 
 static OnScreen *on_screen = NULL;
@@ -213,15 +212,7 @@ static void refresh_windows(double now) {
     if (p) CFNumberGetValue(p, kCFNumberIntType, &pid);
     CFNumberRef l = CFDictionaryGetValue(w, kCGWindowLayer);
     if (l) CFNumberGetValue(l, kCFNumberIntType, &layer);
-    BOOL whole = NO;
-    CGDirectDisplayID ids[16];
-    uint32_t nd = 0;
-    if (!CGGetDisplaysWithRect(b, 16, ids, &nd))
-      for (uint32_t j = 0; j < nd && !whole; j++) {
-        CGRect d = CGDisplayBounds(ids[j]);
-        whole = b.size.width >= d.size.width && b.size.height >= d.size.height;
-      }
-    on_screen[on_screen_n++] = (OnScreen){b, pid, layer, whole};
+    on_screen[on_screen_n++] = (OnScreen){b, pid, layer};
   }
   CFRelease(list);
 }
@@ -235,11 +226,7 @@ static BOOL ignorable_at(CGPoint p) {
     [own_lock lock];
     BOOL own = [own_pids containsObject:@(on_screen[i].pid)];
     [own_lock unlock];
-    if (own) return YES;
-    // A see-through overlay over a whole display above the apps (the Dock keeps one
-    // at layer 20 at all times): it draws nothing there, look under it.
-    if (on_screen[i].layer > 0 && on_screen[i].wholeDisplay) continue;
-    return NO;
+    return own;
   }
   return NO;  // the desktop: counts
 }
