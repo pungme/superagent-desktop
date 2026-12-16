@@ -33,36 +33,45 @@ test('real data: + starts a second Conductor', async () => {
     await expect(section).toBeVisible({ timeout: 30_000 })
     const add = page.getByTestId('sidebar-conductor-add')
     await expect(add).toBeVisible()
-    const before = await section.locator('.sidebar-conductor-name').count()
-    const shoot = async (name: string): Promise<void> => {
-      await page.waitForTimeout(4000)
-      await page.screenshot({ path: join(OUT!, `${name}.png`) })
+    const names = section.locator('.sidebar-conductor-name')
+    const before = await names.count()
+    const shoot = async (name: string, dark: boolean): Promise<void> => {
+      await page.waitForTimeout(dark ? 4000 : 1500)
+      // The sidebar is translucent: light is its own element, dark is the window's left strip.
+      if (dark) {
+        // Capture aid only: the sidebar's native translucency does not render in a headless capture.
+        await page.addStyleTag({ content: '.sidebar{background:#1c1d21 !important}' })
+        await page.locator('.sidebar').screenshot({ path: join(OUT!, `${name}.png`) })
+      } else await page.locator('.sidebar').screenshot({ path: join(OUT!, `${name}.png`) })
     }
-    for (const dark of [false, true]) {
-      await page.evaluate((x) => {
-        document.documentElement.setAttribute('data-theme', x ? 'dark' : 'light')
-        window.cove.setTheme?.(x ? 'dark' : 'light')
-      }, dark)
-      await shoot(`add-${dark ? 'dark' : 'light'}`)
-    }
+    await shoot('1-light-plus', false)
+    await add.click()
+    await expect(page.locator('.scs-choose')).toBeVisible()
+    await shoot('2-light-chooser', false)
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light')
       window.cove.setTheme?.('light')
     })
+    await page.waitForTimeout(1500)
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'dark')
+      window.cove.setTheme?.('dark')
+    })
+    await shoot('4-dark-chooser', true)
     await add.click()
-    const list = page.locator('.scs-choose')
-    if (await list.count()) {
-      await shoot('chooser')
-      await list.locator('button').first().click()
-    }
+    await shoot('3-dark-plus', true)
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-theme', 'light')
+      window.cove.setTheme?.('light')
+    })
+    await page.waitForTimeout(2500)
+    await add.click()
+    await page.locator('.scs-choose button').first().click()
     await expect(page.getByTestId('start-conductor')).toBeVisible({ timeout: 10_000 })
-    await page.screenshot({ path: join(OUT!, 'sheet.png') })
     await page.getByTestId('start-clean').click()
     await page.waitForTimeout(4000)
-    const after = await section.locator('.sidebar-conductor-name').count()
-    console.log('rows before/after', before, after)
-    expect(after).toBe(before + 1)
-    await shoot('after')
+    expect(await names.count()).toBe(before + 1)
+    await shoot('5-light-second-card', false)
   } finally {
     await app.close()
   }
