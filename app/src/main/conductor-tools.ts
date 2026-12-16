@@ -965,8 +965,15 @@ export function setConfirmCloseProbe(
 /** Auto-allow (shared/auto-allow.ts): made in registerConductorIpc, once the store is open. */
 let autoAllow: AutoAllow | null = null
 
+function heldLog(chatId: string, detail: string): void {
+  void import('./agent-log')
+    .then(({ agentLog }) => agentLog('auto-allow-held', chatId.slice(0, 8), detail))
+    .catch(() => undefined)
+}
+
 /** May this permission prompt be answered Allow at once? Posts the quiet line when it is. */
 function autoAllowDecide(q: {
+  workspaceId: string
   sessionId: string
   toolName: string
   preview: string
@@ -978,8 +985,17 @@ function autoAllowDecide(q: {
     const db = getDb()
     const chatId = getChatIdBySession(q.sessionId) ?? q.sessionId
     const info = conductorOfWorker(db, chatId)
-    if (!info || !autoAllow.isOn(info.workspaceId)) return false
-    if (autoAllowFloor(q.toolName, { macOnly: q.macOnly, login: q.login })) return false
+    if (!info) {
+      // Not a worker of a Conductor: the switch cannot cover it (a plain chat in Ask mode).
+      if (autoAllow.isOn(q.workspaceId)) heldLog(chatId, `not-a-worker tool=${q.toolName}`)
+      return false
+    }
+    if (!autoAllow.isOn(info.workspaceId)) return false
+    const floor = autoAllowFloor(q.toolName, { macOnly: q.macOnly, login: q.login })
+    if (floor) {
+      heldLog(chatId, `${floor} tool=${q.toolName}`)
+      return false
+    }
     const t = db.prepare('SELECT ticketNumber t FROM chats WHERE id = ?').get(chatId) as
       | { t: number | null }
       | undefined

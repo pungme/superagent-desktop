@@ -231,6 +231,18 @@ export function requestApproval(
     })
   )
     return Promise.resolve(true)
+  // A card is about to be shown: keep one line of why, so "it still asks me" can be counted
+  // (agents.log, event approval-card; the Auto-allow gaps log their own, auto-allow-held).
+  if (kind === 'guardrail' || kind === 'permission')
+    void import('./agent-log')
+      .then(({ agentLog }) =>
+        agentLog(
+          'approval-card',
+          (getChatIdBySession(sessionId) ?? sessionId).slice(0, 8),
+          `${kind === 'guardrail' ? 'injection-check' : cli ? 'cli-permission' : 'permission'} tool=${toolName}`
+        )
+      )
+      .catch(() => undefined)
   return new Promise((resolve) => {
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
