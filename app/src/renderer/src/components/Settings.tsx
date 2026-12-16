@@ -1899,6 +1899,9 @@ export function Settings({
   // Automatic clean-up of build junk (Xcode DerivedData and the like): on unless switched off.
   const [diskClean, setDiskClean] = useState<{
     enabled: boolean
+    free?: number
+    total?: number
+    totalFreed?: number
     last: { at: number; bytes: number; items: number; why: string } | null
   }>({ enabled: true, last: null })
   const [diskCleaning, setDiskCleaning] = useState(false)
@@ -2881,7 +2884,7 @@ export function Settings({
             <section className="settings-section">
               <Row
                 title="Clean build junk automatically"
-                desc="Clears Xcode build caches, old simulator logs, old temp screenshots and the node_modules of agents that are done, when the disk runs low and once a day. Never touches your chats, kept screenshots or unmerged work."
+                desc="Clears Xcode build caches, old simulator logs, old temp screenshots, agents' test copies of the stores, package caches and the node_modules of agents that are done, when the disk is under 15% free and once a day. Never touches your chats, kept screenshots or unmerged work."
               >
                 <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
               </Row>
@@ -2890,6 +2893,10 @@ export function Settings({
                   {diskClean.last
                     ? `Freed ${fmtBytes(diskClean.last.bytes)} on ${new Date(diskClean.last.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
                     : 'Nothing cleaned yet.'}
+                  {diskClean.free != null && diskClean.total
+                    ? ` · ${fmtBytes(diskClean.free)} free of ${fmtBytes(diskClean.total)} (${Math.round((diskClean.free / diskClean.total) * 100)}%)`
+                    : ''}
+                  {diskClean.totalFreed ? ` · ${fmtBytes(diskClean.totalFreed)} freed in total` : ''}
                   {diskCleanMsg ? ` ${diskCleanMsg}` : ''}
                 </span>
                 <button

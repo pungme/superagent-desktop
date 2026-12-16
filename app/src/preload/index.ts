@@ -1155,6 +1155,9 @@ export interface CoveApi {
   /** Automatic build-junk cleaning: the switch and the last thing it freed. */
   diskAutoClean: () => Promise<{
     enabled: boolean
+    free: number
+    total: number
+    totalFreed: number
     last: { at: number; bytes: number; items: number; why: string } | null
   }>
   setDiskAutoClean: (on: boolean) => Promise<boolean>

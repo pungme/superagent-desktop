@@ -1,5 +1,5 @@
 import { execFile } from 'child_process'
-import { ipcMain } from 'electron'
+import { Notification, ipcMain } from 'electron'
 import { readdirSync, statSync } from 'fs'
 import { rm, statfs } from 'fs/promises'
 import os from 'os'
@@ -8,8 +8,10 @@ import { listSessions } from './agent'
 import { kvGet, kvSet, getFullTree, listAllChats } from './store'
 import { broadcastToWindows } from './util'
 import {
-  FREE_LOW,
-  FREE_TARGET,
+  diskLow,
+  diskRoomy,
+  dataCopyCandidates,
+  pkgCacheCandidates,
   REGENERABLE,
   buildRunning,
   derivedDataCandidates,
@@ -27,7 +29,7 @@ import {
  * Superagent clears the build junk agents leave behind, so nobody is asked
  * "free 150 GB of Xcode cache?" again. On by default (Settings → Advanced).
  *
- * Runs when the disk is low (under ~40 GB free, checked every half hour) and
+ * Runs when the disk is low (under 15% or ~40 GB free, checked every 10 minutes) and
  * once a day while the app is open — but only when no iOS build or test is
  * running and the Mac is not busy. "Clean now" skips the busy check, never the
  * running-build one.
@@ -41,7 +43,8 @@ import {
 const KEY = 'disk.autoClean'
 const LAST_KEY = 'disk.lastSweep'
 const NOTE_KEY = 'disk.lastNote'
-const CHECK_MS = 30 * 60_000
+const TOTAL_KEY = 'disk.totalFreed'
+const CHECK_MS = 10 * 60_000
 const DAY = 24 * 3_600_000
 
 export interface SweepNote {
@@ -65,13 +68,17 @@ function sh(cmd: string, args: string[], cwd?: string): Promise<{ code: number; 
   )
 }
 
-async function freeBytes(): Promise<number> {
+async function diskNow(): Promise<{ free: number; total: number }> {
   try {
     const s = await statfs(os.homedir())
-    return s.bavail * s.bsize
+    return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }
   } catch {
-    return Infinity
+    return { free: Infinity, total: 0 }
   }
+}
+
+async function freeBytes(): Promise<number> {
+  return (await diskNow()).free
 }
 
 async function busy(): Promise<{ build: boolean; loaded: boolean }> {
@@ -87,8 +94,10 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
   running = true
   try {
     const state = await busy()
-    // A build may be reading DerivedData or a simulator log: wait for it.
-    if (state.build) return null
+    // The routine daily sweep waits for a build. A low disk does not: agents build all day,
+    // so waiting meant it never ran (the Mac sat at 99%). A running build's own folder is
+    // protected by its fresh files (`newest`), never by skipping the whole sweep.
+    if (state.build && why === 'daily') return null
     if (why === 'daily' && state.loaded) return null
 
     const mode: SweepMode = { aggressive }
@@ -98,11 +107,14 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     const simLogs = join(home, 'Library', 'Logs', 'CoreSimulator')
     const tmps = ['/tmp', '/private/tmp'].filter((t, i, a) => a.indexOf(t) === i)
     const uid = process.getuid?.() ?? null
-    const roots = [dd, simLogs, ...tmps]
+    const copies = join(home, 'Library', 'Caches', 'SuperAgent', 'data-copies')
+    const roots = [dd, simLogs, copies, join(home, '.npm'), join(home, '.cache'), join(home, 'Library', 'Caches'), ...tmps]
 
     const jobs: Candidate[] = [
       ...derivedDataCandidates(dd),
       ...simLogCandidates(simLogs),
+      ...dataCopyCandidates(copies),
+      ...pkgCacheCandidates(home),
       ...tmps.flatMap((t) => tmpShotCandidates(t, uid))
     ]
 
@@ -147,7 +159,7 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     let items = 0
     for (const candidate of stale) {
       const before = await freeBytes()
-      if (why === 'low-disk' && before >= FREE_TARGET) break
+      if (why === 'low-disk' && diskRoomy(before, (await diskNow()).total)) break
       if (!safeToDelete(candidate.path, roots)) continue
       try {
         await rm(candidate.path, { recursive: true, force: true })
@@ -160,9 +172,17 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     }
     kvSet(LAST_KEY, String(now))
     if (items === 0) return null
+    kvSet(TOTAL_KEY, String(Number(kvGet(TOTAL_KEY) ?? 0) + bytes))
     const note: SweepNote = { at: now, bytes, items, why }
     kvSet(NOTE_KEY, JSON.stringify(note))
     broadcastToWindows('disk:swept', note)
+    // One quiet line when the disk was low, so nobody wonders where the space came from.
+    if (why === 'low-disk' && bytes > 1024 ** 3 && Notification.isSupported())
+      new Notification({
+        title: 'Superagent cleaned up',
+        body: `Freed ${(bytes / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`,
+        silent: true
+      }).show()
     return note
   } finally {
     running = false
@@ -171,7 +191,8 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
 
 async function tick(): Promise<void> {
   if (!autoCleanEnabled()) return
-  if ((await freeBytes()) < FREE_LOW) {
+  const d = await diskNow()
+  if (diskLow(d.free, d.total)) {
     if (await sweep('low-disk', true)) return
   }
   const last = Number(kvGet(LAST_KEY) ?? 0)
@@ -179,8 +200,10 @@ async function tick(): Promise<void> {
 }
 
 export function registerDiskSweepIpc(): void {
-  ipcMain.handle('disk:auto-clean', () => ({
+  ipcMain.handle('disk:auto-clean', async () => ({
     enabled: autoCleanEnabled(),
+    ...(await diskNow()),
+    totalFreed: Number(kvGet(TOTAL_KEY) ?? 0),
     last: ((): SweepNote | null => {
       try {
         return JSON.parse(kvGet(NOTE_KEY) ?? 'null')

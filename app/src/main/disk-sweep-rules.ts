@@ -16,10 +16,23 @@ const DAY = 24 * HOUR
 export const FREE_LOW = 40 * 1024 ** 3
 /** A low-disk sweep stops once this much is free again. */
 export const FREE_TARGET = 60 * 1024 ** 3
+/** Also low when under this share of the volume is free (a big disk is "full" long before 40 GB). */
+export const FREE_LOW_SHARE = 0.15
+export const FREE_TARGET_SHARE = 0.2
+
+/** Is the disk low? Either too few bytes, or under 15% of the volume. */
+export function diskLow(free: number, total: number): boolean {
+  return free < FREE_LOW || (total > 0 && free / total < FREE_LOW_SHARE)
+}
+
+/** A low-disk sweep may stop: there is room again by bytes AND by share. */
+export function diskRoomy(free: number, total: number): boolean {
+  return free >= FREE_TARGET && (total <= 0 || free / total >= FREE_TARGET_SHARE)
+}
 
 export interface Candidate {
   path: string
-  kind: 'deriveddata' | 'sim-log' | 'tmp-shot' | 'worktree-build'
+  kind: 'deriveddata' | 'sim-log' | 'tmp-shot' | 'worktree-build' | 'data-copy' | 'pkg-cache'
   /** Last time anything touched it. */
   mtimeMs: number
 }
@@ -34,10 +47,15 @@ export const MIN_AGE_MS = HOUR
 
 export function ageLimit(kind: Candidate['kind'], mode: SweepMode): number {
   const days = {
-    deriveddata: mode.aggressive ? 1 : 14,
+    // Low disk: a project not built in 3 hours is stale (agents leave one per worktree, 2-5 GB each).
+    deriveddata: mode.aggressive ? 3 / 24 : 14,
     'sim-log': 7,
     'tmp-shot': 3,
-    'worktree-build': mode.aggressive ? 3 : 7
+    'worktree-build': mode.aggressive ? 3 : 7,
+    // Test copies of the app's stores: a day is plenty.
+    'data-copy': 1,
+    // Package caches refill on demand; only when the disk is low.
+    'pkg-cache': mode.aggressive ? 1 : Infinity
   }[kind]
   return Math.max(MIN_AGE_MS, days * DAY)
 }
@@ -82,6 +100,34 @@ export function tmpShotCandidates(tmp: string, uid: number | null): Candidate[] 
     if (!st?.isFile()) continue
     if (uid !== null && st.uid !== uid) continue
     out.push({ path, kind: 'tmp-shot', mtimeMs: st.mtimeMs })
+  }
+  return out
+}
+
+/** Dated folders of store copies agents made for testing (`<cache>/data-copies/<stamp>`). */
+export function dataCopyCandidates(root: string): Candidate[] {
+  const out: Candidate[] = []
+  for (const name of safeList(root)) {
+    const path = join(root, name)
+    const st = safeLstat(path)
+    if (st?.isDirectory()) out.push({ path, kind: 'data-copy', mtimeMs: newest(path, st.mtimeMs) })
+  }
+  return out
+}
+
+/** Package-manager caches (npm, pip, SwiftPM): the folders themselves, refilled on demand. */
+export function pkgCacheCandidates(home: string): Candidate[] {
+  const out: Candidate[] = []
+  for (const rel of [
+    ['.npm', '_cacache'],
+    ['.cache', 'pip'],
+    ['Library', 'Caches', 'pip'],
+    ['Library', 'Caches', 'org.swift.swiftpm'],
+    ['Library', 'Caches', 'Homebrew']
+  ]) {
+    const path = join(home, ...rel)
+    const st = safeLstat(path)
+    if (st?.isDirectory()) out.push({ path, kind: 'pkg-cache', mtimeMs: st.mtimeMs })
   }
   return out
 }
@@ -173,8 +219,16 @@ function newest(dir: string, own: number): number {
   // A project's build folder changes inside Build/ and Logs/, not at its top.
   let m = own
   for (const name of safeList(dir)) {
-    const st = safeLstat(join(dir, name))
-    if (st && st.mtimeMs > m) m = st.mtimeMs
+    const sub = join(dir, name)
+    const st = safeLstat(sub)
+    if (!st) continue
+    if (st.mtimeMs > m) m = st.mtimeMs
+    // A running build writes in Build/Products/… and Logs/Build, one level down.
+    if (st.isDirectory())
+      for (const inner of safeList(sub)) {
+        const is = safeLstat(join(sub, inner))
+        if (is && is.mtimeMs > m) m = is.mtimeMs
+      }
   }
   return m
 }

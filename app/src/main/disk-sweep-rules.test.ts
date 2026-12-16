@@ -4,6 +4,10 @@ import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildRunning,
+  dataCopyCandidates,
+  diskLow,
+  diskRoomy,
+  pkgCacheCandidates,
   derivedDataCandidates,
   pickStale,
   safeToDelete,
@@ -136,5 +140,46 @@ describe('guards', () => {
     expect(
       pickStale([c('a', 8), c('b', 20)], { aggressive: false }, NOW).map((x) => x.path)
     ).toEqual(['b', 'a'])
+  })
+})
+
+describe('low disk by share and the new hogs', () => {
+  const GB = 1024 ** 3
+  it('a nearly full big disk is low even with 44 GB free', () => {
+    expect(diskLow(44 * GB, 926 * GB)).toBe(true)
+    expect(diskLow(200 * GB, 926 * GB)).toBe(false)
+    expect(diskLow(30 * GB, 100 * GB)).toBe(true)
+    expect(diskRoomy(70 * GB, 926 * GB)).toBe(false)
+    expect(diskRoomy(190 * GB, 926 * GB)).toBe(true)
+  })
+
+  it('low disk takes a DerivedData folder a few hours old, never a busy one', () => {
+    const dd = join(dir, 'DerivedData')
+    mkdirSync(join(dd, 'Old', 'Build', 'Products'), { recursive: true })
+    mkdirSync(join(dd, 'Busy', 'Build', 'Products'), { recursive: true })
+    for (const p of [join(dd, 'Old'), join(dd, 'Old', 'Build'), join(dd, 'Old', 'Build', 'Products')])
+      age(p, 0.5)
+    age(join(dd, 'Busy'), 0.5)
+    age(join(dd, 'Busy', 'Build'), 0.5)
+    const picked = pickStale(derivedDataCandidates(dd), { aggressive: true }, NOW).map((c) =>
+      c.path.split('/').pop()
+    )
+    expect(picked).toContain('Old')
+    expect(picked).not.toContain('Busy')
+  })
+
+  it('store copies go after a day; package caches only when low', () => {
+    const copies = join(dir, 'data-copies')
+    mkdirSync(join(copies, 'a'), { recursive: true })
+    mkdirSync(join(copies, 'b'), { recursive: true })
+    age(join(copies, 'a'), 2)
+    expect(
+      pickStale(dataCopyCandidates(copies), { aggressive: false }, NOW).map((c) => c.path)
+    ).toEqual([join(copies, 'a')])
+    mkdirSync(join(dir, '.npm', '_cacache'), { recursive: true })
+    age(join(dir, '.npm', '_cacache'), 5)
+    const pk = pkgCacheCandidates(dir)
+    expect(pickStale(pk, { aggressive: false }, NOW)).toEqual([])
+    expect(pickStale(pk, { aggressive: true }, NOW)).toHaveLength(1)
   })
 })
