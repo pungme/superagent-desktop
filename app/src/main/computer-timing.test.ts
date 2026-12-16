@@ -10,7 +10,6 @@ import {
   median,
   pauseAfter,
   ringLead,
-  settleFromChanges,
   settleScreen,
   timedStep,
   waitForFront
@@ -83,52 +82,6 @@ describe('settleScreen', () => {
     }
     const r = await settleScreen(base, grab, c)
     expect(r.how).toBe('stable')
-  })
-})
-
-describe('settleFromChanges (live stream)', () => {
-  it('ends a quiet gap after the last change: an app that answers in 30 ms is done in ~150 ms', async () => {
-    const c = clock()
-    const armed = 0
-    // The app drew at 30 ms and 45 ms (a typed letter, its caret move).
-    const changes = [30, 45]
-    const last = (): number | null => changes.filter((x) => x <= c.now()).pop() ?? -1
-    const r = await settleFromChanges(armed, last, c)
-    expect(r.how).toBe('stable')
-    expect(r.ms).toBeGreaterThanOrEqual(45 + 110)
-    expect(r.ms).toBeLessThan(200)
-  })
-  it('a change from before the action does not count', async () => {
-    const c = clock()
-    const r = await settleFromChanges(100, () => 50, { ...c, now: () => 100 + c.now() })
-    expect(r.how).toBe('unchanged')
-    expect(r.ms).toBeGreaterThanOrEqual(200)
-    expect(r.ms).toBeLessThan(230)
-  })
-  it('waits for a slow sheet (260 ms) instead of calling it unchanged at 200 ms… when it started drawing in time', async () => {
-    const c = clock()
-    // A sheet starts sliding in at 150 ms and finishes at 260 ms.
-    const frames = [150, 180, 210, 240, 260]
-    const last = (): number | null => frames.filter((x) => x <= c.now()).pop() ?? -1
-    const r = await settleFromChanges(0, last, c)
-    expect(r.how).toBe('stable')
-    expect(r.ms).toBeGreaterThanOrEqual(260 + 110)
-  })
-  it('stops at the cap while something keeps moving', async () => {
-    const c = clock()
-    const r = await settleFromChanges(0, () => c.now(), c)
-    expect(r.how).toBe('cap')
-    expect(r.ms).toBeGreaterThanOrEqual(1500)
-    expect(r.ms).toBeLessThan(1530)
-  })
-  it('says blind when the stream is gone', async () => {
-    const c = clock()
-    const r = await settleFromChanges(0, () => null, c)
-    expect(r.how).toBe('blind')
-  })
-  it('cannot spin on a clock that does not move', async () => {
-    const r = await settleFromChanges(0, () => 5, { now: () => 0, sleep: async () => {} })
-    expect(r.how).toBe('cap')
   })
 })
 

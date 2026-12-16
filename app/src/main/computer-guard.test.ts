@@ -47,19 +47,6 @@ describe("the agent's shell is not a second way to the mouse, keyboard or screen
   })
 })
 
-describe("computer use's live stream helper", () => {
-  it('is refused from the shell, by name or path', () => {
-    for (const cmd of [
-      '/Applications/SuperAgent.app/Contents/Resources/screenstream 1 1440 900 15',
-      'cd native && ./screenstream 1 100 100 5 < cmds'
-    ])
-      expect(computerShellVerdict(cmd), cmd).toMatch(/streams the user's screen/)
-  })
-  it('a command that only mentions it in a path is left alone', () => {
-    expect(computerShellVerdict('cat src/main/screen-stream.ts')).toBeNull()
-  })
-})
-
 describe('a script that would do the same, about to be written', () => {
   it('is something to ask the user about, naming the file', () => {
     const asks = [

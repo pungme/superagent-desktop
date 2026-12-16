@@ -32,9 +32,6 @@ const WAYS: [pattern: RegExp, what: string][] = [
   ],
   // The screen, outside the consent and the apps that are out of bounds.
   [/(^|[\s;&|(`'"/])screencapture(["'`\s;&|)]|$)/, "photographs the user's screen"],
-  // Computer use's own live stream of the display (it refuses to run unless
-  // Superagent started it; this says why instead of letting it try).
-  [/(^|[\s;&|(`'"/])screenstream(["'`\s;&|)]|$)/, "streams the user's screen"],
   [
     /\b(CGDisplayCreateImage|CGWindowListCreateImage|SCScreenshotManager|ImageGrab\.grab|mss\(\))/,
     "photographs the user's screen"
