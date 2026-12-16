@@ -64,12 +64,6 @@ app.whenReady().then(async () => {
   const w = Math.min(1440, d.bounds.width)
   const size = { width: w, height: Math.round((w * d.bounds.height) / d.bounds.width) }
   const s = new ScreenStream({ bin: ${JSON.stringify(helper)}, displayId: d.id, ...size })
-  // In the app, changes wholly inside Superagent's own windows are left out (its chats animate all
-  // the time). This bench runs beside the real Superagent, whose windows it cannot list, so it keeps
-  // only changes that touch the test square: the same effect on a desk where only the app moves.
-  const k = size.width / d.bounds.width
-  const sqPx = [4 * k, (d.bounds.height - 120) * k, 48 * k, 48 * k]
-  s.ignore = (r) => r[0] + r[2] < sqPx[0] || r[0] > sqPx[0] + sqPx[2] || r[1] + r[3] < sqPx[1] || r[1] > sqPx[1] + sqPx[3]
   if (!(await s.start())) { console.log('NO_STREAM ' + s.why); app.exit(2); return }
   await sleep(500)
   const pid = s['child'].pid
@@ -85,22 +79,16 @@ app.whenReady().then(async () => {
       await sleep(250)
       const t0 = Date.now()
       if (p.delay !== null) setTimeout(flip, p.delay)
-      // As the app does: already moving just before the action (within 150 ms) keeps the fixed pause.
-      const lc = s.lastChange()
-      const busyBefore = lc !== null && lc > t0 - 150
-      const r = busyBefore
-        ? (await sleep(pauseAfter(p.kind, false)), { how: 'busy' })
-        : await settleFromChanges(t0, () => s.lastChange(), { unchangedMs: pauseAfter(p.kind, false) })
+      const r = await settleFromChanges(t0, () => s.lastChange(), { unchangedMs: pauseAfter(p.kind, false) })
       const settled = Date.now() - t0
       const ts = Date.now()
-      // In the app a look asks for the screen as of just before the windows were listed (~25 ms earlier).
-      const f = await s.snap(600, ts - 25)
+      const f = await s.snap()
       const look = Date.now() - ts
       const te = Date.now()
       const img = f && nativeImage.createFromBitmap(f.bgra, { width: f.width, height: f.height })
       const jpeg = img && img.toJPEG(72)
       const encode = Date.now() - te
-      rows.push({ settled, how: r.how, look, encode, total: Date.now() - t0, bytes: jpeg ? jpeg.length : 0, fresh: f ? f.asOf >= ts - 26 : false })
+      rows.push({ settled, how: r.how, look, encode, total: Date.now() - t0, bytes: jpeg ? jpeg.length : 0, fresh: f ? f.asOf >= ts - 1 : false })
       busy.push(cpu(pid))
     }
     all.push({ name: p.name, delay: p.delay, kind: p.kind, rows })
