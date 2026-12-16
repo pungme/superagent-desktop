@@ -36,7 +36,7 @@ clang -O2 -mmacosx-version-min=11.0 \
 if [ -f screenstream.m ]; then
   clang -O2 -fobjc-arc -mmacosx-version-min=13.0 \
     -framework Foundation -framework CoreMedia -framework CoreVideo \
-    -framework CoreGraphics -framework ScreenCaptureKit -framework Security \
+    -framework CoreGraphics -framework ScreenCaptureKit \
     -o screenstream screenstream.m && echo "screenstream: built" || echo "screenstream: not built, skipping"
 else
   echo "screenstream: no source, skipping"
