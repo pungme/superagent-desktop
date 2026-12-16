@@ -3193,6 +3193,7 @@ export function watchConductor(
     const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
       ...(held ? { held } : {}),
+      ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
     touch(sessionId)
@@ -3333,7 +3334,8 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
     // Auto-allow is on yet this one waits: say why, so the card never looks like the switch broke.
     ...(open.held && open.workspaceId && autoAllow?.isOn(open.workspaceId)
       ? { held: open.held }
-      : {})
+      : {}),
+    ...(open.turnTrust ? { turnTrust: true } : {})
   }
 }
 
@@ -7265,12 +7267,18 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle(
     'conductor:answer',
-    async (_e, ws: string, requestId: string, approve: unknown) => {
+    async (_e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
       // Only an approval that belongs to a session of this project's Conductor.
       const a = approvals.get(String(requestId))
       if (!a || !conductorOfWorker(getDb(), a.chatId)) return false
       const { resolveGate } = await import('./hooks')
-      const ok = resolveGate(String(requestId), approve === true, false, 'desktop')
+      const ok = resolveGate(
+        String(requestId),
+        approve === true,
+        // Only the injection check can cover the rest of a turn; every other card is answered once.
+        approve === true && trustRest === true && a.turnTrust === true,
+        'desktop'
+      )
       changed(String(ws))
       return ok
     }

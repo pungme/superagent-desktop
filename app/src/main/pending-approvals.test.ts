@@ -35,3 +35,11 @@ describe('pending permission prompts (the only approvals that make an agent Need
     expect(p.has('a')).toBe(false)
   })
 })
+
+it('remembers that an injection-check card can cover the rest of the turn', () => {
+  const p = new PendingApprovals()
+  p.open('g1', 'chat', 'sed -i x', 1, { turnTrust: true })
+  p.open('g2', 'chat', 'ls', 2)
+  expect(p.get('g1')?.turnTrust).toBe(true)
+  expect(p.get('g2')?.turnTrust).toBeUndefined()
+})

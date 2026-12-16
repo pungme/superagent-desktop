@@ -20,7 +20,7 @@ import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
 import { BrowsingHint } from './MiniBrowser'
-import { ApprovalLine, ApprovalWhat, HeldNote } from './ApprovalAsk'
+import { ApprovalLine, ApprovalWhat, HeldNote, TurnTrust } from './ApprovalAsk'
 import {
   agentTopic,
   isAgentTopic,
@@ -511,13 +511,13 @@ export function ConductorPanel({
     []
   )
   const answerApproval = useCallback(
-    (s: ConductorSession, allow: boolean) => {
+    (s: ConductorSession, allow: boolean, trustRest = false) => {
       const key = requestKey(s)
       if (!key || !s.approval) return
       const id = s.approval.requestId
       announceAnswered(id, allow)
       void window.cove
-        .conductorAnswer(workspaceId, id, allow)
+        .conductorAnswer(workspaceId, id, allow, trustRest)
         .catch(() => false)
         .then((ok) => {
           if (ok) return
@@ -1484,6 +1484,7 @@ export function ConductorPanel({
               testid="conductor"
               onAllow={() => answerApproval(s, true)}
               onDeny={() => answerApproval(s, false)}
+              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
             />
           </span>
         )}
@@ -1970,6 +1971,7 @@ export function ConductorPanel({
                 testid="conductor"
                 onAllow={() => answerApproval(s, true)}
                 onDeny={() => answerApproval(s, false)}
+              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
                 onInspect={() => switchTo(s.chatId)}
               />
             </span>

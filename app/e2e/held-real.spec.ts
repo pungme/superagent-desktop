@@ -139,6 +139,37 @@ test('real data: a held request says why Auto-allow does not answer it', async (
     await both('before-fix-look')
     await page.getByTestId('approval-strip-deny').click()
     expect(await held).toContain('deny')
+
+    // A tainted turn with four commands: ONE card, "Allow the rest of this turn" covers the rest.
+    await hook('UserPromptSubmit', {})
+    await hook('PreToolUse', { tool_name: 'mcp__cove-browser__browser_read_page', tool_input: {} })
+    const cmds = [1, 2, 3, 4].map((n) => ({ command: `sed -i '' 's/a/b${n}/' src/f${n}.ts` }))
+    const first = hook('PreToolUse', { tool_name: 'Bash', tool_input: cmds[0] })
+    await expect(strip).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('allow-turn').first()).toBeVisible()
+    await page.waitForTimeout(600)
+    await both('turn-trust-card')
+    await page.getByTestId('allow-turn').first().click()
+    expect(await first).toBe('')
+    let cards = 1
+    for (const c of cmds.slice(1)) {
+      const r = await Promise.race([
+        hook('PreToolUse', { tool_name: 'Bash', tool_input: c }),
+        new Promise<string>((r) => setTimeout(() => r('CARD'), 4000))
+      ])
+      if (r === 'CARD') cards++
+      expect(r).toBe('')
+    }
+    await expect(strip).toHaveCount(0)
+    console.log('CARDS for 4 commands in one tainted turn:', cards)
+    expect(cards).toBe(1)
+    // The next turn starts clean, reads a page again: a card again.
+    await hook('UserPromptSubmit', {})
+    await hook('PreToolUse', { tool_name: 'mcp__cove-browser__browser_read_page', tool_input: {} })
+    const again = hook('PreToolUse', { tool_name: 'Bash', tool_input: cmds[0] })
+    await expect(strip).toBeVisible({ timeout: 15_000 })
+    await page.getByTestId('approval-strip-deny').click()
+    expect(await again).toContain('deny')
   } finally {
     await app.close().catch(() => undefined)
     for (const d of [fake, home, data]) rmSync(d, { recursive: true, force: true })

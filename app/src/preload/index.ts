@@ -1875,7 +1875,12 @@ export interface CoveApi {
     workspaceId: string,
     target: string
   ) => Promise<{ moved: { chatId: string; account: string }[]; error?: string }>
-  conductorAnswer: (workspaceId: string, requestId: string, approve: boolean) => Promise<boolean>
+  conductorAnswer: (
+    workspaceId: string,
+    requestId: string,
+    approve: boolean,
+    trustRest?: boolean
+  ) => Promise<boolean>
   conductorEnable: (workspaceId: string, adoptChatIds: string[]) => Promise<ConductorState | null>
   /** Removing a project's Conductor (shared/conductor-remove.ts): what the confirm sheet says. */
   conductorRemovePreview: (
@@ -2893,8 +2898,8 @@ const cove: CoveApi = {
     ipcRenderer.invoke('conductor:set-account', chatId, target),
   conductorMoveLimited: (workspaceId, target) =>
     ipcRenderer.invoke('conductor:move-limited', workspaceId, target),
-  conductorAnswer: (ws, requestId, approve) =>
-    ipcRenderer.invoke('conductor:answer', ws, requestId, approve),
+  conductorAnswer: (ws, requestId, approve, trustRest) =>
+    ipcRenderer.invoke('conductor:answer', ws, requestId, approve, trustRest === true),
   conductorEnable: (ws, adopt) => ipcRenderer.invoke('conductor:enable', ws, adopt),
   conductorRemovePreview: (ws) => ipcRenderer.invoke('conductor:remove-preview', ws),
   conductorRemove: (ws) => ipcRenderer.invoke('conductor:remove', ws),

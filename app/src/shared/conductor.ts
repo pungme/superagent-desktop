@@ -100,6 +100,8 @@ export interface ConductorSession {
     risk?: string
     /** Auto-allow is on, and this is why this one still waits for the person. */
     held?: string
+    /** An injection-check card: "Allow the rest of this turn" is offered (one click covers the turn's later held commands). */
+    turnTrust?: boolean
   }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered

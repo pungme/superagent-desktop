@@ -10,7 +10,7 @@ import {
   onAnswered,
   onUnanswered
 } from '../lib/permission-answered'
-import { CommandPreview, HeldNote } from './ApprovalAsk'
+import { CommandPreview, HeldNote, TurnTrust } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { AutoAllowStripButton } from './AutoAllow'
@@ -86,11 +86,11 @@ export function ConductorEscalations({
   const [list, setList] = useState(false)
   const box = useRef<HTMLDivElement>(null)
 
-  const answer = (s: Asking, allow: boolean): void => {
+  const answer = (s: Asking, allow: boolean, trustRest = false): void => {
     const id = s.approval.requestId
     announceAnswered(id, allow)
     void window.cove
-      .conductorAnswer(workspaceId, id, allow)
+      .conductorAnswer(workspaceId, id, allow, trustRest)
       .catch(() => false)
       .then((ok) => {
         if (!ok) announceUnanswered(id)
@@ -182,6 +182,7 @@ export function ConductorEscalations({
             onAllow={() => answer(cur, true)}
             onDeny={() => answer(cur, false)}
             onInspect={() => inspect(cur)}
+            extra={cur.approval.turnTrust ? <TurnTrust onClick={() => answer(cur, true, true)} /> : undefined}
           />
         }
       />

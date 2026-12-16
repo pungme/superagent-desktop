@@ -125,3 +125,21 @@ export function HeldNote({ held, card }: { held: string; card?: boolean }): Reac
     </div>
   )
 }
+
+/** An injection-check card's quieter extra answer: yes to this and to every later held command of the turn. */
+export function TurnTrust({ onClick }: { onClick: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      className="perm-extra"
+      title="Allow this and anything else it asks until its turn ends. Mail sends, computer use and the other fixed rules still ask."
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+      data-testid="allow-turn"
+    >
+      Allow the rest of this turn
+    </button>
+  )
+}
