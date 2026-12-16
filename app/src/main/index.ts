@@ -253,7 +253,6 @@ import {
   dotEnabled,
   dotHotkey,
   isDotWindow,
-  dotWindowNumbers,
   outOfShot,
   refloatDot,
   registerDot,
@@ -265,8 +264,7 @@ import {
   setComputerStop,
   setOwnProbe,
   setOwnSurfaceProbe,
-  setShotCurtain,
-  setStreamExclusions
+  setShotCurtain
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently } from './companion/rpc'
@@ -759,7 +757,6 @@ app.whenReady().then(async () => {
   setOwnSurfaceProbe(dotCovers)
   setSelfWindow(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
   setShotCurtain(outOfShot)
-  setStreamExclusions(dotWindowNumbers)
   setOwnProbe({
     focused: () => BrowserWindow.getFocusedWindow() !== null,
     shortcuts: () =>
