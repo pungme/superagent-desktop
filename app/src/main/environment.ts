@@ -209,8 +209,13 @@ export async function detectEnvironment(): Promise<EnvStatus> {
           }
         } catch (error) {
           const detail = probeError(error)
+          // A signed-out CLI exits non-zero and says so on stdout (`claude auth status`
+          // prints {"loggedIn": false}); an interactive shell's rc noise lands on stderr,
+          // so look at both, or a fresh install reads "Could not confirm sign-in".
+          const e = error as { stdout?: string; stderr?: string }
+          const said = `${e?.stdout ?? ''}\n${e?.stderr ?? ''}\n${detail}`
           if (
-            !/not logged in|"loggedIn"\s*:\s*false|please sign in|not authenticated/i.test(detail)
+            !/not logged in|"loggedIn"\s*:\s*false|please sign in|not authenticated/i.test(said)
           ) {
             issue = `Could not check sign-in: ${detail}`
             setupBlocked = true

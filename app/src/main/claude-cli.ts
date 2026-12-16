@@ -59,7 +59,12 @@ export function loginShellExecAsync(
       call.file,
       call.args,
       { encoding: 'utf8', timeout: timeoutMs, windowsHide: true },
-      (err, stdout) => (err ? reject(err) : resolve(stdout.trim()))
+      (err, stdout, stderr) => {
+        if (!err) return resolve(stdout.trim())
+        // Keep what the command said: a signed-out `claude auth status` exits 1 with
+        // {"loggedIn": false} on stdout, and the callers read it from the error.
+        reject(Object.assign(err, { stdout, stderr }))
+      }
     )
   })
 }

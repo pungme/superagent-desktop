@@ -58,3 +58,14 @@ describe('findBinary on a fresh Mac', () => {
     expect(findBinary('sa-fresh-cli')).toBe(bin)
   })
 })
+
+describe('loginShellExecAsync on a failing command', () => {
+  it('keeps the command’s stdout on the error', async () => {
+    if (process.platform === 'win32') return
+    vi.stubEnv('SHELL', '/bin/sh')
+    const err = (await loginShellExecAsync('echo \'{"loggedIn": false}\'; exit 1').catch(
+      (e) => e
+    )) as { stdout?: string }
+    expect(err.stdout).toContain('"loggedIn": false')
+  })
+})
