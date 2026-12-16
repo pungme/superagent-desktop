@@ -178,12 +178,6 @@ export interface ChangeSettleOptions {
    * its delivery, or a change still on its way would be missed.
    */
   quietMs: number
-  /**
-   * Never 'stable' sooner than this after the start: the first thing that moves
-   * after a click is often the button's own pressed look or a focus ring, and the
-   * window, sheet or page it opens is drawn later.
-   */
-  minMs: number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
 }
@@ -193,18 +187,7 @@ export const CHANGE_SETTLE_DEFAULTS: ChangeSettleOptions = {
   capMs: 1500,
   everyMs: 15,
   unchangedMs: 200,
-  quietMs: 110,
-  minMs: 0
-}
-
-/**
- * The least wait after an action whose change was seen: what can open a window,
- * sheet, menu or page (a click, a press, a menu item, a chord) gets 250 ms, since
- * a Save sheet takes ~260 ms and a pressed button shows first; typing and plain
- * keys show their own change at once.
- */
-export function stableFloor(kind: PauseKind): number {
-  return pauseAfter(kind, false) >= FULL_PAUSE_MS ? 250 : 0
+  quietMs: 110
 }
 
 /**
@@ -215,8 +198,7 @@ export function stableFloor(kind: PauseKind): number {
  * `armedAt` is when the action was about to be posted (the clock of `now`, the
  * same as the stream's change times). `lastChange` is the capture time of the
  * newest change the stream has reported, or null when the stream is gone. Ends:
- *  - 'stable': it changed after `armedAt` and then nothing for `quietMs`, and
- *    at least `minMs` passed,
+ *  - 'stable': it changed after `armedAt` and then nothing for `quietMs`,
  *  - 'unchanged': nothing changed for `unchangedMs`,
  *  - 'cap': still moving at `capMs` (an animation, a video),
  *  - 'blind': the stream went away; the caller falls back to a fixed wait.
@@ -241,7 +223,7 @@ export async function settleFromChanges(
     const last = lastChange()
     if (last === null) return { ms: elapsed, how: 'blind', looks }
     const moved = last > armedAt
-    if (moved && t - last >= o.quietMs && elapsed >= o.minMs) return { ms: elapsed, how: 'stable', looks }
+    if (moved && t - last >= o.quietMs) return { ms: elapsed, how: 'stable', looks }
     if (!moved && elapsed >= o.unchangedMs) return { ms: elapsed, how: 'unchanged', looks }
     if (elapsed >= o.capMs || looks >= maxLooks) return { ms: elapsed, how: 'cap', looks }
   }

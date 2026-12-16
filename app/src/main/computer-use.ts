@@ -51,7 +51,6 @@ import {
   phase,
   ringLead,
   settleFromChanges,
-  stableFloor,
   settleScreen,
   type PauseKind
 } from './computer-timing'
@@ -705,15 +704,7 @@ function streamFor(displayId: number, size: { width: number; height: number }): 
   if (s && s.displayId === displayId && s.width === size.width && s.height === size.height) {
     s.exclude(streamExclusions())
     if (s.running) return s
-    if (streamStarting) return null // starting: next look
-    // Waiting on the helper to confirm the dot is left out: next look, unless it
-    // never will (then start over rather than keep it recording for nothing).
-    if (!s.stuck()) return null
-    streamWhy = 'the window to leave out was never confirmed'
-    streamFailedAt = Date.now()
-    s.stop()
-    liveStream = null
-    return null
+    if (s.lastChange() !== null || streamStarting) return null // starting, or excluding: next look
   }
   if (streamStarting) return null
   // One that would not start is not tried on every look: once a minute.
@@ -762,6 +753,12 @@ function ownWindowsOnly(
       return x >= o.x && y >= o.y && r <= o.x + o.width && b <= o.y + o.height
     })
   }
+}
+
+/** The stream of the display the pointer is on, at screenshot size, if it streams now. */
+function streamHere(): ScreenStream | null {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  return streamFor(d.id, shotSize(d.bounds))
 }
 
 export function stopLiveStream(): void {
@@ -1696,10 +1693,8 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   // which must try the real capture). Its frame has to show the screen as of a
   // moment after the windows were first listed, as a capture taken now would.
   const live = owner === '__check__' ? null : streamFor(chosen.id, size)
-  const before = await phase('guard', () => layoutBefore(owner))
-  // Taken once the listing is done: a frame from during it could still show a
-  // secret window that closed while the windows were listed, which neither list has.
   const listedAt = Date.now()
+  const before = await phase('guard', () => layoutBefore(owner))
   const picture = await phase('capture', async () => {
     const f = live ? await live.snap(600, listedAt) : null
     if (frameUsable(f, listedAt, size))
@@ -1711,11 +1706,7 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   })
   const got = picture.image.getSize()
   const shot: Shot = { width: got.width, height: got.height, area: chosen.bounds }
-  // A stream frame is always checked against the windows as they are after it too,
-  // even when nothing secret was listed before.
-  const seen = await phase('guard', () =>
-    onlyAllowed(owner, picture.image, chosen.bounds, picture.via === 'stream' ? (before ?? []) : before)
-  )
+  const seen = await phase('guard', () => onlyAllowed(owner, picture.image, chosen.bounds, before))
   lastShot.set(owner, shot)
   userTookOver = false
   lastVia = picture.via
@@ -2560,9 +2551,7 @@ const BUSY_BEFORE_MS = 150
 /** Take the "before" picture for a conversation's next action, for tools that do not go through `act`. */
 export async function armSettle(owner: string): Promise<void> {
   // The live stream needs no picture: only the moment, to tell its changes from older ones.
-  // Only one already running for a look: arming never starts one (a look checks
-  // consent first) nor moves it to another display under a look's feet.
-  const live = liveStream?.running ? liveStream : null
+  const live = streamHere()
   if (live) {
     const now = Date.now()
     const last = live.lastChange()
@@ -2627,8 +2616,7 @@ export async function settleAfterAction(
   if (live?.running) {
     const t = Date.now()
     const r = await settleFromChanges(arm!.at, () => live.lastChange(), {
-      unchangedMs: pauseAfter(kind, false),
-      minMs: stableFloor(kind)
+      unchangedMs: pauseAfter(kind, false)
     })
     if (r.how !== 'blind') {
       addPhase('settle', Date.now() - t)
