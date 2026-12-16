@@ -134,3 +134,19 @@ it('knows its own lines, so the chat draws them quietly', async () => {
   expect(isAutoAllowLine(autoAllowLine('', 'ls'))).toBe(true)
   expect(isAutoAllowLine('Auto-allowed is a feature we have')).toBe(false)
 })
+
+it('says plainly why a card still waits with the switch on', async () => {
+  const { heldReason } = await import('../shared/auto-allow')
+  expect(heldReason('guardrail', 'Bash')).toMatch(/web or email/)
+  expect(heldReason('permission', 'Bash')).toBeNull()
+  expect(heldReason('permission', 'mcp__cove-browser__computer_click')).toMatch(/computer use/)
+  expect(heldReason('browser', 'x')).toMatch(/own question/)
+})
+
+it('says plainly why a card still waits with the switch on', async () => {
+  const { heldReason } = await import('../shared/auto-allow')
+  expect(heldReason('guardrail', 'Bash')).toMatch(/web or email/)
+  expect(heldReason('permission', 'Bash')).toBeNull()
+  expect(heldReason('permission', 'mcp__cove-browser__computer_click')).toMatch(/computer use/)
+  expect(heldReason('browser', 'x')).toMatch(/own question/)
+})

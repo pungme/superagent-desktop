@@ -98,6 +98,8 @@ export interface ConductorSession {
     line?: string
     /** Why it deserves a careful look ("force push"), when it does. Absent on older Macs. */
     risk?: string
+    /** Auto-allow is on, and this is why this one still waits for the person. */
+    held?: string
   }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered

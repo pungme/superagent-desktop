@@ -158,7 +158,7 @@ import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from
 import { createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
 import { AutoAllow } from './auto-allow'
-import { autoAllowFloor, autoAllowLine } from '../shared/auto-allow'
+import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
 import {
   asksInChat,
   forgetAsksOf,
@@ -3140,13 +3140,25 @@ export function watchConductor(
   hookBus.on('approval', (({
     requestId,
     sessionId,
-    preview
+    preview,
+    workspaceId,
+    toolName,
+    kind,
+    macOnly
   }: {
     requestId: string
     sessionId: string
     preview?: string
+    workspaceId?: string
+    toolName?: string
+    kind?: string
+    macOnly?: boolean
   }) => {
-    approvals.open(requestId, sessionId, String(preview ?? ''))
+    const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
+    approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
+      ...(held ? { held } : {}),
+      ...(workspaceId ? { workspaceId } : {})
+    })
     touch(sessionId)
   }) as never)
   hookBus.on('approval-end', (({ requestId }: { requestId: string }) => {
@@ -3281,7 +3293,11 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
     ...found,
     ...(root ? { root } : {}),
     line: words.line,
-    ...(words.risk ? { risk: words.risk } : {})
+    ...(words.risk ? { risk: words.risk } : {}),
+    // Auto-allow is on yet this one waits: say why, so the card never looks like the switch broke.
+    ...(open.held && open.workspaceId && autoAllow?.isOn(open.workspaceId)
+      ? { held: open.held }
+      : {})
   }
 }
 

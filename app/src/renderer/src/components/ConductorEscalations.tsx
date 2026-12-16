@@ -10,7 +10,7 @@ import {
   onAnswered,
   onUnanswered
 } from '../lib/permission-answered'
-import { CommandPreview } from './ApprovalAsk'
+import { CommandPreview, HeldNote } from './ApprovalAsk'
 import { PermissionButtons } from './PermissionButtons'
 import { usePermissionKeys } from '../lib/use-permission-keys'
 import { AutoAllowStripButton } from './AutoAllow'
@@ -229,6 +229,7 @@ function Request({
           <CommandPreview command={command} />
         </div>
       )}
+      {s.approval.held && <HeldNote held={s.approval.held} />}
       <div className="aps-row">
         <span className="aps-dot" aria-hidden />
         <span className="aps-text" title={command || words.line} data-testid="approval-what">

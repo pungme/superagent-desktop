@@ -140,3 +140,11 @@
 :root[data-theme='light'] .apx-mini-dot {
   background: #c27412;
 }
+
+/* Auto-allow is on and this card still waits: the plain reason, so the switch never looks broken. */
+.apx-held {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim, #a8a39a);
+}

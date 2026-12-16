@@ -35,6 +35,25 @@ export function autoAllowFloor(
   return null
 }
 
+/**
+ * Why a card is still on screen while Auto-allow is on, in the person's words, or null when the
+ * switch would have answered it. `kind` is the gate's kind (hooks.ts ApprovalKind): the
+ * prompt-injection check ('guardrail') fires when the turn read web or email content, and is never
+ * skipped, since a page may have planted the command.
+ */
+export function heldReason(
+  kind: string,
+  toolName: string,
+  opts: { macOnly?: boolean; login?: boolean } = {}
+): string | null {
+  if (kind === 'guardrail')
+    return 'This agent just read web or email content, so Superagent checks what it does next. Auto-allow never skips that check.'
+  if (kind !== 'permission' && kind !== 'login')
+    return "This is Superagent's own question, not a command prompt. Auto-allow does not answer it."
+  const f = autoAllowFloor(toolName, { ...opts, login: opts.login || kind === 'login' })
+  return f ? `Auto-allow never answers this one (${f}).` : null
+}
+
 /** The quiet line in Main's chat: "Auto-allowed: #255 cat server.ini and …". */
 export function autoAllowLine(who: string, preview: string): string {
   const one = preview.replace(/\s+/g, ' ').trim()

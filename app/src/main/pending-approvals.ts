@@ -11,14 +11,24 @@ export interface PendingApproval {
   chatId: string
   /** What it wants to do, as the hook described it. */
   preview: string
+  /** Why Auto-allow does not answer it (shared/auto-allow.ts heldReason), when it never does. */
+  held?: string
+  /** The project it belongs to, so the card says so only while that project's switch is on. */
+  workspaceId?: string
   at: number
 }
 
 export class PendingApprovals {
   private byId = new Map<string, PendingApproval>()
 
-  open(requestId: string, chatId: string, preview: string, at = Date.now()): void {
-    this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at })
+  open(
+    requestId: string,
+    chatId: string,
+    preview: string,
+    at = Date.now(),
+    extra: { held?: string; workspaceId?: string } = {}
+  ): void {
+    this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at, ...extra })
   }
 
   /** Answered, denied or expired: the chat it belonged to, if it was open. */

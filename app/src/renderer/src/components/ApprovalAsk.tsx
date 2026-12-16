@@ -49,6 +49,7 @@ export function ApprovalWhat({
         )}
       </div>
       {command && <CommandPreview command={command} />}
+      {approval.held && <HeldNote held={approval.held} />}
     </div>
   )
 }
@@ -113,5 +114,14 @@ export function ApprovalLine({
       {words.risk && <i className="apx-mini-dot" aria-label={`Careful: ${words.risk}`} />}
       <span className="apx-mini-t">{words.line}</span>
     </span>
+  )
+}
+
+/** Auto-allow is on and this card still waits: the plain reason, so the switch never looks broken. */
+export function HeldNote({ held }: { held: string }): React.JSX.Element {
+  return (
+    <div className="apx-held" data-testid="approval-held">
+      Auto-allow is on, but this one waits for you. {held}
+    </div>
   )
 }
