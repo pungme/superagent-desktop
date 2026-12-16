@@ -70,6 +70,30 @@ test('real data: a terminal beside the chat', async () => {
     expect(out).toMatch(/shell=\/.*(zsh|bash|fish|sh)/)
     expect(out).toMatch(/\n0\n/) // none of the app's COVE_* variables reach the shell
     console.log('DESK first', await page.getByTestId('terminal-pane').getAttribute('data-desk'))
+    // Computer use works in Superagent's window except in refused regions: the pane is one, and the
+    // keyboard focus inside the shell counts as being in a refused region (shared/self-guard.ts).
+    const guard = await page.evaluate(() => {
+      const r = (
+        window as unknown as {
+          __agentGuard: () => {
+            regions: { x: number; y: number; w: number; h: number }[]
+            focusIn: boolean
+            composer: boolean
+            editable: boolean
+          }
+        }
+      ).__agentGuard()
+      const b = document.querySelector('[data-testid=terminal-pane]')!.getBoundingClientRect()
+      const covers = r.regions.some(
+        (g) =>
+          g.x <= b.left + 1 &&
+          g.y <= b.top + 1 &&
+          g.x + g.w >= b.right - 1 &&
+          g.y + g.h >= b.bottom - 1
+      )
+      return { covers, focusIn: r.focusIn, composer: r.composer, editable: r.editable }
+    })
+    expect(guard).toEqual({ covers: true, focusIn: true, composer: false, editable: false })
     await shoot('terminal-1-shell')
 
     // A second tab, its own shell.

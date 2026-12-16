@@ -70,9 +70,11 @@ pty) + `main/terminal.ts` (IPC, node-pty) run; `shared/terminal.ts` the rules (s
   it can sit beside the simulator. State `termOpen:<deskKey>` in localStorage.
 - **Safe**: no MCP tool, hook or CLI path reaches it. Its six `term:*` channels answer only the main window's top frame
   (`fromMainWindow`; `terminal-safety.test.ts` scans for it and for any other file touching them). The shell's environment
-  drops `COVE_*`, `ELECTRON_*`, `CLAUDE_CODE_*`, `ANTHROPIC_*`, `NODE_OPTIONS` (`termEnv`). It lives inside Superagent's own
-  window, which computer use and remote control already refuse (`isSelfApp`: clicks, keys, "from behind", pictures cover
-  it); nothing was added to their lists. Honest limit: an agent's own shell runs as the same user and can start processes
+  drops `COVE_*`, `ELECTRON_*`, `CLAUDE_CODE_*`, `ANTHROPIC_*`, `NODE_OPTIONS` (`termEnv`). Computer use now works INSIDE
+  Superagent's window (see "Inside Superagent itself"), so the pane's root carries `data-agent-off`: a refused region for
+  clicks, keys, fill and accessibility, and a focused xterm counts as focus in a refused region (e2e asserts
+  `__agentGuard()` covers the pane and reports `focusIn`; `agent-guard-marks.test.ts` fails for any file that calls
+  `termWrite` / `termCreate` without a mark). Remote control (the phone) still refuses every Superagent window. Honest limit: an agent's own shell runs as the same user and can start processes
   of its own; it cannot type into or read THIS pty.
 - **Packaging**: node-pty 1.1.0 ships N-API prebuilds for darwin-arm64/x64 (no rebuild; `npmRebuild: false` stays).
   `asarUnpack` has `**/node_modules/node-pty/prebuilds/**`; `spawn-helper` must be executable: `scripts/fix-node-pty.mjs`

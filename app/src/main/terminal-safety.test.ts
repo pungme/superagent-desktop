@@ -36,9 +36,13 @@ describe('the Terminal is the person’s own', () => {
       expect(/terminal-core|from '\.\/terminal'|registerTerminalIpc/.test(src), f).toBe(false)
     }
   })
-  it('sits inside Superagent’s own window, which computer use and remote control refuse', () => {
+  it('is a refused region for computer use inside Superagent’s own window', () => {
+    // Computer use works in Superagent's window except where marked data-agent-off
+    // (shared/self-guard.ts; the window reports the marks). The pane's root must carry it, or an
+    // agent could click or type into the shell.
+    const pane = readFileSync(join(dir, '../renderer/src/components/TerminalPane.tsx'), 'utf8')
+    expect(/className="term-pane"[^>]*data-agent-off=""/.test(pane)).toBe(true)
+    // Remote control (the phone) still refuses every window of Superagent's.
     expect(isSelfApp('dev.superagent.app')).toBe(true)
-    expect(isSelfApp('dev.superagent.app.helper.Renderer')).toBe(true)
-    expect(isSelfApp('com.github.electron')).toBe(true)
   })
 })

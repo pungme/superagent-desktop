@@ -245,7 +245,7 @@ export function TerminalPane({
   }, [])
 
   return (
-    <div className="term-pane" data-testid="terminal-pane" data-desk={deskKey}>
+    <div className="term-pane" data-testid="terminal-pane" data-desk={deskKey} data-agent-off="">
       <div className="term-head">
         <div className="term-tabs" role="tablist">
           {tabs.map((t) => (
