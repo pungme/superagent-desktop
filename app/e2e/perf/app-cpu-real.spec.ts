@@ -187,6 +187,17 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
     console.log('PROFILE total ms', Math.round(total / 1000), 'of 10000 wall')
     for (const [k, v] of top) console.log('  ', (v / 1000).toFixed(0).padStart(6), 'ms', k)
     if (process.env.APP_CPU_ONLY_PROFILE === '1') {
+      // The same window in front with its endless loops (pulses, wires) paused: what they cost.
+      const loops = await page.evaluate(() => {
+        let n = 0
+        for (const a of document.getAnimations())
+          if ((a.effect as any)?.getComputedTiming?.().iterations === Infinity && a.playState === 'running') {
+            a.pause()
+            n++
+          }
+        return n
+      })
+      await sample(`front, ${loops} loops paused`)
       if (OUT) {
         mkdirSync(OUT, { recursive: true })
         writeFileSync(join(OUT, 'renderer.cpuprofile'), JSON.stringify(profile))
