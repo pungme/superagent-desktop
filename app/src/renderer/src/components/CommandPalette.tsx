@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, useOverlayLock, isChatHomeWorkspace } from '../state'
 import { useEscapeClose } from '../hooks/useEscapeClose'
+import { holdPaletteFocus } from '../lib/palette-focus'
 import { MatchText } from './MatchText'
 import { fuzzyFilter, fuzzyScore } from '../lib/fuzzy'
 import { titleWithoutKey } from '../../../shared/conductor'
@@ -223,6 +224,7 @@ export function CommandPalette({
   }
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
 
   const tree = useStore((s) => s.tree)
   const chats = useStore((s) => s.chats)
@@ -254,8 +256,23 @@ export function CommandPalette({
 
   useEffect(() => {
     if (!open) return
-    // A frame late: the portal has to be in the DOM first.
-    requestAnimationFrame(() => inputRef.current?.focus())
+    // The shell takes the OS keyboard focus (a browser pane or terminal view may still
+    // hold it), then the field is claimed now and again for a moment if anything
+    // takes it back: a chat switch, the composer, a closing menu.
+    return holdPaletteFocus({
+      field: () => inputRef.current,
+      active: () => document.activeElement,
+      inside: (el) => !!el && !!panelRef.current?.contains(el),
+      focusShell: () => window.cove.browserFocusShell(),
+      later: (fn, ms) => {
+        if (ms === 0) {
+          const id = requestAnimationFrame(fn)
+          return () => cancelAnimationFrame(id)
+        }
+        const id = window.setTimeout(fn, ms)
+        return () => window.clearTimeout(id)
+      }
+    })
   }, [open])
 
   const workspaces = useMemo(() => tree.flatMap((g) => g.workspaces), [tree])
@@ -976,7 +993,7 @@ export function CommandPalette({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="cmdk-panel" data-mode={scoped ? 'ask' : undefined}>
+      <div ref={panelRef} className="cmdk-panel" data-mode={scoped ? 'ask' : undefined}>
         <div className="cmdk-field">
           {scoped && (
             <button
