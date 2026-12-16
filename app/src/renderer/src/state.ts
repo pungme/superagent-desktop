@@ -402,8 +402,8 @@ interface CoveState {
   /** Projects with the simulator pane open, so the sidebar can say so. */
   simOpen: Record<string, boolean>
   setSimOpen: (workspaceId: string, open: boolean) => void
-  overlay: 'today' | 'computer' | 'chats' | 'routines' | null
-  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | null) => void
+  overlay: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null
+  setOverlay: (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived' | null) => void
   // Routines grouped by workspace id, shown nested under each project in the sidebar.
   routines: Record<string, Routine[]>
   refreshRoutines: () => Promise<void>

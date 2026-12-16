@@ -232,6 +232,12 @@ export interface WireChat {
    * and ignored the order you set. Absent from older Macs.
    */
   pinnedAt?: number | null
+  /**
+   * Archived on the Mac: kept whole, out of every list until it is unarchived or gets a message
+   * (which brings it back). A client hides it from its lists; search may still find it. Absent
+   * from older Macs and when not archived.
+   */
+  archived?: boolean
   /** Whether a claude process is alive for this chat right now. */
   live: boolean
   /** The last thing said in it, for the list row. */
@@ -589,6 +595,7 @@ export type RpcMethod =
   | 'today.hand'
   | 'today.ask'
   | 'chat.reorderPinned'
+  | 'chat.archive'
   | 'chat.delete'
   | 'approval.answer'
   | 'routines.list'

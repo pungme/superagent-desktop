@@ -261,6 +261,11 @@ export function CommandPalette({
   const wsById = useMemo(() => new Map(workspaces.map((w) => [w.id, w])), [workspaces])
   const currentWorkspace = activeWorkspaceId ? wsById.get(activeWorkspaceId) : undefined
   const currentChatId = activeWorkspaceId ? activeChatId[activeWorkspaceId] : undefined
+  const currentArchived = Boolean(
+    activeWorkspaceId &&
+      currentChatId &&
+      chats[activeWorkspaceId]?.find((c) => c.id === currentChatId)?.archivedAt != null
+  )
 
   // Every Conductor and all its agents (closed too), read when the palette opens and kept
   // current while it is open: states move under you (one IPC, no git).
@@ -451,11 +456,25 @@ export function CommandPalette({
           label: 'Toggle todo board',
           keywords: 'todo tasks',
           run: () => dispatch('cove:command-toggle-board')
-        }
+        },
+        // Out of the lists, kept whole (lib/archived.ts); the toast offers Undo.
+        currentArchived
+          ? {
+              id: 'cmd.unarchive-chat',
+              label: 'Unarchive chat',
+              keywords: 'restore bring back archive',
+              run: () => void window.cove.chatArchive([currentChatId], false)
+            }
+          : {
+              id: 'cmd.archive-chat',
+              label: 'Archive chat',
+              keywords: 'hide put away tidy',
+              run: () => void window.cove.chatArchive([currentChatId], true)
+            }
       )
     }
     return items
-  }, [currentWorkspace, currentChatId])
+  }, [currentWorkspace, currentChatId, currentArchived])
 
   // "Remove Conductor", one per project that has one (the project on screen first): found by a
   // search, not listed while the box is empty.
@@ -513,6 +532,12 @@ export function CommandPalette({
     }
     items.push(
       {
+        id: 'nav.archived',
+        label: 'Archived chats',
+        keywords: 'archive hidden old',
+        run: () => dispatch('cove:open-archived')
+      },
+      {
         id: 'nav.settings',
         label: 'Settings',
         shortcut: '⌘,',
@@ -566,7 +591,9 @@ export function CommandPalette({
     // A Conductor the Conductors section lists anyway is not repeated here.
     const listed = directory.length <= MAX_CONDUCTORS
     const chatEntries = allChats
-      .filter((c) => !leading.has(c.id) && !(listed && mainChats.has(c.id)))
+      .filter(
+        (c) => !leading.has(c.id) && !(listed && mainChats.has(c.id)) && c.archivedAt == null
+      )
       .map((c) => {
         // An agent or a Conductor you were just in comes back as itself.
         const hit = agentByChat.get(c.id)
@@ -675,7 +702,11 @@ export function CommandPalette({
       .map((c) => ({
         id: `chat.${c.id}`,
         label: c.title || 'New chat',
-        subtitle: projectNames.get(c.workspaceId) ?? 'Chat',
+        // Archived chats are still found by name, and say so.
+        subtitle:
+          (c.archivedAt != null ? 'Archived · ' : '') +
+          (projectNames.get(c.workspaceId) ?? 'Chat'),
+        keywords: c.archivedAt != null ? 'archived' : undefined,
         workspace: wsById.get(c.workspaceId),
         thenType: true,
         run: () => openChat(c.workspaceId, c.id),

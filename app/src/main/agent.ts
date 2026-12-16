@@ -20,7 +20,9 @@ import {
   loadChatItems,
   getChatProvider,
   setChatProvider,
-  setChatSession
+  setChatSession,
+  isChatArchived,
+  archiveChats
 } from './store'
 import type { LegacyItem } from './transcript'
 import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
@@ -1333,6 +1335,9 @@ export function sendToAgent(
   // the message that was refused (a success would otherwise send both).
   if (session.chatId && origin.source !== 'superagent' && authWaitOf(session.chatId))
     clearAuthWait(session.chatId)
+  // A message to an archived chat brings it back into the lists (from this Mac, the phone or the
+  // Conductor): work going on in it should never be out of sight.
+  if (session.chatId && isChatArchived(session.chatId)) archiveChats([session.chatId], false)
   const blocked = limitedAccountOf(session)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn

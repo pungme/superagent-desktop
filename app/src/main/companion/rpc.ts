@@ -37,6 +37,7 @@ import {
   setChatProvider,
   setChatPinned,
   reorderPinned,
+  archiveChats,
   clearChatSession,
   isIncognitoChat,
   setChatSession,
@@ -214,6 +215,10 @@ const browserSet = z.object({
 })
 const chatRename = z.object({ chatId: z.string().min(1), title: z.string().min(1).max(120) })
 const chatPin = z.object({ chatId: z.string().min(1), pinned: z.boolean() })
+const chatArchive = z.object({
+  chatIds: z.array(z.string().min(1)).min(1).max(500),
+  archived: z.boolean()
+})
 const chatReorderPinned = z.object({ chatIds: z.array(z.string().min(1)).max(500) })
 const chatId = z.object({ chatId: z.string().min(1) })
 const chatLoop = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
@@ -575,6 +580,12 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         broadcastToWindows('projects:changed', {})
         pushChats()
         return { ok: true }
+      }
+      // Archive or bring back (the Mac's archiveChats: kept whole, out of the lists, every window told).
+      case 'chat.archive': {
+        const p = chatArchive.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        return { ok: true, result: { changed: archiveChats(p.data.chatIds, p.data.archived) } }
       }
       case 'chat.reorderPinned': {
         const p = chatReorderPinned.safeParse(params)
@@ -1863,6 +1874,7 @@ export function listChats(): WireChat[] {
       updatedAt: c.updatedAt,
       pinned: Boolean(c.pinned),
       pinnedAt: c.pinnedAt,
+      ...(c.archivedAt != null ? { archived: true } : {}),
       live: isChatActive(c.id),
       preview: lastChatPreview(c.id),
       provider: getChatProvider(c.id),

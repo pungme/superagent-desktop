@@ -263,6 +263,8 @@ export interface Chat {
   conductorParentId?: string | null
   /** When it was closed from the Conductor; null while active. */
   conductorClosedAt?: number | null
+  /** When it was archived: out of every list, kept whole (main/chat-archive.ts); null otherwise. */
+  archivedAt?: number | null
   /**
    * 1 while the chat is waiting to cut its own branch on its first message.
    * Comes from main's kv — the one copy both the window and the phone write —
@@ -985,6 +987,21 @@ export interface CoveApi {
   chatSetNow: (chatId: string, text: string) => Promise<boolean>
   /** Save the Pinned section's order, top first. */
   chatReorderPinned: (chatIds: string[]) => Promise<void>
+  /** Archive or bring back chats; answers the ids that changed. */
+  chatArchive: (chatIds: string[], archived: boolean) => Promise<string[]>
+  /** The Archived view: this workspace's archived chats, newest archived first. */
+  chatArchivedList: () => Promise<
+    {
+      id: string
+      workspaceId: string
+      title: string | null
+      cwd: string | null
+      updatedAt: number
+      archivedAt: number
+    }[]
+  >
+  /** Chats were archived or brought back (menu, ⌘K, the phone, a message to an archived chat). */
+  onChatArchived: (cb: (p: { chatIds: string[]; archived: boolean }) => void) => () => void
   /** Star or unstar a chat in Favorites by hand (shared/favorites.ts). */
   chatSetFavorite: (chatId: string, on: boolean) => Promise<boolean>
   /** Apply the Favorites settings now (prune, and add yesterday's if not done today). */
@@ -2366,6 +2383,10 @@ const cove: CoveApi = {
   simSetCrashDialogsHidden: (hide) => ipcRenderer.invoke('sim:crash-dialogs-set', hide),
   chatSetNow: (chatId, text) => ipcRenderer.invoke('chat:setNow', chatId, text),
   chatReorderPinned: (chatIds) => ipcRenderer.invoke('chat:reorder-pinned', chatIds),
+  chatArchive: (chatIds, archived) => ipcRenderer.invoke('chat:archive', chatIds, archived),
+  chatArchivedList: () => ipcRenderer.invoke('chat:archived-list'),
+  onChatArchived: (cb) =>
+    subscribe('chat:archived', (p) => cb(p as { chatIds: string[]; archived: boolean })),
   chatSetFavorite: (chatId, on) => ipcRenderer.invoke('chat:favorite', chatId, on),
   favoritesSweep: () => ipcRenderer.invoke('favorites:sweep'),
   chatMove: (chatId, toIndex) => ipcRenderer.invoke('chat:move', chatId, toIndex),

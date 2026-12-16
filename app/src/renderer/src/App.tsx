@@ -21,6 +21,9 @@ import {
 const TodayView = lazy(() =>
   import('./components/TodayView').then((m) => ({ default: m.TodayView }))
 )
+const ArchivedView = lazy(() =>
+  import('./components/ArchivedView').then((m) => ({ default: m.ArchivedView }))
+)
 const RoutinesOverview = lazy(() =>
   import('./components/RoutinesOverview').then((m) => ({ default: m.RoutinesOverview }))
 )
@@ -57,6 +60,7 @@ import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
 import { ComputerPanel } from './components/ComputerPanel'
 import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
+import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
 import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS } from './state'
 
@@ -595,7 +599,7 @@ function App(): React.JSX.Element {
     // its own state and covers them both, so going to one leaves it too:
     // clicking a chat in the sidebar's Chats list with Settings open used to
     // open the chat behind Settings, and nothing appeared to happen.
-    const show = (o: 'today' | 'computer' | 'chats' | 'routines'): void => {
+    const show = (o: 'today' | 'computer' | 'chats' | 'routines' | 'archived'): void => {
       setOverlay(o)
       setSettingsOpen(false)
     }
@@ -707,6 +711,7 @@ function App(): React.JSX.Element {
     // All routines of all projects on one page (the per-project panel stays
     // reachable from the project's Computer).
     const openRoutines = (): void => show('routines')
+    const openArchived = (): void => show('archived')
     // Picking anything in the sidebar leaves every full-window surface — the
     // dashboard/computer overlays AND the Settings page (which is its own state,
     // so it wasn't closing before: you'd click a project and Settings stayed up).
@@ -720,10 +725,12 @@ function App(): React.JSX.Element {
     window.addEventListener('cove:open-chats', openChats)
     window.addEventListener('cove:open-skills', openSkills)
     window.addEventListener('cove:open-routines', openRoutines)
+    window.addEventListener('cove:open-archived', openArchived)
     window.addEventListener('cove:close-dashboard', close)
     return () => {
       window.removeEventListener('cove:open-skills', openSkills)
       window.removeEventListener('cove:open-routines', openRoutines)
+      window.removeEventListener('cove:open-archived', openArchived)
       window.removeEventListener('cove:open-dashboard', open)
       window.removeEventListener('cove:open-computer', openComputer)
       window.removeEventListener('cove:open-today', openToday)
@@ -752,6 +759,28 @@ function App(): React.JSX.Element {
         if (s.activeChatId[workspaceId] !== chatId) return s
         const rest = (s.chats[workspaceId] ?? []).filter((c) => c.id !== chatId)
         return { activeChatId: { ...s.activeChatId, [workspaceId]: defaultChat(rest) ?? '' } }
+      })
+    })
+  }, [])
+  // Archived (menu, ⋯, ⌘K, the phone): the lists reload (projects:changed), and a project showing
+  // that chat moves on to its next one, as Mail does, unless the Archived view opened it.
+  useEffect(() => {
+    return window.cove.onChatArchived?.(({ chatIds, archived }) => {
+      if (!archived) return
+      const gone = new Set(chatIds)
+      useStore.setState((s) => {
+        const chats = { ...s.chats }
+        const active = { ...s.activeChatId }
+        let moved = false
+        for (const [ws, list] of Object.entries(s.chats)) {
+          if (!list.some((c) => gone.has(c.id))) continue
+          chats[ws] = list.map((c) => (gone.has(c.id) ? { ...c, archivedAt: Date.now() } : c))
+          if (gone.has(active[ws] ?? '')) {
+            active[ws] = defaultChat(chats[ws]) ?? ''
+            moved = true
+          }
+        }
+        return moved ? { chats, activeChatId: active } : { chats }
       })
     })
   }, [])
@@ -1089,6 +1118,14 @@ function App(): React.JSX.Element {
             </Suspense>
           </div>
         )}
+        {/* Archived chats: kept whole, out of the lists, opened or brought back from here. */}
+        {overlay === 'archived' && !settingsOpen && (
+          <div className="today-host">
+            <Suspense fallback={null}>
+              <ArchivedView visible />
+            </Suspense>
+          </div>
+        )}
         {/* Routines: every project's scheduled runs on one page. */}
         {overlay === 'routines' && !settingsOpen && (
           <div className="today-host">
@@ -1129,6 +1166,7 @@ function App(): React.JSX.Element {
       <IntroSplash />
       {intro}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      <ArchiveToast />
       <PdfModal />
       {sheetOpen && <ShortcutSheet onClose={() => setSheetOpen(false)} />}
     </div>

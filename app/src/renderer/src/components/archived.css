@@ -1,0 +1,291 @@
+/* Archived chats: the view (ArchivedView.tsx), the sidebar's Archived row, the chat rows' hover ⋯
+   and the "Archived · Undo" toast (ArchiveToast.tsx). Calm: the page reads like Routines. */
+
+.arc {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 32px 20px;
+  gap: 14px;
+  overflow: hidden;
+}
+.arc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.arc-head h1 {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.arc-sub {
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+}
+.arc-search {
+  width: min(420px, 100%);
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.arc-search:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.arc-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -8px;
+  padding: 0 8px;
+}
+.arc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 760px;
+}
+.arc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 9px;
+}
+.arc-row + .arc-row {
+  border-top: 1px solid var(--content-hairline, var(--border));
+}
+.arc-row:hover {
+  background: var(--hover);
+  border-top-color: transparent;
+}
+.arc-row:hover + .arc-row {
+  border-top-color: transparent;
+}
+.arc-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.arc-icon {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+}
+.arc-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.arc-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arc-where {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arc-unarchive {
+  flex: 0 0 auto;
+  margin-right: 8px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.arc-row:hover .arc-unarchive,
+.arc-row:focus-within .arc-unarchive {
+  opacity: 1;
+}
+.arc-unarchive:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+.arc-empty {
+  margin-top: 64px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  text-align: center;
+  font-size: 13.5px;
+}
+.arc-empty p {
+  margin: 0;
+}
+.arc-empty p:first-of-type {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.arc-empty-hint {
+  max-width: 340px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* The sidebar's Archived row: quiet, at the foot of the list, only while something is archived. */
+.sidebar-archived-row {
+  margin-top: 10px;
+  opacity: 0.85;
+}
+.sidebar-archived-row .sidebar-dash-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A chat row's hover ⋯ (the chat menu: Archive, Pin, Move…), like a project row's. */
+.chat-row-more {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 18px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  cursor: default;
+}
+.chat-tree-row:hover .chat-row-more,
+.activity-row:hover .chat-row-more,
+.chat-row-more:focus-visible {
+  display: inline-flex;
+}
+.chat-row-more:hover {
+  color: var(--text-primary);
+  background: var(--hover);
+}
+/* On a Recents / Pinned row the ⋯ takes the time's place while hovered. */
+.activity-row:hover .activity-when,
+.activity-row:has(.chat-row-more:focus-visible) .activity-when {
+  display: none;
+}
+
+/* "Archived · Undo": dark in both themes, like the app's other toasts. */
+.arc-toast {
+  position: fixed;
+  left: 50%;
+  /* Under the window's toolbar: at the foot it sat on the message box. */
+  top: 58px;
+  translate: -50% 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(520px, calc(100vw - 48px));
+  padding: 9px 10px 9px 14px;
+  border-radius: 10px;
+  background: rgba(30, 30, 32, 0.94);
+  color: #f2f2f4;
+  font-size: 13px;
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.28),
+    0 0 0 0.5px rgba(255, 255, 255, 0.08) inset;
+  animation: arc-toast-in 0.18s ease;
+}
+.arc-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arc-toast button {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.arc-toast button:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+@keyframes arc-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arc-toast {
+    animation: none;
+  }
+}
+
+/* The toolbar chip of an archived chat that is open (ArchivedChip.tsx). */
+.archived-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 11.5px;
+  -webkit-app-region: no-drag;
+}
+.archived-chip:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--hover);
+}
+.archived-chip .archived-chip-hover,
+.archived-chip:hover .archived-chip-on {
+  display: none;
+}
+.archived-chip:hover .archived-chip-hover {
+  display: inline;
+}

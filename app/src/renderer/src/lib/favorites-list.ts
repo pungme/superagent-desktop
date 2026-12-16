@@ -19,7 +19,8 @@ export function favoriteChats(all: Record<string, Chat[]>, shownProjectIds: Iter
   for (const [wsId, list] of Object.entries(all)) {
     if (wsId !== DESK_WORKSPACE && !shown.has(wsId)) continue
     for (const c of list)
-      if (c.favorite && !c.pinned && !c.conductorParentId && !c.incognito) favs.push(c)
+      if (c.favorite && !c.pinned && !c.conductorParentId && !c.incognito && c.archivedAt == null)
+        favs.push(c)
   }
   return favs.sort(
     (a, b) =>

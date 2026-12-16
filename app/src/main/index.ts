@@ -98,6 +98,8 @@ import {
   registerStoreIpc,
   setChatPinned,
   reorderPinned,
+  archiveChats,
+  archivedChats,
   storageByProject,
   clearWorkspaceChats,
   kvGet,
@@ -992,6 +994,13 @@ app.whenReady().then(async () => {
   // store.ts so the store keeps out of the agent's business: the session goes
   // with the folder it ran in, so the next message re-seeds the new one with
   // the conversation so far.
+  // Archive or bring back chats (store.ts archiveChats); the Archived view's list.
+  ipcMain.handle('chat:archive', (_e, chatIds: unknown, archived: unknown) =>
+    Array.isArray(chatIds)
+      ? archiveChats(chatIds.map(String).slice(0, 500), Boolean(archived))
+      : []
+  )
+  ipcMain.handle('chat:archived-list', () => archivedChats())
   ipcMain.handle('chat:reorder-pinned', (_e, chatIds: string[]) => {
     if (!Array.isArray(chatIds)) return
     reorderPinned(chatIds.map(String))
@@ -1188,6 +1197,11 @@ app.whenReady().then(async () => {
           }
         },
         { type: 'separator' },
+        // Out of the lists, kept whole: found again under Archived (and by search), and back by
+        // itself when a message is sent to it.
+        getChat(chatId)?.archivedAt != null
+          ? { label: 'Unarchive chat', click: () => archiveChats([chatId], false) }
+          : { label: 'Archive chat', click: () => archiveChats([chatId], true) },
         {
           label: 'Delete chat',
           click: () => win.webContents.send('chat:delete', { chatId, workspaceId })

@@ -34,4 +34,12 @@ describe('defaultChat', () => {
     ).toBe('w2')
     expect(defaultChat([])).toBeNull()
   })
+  it('never lands on an archived chat while another is there', () => {
+    expect(defaultChat([{ id: 'a' }, { id: 'b', archivedAt: 5 }])).toBe('a')
+    expect(
+      defaultChat([{ id: 'w', conductorParentId: 'm' }, { id: 'x' }, { id: 'y', archivedAt: 1 }])
+    ).toBe('x')
+    // All archived: the project still opens on its newest.
+    expect(defaultChat([{ id: 'a', archivedAt: 1 }, { id: 'b', archivedAt: 2 }])).toBe('b')
+  })
 })

@@ -66,8 +66,10 @@ export function DesktopChat({
   }, [])
 
   const byRecency = (a: Chat, b: Chat): number => b.updatedAt - a.updatedAt
-  const pinned = (chats ?? []).filter((c) => c.pinned).sort(byRecency)
-  const rest = (chats ?? []).filter((c) => !c.pinned).sort(byRecency)
+  // Archived chats are out of the list (lib/archived.ts), except the one on screen.
+  const inList = (chats ?? []).filter((c) => c.archivedAt == null || c.id === activeChatId)
+  const pinned = inList.filter((c) => c.pinned).sort(byRecency)
+  const rest = inList.filter((c) => !c.pinned).sort(byRecency)
   const ordered = [...pinned, ...rest]
   // Same rule as the project chats (useMountedChats): the on-screen chat, the
   // last few you were in, and any still busy. Only the on-screen one is shown.

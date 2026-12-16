@@ -110,7 +110,8 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
     ])
     setEvents(ev)
     setCards(cs)
-    setChats(all)
+    // Archived chats stay out of the day (lib/archived.ts).
+    setChats(all.filter((c) => c.archivedAt == null))
     setFollowUps(await window.cove.contactsDue(today))
   }, [today])
 

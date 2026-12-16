@@ -64,6 +64,9 @@ import {
 import { applyOrder } from '../../../shared/conductor-order'
 import { FAV_SHOWN } from '../../../shared/favorites'
 import { favoriteChats, DESK_WORKSPACE } from '../lib/favorites-list'
+import { listed } from '../lib/archived'
+import { ArchiveGlyph } from './ArchiveGlyph'
+import './archived.css'
 import { revealWorkspace } from '../lib/reveal-workspace'
 import { useConductorReorder } from './conductor-reorder'
 import '../assets/conductor-reorder.css'
@@ -636,6 +639,7 @@ function ChatRow({
                     />
                   )
                 )}
+                <ChatMoreButton chat={chat} workspaceId={workspaceId} />
               </span>
               {!chat.cwd && chatPending(chat) ? (
                 /* Waiting for its first message. It is NOT on main — saying so would
@@ -754,7 +758,10 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
     return allChats.filter(
       (c) =>
         c.id === shownChatId ||
-        (c.conductorClosedAt == null && c.conductorParentId == null && !mains.has(c.id))
+        (c.conductorClosedAt == null &&
+          c.conductorParentId == null &&
+          !mains.has(c.id) &&
+          c.archivedAt == null)
     )
   }, [allChats, shownChatId])
   /**
@@ -834,7 +841,9 @@ function WorkspaceRow({ ws, index }: { ws: Workspace; index: number }): React.JS
   // A boolean selector, not the whole unread map — subscribing to the map made
   // every project row re-render on any chat's read/unread flip anywhere.
   const unreadHere = useStore((s) =>
-    (s.chats[ws.id] ?? []).some((c) => Boolean(s.unread[c.id]) || movedSinceSeen(c))
+    (s.chats[ws.id] ?? []).some(
+      (c) => c.archivedAt == null && (Boolean(s.unread[c.id]) || movedSinceSeen(c))
+    )
   )
   const activeChatId = useStore((s) => s.activeChatId[ws.id])
   /**
@@ -1814,7 +1823,8 @@ function useAllChats(): Chat[] {
     let alive = true
     const load = (): void => {
       void window.cove.chatListAll().then((all) => {
-        if (alive) setChats(all)
+        // Recents and Pinned leave archived chats out (lib/archived.ts).
+        if (alive) setChats(all.filter(listed))
       })
     }
     load()
@@ -1906,7 +1916,9 @@ function ChatsSection(): React.JSX.Element {
   const [editing, setEditing] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   // Pinned ones are already listed under Pinned.
-  const list = (chats ?? []).filter((c) => !c.pinned).sort((a, b) => b.updatedAt - a.updatedAt)
+  const list = (chats ?? [])
+    .filter((c) => !c.pinned && (c.archivedAt == null || c.id === activeChatId))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = all ? list : list.slice(0, CHATS_SHOWN)
   const open = (id: string): void => {
     if (!home) return
@@ -2444,6 +2456,7 @@ function PinnedRow({
             <span className="activity-title">{showSubtitle || plain ? label : projectName}</span>
           )}
           <span className="activity-when">{when(chat.updatedAt)}</span>
+          <ChatMoreButton chat={chat} workspaceId={chat.workspaceId} />
         </span>
         {/* Under the chat's own name: which project it is in, and the branch.
             A nameless chat already shows the project on top, so only its
@@ -2660,6 +2673,7 @@ function RecentRow({
         <span className="activity-top">
           <span className="activity-title">{chat.title || 'New chat'}</span>
           <span className="activity-when">{when(chat.updatedAt)}</span>
+          <ChatMoreButton chat={chat} workspaceId={chat.workspaceId} />
         </span>
         <span className="activity-where">{projectName}</span>
         <NowLine live={live} doing={busy?.doing} saved={chat.now} />
@@ -3793,6 +3807,7 @@ export function Sidebar(): React.JSX.Element {
                 ))}
                 <FlatProjects group={flatGroup} />
               </div>
+              <ArchivedRow on={overlay === 'archived'} />
             </>
           }
         </div>
@@ -3824,6 +3839,79 @@ export function Sidebar(): React.JSX.Element {
         </button>
       </div>
     </aside>
+  )
+}
+
+/**
+ * Archived, at the foot of the list: the way to archived chats (ArchivedView). Shown only while
+ * something is archived in this workspace, with how many.
+ */
+function ArchivedRow({ on }: { on: boolean }): React.JSX.Element | null {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void window.cove.chatArchivedList?.().then((l) => {
+        if (alive) setCount(l.length)
+      })
+    }
+    load()
+    const off = window.cove.onChatArchived?.(load)
+    const offTree = window.cove.onProjectsChanged?.(load)
+    return () => {
+      alive = false
+      off?.()
+      offTree?.()
+    }
+  }, [])
+  if (count === 0 && !on) return null
+  return (
+    <button
+      className={`sidebar-dash-row sidebar-archived-row ${on ? 'on' : ''}`}
+      data-testid="sidebar-archived"
+      onClick={() => window.dispatchEvent(new CustomEvent('cove:open-archived'))}
+    >
+      <span className="sidebar-dash-icon" style={{ display: 'inline-flex' }}>
+        <ArchiveGlyph />
+      </span>
+      Archived
+      {count > 0 && <span className="sidebar-dash-count">{count}</span>}
+    </button>
+  )
+}
+
+/** A chat row's hover ⋯: the same menu as its right-click (Archive, Pin, Move…), under the button. */
+function ChatMoreButton({
+  chat,
+  workspaceId
+}: {
+  chat: Chat
+  workspaceId: string
+}): React.JSX.Element {
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      className="chat-row-more"
+      title="More"
+      aria-label={`More for ${chat.title || 'New chat'}`}
+      data-testid="chat-row-more"
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+        window.cove.chatMenu(chat.id, workspaceId, chat.cwd, chatIsUnread(chat))
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return
+        e.preventDefault()
+        e.stopPropagation()
+        window.cove.chatMenu(chat.id, workspaceId, chat.cwd, chatIsUnread(chat))
+      }}
+    >
+      ⋯
+    </span>
   )
 }
 

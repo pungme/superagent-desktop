@@ -1,4 +1,11 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace } from './chat-spaces'
+import {
+  ensureArchiveColumn,
+  setChatsArchived,
+  chatIsArchived,
+  listArchivedChats,
+  type ArchivedChat
+} from './chat-archive'
 import { TailCache } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
@@ -457,6 +464,8 @@ export function initStore(): void {
     DESKTOP_WORKSPACE_ID,
     (db.prepare('SELECT id FROM spaces ORDER BY position LIMIT 1').get() as { id: string }).id
   )
+  // Archived chats (chat-archive.ts): kept whole, out of the lists.
+  ensureArchiveColumn(db)
 
   // E2E test hook: seed a deterministic workspace so tests don't need the native dialog.
   if (process.env.COVE_E2E_PROJECT) {
@@ -963,11 +972,13 @@ export interface ChatRow {
   favoriteAt?: number | null
   /** The workspace (Space) a no-project chat lives in; read by listAllChats only. */
   spaceId?: string | null
+  /** When it was archived (chat-archive.ts); null while it is in the lists. */
+  archivedAt?: number | null
 }
 
 export function getChat(chatId: string): ChatRow | undefined {
   const row = stmt(
-    'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt FROM chats WHERE id = ?'
+    'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, archivedAt FROM chats WHERE id = ?'
   ).get(chatId) as ChatRow | undefined
   return row ? { ...row, provider: toProvider(row.provider) } : undefined
 }
@@ -1226,7 +1237,7 @@ export function listAllChats(): ChatRow[] {
   return (
     db
       .prepare(
-        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, spaceId FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
+        'SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt, spaceId, archivedAt FROM chats ORDER BY workspaceId, pinned DESC, position ASC, updatedAt ASC'
       )
       .all() as ChatRow[]
   ).map((row) => ({ ...row, provider: toProvider(row.provider) }))
@@ -2938,7 +2949,7 @@ function registerStoreIpcTail(): void {
         // to read only its own localStorage copy, so a chat the phone created
         // was invisible in the sidebar until the next launch.
         `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt,
-                ticketNumber, conductorParentId, conductorClosedAt,
+                ticketNumber, conductorParentId, conductorClosedAt, archivedAt,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
          FROM chats WHERE workspaceId = @ws AND ${VISIBLE_CHATS_WHERE} ORDER BY pinned DESC, position ASC, updatedAt ASC`
@@ -2973,7 +2984,7 @@ function registerStoreIpcTail(): void {
     db
       .prepare(
         `SELECT id, workspaceId, title, claudeSessionId, provider, updatedAt, pinned, pinnedAt, cwd, incognito, favorite, favoriteAt,
-                ticketNumber, conductorParentId, conductorClosedAt,
+                ticketNumber, conductorParentId, conductorClosedAt, archivedAt,
                 EXISTS(SELECT 1 FROM kv WHERE key = 'pendingBranch:' || chats.id) AS pending,
                 (SELECT value FROM kv WHERE key = 'chatNow:' || chats.id) AS now
          FROM chats
@@ -3224,4 +3235,29 @@ function registerStoreIpcTail(): void {
     tx()
     return getTree()
   })
+}
+
+/**
+ * Archive or bring back chats (chat-archive.ts), and tell everyone who lists them: every window
+ * (`chat:archived`, then the lists reload) and the phone (its list carries `archived`). The one
+ * path for the menu, the hover ⋯, ⌘K, the Archived view, the phone and a message that brings an
+ * archived chat back. Returns the ids that changed.
+ */
+export function archiveChats(chatIds: readonly string[], archived: boolean): string[] {
+  const changed = setChatsArchived(db, chatIds, archived)
+  if (!changed.length) return changed
+  broadcastToWindows('chat:archived', { chatIds: changed, archived })
+  broadcastToWindows('projects:changed', {})
+  void import('./companion').then(({ pushChats }) => pushChats()).catch(() => undefined)
+  return changed
+}
+
+/** True while the chat is archived. */
+export function isChatArchived(chatId: string): boolean {
+  return chatIsArchived(db, chatId)
+}
+
+/** The Archived view's list: the active workspace's archived chats, newest archived first. */
+export function archivedChats(): ArchivedChat[] {
+  return listArchivedChats(db, activeSpaceId(), DESKTOP_WORKSPACE_ID)
 }

@@ -28,4 +28,9 @@ describe('favoriteChats', () => {
     const l = { w: [chat('a', 'w', { pinned: 1 }), chat('b', 'w', { conductorParentId: 'x' }), chat('c', 'w', { incognito: 1 })] }
     expect(favoriteChats(l as never, ['w'])).toEqual([])
   })
+
+  it('archived chats stay out', () => {
+    const l = { w: [chat('a', 'w', { archivedAt: 3 }), chat('b', 'w')] }
+    expect(favoriteChats(l as never, ['w']).map((c) => c.id)).toEqual(['b'])
+  })
 })

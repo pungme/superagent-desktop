@@ -1,4 +1,5 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
+import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
 import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
@@ -1159,9 +1160,12 @@ export const ChatDesk = memo(function ChatDesk({
             </button>
           )}
           {plain ? (
-            <span className="workspace-title" title={activeChat?.title || 'New chat'}>
-              {activeChat?.title || 'New chat'}
-            </span>
+            <>
+              <span className="workspace-title" title={activeChat?.title || 'New chat'}>
+                {activeChat?.title || 'New chat'}
+              </span>
+              {activeChat?.archivedAt != null && <ArchivedChip chatId={activeChat.id} />}
+            </>
           ) : ws.kind === 'browser' ? (
             <>
               <span className="workspace-title">{site.title || hostOf(site.url) || 'New tab'}</span>
@@ -1184,6 +1188,7 @@ export const ChatDesk = memo(function ChatDesk({
                   <span className="workspace-chat" title={activeChat.title || 'New chat'}>
                     {activeChat.title || 'New chat'}
                   </span>
+                  {activeChat.archivedAt != null && <ArchivedChip chatId={activeChat.id} />}
                 </>
               )}
               {/* A Conductor's own name and menu are on its chat card's header (below), not

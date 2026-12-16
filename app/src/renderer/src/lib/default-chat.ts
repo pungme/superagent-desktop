@@ -9,6 +9,7 @@ export interface PickableChat {
   id: string
   conductorParentId?: string | null
   conductorClosedAt?: number | null
+  archivedAt?: number | null
 }
 
 export function defaultChat(list: readonly PickableChat[]): string | null {
@@ -19,7 +20,10 @@ export function defaultChat(list: readonly PickableChat[]): string | null {
   }
   for (let i = list.length - 1; i >= 0; i--) {
     const c = list[i]
-    if (!c.conductorParentId && !c.conductorClosedAt) return c.id
+    if (!c.conductorParentId && !c.conductorClosedAt && c.archivedAt == null) return c.id
   }
+  // Everything here is archived or a Conductor's: the newest that is not archived, else nothing
+  // new to start on but the newest of all (a project whose chats are all archived still opens).
+  for (let i = list.length - 1; i >= 0; i--) if (list[i].archivedAt == null) return list[i].id
   return list.length ? list[list.length - 1].id : null
 }
