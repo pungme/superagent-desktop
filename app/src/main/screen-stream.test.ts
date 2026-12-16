@@ -94,18 +94,6 @@ describe('ScreenStream', () => {
     expect(s.stuck(5000, Date.now() + 6000)).toBe(false)
   })
 
-  it('names more of Superagent\'s processes to the helper, now and after a start', async () => {
-    const h = fakeHelper()
-    const s = new ScreenStream({ bin, displayId: 1, width: 2, height: 2, spawnFn: h.spawnFn })
-    s.own([77])
-    const started = s.start()
-    h.say({ ev: 'ready', w: 2, h: 2 })
-    expect(await started).toBe(true)
-    expect(h.cmds).toContain('own 77')
-    s.own([77, 78])
-    expect(h.cmds).toContain('own 77,78')
-  })
-
   it('settles its start at once when stopped while starting', async () => {
     const h = fakeHelper()
     const s = new ScreenStream({ bin, displayId: 1, width: 2, height: 2, spawnFn: h.spawnFn })

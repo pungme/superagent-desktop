@@ -18,7 +18,6 @@
 //
 //   {"ev":"ready","w":..,"h":..}
 //   {"ev":"change","t":EPOCH_MS,"seq":N,"rects":[[x,y,w,h],..]}   pixels moved there
-//     (not where Superagent's own window or the menu bar is on top, and not a caret)
 //   {"ev":"excluded","gen":G}            every window of exclude request G is out
 //                                        (older frames are forgotten)
 //   {"ev":"frame","seq":N,"t":EPOCH_MS,"asOf":EPOCH_MS,"w":..,"h":..,"bytes":N}
@@ -32,8 +31,6 @@
 //                        once when the stream has seen the screen as of then
 //   exclude G ID[,ID..]  leave these window numbers out of every frame ("-": none);
 //                        answered only when every one was found
-//   own PID[,PID..]      changes on top of these processes' windows are not reported
-//                        (the parent's always: Superagent's own windows)
 //   quit
 // It exits when stdin closes, so it never outlives the app.
 //
@@ -168,90 +165,6 @@ static double epoch_ms_of(uint64_t ticks) {
   return epoch_ms_now() - ago;
 }
 
-// --- whose change it is -------------------------------------------------------
-// A change is attributed to the window that is on top where it happened, not to
-// whatever window's rectangle it falls in: Superagent's big window behind the app
-// being worked in must not swallow that app's changes.
-
-static NSMutableSet<NSNumber *> *own_pids;  // Superagent's processes (the parent, and any given)
-static NSLock *own_lock;
-
-typedef struct {
-  CGRect b;
-  int pid;
-  int layer;
-} OnScreen;
-
-static OnScreen *on_screen = NULL;
-static CFIndex on_screen_n = 0;
-static double on_screen_at = 0;
-
-/** The windows on screen, front to back; read again at most every 150 ms. */
-static void refresh_windows(double now) {
-  if (now - on_screen_at < 150) return;
-  on_screen_at = now;
-  CFArrayRef list = CGWindowListCopyWindowInfo(
-      kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-  free(on_screen);
-  on_screen = NULL;
-  on_screen_n = 0;
-  if (!list) return;
-  CFIndex n = CFArrayGetCount(list);
-  on_screen = calloc((size_t)MAX(1, n), sizeof(OnScreen));
-  for (CFIndex i = 0; i < n; i++) {
-    CFDictionaryRef w = CFArrayGetValueAtIndex(list, i);
-    CGRect b;
-    CFDictionaryRef bd = CFDictionaryGetValue(w, kCGWindowBounds);
-    if (!bd || !CGRectMakeWithDictionaryRepresentation(bd, &b)) continue;
-    double alpha = 1;
-    CFNumberRef a = CFDictionaryGetValue(w, kCGWindowAlpha);
-    if (a) CFNumberGetValue(a, kCFNumberDoubleType, &alpha);
-    if (alpha <= 0) continue;
-    int pid = 0, layer = 0;
-    CFNumberRef p = CFDictionaryGetValue(w, kCGWindowOwnerPID);
-    if (p) CFNumberGetValue(p, kCFNumberIntType, &pid);
-    CFNumberRef l = CFDictionaryGetValue(w, kCGWindowLayer);
-    if (l) CFNumberGetValue(l, kCFNumberIntType, &layer);
-    on_screen[on_screen_n++] = (OnScreen){b, pid, layer};
-  }
-  CFRelease(list);
-}
-
-/** Whether the window on top at this point (global points) is Superagent's or the menu bar's. */
-static BOOL ignorable_at(CGPoint p) {
-  for (CFIndex i = 0; i < on_screen_n; i++) {
-    if (!CGRectContainsPoint(on_screen[i].b, p)) continue;
-    // The menu bar (24) and its status items (25); its menus are 101 and count.
-    if (on_screen[i].layer == 24 || on_screen[i].layer == 25) return YES;
-    [own_lock lock];
-    BOOL own = [own_pids containsObject:@(on_screen[i].pid)];
-    [own_lock unlock];
-    return own;
-  }
-  return NO;  // the desktop: counts
-}
-
-/**
- * A changed rectangle (stream pixels) whose centre and four inset corners are all
- * on top of Superagent's windows or the menu bar: not a change of the app an action
- * went to.
- */
-static BOOL not_the_apps(CGRect r, double k, CGPoint origin) {
-  refresh_windows([[NSDate date] timeIntervalSince1970] * 1000.0);
-  if (!on_screen_n) return NO;
-  CGRect g = CGRectMake(origin.x + r.origin.x * k, origin.y + r.origin.y * k, r.size.width * k,
-                        r.size.height * k);
-  CGRect in = CGRectInset(g, MIN(2, g.size.width / 4), MIN(2, g.size.height / 4));
-  CGPoint pts[5] = {{CGRectGetMidX(g), CGRectGetMidY(g)},
-                    {CGRectGetMinX(in), CGRectGetMinY(in)},
-                    {CGRectGetMaxX(in), CGRectGetMinY(in)},
-                    {CGRectGetMinX(in), CGRectGetMaxY(in)},
-                    {CGRectGetMaxX(in), CGRectGetMaxY(in)}};
-  for (int i = 0; i < 5; i++)
-    if (!ignorable_at(pts[i])) return NO;
-  return YES;
-}
-
 /** A dirty rectangle a blinking text caret could be: three pixels or less across. */
 static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <= 3; }
 
@@ -321,15 +234,10 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
   NSArray *dirty = info[SCStreamFrameInfoDirtyRects];
   NSMutableArray<NSString *> *rects = [NSMutableArray array];
   CGRect all = CGRectNull;
-  CGRect disp = self.display.frame;
-  double k = disp.size.width / MAX(1.0, (double)CVPixelBufferGetWidth(pb));
   for (id d in dirty) {
     CGRect r;
     if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)d, &r)) continue;
     if (caret_sized(r)) continue;
-    // Superagent's own windows (its chats animate all the time; computer use never
-    // acts there) and the menu bar's clock and extras: not what an action did.
-    if (not_the_apps(r, k, disp.origin)) continue;
     all = CGRectUnion(all, r);
     [rects addObject:[NSString stringWithFormat:@"[%d,%d,%d,%d]", (int)r.origin.x, (int)r.origin.y,
                                                 (int)r.size.width, (int)r.size.height]];
@@ -337,8 +245,7 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
   if (!dirty) all = CGRectMake(0, 0, CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb));
   if (!dirty || rects.count > 24) {
     [rects removeAllObjects];
-    if (!CGRectIsNull(all))
-      [rects addObject:[NSString stringWithFormat:@"[%d,%d,%d,%d]", (int)all.origin.x, (int)all.origin.y,
+    [rects addObject:[NSString stringWithFormat:@"[%d,%d,%d,%d]", (int)all.origin.x, (int)all.origin.y,
                                                 (int)all.size.width, (int)all.size.height]];
   }
   CVPixelBufferRetain(pb);
@@ -475,8 +382,6 @@ int main(int argc, char **argv) {
     mach_timebase_info(&tb);
     if (argc < 5) fail(@"usage: screenstream DISPLAY_ID WIDTH HEIGHT FPS");
     if (!from_superagent()) fail(@"this helper only runs when Superagent itself starts it");
-    own_lock = [NSLock new];
-    own_pids = [NSMutableSet setWithObject:@(getppid())];
     CGDirectDisplayID want = (CGDirectDisplayID)strtoul(argv[1], NULL, 10);
     int width = atoi(argv[2]), height = atoi(argv[3]), fps = atoi(argv[4]);
     if (width < 16 || height < 16 || width > 8192 || height > 8192 || fps < 1 || fps > 60)
@@ -520,15 +425,7 @@ int main(int argc, char **argv) {
           [S snap:cmd.length > 5 ? [cmd substringFromIndex:5].doubleValue : 0];
         else if ([cmd hasPrefix:@"exclude "])
           set_excluded([cmd substringFromIndex:8]);
-        else if ([cmd hasPrefix:@"own "]) {
-          // More of Superagent's processes whose windows' changes are not the app's (the parent always is).
-          NSMutableSet *next = [NSMutableSet setWithObject:@(getppid())];
-          for (NSString *p in [[cmd substringFromIndex:4] componentsSeparatedByString:@","])
-            if (p.intValue > 0) [next addObject:@(p.intValue)];
-          [own_lock lock];
-          own_pids = next;
-          [own_lock unlock];
-        } else if ([cmd isEqualToString:@"quit"])
+        else if ([cmd isEqualToString:@"quit"])
           break;
       }
       [S.stream stopCaptureWithCompletionHandler:^(NSError *e) { exit(0); }];

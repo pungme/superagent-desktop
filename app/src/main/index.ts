@@ -261,8 +261,7 @@ import {
   setOwnProbe,
   setOwnSurfaceProbe,
   setShotCurtain,
-  setStreamExclusions,
-  installStreamTestHook
+  setStreamExclusions
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
 import { stopFromDot, stoppedRecently } from './companion/rpc'
@@ -754,7 +753,6 @@ app.whenReady().then(async () => {
   setOwnSurfaceProbe(dotCovers)
   setShotCurtain(outOfShot)
   setStreamExclusions(dotWindowNumbers)
-  installStreamTestHook()
   setOwnProbe({
     focused: () => BrowserWindow.getFocusedWindow() !== null,
     shortcuts: () =>
