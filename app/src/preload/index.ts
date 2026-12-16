@@ -1397,6 +1397,10 @@ export interface CoveApi {
   ) => Promise<{ ok: boolean; error?: string }>
   /** Open Terminal on the CLI's one-time interactive sign-in. */
   openAgentLogin: (provider: AgentProvider) => void
+  /** Should we offer to put ~/.local/bin on the user's Terminal PATH? */
+  envPathStatus: () => Promise<{ offer: boolean }>
+  /** Append that PATH line to ~/.zshrc. Only from the user's click. */
+  envAddToPath: () => Promise<{ ok: boolean; error?: string }>
   // --- Remote control (main/remote-control/) -------------------------------
   remoteStatus: () => Promise<RemoteControlStatus>
   setRemoteControl: (on: boolean) => Promise<RemoteControlStatus>
@@ -2583,6 +2587,8 @@ const cove: CoveApi = {
       .finally(() => ipcRenderer.removeListener('env:install-progress', listener))
   },
   openAgentLogin: (provider) => ipcRenderer.send('env:open-login', provider),
+  envPathStatus: () => ipcRenderer.invoke('env:path-status'),
+  envAddToPath: () => ipcRenderer.invoke('env:add-to-path'),
   remoteStatus: () => ipcRenderer.invoke('remote:status'),
   setRemoteControl: (on) => ipcRenderer.invoke('remote:set-enabled', on),
   setRemoteShells: (on) => ipcRenderer.invoke('remote:set-shells', on),

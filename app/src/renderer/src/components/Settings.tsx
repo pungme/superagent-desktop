@@ -69,22 +69,10 @@ type ProviderStatus = { installed: boolean; version: string | null; loggedIn: bo
 type EnvStatus = Record<AgentProvider, ProviderStatus> & { loggedIn: boolean }
 
 /** How each agent is signed in, and where to get it. */
-const AGENT_COPY: Record<AgentProvider, { signIn: string; terminal: string; install: string }> = {
-  claude: {
-    signIn: 'Sign in with a Claude Pro/Max plan or API credits.',
-    terminal: 'claude',
-    install: 'curl -fsSL https://claude.ai/install.sh | bash'
-  },
-  codex: {
-    signIn: 'Sign in with a ChatGPT Plus/Pro plan or an API key.',
-    terminal: 'codex login',
-    install: 'npm install -g @openai/codex'
-  },
-  antigravity: {
-    signIn: 'Sign in with your Google account.',
-    terminal: 'agy',
-    install: 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
-  }
+const AGENT_COPY: Record<AgentProvider, { signIn: string }> = {
+  claude: { signIn: 'Sign in with a Claude Pro/Max plan or API credits.' },
+  codex: { signIn: 'Sign in with a ChatGPT Plus/Pro plan or an API key.' },
+  antigravity: { signIn: 'Sign in with your Google account.' }
 }
 
 interface SettingsProps {
@@ -501,14 +489,42 @@ function AgentsPanel({
   }, [setList])
   const fixHint = (a: Account): string =>
     a.kind === 'login'
-      ? a.provider === 'claude'
-        ? 'To sign in again, run `claude auth login` in Terminal.'
-        : a.provider === 'antigravity'
-          ? 'To sign in again, run `agy` in Terminal.'
-          : 'To sign in again, run `codex login` in Terminal.'
+      ? 'Use Sign in on the agent above.'
       : a.kind === 'token'
         ? 'Choose Sign in fully below, or make a new token with `claude setup-token` and add it again.'
         : 'Remove it and add it again to sign in afresh.'
+  /** Install or sign in, here, with progress in place and a Retry on failure. */
+  const [working, setWorking] = useState<{ provider: AgentProvider; line: string } | null>(null)
+  const [workError, setWorkError] = useState<{ provider: AgentProvider; message: string } | null>(
+    null
+  )
+  const installOrSignIn = async (p: AgentProvider, installed: boolean): Promise<void> => {
+    setWorkError(null)
+    try {
+      if (!installed) {
+        setWorking({ provider: p, line: 'Downloading…' })
+        const res = await window.cove.installAgent(p, (line) => {
+          const last = line.trim().split('\n').filter(Boolean).pop()
+          if (last) setWorking({ provider: p, line: `Installing… ${last.slice(0, 80)}` })
+        })
+        if (!res.ok) {
+          setWorkError({ provider: p, message: res.error || 'The install did not finish.' })
+          return
+        }
+      }
+      setWorking({ provider: p, line: 'Waiting for you to sign in…' })
+      const res = await window.cove.signInAgent(p)
+      if (!res.ok && !res.cancelled) setWorkError({ provider: p, message: res.error })
+    } catch (e) {
+      setWorkError({
+        provider: p,
+        message: e instanceof Error ? e.message : 'Something went wrong.'
+      })
+    } finally {
+      setWorking(null)
+      recheckAll()
+    }
+  }
   const startAdd = (p: AgentProvider): void => {
     setAdding(p)
     setName('')
@@ -633,8 +649,27 @@ function AgentsPanel({
               </span>
             </div>
             {!pending && !status?.installed && (
-              <div className="settings-agent-detail">
-                Not found on your PATH. Install it with <code>{copy.install}</code>
+              <>
+                <div className="settings-agent-detail">
+                  Not installed. Superagent installs it for you, then signs you in.
+                </div>
+                <div className="settings-agent-actions">
+                  <button
+                    className="settings-agent-btn"
+                    onClick={() => void installOrSignIn(p, false)}
+                    disabled={!!working}
+                  >
+                    {workError?.provider === p ? 'Retry' : 'Install'}
+                  </button>
+                  {working?.provider === p && (
+                    <span className="settings-agent-hint">{working.line}</span>
+                  )}
+                </div>
+              </>
+            )}
+            {workError?.provider === p && (
+              <div role="alert" className="settings-agent-detail">
+                {workError.message}
               </div>
             )}
             {status?.installed && !status.loggedIn && (
@@ -643,11 +678,10 @@ function AgentsPanel({
                 <div className="settings-agent-actions">
                   <button
                     className="settings-agent-btn"
-                    onClick={() => {
-                      window.cove.openAgentLogin(p)
-                    }}
+                    onClick={() => void installOrSignIn(p, true)}
+                    disabled={!!working}
                   >
-                    Sign in
+                    {workError?.provider === p ? 'Retry' : 'Sign in'}
                   </button>
                   <button
                     className="settings-agent-btn ghost"
@@ -656,9 +690,9 @@ function AgentsPanel({
                   >
                     Re-check
                   </button>
-                  <span className="settings-agent-hint">
-                    Opens Terminal running <code>{copy.terminal}</code>.
-                  </span>
+                  {working?.provider === p && (
+                    <span className="settings-agent-hint">{working.line}</span>
+                  )}
                 </div>
               </>
             )}
@@ -2523,7 +2557,9 @@ export function Settings({
                     className="settings-select"
                     aria-label="Overlay colour"
                     value={computer.overlayColor ?? 'blue'}
-                    onChange={(e) => void window.cove.setComputerOverlayColor(e.target.value).then(setComputer)}
+                    onChange={(e) =>
+                      void window.cove.setComputerOverlayColor(e.target.value).then(setComputer)
+                    }
                   >
                     <option value="blue">Blue</option>
                     <option value="green">Green</option>
@@ -2896,7 +2932,9 @@ export function Settings({
                   {diskClean.free != null && diskClean.total
                     ? ` · ${fmtBytes(diskClean.free)} free of ${fmtBytes(diskClean.total)} (${Math.round((diskClean.free / diskClean.total) * 100)}%)`
                     : ''}
-                  {diskClean.totalFreed ? ` · ${fmtBytes(diskClean.totalFreed)} freed in total` : ''}
+                  {diskClean.totalFreed
+                    ? ` · ${fmtBytes(diskClean.totalFreed)} freed in total`
+                    : ''}
                   {diskCleanMsg ? ` ${diskCleanMsg}` : ''}
                 </span>
                 <button

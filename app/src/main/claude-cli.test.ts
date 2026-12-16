@@ -1,8 +1,8 @@
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loginShellExec, loginShellExecAsync } from './claude-cli'
+import { findBinary, loginShellExec, loginShellExecAsync } from './claude-cli'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -42,5 +42,19 @@ describe('login shell command execution', () => {
     expect(loginShellExec(command, 8000, true)).toBe('signed-in')
     expect(await loginShellExecAsync(command)).toBe('')
     expect(await loginShellExecAsync(command, 8000, true)).toBe('signed-in')
+  })
+})
+
+describe('findBinary on a fresh Mac', () => {
+  it('finds a CLI in ~/.local/bin although that folder is not on any PATH', () => {
+    if (process.platform === 'win32') return
+    const home = mkdtempSync(join(tmpdir(), 'agent-home-'))
+    dirs.push(home)
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true })
+    const bin = join(home, '.local', 'bin', 'sa-fresh-cli')
+    writeFileSync(bin, '#!/bin/sh\necho 1.0.0\n')
+    chmodSync(bin, 0o755)
+    vi.stubEnv('HOME', home)
+    expect(findBinary('sa-fresh-cli')).toBe(bin)
   })
 })

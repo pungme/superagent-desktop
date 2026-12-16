@@ -66,7 +66,7 @@ test('setup explains missing agents and asks separately before installing and si
     await expect(page.locator('.onboarding a[href]')).toHaveCount(0)
 
     // A sign-in that fails says why, on that agent's row only, and the row
-    // now offers Sign in: the install is done.
+    // now offers Retry: the install is done.
     const claude = rows.nth(0)
     await claude.getByRole('button', { name: 'Install', exact: true }).click()
     const approval = page.getByRole('region', { name: 'Approve agent setup' })
@@ -84,13 +84,13 @@ test('setup explains missing agents and asks separately before installing and si
     await approval.getByRole('button', { name: 'Allow sign-in', exact: true }).click()
     await expect(claude.getByRole('alert')).toContainText('That account has no plan.')
     await expect(rows.nth(1).getByRole('alert')).toHaveCount(0)
-    await expect(claude.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+    await expect(claude.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
 
     // Then it works: connected, and Continue opens up.
     await app.evaluate(() => {
       ;(globalThis as unknown as { sa: { refuse: boolean } }).sa.refuse = false
     })
-    await claude.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await claude.getByRole('button', { name: 'Retry', exact: true }).click()
     await approval.getByRole('button', { name: 'Allow sign-in', exact: true }).click()
     await expect(claude).toContainText('Connected')
     await expect(claude.getByRole('alert')).toHaveCount(0)

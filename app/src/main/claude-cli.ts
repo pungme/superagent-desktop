@@ -1,5 +1,6 @@
 import { execFileSync, execFile } from 'child_process'
-import { existsSync } from 'fs'
+import { accessSync, constants, existsSync } from 'fs'
+import { homedir } from 'os'
 import type { AgentProvider } from '../shared/agent-provider'
 import { withGitBash } from './git-bash'
 import {
@@ -7,6 +8,7 @@ import {
   joinPath,
   nativeBehindShim,
   pickWindowsBinary,
+  posixCliDirs,
   shellCall,
   windowsBinaryCandidates
 } from './platform-shell'
@@ -69,6 +71,20 @@ export function loginShellExecAsync(
 export function findBinary(name: string): string {
   const cached = cachedPaths.get(name)
   if (cached) return cached
+  // Mac/Linux: the installers' own folders first. ~/.local/bin is not on a fresh
+  // Mac's PATH, so a shell lookup alone calls a finished install "not found".
+  if (process.platform !== 'win32') {
+    for (const dir of posixCliDirs(process.env.HOME || homedir())) {
+      const file = `${dir}/${name}`
+      try {
+        accessSync(file, constants.X_OK)
+        cachedPaths.set(name, file)
+        return file
+      } catch {
+        // not here
+      }
+    }
+  }
   try {
     const out = loginShellExec(`command -v ${name}`)
     // `where` (Windows) lists every match, the .cmd shim and the bare script both.

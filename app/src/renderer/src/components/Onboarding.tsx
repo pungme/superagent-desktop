@@ -116,6 +116,8 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
   const [approval, setApproval] = useState<AgentProvider | null>(null)
   const [failed, setFailed] = useState<{ provider: AgentProvider; message: string } | null>(null)
   const setProvider = useStore((s) => s.setProvider)
+  // Once Claude Code is in: let the person's own Terminal find it too (asked, never done silently).
+  const [pathOffer, setPathOffer] = useState(false)
 
   const check = async (): Promise<EnvStatus | null> => {
     setChecking(true)
@@ -149,9 +151,11 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
         }
         status = (await check())?.[provider]
         if (!status?.installed) {
-          setFailed({ provider, message: 'Installed, but Superagent cannot find it yet.' })
+          setFailed({ provider, message: 'The install finished but Superagent cannot see it yet.' })
           return
         }
+        if (provider === 'claude')
+          void window.cove.envPathStatus().then((r) => setPathOffer(r.offer))
         // Installing does not authorize a separate sign-in flow.
         return
       }
@@ -377,7 +381,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                     onClick={() => setApproval(provider)}
                     disabled={!!busy || checking || !status}
                   >
-                    {status?.installed ? 'Sign in' : 'Install'}
+                    {error ? 'Retry' : status?.installed ? 'Sign in' : 'Install'}
                   </button>
                 )}
                 {approval === provider && (
@@ -428,13 +432,6 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
                 {error && (
                   <span role="alert" className="onboarding-agent-error">
                     {error}
-                    {!status?.installed && (
-                      <>
-                        {' '}
-                        To install it yourself, run <code>{COPY[provider].manual}</code> and press
-                        Check again.
-                      </>
-                    )}
                   </span>
                 )}
               </div>
@@ -442,6 +439,17 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
           })}
         </div>
 
+        {pathOffer && (
+          <p className="onboarding-foot">
+            Want <code>claude</code> to work in your own Terminal too?{' '}
+            <button
+              className="onboarding-skip"
+              onClick={() => void window.cove.envAddToPath().then(() => setPathOffer(false))}
+            >
+              Add it to Terminal
+            </button>
+          </p>
+        )}
         {checkError && (
           <p role="alert" className="onboarding-install-error">
             {checkError}

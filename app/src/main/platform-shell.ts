@@ -6,7 +6,8 @@
  *
  * Pure (no Electron), so it is unit-tested for both platforms on any machine.
  */
-import { copyFileSync, statSync, symlinkSync as fsSymlinkSync } from 'fs'
+import { copyFileSync, existsSync, statSync, symlinkSync as fsSymlinkSync } from 'fs'
+import { homedir } from 'os'
 import { posix, win32 } from 'path'
 
 export type Platform = NodeJS.Platform
@@ -223,9 +224,32 @@ export async function linkPathAsync(target: string, path: string): Promise<void>
   linkPath(target, path)
 }
 
-/** Puts the CLI folders on this process's own PATH (Windows only). Safe to call again after an install. */
+/**
+ * Where Mac/Linux installers put a CLI. Anthropic's native installer uses
+ * ~/.local/bin, which a fresh Mac's PATH does not include, so a shell lookup
+ * alone reports a successful install as "not found".
+ */
+export function posixCliDirs(home: string): string[] {
+  return [
+    `${home}/.local/bin`,
+    `${home}/.claude/local`,
+    `${home}/.npm-global/bin`,
+    `${home}/.bun/bin`,
+    `${home}/.volta/bin`,
+    '/opt/homebrew/bin',
+    '/usr/local/bin'
+  ]
+}
+
+/** Puts the CLI folders on this process's own PATH. Safe to call again after an install. */
 export function useCliDirs(): void {
-  if (process.platform !== 'win32') return
+  if (process.platform !== 'win32') {
+    const home = process.env.HOME || homedir()
+    const have = (process.env.PATH ?? '').split(':').filter(Boolean)
+    const add = posixCliDirs(home).filter((d) => !have.includes(d) && existsSync(d))
+    if (add.length) process.env.PATH = [...add, ...have].join(':')
+    return
+  }
   const next = withCliDirs(process.env)
   process.env.PATH = next.PATH
   delete (process.env as Record<string, string | undefined>).Path

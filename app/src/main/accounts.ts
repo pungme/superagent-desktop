@@ -241,9 +241,9 @@ interface LoginState {
 }
 const logins: Partial<Record<AgentProvider, LoginState>> = {}
 const SIGN_IN_HINT: Record<AgentProvider, string> = {
-  claude: 'Not signed in — run `claude auth login` in Terminal',
-  codex: 'Not signed in — run `codex login` in Terminal',
-  antigravity: 'Not signed in — run `agy` in Terminal'
+  claude: 'Not signed in',
+  codex: 'Not signed in',
+  antigravity: 'Not signed in'
 }
 
 function filePath(): string {

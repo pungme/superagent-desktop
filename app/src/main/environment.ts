@@ -1,7 +1,9 @@
 import { BrowserWindow, ipcMain, WebContents } from 'electron'
 import { cancelAgentSignIn, signInAgent } from './agent-signin'
 import { spawn } from 'child_process'
-import { loginShellExec, loginShellExecAsync } from './claude-cli'
+import { appendFileSync, readFileSync } from 'fs'
+import { homedir } from 'os'
+import { findBinary, loginShellExec, loginShellExecAsync } from './claude-cli'
 import { installCommand, posixShell, useCliDirs } from './platform-shell'
 import { findGitBash } from './git-bash'
 import { ensureGit, gitLine, gitState, onGitState } from './git-download'
@@ -248,6 +250,28 @@ export async function detectEnvironment(): Promise<EnvStatus> {
  * Antigravity ships a native installer of its own, which puts `agy` in
  * ~/.local/bin the same way.
  */
+const BINARY: Record<AgentProvider, string> = {
+  claude: 'claude',
+  codex: 'codex',
+  antigravity: 'agy'
+}
+const INSTALL_TIMEOUT_MS = 10 * 60_000
+
+/** What a failed install says, in words, never a command to paste. */
+function installFailure(raw: string, code?: number | null): string {
+  const text = raw.trim()
+  if (
+    /could not resolve|couldn't resolve|network|timed out|connection|reset by peer|download failed|offline|ssl/i.test(
+      text
+    )
+  )
+    return 'Superagent could not finish the download. Check your internet connection and try again.'
+  if (/permission denied|operation not permitted/i.test(text))
+    return 'The install was blocked by a folder permission. Try again; if it repeats, restart your Mac first.'
+  const last = text.split('\n').filter(Boolean).slice(-2).join(' ').slice(0, 200)
+  return last || `The install did not finish${code ? ` (code ${code})` : ''}. Try again.`
+}
+
 export function installProvider(
   provider: AgentProvider,
   onLine: (line: string) => void
@@ -271,25 +295,50 @@ export function installProvider(
       }
       const proc = spawn(call.file || posixShell(), call.args, {
         env: process.env,
-        windowsHide: true
+        windowsHide: true,
+        // Nothing to type into: an open pipe nobody closes can stall an installer.
+        stdio: ['ignore', 'pipe', 'pipe']
       })
       let err = ''
+      let settled = false
+      const finish = (r: { ok: boolean; error?: string }): void => {
+        if (settled) return
+        settled = true
+        clearInterval(beat)
+        clearTimeout(limit)
+        resolve(r)
+      }
+      // The installers say nothing while their download runs: say how long it has
+      // been, and never wait forever on a connection that dropped.
+      const startedAt = Date.now()
+      const beat = setInterval(
+        () => onLine(`Downloading… ${Math.round((Date.now() - startedAt) / 1000)}s`),
+        5000
+      )
+      const limit = setTimeout(() => {
+        err += 'connection timed out'
+        proc.kill('SIGKILL')
+      }, INSTALL_TIMEOUT_MS)
       proc.stdout.on('data', (d) => onLine(d.toString()))
       proc.stderr.on('data', (d) => {
         const t = d.toString()
         err += t
         onLine(t)
       })
-      proc.on('error', (e) => resolve({ ok: false, error: e.message }))
+      proc.on('error', (e) => finish({ ok: false, error: installFailure(e.message) }))
       proc.on('exit', (code) => {
         // Force a fresh probe so the onboarding re-check sees the new binary.
         versionCache = null
-      useCliDirs() // Windows: the new CLI's folder, for the probes that follow
-        resolve(
-          code === 0
-            ? { ok: true }
-            : { ok: false, error: err.slice(-400).trim() || `exited ${code}` }
-        )
+        useCliDirs() // the new CLI's folder (~/.local/bin, npm's), for the probes that follow
+        if (code !== 0) return finish({ ok: false, error: installFailure(err, code) })
+        // Exit 0 is not enough: confirm the program is where the installer says.
+        const bin = findBinary(BINARY[provider])
+        if (bin === BINARY[provider])
+          return finish({
+            ok: false,
+            error: 'The install finished but the program is missing. Try again.'
+          })
+        finish({ ok: true })
       })
     })()
   })
@@ -300,7 +349,52 @@ export function installProvider(
  * a TUI/browser handshake we can't do silently, but this makes it a single click
  * instead of "open your terminal and type this".
  */
+const PATH_MARK = '# Added by Superagent so Terminal finds Claude Code'
+
+/** Offer the ~/.zshrc line only on a Mac whose own Terminal would not find `claude`. */
+async function pathStatus(): Promise<{ offer: boolean }> {
+  if (process.platform !== 'darwin') return { offer: false }
+  const dir = `${process.env.HOME || homedir()}/.local/bin`
+  if (findBinary('claude') !== `${dir}/claude`) return { offer: false }
+  try {
+    if ((await loginShellExecAsync('printf %s "$PATH"')).split(':').includes(dir))
+      return { offer: false }
+  } catch {
+    // unknown: offer
+  }
+  try {
+    if (readFileSync(`${process.env.HOME || homedir()}/.zshrc`, 'utf8').includes(PATH_MARK))
+      return { offer: false }
+  } catch {
+    // no .zshrc yet
+  }
+  return { offer: true }
+}
+
+/** Append the PATH line to ~/.zshrc. Only ever called from the user's own click. */
+function addToZshrc(): { ok: boolean; error?: string } {
+  try {
+    const rc = `${process.env.HOME || homedir()}/.zshrc`
+    let cur = ''
+    try {
+      cur = readFileSync(rc, 'utf8')
+    } catch {
+      // new file
+    }
+    if (cur.includes(PATH_MARK)) return { ok: true }
+    appendFileSync(
+      rc,
+      `${cur && !cur.endsWith('\n') ? '\n' : ''}\n${PATH_MARK}\nexport PATH="$HOME/.local/bin:$PATH"\n`
+    )
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+}
+
 export function registerEnvironmentIpc(): void {
+  ipcMain.handle('env:path-status', () => pathStatus())
+  ipcMain.handle('env:add-to-path', () => addToZshrc())
   ipcMain.handle('env:detect', () => detectEnvironment())
   // Async + cached — the sync variant blocked main for the shell + CLI startup,
   // which is exactly the beat where Settings is opening.
