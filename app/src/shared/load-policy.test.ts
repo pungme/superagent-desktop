@@ -18,7 +18,7 @@ import {
 } from './load-policy'
 
 describe('load policy: the numbers', () => {
-  it('busy at 1.5 × cores, calm below 1 ×, overloaded at 3 ×', () => {
+  it('busy at 1.5 × cores, calm below 1 ×, overloaded at 2 ×', () => {
     expect(LOAD_POLICY.busyRatio).toBe(1.5)
     expect(LOAD_POLICY.calmRatio).toBe(1)
     expect(overBusyLine({ load1: 26.9, cores: 18 })).toBe(false)
@@ -34,9 +34,9 @@ describe('load policy: the numbers', () => {
     expect(defaultSlots(36)).toBe(4)
     expect(slotsFor(2, { load1: 4, cores: 18 }, false)).toBe(Infinity)
     expect(slotsFor(2, { load1: 40, cores: 18 }, false)).toBe(Infinity)
-    expect(slotsFor(2, { load1: 50, cores: 18 }, true)).toBe(2)
+    expect(slotsFor(2, { load1: 30, cores: 18 }, true)).toBe(2)
     expect(slotsFor(2, { load1: 89, cores: 18 }, true)).toBe(1)
-    expect(slotsUnderLoad(1, { load1: 50, cores: 18 }, true)).toBe(1)
+    expect(slotsUnderLoad(1, { load1: 40, cores: 18 }, true)).toBe(1)
   })
 
   it('one Xcode build and one windowed e2e at a time; a typecheck never waits', () => {

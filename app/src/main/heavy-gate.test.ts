@@ -208,7 +208,7 @@ describe('heavy gate: the settings apply live', () => {
       slots: 'auto',
       maxAgents: 12
     }
-    let load = 50 // busy on 18 cores (2.8 ×), not overloaded
+    let load = 30 // busy on 18 cores (1.7 ×), not overloaded
     const gate = createHeavyGate({ slots: () => governorNow(settings, 18, load).slots })
     await gate.acquire(job('a'))
     await gate.acquire(job('b'))
@@ -462,6 +462,19 @@ describe('heavy gate: limits that hold under load (2026-12-01, "6 of 2 in use")'
     await Promise.resolve()
     expect(b).toBe('timeout')
     expect(logs.at(-1)).toMatch(/^b test ran anyway after 600 s/)
+  })
+
+  it('while the Mac is overloaded (2 x cores) a job waits 30 minutes, not 10, before it runs anyway', async () => {
+    const { gate, tick } = gateWith(1, { busy: () => true, overloaded: () => true })
+    await gate.acquire(kjob('a', 'test'))
+    let b = ''
+    void gate.acquire(kjob('b', 'test')).then((v) => (b = v))
+    tick(11 * 60_000)
+    await Promise.resolve()
+    expect(b).toBe('')
+    tick(20 * 60_000)
+    await Promise.resolve()
+    expect(b).not.toBe('') // after 30 minutes (or when a's hold ended): never stuck for ever
   })
 
   it('heavy work under an agent without a slot takes a slot (a render, a script-run Xcode build)', async () => {

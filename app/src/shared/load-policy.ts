@@ -27,7 +27,7 @@ export const LOAD_POLICY = {
   /** …and is calm again only once it falls below this (held spawns start, waiting agents go on). */
   calmRatio: 1,
   /** Over this the Mac is melting down: one heavy job at a time. */
-  overloadRatio: 3,
+  overloadRatio: 2,
   /** Under this the Mac is idle: nothing waits, not even a second Xcode build. */
   idleRatio: 1,
   /** Past a limit, on an idle Mac, one more job starts at most this often (the load lags). */
@@ -39,6 +39,12 @@ export const LOAD_POLICY = {
    * after 2 min and the popover read "6 of 2 in use" at load 55). Still fail-open, never a wedge.
    */
   maxWaitBusyMs: 10 * 60_000,
+  /**
+   * …and this while the Mac is overloaded (2 × cores): 2026-12-16 the load went to 137 on 18 cores (a macOS
+   * Contacts sync storm plus agents' lint runs, a du, a script) and jobs that had waited 10 minutes ran
+   * "anyway" on top of it. Under overload a job waits much longer; it still never wedges for ever.
+   */
+  maxWaitOverloadMs: 30 * 60_000,
   /**
    * Between idle and busy, gated jobs start at most this often: the 1-minute load lags a burst, so
    * five agents starting e2e in the same breath at load 30 had the Mac at 70 before the latch knew.
@@ -295,7 +301,8 @@ export function capKey(job: { kind: string; windowed?: boolean }): string | null
 }
 
 /** How long a job may wait before it runs anyway (fail-open): longer while the Mac is busy. */
-export function maxWaitFor(busy: boolean): number {
+export function maxWaitFor(busy: boolean, overloaded = false): number {
+  if (overloaded) return LOAD_POLICY.maxWaitOverloadMs
   return busy ? LOAD_POLICY.maxWaitBusyMs : LOAD_POLICY.maxWaitMs
 }
 

@@ -48,6 +48,8 @@ export interface GateDeps {
   idle?: () => boolean
   /** The Mac is busy (the load latch): a job waits up to maxWaitBusyMs instead of maxWaitMs. */
   busy?: () => boolean
+  /** The Mac is overloaded (LOAD_POLICY.overloadRatio × cores): nothing runs "anyway" for maxWaitOverloadMs. */
+  overloaded?: () => boolean
   /**
    * Neither idle nor busy: gated jobs start at most one per LOAD_POLICY.warmGapMs, so a burst
    * does not outrun the 1-minute load average.
@@ -190,7 +192,7 @@ export function createHeavyGate(deps: GateDeps): {
     const idleNow = isIdle()
     for (let i = queue.length - 1; i >= 0; i--) {
       const capped = capKeys(queue[i].job).length > 0
-      const maxWait = maxWaitFor(busyNow || (capped && !idleNow))
+      const maxWait = maxWaitFor(busyNow || (capped && !idleNow), safe(deps.overloaded, false))
       if (t - queue[i].job.since >= maxWait) {
         const [late] = queue.splice(i, 1)
         start(late.job, t, true)

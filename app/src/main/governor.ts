@@ -13,7 +13,7 @@ import {
   type MacLoad
 } from '../shared/heavy-jobs'
 import { createHeavyGate } from './heavy-gate'
-import { LOAD_POLICY, isIdle, isUngated } from '../shared/load-policy'
+import { LOAD_POLICY, isIdle, isOverloaded, isUngated } from '../shared/load-policy'
 import { untrackedHeavy, type PsRow } from '../shared/untracked-heavy'
 
 /**
@@ -116,6 +116,10 @@ export const gate = createHeavyGate({
   // An idle Mac (load under 1 × cores) lets queued jobs in past the slots.
   idle: () => isIdle(loadSample()),
   busy: () => now().holdBack,
+  overloaded: () => {
+    const l = loadSample()
+    return !!l.busy && isOverloaded(l)
+  },
   // Between idle and busy: paced starts (load-policy warmGapMs). Not when "Hold back" is off.
   warm: () => settings.holdBack && !isIdle(loadSample()) && !now().holdBack,
   untracked: () => (settings.holdBack ? untrackedNow() : []),

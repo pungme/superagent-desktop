@@ -134,7 +134,7 @@ describe('the two switches', () => {
     expect(DEFAULT_GOVERNOR.maxAgents).toBe(12)
     expect(governorNow(DEFAULT_GOVERNOR, 18, 4)).toEqual({ slots: Infinity, holdBack: false })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 20)).toEqual({ slots: Infinity, holdBack: false })
-    expect(governorNow(DEFAULT_GOVERNOR, 18, 50)).toEqual({ slots: 2, holdBack: true })
+    expect(governorNow(DEFAULT_GOVERNOR, 18, 30)).toEqual({ slots: 2, holdBack: true })
     expect(governorNow(DEFAULT_GOVERNOR, 18, 238)).toEqual({ slots: 1, holdBack: true })
     // The latch says busy on the way down from a peak.
     expect(governorNow(DEFAULT_GOVERNOR, 18, 35, true)).toEqual({ slots: 2, holdBack: true })
@@ -150,6 +150,6 @@ describe('the two switches', () => {
     const { governorNow } = await import('./heavy-jobs')
     expect(governorNow({ holdBack: true, slots: 'none', maxAgents: 12 }, 18, 238).slots).toBe(Infinity)
     expect(governorNow({ holdBack: true, slots: 3, maxAgents: 12 }, 18, 4).slots).toBe(Infinity)
-    expect(governorNow({ holdBack: true, slots: 3, maxAgents: 12 }, 18, 50).slots).toBe(3)
+    expect(governorNow({ holdBack: true, slots: 3, maxAgents: 12 }, 18, 30).slots).toBe(3)
   })
 })
