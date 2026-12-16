@@ -46,6 +46,7 @@ import { endsOnQuestion } from './ask-block'
 import { NO_SELF_ANSWER_RULE } from './awaits-person'
 import { parseVerdict } from './conductor-review'
 import { isNotFinishedNote, NOT_FINISHED } from './close-guard'
+import { pollStillWhy, pollWhy, type Poll } from './bg-poll'
 
 export interface ReplyJudgement {
   state: ReplyState
@@ -503,6 +504,12 @@ export interface StateInput {
    * Waiting): that is Working, not a wait.
    */
   subAgents?: number
+  /**
+   * Of `background`, the tasks that only wait on something outside: a timed poll of Apple's
+   * review, a CI watch (shared/bg-poll.ts). No work of its own runs in them, so they make the card
+   * Waiting with their reason, never Working, and never undo a Done mark (2026-12-16, WD-549).
+   */
+  polls?: Poll[]
   /** Conductor is about to look at its idle turn and may send it on (or just did). */
   keeperPending?: boolean
   /**
@@ -574,6 +581,24 @@ export function isActive(i: {
 export const notOnMain = (offMain?: string): string =>
   offMain ? `not on main yet: ${offMain}` : 'not on main yet'
 
+/**
+ * Is its own work running, beyond polls that only wait on something outside? What makes a card
+ * Working. `isActive` (anything at all alive) still decides sleeping, closing and the honest-Done
+ * check: a poll must not be stopped or called finished.
+ */
+export function isWorking(i: {
+  generating: boolean
+  subAgents?: number
+  background?: number
+  polls?: unknown[]
+}): boolean {
+  return (
+    i.generating ||
+    (i.subAgents ?? 0) > 0 ||
+    (i.background ?? 0) - (i.subAgents ?? 0) - (i.polls?.length ?? 0) > 0
+  )
+}
+
 export function agentStatus(i: StateInput): AgentStatus {
   const saved = i.saved?.state
   const savedWhy = i.saved?.why || undefined
@@ -582,9 +607,13 @@ export function agentStatus(i: StateInput): AgentStatus {
   if (i.signIn && !i.generating) return { state: 'needs-you', why: 'sign in' }
   if (i.generating) return { state: 'working' }
   if (i.resuming) return { state: 'working', why: 'resuming' }
-  // A hand mark controls idle work; it cannot contradict actual activity.
-  const hand = !isActive(i) ? handStatus(i) : null
-  if (hand) return hand
+  const working = isWorking(i)
+  const polls = !working ? (i.polls ?? []) : []
+  // A hand mark controls idle work; it cannot contradict actual activity. A poll is not activity:
+  // a Done mark stays Done and says the check goes on.
+  const hand = !working ? handStatus(i) : null
+  if (hand)
+    return hand.state === 'done' && polls.length ? { ...hand, why: pollStillWhy(polls) } : hand
   // `ask` is an open ask block: its choices are on the card. Nothing else asks the person.
   if (i.ask)
     return {
@@ -592,14 +621,18 @@ export function agentStatus(i: StateInput): AgentStatus {
       why: saved === 'needs-you' && savedWhy ? savedWhy : 'asks you to choose'
     }
   // Its turn is over but its sub-agents are mid-task: the work goes on, the card says so.
-  if (isActive(i))
+  if (working) {
+    const tasks = i.background - (i.polls?.length ?? 0)
     return {
       state: 'working',
       why:
         (i.subAgents ?? 0) > 0
           ? `${i.subAgents} sub-agent${i.subAgents === 1 ? '' : 's'} running`
-          : `${i.background} background task${i.background === 1 ? '' : 's'} running`
+          : `${tasks} background task${tasks === 1 ? '' : 's'} running`
     }
+  }
+  // Only a timed poll runs: it waits on Apple, CI, a deploy. Waiting, with that in plain words.
+  if (polls.length) return { state: 'waiting', why: pollWhy(polls) }
   const s0 = agentStatusQuiet(i, saved, savedWhy)
   // Waiting is for a real wait. A turn that ended with nothing pending (no status, "Access" with no
   // ask block, a stop) is Stopped, with its reason (rules v10).

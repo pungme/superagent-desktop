@@ -14,6 +14,7 @@ import {
 import { noteConductorSend } from './browser-ask'
 import { spawnCopyPlan } from '../shared/copy-plan'
 import { type RunningItem } from '../shared/running-mini'
+import { type Poll } from '../shared/bg-poll'
 import {
   pickLead,
   stripAgents,
@@ -295,6 +296,7 @@ import {
   type ReplyState,
   legacyStatus,
   isActive,
+  isWorking,
   STATE_RULES_VERSION,
   STATUS_LINE_RULE,
   ASK_RULE,
@@ -415,12 +417,16 @@ let backgroundOf: (chatId: string) => number = () => 0
 export function setBackgroundProbe(
   fn: (chatId: string) => number,
   subAgents?: (chatId: string) => number,
-  running?: (chatId: string) => RunningItem[]
+  running?: (chatId: string) => RunningItem[],
+  polls?: (chatId: string) => Poll[]
 ): void {
   backgroundOf = fn
   if (subAgents) subAgentsOf = subAgents
   if (running) runningOf = running
+  if (polls) pollsOf = polls
 }
+/** Of the live tasks, the timed polls that only wait on something outside (shared/bg-poll.ts). */
+let pollsOf: (chatId: string) => Poll[] = () => []
 /** The same live work by name: the cards' mini "running" row (shared/running-mini.ts). */
 let runningOf: (chatId: string) => RunningItem[] = () => []
 /** Of those, the sub-agents: while they run the agent is Working, though its own turn ended. */
@@ -431,6 +437,19 @@ let subAgentsOf: (chatId: string) => number = () => 0
  */
 export function activeNow(chatId: string): boolean {
   return isActive({ generating: isGenerating(chatId), subAgents: subAgentsOf(chatId), background: backgroundOf(chatId) })
+}
+
+/**
+ * Is its own work running (`isWorking`): like `activeNow`, but a timed poll that only waits on
+ * something outside does not count. What "Working" and the capacity count mean.
+ */
+export function workingNow(chatId: string): boolean {
+  return isWorking({
+    generating: isGenerating(chatId),
+    subAgents: subAgentsOf(chatId),
+    background: backgroundOf(chatId),
+    polls: pollsOf(chatId)
+  })
 }
 
 /**
@@ -533,6 +552,7 @@ function statusOfRow(
     generating,
     background,
     subAgents: closed || generating ? 0 : Math.min(background, subAgentsOf(r.chatId)),
+    polls: closed || generating ? [] : pollsOf(r.chatId),
     keeperPending: !closed && !generating && keeperPending(r.chatId),
     resuming: !closed && !generating && restartPending(r.chatId),
     keepNote: r.keepNote,
@@ -4015,7 +4035,7 @@ function heldWhy(chatId: string): { queuedWhy?: string; queuedShort?: string } {
 /** Agents of this project working now (not closed, mid-turn): the person's ceiling and the Mac's room apply (conductor-load roomNow). */
 function activeAgents(workspaceId: string): number {
   try {
-    return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && activeNow(r.chatId)).length
+    return listSessions(getDb(), workspaceId).filter((r) => r.closedAt == null && workingNow(r.chatId)).length
   } catch {
     return 0
   }

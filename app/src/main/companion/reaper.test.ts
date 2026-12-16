@@ -16,7 +16,7 @@ vi.mock('../agent', async () => {
   }
 })
 
-const { startReaper, subAgentsOfChat, runningOfChat, _resetReaperForTests } = await import('./reaper')
+const { startReaper, subAgentsOfChat, runningOfChat, pollsOfChat, _resetReaperForTests } = await import('./reaper')
 
 describe('the reaper for chats the phone started', () => {
   beforeEach(() => {
@@ -217,5 +217,43 @@ describe('what runs, by name (the cards\' mini running row)', () => {
     expect(runningOfChat('c1').map((r) => r.id)).toEqual(['t1'])
     h.bus.emit('exit', { id: 'p', chatId: 'c1' })
     expect(runningOfChat('c1')).toEqual([])
+  })
+})
+
+describe('timed polls (WD-549, 2026-12-16)', () => {
+  beforeEach(() => {
+    _resetReaperForTests()
+    h.sessions.length = 0
+  })
+
+  it('pairs a background Bash with its command and calls a 20-minute loop a poll, through a replacing list', () => {
+    startReaper()
+    h.sessions.push({ id: 'p', owned: true, chatId: 'c1' })
+    const emit = (event: Record<string, unknown>): boolean => h.bus.emit('event', { id: 'p', chatId: 'c1', event })
+    emit({
+      type: 'assistant',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'tu9',
+            name: 'Bash',
+            input: { command: 'for i in 1 2 3; do sleep 1200; python3 poll.py; done', run_in_background: true }
+          },
+          { type: 'tool_use', id: 'tu10', name: 'Bash', input: { command: 'npm run build', run_in_background: true } }
+        ]
+      }
+    })
+    emit({ type: 'system', subtype: 'task_started', task_id: 'b1', tool_use_id: 'tu9', task_type: 'local_bash', description: 'Poll iOS review state' })
+    emit({ type: 'system', subtype: 'task_started', task_id: 'b2', tool_use_id: 'tu10', task_type: 'local_bash', description: 'Build' })
+    expect(pollsOfChat('c1')).toEqual([{ on: 'Apple review', every: 'every 20 min' }])
+    emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'Poll iOS review state' }]
+    })
+    expect(pollsOfChat('c1')).toEqual([{ on: 'Apple review', every: 'every 20 min' }])
+    emit({ type: 'system', subtype: 'task_notification', task_id: 'b1' })
+    expect(pollsOfChat('c1')).toEqual([])
   })
 })

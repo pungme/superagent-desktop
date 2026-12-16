@@ -25,6 +25,8 @@ export interface TrackedLive {
   kind?: string
   tool?: string
   description?: string
+  /** The Bash / Monitor command, when the reaper saw the call (shared/bg-poll.ts). */
+  command?: string
   startedAt?: number
 }
 

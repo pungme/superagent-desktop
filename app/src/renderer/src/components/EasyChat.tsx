@@ -101,6 +101,7 @@ import {
   type BgKind,
   type LiveTask
 } from '../../../shared/bg-tasks'
+import { pollOf, type Poll } from '../../../shared/bg-poll'
 import { useArrivingText } from '../lib/use-arriving-text'
 import { quietRuns } from '../lib/quiet-rounds'
 import { AUTO_RESTART_WINDOW_MS, CARRY_ON_NUDGE, shouldAutoRestart } from '../lib/auto-restart'
@@ -5873,7 +5874,8 @@ export const EasyChat = memo(function EasyChat({
     ask: false,
     generating,
     background: bgTasks.length + bgAgents,
-    subAgents: bgAgents
+    subAgents: bgAgents,
+    polls: bgTasks.map((t) => pollOf({ description: t.description, command: t.command })).filter((p): p is Poll => !!p)
   })
   const visibleStatus =
     publishedStatus === undefined

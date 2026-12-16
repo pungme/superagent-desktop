@@ -2,6 +2,7 @@ import { agentBus, listSessions, stopAgent } from '../agent'
 import { isGenerating, logBus } from './log'
 import { isActive } from '../../shared/conductor-state'
 import { type LiveTask } from '../../shared/bg-tasks'
+import { pollOf, type Poll } from '../../shared/bg-poll'
 import {
   orderRunning,
   runningItem,
@@ -32,6 +33,27 @@ const lastActivity = new Map<string, number>()
 // list must remove the same child, even when no further parent output arrives.
 const liveTasks = new Map<string, Map<string, TrackedLive>>()
 const taskAliases = new Map<string, Map<string, string>>()
+/**
+ * The command of each Bash / Monitor call, by tool_use id, per session (the newest 64): a task's
+ * system events carry only its description, and whether it is a timed poll (shared/bg-poll.ts)
+ * needs the command too.
+ */
+const toolCommands = new Map<string, Map<string, string>>()
+const COMMANDS_KEPT = 64
+
+function rememberCommands(id: string, event: Record<string, unknown>): void {
+  const content = (event.message as { content?: unknown } | undefined)?.content
+  if (!Array.isArray(content)) return
+  for (const b of content as { type?: string; id?: string; name?: string; input?: unknown }[]) {
+    if (b?.type !== 'tool_use' || !b.id || (b.name !== 'Bash' && b.name !== 'Monitor')) continue
+    const i = (b.input ?? {}) as { command?: unknown }
+    if (typeof i.command !== 'string') continue
+    const m = toolCommands.get(id) ?? new Map<string, string>()
+    m.set(b.id, i.command.slice(0, 4000))
+    while (m.size > COMMANDS_KEPT) m.delete(m.keys().next().value as string)
+    toolCommands.set(id, m)
+  }
+}
 let timer: ReturnType<typeof setInterval> | null = null
 
 let tracking = false
@@ -45,7 +67,9 @@ export function trackBackground(): void {
   agentBus.on(
     'event',
     ({ id, chatId, event }: { id: string; chatId?: string; event?: Record<string, unknown> }) => {
-      if (!event || event.type !== 'system') return
+      if (!event) return
+      if (event.type === 'assistant') return rememberCommands(id, event)
+      if (event.type !== 'system') return
       const tasks = liveTasks.get(id) ?? new Map<string, TrackedLive>()
       const aliases = taskAliases.get(id) ?? new Map<string, string>()
       const task = typeof event.task_id === 'string' ? event.task_id : undefined
@@ -63,6 +87,7 @@ export function trackBackground(): void {
             kind: t.task_type ?? was?.kind,
             tool: was?.tool,
             description: t.description || was?.description,
+            ...(was?.command ? { command: was.command } : {}),
             startedAt: was?.startedAt ?? Date.now()
           })
         }
@@ -70,10 +95,12 @@ export function trackBackground(): void {
         const key = task ?? tool!
         if (tool) aliases.set(tool, key)
         const was = tasks.get(key)
+        const command = (tool && toolCommands.get(id)?.get(tool)) || was?.command
         tasks.set(key, {
           kind: String(event.task_type ?? ''),
           tool,
           description: desc || was?.description,
+          ...(command ? { command } : {}),
           startedAt: was?.startedAt ?? Date.now()
         })
       } else if (event.subtype === 'task_notification' && (task || tool)) {
@@ -89,6 +116,7 @@ export function trackBackground(): void {
   agentBus.on('exit', ({ id, chatId }: { id: string; chatId?: string }) => {
     liveTasks.delete(id)
     taskAliases.delete(id)
+    toolCommands.delete(id)
     if (chatId) logBus.emit('busy', { chatId })
   })
 }
@@ -246,6 +274,21 @@ export function runningOfChat(chatId: string): RunningItem[] {
   return orderRunning(out)
 }
 
+/**
+ * The live tasks of this chat's agent that only wait on something outside (a timed poll, a CI
+ * watch): the card shows Waiting for them, not Working (shared/bg-poll.ts).
+ */
+export function pollsOfChat(chatId: string): Poll[] {
+  const out: Poll[] = []
+  for (const s of listSessions())
+    if (s.chatId === chatId)
+      for (const t of liveTasks.get(s.id)?.values() ?? []) {
+        const p = pollOf(t)
+        if (p) out.push(p)
+      }
+  return out
+}
+
 /** Anything of this chat's agent running (turn or sub-agents): shared/conductor-state.ts `isActive`. */
 export function isChatActive(chatId: string): boolean {
   return isActive({
@@ -264,6 +307,7 @@ export function _resetReaperForTests(): void {
   lastActivity.clear()
   sleptIds.clear()
   liveTasks.clear()
+  toolCommands.clear()
   probes = {
     setting: () => null,
     approval: () => false,
