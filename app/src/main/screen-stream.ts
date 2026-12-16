@@ -65,6 +65,8 @@ export class ScreenStream {
   private pendingFrame: Extract<Event, { ev: 'frame' }> | null = null
   private frameWaiters: ((f: StreamFrame | null) => void)[] = []
   private last = -1
+  /** The last few changes as they came (time, rectangles, counted or ignored), for a diagnosis. */
+  readonly recent: { t: number; rects: number[][]; counted: boolean }[] = []
   /** The exclusion asked for has been applied (true with nothing to exclude). */
   private excludedOk: boolean
   private excludeWanted: string
@@ -75,9 +77,9 @@ export class ScreenStream {
   /** Why it stopped, for the log and the Settings check. */
   why: string | null = null
   /**
-   * Changes to leave out of `lastChange`: ones wholly inside Superagent's own
-   * windows (its chats stream and animate all the time, and computer use never
-   * acts there). The rectangle is in stream pixels.
+   * Changes to leave out of `lastChange` (a bench's own filter). Superagent's own
+   * windows are already left out by the helper, by the window on top where the
+   * change is. The rectangle is in stream pixels.
    */
   ignore: ((rect: number[]) => boolean) | null = null
 
@@ -126,6 +128,7 @@ export class ScreenStream {
           if (e.ev === 'ready') {
             this.ready = true
             if (this.excludeWanted) this.sendExclude()
+            if (this.ownPids) this.send(`own ${this.ownPids}`)
             done(true)
           } else if (e.ev === 'error') {
             this.why = e.why
@@ -153,6 +156,21 @@ export class ScreenStream {
       }, this.opts.startTimeoutMs ?? 3000)
       t.unref?.()
     })
+  }
+
+  private ownPids = ''
+  /**
+   * More processes whose windows count as Superagent's own: changes on top of
+   * them are not reported (the helper's parent always is).
+   */
+  own(pids: number[]): void {
+    this.ownPids = pids.join(',')
+    if (this.ready) this.send(`own ${this.ownPids}`)
+  }
+
+  /** The helper's process id, for a test that pauses it. */
+  get pid(): number | undefined {
+    return this.child?.pid
   }
 
   /** Streaming, and every window asked to be left out is out. */
@@ -271,6 +289,8 @@ export class ScreenStream {
           skip = false
         }
         if (!skip && typeof e.t === 'number' && e.t > this.last) this.last = e.t
+        this.recent.push({ t: e.t, rects, counted: !skip })
+        if (this.recent.length > 40) this.recent.shift()
       } else if (e.ev === 'excluded') {
         // Only the answer to the newest request: an older one's may not cover the windows now asked for.
         if (e.gen === this.excludeGen) {

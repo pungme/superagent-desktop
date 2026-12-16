@@ -665,7 +665,9 @@ let streamIdle: ReturnType<typeof setTimeout> | null = null
 let streamWhy: string | null = 'not started'
 /** Superagent's own windows to leave out of frames (the dot), handed in by index.ts. */
 let streamExclusions: () => number[] = () => []
+let realExclusions = streamExclusions
 export function setStreamExclusions(fn: () => number[]): void {
+  realExclusions = fn
   streamExclusions = fn
 }
 
@@ -720,7 +722,6 @@ function streamFor(displayId: number, size: { width: number; height: number }): 
     return null
   }
   const next = new ScreenStream({ bin, displayId, ...size, exclude: streamExclusions() })
-  next.ignore = ownWindowsOnly(displayId, size)
   liveStream = next
   streamStarting = next.start().then((ok) => {
     streamStarting = null
@@ -730,32 +731,6 @@ function streamFor(displayId: number, size: { width: number; height: number }): 
     return ok
   })
   return null
-}
-
-/**
- * Whether a change the stream saw (a rectangle in its pixels) lies wholly inside
- * Superagent's own windows: its chats stream and animate all the time, and
- * computer use never acts there, so such a change says nothing about the app
- * an action went to. Measured against the windows as they are when it arrives.
- */
-function ownWindowsOnly(
-  displayId: number,
-  size: { width: number; height: number }
-): (rect: number[]) => boolean {
-  return (rect) => {
-    const d = screen.getAllDisplays().find((x) => x.id === displayId)
-    if (!d || rect.length < 4) return false
-    const k = d.bounds.width / size.width
-    const x = d.bounds.x + rect[0] * k
-    const y = d.bounds.y + rect[1] * k
-    const r = x + rect[2] * k
-    const b = y + rect[3] * k
-    return BrowserWindow.getAllWindows().some((w) => {
-      if (w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false
-      const o = w.getBounds()
-      return x >= o.x && y >= o.y && r <= o.x + o.width && b <= o.y + o.height
-    })
-  }
 }
 
 export function stopLiveStream(): void {
@@ -769,6 +744,44 @@ export function stopLiveStream(): void {
 /** For the Settings check and a test: whether looks come from the live stream, or why not. */
 export function liveStreamState(): { on: boolean; why: string | null } {
   return { on: !!liveStream?.running, why: liveStream?.running ? null : streamWhy }
+}
+
+/**
+ * For the real-app spec of the stream only (e2e/computer-stream-real.spec.ts):
+ * a test build (unpackaged), its own data folder and COVE_E2E_STREAM=1. Never in
+ * a packaged app, where harden.ts strips the variable as well.
+ */
+export function installStreamTestHook(): void {
+  if (app.isPackaged || !process.env.COVE_USER_DATA || process.env.COVE_E2E_STREAM !== '1') return
+  ;(globalThis as Record<string, unknown>).__coveStreamTest = {
+    grant: (owner: string) => grantConsent(owner),
+    look: async (owner: string) => {
+      const t = Date.now()
+      const s = await takeScreenshot(owner)
+      return { ms: Date.now() - t, via: lastVia, hidden: s.hidden, jpeg: s.jpeg.toString('base64') }
+    },
+    arm: (owner: string) => armSettle(owner),
+    settle: (owner: string, kind: PauseKind) => settleAfterAction(owner, kind),
+    state: () => liveStreamState(),
+    helperPid: () => liveStream?.pid ?? null,
+    // Off: the dot is no longer left out (to show what the exclusion does); on: as the app has it.
+    // Windows of these processes count as Superagent's own (the person's running copy, in a test).
+    own: (pids: number[]) => liveStream?.own(pids),
+    exclusions: (on: boolean) => {
+      streamExclusions = on ? realExclusions : () => []
+    },
+    dotIds: () => realExclusions(),
+    diag: () => ({
+      lastChange: liveStream?.lastChange() ?? null,
+      recent: liveStream?.recent.slice(-25) ?? [],
+      running: !!liveStream?.running,
+      windows: BrowserWindow.getAllWindows().map((w) => ({
+        visible: w.isVisible(),
+        bounds: w.getBounds(),
+        url: w.webContents.getURL().slice(-12)
+      }))
+    })
+  }
 }
 
 /** The last screenshot of each conversation: what its points are measured on. */
