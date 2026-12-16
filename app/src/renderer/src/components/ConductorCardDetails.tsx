@@ -1,4 +1,5 @@
 import type { ConductorSession } from '../../../shared/conductor'
+import { withoutWaitKind } from '../../../shared/conductor-state'
 import { freedLine } from '../../../shared/agent-leftovers'
 import { sameText, since, slotWords, type AgentDetails } from '../../../shared/agent-card'
 import { stepLabel } from '../dot/dot-state'
@@ -28,7 +29,7 @@ export function CardDetails({
   now?: number
 }): React.JSX.Element {
   const waitingSlot = s.slot?.state === 'waiting' ? s.slot : undefined
-  const waitWhy = !waitingSlot && s.state === 'waiting' && s.stateWhy ? s.stateWhy : ''
+  const waitWhy = !waitingSlot && s.state === 'waiting' && s.stateWhy ? withoutWaitKind(s.stateWhy) : ''
   const bg = Math.max(what.length, d?.background ?? 0)
   const commits = d?.commits ?? []
   const steps = (d?.steps ?? []).filter((st) => st.tool || !sameText(st.text, shown))

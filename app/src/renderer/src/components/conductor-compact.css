@@ -508,6 +508,7 @@
   overflow: hidden;
   white-space: normal;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
