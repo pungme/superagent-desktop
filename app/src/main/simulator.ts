@@ -465,7 +465,8 @@ function toPoints(
 /** One frame, downscaled, as a data URL — or null if the device isn't ready. */
 async function grabFrame(
   udid: string,
-  name = ''
+  name = '',
+  maxW = 0
 ): Promise<{ url: string; width: number; height: number; hash: string } | null> {
   const file = join(tmpdir(), `sa-sim-${udid.slice(0, 8)}.jpg`)
   try {
@@ -480,7 +481,10 @@ async function grabFrame(
     if (img.isEmpty()) return null
     const { width: pxW, height: pxH } = img.getSize()
     // Half-size is plenty for a pane and a quarter of the pixels.
-    const small = img.resize({ width: Math.max(320, Math.round(pxW / 2)), quality: 'good' })
+    const small = img.resize({
+      width: maxW || Math.max(320, Math.round(pxW / 2)),
+      quality: 'good'
+    })
     // JPEG, not toDataURL(): that returns PNG, which for a phone screenshot is
     // ~600 KB — encoded on the main thread and pushed over IPC twice a second.
     // The same frame as JPEG is around a tenth of that and encodes far faster.
@@ -1506,7 +1510,107 @@ async function moveSimulatorWindow(rect: {
   }
 }
 
+/**
+ * A card's picture without touching the main thread: simctl writes the screenshot, `sips` (a child
+ * process) shrinks it, main only reads ~8 KB. The full-size decode+resize grabFrame does costs ~100 ms of
+ * main-thread CPU per grab, which is fine for a pane at 2 fps and wrong for cards on a 17-agent list.
+ */
+async function grabThumb(
+  udid: string
+): Promise<{ url: string; width: number; height: number } | null> {
+  const big = join(tmpdir(), `sa-simt-${udid.slice(0, 8)}.jpg`)
+  const small = join(tmpdir(), `sa-simt-${udid.slice(0, 8)}-s.jpg`)
+  try {
+    await run(
+      'xcrun',
+      ['simctl', 'io', udid, 'screenshot', '--type=jpeg', ...(await litDisplayArgs(udid)), big],
+      { timeout: 15_000 }
+    )
+    const { stdout } = await run(
+      'sips',
+      ['--resampleWidth', '200', '-s', 'formatOptions', '60', big, '--out', small],
+      { timeout: 10_000 }
+    )
+    const m = /pixelWidth:\s*(\d+)[\s\S]*pixelHeight:\s*(\d+)/.exec(String(stdout))
+    const buf = readFileSync(small)
+    // Size in the device's own proportions (points do not matter to a picture of 200 px).
+    const [w, h] = m ? [Number(m[1]), Number(m[2])] : [200, 430]
+    return { url: `data:image/jpeg;base64,${buf.toString('base64')}`, width: w, height: h }
+  } catch {
+    return null
+  } finally {
+    for (const f of [big, small]) {
+      try {
+        unlinkSync(f)
+      } catch {
+        /* never written */
+      }
+    }
+  }
+}
+
+/** A card's small picture: at most one grab per device every 2 s, shared by every card asking. */
+const thumbs = new Map<
+  string,
+  { at: number; frame: { url: string; width: number; height: number } | null; busy?: Promise<void> }
+>()
+const THUMB_MS = 3000
+async function thumbOf(
+  udid: string
+): Promise<{ url: string; width: number; height: number } | null> {
+  const t = thumbs.get(udid) ?? { at: 0, frame: null }
+  thumbs.set(udid, t)
+  if (Date.now() - t.at < THUMB_MS) return t.frame
+  if (!t.busy) {
+    t.busy = grabThumb(udid)
+      .then((f) => {
+        t.frame = f
+        t.at = Date.now()
+      })
+      .finally(() => {
+        t.busy = undefined
+      })
+  }
+  await t.busy
+  return t.frame
+}
+
+/** Which conversation holds which RUNNING device, for the Conductor's cards. No simctl call when fresh. */
+let holdersCache: { at: number; v: Record<string, { udid: string; name: string }> } | null = null
+async function runningHolders(): Promise<Record<string, { udid: string; name: string }>> {
+  if (holdersCache && Date.now() - holdersCache.at < 5000) return holdersCache.v
+  const v = await runningHoldersNow()
+  holdersCache = { at: Date.now(), v }
+  return v
+}
+async function runningHoldersNow(): Promise<Record<string, { udid: string; name: string }>> {
+  // Only the booted devices (a few lines of JSON), never the full list every few seconds.
+  let list: SimDevice[] = []
+  try {
+    const { stdout } = await run('xcrun', ['simctl', 'list', 'devices', 'booted', '--json'], {
+      timeout: 10_000
+    })
+    const j = JSON.parse(String(stdout)) as {
+      devices: Record<string, { udid: string; name: string; state: string }[]>
+    }
+    list = Object.values(j.devices)
+      .flat()
+      .map((d) => ({ udid: d.udid, name: d.name, state: d.state, runtime: '' }))
+  } catch {
+    list = lastDevices
+  }
+  const byUdid = new Map(list.map((d) => [d.udid.toUpperCase(), d] as const))
+  const out: Record<string, { udid: string; name: string }> = {}
+  for (const [chatId, udid] of simulatorsByChat()) {
+    const d = byUdid.get(udid.toUpperCase())
+    if (d && d.state === 'Booted') out[chatId] = { udid: d.udid, name: d.name }
+  }
+  return out
+}
+
 export function registerSimulatorIpc(): void {
+  ipcMain.handle('sim:holders', () => runningHolders())
+  ipcMain.handle('sim:thumb', (_e, udid: unknown) => thumbOf(String(udid)))
   // The embedded screen (sim-view.ts): a native layer, not a stream.
   registerSimViewIpc(toPoints, noteSimulatorClosed)
   registerSimInputPort()

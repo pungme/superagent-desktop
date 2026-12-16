@@ -56,6 +56,8 @@ import './mac-load.css'
 import { slotPill } from '../../../shared/conductor-load'
 import { fleetOrder } from '../lib/agent-fleet'
 import { AgentThumbs, openAgentImage } from './AgentThumbs'
+import { SimThumb } from './SimThumb'
+import { SimModalHost } from './SimulatorFloat'
 import { takePendingInspect } from '../lib/open-conductor'
 import { Lightbox, type Shown } from './ChatImages'
 import { pathGallery, type ChatImageRef } from '../../../shared/chat-images'
@@ -1568,7 +1570,11 @@ export function ConductorPanel({
     // A slim Waiting row says why in a line of its own under its title (2026-12-16, "if its
     // waiting it should say why": the chip beside the title was cut to "Pung picks what…").
     const slimWhy =
-      slim && groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
+      slim &&
+      groupOf(s) === 'waiting' &&
+      !s.queued &&
+      s.slot?.state !== 'waiting' &&
+      s.status !== 'closed'
         ? longReason(s)
         : null
     const pillWords =
@@ -1963,6 +1969,7 @@ export function ConductorPanel({
             <AgentThumbs images={pics} onOpen={openImage} />
           </div>
         )}
+        <SimThumb chatId={s.chatId} />
         {s.approval && (
           <div className="cr-ask" data-testid="conductor-approval">
             <ApprovalWhat key={s.approval.requestId} approval={s.approval} />
@@ -2631,6 +2638,7 @@ export function ConductorPanel({
       onPointerLeave={() => holdOrder('pointer', false)}
     >
       {shown && <Lightbox image={shown} gallery={gallery} onClose={() => setShown(null)} />}
+      {live && !mini && <SimModalHost workspaceId={workspaceId} />}
       {groupMenu && (
         <AgentGroupMenu
           workspaceId={workspaceId}

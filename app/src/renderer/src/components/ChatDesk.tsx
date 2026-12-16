@@ -245,7 +245,13 @@ export const ChatDesk = memo(function ChatDesk({
     return () => window.removeEventListener('cove:agents-column', on)
   }, [])
   const conductorView =
-    isMain && !agentsHidden && !browserOpen && !boardOpen && !termOpen && !openFilePath && !filesOpen
+    isMain &&
+    !agentsHidden &&
+    !browserOpen &&
+    !boardOpen &&
+    !termOpen &&
+    !openFilePath &&
+    !filesOpen
   const cdCompact = isMain && !agentsHidden && !conductorView
   const deskSideRef = useRef<HTMLDivElement>(null)
   // The full view's agents pane, measured: narrower than its full cards need (a small window) it
@@ -1102,8 +1108,8 @@ export const ChatDesk = memo(function ChatDesk({
                 aria-label="Terminal"
               >
                 <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
-              </svg>
+                  <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
+                </svg>
               </button>
             )}
             <button
@@ -1711,9 +1717,14 @@ export const ChatDesk = memo(function ChatDesk({
           <ConductorCompactColumn workspaceId={ws.id} />
         )}
       </div>
-      {!!activeChatId && !simOpen && !mini && !hidden && paneVisible && focused && (
-        <SimulatorFloat key={activeChatId} chatId={activeChatId} workspaceId={ws.id} active />
-      )}
+      {!!activeChatId &&
+        (dock ? true : !simOpen) &&
+        !mini &&
+        !hidden &&
+        paneVisible &&
+        (focused || !!dock) && (
+          <SimulatorFloat key={activeChatId} chatId={activeChatId} workspaceId={ws.id} active />
+        )}
       {mini && tile && (
         <MiniPane
           deskId={chatId ?? ws.id}
@@ -1725,10 +1736,10 @@ export const ChatDesk = memo(function ChatDesk({
             termOpen
               ? 'Terminal'
               : boardOpen
-              ? 'Todo'
-              : openFilePath
-                ? openFilePath.split('/').pop() || 'File'
-                : docName || hostOf(attachedUrl || paneUrl) || 'Browser'
+                ? 'Todo'
+                : openFilePath
+                  ? openFilePath.split('/').pop() || 'File'
+                  : docName || hostOf(attachedUrl || paneUrl) || 'Browser'
           }
           onBig={() => zoomTile(tile.index)}
           onClose={(which) => {

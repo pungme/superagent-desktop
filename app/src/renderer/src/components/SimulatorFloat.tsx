@@ -30,14 +30,19 @@ const PLACE_KEY = 'cove.simFloatPlace'
 export function SimulatorFloat({
   chatId,
   workspaceId,
-  active
+  active,
+  modalOnly = false,
+  onDone
 }: {
   chatId: string
   workspaceId: string
   active: boolean
+  /** Opened from an agent's card in the Conductor: only the modal, and it ends with onDone. */
+  modalOnly?: boolean
+  onDone?: () => void
 }): React.JSX.Element | null {
   const [busy, setBusy] = useState<Busy>({ mine: null, waiting: null, free: [] })
-  const [mode, setMode] = useState<'mini' | 'modal'>('mini')
+  const [mode, setMode] = useState<'mini' | 'modal'>(modalOnly ? 'modal' : 'mini')
   const [aspect, setAspect] = useState<{ w: number; h: number } | null>(null)
   const [place, setPlace] = useState<FloatPlace>(() => readPlace(localStorage.getItem(PLACE_KEY)))
   const [win, setWin] = useState({ w: window.innerWidth, h: window.innerHeight })
@@ -85,17 +90,18 @@ export function SimulatorFloat({
   const stamp = `${busy.mine ?? ''}|${busy.waiting?.since ?? ''}`
   const hasPane = !!busy.mine
   const showBusyCard = !!waiting && !hasPane
-  const shown = active && (hasPane || showBusyCard) && off !== stamp
+  const shown = active && (hasPane || showBusyCard) && (modalOnly || off !== stamp)
+  const shrink = (): void => (modalOnly ? onDone?.() : setMode('mini'))
 
   // Esc shrinks the modal back.
   useEffect(() => {
     if (mode !== 'modal') return
     const k = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setMode('mini')
+      if (e.key === 'Escape') shrink()
     }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
-  }, [mode])
+  }, [mode, modalOnly, onDone])
 
   if (!shown) return null
 
@@ -151,6 +157,7 @@ export function SimulatorFloat({
   }
 
   const close = (): void => {
+    if (modalOnly) return onDone?.()
     dismissSimFloat(chatId, stamp)
     setOff(stamp)
     setMode('mini')
@@ -164,7 +171,7 @@ export function SimulatorFloat({
 
   const node = (
     <>
-      {modal && <div className="sim-float-backdrop" onClick={() => setMode('mini')} />}
+      {modal && <div className="sim-float-backdrop" onClick={shrink} />}
       <div
         ref={boxRef}
         className={`sim-float ${modal ? 'is-modal' : 'is-mini'}${showBusyCard ? ' is-busy' : ''}`}
@@ -183,7 +190,7 @@ export function SimulatorFloat({
               data-testid="sim-float-shrink"
               title="Shrink back to the floating preview (Esc)"
               aria-label="Shrink"
-              onClick={() => setMode('mini')}
+              onClick={shrink}
             >
               ⤡
             </button>
@@ -289,5 +296,30 @@ function BusyCard({
         </div>
       )}
     </div>
+  )
+}
+
+/** The Conductor's one modal: an agent card's simulator, opened bigger (lib/sim-holders `openSimModal`). */
+export function SimModalHost({ workspaceId }: { workspaceId: string }): React.JSX.Element | null {
+  const [chat, setChat] = useState<string | null>(null)
+  useEffect(() => {
+    const on = (e: Event): void => setChat((e as CustomEvent).detail?.chatId ?? null)
+    window.addEventListener('cove:sim-modal', on)
+    return () => window.removeEventListener('cove:sim-modal', on)
+  }, [])
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('cove:sim-modal-state', { detail: { open: chat } }))
+  }, [chat])
+  const done = useCallback(() => setChat(null), [])
+  if (!chat) return null
+  return (
+    <SimulatorFloat
+      key={chat}
+      chatId={chat}
+      workspaceId={workspaceId}
+      active
+      modalOnly
+      onDone={done}
+    />
   )
 }

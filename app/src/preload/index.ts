@@ -19,7 +19,12 @@ import type { BulkEvent } from '../main/conductor-bulk-flow'
 import type { TriageEvent } from '../shared/conductor-triage'
 import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
-import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
+import type {
+  TranscriptPatch,
+  TranscriptSnapshot,
+  TranscriptAck,
+  TranscriptTail
+} from '../shared/transcript'
 import type { MailConnectionStatus } from '../shared/mail'
 import type { CloudChoice, CloudInstallRoute, CloudProvider, CloudState } from '../shared/cloud-cli'
 import type {
@@ -772,6 +777,10 @@ export interface CoveApi {
     free: { udid: string; name: string; runtime: string; state: string }[]
   }>
   simTakeFree: (chatId: string, udid: string) => Promise<boolean>
+  /** Conductor cards: which conversation holds which RUNNING device. */
+  simHolders: () => Promise<Record<string, { udid: string; name: string }>>
+  /** A small picture of a device, at most one grab per 2 s for everyone asking. */
+  simThumb: (udid: string) => Promise<{ url: string; width: number; height: number } | null>
   onOpenSimulator: (
     cb: (p: { workspaceId: string; udid?: string; chatId?: string | null }) => void
   ) => () => void
@@ -2385,6 +2394,8 @@ const cove: CoveApi = {
   onTermExit: (cb) => subscribe('term:exit', (p) => cb(p as { id: string; code: number })),
   simBusyState: (chatId) => ipcRenderer.invoke('sim:busy-state', chatId),
   simTakeFree: (chatId, udid) => ipcRenderer.invoke('sim:take-free', chatId, udid),
+  simHolders: () => ipcRenderer.invoke('sim:holders'),
+  simThumb: (udid) => ipcRenderer.invoke('sim:thumb', udid),
   onOpenSimulator: (cb) =>
     subscribe('app:open-simulator', (p) =>
       cb(p as { workspaceId: string; udid?: string; chatId?: string | null })
