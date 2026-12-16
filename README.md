@@ -151,6 +151,22 @@ own pane, never in your personal browser.
 </tr>
 
 <tr>
+<td colspan="2" valign="top">
+
+**Your whole Mac, not just a browser.** Ask out loud or in any chat — "archive
+the newsletters in Mail", "export this Keynote as PDF" — and the agent works the
+apps on your Mac with you watching. It reads each window's buttons and fields
+directly instead of guessing from pixels, does several steps in one go and only
+looks again when it has to, so it is quick. While it works, an overlay shows
+where it is about to click and what it is doing. You stay in charge: it asks
+before each new app, asks every time before anything that can't be undone, never
+types a password or approves a payment, and stops the moment you press Stop,
+hit ⌥Esc or move the mouse.
+
+</td>
+</tr>
+
+<tr>
 <td width="46%" valign="top">
 
 **An iPhone in the window.** A real iOS Simulator, streamed into the app at
