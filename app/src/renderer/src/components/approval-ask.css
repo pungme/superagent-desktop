@@ -146,5 +146,9 @@
   margin-top: 6px;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--text-dim, #a8a39a);
+  color: inherit;
+  opacity: 0.88;
+}
+.apx-held.card {
+  padding: 0 14px 10px;
 }

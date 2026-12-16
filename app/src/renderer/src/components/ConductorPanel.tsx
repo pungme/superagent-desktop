@@ -20,7 +20,7 @@ import { ReviewChip } from './ReviewChip'
 import { NudgeChip } from './NudgeChip'
 import { SleepHint } from './SleepHint'
 import { BrowsingHint } from './MiniBrowser'
-import { ApprovalLine, ApprovalWhat } from './ApprovalAsk'
+import { ApprovalLine, ApprovalWhat, HeldNote } from './ApprovalAsk'
 import {
   agentTopic,
   isAgentTopic,
@@ -1487,6 +1487,7 @@ export function ConductorPanel({
             />
           </span>
         )}
+        {s.approval?.held && <HeldNote held={s.approval.held} card />}
         <ConductorCardAsk
           s={s}
           compact
