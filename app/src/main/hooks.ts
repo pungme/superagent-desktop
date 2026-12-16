@@ -1,3 +1,5 @@
+import { isDirectory, realish } from './real-path'
+import { riskAfterRead } from '../shared/injection-risk'
 import { installBeforeShell } from './agent-folders'
 import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
@@ -146,6 +148,12 @@ type AutoAllowProbe = (q: {
 let autoAllowProbe: AutoAllowProbe = () => false
 export function setAutoAllowProbe(fn: AutoAllowProbe): void {
   autoAllowProbe = fn
+}
+
+/** Is Auto-allow on for this agent's Conductor? (Handed in by conductor-tools, like the probe above.) */
+let autoAllowOnFor: (sessionId: string) => boolean = () => false
+export function setAutoAllowOnProbe(fn: (sessionId: string) => boolean): void {
+  autoAllowOnFor = fn
 }
 
 /** The switch was just turned on: answer Allow to every open prompt it covers. How many it answered. */
@@ -499,6 +507,18 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   if (cls === 'allow') return ''
   // A gated tool. Only asks when the turn is tainted and not yet trusted.
   if (gateDecision(sessionId, toolName) === 'allow') return ''
+  // Auto-allow is on and the action is ordinary (an edit or a plain command inside the project):
+  // no card. Everything else keeps asking (shared/injection-risk.ts).
+  if (autoAllowOnFor(sessionId)) {
+    const root = (chatId ? getChat(chatId)?.cwd : undefined) ?? ''
+    const risk = riskAfterRead(toolName, body.tool_input, root ? { root, resolve: realish, isDir: isDirectory } : null)
+    if (risk === null) {
+      void import('./agent-log')
+        .then(({ agentLog }) => agentLog('injection-quiet', (chatId ?? sessionId).slice(0, 8), `tool=${toolName}`))
+        .catch(() => undefined)
+      return ''
+    }
+  }
 
   const preview = toolPreview(toolName, body.tool_input)
   const approved = await requestApproval(workspaceId, sessionId, toolName, preview)

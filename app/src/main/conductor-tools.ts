@@ -7316,7 +7316,18 @@ export function registerConductorIpc(): void {
   // Settings → Conductor: may the Conductor answer low-risk asks from the person's saved decisions?
   // Auto-allow: per Conductor, off at start unless "Keep on" (shared/auto-allow.ts).
   autoAllow = new AutoAllow({ get: (k) => kvGet(k), set: (k, v) => kvSet(k, v) })
-  void import('./hooks').then(({ setAutoAllowProbe }) => setAutoAllowProbe(autoAllowDecide))
+  void import('./hooks').then(({ setAutoAllowProbe, setAutoAllowOnProbe }) => {
+    setAutoAllowProbe(autoAllowDecide)
+    setAutoAllowOnProbe((sessionId) => {
+      try {
+        const db = getDb()
+        const info = conductorOfWorker(db, getChatIdBySession(sessionId) ?? sessionId)
+        return !!info && !!autoAllow?.isOn(info.workspaceId)
+      } catch {
+        return false
+      }
+    })
+  })
   ipcMain.handle('conductor:auto-allow-get', (_e, ws: unknown) => autoAllowState(String(ws)))
   ipcMain.handle('conductor:auto-allow-set', (_e, ws: unknown, on: unknown, keep: unknown) =>
     setAutoAllow(String(ws), on === true, typeof keep === 'boolean' ? keep : undefined)
