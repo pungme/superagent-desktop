@@ -1,4 +1,4 @@
-import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace } from './chat-spaces'
+import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
 import { deskGone } from './terminal-gone'
 import {
   ensureArchiveColumn,
@@ -3005,6 +3005,8 @@ function registerStoreIpcTail(): void {
       )
       .all({ space: activeSpaceId(), desk: DESKTOP_WORKSPACE_ID })
   )
+  // The other workspaces' (Spaces') projects and chats, for ⌘K to find and open.
+  ipcMain.handle('chat:elsewhere', () => elsewhere(db, activeSpaceId(), DESKTOP_WORKSPACE_ID))
   // The same search the phone uses (chat.search over the companion RPC),
   // exposed to the app's own sidebar. Unlike the phone, Computer's own
   // conversations are included — there's no separate "open Computer" step in

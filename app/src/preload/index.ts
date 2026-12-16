@@ -985,6 +985,19 @@ export interface CoveApi {
 
   chatList: (workspaceId: string) => Promise<Chat[]>
   chatListAll: () => Promise<Chat[]>
+  /** The projects and chats of the other workspaces (Spaces), each with its Space, for ⌘K. */
+  chatElsewhere: () => Promise<{
+    projects: { id: string; name: string; kind: string; spaceId: string; spaceName: string }[]
+    chats: {
+      id: string
+      workspaceId: string
+      title: string
+      updatedAt: number
+      conductorParentId: string | null
+      spaceId: string
+      spaceName: string
+    }[]
+  }>
   /** Simulators on this Mac with their size and why each is kept, for Settings. */
   simCleanupState: () => Promise<SimCleanupState | null>
   simCleanupDelete: (
@@ -2418,6 +2431,7 @@ const cove: CoveApi = {
 
   chatList: (workspaceId) => ipcRenderer.invoke('chat:list', workspaceId),
   chatListAll: () => ipcRenderer.invoke('chat:listAll'),
+  chatElsewhere: () => ipcRenderer.invoke('chat:elsewhere'),
   simCleanupState: () => ipcRenderer.invoke('sim:cleanup-state'),
   simCleanupDelete: (udids) => ipcRenderer.invoke('sim:cleanup-delete', udids),
   simCleanupAuto: (on) => ipcRenderer.invoke('sim:cleanup-auto', on),

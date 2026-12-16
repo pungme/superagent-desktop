@@ -24,6 +24,7 @@ import { AgentRef, refColumn } from './AgentRef'
 import { askRemoveConductor } from '../lib/remove-conductor'
 import { askStartConductor, folderProjects } from '../lib/start-surface'
 import { openAgentFull, openConductor } from '../lib/open-conductor'
+import { revealWorkspace } from '../lib/reveal-workspace'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import type { Workspace } from '../../../preload'
 import type { SplitTile } from '../lib/split'
@@ -311,6 +312,24 @@ export function CommandPalette({
     )
   }, [chats, parked])
 
+  // The other workspaces' (Spaces') projects and chats: the store holds only the one on screen, so
+  // a name typed here would miss everything elsewhere. Read when the palette opens.
+  const [elsewhere, setElsewhere] = useState<Awaited<ReturnType<typeof window.cove.chatElsewhere>>>(
+    { projects: [], chats: [] }
+  )
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    void window.cove
+      .chatElsewhere?.()
+      .then((e) => alive && setElsewhere(e))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [open])
+  const parkedById = useMemo(() => new Map(parked.map((w) => [w.id, w])), [parked])
+
   const projectNames = useMemo(() => {
     const m = new Map<string, string>()
     for (const w of workspaces) m.set(w.id, w.name)
@@ -346,6 +365,26 @@ export function CommandPalette({
       if (!projectNames.has(workspaceId)) dispatch('cove:open-chats')
     },
     [projectNames]
+  )
+
+  /**
+   * Open a project, or one of its chats, of another workspace (Space): switch to that Space first,
+   * then open it as the sidebar would. A loose chat (Chats) of another Space switches to its Space.
+   */
+  const openElsewhere = useCallback(
+    async (workspaceId: string, spaceId: string, chatId?: string): Promise<void> => {
+      const isProject = !isChatHomeWorkspace(workspaceId)
+      if (isProject) await revealWorkspace(workspaceId)
+      else {
+        await window.cove.spacesSwitch(spaceId).catch(() => undefined)
+        await useStore.getState().refresh()
+      }
+      const store = useStore.getState()
+      if (isProject) store.setActive(workspaceId)
+      if (chatId) store.selectChat(workspaceId, chatId)
+      if (!isProject) dispatch('cove:open-chats')
+    },
+    []
   )
 
   /** An agent as a row: opens in its Conductor's view, like a click on its card. */
@@ -740,15 +779,42 @@ export function CommandPalette({
           : undefined,
         tile: canSplit(c.workspaceId) ? { ws: c.workspaceId, chat: c.id } : undefined
       }))
+    // Other workspaces' projects and chats come after this one's: a tie goes to the one on screen.
+    const awayProjects = elsewhere.projects.map((p) => ({
+      id: `away.project.${p.id}`,
+      label: p.name,
+      subtitle: `Project · ${p.spaceName}`,
+      keywords: p.spaceName,
+      workspace: parkedById.get(p.id),
+      thenType: true,
+      run: () => void openElsewhere(p.id, p.spaceId)
+    }))
+    const awayNames = new Map(elsewhere.projects.map((p) => [p.id, p.name]))
+    const awayChats = elsewhere.chats
+      .filter((c) => !c.conductorParentId && !agentByChat.has(c.id) && !mainChats.has(c.id))
+      .map((c) => ({
+        id: `away.chat.${c.id}`,
+        label: c.title || 'New chat',
+        subtitle: `${awayNames.get(c.workspaceId) ?? 'Chat'} · ${c.spaceName}`,
+        keywords: awayNames.get(c.workspaceId),
+        workspace: parkedById.get(c.workspaceId),
+        thenType: true,
+        run: () => void openElsewhere(c.workspaceId, c.spaceId, c.id)
+      }))
     return [
       ...currentChatCommands,
       ...navigateCommands,
       ...conductorCommands,
       ...projects,
       ...chatItems,
-      ...savedItems
+      ...savedItems,
+      ...awayProjects,
+      ...awayChats
     ]
   }, [
+    elsewhere,
+    parkedById,
+    openElsewhere,
     savedItems,
     currentChatCommands,
     navigateCommands,

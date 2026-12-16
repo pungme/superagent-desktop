@@ -47,3 +47,53 @@ export function chatInSpace(
     .get({ space: activeSpace, desk: desktopWorkspaceId, id: chatId })
   return Boolean(r)
 }
+
+/** A project or a chat of a workspace (Space) that is not on screen, for ⌘K. */
+export interface ElsewhereProject {
+  id: string
+  name: string
+  kind: string
+  spaceId: string
+  spaceName: string
+}
+export interface ElsewhereChat {
+  id: string
+  workspaceId: string
+  title: string
+  updatedAt: number
+  conductorParentId: string | null
+  spaceId: string
+  spaceName: string
+}
+
+/**
+ * The projects and chats of every other Space (archived ones left out, as in the lists), each with
+ * the Space it lives in: ⌘K finds them
+ * by name and switches to their Space to open them (the sidebar lists only the one on screen).
+ */
+export function elsewhere(
+  db: Db,
+  activeSpace: string,
+  desktopWorkspaceId: string
+): { projects: ElsewhereProject[]; chats: ElsewhereChat[] } {
+  const projects = db
+    .prepare(
+      `SELECT w.id, w.name, w.kind, w.spaceId, s.name AS spaceName
+       FROM workspaces w JOIN spaces s ON s.id = w.spaceId
+       WHERE w.id != @desk AND w.spaceId != @space AND w.archivedAt IS NULL
+       ORDER BY s.position, w.position`
+    )
+    .all({ space: activeSpace, desk: desktopWorkspaceId }) as ElsewhereProject[]
+  const chats = db
+    .prepare(
+      `SELECT c.id, c.workspaceId, COALESCE(c.title, '') AS title, c.updatedAt, c.conductorParentId,
+              s.id AS spaceId, s.name AS spaceName
+       FROM chats c
+       LEFT JOIN workspaces w ON w.id = c.workspaceId
+       JOIN spaces s ON s.id = CASE WHEN c.workspaceId = @desk THEN c.spaceId ELSE w.spaceId END
+       WHERE s.id != @space AND c.archivedAt IS NULL AND (w.archivedAt IS NULL OR c.workspaceId = @desk)
+       ORDER BY c.updatedAt DESC`
+    )
+    .all({ space: activeSpace, desk: desktopWorkspaceId }) as ElsewhereChat[]
+  return { projects, chats }
+}
