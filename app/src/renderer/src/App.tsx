@@ -41,7 +41,9 @@ import { BulkDeleteLayer } from './components/BulkDelete'
 import { PreviewToast } from './components/PreviewToast'
 import { ContextMenu } from './components/ContextMenu'
 import { openConductor } from './lib/open-conductor'
-import { startPrewarm } from './lib/prewarm'
+import { startPrewarm, forgetWarm } from './lib/prewarm'
+import { projectsToKeep, MOUNT_KEEP_TICK_MS } from '../../shared/mount-keep'
+import { busyKey } from './lib/use-live-store'
 import { installLinkClicks } from './lib/link-clicks'
 import { installKeyTips } from './lib/key-tip'
 import './components/key-tip.css'
@@ -435,10 +437,41 @@ function App(): React.JSX.Element {
     // workspace becomes active — it's re-rendered immediately.
     setOpened([...opened, activeId])
   }
+  // When each opened project was last on screen (or warmed): old hidden ones are let go
+  // (shared/mount-keep.ts), the recent ones stay for a quick switch back.
+  const shownAtRef = useRef<Record<string, number>>({})
+  useEffect(() => {
+    if (activeId) shownAtRef.current[activeId] = Date.now()
+  }, [activeId])
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const st = useStore.getState()
+      const active = st.activeWorkspaceId ?? undefined
+      if (active) shownAtRef.current[active] = Date.now()
+      const pinned = new Set<string>(st.split?.tiles.map((x) => x.ws) ?? [])
+      const busy = new Set(busyKey(st).split(',').filter(Boolean))
+      if (busy.size)
+        for (const [ws, list] of Object.entries(st.chats))
+          if (list?.some((c) => busy.has(c.id))) pinned.add(ws)
+      setOpened((o) => {
+        const keep = projectsToKeep(o, {
+          active,
+          pinned,
+          shownAt: shownAtRef.current,
+          now: Date.now()
+        })
+        if (keep.length === o.length) return o
+        for (const id of o) if (!keep.includes(id)) forgetWarm(id)
+        return keep
+      })
+    }, MOUNT_KEEP_TICK_MS)
+    return () => window.clearInterval(t)
+  }, [])
   // Projects the sidebar warms (lib/prewarm.ts): mounted hidden so a first click is a warm switch.
   useEffect(() => {
     const on = (e: Event): void => {
       const id = (e as CustomEvent<{ id?: string }>).detail?.id
+      if (id) shownAtRef.current[id] = Date.now()
       if (id) setOpened((o) => (o.includes(id) ? o : [...o, id]))
     }
     window.addEventListener('cove:warm-workspace', on)

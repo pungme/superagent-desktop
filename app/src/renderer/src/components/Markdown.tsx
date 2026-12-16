@@ -100,6 +100,14 @@ function CodeBlock({
 const isWebImage = (src: string): boolean => /^(https?|data|blob):/i.test(src)
 
 /**
+ * The width a reply's picture is read at. It is drawn at most 280x180 CSS px (main.css `.md-img`),
+ * so 640 covers a Retina screen; the lightbox reads the file again at full size when opened. It was
+ * 1600: each picture in every mounted chat held ~300 KB of base64 in the heap and a decoded
+ * 1600 px bitmap (~6 MB) in the window (2026-12-16 RAM investigation).
+ */
+export const INLINE_IMAGE_WIDTH = 640
+
+/**
  * An image in a reply. A web address loads as it is; a file on this Mac — what
  * an agent means by "here are the screenshots" — is read by main and shown the
  * same way. The window cannot point an <img> at a path on disk itself.
@@ -124,7 +132,7 @@ function MdImage({
     if (web) return
     let alive = true
     void window.cove
-      .fileThumbnail(src, { base: baseDir, width: 1600 })
+      .fileThumbnail(src, { base: baseDir, width: INLINE_IMAGE_WIDTH })
       .then((r) => {
         if (!alive) return
         setGone(!!r && 'missing' in r)

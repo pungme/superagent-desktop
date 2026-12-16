@@ -30,6 +30,20 @@ export async function warmConductor(workspaceId: string): Promise<void> {
   }
 }
 
+/**
+ * The window let go of a hidden project (shared/mount-keep.ts): forget it was warmed, so hovering
+ * its row warms it again.
+ */
+export function forgetWarm(workspaceId: string): void {
+  warmed.delete(workspaceId)
+  if (useStore.getState().warmChat[workspaceId] === undefined) return
+  useStore.setState((s) => {
+    const next = { ...s.warmChat }
+    delete next[workspaceId]
+    return { warmChat: next }
+  })
+}
+
 /** Walk the Conductors in the sidebar's order, one every GAP_MS, while the window is on screen. */
 export function startPrewarm(): () => void {
   let alive = true

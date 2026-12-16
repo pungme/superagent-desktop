@@ -187,7 +187,19 @@ export function Lightbox({
     const keep = new Set(neighbours(at, gallery.length).map((i) => gallery[i].key))
     for (const k of cache.current.keys()) if (!keep.has(k)) cache.current.delete(k)
     const here = gallery[at].key
-    if (!cache.current.has(here)) cache.current.set(here, Promise.resolve(image.src))
+    if (!cache.current.has(here)) {
+      const g = gallery[at]
+      // A picture from a file was opened from its small copy in the chat (Markdown reads replies'
+      // pictures at INLINE_IMAGE_WIDTH): read it again at full size and swap it in.
+      if (g.kind === 'path' && !WEB.test(g.src))
+        void fetchAt(at).then((src) => {
+          if (src)
+            setImage((was) =>
+              was.src !== src && (was.key === here || was.origin === g.src) ? { ...was, src } : was
+            )
+        })
+      else cache.current.set(here, Promise.resolve(image.src))
+    }
     for (const i of neighbours(at, gallery.length)) if (i !== at) void fetchAt(i)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, gallery, fetchAt])

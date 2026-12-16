@@ -3,6 +3,7 @@ import { appendFileSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSyn
 import { join } from 'path'
 import { writeHeapSnapshot } from 'v8'
 import { listSessions } from './agent'
+import { paneCounts } from './browser'
 
 /**
  * A trail of the main process's memory, and one heap snapshot if it runs away.
@@ -147,7 +148,7 @@ export function startMemoryWatch(): void {
     state.loggedHeap = sample.heapUsed
     memoryLog(
       `heap=${mb(u.heapUsed)} heapTotal=${mb(u.heapTotal)} external=${mb(u.external)} ` +
-        `rss=${mb(u.rss)} sessions=${listSessions().length} webContents=${webContents.getAllWebContents().length}`
+        `rss=${mb(u.rss)} sessions=${listSessions().length} webContents=${webContents.getAllWebContents().length} pages=${paneCounts().open} asleep=${paneCounts().asleep}`
     )
     if (verdict.snapshot) {
       state.snapshotTaken = true

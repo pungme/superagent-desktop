@@ -32,6 +32,7 @@ import { execFile } from 'child_process'
 import { listeningPids } from './platform-shell'
 import { normalizeUrl, broadcastToWindows, SHARED_BROWSER_PARTITION } from './util'
 import { getRecentHistory } from './store'
+import { panesToSleep, isRoutinePane, PANE_IDLE_MS, PANE_SLEEP_TICK_MS } from '../shared/pane-sleep'
 import { openInSystemBrowser } from './links'
 
 // Lightweight pane-lifecycle trail for the "agent-opened pane is blank" reports —
@@ -281,9 +282,36 @@ interface BrowserPane {
    * square corners inside a rounded window.
    */
   radius: number
+  /** Made hidden for an agent or the phone (ensureOffscreenPane), not by the window. */
+  offscreen?: boolean
 }
 
 const panes = new Map<string, BrowserPane>()
+
+/**
+ * Pages that sleep (shared/pane-sleep.ts): a hidden page nobody reached for in PANE_IDLE_MS is
+ * closed, its renderer process with it, and woken where it was on the next reach (the window
+ * showing it, an agent's tool, the phone). Every page an agent ever opened used to keep its
+ * renderer until its chat was deleted: 26 processes after a day of agents.
+ */
+const paneUsedAt = new Map<string, number>()
+const paneHiddenAt = new Map<string, number>()
+interface Sleeper {
+  window: BrowserWindow
+  partition: string
+  url: string
+  history?: { entries: Electron.NavigationEntry[]; index: number }
+  empty: boolean
+  offscreen: boolean
+}
+const sleeping = new Map<string, Sleeper>()
+/** Pages closed on purpose: their renderer's exit is not a crash to report. */
+const closingOnPurpose = new WeakSet<Electron.WebContents>()
+/** Woken pages restoring their history: a failed step there gets no error page (wakePane retries). */
+const restoring = new Set<string>()
+function touchPane(id: string): void {
+  paneUsedAt.set(id, Date.now())
+}
 
 // The "both" viewport's second engine: one shared mobile twin (only one pane is
 // on screen at a time), same partition as its primary so logins carry over,
@@ -992,6 +1020,8 @@ function attachPaneView(pane: BrowserPane): void {
   raiseOverlays(pane.window)
   compositingHidden.delete(pane.id)
   pane.visible = true
+  paneHiddenAt.delete(pane.id)
+  touchPane(pane.id)
 }
 
 export function createBrowserPane(window: BrowserWindow, id: string, partition: string): void {
@@ -1020,6 +1050,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
 
   const pane: BrowserPane = { id, view, window, visible: false, partition, radius: 0 }
   panes.set(id, pane)
+  touchPane(id)
 
   const wc = view.webContents
   applyBrowserIdentity(wc)
@@ -1123,6 +1154,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   })
   wc.on('render-process-gone', (_e, details) => {
     paneLog('render-process-gone', id, details.reason)
+    if (closingOnPurpose.has(wc)) return
     if (!window.isDestroyed()) window.webContents.send(`browser:crashed:${id}`)
     // Bring the page back. A crashed renderer used to leave the pane dead until
     // the user toggled the preview or restarted the app — "cannot go to any
@@ -1144,7 +1176,10 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
   // show the error page in its place (keeping the intended URL in the omnibox).
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3 /* ERR_ABORTED: superseded navigation, normal */) return
-    paneLog('did-fail-load', id, `${code} ${desc} ${url}`)
+    paneLog('did-fail-load', id, `${code} ${desc} ${url.slice(0, 200)}`)
+    // The error page itself failing (a data: page) must not get an error page of its own: each one
+    // wraps the last, and the address grew until main threw "Invalid string length" and quit.
+    if (url.startsWith('data:') || restoring.has(id)) return
     errorUrlByPane.set(id, url)
     wc.loadURL(errorStateUrl(url, desc || `error ${code}`)).catch(() => {})
     sendState()
@@ -1232,7 +1267,8 @@ export function ensureOffscreenPane(window: BrowserWindow, id: string, partition
   view.setBackgroundColor('#ffffff')
   view.setBounds({ x: -20000, y: -20000, width: 1280, height: 800 })
   applyBrowserIdentity(view.webContents)
-  panes.set(id, { id, view, window, visible: false, partition, radius: 0 })
+  panes.set(id, { id, view, window, visible: false, partition, radius: 0, offscreen: true })
+  touchPane(id)
   watchPaneState(id, view.webContents)
   wireBigEsc(id, view.webContents)
 }
@@ -1250,9 +1286,12 @@ export function ensureBackgroundPane(window: BrowserWindow, paneId: string): voi
 }
 
 export function destroyBrowserPane(id: string): void {
+  sleeping.delete(id)
   const pane = panes.get(id)
   if (!pane) return
   panes.delete(id)
+  paneUsedAt.delete(id)
+  paneHiddenAt.delete(id)
   lastState.delete(id)
   browserBus.emit('state', { paneId: id, state: null })
   zoomFactors.delete(id)
@@ -1270,7 +1309,107 @@ export function destroyBrowserPane(id: string): void {
   } catch {
     pane.visible = false
   }
-  livePage(pane)?.close()
+  const page = livePage(pane)
+  if (page) {
+    closingOnPurpose.add(page)
+    page.close()
+  }
+}
+
+/** Close a hidden page and keep where it was, to open it again on the next reach. */
+function sleepPane(id: string): void {
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  if (!pane || !wc || pane.window.isDestroyed()) return
+  let history: Sleeper['history']
+  try {
+    // Address and title only: a page's saved state (pageState) made the restore fail with
+    // ERR_FAILED on the woken page (checked in e2e/pane-sleep.spec.ts).
+    const all = wc.navigationHistory.getAllEntries()
+    const active = wc.navigationHistory.getActiveIndex()
+    const keep = all
+      .map((e, i) => ({ url: e.url, title: e.title, i }))
+      .filter((e) => /^(https?|file):/i.test(e.url))
+    const index = keep.findIndex((e) => e.i === active)
+    if (index >= 0) history = { entries: keep.map(({ url, title }) => ({ url, title })), index }
+  } catch {
+    history = undefined
+  }
+  const s: Sleeper = {
+    window: pane.window,
+    partition: pane.partition,
+    url: wc.getURL(),
+    history,
+    empty: emptyPanes.has(id),
+    offscreen: !!pane.offscreen
+  }
+  paneLog('pane-sleep', id, s.url.slice(0, 100))
+  destroyBrowserPane(id)
+  sleeping.set(id, s)
+}
+
+/** Open a sleeping page again where it was. The pane, or undefined when it was not asleep. */
+function wakePane(id: string): BrowserPane | undefined {
+  const s = sleeping.get(id)
+  if (!s) return undefined
+  sleeping.delete(id)
+  if (s.window.isDestroyed()) return undefined
+  if (s.offscreen) ensureOffscreenPane(s.window, id, s.partition)
+  else createBrowserPane(s.window, id, s.partition)
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  paneLog('pane-wake', id, s.url.slice(0, 100))
+  if (!wc) return pane
+  if (s.empty) {
+    emptyPanes.add(id)
+    wc.loadURL(emptyStateUrl(getRecentHistory(6))).catch(() => {})
+  } else if (s.history) {
+    restoring.add(id)
+    wc.navigationHistory
+      .restore(s.history)
+      .catch(() => {
+        // The history would not come back: the page itself, without it.
+        paneLog('pane-wake-restore-failed', id, s.url.slice(0, 100))
+        restoring.delete(id)
+        if (!wc.isDestroyed() && !/^https?:|^file:/i.test(wc.getURL()) && isNavigable(s.url))
+          return wc.loadURL(s.url)
+        return undefined
+      })
+      .catch(() => {})
+      .finally(() => restoring.delete(id))
+  } else if (isNavigable(s.url) || isLocalFile(s.url)) wc.loadURL(s.url).catch(() => {})
+  return pane
+}
+
+/** The address a sleeping page will open on (the window asks while it wakes). */
+function sleepingUrl(id: string): string {
+  return sleeping.get(id)?.url ?? ''
+}
+
+/** One look: close what has been hidden and unused long enough. */
+export function sleepIdlePanes(now = Date.now(), idleMs = PANE_IDLE_MS): string[] {
+  const looks = [...panes.values()].map((p) => {
+    const wc = livePage(p)
+    return {
+      id: p.id,
+      visible: p.visible,
+      compositing: compositingHidden.has(p.id) || compositingHeld.has(p.id),
+      hiddenAt: paneHiddenAt.get(p.id),
+      usedAt: paneUsedAt.get(p.id) ?? 0,
+      audible: !!wc?.isCurrentlyAudible(),
+      big: bigPane === p.id,
+      routine: isRoutinePane(p.id),
+      alive: !!wc
+    }
+  })
+  const due = panesToSleep(looks, now, idleMs)
+  for (const id of due) sleepPane(id)
+  return due
+}
+
+/** How many pages are open and asleep (memory.log, tests). */
+export function paneCounts(): { open: number; asleep: number } {
+  return { open: panes.size, asleep: sleeping.size }
 }
 
 /**
@@ -1282,7 +1421,7 @@ export function destroyBrowserPane(id: string): void {
  */
 export function destroyWorkspacePanes(workspaceId: string): void {
   const prefix = workspaceId + '::'
-  for (const id of [...panes.keys()]) {
+  for (const id of [...panes.keys(), ...sleeping.keys()]) {
     if (id === workspaceId || id.startsWith(prefix)) destroyBrowserPane(id)
   }
 }
@@ -1337,6 +1476,7 @@ function hidePane(pane: BrowserPane): void {
     if (twin?.forPane === pane.id) destroyTwin(pane.window)
   }
   compositingHidden.delete(pane.id)
+  if (pane.visible || !paneHiddenAt.has(pane.id)) paneHiddenAt.set(pane.id, Date.now())
   pane.visible = false
 }
 
@@ -1402,7 +1542,9 @@ function livePage(pane: BrowserPane | undefined): Electron.WebContents | null {
 }
 
 export function getPaneWebContents(id: string): Electron.WebContents | undefined {
-  return livePage(panes.get(id)) ?? undefined
+  const pane = panes.get(id) ?? wakePane(id)
+  if (pane) touchPane(id)
+  return livePage(pane) ?? undefined
 }
 
 /** Which pane a page's webContents is (the Save-this-login offer asks: logins.ts). */
@@ -1438,8 +1580,26 @@ function reviveDeadPane(pane: BrowserPane, url?: string): BrowserPane | null {
 const FREEZE_DETACH_MS = 80
 
 export function registerBrowserIpc(): void {
+  const idleMs = Number(process.env.COVE_E2E_PANE_IDLE_MS) || PANE_IDLE_MS
+  setInterval(
+    () => {
+      try {
+        sleepIdlePanes(Date.now(), idleMs)
+      } catch (e) {
+        paneLog('pane-sleep-failed', '', String(e).slice(0, 200))
+      }
+    },
+    Math.min(PANE_SLEEP_TICK_MS, idleMs)
+  ).unref?.()
   ipcMain.handle('browser:create', (e, id: string, partition: string) => {
     const window = BrowserWindow.fromWebContents(e.sender)
+    // A page that slept opens again where it was; the window is told that address so it
+    // leaves it alone rather than loading its own saved one over it.
+    if (!panes.has(id) && sleeping.has(id)) {
+      const url = sleepingUrl(id)
+      const woke = wakePane(id)
+      if (woke) return livePage(woke)?.getURL() || url
+    }
     // A pane whose page has died is replaced, not handed back as it is.
     const existing = panes.get(id)
     if (existing && !livePage(existing)) reviveDeadPane(existing)
@@ -1461,7 +1621,7 @@ export function registerBrowserIpc(): void {
     wc.loadURL(emptyStateUrl(getRecentHistory(6)))
   })
   ipcMain.on('browser:set-bounds', (_e, id: string, bounds: BrowserBounds) => {
-    const pane = panes.get(id)
+    const pane = panes.get(id) ?? wakePane(id)
     if (!pane || pane.window.isDestroyed()) return
     if (!pane.visible) {
       // `focusGuardActive`/`detachedWhileAway` record a PAST decision to
