@@ -18,7 +18,8 @@
 //
 //   {"ev":"ready","w":..,"h":..}
 //   {"ev":"change","t":EPOCH_MS,"seq":N,"rects":[[x,y,w,h],..]}   pixels moved there
-//   {"ev":"excluded"}                    the windows asked to be left out are out
+//   {"ev":"excluded","gen":G}            every window of exclude request G is out
+//                                        (older frames are forgotten)
 //   {"ev":"frame","seq":N,"t":EPOCH_MS,"asOf":EPOCH_MS,"w":..,"h":..,"bytes":N}
 //     followed by exactly N bytes: the newest picture, BGRA, rows packed. `t` is
 //     when its pixels were on screen; `asOf` is the latest moment the stream had
@@ -28,7 +29,8 @@
 // On stdin, one command per line:
 //   snap [EPOCH_MS]      the newest picture, as a "frame" event; with a time, at
 //                        once when the stream has seen the screen as of then
-//   exclude ID[,ID..]    leave these window numbers out of every frame ("-": none)
+//   exclude G ID[,ID..]  leave these window numbers out of every frame ("-": none);
+//                        answered only when every one was found
 //   quit
 // It exits when stdin closes, so it never outlives the app.
 //
@@ -39,6 +41,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <Security/Security.h>
 #include <libproc.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
@@ -70,8 +73,50 @@ static void fail(NSString *why) {
   exit(2);
 }
 
+/** The team that signed this binary, or nil (unsigned or ad hoc: a build from source). */
+static NSString *team_of_code(SecStaticCodeRef code) {
+  CFDictionaryRef info = NULL;
+  if (SecCodeCopySigningInformation(code, kSecCSSigningInformation, &info) || !info) return nil;
+  NSString *t = [((__bridge NSDictionary *)info)[(__bridge id)kSecCodeInfoTeamIdentifier] copy];
+  CFRelease(info);
+  return t.length ? t : nil;
+}
+
+static NSString *team_of_self(void) {
+  SecCodeRef me = NULL;
+  if (SecCodeCopySelf(kSecCSDefaultFlags, &me) || !me) return nil;
+  SecStaticCodeRef st = NULL;
+  NSString *t = nil;
+  if (!SecCodeCopyStaticCode(me, kSecCSDefaultFlags, &st) && st) {
+    // Only a signature that is valid counts.
+    if (!SecStaticCodeCheckValidity(st, kSecCSDefaultFlags, NULL)) t = team_of_code(st);
+    CFRelease(st);
+  }
+  CFRelease(me);
+  return t;
+}
+
+static NSString *team_of_pid(pid_t pid) {
+  NSDictionary *attrs = @{(__bridge id)kSecGuestAttributePid : @(pid)};
+  SecCodeRef code = NULL;
+  if (SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attrs, kSecCSDefaultFlags, &code) || !code)
+    return nil;
+  NSString *t = nil;
+  // The running process's signature must still be valid (not a patched binary).
+  if (!SecCodeCheckValidity(code, kSecCSDefaultFlags, NULL)) {
+    SecStaticCodeRef st = NULL;
+    if (!SecCodeCopyStaticCode(code, kSecCSDefaultFlags, &st) && st) {
+      t = team_of_code(st);
+      CFRelease(st);
+    }
+  }
+  CFRelease(code);
+  return t;
+}
+
 // The same check as the acting helper's: the parent is in the same .app as this
-// binary (or is Electron, from source) and owns a window.
+// binary (or is Electron, from source) and owns a window. A signed helper asks
+// more: the parent must carry the same team's valid signature.
 static int from_superagent(void) {
   pid_t parent = getppid();
   char pp[PROC_PIDPATHINFO_MAXSIZE];
@@ -81,7 +126,13 @@ static int from_superagent(void) {
   if (_NSGetExecutablePath(raw, &n) || !realpath(raw, me)) return 0;
   int same = 0;
   char *app = strstr(me, ".app/");
-  if (app) {
+  NSString *team = team_of_self();
+  if (team) {
+    // A signed build (the shipped app): the parent must be signed by the same team,
+    // wherever either of them sits, so a copy taken out of the .app still only runs
+    // under Superagent itself.
+    same = [team isEqualToString:team_of_pid(parent) ?: @""];
+  } else if (app) {
     size_t len = (size_t)(app - me) + 5;
     same = !strncmp(me, pp, len);
   } else {
@@ -130,6 +181,18 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
   double _seenAt;    // the newest frame of any status: nothing newer than _latest by then
   NSMutableArray<dispatch_block_t> *_waiting;  // snaps waiting for the next frame
   int _fps;
+  double _clearedAt;  // frames from before this (an older window filter) are dropped
+}
+
+/** Forget every frame so far: the window filter changed, older pictures may show what it now leaves out. */
+- (void)forget {
+  double now = epoch_ms_now();
+  dispatch_async(_q, ^{
+    if (self->_latest) CVPixelBufferRelease(self->_latest);
+    self->_latest = NULL;
+    self->_seenAt = 0;
+    self->_clearedAt = now;
+  });
 }
 
 - (instancetype)initWithFps:(int)fps {
@@ -156,6 +219,7 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
   SCFrameStatus status = st ? (SCFrameStatus)st.integerValue : SCFrameStatusComplete;
   NSNumber *dt = info[SCStreamFrameInfoDisplayTime];
   double at = dt ? epoch_ms_of(dt.unsignedLongLongValue) : epoch_ms_now();
+  if (at < _clearedAt) return;  // made before the window filter changed
   if (status == SCFrameStatusIdle) {
     _seenAt = MAX(_seenAt, at);
     [self wake];
@@ -236,14 +300,13 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
     };
     weakOnFrame = onFrame;
     [self->_waiting addObject:onFrame];
-    double wait = 1.5 / MAX(1, self->_fps);
+    // Three frames: a still screen sends idle frames, which answer well before this.
+    double wait = 3.0 / MAX(1, self->_fps);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), self->_q, ^{
       (void)onFrame;  // kept alive until the deadline
       if (sent) return;
-      // No new frame in a frame and a half: a change made before the request would
-      // have arrived by now (one frame plus its delivery), so the screen was as the
-      // newest frame shows it when the request came.
-      self->_seenAt = MAX(self->_seenAt, asked);
+      // Nothing from the stream in three frames: the screen is not known as of the
+      // moment asked for. Say what was really seen; the reader captures instead.
       send();
     });
   });
@@ -280,7 +343,12 @@ static BOOL caret_sized(CGRect r) { return r.size.width <= 3 || r.size.height <=
 
 static Stream *S;
 
-static void set_excluded(NSString *list) {
+static void set_excluded(NSString *args) {
+  // "GEN LIST": the reply carries GEN, so an older request's reply is not taken for a newer one.
+  NSArray<NSString *> *parts = [args componentsSeparatedByString:@" "];
+  if (parts.count != 2) return;
+  long long gen = parts[0].longLongValue;
+  NSString *list = parts[1];
   NSMutableSet<NSNumber *> *ids = [NSMutableSet set];
   if (![list isEqualToString:@"-"])
     for (NSString *p in [list componentsSeparatedByString:@","])
@@ -292,11 +360,18 @@ static void set_excluded(NSString *list) {
     NSMutableArray<SCWindow *> *out = [NSMutableArray array];
     for (SCWindow *w in content.windows)
       if ([ids containsObject:@(w.windowID)]) [out addObject:w];
+    // A window not found (just made, not yet known) is not left out: no reply, the
+    // reader keeps capturing and asks again.
+    BOOL all = out.count == ids.count;
     SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:S.display excludingWindows:out];
     [S.stream updateContentFilter:f
                 completionHandler:^(NSError *e) {
+                  if (e) return;
+                  // Pictures from before may show what is now left out.
+                  [S forget];
                   // Only once it is applied may frames be trusted to leave them out.
-                  if (!e) emit_line(@"{\"ev\":\"excluded\"}");
+                  if (all)
+                    emit_line([NSString stringWithFormat:@"{\"ev\":\"excluded\",\"gen\":%lld}", gen]);
                 }];
   }];
 }

@@ -11,6 +11,7 @@ import {
   pauseAfter,
   ringLead,
   settleFromChanges,
+  stableFloor,
   settleScreen,
   timedStep,
   waitForFront
@@ -129,6 +130,27 @@ describe('settleFromChanges (live stream)', () => {
   it('cannot spin on a clock that does not move', async () => {
     const r = await settleFromChanges(0, () => 5, { now: () => 0, sleep: async () => {} })
     expect(r.how).toBe('cap')
+  })
+  it('a click is not done at its pressed look: the page drawn at 350 ms is waited for', async () => {
+    const c = clock()
+    // The button highlights at 10 ms; the page starts drawing at 240 ms and is done at 350 ms.
+    const frames = [10, 240, 300, 350]
+    const last = (): number | null => frames.filter((x) => x <= c.now()).pop() ?? -1
+    const r = await settleFromChanges(0, last, { ...c, minMs: stableFloor('click') })
+    expect(r.how).toBe('stable')
+    expect(r.ms).toBeGreaterThanOrEqual(350 + 110)
+    // Without the floor it would have ended at ~120 ms, before the page.
+    const c2 = clock()
+    const early = await settleFromChanges(0, () => [10].filter((x) => x <= c2.now()).pop() ?? -1, c2)
+    expect(early.ms).toBeLessThan(150)
+  })
+  it('gives what can open a window a floor, and typing none', () => {
+    expect(stableFloor('click')).toBe(250)
+    expect(stableFloor('press')).toBe(250)
+    expect(stableFloor('menu')).toBe(250)
+    expect(stableFloor('chord')).toBe(250)
+    expect(stableFloor('type')).toBe(0)
+    expect(stableFloor('key')).toBe(0)
   })
 })
 

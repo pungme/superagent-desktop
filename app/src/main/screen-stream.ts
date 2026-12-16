@@ -44,7 +44,7 @@ export interface StreamOptions {
 type Event =
   | { ev: 'ready'; w: number; h: number }
   | { ev: 'change'; t: number; seq: number; rects?: number[][]; rect?: number[] }
-  | { ev: 'excluded' }
+  | { ev: 'excluded'; gen?: number }
   | { ev: 'error'; why: string }
   | { ev: 'frame'; seq?: number; t?: number; asOf?: number; w?: number; h?: number; bytes: number }
 
@@ -58,12 +58,20 @@ export class ScreenStream {
   private ready = false
   private dead = false
   private buf: Buffer = Buffer.alloc(0)
+  /** Chunks not yet joined while a frame's bytes are still coming (one join per frame). */
+  private chunks: Buffer[] = []
+  private chunkLen = 0
+  private endStart: ((ok: boolean) => void) | null = null
   private pendingFrame: Extract<Event, { ev: 'frame' }> | null = null
   private frameWaiters: ((f: StreamFrame | null) => void)[] = []
   private last = -1
   /** The exclusion asked for has been applied (true with nothing to exclude). */
   private excludedOk: boolean
   private excludeWanted: string
+  /** The exclude request the helper must answer before frames are trusted. */
+  private excludeGen = 0
+  /** Since when the exclusion has waited for its answer (0: not waiting). */
+  private excludeSince = 0
   /** Why it stopped, for the log and the Settings check. */
   why: string | null = null
   /**
@@ -79,6 +87,7 @@ export class ScreenStream {
     this.height = opts.height
     this.excludeWanted = (opts.exclude ?? []).join(',')
     this.excludedOk = this.excludeWanted === ''
+    if (!this.excludedOk) this.excludeSince = Date.now()
   }
 
   /** Starts the helper; true once it streams, false if it cannot (missing, refused, no permission). */
@@ -94,20 +103,29 @@ export class ScreenStream {
       const done = (ok: boolean): void => {
         if (settled) return
         settled = true
+        this.endStart = null
         resolve(ok)
       }
+      this.endStart = done
       const p = (this.opts.spawnFn ?? spawn)(
         bin,
         [String(this.displayId), String(this.width), String(this.height), String(this.opts.fps ?? STREAM_FPS)],
         { stdio: ['pipe', 'pipe', 'ignore'] }
       )
       this.child = p
+      // Writing to a helper that just died is an EPIPE: the exit handler says it.
+      p.stdin?.on('error', () => {})
       p.stdout!.on('data', (chunk: Buffer) => {
-        this.buf = this.buf.length ? Buffer.concat([this.buf, chunk]) : chunk
+        this.chunks.push(chunk)
+        this.chunkLen += chunk.length
+        if (this.pendingFrame && this.buf.length + this.chunkLen < this.pendingFrame.bytes) return
+        this.buf = Buffer.concat([this.buf, ...this.chunks])
+        this.chunks = []
+        this.chunkLen = 0
         this.drain((e) => {
           if (e.ev === 'ready') {
             this.ready = true
-            if (this.excludeWanted) this.send(`exclude ${this.excludeWanted}`)
+            if (this.excludeWanted) this.sendExclude()
             done(true)
           } else if (e.ev === 'error') {
             this.why = e.why
@@ -142,6 +160,16 @@ export class ScreenStream {
     return this.ready && !this.dead && this.excludedOk
   }
 
+  /**
+   * Started, but the exclusion has gone unanswered for `ms` (a window the helper
+   * cannot find, a filter that failed): frames are never used, so the caller
+   * should start over rather than keep it recording.
+   */
+  stuck(ms = 5000, now = Date.now()): boolean {
+    if (this.dead) return true
+    return this.ready && !this.excludedOk && this.excludeSince > 0 && now - this.excludeSince > ms
+  }
+
   /** The capture time of the newest change, or null when it is not streaming. */
   lastChange(): number | null {
     return this.ready && !this.dead ? this.last : null
@@ -153,7 +181,13 @@ export class ScreenStream {
     if (want === this.excludeWanted) return
     this.excludeWanted = want
     this.excludedOk = false
-    if (this.ready) this.send(`exclude ${want || '-'}`)
+    this.excludeSince = Date.now()
+    if (this.ready) this.sendExclude()
+  }
+
+  private sendExclude(): void {
+    this.excludeGen++
+    this.send(`exclude ${this.excludeGen} ${this.excludeWanted || '-'}`)
   }
 
   /**
@@ -187,6 +221,8 @@ export class ScreenStream {
     this.ready = false
     this.dead = true
     for (const w of this.frameWaiters.splice(0)) w(null)
+    this.why ??= 'stopped'
+    this.endStart?.(false)
     try {
       p?.stdin?.end()
       p?.kill('SIGTERM')
@@ -236,7 +272,11 @@ export class ScreenStream {
         }
         if (!skip && typeof e.t === 'number' && e.t > this.last) this.last = e.t
       } else if (e.ev === 'excluded') {
-        this.excludedOk = true
+        // Only the answer to the newest request: an older one's may not cover the windows now asked for.
+        if (e.gen === this.excludeGen) {
+          this.excludedOk = true
+          this.excludeSince = 0
+        }
       } else if (e.ev === 'frame') {
         if (e.bytes > 0) this.pendingFrame = e
         else this.deliver(e, null)

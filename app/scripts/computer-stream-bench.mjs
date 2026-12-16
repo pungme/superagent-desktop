@@ -40,7 +40,7 @@ writeFileSync(
 const { app, BrowserWindow, nativeImage, screen } = require('electron')
 const { execFileSync } = require('child_process')
 const { writeFileSync } = require('fs')
-const { settleFromChanges, pauseAfter, median } = require(${JSON.stringify(join(out, 'timing.cjs'))})
+const { settleFromChanges, stableFloor, pauseAfter, median } = require(${JSON.stringify(join(out, 'timing.cjs'))})
 const { ScreenStream } = require(${JSON.stringify(join(out, 'stream.cjs'))})
 const RUNS = Number(process.env.BENCH_RUNS || 15)
 const PROFILES = [
@@ -90,11 +90,11 @@ app.whenReady().then(async () => {
       const busyBefore = lc !== null && lc > t0 - 150
       const r = busyBefore
         ? (await sleep(pauseAfter(p.kind, false)), { how: 'busy' })
-        : await settleFromChanges(t0, () => s.lastChange(), { unchangedMs: pauseAfter(p.kind, false) })
+        : await settleFromChanges(t0, () => s.lastChange(), { unchangedMs: pauseAfter(p.kind, false), minMs: stableFloor(p.kind) })
       const settled = Date.now() - t0
       const ts = Date.now()
-      // In the app a look asks for the screen as of just before the windows were listed (~25 ms earlier).
-      const f = await s.snap(600, ts - 25)
+      // In the app a look asks for the screen as of right after the windows were listed.
+      const f = await s.snap(600, ts)
       const look = Date.now() - ts
       const te = Date.now()
       const img = f && nativeImage.createFromBitmap(f.bgra, { width: f.width, height: f.height })
