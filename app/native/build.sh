@@ -30,6 +30,18 @@ clang -O2 -mmacosx-version-min=11.0 \
   -framework ApplicationServices -framework CoreFoundation \
   -o keywatch keywatch.c && echo "keywatch: built" || echo "keywatch: not built, skipping"
 
+# The live stream of the display for computer use (screenstream.m, T3): a look
+# reads its memory instead of a ~280 ms capture. Without it computer use
+# captures each picture as before.
+if [ -f screenstream.m ]; then
+  clang -O2 -fobjc-arc -mmacosx-version-min=13.0 \
+    -framework Foundation -framework CoreMedia -framework CoreVideo \
+    -framework CoreGraphics -framework ScreenCaptureKit \
+    -o screenstream screenstream.m && echo "screenstream: built" || echo "screenstream: not built, skipping"
+else
+  echo "screenstream: no source, skipping"
+fi
+
 # Simulator input the way Xcode 27 takes it (siminput.m): through dtuhidd.
 # Without it input goes through baguette, which Xcode 27 silently ignores.
 clang -O2 -fobjc-arc -mmacosx-version-min=11.0 \
