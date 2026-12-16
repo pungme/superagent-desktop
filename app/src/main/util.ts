@@ -12,6 +12,16 @@ function sendToWindows(channel: string, payload?: unknown): void {
 // seconds of main-thread time. One per workspace per window of CHANGED_GAP_MS: the first goes out at
 // once, the rest of a burst become one trailing event.
 const CHANGED_GAP_MS = 400
+// ...and the gap grows with what a read costs (2026-12-16: with 65 agents and 7-10 of them streaming, main
+// spent ~44 % of a core re-reading the whole state every 400 ms, and each open panel then parsed and
+// re-rendered it): the gap is MAX_LOAD_SHARE⁻¹ times the last read, at least 400 ms, at most 3 s.
+let readCostMs = 0
+export function noteConductorReadCost(ms: number): void {
+  readCostMs = readCostMs ? readCostMs * 0.6 + ms * 0.4 : ms
+}
+export function changedGapMs(cost: number = readCostMs): number {
+  return Math.min(3000, Math.max(CHANGED_GAP_MS, Math.round(cost * 6)))
+}
 const changedState = new Map<string, { last: number; timer: ReturnType<typeof setTimeout> | null }>()
 let changedStamp = 0
 
@@ -33,7 +43,7 @@ export function broadcastToWindows(channel: string, payload?: unknown): void {
   const st = changedState.get(key) ?? { last: 0, timer: null }
   changedState.set(key, st)
   if (st.timer) return // a trailing event is already due
-  const wait = st.last + CHANGED_GAP_MS - now
+  const wait = st.last + changedGapMs() - now
   if (wait <= 0) {
     st.last = now
     return sendToWindows(channel, payload)

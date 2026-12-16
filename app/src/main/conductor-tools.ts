@@ -154,7 +154,7 @@ import {
   setChatCwd,
   setChatTitle
 } from './store'
-import { broadcastToWindows, conductorChangedStamp } from './util'
+import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from './util'
 import { createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
 import { AutoAllow } from './auto-allow'
@@ -6622,7 +6622,9 @@ function cachedStateOf(workspaceId: string): ConductorState | null {
   const hit = stateCache.get(workspaceId)
   const stamp = conductorChangedStamp()
   if (hit && hit.stamp === stamp && Date.now() - hit.at < 1500) return hit.state
+  const t0 = Date.now()
   const state = stateOf(workspaceId)
+  noteConductorReadCost(Date.now() - t0)
   stateCache.set(workspaceId, { at: Date.now(), stamp, state })
   return state
 }

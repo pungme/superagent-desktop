@@ -9,7 +9,7 @@ vi.mock('electron', () => ({
   }
 }))
 
-import { broadcastToWindows, conductorChangedStamp } from './util'
+import { broadcastToWindows, changedGapMs, conductorChangedStamp } from './util'
 
 describe('conductor:changed is coalesced', () => {
   beforeEach(() => {
@@ -46,5 +46,14 @@ describe('conductor:changed is coalesced', () => {
     broadcastToWindows('other:channel', {})
     broadcastToWindows('other:channel', {})
     expect(sent).toHaveLength(2)
+  })
+})
+
+describe('the gap between conductor:changed grows with what a read costs', () => {
+  it('400 ms when reads are cheap, six times the read when they are not, never over 3 s', () => {
+    expect(changedGapMs(10)).toBe(400)
+    expect(changedGapMs(100)).toBe(600)
+    expect(changedGapMs(250)).toBe(1500)
+    expect(changedGapMs(5000)).toBe(3000)
   })
 })

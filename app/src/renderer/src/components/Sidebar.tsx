@@ -3271,7 +3271,28 @@ function ConductorSection(): React.JSX.Element | null {
         .catch(() => undefined)
     }
     load()
-    const off = window.cove.onConductorChanged(load)
+    // The overview covers every project: at most one read a second and a half however fast the
+    // agents stream (a burst becomes one trailing read).
+    let held: number | null = null
+    let lastAt = 0
+    const soon = (): void => {
+      const wait = lastAt + 1500 - Date.now()
+      if (wait <= 0) {
+        lastAt = Date.now()
+        load()
+      } else if (held === null) {
+        held = window.setTimeout(() => {
+          held = null
+          lastAt = Date.now()
+          load()
+        }, wait)
+      }
+    }
+    const offPush = window.cove.onConductorChanged(soon)
+    const off = (): void => {
+      offPush()
+      if (held !== null) window.clearTimeout(held)
+    }
     // Changes are pushed (conductor:changed); this is a safety net, never while nobody can see it.
     const stop = visiblePoll(load, 30_000)
     return () => {

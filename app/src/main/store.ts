@@ -1,4 +1,5 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace } from './chat-spaces'
+import { TailCache } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
 import {
   initTranscripts,
@@ -749,6 +750,18 @@ export interface ChatEventRow {
   data: string
 }
 
+/**
+ * The tail reads below are asked for every agent every few seconds (asks, states, the nudge gate), and
+ * with 65 agents they scanned each chat's log again each time: 1.6 s of every 3.3 s of main's CPU on the
+ * person's Mac (profile 2026-12-16 09:42). A chat's tail only changes when an event is written, so a
+ * read is kept until then (writes are all in this file: append, clear). Also dropped after a minute,
+ * for a chat deleted through its row's cascade.
+ */
+const tails = new TailCache<ChatEventRow>()
+const touchTail = (chatId: string): void => tails.touch(chatId)
+const cachedTail = (key: string, chatId: string, read: () => ChatEventRow[]): ChatEventRow[] =>
+  tails.get(key, chatId, read)
+
 /** Append one event; returns its seq. Serialised per chat by the transaction. */
 export function appendChatEvent(chatId: string, kind: string, data: unknown): number {
   const run = db.transaction((): number => {
@@ -762,6 +775,7 @@ export function appendChatEvent(chatId: string, kind: string, data: unknown): nu
       kind,
       JSON.stringify(data)
     )
+    touchTail(chatId)
     return row.seq
   })
   return run()
@@ -777,6 +791,9 @@ export function listChatEvents(chatId: string, afterSeq: number, limit = 500): C
 
 /** The last `n` events of a chat, oldest first: for a glance at where it is, never the whole log. */
 export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
+  return cachedTail(`e|${chatId}|${n}`, chatId, () => readTailEvents(chatId, n))
+}
+function readTailEvents(chatId: string, n: number): ChatEventRow[] {
   const rows = db
     .prepare(
       'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT ?'
@@ -792,6 +809,9 @@ export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
  * busy agent's last sentence is not pushed out by its tool calls.
  */
 export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
+  return cachedTail(`t|${chatId}|${n}`, chatId, () => readTailTexts(chatId, n))
+}
+function readTailTexts(chatId: string, n: number): ChatEventRow[] {
   const rows = db
     .prepare(
       "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) ORDER BY seq DESC LIMIT ?"
@@ -1315,6 +1335,7 @@ export function clearChat(chatId: string): void {
   const now = Date.now()
   db.transaction(() => {
     db.prepare('DELETE FROM chat_events WHERE chatId = ?').run(chatId)
+    touchTail(chatId)
     db.prepare('DELETE FROM chat_data WHERE id = ?').run(chatId)
     db.prepare(
       "UPDATE chats SET data = '[]', claudeSessionId = NULL, agentSessions = NULL, updatedAt = ? WHERE id = ?"
@@ -1335,6 +1356,7 @@ export function clearWorkspaceChats(workspaceId: string): string[] {
     db.prepare(
       'DELETE FROM chat_events WHERE chatId IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)
+    tails.touchAll()
     db.prepare(
       'DELETE FROM chat_data WHERE id IN (SELECT id FROM chats WHERE workspaceId = ?)'
     ).run(workspaceId)

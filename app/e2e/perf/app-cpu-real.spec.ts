@@ -144,8 +144,28 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
     await cdp.send('Profiler.enable')
     await cdp.send('Profiler.setSamplingInterval', { interval: 500 })
     await cdp.send('Profiler.start')
+    await app.evaluate(async () => {
+      const inspector = require('inspector')
+      const g = globalThis as any
+      g.__mainSession = new inspector.Session()
+      g.__mainSession.connect()
+      await new Promise((r) => g.__mainSession.post('Profiler.enable', r))
+      await new Promise((r) => g.__mainSession.post('Profiler.setSamplingInterval', { interval: 500 }, r))
+      await new Promise((r) => g.__mainSession.post('Profiler.start', r))
+      return true
+    })
     await page.waitForTimeout(10_000)
+    const mainProfile: any = await app.evaluate(async () => {
+      const g = globalThis as any
+      const r: any = await new Promise((res) => g.__mainSession.post('Profiler.stop', (_e: unknown, v: unknown) => res(v)))
+      g.__mainSession.disconnect()
+      return r.profile
+    })
     const { profile } = (await cdp.send('Profiler.stop')) as any
+    if (OUT) {
+      mkdirSync(OUT, { recursive: true })
+      writeFileSync(join(OUT, 'main.cpuprofile'), JSON.stringify(mainProfile))
+    }
     const self = new Map<number, number>()
     const dt: number[] = profile.timeDeltas
     profile.samples.forEach((id: number, i: number) => self.set(id, (self.get(id) ?? 0) + (dt[i] ?? 0)))
