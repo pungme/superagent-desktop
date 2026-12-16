@@ -1331,7 +1331,7 @@ suite skips itself, which is why CI stays green.
 for MEM_MINUTES (30); every minute the window's RSS, V8 heap after GC, DOM nodes, listeners, renderer count; at start
 and end a heap snapshot summed by constructor and by string kind, and Chromium's memory-infra breakdown;
 MEM_SNAPSHOT_DIR keeps the raw snapshots, `scripts/heap-retainers.py <snap> [min] [prefix]` names who holds big
-strings; MEM_OUT keeps memory.json and light/dark pictures of two re-opened projects). RSS is noisy on a Mac under
+strings; MEM_OUT keeps memory.json and revisit timings). RSS is noisy on a Mac under
 memory pressure (pages are compressed); compare the V8 heap and the memory-infra numbers.
 
 - **Browser pages sleep** (`shared/pane-sleep.ts` the rule, `sleepIdlePanes` / `sleepPane` / `wakePane` in
@@ -1359,6 +1359,14 @@ memory pressure (pages are compressed); compare the V8 heap and the memory-infra
   screenshots holds ~30-100 MB of them. Letting old projects go is what frees them today. Careful reading a
   snapshot: V8 cuts string names to 1024 chars and screenshots share a long PNG header, so group pictures by
   self_size, not by text (a first count said "96 pictures as 344 copies"; they were 333 different pictures).
+- **Pictures of a revisit: set the theme in Settings, never by flipping `data-theme`.** The sidebar is see-through
+  to the Mac's vibrancy, and `setTheme` also changes the native appearance; flipping the attribute by hand left them
+  behind and drew white cards with invisible names (dark) and a black block over Default/Today/Routines (light). That
+  was memory-perf's first pictures, not the unloading. `e2e/revisit-theme-real.spec.ts` (COVE_PERF_DATA, REVISIT_SHOTS)
+  picks Light/Dark in Settings, lets projects go fast (localStorage `cove.mountKeepMs` / `cove.mountKeepRecent`, read
+  by App.tsx), waits until hosts drop, revisits two projects, asserts Today / Routines / Recents / Conductor, every
+  card's name and its contrast, and shoots on a stand-in backdrop (`html.shot-bg`); it also saves a control picture
+  taken the old way, before anything was let go, which shows the same artefacts.
 
 ## The Conductor knows what is not released yet (2026-12-09)
 

@@ -387,12 +387,8 @@ test('window memory over a long run: agents streaming, agents opened one after a
       })
       const cards = await page.locator('[data-testid=conductor-panel]:visible .cr').count()
       revisit.push({ name, ms: Date.now() - t0, cards })
-      if (OUT)
-        for (const theme of ['light', 'dark']) {
-          await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-          await page.waitForTimeout(600)
-          await page.screenshot({ path: join(OUT, `revisit-${i}-${theme}.png`) })
-        }
+      // Pictures in light and dark: e2e/revisit-theme-real.spec.ts. Flipping data-theme by hand here
+      // left the native appearance and the vibrancy behind, which drew white cards and a black block.
     }
     report.revisit = revisit
     console.log('MEMPERF revisit', JSON.stringify(revisit))

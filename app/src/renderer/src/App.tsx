@@ -444,6 +444,9 @@ function App(): React.JSX.Element {
     if (activeId) shownAtRef.current[activeId] = Date.now()
   }, [activeId])
   useEffect(() => {
+    // Shorter in a test run (e2e/revisit-theme-real.spec.ts sets these before reloading).
+    const keepMs = Number(localStorage.getItem('cove.mountKeepMs')) || undefined
+    const keepRecent = localStorage.getItem('cove.mountKeepRecent')
     const t = window.setInterval(() => {
       const st = useStore.getState()
       const active = st.activeWorkspaceId ?? undefined
@@ -458,13 +461,15 @@ function App(): React.JSX.Element {
           active,
           pinned,
           shownAt: shownAtRef.current,
-          now: Date.now()
+          now: Date.now(),
+          keepMs,
+          keepRecent: keepRecent === null ? undefined : Number(keepRecent)
         })
         if (keep.length === o.length) return o
         for (const id of o) if (!keep.includes(id)) forgetWarm(id)
         return keep
       })
-    }, MOUNT_KEEP_TICK_MS)
+    }, Math.min(MOUNT_KEEP_TICK_MS, keepMs ?? MOUNT_KEEP_TICK_MS))
     return () => window.clearInterval(t)
   }, [])
   // Projects the sidebar warms (lib/prewarm.ts): mounted hidden so a first click is a warm switch.
