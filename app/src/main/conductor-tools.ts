@@ -990,8 +990,10 @@ export async function setAutoAllow(
   broadcastToWindows('conductor:auto-allow-changed', { workspaceId, ...st })
   if (st.on) {
     const { autoAllowOpenGates } = await import('./hooks')
-    if (autoAllowOpenGates() > 0) changed(workspaceId)
+    autoAllowOpenGates()
   }
+  // Always: the phone reads the switch from the Conductor's state.
+  changed(workspaceId)
   return st
 }
 
@@ -6591,6 +6593,8 @@ export interface ConductorState {
   cleanupDays?: number
   /** The first automatic clean-up still waits for the person's OK (it asks, deletes nothing). */
   cleanupAsks?: boolean
+  /** The Auto-allow switch of this Conductor (shared/auto-allow.ts); older phones ignore it. */
+  autoAllow?: { on: boolean; keep: boolean }
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -6602,6 +6606,7 @@ function stateOf(workspaceId: string): ConductorState | null {
     cleanupDays: cleanupRuleProbe()?.days,
     cleanupAsks: cleanupRuleProbe()?.asks || undefined,
     routing: info.routing,
+    autoAllow: autoAllowState(workspaceId),
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
     mainBehind: mainBehindOf(info),

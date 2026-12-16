@@ -230,6 +230,17 @@ const skillsList = z.object({
   workspaceId: z.string().min(1).optional()
 })
 const conductorGet = z.object({ workspaceId: z.string().min(1) })
+const projectLook = z.object({
+  id: z.string().min(1),
+  // A PNG data URI (the phone draws emoji/letters badges itself), or null = back to the folder's own.
+  icon: z.string().max(400_000).nullable().optional(),
+  undo: z.boolean().optional()
+})
+const conductorAutoAllow = z.object({
+  workspaceId: z.string().min(1),
+  on: z.boolean(),
+  keep: z.boolean().optional()
+})
 const conductorRouting = z.object({
   workspaceId: z.string().min(1),
   routing: z.enum(['auto', 'confirm'])
@@ -595,6 +606,13 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         return setConductorRouting(p.data.workspaceId, p.data.routing)
           ? { ok: true, result: {} }
           : fail('not-found', 'no Conductor in this project')
+      }
+      case 'conductor.autoAllow': {
+        const p = conductorAutoAllow.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { conductorStateFor, setAutoAllow } = await import('../conductor-tools')
+        if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
+        return { ok: true, result: await setAutoAllow(p.data.workspaceId, p.data.on, p.data.keep) }
       }
       case 'conductor.enable': {
         const p = conductorEnable.safeParse(params)
@@ -1312,6 +1330,14 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         // Loaded when used: it pulls in Electron's window code, which the companion's tests do not have.
         const { setProjectLook } = await import('../project-look-ipc')
         const res = setProjectLook(p.data.id, { name: p.data.name })
+        if (!res.ok) return fail(getWorkspace(p.data.id) ? 'bad-params' : 'not-found', res.why)
+        return { ok: true, result: { tree: listTree() } }
+      }
+      case 'project.setLook': {
+        const p = projectLook.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { setProjectLook, undoLook } = await import('../project-look-ipc')
+        const res = p.data.undo ? undoLook(p.data.id) : setProjectLook(p.data.id, { icon: p.data.icon ?? null })
         if (!res.ok) return fail(getWorkspace(p.data.id) ? 'bad-params' : 'not-found', res.why)
         return { ok: true, result: { tree: listTree() } }
       }

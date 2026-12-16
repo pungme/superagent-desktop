@@ -395,6 +395,9 @@ export interface WireMachine {
    * and answers `{groups}`.
    * 12 = `conductor.send` takes `images` ([{mediaType, data}], up to 6) beside or instead of `text`: a
    * picture from the agent card's composer on the phone (2026-12-16).
+   * 13 = `conductor.autoAllow {workspaceId, on, keep?}` and `autoAllow {on, keep}` in the Conductor's
+   * state: the phone shows and flips the Auto-allow switch; `project.setLook {id, icon?: png data URI | null,
+   * undo?}` changes a project's icon from the phone (2026-12-16).
    */
   conductor?: number
 }
@@ -555,6 +558,8 @@ export type RpcMethod =
   | 'chat.duplicate'
   | 'conductor.get'
   | 'conductor.routing'
+  | 'conductor.autoAllow'
+  | 'project.setLook'
   | 'conductor.enable'
   | 'conductor.removePreview'
   | 'conductor.remove'
