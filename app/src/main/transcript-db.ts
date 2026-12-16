@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import Database from 'better-sqlite3'
 import { rideOutOtherPrograms } from './sqlite-retry'
-import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
+import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
 
 export const TRANSCRIPT_SCHEMA = `
  CREATE TABLE IF NOT EXISTS transcripts (
@@ -62,6 +62,14 @@ export class TranscriptDatabase {
     if (!this.ensure(id)) return { json: null, revision: 0 }
     const rows = this.db.prepare('SELECT data FROM transcript_items WHERE chatId=? ORDER BY position').all(id) as {data: string}[]
     return { json: '[' + rows.map(r => r.data).join(',') + ']', revision: this.state(id)!.revision }
+  }
+  /** Only the items from `from` on (a window that holds the rest re-reads 1, not 8,900, after an append). */
+  loadTail(id: string, from: number): TranscriptTail {
+    if (!this.ensure(id)) return { json: '[]', revision: 0, from, length: 0 }
+    const start = Math.max(0, Math.floor(from) || 0)
+    const rows = this.db.prepare('SELECT data FROM transcript_items WHERE chatId=? AND position>=? ORDER BY position').all(id, start) as {data: string}[]
+    const state = this.state(id)!
+    return { json: '[' + rows.map(r => r.data).join(',') + ']', revision: state.revision, from: start, length: state.length }
   }
   save(id: string, patch: TranscriptPatch): TranscriptAck {
     if (!this.ensure(id)) throw new Error('Conversation no longer exists')

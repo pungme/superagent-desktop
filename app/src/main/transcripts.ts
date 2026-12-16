@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { TRANSCRIPT_SCHEMA } from './transcript-db'
 import { retrySync, rideOutOtherPrograms } from './sqlite-retry'
-import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
+import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
 let worker: Worker | undefined
 let reader: Database.Database | undefined
 let seq = 0
@@ -168,6 +168,8 @@ export function transcriptRequest<T = void>(op: string, id = '', value?: unknown
 }
 export const loadTranscript = (id: string): Promise<TranscriptSnapshot> =>
   transcriptRequest('load', id)
+export const loadTranscriptTail = (id: string, from: number): Promise<TranscriptTail> =>
+  transcriptRequest('loadTail', id, from)
 export const saveTranscriptPatch = (id: string, patch: TranscriptPatch): Promise<TranscriptAck> =>
   transcriptRequest('save', id, patch)
 /** Compatibility for infrequent synchronous consumers (recap/phone projection). Autosave and

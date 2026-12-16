@@ -7,6 +7,8 @@ export interface TranscriptPatch {
   changes: [number, string][]
 }
 export interface TranscriptSnapshot { json: string | null; revision: number }
+/** Items from position `from` on, with the whole length: what a window needs when main appended to a chat it holds. */
+export interface TranscriptTail { json: string; revision: number; from: number; length: number }
 export interface TranscriptAck { revision: number }
 
 /** Immutable React items let us skip serialization of unchanged history, including pictures. */

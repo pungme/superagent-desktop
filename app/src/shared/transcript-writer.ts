@@ -16,6 +16,10 @@ export class TranscriptWriter<T> {
     this.baseline = items
     this.revision = revision
   }
+  /** What it last saved (or read): the identities a save compares against. */
+  saved(): readonly T[] {
+    return this.baseline
+  }
   save(items: () => readonly T[]): Promise<void> {
     if (this.running) return this.running
     this.running = this.flush(items).finally(() => {

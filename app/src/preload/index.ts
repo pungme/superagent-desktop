@@ -18,7 +18,7 @@ import type { BulkEvent } from '../main/conductor-bulk-flow'
 import type { TriageEvent } from '../shared/conductor-triage'
 import type { Contact, FieldDef } from '../shared/contacts'
 import type { CliInfo } from '../shared/cli-update'
-import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck } from '../shared/transcript'
+import type { TranscriptPatch, TranscriptSnapshot, TranscriptAck, TranscriptTail } from '../shared/transcript'
 import type { MailConnectionStatus } from '../shared/mail'
 import type { CloudChoice, CloudInstallRoute, CloudProvider, CloudState } from '../shared/cloud-cli'
 import type {
@@ -1098,6 +1098,7 @@ export interface CoveApi {
   ) => Promise<boolean>
   registerTranscriptFlusher: (flush: () => Promise<void>) => () => void
   chatLoadSnapshot: (chatId: string) => Promise<TranscriptSnapshot>
+  chatLoadFrom: (chatId: string, from: number) => Promise<TranscriptTail>
   /** The last few items, for a chat that is opening to draw at once (JSON, or null). */
   chatLoadTail: (chatId: string) => Promise<string | null>
   chatSavePatch: (chatId: string, patch: TranscriptPatch) => Promise<TranscriptAck>
@@ -2408,6 +2409,7 @@ const cove: CoveApi = {
     }
   },
   chatLoadSnapshot: (chatId) => ipcRenderer.invoke('chat:load-snapshot', chatId),
+  chatLoadFrom: (chatId, from) => ipcRenderer.invoke('chat:load-from', chatId, from),
   chatLoadTail: (chatId) => ipcRenderer.invoke('chat:load-tail', chatId),
   chatSavePatch: (chatId, patch) => ipcRenderer.invoke('chat:save-patch', chatId, patch),
   chatLoad: (chatId) => ipcRenderer.invoke('chat:load', chatId),

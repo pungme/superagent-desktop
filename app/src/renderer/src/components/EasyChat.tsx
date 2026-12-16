@@ -38,7 +38,7 @@ import { usePermissionKeys } from '../lib/use-permission-keys'
 import { SystemNoticeRow } from './SystemNotice'
 import { isSystemNotice } from '../../../shared/system-notice'
 import { applyQuiet, type QuietRow } from '../../../shared/quiet-turns'
-import { itemKeys, mergeTranscripts, type Keyed } from '../../../shared/transcript-merge'
+import { alignBaseline, itemKeys, mergeTranscripts, storedFromTail, type Keyed } from '../../../shared/transcript-merge'
 import { TranscriptWriter } from '../../../shared/transcript-writer'
 import { answerNeedsQuestion } from '../../../shared/answer-context'
 import { createPortal } from 'react-dom'
@@ -3589,15 +3589,36 @@ export const EasyChat = memo(function EasyChat({
    * older copy) together with this window's copy, and make that the window's copy.
    */
   const adoptStored = useCallback(async (): Promise<void> => {
-    const { json, revision } = await window.cove.chatLoadSnapshot(chatId)
-    const stored = JSON.parse(json || '[]') as Item[]
+    // A line main appended: read only from the last saved item on (one item, not the 8,900 of a
+    // long Conductor chat, 243 times in 3 minutes with 8 agents streaming); the whole copy when it does not join.
+    const saved = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
+    let stored: Item[] | null = null
+    let revision = 0
+    if (saved.length && window.cove.chatLoadFrom) {
+      const tail = await window.cove.chatLoadFrom(chatId, saved.length - 1)
+      const items = JSON.parse(tail.json || '[]') as Keyed[]
+      if (Array.isArray(items)) {
+        stored = storedFromTail(saved, items, tail.from, tail.length) as unknown as Item[] | null
+        revision = tail.revision
+      }
+    }
+    if (!stored) {
+      const snap = await window.cove.chatLoadSnapshot(chatId)
+      stored = JSON.parse(snap.json || '[]') as Item[]
+      revision = snap.revision
+    }
     if (!Array.isArray(stored)) throw new Error('Saved transcript is unreadable')
     const merged = mergeTranscripts(
       stored as unknown as Keyed[],
       itemsRef.current as unknown as Keyed[],
       baseKeysRef.current
     ) as unknown as Item[]
-    transcriptWriter.current = makeWriter(stored, revision)
+    // Items it already saved keep their identity, so the next save writes only what is new.
+    const prev = (transcriptWriter.current?.saved() ?? []) as unknown as Keyed[]
+    transcriptWriter.current = makeWriter(
+      alignBaseline(prev, stored as unknown as Keyed[]) as unknown as Item[],
+      revision
+    )
     itemsRef.current = merged
     setItems(merged)
   }, [chatId])

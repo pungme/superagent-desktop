@@ -4,6 +4,7 @@ import { linkPath } from './platform-shell'
 import {
   initTranscripts,
   loadTranscript,
+  loadTranscriptTail,
   readTranscriptTail,
   readTranscript,
   saveTranscriptPatch,
@@ -3130,6 +3131,7 @@ function registerStoreIpcTail(): void {
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
+  ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) => loadTranscriptTail(chatId, from))
   ipcMain.handle('chat:load-tail', (_e, chatId: string) => readTranscriptTail(chatId))
   ipcMain.handle('chat:save-patch', async (_e, chatId: string, patch: TranscriptPatch) => {
     const ack = await saveTranscriptPatch(chatId, patch)

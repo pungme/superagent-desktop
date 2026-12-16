@@ -55,3 +55,33 @@ export function mergeTranscripts<T extends Keyed>(
   })
   return [...local, ...added]
 }
+
+/**
+ * The writer's new baseline after a merge: `stored` (what the Mac holds now), but where the same item
+ * (same key, same place) was already in the window's last saved baseline, that earlier object. The
+ * writer compares by identity, so a baseline of freshly parsed objects made every item look changed:
+ * each line main appended to an open chat (a notice, a Conductor line) re-saved its whole transcript
+ * (8,900 items, 15.8 MB, every second on the person's Conductor Main; 2026-12-16). The Mac only ever
+ * adds items at the end, so an item already saved at that place holds what the window saved.
+ */
+export function alignBaseline<T extends Keyed>(prev: readonly T[], stored: readonly T[]): T[] {
+  const out = new Array<T>(stored.length)
+  for (let i = 0; i < stored.length; i++) {
+    const p = prev[i]
+    const k = p ? itemKey(p) : null
+    out[i] = p && k && k === itemKey(stored[i]) ? p : stored[i]
+  }
+  return out
+}
+
+/**
+ * What the Mac holds, rebuilt from the window's saved copy and a tail read from one item before its
+ * end: `prev` up to there, then the tail. Null when the tail does not join on (cleared, replaced,
+ * shorter, or a different item at the seam): read the whole transcript instead.
+ */
+export function storedFromTail<T extends Keyed>(prev: readonly T[], tail: readonly T[], from: number, length: number): T[] | null {
+  if (from < 0 || from !== prev.length - 1 || length < prev.length || tail.length !== length - from) return null
+  const seam = itemKey(prev[from])
+  if (!seam || seam !== itemKey(tail[0])) return null
+  return [...prev.slice(0, from), ...tail]
+}
