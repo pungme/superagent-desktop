@@ -393,6 +393,8 @@ export interface WireMachine {
    * action: {kind: 'create', name, icon?, members} | {kind: 'add', id, members} | {kind: 'remove',
    * members} | {kind: 'rename', id, name?, icon?} | {kind: 'delete', id}} changes them as the person
    * and answers `{groups}`.
+   * 12 = `conductor.send` takes `images` ([{mediaType, data}], up to 6) beside or instead of `text`: a
+   * picture from the agent card's composer on the phone (2026-12-16).
    */
   conductor?: number
 }

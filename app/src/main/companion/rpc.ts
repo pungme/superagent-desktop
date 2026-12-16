@@ -244,7 +244,17 @@ const conductorGroup = z.object({
   workspaceId: z.string().min(1),
   action: z.record(z.string(), z.unknown())
 })
-const conductorSend = z.object({ chatId: z.string().min(1), text: z.string().min(1).max(20_000) })
+const conductorSend = z
+  .object({
+    chatId: z.string().min(1),
+    text: z.string().max(20_000),
+    // Pictures from the card's composer on the phone, the same as a pasted picture on the Mac's card.
+    images: z
+      .array(z.object({ mediaType: z.string().regex(/^image\//), data: z.string().max(5_000_000) }))
+      .max(6)
+      .optional()
+  })
+  .refine((v) => v.text.trim().length > 0 || (v.images?.length ?? 0) > 0, 'text or images')
 const conductorSession = z.object({
   workspaceId: z.string().min(1),
   chatId: z.string().min(1),
@@ -660,7 +670,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         // Mac copy can never both answer it.
         const { pendingAskOf } = await import('../conductor-tools')
         const open = pendingAskOf(p.data.chatId)
-        if (open) {
+        if (open && !p.data.images?.length) {
           const { ledger } = await import('../asks')
           const a = await ledger.answer(
             { chatId: p.data.chatId, at: null, spec: open, open: true },
@@ -675,7 +685,9 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
             ? fail('unavailable', a.error)
             : fail('gone', 'that question was answered already')
         }
-        const r = await askFromDot(p.data.chatId, p.data.text)
+        const r = p.data.images?.length
+          ? await sendFromCard(p.data.chatId, p.data.text, p.data.images)
+          : await askFromDot(p.data.chatId, p.data.text)
         return r.ok ? { ok: true, result: {} } : fail('unavailable', r.error ?? 'could not send')
       }
       case 'dictation.cleanup': {
