@@ -1,3 +1,5 @@
+import { axSelfArgs, keysRefusal, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, type SelfScene } from './self-guard'
+import { SELF_PERSON_TYPING, personIsTyping } from '../shared/self-guard'
 import { execFile, type ChildProcess } from 'child_process'
 import {
   app,
@@ -275,8 +277,12 @@ export async function showOverlay(owner: string, req: ShowRequest): Promise<stri
   if (no) throw new Error(no)
   let spec: OverlaySpec
   if (req.control) {
-    await mayActByName(owner)
-    const { ok, out, error } = await cuse(['ax', '160'])
+    const front2 = await mayActByName(owner)
+    const { ok, out, error } = await cuse([
+      ...(isSelfApp(front2.id) ? axSelfArgs(await readScene()) : []),
+      'ax',
+      '160'
+    ])
     if (!ok && error) throw new Error(error)
     const want = req.control.toLowerCase()
     const c = ((Array.isArray(out.elements) ? out.elements : []) as UiControl[]).find(
@@ -966,7 +972,10 @@ export async function readUi(
     const at = pointerNow()
     if (at) pointerLeftAt.set(owner, at)
   }
-  if (isSelfApp(front?.id) || own.focused())
+  // Superagent's own window is read like any app's, but only its main window, and never the
+  // regions an agent does not work in (self-guard.ts); a dialog or the dot having the keyboard is no app to read.
+  const selfRead = isSelfApp(front?.id)
+  if (!selfRead && own.focused())
     throw new Error(
       "Superagent's own window is in front; bring the app you mean to the front first."
     )
@@ -976,7 +985,7 @@ export async function readUi(
     throw new Error(
       `${front.name} has not been allowed for this conversation, and the user shows you only the apps they allowed. To work in it, open it with computer_open_mac_app, and the user is asked.`
     )
-  const { ok, out, error } = await cuse(['ax', '160'])
+  const { ok, out, error } = await cuse([...(selfRead ? axSelfArgs(await readScene()) : []), 'ax', '160'])
   if (!ok && error) throw new Error(error)
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   touchConsent(owner)
@@ -1015,7 +1024,7 @@ async function mayActByName(owner: string): Promise<AppRef> {
   // The helper acts on the app that holds the keyboard, which the dot's panel
   // can while another app is "in front": never on Superagent's own controls,
   // where the question it is asking has an Allow button.
-  if (own.focused())
+  if (own.focused() && !isSelfApp(front.id))
     throw new Error(
       "The keyboard is in Superagent's own window, and computer use does not act there. Wait for the user, or bring the app you mean to the front."
     )
@@ -1050,9 +1059,10 @@ function didAct(owner: string, behind = false): void {
  * no longer called that.
  */
 export async function pressControl(owner: string, index: number, name: string): Promise<void> {
-  await mayActByName(owner)
+  const front = await mayActByName(owner)
+  const self = isSelfApp(front.id) ? await readScene() : null
   didAct(owner)
-  const res = await cuse(['axpress', String(index), name])
+  const res = await cuse([...(self ? axSelfArgs(self) : []), 'axpress', String(index), name])
   if (!res.ok) throw new Error(byNameError(res.error))
 }
 
@@ -1063,15 +1073,22 @@ export async function fillControl(
   name: string,
   text: string
 ): Promise<void> {
-  await mayActByName(owner)
+  const front = await mayActByName(owner)
+  const self = isSelfApp(front.id) ? await readScene() : null
+  // Not into a field while the person types in it (the same rule as keys).
+  if (self && personIsTyping(self.report, Date.now(), ownKeyEnd())) throw new Error(SELF_PERSON_TYPING)
   didAct(owner)
-  const res = await cuse(['axset', String(index), name, text])
+  const res = await cuse([...(self ? axSelfArgs(self) : []), 'axset', String(index), name, text])
   if (!res.ok) throw new Error(byNameError(res.error))
 }
 
 /** Pick a menu item of the app in front by its path: "File > Export > PDF…". */
 export async function pickMenu(owner: string, path: string): Promise<void> {
-  await mayActByName(owner)
+  const front = await mayActByName(owner)
+  if (isSelfApp(front.id))
+    throw new Error(
+      "Superagent's own menus are not used by computer use (they quit, close and open settings). Click what you need in its window, or use the app_* tools."
+    )
   didAct(owner)
   const res = await cuse(['axmenu', path])
   if (!res.ok) throw new Error(byNameError(res.error))
@@ -1148,6 +1165,15 @@ interface Running {
  * cannot be told from the id.
  */
 function runningApp(bundleId: string): Promise<Running | null> {
+  // Superagent itself is THIS process: other copies of the same bundle id (another Superagent, or the
+  // many Electron test runs of a development Mac) are not what "Superagent" means here.
+  if (isSelfApp(bundleId))
+    return Promise.resolve({
+      name: app.getName(),
+      path: app.isPackaged ? join(process.resourcesPath, '..', '..') : process.execPath,
+      pid: process.pid,
+      type: 'Foreground'
+    })
   return new Promise((resolve, reject) =>
     execFile(
       '/usr/bin/lsappinfo',
@@ -1215,7 +1241,6 @@ function notBehind(id: string, run: Running): string | null {
  * behind, as well as each time it is worked in.
  */
 export function notBehindById(id: string): string | null {
-  if (isSelfApp(id)) return 'That is Superagent itself, and computer use does not work in it.'
   const shell = shellApp(id)
   if (shell)
     return `It is ${shell}: anything put in it can run as a command on this Mac, and from behind the user would not see it. Bring it to the front with computer_open_mac_app instead, where they can.`
@@ -1250,7 +1275,7 @@ export async function behindApp(nameOrApp: string | AppRef): Promise<BehindApp> 
     throw new Error(
       `${named.name} is not open. Open it with computer_open_mac_app and background: true (it opens behind, without taking the screen), then work in it.`
     )
-  const not = notBehind(named.id, run)
+  const not = isSelfApp(named.id) ? null : notBehind(named.id, run)
   if (not) throw new Error(not)
   return { app: { id: named.id, name: run.name || named.name }, pid: run.pid }
 }
@@ -1327,13 +1352,18 @@ function windowTexts(raw: unknown): string[] {
   return out
 }
 
+/** The helper's aim for an app from behind: its pid, and for Superagent itself its one window and refused regions. */
+async function behindArgs(target: BehindApp): Promise<string[]> {
+  return isSelfApp(target.app.id) ? axSelfArgs(await readScene()) : ['--pid', String(target.pid)]
+}
+
 /** The controls of the app's front window and its menus, by name, without points. */
 export async function readUiBehind(
   owner: string,
   target: BehindApp
 ): Promise<{ app: string; window: string; lines: string[]; texts: string[] }> {
   await mayWorkBehind(owner, target, false)
-  const { ok, out, error } = await cuse(['--pid', String(target.pid), 'ax', '160'])
+  const { ok, out, error } = await cuse([...(await behindArgs(target)), 'ax', '160'])
   if (!ok && error) throw new Error(error)
   const controls = (Array.isArray(out.elements) ? out.elements : []) as UiControl[]
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
@@ -1355,7 +1385,14 @@ async function actBehind(owner: string, target: BehindApp, args: string[]): Prom
   if (!hasConsent(owner)) throw new Error('Stopped by the user.')
   if (userTookOver) throw new Error(TOOK_OVER)
   didAct(owner, true)
-  const res = await cuse(['--pid', String(target.pid), ...args])
+  const self = isSelfApp(target.app.id) ? await readScene() : null
+  if (self && args[0] === 'axmenu')
+    throw new Error(
+      "Superagent's own menus are not used by computer use. Click what you need in its window, or use the app_* tools."
+    )
+  if (self && args[0] === 'axset' && personIsTyping(self.report, Date.now(), ownKeyEnd()))
+    throw new Error(SELF_PERSON_TYPING)
+  const res = await cuse([...(self ? axSelfArgs(self) : ['--pid', String(target.pid)]), ...args])
   if (!res.ok) throw new Error(byNameError(res.error))
   // Some apps bring themselves forward when a button is pressed. Working from
   // behind means the user keeps what they were in: give it back.
@@ -1422,7 +1459,7 @@ export async function windowPicture(
     w.onscreen && displays.some((d) => overlaps({ x: w.x, y: w.y, width: w.w, height: w.h }, d))
   // The window the controls are read from (the app's first in accessibility),
   // matched by its title: the picture and the controls are of the same one.
-  const ax = await cuse(['--pid', String(target.pid), 'ax', '1'])
+  const ax = await cuse([...(await behindArgs(target)), 'ax', '1'])
   const axTitle = typeof ax.out.window === 'string' ? ax.out.window : ''
   const win =
     (axTitle ? wins.find((w) => shown(w) && w.title === axTitle) : undefined) ??
@@ -2070,7 +2107,7 @@ export function setAppRule(app: AppRef, level: AppLevel | null): AppRule[] {
   const rest = appRules().filter((r) => r.id.toLowerCase() !== app.id.toLowerCase())
   // An app that is out of bounds cannot be given leave here: the keep-out list wins.
   const next = (
-    level && !offLimitsApp(app.id, deniedApps()) && !isSelfApp(app.id)
+    level && !offLimitsApp(app.id, deniedApps())
       ? [...rest, { ...app, level }]
       : rest
   ).sort((a, b) => a.name.localeCompare(b.name))
@@ -2103,8 +2140,6 @@ export function appAtPath(path: string): Promise<AppRef | null> {
  * the screen while Superagent is in front is fine.
  */
 function offLimitsMessage(app: AppRef | null, acting = false): string | null {
-  if (acting && isSelfApp(app?.id))
-    return "That is Superagent's own window, and computer use does not work in it. Use computer_open_mac_app to bring the app you need to the front, or the other tools for anything inside Superagent."
   const name = offLimitsApp(app?.id, deniedApps())
   // Looked at, never touched: the user's own rule for this app.
   if (!name && acting && app && appRule(app.id) === 'look')
@@ -2317,6 +2352,90 @@ export function sawFront(owner: string, bundleId: string | null): void {
   else frontAtLook.delete(owner)
 }
 
+/** A menu, a dialog or any other window of Superagent's beside the main one: keys and clicks would go to it. */
+async function noSelfPopups(): Promise<void> {
+  const open = (await layout()).find((w) => !!w.app && isSelfApp(w.app.id) && w.layer >= 8)
+  if (open)
+    throw new Error(
+      "A menu or a dialog of Superagent's is open (a native question, a context menu, the banner), and computer use does not act while one is: the person answers it. Close it with the mouse only if it is a plain menu, or ask them."
+    )
+}
+
+/** What is at a point: the window's app, process, layer and number, as the helper reports it. Throws when it cannot say. */
+async function hitAt(
+  x: number,
+  y: number
+): Promise<{ app: AppRef | null; self: boolean; layer: number; win: number | null }> {
+  const { ok, out } = await cuse(['at', String(x), String(y)])
+  if (!ok) throw new Error('macOS would not say what is at that point.')
+  const app = ownerApp(
+    typeof out.name === 'string' ? out.name : '',
+    typeof out.bundle === 'string' ? out.bundle : ''
+  )
+  const pid = typeof out.pid === 'number' ? out.pid : 0
+  return {
+    app,
+    self: pid === process.pid || isSelfApp(app?.id),
+    layer: typeof out.layer === 'number' ? out.layer : 0,
+    win: typeof out.win === 'number' ? out.win : null
+  }
+}
+
+/**
+ * Superagent's own window, worked in like any app's except where an agent could approve or widen
+ * its own powers (self-guard.ts; the window itself is asked, on every action). Null when the
+ * action does not touch Superagent; otherwise the scene it was checked against; throws a reason
+ * when it must not happen. For the mouse: every point's window (a dialog or panel of ours, the
+ * title bar, a refused region, and the menu bar while Superagent is in front are refused). For keys: the
+ * app in front is Superagent, so its window must have the keyboard and not be where one is
+ * answering something.
+ */
+async function selfScene(
+  action: ComputerAction,
+  args: string[],
+  front: AppRef | null
+): Promise<SelfScene | null> {
+  if (action.type === 'type' || action.type === 'key') {
+    if (!isSelfApp(front?.id)) return null
+    const scene = await readScene()
+    await noSelfPopups()
+    const no = keysRefusal(
+      scene,
+      action.type === 'type' ? { type: 'type', text: action.text } : { type: 'key', keys: action.keys }
+    )
+    if (no) throw new Error(no)
+    return scene
+  }
+  const pts: [number, number][] =
+    action.type === 'drag'
+      ? [
+          [Number(args[1]), Number(args[2])],
+          [Number(args[3]), Number(args[4])]
+        ]
+      : [[Number(args[1]), Number(args[2])]]
+  if (action.type === 'click' && (action.count ?? 1) > 1)
+    throw new Error(
+      "A double or triple click is not sent inside Superagent: the first click can change what is under the second. Click once at a time."
+    )
+  const hits = await Promise.all(pts.map(([x, y]) => hitAt(x, y)))
+  // Where no app has a window (the menu bar, the desktop) the app in front answers: Superagent's
+  // menu bar quits and closes and opens settings.
+  const bar = hits.some((h) => !h.app && !h.self) && isSelfApp(front?.id)
+  if (bar)
+    throw new Error(
+      "That point is Superagent's menu bar or the desktop beside it, and computer use does not use Superagent's menus (they quit, close and open settings). Click in its window."
+    )
+  if (!hits.some((h) => h.self)) return null
+  const scene = await readScene()
+  await noSelfPopups()
+  hits.forEach((h, i) => {
+    if (!h.self) return
+    const no = pointRefusal(scene, h, pts[i][0], pts[i][1])
+    if (no) throw new Error(no)
+  })
+  return scene
+}
+
 /** Do one thing with the mouse or keyboard, for a conversation that has been allowed to. */
 export async function act(owner: string, action: ComputerAction): Promise<void> {
   const args = cuseArgs(action, lastShot.get(owner))
@@ -2328,6 +2447,9 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     offLimitsMessage(front) ??
     (await targetApps(owner, action)).map((a) => offLimitsMessage(a, true)).find(Boolean)
   if (no) throw new Error(no)
+  // Superagent's own window is worked in like any app's, except where an agent could approve or
+  // widen its own powers (self-guard.ts, asked of the window itself on every action).
+  const self = await selfScene(action, args, front)
   // The dot floats over other apps' windows, so the window under the point is
   // not the whole story: its panel is where an Allow button can be.
   const pts = args.slice(1, action.type === 'drag' ? 5 : 3).map(Number)
@@ -2356,7 +2478,7 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
       'macOS would not say which app is in front, so nothing was typed. Take a screenshot and try again.'
     )
   // The dot's panel can hold the keyboard while another app is "in front".
-  if (keys && own.focused())
+  if (keys && own.focused() && !isSelfApp(front?.id))
     throw new Error(
       "The keyboard is in Superagent's own window, and computer use does not type there. Click in the app you mean first, or use computer_open_mac_app."
     )
@@ -2392,6 +2514,13 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     await announce(Number(args[1]), Number(args[2]), ringLabel(action))
   // The display as it is just before the action, to tell afterwards when it has moved and stopped.
   await armSettle(owner)
+  // In Superagent's own window the pointer is brought to the point first and the window asked
+  // again: a card that came up under the point meanwhile (a permission, a question) is not clicked.
+  if (self && (action.type === 'click' || action.type === 'drag')) {
+    const r = await cuse(['move', args[1], args[2]])
+    if (!r.ok) throw new Error(r.error || 'The action could not be carried out.')
+    await selfScene(action, args, front)
+  }
   const actStart = Date.now()
   // Text with Return in it can open something else part-way (Spotlight, then
   // an app): it goes a line at a time, and stops if the app in front changes.
@@ -2409,13 +2538,16 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
             `Typing stopped after ${i} line${i === 1 ? '' : 's'}: pressing Return brought ${now?.name ?? 'another app'} to the front, and the rest was not typed there. Take a screenshot to see where things are.`
           )
       }
+      if (self && i > 0) await selfScene(action, args, front)
       const r = await cuse(['type', parts[i]])
       if (!r.ok) throw new Error(r.error || 'The action could not be carried out.')
     }
   } else {
+    if (self && (action.type === 'key' || action.type === 'type')) await selfScene(action, args, front)
     const res = await cuse(args)
     if (!res.ok) throw new Error(res.error || 'The action could not be carried out.')
   }
+  if (self && (action.type === 'type' || action.type === 'key')) noteOwnKeys()
   addPhase('act', Date.now() - actStart)
   actingUntil = Date.now() + 600
   const at = pointerNow()

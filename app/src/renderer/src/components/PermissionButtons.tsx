@@ -40,6 +40,8 @@ export function PermissionButtons({
     <span
       className={`perm-btns${compact ? ' compact' : ''}${keys && !keysLive ? ' keys-off' : ''}`}
       data-testid={`${testid}-buttons`}
+      data-agent-off=""
+      data-agent-pending=""
     >
       <button
         type="button"

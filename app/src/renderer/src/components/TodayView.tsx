@@ -306,7 +306,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                 Needs you {needCount > 0 && <b>{needCount}</b>}
               </h2>
               {plainAsks.map((a) => (
-                <div key={a.requestId} className="tr tr-need tr-ask">
+                <div key={a.requestId} className="tr tr-need tr-ask" data-agent-off="" data-agent-pending="">
                   <div className="tr-top">
                     <i className="tr-dot need" />
                     <span className="tr-title">{names.get(a.workspaceId) ?? 'Chats'}</span>

@@ -9018,7 +9018,7 @@ export const EasyChat = memo(function EasyChat({
             mid-run message can be sent now (click, interjects) or held until the
             agent finishes (hold ~½s). Idle, it's the normal send. */}
         {(!generating || !!input.trim() || pendingImages.length > 0 || pendingFiles.length > 0) && (
-          <div className="easy-send-wrap">
+          <div className="easy-send-wrap" data-agent-off="">
             <button
               className="easy-send"
               // Keep the cursor in the composer: a click would move focus here.
@@ -9342,7 +9342,7 @@ export const EasyChat = memo(function EasyChat({
             <em>{autoOn ? 'Click to turn it off.' : 'Click to turn it on.'}</em>
           </div>
         </div>
-        <div className="easy-control">
+        <div className="easy-control" data-agent-off="">
           <button
             className={`easy-control-btn ${controlMenu === 'mode' ? 'open' : ''}`}
             onClick={() => setControlMenu((m) => (m === 'mode' ? null : 'mode'))}

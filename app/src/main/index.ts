@@ -1,5 +1,6 @@
 // Before everything: what the released app will not be started with.
 import { registerTerminalIpc } from './terminal'
+import { setSelfWindow } from './self-guard'
 import { registerContactsIpc } from './contacts'
 import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
@@ -757,6 +758,7 @@ app.whenReady().then(async () => {
   registerComputerUseIpc()
   setComputerUseProbe(computerUseEnabled)
   setOwnSurfaceProbe(dotCovers)
+  setSelfWindow(() => (appWindow && !appWindow.isDestroyed() ? appWindow : null))
   setShotCurtain(outOfShot)
   setStreamExclusions(dotWindowNumbers)
   installStreamTestHook()

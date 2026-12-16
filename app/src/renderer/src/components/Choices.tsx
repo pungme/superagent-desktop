@@ -101,7 +101,13 @@ export function Choices({
   }
 
   return (
-    <div className="easy-choices" role="group" aria-label={spec.question || 'Choices'}>
+    <div
+      className="easy-choices"
+      role="group"
+      aria-label={spec.question || 'Choices'}
+      data-agent-off=""
+      data-agent-pending=""
+    >
       {media}
       {spec.question && (
         <div className="easy-choices-q">

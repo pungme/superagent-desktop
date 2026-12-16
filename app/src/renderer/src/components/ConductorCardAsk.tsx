@@ -97,6 +97,8 @@ export function ConductorCardAsk({
       <button
         className={`cr-qfold${compact ? ' compact' : ''}`}
         data-testid="conductor-ask-folded"
+        data-agent-off=""
+        data-agent-pending=""
         aria-expanded={false}
         title={`${line}\nShow the question to answer it (→)`}
         onClick={() => foldAsk(s.chatId, ask, false)}
@@ -111,7 +113,12 @@ export function ConductorCardAsk({
   if (req && s.ask) {
     const ask = s.ask
     return (
-      <div className={`cr-question${compact ? ' compact' : ''}`} data-testid="conductor-card-ask">
+      <div
+        className={`cr-question${compact ? ' compact' : ''}`}
+        data-testid="conductor-card-ask"
+        data-agent-off=""
+        data-agent-pending=""
+      >
         <button
           className="cr-qhide"
           data-testid="conductor-ask-fold"

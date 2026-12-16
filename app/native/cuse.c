@@ -251,11 +251,13 @@ static int app_at(CGPoint p) {
   for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
     CFDictionaryRef w = CFArrayGetValueAtIndex(list, i);
     int layer = 0, pid = 0;
+    long long number = 0;
     double alpha = 1;
     CGRect r = CGRectZero;
     CFNumberRef n;
     if ((n = CFDictionaryGetValue(w, kCGWindowLayer))) CFNumberGetValue(n, kCFNumberIntType, &layer);
     if ((n = CFDictionaryGetValue(w, kCGWindowOwnerPID))) CFNumberGetValue(n, kCFNumberIntType, &pid);
+    if ((n = CFDictionaryGetValue(w, kCGWindowNumber))) CFNumberGetValue(n, kCFNumberLongLongType, &number);
     if ((n = CFDictionaryGetValue(w, kCGWindowAlpha))) CFNumberGetValue(n, kCFNumberDoubleType, &alpha);
     CFDictionaryRef b = CFDictionaryGetValue(w, kCGWindowBounds);
     if (!b || !CGRectMakeWithDictionaryRepresentation(b, &r)) continue;
@@ -272,7 +274,7 @@ static int app_at(CGPoint p) {
     json_string(CFDictionaryGetValue(w, kCGWindowOwnerName));
     printf(",\"bundle\":");
     json_string(id);
-    printf(",\"pid\":%d,\"layer\":%d}\n", pid, layer);
+    printf(",\"pid\":%d,\"layer\":%d,\"win\":%lld}\n", pid, layer, number);
     if (id) CFRelease(id);
     CFRelease(list);
     return 0;
@@ -475,6 +477,14 @@ static const char *WANTED_ROLES[] = {
 
 // The app the accessibility actions are about: the one in front, unless --pid names one.
 static pid_t ax_pid = 0;
+// Superagent's own window (--self X,Y,W,H): the one window accessibility may read or press in, and
+// the regions of it that are never pressed (--deny x,y,w,h;...). Any accessibility action that
+// would reach Superagent's own process without --self finds nothing (ax_front), so a caller that
+// forgets the flag cannot read or press its dialogs, its menu or its other windows.
+static int ax_self = 0;
+static CGRect ax_self_win;
+static CGRect ax_deny[64];
+static int ax_ndeny = 0;
 static int ax_count, ax_max, ax_first;
 // When looking for one control rather than listing them: which, and what was found.
 static int ax_target = -1;
@@ -495,7 +505,24 @@ static void ax_walk(AXUIElementRef el, int depth) {
   }
   int wanted = 0;
   for (int i = 0; WANTED_ROLES[i] && !wanted; i++) wanted = !strcmp(rolebuf, WANTED_ROLES[i]);
+  if (ax_self) {
+    // A sheet or a dialog is the app's own question (an Allow button): never read or pressed.
+    if (!strcmp(rolebuf, "AXSheet") || !strcmp(rolebuf, "AXDrawer") || !strcmp(rolebuf, "AXPopover")) return;
+    CFStringRef sub = ax_copy_string(el, kAXSubroleAttribute);
+    int bad = sub && (CFEqual(sub, CFSTR("AXDialog")) || CFEqual(sub, CFSTR("AXSystemDialog")) ||
+                      CFEqual(sub, CFSTR("AXFloatingWindow")) || CFEqual(sub, CFSTR("AXSystemFloatingWindow")) ||
+                      CFEqual(sub, CFSTR("AXCloseButton")) || CFEqual(sub, CFSTR("AXMinimizeButton")) ||
+                      CFEqual(sub, CFSTR("AXZoomButton")) || CFEqual(sub, CFSTR("AXFullScreenButton")));
+    if (sub) CFRelease(sub);
+    if (bad) return;
+  }
   CGRect r;
+  if (wanted && ax_self) {
+    // Only what lies inside the window, and never inside a refused region (or where it cannot be placed).
+    if (!ax_frame(el, &r) || !CGRectContainsRect(CGRectInset(ax_self_win, -2, -2), r)) wanted = 0;
+    for (int i = 0; wanted && i < ax_ndeny; i++)
+      if (CGRectIntersectsRect(ax_deny[i], r)) wanted = 0;
+  }
   if (wanted && ax_frame(el, &r) && r.size.width >= 4 && r.size.height >= 4 && ax_target >= 0) {
     // Counted exactly as the listing counts, so an index means the same control.
     if (ax_count == ax_target && !ax_found) {
@@ -556,7 +583,19 @@ static void ax_texts(AXUIElementRef el, int depth) {
   if (depth > 14 || ax_text_count >= 60) return;
   CFStringRef role = ax_copy_string(el, kAXRoleAttribute);
   int text = role && CFEqual(role, CFSTR("AXStaticText"));
+  if (ax_self && role && (CFEqual(role, CFSTR("AXSheet")) || CFEqual(role, CFSTR("AXDrawer")) || CFEqual(role, CFSTR("AXPopover")))) {
+    CFRelease(role);
+    return;
+  }
   if (role) CFRelease(role);
+  if (text && ax_self) {
+    // Text inside a refused region (a card's command, a sealed page's accounts) is not read either.
+    CGRect fr;
+    if (!ax_frame(el, &fr) || !CGRectContainsRect(CGRectInset(ax_self_win, -2, -2), fr)) text = 0;
+    for (int i = 0; text && i < ax_ndeny; i++)
+      if (CGRectIntersectsRect(ax_deny[i], fr)) text = 0;
+    if (!text) return;
+  }
   if (text) {
     CFTypeRef v = NULL;
     CFStringRef s = NULL;
@@ -601,7 +640,7 @@ static int ax_tree(int max) {
   ax_count = 0; ax_max = max; ax_first = 1;
   if (win) ax_walk(win, 0);
   CFTypeRef bar = NULL;
-  if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) == kAXErrorSuccess && bar) {
+  if (!ax_self && AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) == kAXErrorSuccess && bar) {
     ax_walk(bar, 10);
     CFRelease(bar);
   }
@@ -621,14 +660,35 @@ static AXUIElementRef ax_front(CFTypeRef *win) {
   CFTypeRef app = NULL;
   *win = NULL;
   if (ax_pid > 0) {
-    // One app by its process id, in front or not: its first window.
+    if (ax_pid == getppid() && !ax_self) return NULL;
+    if (ax_self && ax_pid != getppid()) return NULL;
+    // One app by its process id, in front or not: its first window (Superagent's: the one that has
+    // exactly the frame of its main window).
     app = AXUIElementCreateApplication(ax_pid);
     AXUIElementSetMessagingTimeout(app, 1.5);
+    if (ax_self) {
+      AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+      AXUIElementSetAttributeValue(app, CFSTR("AXEnhancedUserInterface"), kCFBooleanTrue);
+    }
     CFTypeRef wins = NULL;
     if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &wins) == kAXErrorSuccess && wins) {
-      if (CFArrayGetCount(wins) > 0) *win = CFRetain(CFArrayGetValueAtIndex(wins, 0));
+      for (CFIndex i = 0; i < CFArrayGetCount(wins); i++) {
+        AXUIElementRef cand = (AXUIElementRef)CFArrayGetValueAtIndex(wins, i);
+        if (!ax_self) { *win = CFRetain(cand); break; }
+        CGRect fr;
+        CFStringRef role = ax_copy_string(cand, kAXRoleAttribute);
+        int plain = role && CFEqual(role, CFSTR("AXWindow"));
+        if (role) CFRelease(role);
+        if (plain && ax_frame(cand, &fr) && fabs(fr.origin.x - ax_self_win.origin.x) < 40 &&
+            fabs(fr.origin.y - ax_self_win.origin.y) < 40 && fabs(fr.size.width - ax_self_win.size.width) < 40 &&
+            fabs(fr.size.height - ax_self_win.size.height) < 80) {
+          *win = CFRetain(cand);
+          break;
+        }
+      }
       CFRelease(wins);
     }
+    if (ax_self && !*win) { CFRelease(app); return NULL; }
     return app;
   }
   AXUIElementRef sys = AXUIElementCreateSystemWide();
@@ -636,6 +696,31 @@ static AXUIElementRef ax_front(CFTypeRef *win) {
   CFRelease(sys);
   if (!app) return NULL;
   AXUIElementSetMessagingTimeout(app, 1.5);
+  { pid_t fp = 0;
+    int mine = AXUIElementGetPid(app, &fp) == kAXErrorSuccess && fp == getppid();
+    // Superagent in front: only with --self, and only its main window while that window has the keys.
+    if (mine && !ax_self) { CFRelease(app); return NULL; }
+    if (ax_self && !mine) { CFRelease(app); return NULL; } }
+  if (ax_self) {
+    AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue);
+    if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, win) != kAXErrorSuccess || !*win) {
+      CFRelease(app);
+      return NULL;
+    }
+    CGRect fr;
+    CFStringRef role = ax_copy_string(*win, kAXRoleAttribute);
+    int plain = role && CFEqual(role, CFSTR("AXWindow"));
+    if (role) CFRelease(role);
+    if (!plain || !ax_frame(*win, &fr) || fabs(fr.origin.x - ax_self_win.origin.x) >= 40 ||
+        fabs(fr.origin.y - ax_self_win.origin.y) >= 40 || fabs(fr.size.width - ax_self_win.size.width) >= 40 ||
+        fabs(fr.size.height - ax_self_win.size.height) >= 80) {
+      CFRelease(*win);
+      *win = NULL;
+      CFRelease(app);
+      return NULL;
+    }
+    return app;
+  }
   if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, win) != kAXErrorSuccess || !*win)
     AXUIElementCopyAttributeValue(app, kAXMainWindowAttribute, win);
   return app;
@@ -649,7 +734,7 @@ static AXUIElementRef ax_nth(int index) {
   ax_count = 0; ax_max = index + 1; ax_target = index; ax_found = NULL;
   if (win) ax_walk(win, 0);
   CFTypeRef bar = NULL;
-  if (!ax_found && AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) == kAXErrorSuccess && bar) {
+  if (!ax_self && !ax_found && AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) == kAXErrorSuccess && bar) {
     ax_walk(bar, 10);
     CFRelease(bar);
   }
@@ -692,6 +777,7 @@ static int ax_do(int index, const char *expect, const char *text) {
 // A menu item by its path, "File>Export>PDF…": found under the menu bar and
 // pressed, without the menus having to be opened.
 static int ax_menu(const char *path) {
+  if (ax_self) return fail("Superagent's own menus are not used");
   CFTypeRef win = NULL;
   AXUIElementRef app = ax_front(&win);
   if (win) CFRelease(win);
@@ -781,7 +867,28 @@ int main(int argc, char **argv) {
   { const char *sp = getenv("CUSE_SPEED");
     if (sp && !strcmp(sp, "slow")) pace = 6.0;
     else if (sp && !strcmp(sp, "fast")) pace = 0.15; }
-  if (argc > a + 1 && !strcmp(argv[a], "--pid")) { ax_pid = atoi(argv[a + 1]); a += 2; }
+  for (;;) {
+    if (argc > a + 1 && !strcmp(argv[a], "--pid")) { ax_pid = atoi(argv[a + 1]); a += 2; continue; }
+    if (argc > a + 1 && !strcmp(argv[a], "--self")) {
+      double x, y, w, h;
+      if (sscanf(argv[a + 1], "%lf,%lf,%lf,%lf", &x, &y, &w, &h) != 4) return fail("--self X,Y,W,H");
+      ax_self = 1;
+      ax_self_win = CGRectMake(x, y, w, h);
+      a += 2;
+      continue;
+    }
+    if (argc > a + 1 && !strcmp(argv[a], "--deny")) {
+      char *buf = strdup(argv[a + 1]), *save = NULL;
+      for (char *part = strtok_r(buf, ";", &save); part && ax_ndeny < 64; part = strtok_r(NULL, ";", &save)) {
+        double x, y, w, h;
+        if (sscanf(part, "%lf,%lf,%lf,%lf", &x, &y, &w, &h) == 4) ax_deny[ax_ndeny++] = CGRectMake(x, y, w, h);
+      }
+      free(buf);
+      a += 2;
+      continue;
+    }
+    break;
+  }
   if (argc <= a) return fail("no action");
   const char *act = argv[a];
   int left = argc - a - 1;

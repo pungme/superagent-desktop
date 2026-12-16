@@ -348,11 +348,13 @@ describe('what the mouse would land on', () => {
     expect(await appsToAsk('k2', { type: 'type', text: 'x' })).toHaveLength(1)
     await shotFor('k')
   })
-  it("refuses Superagent's own window, and an app the user put out of bounds", async () => {
+  it("acts in Superagent's own window only through its guard, and refuses an app the user put out of bounds", async () => {
     stopComputerUse()
     front = 'dev.superagent.app'
-    await expect(act('s', { type: 'key', keys: 'return' })).rejects.toThrow(/own window/)
-    expect(await appsToAsk('s', { type: 'key', keys: 'return' })).toEqual([])
+    // No window to ask (a test run has none): the guard fails closed.
+    await expect(act('s', { type: 'key', keys: 'return' })).rejects.toThrow(/main window is not showing/)
+    // Superagent is an app like any other: asked about once per conversation.
+    expect(await appsToAsk('s', { type: 'key', keys: 'return' })).toHaveLength(1)
 
     front = 'com.tinyspeck.slackmacgap'
     denyApp({ id: 'com.tinyspeck.slackmacgap', name: 'Slack' })
@@ -527,13 +529,13 @@ describe('reading the controls by name', () => {
     await expect(readUi('nobody')).rejects.toThrow(/has not allowed/)
     await expect(waitForControl('nobody', 'x', false, 1)).rejects.toThrow(/Stopped|has not allowed/)
   })
-  it("is refused over a password manager, and over Superagent's own window", async () => {
+  it("is refused over a password manager, and in Superagent's window while it cannot be asked", async () => {
     stopComputerUse()
     grantConsent('ui2')
     front = 'com.1password.1password'
     await expect(readUi('ui2')).rejects.toThrow(/1Password/)
     front = 'dev.superagent.app'
-    await expect(readUi('ui2')).rejects.toThrow(/own window/)
+    await expect(readUi('ui2')).rejects.toThrow(/main window is not showing/)
     front = 'com.apple.TextEdit'
     stopComputerUse()
   })
@@ -573,8 +575,8 @@ describe('acting on a control by its name', () => {
     front = 'com.1password.1password'
     await expect(pressControl('g', 1, 'Copy')).rejects.toThrow(/1Password/)
     front = 'dev.superagent.app'
-    await expect(pressControl('g', 1, 'Allow')).rejects.toThrow(/own window/)
-    await expect(pickMenu('g', 'File > Quit')).rejects.toThrow(/own window/)
+    await expect(pressControl('g', 1, 'Allow')).rejects.toThrow(/main window is not showing/)
+    await expect(pickMenu('g', 'File > Quit')).rejects.toThrow(/own menus/)
     expect(byName).toEqual([])
     stopComputerUse()
   })
@@ -675,8 +677,10 @@ describe("the user's standing answers, app by app", () => {
   it('cannot give leave to an app that is out of bounds, and keeping one out withdraws its leave', () => {
     setAppRule({ id: 'com.1password.1password', name: '1Password' }, 'allow')
     expect(appRule('com.1password.1password')).toBeNull()
+    // Superagent is an app like any other now: a standing yes is allowed (its guard still applies).
     setAppRule({ id: 'dev.superagent.app', name: 'Superagent' }, 'allow')
-    expect(appRule('dev.superagent.app')).toBeNull()
+    expect(appRule('dev.superagent.app')).toBe('allow')
+    setAppRule({ id: 'dev.superagent.app', name: 'Superagent' }, null)
     setAppRule(figma, 'allow')
     denyApp(figma)
     expect(appRule(figma.id)).toBeNull()

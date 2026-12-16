@@ -58,6 +58,7 @@ export function AutoAllowChip({ workspaceId }: { workspaceId: string }): React.J
       <button
         type="button"
         className="aa-chip"
+        data-agent-off=""
         aria-expanded={open}
         title="Every permission request of this Conductor's agents is allowed at once (not computer use, saved logins or the phone remote)"
         onClick={() => setOpen((v) => !v)}
@@ -67,7 +68,7 @@ export function AutoAllowChip({ workspaceId }: { workspaceId: string }): React.J
         Auto-allow on
       </button>
       {open && (
-        <div className="aa-pop" role="dialog" aria-label="Auto-allow" data-testid="auto-allow-pop">
+        <div className="aa-pop" data-agent-off="" role="dialog" aria-label="Auto-allow" data-testid="auto-allow-pop">
           <p className="aa-pop-say">
             Agents&apos; permission requests are allowed at once, each with a line in this chat.
             Computer use, saved logins and the phone remote still ask.

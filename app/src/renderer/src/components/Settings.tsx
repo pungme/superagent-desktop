@@ -269,6 +269,22 @@ function NavIcon({ id }: { id: SectionId }): React.JSX.Element {
 }
 
 /** The small label above a group of settings. */
+/**
+ * Computer use inside Superagent: an agent never presses what widens its own powers. Two markers
+ * with no size of their own fence off everything between them on the page (lib/agent-guard.ts).
+ */
+function AgentFence({ end = false }: { end?: boolean }): React.JSX.Element {
+  return end ? (
+    <div data-agent-fence-end="" aria-hidden="true" style={{ height: 0, margin: 0, padding: 0 }} />
+  ) : (
+    <div data-agent-fence="" aria-hidden="true" style={{ height: 0, margin: 0, padding: 0 }} />
+  )
+}
+
+/** Settings pages an agent never works in: sign-ins, the phone's remote control, connections. */
+const AGENT_OPEN_SECTIONS: ReadonlySet<string> = new Set(['general', 'keyboard', 'statistics', 'about'])
+const AGENT_SEALED_SECTIONS = { has: (id: string): boolean => !AGENT_OPEN_SECTIONS.has(id) }
+
 function GroupLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div className="settings-group-label">{children}</div>
 }
@@ -2244,7 +2260,10 @@ export function Settings({
 
         {/* Data pages (Statistics) take the room a wide window gives; form pages keep their
             readable column. */}
-        <div className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''}`}>
+        <div
+          className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''}`}
+          data-agent-sealed={AGENT_SEALED_SECTIONS.has(section) ? '' : undefined}
+        >
           {/* One heading for whichever section is showing: the list on the left
               says where you are, this says what it is for. */}
           <header className="settings-section-head">
@@ -2454,6 +2473,7 @@ export function Settings({
                 </Row>
               )}
               <DictationSettings />
+              <AgentFence />
               <GroupLabel>Computer use</GroupLabel>
               {!isMac ? (
                 <Row
@@ -2787,6 +2807,7 @@ export function Settings({
                   ))}
                 </div>
               )}
+              <AgentFence end />
               {hasLid && (
                 <>
                   <GroupLabel>Power</GroupLabel>
@@ -2844,7 +2865,9 @@ export function Settings({
 
           {section === 'agents' && (
             <section className="settings-section">
+              <AgentFence />
               <AgentsPanel env={env} envChecking={envChecking} onRecheck={checkAgents} />
+              <AgentFence end />
               <ClaudeCodeUpdates />
               <AgentSleep />
               <SimulatorCleanup />
@@ -2873,7 +2896,7 @@ export function Settings({
                     : 'Edits only — file changes go through, but commands may be refused.'
                 }
               >
-                <div className="mode-switch">
+                <div className="mode-switch" data-agent-off="">
                   <button
                     className={`mode-switch-btn ${permissionMode === 'bypassPermissions' ? 'active' : ''}`}
                     onClick={() => setPermissionMode('bypassPermissions')}
@@ -2896,7 +2919,9 @@ export function Settings({
               <ConductorRules activeWorkspaceId={skillsProject?.id} onOpen={onClose} />
               <div className="cset-bottom">
                 <ConductorSelfAnswerSetting />
+                <AgentFence />
                 <ConductorAutoAllowSettings />
+                <AgentFence end />
                 <ConductorCleanupSetting />
               </div>
             </section>

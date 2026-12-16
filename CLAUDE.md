@@ -223,8 +223,39 @@ SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
   chat's tool server: `COMPUTER_TOOL_NAMES` and a test keep them apart.
 - Each action is checked against the app it would touch: for the mouse, the
   window under the point (`cuse at X Y`), for keys the app in front. That app
-  must not be off limits (built-in list, the user's list, Superagent itself)
-  and must have been approved for the conversation (`appsToAsk`).
+  must not be off limits (built-in list, the user's list) and must have been
+  approved for the conversation (`appsToAsk`).
+- **Inside Superagent itself (2026-12-16, "skydive feature should be able to control everything in
+  superagent as well")**: Superagent is an app like any other (sidebar, chats, Conductor, most Settings
+  pages, board, browser pane; clicks, keys, `read_ui`/`press`/`fill` from behind), EXCEPT where an agent
+  could approve or widen its own powers. `shared/self-guard.ts` (pure rules + tests), `main/self-guard.ts`
+  (asks the window on EVERY action, fails closed), `renderer/src/lib/agent-guard.ts` (`window.__agentGuard()`),
+  and the helper's `--self X,Y,W,H --deny rects` mode.
+  - Refused regions are MARKED in the markup: `data-agent-off` (+ `data-agent-pending` while something waits
+    on the person) on permission buttons, ask choices, cards; `AgentFence` / `AgentFence end` pairs in Settings
+    around Computer use (with the keep-out list), Accounts (`AgentsPanel`) and Auto-allow; whole pages sealed with
+    `data-agent-sealed` (Logins, Phone/Remote control, Connections). A class list in agent-guard.ts is a second
+    net (`.perm-btns`, `.easy-guard`, `.login-offer`, `.sign-in-*`, `.aps`, `.cr-question`…): a NEW card must carry
+    `data-agent-off`, never rely on the net.
+  - Mouse: the point must be in the main BrowserWindow's own CGWindowID (`at` reports `win`), layer 0, inside its
+    content area (not the title bar), outside regions. Dialogs (Allow / code / quit anyway), the dot, the banner,
+    popup and context menus, and Superagent's menu bar are refused. For click/drag the pointer goes there first
+    and the window is asked AGAIN (a card that appeared under the point is not clicked).
+  - Keys: only when the main window and its webContents have the keyboard; focus not in a refused region; `type`
+    only into a text field and no control characters (a typed Tab then Return would press a button); ⌘/⌃/⌥ chords
+    only from `SAFE_CHORDS` (⌘A C V X Z ⇧⌘Z F: ⌘Q, ⌘W, ⌘, and ⌘↩ are refused); Esc and digits refused while a request
+    or question is pending; nothing while the person typed in the last 8 s (the agent's own keys are told apart by
+    when its last key action ended, `personIsTyping`).
+  - Accessibility: the helper reads/presses only inside the one AX window whose frame is the main window's, skips
+    sheets, dialogs and popovers, never the menu bar (`axmenu` refused), and numbers only controls outside the deny
+    regions, so a refused control has no index. Without `--self` it returns nothing for Superagent's own pid.
+  - "Superagent" by name means THIS process (`runningApp` self case), not another copy of the bundle id.
+  - Not covered by regions: native views above the DOM (browser pane pages, float chat, simulator) are not marked;
+    page content there is an agent's normal browser. Known residual: the few ms between the second window ask and
+    the click being posted.
+  - Tests: `shared/self-guard.test.ts`, `main/self-guard.test.ts`, `computer-use.test.ts`; real app
+    `e2e/computer-self.spec.ts` (SELF_E2E=1, COVE_PERF_DATA clone, SELF_SHOTS; from behind so nothing of the
+    Mac is touched).
 - `cuse` posts nothing unless its parent process is Superagent with a window
   (`from_superagent` in `cuse.c`), so it cannot be run from an agent's shell.
   `cuse parent`, `at` and `windows` post nothing and can be run from anywhere.

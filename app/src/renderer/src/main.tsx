@@ -10,9 +10,11 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { useStore, applyAccent, applySavedIcon, type Accent } from './state'
 import { isMainOwnedKey } from '../../shared/kv-owned'
 import { watchIntervals, watchSight } from './lib/sight'
+import { installAgentGuard } from './lib/agent-guard'
 
 // Animations pause while nobody can see the window or another app is in front (lib/sight.ts).
 watchSight()
+installAgentGuard()
 if (import.meta.env.DEV) watchIntervals()
 
 /**

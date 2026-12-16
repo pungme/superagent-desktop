@@ -67,7 +67,7 @@ export function SignInsDialog({
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="new-project signins" role="dialog" aria-label="Bring sign-ins over">
+      <div className="new-project signins" data-agent-off="" data-agent-pending="" role="dialog" aria-label="Bring sign-ins over">
         <h2 className="new-project-title">Bring sign-ins over from your {name}</h2>
         {done ? (
           <>
