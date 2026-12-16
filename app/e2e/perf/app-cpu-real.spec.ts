@@ -86,9 +86,23 @@ test('real data: Superagent CPU, visible, agents streaming', async () => {
       cards: document.querySelectorAll('[data-testid=conductor-session]').length,
       working: document.querySelectorAll('[data-testid=conductor-session][data-state=working]').length,
       loops: document.getAnimations().filter((a) => (a.effect as any)?.getComputedTiming?.().iterations === Infinity && a.playState === 'running').length,
-      dom: document.getElementsByTagName('*').length
+      dom: document.getElementsByTagName('*').length,
+      loopNames: document
+        .getAnimations()
+        .filter((a) => (a.effect as any)?.getComputedTiming?.().iterations === Infinity && a.playState === 'running')
+        .map((a) => {
+          const t = (a.effect as KeyframeEffect | null)?.target as Element | null
+          return `${(a as CSSAnimation).animationName ?? '?'}@${t?.className?.toString().slice(0, 40) ?? '?'}`
+        })
     }))
     console.log('SCENE', JSON.stringify({ started, ...info }))
+    // APP_CPU_CSS: a stylesheet put in before sampling, to try a cheaper look on the same scene.
+    if (process.env.APP_CPU_CSS)
+      await page.evaluate((css) => {
+        const st = document.createElement('style')
+        st.textContent = css
+        document.head.appendChild(st)
+      }, process.env.APP_CPU_CSS)
     const send = (ch: string, v: boolean): Promise<void> =>
       app
         .evaluate(({ BrowserWindow }, a) => {
