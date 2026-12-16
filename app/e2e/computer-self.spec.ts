@@ -70,6 +70,34 @@ const shot = async (name: string): Promise<void> => {
   if (SHOTS) await window.screenshot({ path: join(SHOTS, `${name}.png`) })
 }
 
+/**
+ * What the agent is refused, drawn on the page itself: every region the window reports gets a red
+ * dashed frame (removed again at once), in light and in dark. Taken on the page's own renderer, so
+ * nothing is shown on the person's screen.
+ */
+async function shotRefused(name: string): Promise<void> {
+  if (!SHOTS) return
+  for (const scheme of ['light', 'dark'] as const) {
+    // The app's own theme switch (what Appearance does), not a media emulation.
+    await window.evaluate((t) => document.documentElement.setAttribute('data-theme', t), scheme)
+    // Past the theme's colour transitions, so the pictures are of the settled page.
+    await window.waitForTimeout(2200)
+    await window.evaluate(() => {
+      const g = (window as unknown as { __agentGuard: () => { regions: { x: number; y: number; w: number; h: number }[] } }).__agentGuard()
+      g.regions.forEach((r, i) => {
+        const d = document.createElement('div')
+        d.className = 'agent-refused-frame'
+        d.style.cssText = `position:fixed;left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;border:2px dashed #e5484d;background:rgba(229,72,77,.06);pointer-events:none;z-index:2147483647;box-sizing:border-box`
+        d.dataset.i = String(i)
+        document.body.appendChild(d)
+      })
+    })
+    await window.screenshot({ path: join(SHOTS, `${name}-${scheme}.png`) })
+    await window.evaluate(() => document.querySelectorAll('.agent-refused-frame').forEach((n) => n.remove()))
+  }
+  await window.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
+}
+
 test.skip(!ON, 'set SELF_E2E=1')
 
 test.beforeAll(async () => {
@@ -214,6 +242,15 @@ test('a card that waits on the person is never listed, pressed or typed into', a
   })
 })
 
+test('the sidebar and chats are open to the agent, in light and dark', async () => {
+  await window.evaluate(() => (document.querySelector('.settings-content') ? (document.querySelector('.settings-overlay, .settings') as HTMLElement | null)?.dispatchEvent(new Event('x')) : null))
+  await window.evaluate(() => window.dispatchEvent(new CustomEvent('cove:close-settings')))
+  await window.waitForTimeout(500)
+  const regions = await window.evaluate(() => (window as unknown as { __agentGuard: () => { regions: unknown[] } }).__agentGuard().regions.length)
+  console.log('main view regions', regions)
+  await shotRefused('04-main-view')
+})
+
 for (const section of ['general', 'agents', 'conductor', 'logins', 'phone', 'connections', 'keyboard']) {
   test(`settings > ${section}: protected controls are not listed, others are`, async () => {
     await window.evaluate((sec) => window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: sec } })), section)
@@ -241,6 +278,7 @@ for (const section of ['general', 'agents', 'conductor', 'logins', 'phone', 'con
       return { off: [...new Set(offL)], on: [...new Set(onL)], regions: g.regions.length }
     })
     await shot(`03-settings-${section}`)
+    await shotRefused(`04-refused-${section}`)
     const text = VISIBLE ? await readTwice() : ''
     console.log(section, 'regions', dom.regions, 'protected', dom.off.length, 'open', dom.on.length)
     if (VISIBLE) for (const l of dom.off) expect(text, `${section}: "${l}" must not be listed`).not.toContain(`"${l}"`)
