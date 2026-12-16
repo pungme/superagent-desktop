@@ -206,12 +206,13 @@ export function PhoneSettings(): React.JSX.Element {
                 <div className="phone-pair-actions">
                   <button
                     className="phone-btn"
-                    onClick={() => window.cove.companionPairDecide(false)}
+                    data-agent-off="" onClick={() => window.cove.companionPairDecide(false)}
                   >
                     Not my phone
                   </button>
                   <button
                     className="phone-btn primary"
+                    data-agent-off=""
                     onClick={() => window.cove.companionPairDecide(true)}
                   >
                     Accept

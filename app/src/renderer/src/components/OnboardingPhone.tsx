@@ -78,7 +78,7 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
   }
 
   const body = (
-    <div className="ob-text" data-testid="onboarding-phone">
+    <div className="ob-text" data-testid="onboarding-phone" data-agent-off="">
       <p className="ob-kicker">Superagent on your phone</p>
       <h1>Follow your agents from your pocket</h1>
       <p className="ob-lede">

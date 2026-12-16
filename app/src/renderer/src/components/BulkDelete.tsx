@@ -137,6 +137,8 @@ function Question({
   return (
     <div
       className="bd-question"
+      data-agent-off=""
+      data-agent-pending=""
       data-testid="bulk-question"
       role="group"
       aria-label="Quick question"

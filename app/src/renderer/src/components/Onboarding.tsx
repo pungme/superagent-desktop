@@ -472,6 +472,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
     <div className="onboarding ob-shell">
       <section
         className="ob-frame"
+        data-agent-off=""
         role="dialog"
         aria-label="Set up Superagent"
         data-step={step}

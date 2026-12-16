@@ -133,6 +133,8 @@ export function ConductorEscalations({
       }
       tabIndex={-1}
       data-testid="conductor-escalations"
+      data-agent-off=""
+      data-agent-pending=""
     >
       {list && several && (
         <ul className="aps-list" data-testid="approval-strip-list">

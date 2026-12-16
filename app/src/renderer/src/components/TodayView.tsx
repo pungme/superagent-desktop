@@ -646,6 +646,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
 
       <form
         className="today-ask"
+        data-agent-off=""
         onSubmit={(e) => {
           e.preventDefault()
           void send()

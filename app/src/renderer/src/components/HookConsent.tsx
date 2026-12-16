@@ -28,7 +28,7 @@ export function HookConsent(): React.JSX.Element | null {
   }
 
   return (
-    <div className="consent-banner">
+    <div className="consent-banner" data-agent-off="" data-agent-pending="">
       <div className="consent-text">
         <strong>Turn on status badges?</strong>
         <span>
