@@ -1,8 +1,8 @@
-# 2.1.22-beta.1 (beta)
+# 2.1.21
 
-What is new since 2.1.20. This beta carries everything on main, including **Skydive**, which is in beta only (not in the 2.1.21 stable).
+What is new since 2.1.20.
 
-- **Skydive: faster computer use with a live screen stream.** Superagent keeps a live stream of the display, so each look at the screen reads it at once instead of taking a fresh ~280 ms capture, and the agent waits only until the screen actually changes. Superagent's own windows are left out of what the agent sees, and the stream helper refuses to run unless Superagent itself started it. (66f39cb8, 557bed15, 76cda0fb, 60a4eba0, 31de5a8d, ae0f08d7)
+- **Archive chats**: archive a chat to take it out of every list without deleting it. It is kept whole, and an Archived view lets you find and open it again. (3a022f38)
 - **Conductor "+"**: a + in the Conductor header starts another Conductor. (9abf9d97)
 - **Conductor messages look different**: when the Conductor sends something to an agent, it shows as its own quiet bubble, not as if you wrote it. (27a4d686)
 - **Conductor cards** say the real wait, a question no longer counts as "finished", and a reviewer's verdict keeps a card Done. (c8dd9bef, ded628df, 0c731b6d)
@@ -14,4 +14,4 @@ What is new since 2.1.20. This beta carries everything on main, including **Skyd
 - **Phone companion**: workspaces and Favorites, sending pictures from the agent card, Auto-allow and project icons, the agent card's ⋯ actions. (c1bb738d, a7706a3d, f461bc29, 3bfce3d5)
 - Agents search stays reachable when the list is narrow. (5066575e)
 
-Archive chats is not in this beta yet: it lands in the next release.
+Not in this release: Skydive (faster computer use with a live screen stream) is in the beta channel only (2.1.22-beta.1).
