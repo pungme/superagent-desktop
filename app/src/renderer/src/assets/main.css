@@ -2007,6 +2007,29 @@ button {
   padding-left: 82px;
 }
 
+/* Sidebar hidden, a project's toolbar below: the traffic lights, the show-sidebar arrow and the
+   toolbar share ONE row, like a Mac title bar, instead of the toolbar sitting on a second row.
+   The strip shrinks to just what the lights and the arrow need (its drag region no longer covers
+   the toolbar) and the toolbar slides up under it, its left padding clearing both. Split view
+   keeps its own tile heads; Windows / Linux keep the strip (their window buttons are on the right). */
+html:not(.platform-win):not(.platform-linux) .app.sidebar-collapsed .content:not(.split) .content-titlebar {
+  position: relative;
+  z-index: 2;
+  width: 112px;
+  align-self: flex-start;
+}
+html:not(.platform-win):not(.platform-linux)
+  .app.sidebar-collapsed
+  .content:not(.split)
+  .workspace-host:not(.in-split)
+  .workspace-view:not(.in-tile)
+  > .workspace-toolbar {
+  box-sizing: border-box;
+  min-height: 38px;
+  margin-top: -38px;
+  padding: 0 12px 0 112px;
+}
+
 .sidebar-show {
   -webkit-app-region: no-drag;
   border: none;
