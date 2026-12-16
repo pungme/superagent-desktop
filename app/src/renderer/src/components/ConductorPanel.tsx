@@ -172,6 +172,18 @@ function slimReason(s: ConductorSession): string | null {
 }
 
 /**
+ * A wait's reason for a card's own line (two lines wide): plain words, never cut at the pill's 44
+ * characters, and "a new message" says what the agent will do about it.
+ */
+function longReason(s: ConductorSession): string | null {
+  const why = s.stateWhy?.trim() ?? ''
+  if (/^(?:a new message|\d+ new messages)$/i.test(why))
+    return why[0] === 'a' ? 'It has a new message to pick up' : `It has ${why} to pick up`
+  const long = why ? shortWhy(why, LONG_WHY_MAX) : ''
+  return long ? long[0].toUpperCase() + long.slice(1) : slimReason(s)
+}
+
+/**
  * The progress pill's words: the state's word, and for a wait also why ("Waiting for prod digest
  * runs 15 Dec…"; 2026-12-14, a Waiting meter said only "Waiting"). The whole reason is its tooltip.
  */
@@ -1286,14 +1298,7 @@ export function ConductorPanel({
     // A wait's reason, shown on its own line under the pill (the pill keeps the word).
     const compactWhy =
       grp === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
-        ? (() => {
-            const why = s.stateWhy?.trim() ?? ''
-            // "a new message" alone says nothing: say what the agent is going to do.
-            if (/^(?:a new message|\d+ new messages)$/i.test(why))
-              return why[0] === 'a' ? 'It has a new message to pick up' : `It has ${why} to pick up`
-            const long = why ? shortWhy(why, LONG_WHY_MAX) : ''
-            return long ? long[0].toUpperCase() + long.slice(1) : slimReason(s)
-          })()
+        ? longReason(s)
         : null
     const del = s.status === 'closed' ? cleanupWord(s) : ''
     const pics = s.images ?? []
@@ -1558,9 +1563,19 @@ export function ConductorPanel({
     // A slim row in a custom group says its state in a word ("Waiting", "Done"): the label above
     // is the group's, so the word is what tells its state (the reason is the tooltip).
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
+    // A slim Waiting row says why in a line of its own under its title (2026-12-16, "if its
+    // waiting it should say why": the chip beside the title was cut to "Pung picks what…").
+    const slimWhy =
+      slim && groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
+        ? longReason(s)
+        : null
     const pillWords =
       groupWord ??
-      (slim && stateShown && !inCustom(s) ? slimReason(s) : (slotPill(s) ?? stateLabelShort(s)))
+      (slimWhy
+        ? null
+        : slim && stateShown && !inCustom(s)
+          ? slimReason(s)
+          : (slotPill(s) ?? stateLabelShort(s)))
     // An open card's pill is its progress meter (2026-12-01): one width on every card, so every
     // card's progress sits at the same place, whatever the title or the state's words. It says the
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
@@ -1744,6 +1759,15 @@ export function ConductorPanel({
                 )
               )}
             </span>
+            {slimWhy && !linger.lingers.has(s.chatId) && (
+              <span
+                className="cr-slim-why"
+                data-testid="conductor-slim-why"
+                title={[stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
+              >
+                {slimWhy}
+              </span>
+            )}
             {/* Everything under row 1; a slim row folds it away (agent-cards.css animates it). */}
             <span className="cr-rest">
               <span className="cr-rest-in">

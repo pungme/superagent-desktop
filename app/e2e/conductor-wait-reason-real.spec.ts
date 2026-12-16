@@ -152,7 +152,11 @@ test('real data: a Waiting card says why, on every card and the peek', async () 
     await card.scrollIntoViewIfNeeded()
     await page.mouse.move(5, 5)
     await page.waitForTimeout(500)
-    const slimText = await card.getByTestId('conductor-pill').first().innerText()
+    const slimPill = card.getByTestId('conductor-pill')
+    // A slim Waiting row says why on a line of its own (2026-12-16); older builds in its pill.
+    const slimText = (await slimPill.count())
+      ? await slimPill.first().innerText()
+      : await card.getByTestId('conductor-slim-why').first().innerText()
     console.log('WAIT slim pill:', slimText)
     await both('list-slim')
     if (CHECK) {

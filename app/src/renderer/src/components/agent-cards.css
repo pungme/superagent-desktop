@@ -377,6 +377,25 @@
 .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-pill.reason i {
   display: none;
 }
+/* A slim Waiting row's reason, whole, on a line of its own under the title (two lines at most),
+   in the wait's colour like the compact column's (2026-12-16). */
+.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-slim-why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  color: #13808c;
+}
+[data-theme='dark'] .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-slim-why {
+  color: #5fd0dc;
+}
 /* Done is the quietest. */
 .cd-list .cd-tree.cards:not(.compact) .cr.slim.done {
   background: transparent;
