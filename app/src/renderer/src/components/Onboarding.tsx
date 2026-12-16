@@ -443,7 +443,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
           <p className="onboarding-foot">
             Want <code>claude</code> to work in your own Terminal too?{' '}
             <button
-              className="onboarding-skip"
+              className="onboarding-agent-btn quiet"
               onClick={() => void window.cove.envAddToPath().then(() => setPathOffer(false))}
             >
               Add it to Terminal

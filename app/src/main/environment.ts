@@ -1,6 +1,6 @@
 import { BrowserWindow, ipcMain, WebContents } from 'electron'
 import { cancelAgentSignIn, signInAgent } from './agent-signin'
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { appendFileSync, readFileSync } from 'fs'
 import { homedir } from 'os'
 import { findBinary, loginShellExec, loginShellExecAsync } from './claude-cli'
@@ -361,9 +361,26 @@ async function pathStatus(): Promise<{ offer: boolean }> {
   if (process.platform !== 'darwin') return { offer: false }
   const dir = `${process.env.HOME || homedir()}/.local/bin`
   if (findBinary('claude') !== `${dir}/claude`) return { offer: false }
+  // Ask as a new Terminal window would: a login shell started from the system's
+  // PATH, not this app's (which already has ~/.local/bin, see useCliDirs).
   try {
-    if ((await loginShellExecAsync('printf %s "$PATH"')).split(':').includes(dir))
-      return { offer: false }
+    const out = await new Promise<string>((resolve, reject) =>
+      execFile(
+        '/bin/zsh',
+        ['-lic', 'printf %s "$PATH"'],
+        {
+          encoding: 'utf8',
+          timeout: 8000,
+          env: {
+            HOME: process.env.HOME || homedir(),
+            USER: process.env.USER || '',
+            PATH: '/usr/bin:/bin:/usr/sbin:/sbin'
+          }
+        },
+        (err, stdout) => (err ? reject(err) : resolve(stdout))
+      )
+    )
+    if (out.split('\n').pop()!.split(':').includes(dir)) return { offer: false }
   } catch {
     // unknown: offer
   }
