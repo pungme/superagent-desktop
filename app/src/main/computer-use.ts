@@ -28,6 +28,7 @@ import {
   setPauseSettings
 } from './computer-pause'
 import { startKeyWatch, stopKeyWatch, keyWatchState } from './keywatch'
+import { ScreenStream, frameUsable } from './screen-stream'
 import { within } from './promise-timeout'
 import {
   OVERLAY_MAX_SHAPES,
@@ -46,6 +47,7 @@ import {
   pauseAfter,
   phase,
   ringLead,
+  settleFromChanges,
   settleScreen,
   type PauseKind
 } from './computer-timing'
@@ -590,7 +592,7 @@ export function relaunchApp(): void {
 // --- seeing ---------------------------------------------------------------
 
 /** How the last screenshot was taken, for the Settings check. */
-let lastVia: 'capturer' | 'screencapture' = 'capturer'
+let lastVia: 'capturer' | 'screencapture' | 'stream' = 'capturer'
 
 /**
  * A picture of one display at the given size. Electron's own capturer first;
@@ -642,6 +644,100 @@ async function capture(
       // never written
     }
   }
+}
+
+// --- the live stream (T3) ----------------------------------------------------
+// While a conversation looks and acts, native/screenstream keeps the display in
+// its memory: a look reads the newest frame (through the same window guards as
+// a capture) and the wait after an action ends on the stream's change events.
+// It runs only with a yes, only while used (stopped after STREAM_IDLE_MS
+// unused), never on a locked Mac, and never in a test run unless asked for.
+// Without the helper, or if it fails, everything is captured as before.
+
+const STREAM_IDLE_MS = 60_000
+let liveStream: ScreenStream | null = null
+let streamStarting: Promise<boolean> | null = null
+let streamFailedAt = 0
+let streamIdle: ReturnType<typeof setTimeout> | null = null
+/** Why the stream is not in use, for the Settings check; null while it is. */
+let streamWhy: string | null = 'not started'
+/** Superagent's own windows to leave out of frames (the dot), handed in by index.ts. */
+let streamExclusions: () => number[] = () => []
+export function setStreamExclusions(fn: () => number[]): void {
+  streamExclusions = fn
+}
+
+function streamPath(): string | null {
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'screenstream')]
+    : [join(__dirname, '../../native/screenstream'), join(process.cwd(), 'native/screenstream')]
+  for (const p of candidates) if (existsSync(p)) return p
+  return null
+}
+
+function streamAllowed(): boolean {
+  if (process.platform !== 'darwin' || !computerUseEnabled() || screenLocked) return false
+  if ((process.env.COVE_USER_DATA || process.env.VITEST) && process.env.COVE_E2E_STREAM !== '1')
+    return false
+  return process.env.COVE_STREAM !== '0'
+}
+
+/**
+ * The stream of this display at this size, if it is streaming now. Starts it
+ * (or moves it to another display or size) for next time otherwise: the look
+ * that asked does not wait for a start.
+ */
+function streamFor(displayId: number, size: { width: number; height: number }): ScreenStream | null {
+  if (!streamAllowed()) return null
+  watchLock()
+  if (streamIdle) clearTimeout(streamIdle)
+  streamIdle = setTimeout(stopLiveStream, STREAM_IDLE_MS)
+  streamIdle.unref?.()
+  const s = liveStream
+  if (s && s.displayId === displayId && s.width === size.width && s.height === size.height) {
+    s.exclude(streamExclusions())
+    if (s.running) return s
+    if (s.lastChange() !== null || streamStarting) return null // starting, or excluding: next look
+  }
+  if (streamStarting) return null
+  // One that would not start is not tried on every look: once a minute.
+  if (Date.now() - streamFailedAt < 60_000) return null
+  s?.stop()
+  const bin = streamPath()
+  if (!bin) {
+    streamWhy = 'helper missing'
+    liveStream = null
+    return null
+  }
+  const next = new ScreenStream({ bin, displayId, ...size, exclude: streamExclusions() })
+  liveStream = next
+  streamStarting = next.start().then((ok) => {
+    streamStarting = null
+    streamWhy = ok ? null : (next.why ?? 'could not start')
+    if (!ok) streamFailedAt = Date.now()
+    if (!ok && liveStream === next) liveStream = null
+    return ok
+  })
+  return null
+}
+
+/** The stream of the display the pointer is on, at screenshot size, if it streams now. */
+function streamHere(): ScreenStream | null {
+  const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  return streamFor(d.id, shotSize(d.bounds))
+}
+
+export function stopLiveStream(): void {
+  if (streamIdle) clearTimeout(streamIdle)
+  streamIdle = null
+  liveStream?.stop()
+  liveStream = null
+  streamWhy = 'stopped'
+}
+
+/** For the Settings check and a test: whether looks come from the live stream, or why not. */
+export function liveStreamState(): { on: boolean; why: string | null } {
+  return { on: !!liveStream?.running, why: liveStream?.running ? null : streamWhy }
 }
 
 /** The last screenshot of each conversation: what its points are measured on. */
@@ -972,9 +1068,15 @@ function watchLock(): void {
   if (lockWatched) return
   lockWatched = true
   try {
-    powerMonitor.on('lock-screen', () => (screenLocked = true))
+    powerMonitor.on('lock-screen', () => {
+      screenLocked = true
+      stopLiveStream()
+    })
     powerMonitor.on('unlock-screen', () => (screenLocked = false))
-    powerMonitor.on('user-did-resign-active', () => (screenLocked = true))
+    powerMonitor.on('user-did-resign-active', () => {
+      screenLocked = true
+      stopLiveStream()
+    })
     powerMonitor.on('user-did-become-active', () => (screenLocked = false))
   } catch {
     // no power monitor (a unit test): the app-in-front check still holds
@@ -1522,10 +1624,21 @@ export async function takeScreenshot(owner: string, display?: number): Promise<S
   if (at) pointerLeftAt.set(owner, at)
   else pointerLeftAt.delete(owner)
   const size = shotSize(chosen.bounds)
+  // The live stream, when it runs for this display (never for the Settings check,
+  // which must try the real capture). Its frame has to show the screen as of a
+  // moment after the windows were first listed, as a capture taken now would.
+  const live = owner === '__check__' ? null : streamFor(chosen.id, size)
+  const listedAt = Date.now()
   const before = await phase('guard', () => layoutBefore(owner))
-  const picture = await phase('capture', () =>
-    aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), size))
-  )
+  const picture = await phase('capture', async () => {
+    const f = live ? await live.snap() : null
+    if (frameUsable(f, listedAt, size))
+      return {
+        image: nativeImage.createFromBitmap(f.bgra, { width: f.width, height: f.height }),
+        via: 'stream' as const
+      }
+    return aroundShot(() => capture(all.indexOf(chosen), String(chosen.id), size))
+  })
   const got = picture.image.getSize()
   const shot: Shot = { width: got.width, height: got.height, area: chosen.bounds }
   const seen = await phase('guard', () => onlyAllowed(owner, picture.image, chosen.bounds, before))
@@ -1667,6 +1780,7 @@ export function stopComputerUse(): string[] {
   holder = null
   // A countdown that is up ends as stopped: what it was for never happens.
   stopPauses()
+  stopLiveStream()
   for (const id of stopped) onStop?.(id)
   setActive(false)
   return stopped
@@ -1780,6 +1894,8 @@ function holdStopKey(): void {
 
 function releaseStopKey(): void {
   stopKeyWatch()
+  // No conversation has a yes any more: nothing looks, so nothing streams.
+  stopLiveStream()
   if (!stopHeld) return
   globalShortcut.unregister(COMPUTER_STOP_HOTKEY)
   stopHeld = false
@@ -2262,9 +2378,18 @@ export const settle = (ms = 450): Promise<void> => new Promise((r) => setTimeout
 
 /** The display just before each conversation's last action, as a tiny picture. */
 const armed = new Map<string, Uint8Array | null>()
+/** With the live stream: when each conversation's last action was about to be posted. */
+const armedAt = new Map<string, number>()
 
 /** Take the "before" picture for a conversation's next action, for tools that do not go through `act`. */
 export async function armSettle(owner: string): Promise<void> {
+  // The live stream needs no picture: only the moment, to tell its changes from older ones.
+  if (streamHere()) {
+    armedAt.set(owner, Date.now())
+    armed.delete(owner)
+    return
+  }
+  armedAt.delete(owner)
   if (!settleDetectOn()) return
   armed.set(owner, await grabWatch())
 }
@@ -2312,6 +2437,27 @@ export async function settleAfterAction(
   kind: PauseKind = 'click',
   quiet = false
 ): Promise<{ changed: boolean }> {
+  // The live stream: done once the screen moved and went still; when nothing moves,
+  // never sooner than the fixed pause this kind of action had (an app that starts
+  // drawing late is waited for as before). A step inside a batch keeps its short pause.
+  const since = armedAt.get(owner)
+  armedAt.delete(owner)
+  const live = since !== undefined && !quiet ? liveStream : null
+  if (live?.running) {
+    const t = Date.now()
+    const r = await settleFromChanges(since!, () => live.lastChange(), {
+      unchangedMs: pauseAfter(kind, false)
+    })
+    if (r.how !== 'blind') {
+      addPhase('settle', Date.now() - t)
+      noteSettled(r.how)
+      return { changed: r.how !== 'unchanged' }
+    }
+    // The stream went away mid-wait: what is left of the fixed pause.
+    await settle(Math.max(0, pauseAfter(kind, quiet) - (Date.now() - t)))
+    addPhase('settle', Date.now() - t)
+    return { changed: true }
+  }
   if (!settleDetectOn()) {
     const t = Date.now()
     await settle(pauseAfter(kind, quiet))

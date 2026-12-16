@@ -99,6 +99,18 @@ export async function outOfShot<T>(take: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * The dot's window number, to leave it out of the live stream's frames as
+ * `outOfShot` leaves it out of a capture (computer use's T3 stream). Empty when
+ * there is no dot.
+ */
+export function dotWindowNumbers(): number[] {
+  if (!win || win.isDestroyed()) return []
+  // "window:<CGWindowID>:0"
+  const id = Number(win.getMediaSourceId().split(':')[1])
+  return Number.isFinite(id) && id > 0 ? [id] : []
+}
+
 /** One of the app's own windows, as against the dot: the window in question. */
 function appWindow(w: BrowserWindow | null | undefined): w is BrowserWindow {
   return !!w && w !== win && !w.isDestroyed()
