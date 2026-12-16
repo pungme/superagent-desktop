@@ -50,7 +50,9 @@ describe('no du over a whole worktree', () => {
     // The one other du: Settings → Storage, over the app's own userData folders, never a project.
     const allowed = new Set([
       join(root, 'shared', 'conductor-cleanup.ts'),
-      join(root, 'main', 'index.ts')
+      join(root, 'main', 'index.ts'),
+      // The disk sweep's one figure: du of each project's .superagent/from-agents (rescue copies), never a worktree.
+      join(root, 'main', 'disk-sweep.ts')
     ])
     const offenders: string[] = []
     for (const f of sources(root)) {
