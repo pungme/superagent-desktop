@@ -10,11 +10,11 @@ describe('chats and workspaces', () => {
 
   beforeEach(() => {
     db = new Database(':memory:')
-    db.exec('CREATE TABLE workspaces (id TEXT PRIMARY KEY, spaceId TEXT)')
+    db.exec('CREATE TABLE workspaces (id TEXT PRIMARY KEY, spaceId TEXT, archivedAt INTEGER)')
     db.exec('CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, favorite INTEGER DEFAULT 0)')
-    db.prepare('INSERT INTO workspaces VALUES (?, ?)').run(DESK, null)
-    db.prepare('INSERT INTO workspaces VALUES (?, ?)').run('p-default', 'default')
-    db.prepare('INSERT INTO workspaces VALUES (?, ?)').run('p-new', 'new')
+    db.prepare('INSERT INTO workspaces (id, spaceId) VALUES (?, ?)').run(DESK, null)
+    db.prepare('INSERT INTO workspaces (id, spaceId) VALUES (?, ?)').run('p-default', 'default')
+    db.prepare('INSERT INTO workspaces (id, spaceId) VALUES (?, ?)').run('p-new', 'new')
     for (const [id, ws] of [
       ['loose-old', DESK],
       ['proj-default', 'p-default'],

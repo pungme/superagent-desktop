@@ -100,6 +100,8 @@ import {
   reorderPinned,
   archiveChats,
   archivedChats,
+  archiveProject,
+  archivedProjects,
   storageByProject,
   clearWorkspaceChats,
   kvGet,
@@ -165,7 +167,8 @@ import {
   setAutoAllow
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
-import { getDb } from './store'
+import { getDb, getWorkspaceName } from './store'
+import { projectArchiveRefusal } from './chat-archive'
 import { isHeldByAnother } from './sqlite-retry'
 import { fromMainWindow, registerRemoteControlIpc, startRemoteControl } from './remote-control'
 import {
@@ -994,6 +997,34 @@ app.whenReady().then(async () => {
   // store.ts so the store keeps out of the agent's business: the session goes
   // with the folder it ran in, so the next message re-seeds the new one with
   // the conversation so far.
+  // A whole project (chat-archive.ts): refused while anything in it runs, and the window says why
+  // (`project:archive-refused`, the same toast as the archive itself). Menu, ⋯ and ⌘K come here.
+  const archiveProjectChecked = (wsId: string): { ok: boolean; why?: string } => {
+    const name = getWorkspaceName(wsId) ?? 'this project'
+    const rows = getDb()
+      .prepare('SELECT id, title, ticketNumber FROM chats WHERE workspaceId = ?')
+      .all(wsId) as { id: string; title: string | null; ticketNumber: number | null }[]
+    const mainId = (
+      getDb().prepare('SELECT conductorChatId FROM workspaces WHERE id = ?').get(wsId) as
+        | { conductorChatId: string | null }
+        | undefined
+    )?.conductorChatId
+    const busy = rows
+      .filter(
+        (r) => chatIsGenerating(r.id) || backgroundOfChat(r.id) > 0 || subAgentsOfChat(r.id) > 0
+      )
+      .map((r) => ({ title: r.title, ticket: r.ticketNumber, main: r.id === mainId }))
+    const why = projectArchiveRefusal(name, busy)
+    if (why) {
+      broadcastToWindows('project:archive-refused', { workspaceId: wsId, name, why })
+      return { ok: false, why }
+    }
+    return { ok: archiveProject(wsId, true) }
+  }
+  ipcMain.handle('project:archive', (_e, wsId: unknown, archived: unknown) =>
+    archived ? archiveProjectChecked(String(wsId)) : { ok: archiveProject(String(wsId), false) }
+  )
+  ipcMain.handle('project:archived-list', () => archivedProjects())
   // Archive or bring back chats (store.ts archiveChats); the Archived view's list.
   ipcMain.handle('chat:archive', (_e, chatIds: unknown, archived: unknown) =>
     Array.isArray(chatIds)
@@ -1326,7 +1357,9 @@ app.whenReady().then(async () => {
         { label: 'Remove Conductor…', visible: !!conductor, click: () => send('remove-conductor') },
         { label: 'Rename…', click: () => send('rename') },
         // File the project under another workspace (work, hobby…); it leaves this one's list.
-        moveToWorkspaceItem(ws.id)
+        moveToWorkspaceItem(ws.id),
+        // Out of the sidebar and every list, kept whole; found under Archived. Not while it runs.
+        { label: 'Archive Project', click: () => void archiveProjectChecked(ws.id) }
       ]
       // This row IS the conversation that works in the folder — it has no row of
       // its own — so the only place to empty it is here.

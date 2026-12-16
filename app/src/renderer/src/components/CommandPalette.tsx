@@ -510,6 +510,25 @@ export function CommandPalette({
               workspace: wsById.get(p.id),
               run: () => askStartConductor(p.id)
             }))
+        )
+        .concat(
+          // "Archive project", one per project (the one on screen first). Main refuses while
+          // something in it runs and the toast says why; otherwise the toast offers Undo.
+          tree
+            .flatMap((g) => g.workspaces)
+            .filter((w) => w.id !== '__desktop_chat__')
+            .sort(
+              (a, b) =>
+                Number(b.id === currentWorkspace?.id) - Number(a.id === currentWorkspace?.id)
+            )
+            .map((w) => ({
+              id: `cmd.archive-project.${w.id}`,
+              label: 'Archive project',
+              subtitle: w.name,
+              keywords: `hide put away tidy remove project ${w.name}`,
+              workspace: wsById.get(w.id),
+              run: () => void window.cove.projectArchive(w.id, true)
+            }))
         ),
     [directory, conductorOf, currentWorkspace, wsById, tree]
   )
@@ -533,8 +552,8 @@ export function CommandPalette({
     items.push(
       {
         id: 'nav.archived',
-        label: 'Archived chats',
-        keywords: 'archive hidden old',
+        label: 'Archived',
+        keywords: 'archive archived chats projects hidden old',
         run: () => dispatch('cove:open-archived')
       },
       {

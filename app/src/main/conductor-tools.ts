@@ -2144,7 +2144,10 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
     },
     conductors: () =>
       getDb()
-        .prepare('SELECT id AS workspaceId, conductorChatId AS chatId FROM workspaces WHERE conductorChatId IS NOT NULL')
+        // An archived project's Conductor is not woken (heartbeat, supervision, watches).
+        .prepare(
+          'SELECT id AS workspaceId, conductorChatId AS chatId FROM workspaces WHERE conductorChatId IS NOT NULL AND archivedAt IS NULL'
+        )
         .all() as { workspaceId: string; chatId: string }[],
     agents: watchAgentsOf,
     isGenerating: (id) => isGenerating(id),
@@ -6954,7 +6957,8 @@ function lead(live: SessionRow[], states: AgentState[]): { lead?: OverviewLead }
 export function conductorOverview(): ConductorOverview[] {
   const db = getDb()
   const rows = db
-    .prepare('SELECT id, name FROM workspaces WHERE conductorChatId IS NOT NULL')
+    // An archived project is out of the sidebar's Conductors and the phone's overview.
+    .prepare('SELECT id, name FROM workspaces WHERE conductorChatId IS NOT NULL AND archivedAt IS NULL')
     .all() as { id: string; name: string }[]
   const out: ConductorOverview[] = []
   for (const w of rows) {
@@ -7027,7 +7031,9 @@ export function conductorOverview(): ConductorOverview[] {
 export function conductorDirectory(): PaletteConductor[] {
   const db = getDb()
   const rows = db
-    .prepare('SELECT id, name, path, kind FROM workspaces WHERE conductorChatId IS NOT NULL')
+    .prepare(
+      'SELECT id, name, path, kind FROM workspaces WHERE conductorChatId IS NOT NULL AND archivedAt IS NULL'
+    )
     .all() as { id: string; name: string; path: string; kind: string }[]
   const out: PaletteConductor[] = []
   for (const w of rows) {

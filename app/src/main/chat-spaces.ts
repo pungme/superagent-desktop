@@ -24,7 +24,8 @@ export function ensureChatSpaceColumn(db: Db, desktopWorkspaceId: string, firstS
 export const VISIBLE_CHATS_WHERE = `(
   CASE WHEN chats.workspaceId = @desk
     THEN COALESCE(chats.spaceId, @space) = @space
-    ELSE chats.workspaceId IN (SELECT id FROM workspaces WHERE spaceId = @space OR spaceId IS NULL)
+    ELSE chats.workspaceId IN (SELECT id FROM workspaces WHERE (spaceId = @space OR spaceId IS NULL)
+      AND archivedAt IS NULL)
   END)`
 
 export function visibleChatIds(db: Db, activeSpace: string, desktopWorkspaceId: string): string[] {

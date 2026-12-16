@@ -180,6 +180,11 @@ export interface WireWorkspace {
   id: string
   name: string
   path: string
+  /**
+   * Archived on the Mac: out of every list there, kept whole (folder, chats, Conductor). A client
+   * hides it; a message the person sends to one of its chats brings it back. Absent otherwise.
+   */
+  archived?: boolean
   /** 'desktop' is the Computer row: the agent that drives the whole Mac. */
   kind: 'app' | 'browser' | 'desktop'
   status: 'idle' | 'working' | 'needs-you'

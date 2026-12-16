@@ -22,7 +22,9 @@ import {
   setChatProvider,
   setChatSession,
   isChatArchived,
-  archiveChats
+  archiveChats,
+  isProjectArchived,
+  archiveProject
 } from './store'
 import type { LegacyItem } from './transcript'
 import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
@@ -1338,6 +1340,12 @@ export function sendToAgent(
   // A message to an archived chat brings it back into the lists (from this Mac, the phone or the
   // Conductor): work going on in it should never be out of sight.
   if (session.chatId && isChatArchived(session.chatId)) archiveChats([session.chatId], false)
+  // …and the person writing in a chat of an archived project (from the phone) brings the project
+  // back. Superagent's own notices do not: a project put away stays put away.
+  if (session.chatId && origin.source !== 'superagent') {
+    const ws = getChat(session.chatId)?.workspaceId
+    if (ws && isProjectArchived(ws)) archiveProject(ws, false)
+  }
   const blocked = limitedAccountOf(session)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn

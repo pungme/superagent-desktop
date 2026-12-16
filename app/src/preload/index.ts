@@ -1002,6 +1002,28 @@ export interface CoveApi {
   >
   /** Chats were archived or brought back (menu, ⌘K, the phone, a message to an archived chat). */
   onChatArchived: (cb: (p: { chatIds: string[]; archived: boolean }) => void) => () => void
+  /** Archive (refused while anything in it runs: `why`) or bring back a whole project. */
+  projectArchive: (workspaceId: string, archived: boolean) => Promise<{ ok: boolean; why?: string }>
+  /** The Archived view's Projects: this workspace's archived projects, newest archived first. */
+  projectArchivedList: () => Promise<
+    {
+      id: string
+      name: string
+      path: string
+      kind: string
+      archivedAt: number
+      chats: number
+      hasConductor: boolean
+    }[]
+  >
+  /** A project was archived or brought back. */
+  onProjectArchived: (
+    cb: (p: { workspaceId: string; name: string; archived: boolean }) => void
+  ) => () => void
+  /** Archiving a project was refused: something in it is running (`why` says what). */
+  onProjectArchiveRefused: (
+    cb: (p: { workspaceId: string; name: string; why: string }) => void
+  ) => () => void
   /** Star or unstar a chat in Favorites by hand (shared/favorites.ts). */
   chatSetFavorite: (chatId: string, on: boolean) => Promise<boolean>
   /** Apply the Favorites settings now (prune, and add yesterday's if not done today). */
@@ -2387,6 +2409,17 @@ const cove: CoveApi = {
   chatArchivedList: () => ipcRenderer.invoke('chat:archived-list'),
   onChatArchived: (cb) =>
     subscribe('chat:archived', (p) => cb(p as { chatIds: string[]; archived: boolean })),
+  projectArchive: (workspaceId, archived) =>
+    ipcRenderer.invoke('project:archive', workspaceId, archived),
+  projectArchivedList: () => ipcRenderer.invoke('project:archived-list'),
+  onProjectArchived: (cb) =>
+    subscribe('project:archived', (p) =>
+      cb(p as { workspaceId: string; name: string; archived: boolean })
+    ),
+  onProjectArchiveRefused: (cb) =>
+    subscribe('project:archive-refused', (p) =>
+      cb(p as { workspaceId: string; name: string; why: string })
+    ),
   chatSetFavorite: (chatId, on) => ipcRenderer.invoke('chat:favorite', chatId, on),
   favoritesSweep: () => ipcRenderer.invoke('favorites:sweep'),
   chatMove: (chatId, toIndex) => ipcRenderer.invoke('chat:move', chatId, toIndex),

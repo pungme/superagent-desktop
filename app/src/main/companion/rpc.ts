@@ -1826,7 +1826,8 @@ export function listTree(): WireGroup[] {
       browserUrl: w.browserUrl ?? null,
       subrepos: w.kind === 'app' ? gitSubrepos(w.path) : [],
       iconRev: iconRev(kvGet(iconKvKey(w.id))),
-      spaceId: w.spaceId ?? undefined
+      spaceId: w.spaceId ?? undefined,
+      ...(w.archivedAt != null ? { archived: true } : {})
     }))
   }))
   // The Computer row exists on the Mac from its first click; a phone may be first.

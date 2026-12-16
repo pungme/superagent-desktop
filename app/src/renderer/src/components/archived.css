@@ -289,3 +289,23 @@
 .archived-chip:hover .archived-chip-hover {
   display: inline;
 }
+
+/* A refusal ("Can't archive wepush yet: …") can be long: it wraps instead of being cut. */
+.arc-toast.refused .arc-toast-text {
+  white-space: normal;
+  line-height: 1.4;
+}
+
+/* The Archived view's two sections. */
+.arc-section {
+  max-width: 760px;
+  margin: 6px 0 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.arc-section + .arc-list {
+  margin-bottom: 18px;
+}

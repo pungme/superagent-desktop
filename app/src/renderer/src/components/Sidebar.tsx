@@ -3851,16 +3851,21 @@ function ArchivedRow({ on }: { on: boolean }): React.JSX.Element | null {
   useEffect(() => {
     let alive = true
     const load = (): void => {
-      void window.cove.chatArchivedList?.().then((l) => {
-        if (alive) setCount(l.length)
+      void Promise.all([
+        window.cove.chatArchivedList?.() ?? [],
+        window.cove.projectArchivedList?.() ?? []
+      ]).then(([chats, projects]) => {
+        if (alive) setCount(chats.length + projects.length)
       })
     }
     load()
     const off = window.cove.onChatArchived?.(load)
+    const offProj = window.cove.onProjectArchived?.(load)
     const offTree = window.cove.onProjectsChanged?.(load)
     return () => {
       alive = false
       off?.()
+      offProj?.()
       offTree?.()
     }
   }, [])

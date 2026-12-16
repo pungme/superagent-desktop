@@ -13,6 +13,7 @@ import './archived.css'
  */
 
 type Row = Awaited<ReturnType<typeof window.cove.chatArchivedList>>[number]
+type ProjectRow = Awaited<ReturnType<typeof window.cove.projectArchivedList>>[number]
 
 const DESK = '__desktop_chat__'
 
@@ -30,19 +31,23 @@ function ago(ts: number, now: number): string {
 export function ArchivedView({ visible }: { visible: boolean }): React.JSX.Element {
   const tree = useStore((s) => s.tree)
   const [rows, setRows] = useState<Row[] | null>(null)
+  const [projRows, setProjRows] = useState<ProjectRow[] | null>(null)
   const [query, setQuery] = useState('')
   const now = Date.now()
 
   const load = useCallback(() => {
     void window.cove.chatArchivedList().then(setRows)
+    void window.cove.projectArchivedList().then(setProjRows)
   }, [])
   useEffect(() => {
     load()
     const off = window.cove.onChatArchived?.(() => load())
+    const offProj = window.cove.onProjectArchived?.(() => load())
     // Another workspace on screen: its archived chats instead.
     const offSpace = window.cove.onProjectsChanged?.(() => load())
     return () => {
       off?.()
+      offProj?.()
       offSpace?.()
     }
   }, [load])
@@ -63,6 +68,15 @@ export function ArchivedView({ visible }: { visible: boolean }): React.JSX.Eleme
     })
   }, [rows, query, projects])
 
+  const shownProjects = useMemo(() => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    return (projRows ?? []).filter((p) => {
+      if (!words.length) return true
+      const hay = `${p.name} ${p.path}`.toLowerCase()
+      return words.every((w) => hay.includes(w))
+    })
+  }, [projRows, query])
+
   const open = async (r: Row): Promise<void> => {
     const store = useStore.getState()
     // Its list may not be loaded yet (a project never opened this run).
@@ -81,8 +95,23 @@ export function ArchivedView({ visible }: { visible: boolean }): React.JSX.Eleme
     void window.cove.chatArchive([r.id], false)
   }
 
+  const unarchiveProject = (p: ProjectRow, open: boolean): void => {
+    setProjRows((list) => (list ?? []).filter((x) => x.id !== p.id))
+    void window.cove.projectArchive(p.id, false).then(() => {
+      if (open) useStore.getState().setActive(p.id)
+    })
+  }
+
   if (!visible) return <></>
-  const count = rows?.length ?? 0
+  const chatCount = rows?.length ?? 0
+  const projCount = projRows?.length ?? 0
+  const count = chatCount + projCount
+  const loaded = rows !== null && projRows !== null
+  const parts = [
+    projCount ? `${projCount} ${projCount === 1 ? 'project' : 'projects'}` : '',
+    chatCount ? `${chatCount} ${chatCount === 1 ? 'chat' : 'chats'}` : ''
+  ].filter(Boolean)
+  const nothingFound = count > 0 && shown.length === 0 && shownProjects.length === 0
   return (
     <div className="arc" data-testid="archived-view">
       <div className="arc-head">
@@ -90,14 +119,14 @@ export function ArchivedView({ visible }: { visible: boolean }): React.JSX.Eleme
         <span className="arc-sub">
           {count === 0
             ? 'Nothing archived'
-            : `${count} ${count === 1 ? 'chat' : 'chats'} · kept whole, back in your lists when you write in one`}
+            : `${parts.join(' · ')} · kept whole, back in your lists when you write in one`}
         </span>
       </div>
       {count > 0 && (
         <input
           className="arc-search"
           type="search"
-          placeholder="Search archived chats"
+          placeholder={projCount ? 'Search archived projects and chats' : 'Search archived chats'}
           value={query}
           autoFocus
           onChange={(e) => setQuery(e.target.value)}
@@ -110,21 +139,38 @@ export function ArchivedView({ visible }: { visible: boolean }): React.JSX.Eleme
         />
       )}
       <div className="arc-body">
-        {rows && count === 0 && (
+        {loaded && count === 0 && (
           <div className="arc-empty">
             <ArchiveGlyph size={28} />
-            <p>No archived chats.</p>
+            <p>Nothing archived.</p>
             <p className="arc-empty-hint">
-              Archive a chat from its right-click menu or its ⋯ in the sidebar. It leaves your lists
-              and waits here, whole.
+              Archive a chat or a whole project from its right-click menu or its ⋯ in the sidebar.
+              It leaves your lists and waits here, whole.
             </p>
           </div>
         )}
-        {count > 0 && shown.length === 0 && (
+        {nothingFound && (
           <div className="arc-empty">
-            <p>No archived chat matches “{query.trim()}”.</p>
+            <p>Nothing archived matches “{query.trim()}”.</p>
           </div>
         )}
+        {shownProjects.length > 0 && (
+          <>
+            <div className="arc-section">Projects</div>
+            <ul className="arc-list" data-testid="archived-projects">
+              {shownProjects.map((p) => (
+                <ArchivedProjectRow
+                  key={p.id}
+                  row={p}
+                  when={ago(p.archivedAt, now)}
+                  onOpen={() => unarchiveProject(p, true)}
+                  onUnarchive={() => unarchiveProject(p, false)}
+                />
+              ))}
+            </ul>
+          </>
+        )}
+        {shownProjects.length > 0 && shown.length > 0 && <div className="arc-section">Chats</div>}
         <ul className="arc-list">
           {shown.map((r) => (
             <ArchivedRow
@@ -174,6 +220,41 @@ function ArchivedRow({
         </span>
       </button>
       <button className="arc-unarchive" onClick={onUnarchive} data-testid="unarchive">
+        Unarchive
+      </button>
+    </li>
+  )
+}
+
+function ArchivedProjectRow({
+  row,
+  when,
+  onOpen,
+  onUnarchive
+}: {
+  row: ProjectRow
+  when: string
+  onOpen: () => void
+  onUnarchive: () => void
+}): React.JSX.Element {
+  const icon = useProjectIcon(row.id, row.path, row.kind)
+  const what = [
+    `${row.chats} ${row.chats === 1 ? 'chat' : 'chats'}`,
+    row.hasConductor ? 'Conductor' : '',
+    `archived ${when}`
+  ].filter(Boolean)
+  return (
+    <li className="arc-row" data-project-id={row.id}>
+      <button className="arc-open" onClick={onOpen} title="Unarchive and open">
+        <span className="arc-icon">
+          <ProjectIcon icon={icon} kind={row.kind} size={22} />
+        </span>
+        <span className="arc-text">
+          <span className="arc-title">{row.name}</span>
+          <span className="arc-where">{what.join(' · ')}</span>
+        </span>
+      </button>
+      <button className="arc-unarchive" onClick={onUnarchive} data-testid="unarchive-project">
         Unarchive
       </button>
     </li>

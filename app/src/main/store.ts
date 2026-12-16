@@ -4,7 +4,11 @@ import {
   setChatsArchived,
   chatIsArchived,
   listArchivedChats,
-  type ArchivedChat
+  setProjectArchived,
+  projectIsArchived,
+  listArchivedProjects,
+  type ArchivedChat,
+  type ArchivedProject
 } from './chat-archive'
 import { TailCache } from '../shared/tail-cache'
 import { linkPath } from './platform-shell'
@@ -76,6 +80,8 @@ export interface Workspace {
   kind: WorkspaceKind
   /** The Space (the person's "workspace": work, hobby…) this project belongs to. */
   spaceId?: string | null
+  /** When it was archived (chat-archive.ts): out of the window's tree; null otherwise. */
+  archivedAt?: number | null
 }
 
 /** A person's own workspace ("WePush", "Hobby"): a set of projects shown on their own. */
@@ -641,7 +647,10 @@ export function getFullTree(): TreeGroup[] {
 export function getTree(): TreeGroup[] {
   const space = activeSpaceId()
   return getFullTree().flatMap((g) => {
-    const mine = g.workspaces.filter((w) => (w.spaceId ?? DEFAULT_SPACE_ID) === space || !w.spaceId)
+    // An archived project is in no list of the window (the Archived view reads its own).
+    const mine = g.workspaces.filter(
+      (w) => w.archivedAt == null && ((w.spaceId ?? DEFAULT_SPACE_ID) === space || !w.spaceId)
+    )
     // A group whose projects all live in another Space stays out of this one; an empty one stays.
     if (g.name !== FLAT_GROUP && g.workspaces.length > 0 && mine.length === 0) return []
     return [{ ...g, workspaces: mine }]
@@ -3260,4 +3269,32 @@ export function isChatArchived(chatId: string): boolean {
 /** The Archived view's list: the active workspace's archived chats, newest archived first. */
 export function archivedChats(): ArchivedChat[] {
   return listArchivedChats(db, activeSpaceId(), DESKTOP_WORKSPACE_ID)
+}
+
+/**
+ * Archive or bring back a whole project (chat-archive.ts). Whether it may be archived now (nothing
+ * running) is the caller's check (index.ts `archiveProjectChecked`), which knows the live agents.
+ * Tells every window (`project:archived`, then the tree reloads) and the phone.
+ */
+export function archiveProject(workspaceId: string, archived: boolean): boolean {
+  if (!setProjectArchived(db, workspaceId, archived, DESKTOP_WORKSPACE_ID)) return false
+  const name = getWorkspace(workspaceId)?.name ?? 'Project'
+  broadcastToWindows('project:archived', { workspaceId, name, archived })
+  broadcastToWindows('projects:changed', {})
+  void import('./companion')
+    .then((c) => {
+      c.pushChats()
+      c.pushTree()
+    })
+    .catch(() => undefined)
+  return true
+}
+
+export function isProjectArchived(workspaceId: string): boolean {
+  return projectIsArchived(db, workspaceId)
+}
+
+/** The Archived view's Projects. */
+export function archivedProjects(): ArchivedProject[] {
+  return listArchivedProjects(db, activeSpaceId())
 }
