@@ -1936,13 +1936,21 @@ export function Settings({
     free?: number
     total?: number
     totalFreed?: number
+    rescue?: { bytes: number; copies: number; at: number } | null
     last: { at: number; bytes: number; items: number; why: string } | null
   }>({ enabled: true, last: null })
   const [diskCleaning, setDiskCleaning] = useState(false)
   const [diskCleanMsg, setDiskCleanMsg] = useState('')
   useEffect(() => {
     void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
-    return window.cove.onDiskSwept?.((last) => setDiskClean((d) => ({ ...d, last })))
+    const offRescue = window.cove.onDiskRescueSize?.((rescue) =>
+      setDiskClean((d) => ({ ...d, rescue }))
+    )
+    const offSwept = window.cove.onDiskSwept?.((last) => setDiskClean((d) => ({ ...d, last })))
+    return () => {
+      offRescue?.()
+      offSwept?.()
+    }
   }, [])
   const toggleDiskClean = (on: boolean): void => {
     setDiskClean((d) => ({ ...d, enabled: on }))
@@ -2920,7 +2928,7 @@ export function Settings({
             <section className="settings-section">
               <Row
                 title="Clean build junk automatically"
-                desc="Clears Xcode build caches, old simulator logs, old temp screenshots, agents' test copies of the stores, package caches and the node_modules of agents that are done, when the disk is under 15% free and once a day. Never touches your chats, kept screenshots or unmerged work."
+                desc="Clears Xcode build caches, old simulator logs, old temp screenshots, agents' test copies of the stores, package caches, the node_modules and build folders of closed agents, and build output agents left in .superagent folders (after 3 h unused), when the disk is under 15% free and every few hours. Files saved from closed agents (.superagent/from-agents) go after 14 days once their work is on main. Never touches your chats, kept screenshots or unmerged work."
               >
                 <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
               </Row>
@@ -2934,6 +2942,9 @@ export function Settings({
                     : ''}
                   {diskClean.totalFreed
                     ? ` · ${fmtBytes(diskClean.totalFreed)} freed in total`
+                    : ''}
+                  {diskClean.rescue?.copies
+                    ? ` · ${fmtBytes(diskClean.rescue.bytes)} in files saved from agents (${diskClean.rescue.copies} folder${diskClean.rescue.copies === 1 ? '' : 's'})`
                     : ''}
                   {diskCleanMsg ? ` ${diskCleanMsg}` : ''}
                 </span>

@@ -1228,6 +1228,22 @@ export function listAllChats(): ChatRow[] {
   ).map((row) => ({ ...row, provider: toProvider(row.provider) }))
 }
 
+/** Chats that work in an agent copy (`…/.worktrees/<name>`), for the disk sweep. */
+export function agentFolderOwners(): {
+  id: string
+  cwd: string
+  title: string
+  ticketNumber: number | null
+  conductorClosedAt: number | null
+  updatedAt: number
+}[] {
+  return db
+    .prepare(
+      "SELECT id, cwd, title, ticketNumber, conductorClosedAt, updatedAt FROM chats WHERE cwd LIKE '%/.worktrees/%'"
+    )
+    .all() as never
+}
+
 /**
  * Whether the agent wrote this exact text in one of its replies in a chat.
  * Looked up in the stored event as it is written there, so no reply is parsed.

@@ -1,11 +1,24 @@
 import { execFile } from 'child_process'
 import { Notification, ipcMain } from 'electron'
-import { readdirSync, statSync } from 'fs'
+import { existsSync, lstatSync, readdirSync, statSync } from 'fs'
 import { rm, statfs } from 'fs/promises'
 import os from 'os'
 import { join } from 'path'
 import { listSessions } from './agent'
-import { kvGet, kvSet, getFullTree, listAllChats } from './store'
+import { kvGet, kvSet, getFullTree, listAllChats, agentFolderOwners } from './store'
+import { isRepoSet, setMembers } from './repo-set'
+import {
+  buildOutputIn,
+  buildShape,
+  leftoverStale,
+  LEFTOVER_IDLE_MS,
+  recentTouch,
+  reposIn,
+  rescueCopies,
+  rescueVerdict,
+  safeLeftoverDelete,
+  type RescueFacts
+} from './disk-sweep-leftovers'
 import { broadcastToWindows } from './util'
 import {
   diskLow,
@@ -44,6 +57,8 @@ const KEY = 'disk.autoClean'
 const LAST_KEY = 'disk.lastSweep'
 const NOTE_KEY = 'disk.lastNote'
 const TOTAL_KEY = 'disk.totalFreed'
+const LEFT_KEY = 'disk.lastLeftovers'
+const RESCUE_KEY = 'disk.rescueCopies'
 const CHECK_MS = 10 * 60_000
 const DAY = 24 * 3_600_000
 
@@ -51,7 +66,14 @@ export interface SweepNote {
   at: number
   bytes: number
   items: number
-  why: 'low-disk' | 'daily' | 'manual'
+  why: 'low-disk' | 'daily' | 'manual' | 'leftovers'
+}
+
+/** What `.superagent/from-agents` holds across projects, measured at the last sweep. */
+export interface RescueSize {
+  bytes: number
+  copies: number
+  at: number
 }
 
 export function autoCleanEnabled(): boolean {
@@ -81,10 +103,10 @@ async function freeBytes(): Promise<number> {
   return (await diskNow()).free
 }
 
-async function busy(): Promise<{ build: boolean; loaded: boolean }> {
+async function busy(): Promise<{ build: boolean; loaded: boolean; ps: string }> {
   const ps = await sh('/bin/ps', ['-axo', 'command='])
   const loaded = os.loadavg()[0] / Math.max(1, os.cpus().length) > 0.7
-  return { build: buildRunning(ps.out), loaded }
+  return { build: buildRunning(ps.out), loaded, ps: ps.out }
 }
 
 let running = false
@@ -98,17 +120,33 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     // so waiting meant it never ran (the Mac sat at 99%). A running build's own folder is
     // protected by its fresh files (`newest`), never by skipping the whole sweep.
     if (state.build && why === 'daily') return null
-    if (why === 'daily' && state.loaded) return null
+    if ((why === 'daily' || why === 'leftovers') && state.loaded) return null
+
+    const now = Date.now()
+    // What agents left inside projects: build output and old rescue copies. On every run,
+    // low disk or not: none of it is anybody's work.
+    const left = await sweepLeftovers(now, state.ps)
+    let bytes = left.bytes
+    let items = left.items
+    kvSet(LEFT_KEY, String(now))
+    if (why === 'leftovers') return finish(why, now, bytes, items)
 
     const mode: SweepMode = { aggressive }
-    const now = Date.now()
     const home = os.homedir()
     const dd = join(home, 'Library', 'Developer', 'Xcode', 'DerivedData')
     const simLogs = join(home, 'Library', 'Logs', 'CoreSimulator')
     const tmps = ['/tmp', '/private/tmp'].filter((t, i, a) => a.indexOf(t) === i)
     const uid = process.getuid?.() ?? null
     const copies = join(home, 'Library', 'Caches', 'SuperAgent', 'data-copies')
-    const roots = [dd, simLogs, copies, join(home, '.npm'), join(home, '.cache'), join(home, 'Library', 'Caches'), ...tmps]
+    const roots = [
+      dd,
+      simLogs,
+      copies,
+      join(home, '.npm'),
+      join(home, '.cache'),
+      join(home, 'Library', 'Caches'),
+      ...tmps
+    ]
 
     const jobs: Candidate[] = [
       ...derivedDataCandidates(dd),
@@ -121,6 +159,7 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     // Worktrees of closed agents: only their git-ignored, rebuildable folders.
     const live = new Set(listSessions().map((s) => s.chatId))
     const chats = listAllChats()
+    const folderOwners = agentFolderOwners()
     for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
       const base = join(ws.path, '.worktrees')
       let names: string[] = []
@@ -133,6 +172,8 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
         const wt = join(base, name)
         const owners = chats.filter((c) => c.cwd === wt)
         const hasLive = owners.some((c) => live.has(c.id))
+        // A closed agent's folder is handled by sweepLeftovers (3 h, inside repo sets too).
+        if (!hasLive && closedWorktree(wt, folderOwners)) continue
         const updated = owners.length ? Math.max(...owners.map((c) => c.updatedAt)) : null
         let mtime = 0
         try {
@@ -155,8 +196,6 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     // What a delete freed is read from the disk's free space, never measured with du:
     // walking node_modules / DerivedData is the slow disk work cleanup-children forbids.
     const stale = pickStale(jobs, mode, now)
-    let bytes = 0
-    let items = 0
     for (const candidate of stale) {
       const before = await freeBytes()
       if (why === 'low-disk' && diskRoomy(before, (await diskNow()).total)) break
@@ -171,22 +210,240 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
       }
     }
     kvSet(LAST_KEY, String(now))
-    if (items === 0) return null
-    kvSet(TOTAL_KEY, String(Number(kvGet(TOTAL_KEY) ?? 0) + bytes))
-    const note: SweepNote = { at: now, bytes, items, why }
-    kvSet(NOTE_KEY, JSON.stringify(note))
-    broadcastToWindows('disk:swept', note)
-    // One quiet line when the disk was low, so nobody wonders where the space came from.
-    if (why === 'low-disk' && bytes > 1024 ** 3 && Notification.isSupported())
-      new Notification({
-        title: 'Superagent cleaned up',
-        body: `Freed ${(bytes / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`,
-        silent: true
-      }).show()
-    return note
+    return finish(why, now, bytes, items)
   } finally {
     running = false
   }
+}
+
+function finish(
+  why: SweepNote['why'],
+  now: number,
+  bytes: number,
+  items: number
+): SweepNote | null {
+  if (items === 0) return null
+  kvSet(TOTAL_KEY, String(Number(kvGet(TOTAL_KEY) ?? 0) + bytes))
+  const note: SweepNote = { at: now, bytes, items, why }
+  kvSet(NOTE_KEY, JSON.stringify(note))
+  broadcastToWindows('disk:swept', note)
+  // One quiet line when the disk was low, so nobody wonders where the space came from.
+  if (why === 'low-disk' && bytes > 1024 ** 3 && Notification.isSupported())
+    new Notification({
+      title: 'Superagent cleaned up',
+      body: `Freed ${(bytes / 1024 ** 3).toFixed(1)} GB of build junk because the disk was low.`,
+      silent: true
+    }).show()
+  return note
+}
+
+// --- Left inside projects by agents ------------------------------------------------------------
+
+/** Every chat that worked in this copy is closed, or no chat is left that did. */
+function closedWorktree(wt: string, all: ReturnType<typeof agentFolderOwners>): boolean {
+  return all.filter((c) => c.cwd === wt).every((c) => c.conductorClosedAt != null)
+}
+
+async function rescueBranchesOf(projectPath: string): Promise<string[] | null> {
+  const repos = existsSync(join(projectPath, '.git'))
+    ? [projectPath]
+    : readdirSync(projectPath, { withFileTypes: true })
+        .filter((e) => e.isDirectory() && existsSync(join(projectPath, e.name, '.git')))
+        .map((e) => join(projectPath, e.name))
+  const out: string[] = []
+  for (const r of repos) {
+    const res = await sh('/usr/bin/git', [
+      '-C',
+      r,
+      'for-each-ref',
+      '--format=%(refname:short)',
+      'refs/heads/rescue/'
+    ])
+    if (res.code !== 0) return null
+    out.push(...res.out.split('\n').filter(Boolean))
+  }
+  return out
+}
+
+/** Commits in a repo inside a rescue copy that no remote has. null: git could not say. */
+async function unpushedIn(dir: string): Promise<boolean | null> {
+  for (const repo of reposIn(dir)) {
+    const r = await sh('/usr/bin/git', [
+      '-C',
+      repo,
+      'log',
+      '--branches',
+      '--not',
+      '--remotes',
+      '--oneline',
+      '-1'
+    ])
+    if (r.code !== 0) return null
+    if (r.out.trim()) return true
+  }
+  return false
+}
+
+/**
+ * Build output in each project's `.superagent` and in the worktrees of closed agents, idle 3 h and
+ * named by no process; rescue copies of closed agents whose work is on main, after 14 days. The
+ * folder is judged again right before it goes. Measures the rescue copies for Settings.
+ */
+async function sweepLeftovers(now: number, ps: string): Promise<{ bytes: number; items: number }> {
+  let bytes = 0
+  let items = 0
+  const remove = async (path: string, roots: string[], check: () => boolean): Promise<void> => {
+    if (!safeLeftoverDelete(path, roots) || !check()) return
+    const before = await freeBytes()
+    try {
+      await rm(path, { recursive: true, force: true })
+      const after = await freeBytes()
+      if (Number.isFinite(before) && Number.isFinite(after)) bytes += Math.max(0, after - before)
+      items++
+    } catch {
+      // In use or protected: leave it.
+    }
+  }
+  const live = new Set(listSessions().map((s) => s.chatId))
+  const owners = agentFolderOwners()
+  const sizeOf: string[] = []
+  for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
+    const project = ws.path
+    // 1. The project's own .superagent (a real folder, never a link).
+    const sa = join(project, '.superagent')
+    if (lstatSync(sa, { throwIfNoEntry: false })?.isDirectory()) {
+      for (const b of await buildOutputIn(sa)) {
+        if (!leftoverStale(b, ps, now)) continue
+        await remove(
+          b.path,
+          [sa],
+          () => buildShape(b.path) !== null && recentTouch(b.path) <= now - LEFTOVER_IDLE_MS
+        )
+      }
+    }
+    // 2. Worktrees of closed agents: their build output and git-ignored rebuildable folders.
+    const base = join(project, '.worktrees')
+    let names: string[] = []
+    try {
+      names = readdirSync(base)
+    } catch {
+      names = []
+    }
+    for (const name of names) {
+      const wt = join(base, name)
+      if (!lstatSync(wt, { throwIfNoEntry: false })?.isDirectory()) continue
+      const mine = owners.filter((c) => c.cwd === wt)
+      if (mine.some((c) => live.has(c.id) || c.conductorClosedAt == null)) continue
+      if (usedInProcess(wt, ps)) continue
+      for (const b of await buildOutputIn(wt, 5)) {
+        if (!leftoverStale(b, ps, now)) continue
+        await remove(b.path, [wt], () => buildShape(b.path) !== null)
+      }
+      const repos = isRepoSet(wt) ? setMembers(wt).map((m) => m.path) : [wt]
+      for (const repo of repos) {
+        const dirs: string[] = []
+        for (const rel of REGENERABLE) dirs.push(rel)
+        let subs: import('fs').Dirent[] = []
+        try {
+          subs = readdirSync(repo, { withFileTypes: true })
+        } catch {
+          continue
+        }
+        for (const e of subs) {
+          if (
+            !e.isDirectory() ||
+            e.isSymbolicLink() ||
+            e.name.startsWith('.') ||
+            e.name === 'node_modules'
+          )
+            continue
+          for (const rel of REGENERABLE) dirs.push(join(e.name, rel))
+        }
+        for (const rel of dirs) {
+          const path = join(repo, rel)
+          const st = lstatSync(path, { throwIfNoEntry: false })
+          if (!st?.isDirectory() || st.isSymbolicLink()) continue
+          if (now - recentTouch(path, 2) < LEFTOVER_IDLE_MS) continue
+          // Git must say it is ignored: then it is not work.
+          if ((await sh('/usr/bin/git', ['check-ignore', '-q', rel], repo)).code !== 0) continue
+          await remove(path, [wt], () => true)
+        }
+      }
+    }
+    // 3. Rescue copies.
+    const copies = rescueCopies(project)
+    if (!copies.length) continue
+    sizeOf.push(join(project, '.superagent', 'from-agents'))
+    let branches: string[] | null | undefined
+    for (const copy of copies) {
+      if (now - copy.mtimeMs < 14 * DAY) continue
+      if (branches === undefined) branches = await rescueBranchesOf(project)
+      if (branches === null) break
+      const owner = owners.find((c) => c.cwd === join(base, copy.base)) ?? null
+      const facts: RescueFacts = {
+        owner: owner && {
+          closed: owner.conductorClosedAt != null,
+          live: live.has(owner.id),
+          ticket: owner.ticketNumber,
+          title: owner.title ?? ''
+        },
+        worktreeExists: existsSync(join(base, copy.base)),
+        rescueBranches: branches,
+        unpushed: null
+      }
+      // git only for copies that pass everything else.
+      if (!rescueVerdict(copy, { ...facts, unpushed: false }, now).remove) continue
+      facts.unpushed = await unpushedIn(copy.path)
+      if (!rescueVerdict(copy, facts, now).remove) continue
+      await remove(copy.path, [join(project, '.superagent', 'from-agents')], () => true)
+    }
+  }
+  await measureRescue(sizeOf, now)
+  return { bytes, items }
+}
+
+function usedInProcess(dir: string, ps: string): boolean {
+  return ps.includes(dir + '/') || ps.includes(dir + ' ') || ps.endsWith(dir)
+}
+
+/** `du` of every project's from-agents, niced; one figure for Settings → Advanced. */
+async function measureRescue(dirs: string[], now: number): Promise<void> {
+  let kb = 0
+  let copies = 0
+  for (const d of dirs) {
+    const r = await sh('/usr/bin/nice', ['-n', '19', '/usr/bin/du', '-sk', d])
+    kb += Number(r.out.split(/\s/)[0]) || 0
+    try {
+      copies += readdirSync(d).filter((n) => !n.startsWith('.')).length
+    } catch {
+      // gone
+    }
+  }
+  const size: RescueSize = { bytes: kb * 1024, copies, at: now }
+  kvSet(RESCUE_KEY, JSON.stringify(size))
+  broadcastToWindows('disk:rescue-size', size)
+}
+
+function rescueSize(): RescueSize | null {
+  try {
+    return JSON.parse(kvGet(RESCUE_KEY) ?? 'null')
+  } catch {
+    return null
+  }
+}
+
+let measuring = false
+
+/** Settings asks: measure in the background when the figure is missing or 6 h old (read-only). */
+function refreshRescueSize(): void {
+  const known = rescueSize()
+  if (measuring || (known && Date.now() - known.at < 6 * 3_600_000)) return
+  measuring = true
+  const dirs = getFullTree()
+    .flatMap((g) => g.workspaces)
+    .map((ws) => join(ws.path, '.superagent', 'from-agents'))
+    .filter((d) => lstatSync(d, { throwIfNoEntry: false })?.isDirectory())
+  void measureRescue(dirs, Date.now()).finally(() => (measuring = false))
 }
 
 async function tick(): Promise<void> {
@@ -196,22 +453,32 @@ async function tick(): Promise<void> {
     if (await sweep('low-disk', true)) return
   }
   const last = Number(kvGet(LAST_KEY) ?? 0)
-  if (Date.now() - last >= DAY) await sweep('daily', false)
+  if (Date.now() - last >= DAY) {
+    await sweep('daily', false)
+    return
+  }
+  // Agents' leftovers (build output idle 3 h, old rescue copies): every 3 hours.
+  const lastLeft = Number(kvGet(LEFT_KEY) ?? 0)
+  if (Date.now() - lastLeft >= 3 * 3_600_000) await sweep('leftovers', false)
 }
 
 export function registerDiskSweepIpc(): void {
-  ipcMain.handle('disk:auto-clean', async () => ({
-    enabled: autoCleanEnabled(),
-    ...(await diskNow()),
-    totalFreed: Number(kvGet(TOTAL_KEY) ?? 0),
-    last: ((): SweepNote | null => {
-      try {
-        return JSON.parse(kvGet(NOTE_KEY) ?? 'null')
-      } catch {
-        return null
-      }
-    })()
-  }))
+  ipcMain.handle('disk:auto-clean', async () => {
+    refreshRescueSize()
+    return {
+      enabled: autoCleanEnabled(),
+      ...(await diskNow()),
+      totalFreed: Number(kvGet(TOTAL_KEY) ?? 0),
+      rescue: rescueSize(),
+      last: ((): SweepNote | null => {
+        try {
+          return JSON.parse(kvGet(NOTE_KEY) ?? 'null')
+        } catch {
+          return null
+        }
+      })()
+    }
+  })
   ipcMain.handle('disk:set-auto-clean', (_e, on: boolean) => {
     kvSet(KEY, on ? '1' : '0')
     return !!on

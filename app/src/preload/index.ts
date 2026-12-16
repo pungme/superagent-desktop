@@ -1158,6 +1158,8 @@ export interface CoveApi {
     free: number
     total: number
     totalFreed: number
+    /** Size of every project's `.superagent/from-agents`, measured at the last sweep. */
+    rescue: { bytes: number; copies: number; at: number } | null
     last: { at: number; bytes: number; items: number; why: string } | null
   }>
   setDiskAutoClean: (on: boolean) => Promise<boolean>
@@ -1168,6 +1170,9 @@ export interface CoveApi {
   }>
   onDiskSwept: (
     cb: (note: { at: number; bytes: number; items: number; why: string }) => void
+  ) => () => void
+  onDiskRescueSize: (
+    cb: (size: { bytes: number; copies: number; at: number }) => void
   ) => () => void
   /** The Conversations category, broken down by project — largest first. */
   storageByProject: () => Promise<
@@ -2437,6 +2442,11 @@ const cove: CoveApi = {
     const h = (_e: unknown, note: Parameters<typeof cb>[0]): void => cb(note)
     ipcRenderer.on('disk:swept', h)
     return () => ipcRenderer.removeListener('disk:swept', h)
+  },
+  onDiskRescueSize: (cb) => {
+    const h = (_e: unknown, size: { bytes: number; copies: number; at: number }): void => cb(size)
+    ipcRenderer.on('disk:rescue-size', h)
+    return () => ipcRenderer.removeListener('disk:rescue-size', h)
   },
   storageByProject: () => ipcRenderer.invoke('app:storage-by-project'),
   clearWorkspaceChats: (workspaceId) =>
