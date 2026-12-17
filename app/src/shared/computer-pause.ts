@@ -1,7 +1,7 @@
 import { normalKeyCombo, SENDS_REASON, QUITS_REASON, QUITS_FRONT_REASON } from './computer-use'
 
 /**
- * The timed review pause (Skydive-style): before a lower-tier risk the person
+ * The timed review pause (the Dot's style): before a lower-tier risk the person
  * sees what is about to happen with a short countdown, and can Cancel or say
  * "Do now". It proceeds on its own only for the two classes named here.
  * Permanent delete, Empty Trash, payments, credentials and logout / restart
