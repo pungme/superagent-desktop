@@ -157,6 +157,10 @@ function versionIn(text: string): string | null {
  */
 export function inferWait(text: string): WaitSpec {
   const t = clip(text, 300)
+  // The agent named the kind itself ("time: 2026-12-18 08:30 UTC, then check … v2.1.75 answers 200"):
+  // a clock time after "time:" is a time wait, whatever version number the rest of it mentions.
+  const timed = /^\s*time\s*:\s*(?:[^,;]*?\b)?(\d{1,2}:\d{2})\b/i.exec(t)
+  if (timed) return { kind: 'time', until: timed[1] }
   const tf =
     /\btestflight\b[^.]{0,30}?\b(?:build\s*)?(\d{2,5})\b|\bbuild\s*(\d{2,5})\b[^.]{0,30}\btestflight\b/i.exec(
       t

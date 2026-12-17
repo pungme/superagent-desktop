@@ -379,7 +379,7 @@
 }
 /* A slim Waiting row's reason, whole, on a line of its own under the title (two lines at most),
    in the wait's colour like the compact column's (2026-12-16). */
-.cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-slim-why {
+.cd-list .cd-tree.cards:not(.compact) .cr .cr-slim-why {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -393,7 +393,7 @@
   text-wrap: pretty;
   color: #13808c;
 }
-[data-theme='dark'] .cd-list .cd-tree.cards:not(.compact) .cr.slim .cr-slim-why {
+[data-theme='dark'] .cd-list .cd-tree.cards:not(.compact) .cr .cr-slim-why {
   color: #5fd0dc;
 }
 /* Done is the quietest. */

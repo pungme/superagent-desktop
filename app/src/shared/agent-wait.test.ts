@@ -277,3 +277,10 @@ describe('#268 (2026-12-15): "Xcode Cloud build of main 871de8d" stayed Waiting 
     expect(checkWait(inferWait(text), facts()).status).toBe('unknown')
   })
 })
+
+describe('a wait that names its own kind (2026-12-17, WD-374)', () => {
+  it('"time: <date> <clock>" is a time wait, not a release of the version in the rest', () => {
+    const w = inferWait('time: 2026-12-18 08:30 UTC, then check sp_prod: dealDailySummaryManager on v2.1.75 answers 200')
+    expect(w).toEqual({ kind: 'time', until: '08:30' })
+  })
+})

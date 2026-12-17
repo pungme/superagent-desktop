@@ -1169,6 +1169,8 @@ const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
  */
 export function shortWhy(why?: string, max = SHORT_WHY_MAX): string {
   let w = withoutWaitKind((why ?? '').replace(/\s+/g, ' ').trim())
+  // "its own run (still working)" names nothing: say what is going on.
+  if (/^its own run\b/i.test(w)) return 'it is still working, between steps'
   // "2026-12-17" → "17 Dec": a card says it the way a person does.
   w = w.replace(/\b\d{4}-(\d{2})-(\d{2})\b/g, (m, mo: string, d: string) => {
     const name = SHORT_MONTHS[Number(mo) - 1]

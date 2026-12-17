@@ -8,7 +8,7 @@ describe('a wait says why, short (2026-12-14, "it should also say why it is in w
       shortWhy('Prod digest runs 15 Dec 07:09 + 08:09 UTC (system clock still 14 Dec 16:32 UTC)')
     ).toBe('Prod digest runs 15 Dec')
     expect(shortWhy('1-hour prod error monitor (ends ~20:05 UTC)')).toBe('1-hour prod error monitor')
-    expect(shortWhy('its own run (still working)')).toBe('its own run')
+    expect(shortWhy('its own run (still working)')).toBe('it is still working, between steps')
   })
 
   it('keeps the first clause and cuts a long one on a word', () => {
@@ -52,4 +52,13 @@ describe('a wait says why, short (2026-12-14, "it should also say why it is in w
 
 it('a too-long reason ends on its comma, not on half a date', () => {
   expect(shortWhy('the first prod run of the manager digest, 2026-12-17 ~08:02 UTC')).toBe('the first prod run of the manager digest…')
+})
+
+describe('meaningless reasons (2026-12-17)', () => {
+  it('"its own run" says what is going on', () => {
+    expect(shortWhy('its own run (still working)')).toBe('it is still working, between steps')
+    expect(stateLabelShort({ status: 'idle', state: 'waiting', stateWhy: 'its own run (still working)' })).toBe(
+      'Waiting · it is still working, between steps'
+    )
+  })
 })

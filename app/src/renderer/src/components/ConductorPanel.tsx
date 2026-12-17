@@ -181,6 +181,13 @@ function longReason(s: ConductorSession): string | null {
   const why = s.stateWhy?.trim() ?? ''
   if (/^(?:a new message|\d+ new messages)$/i.test(why))
     return why[0] === 'a' ? 'It has a new message to pick up' : `It has ${why} to pick up`
+  // A wait that is over: say what it was, not just "already happened".
+  if (/^already happened\b/i.test(why)) {
+    const rest = shortWhy(why.replace(/^already happened:?\s*/i, ''), 70)
+    return rest ? `What it waited for has happened: ${rest}` : 'What it waited for has happened'
+  }
+  // "not on main yet" (the commits are the card's note below): say what that means for the agent.
+  if (/^not on main yet\b/i.test(why)) return 'Not on main yet: waiting to be merged'
   const long = why ? shortWhy(why, LONG_WHY_MAX) : ''
   return long ? long[0].toUpperCase() + long.slice(1) : slimReason(s)
 }
@@ -1571,10 +1578,9 @@ export function ConductorPanel({
     // A slim row in a custom group says its state in a word ("Waiting", "Done"): the label above
     // is the group's, so the word is what tells its state (the reason is the tooltip).
     const groupWord = slim && inCustom(s) && !slotPill(s) ? GROUP_LABEL[groupOf(s)] : null
-    // A slim Waiting row says why in a line of its own under its title (2026-12-16, "if its
-    // waiting it should say why": the chip beside the title was cut to "Pung picks what…").
+    // A Waiting card, slim or open, says why in a line of its own under its title (2026-12-16, "if
+    // its waiting it should say why": the chip beside the title was cut to "Pung picks what…").
     const slimWhy =
-      slim &&
       groupOf(s) === 'waiting' &&
       !s.queued &&
       s.slot?.state !== 'waiting' &&
@@ -1584,7 +1590,9 @@ export function ConductorPanel({
     const pillWords =
       groupWord ??
       (slimWhy
-        ? null
+        ? slim
+          ? null
+          : GROUP_LABEL[groupOf(s)]
         : slim && stateShown && !inCustom(s)
           ? slimReason(s)
           : (slotPill(s) ?? stateLabelShort(s)))
@@ -1593,7 +1601,7 @@ export function ConductorPanel({
     // state in a word ("Working", "Build slot"); the whole state line is its tooltip, and what runs
     // in the background moves to the green count after the title (or the chips under the summary).
     const meter = !slim && s.status !== 'closed' && s.progress ? s.progress : undefined
-    const meterWord = meterWordOf(s)
+    const meterWord = slimWhy ? GROUP_LABEL[groupOf(s)] : meterWordOf(s)
     // The peek gives a wait's reason a line of its own (the pill keeps the word).
     const peekWhy =
       groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' ? slimReason(s) : null
@@ -1753,7 +1761,7 @@ export function ConductorPanel({
                 <ProgressPill
                   progress={meter}
                   word={meterWord}
-                  reason={groupOf(s) === 'waiting' ? slimReason(s) : null}
+                  reason={groupOf(s) === 'waiting' && !slimWhy ? slimReason(s) : null}
                   group={`${groupSessions([s])[0]?.key ?? ''}${slotPill(s) ? ' slot-wait' : ''}`}
                   title={[slotPill(s) ?? stateLabel(s), s.stateWhy].filter(Boolean).join(' — ')}
                 />
