@@ -1285,10 +1285,15 @@ export const useStore = create<CoveState>((set, get) => ({
   },
   chatProvider: (workspaceId, chatId) => {
     const chat = (get().chats[workspaceId] ?? []).find((c) => c.id === chatId)
-    return chat?.provider ?? get().provider
+    // Match store.ts's getChatProvider: a legacy chat with a Claude session id and no
+    // recorded provider is on Claude, not whatever another chat last switched the default to.
+    if (chat?.provider) return chat.provider
+    if (chat?.claudeSessionId) return 'claude'
+    return get().provider
   },
   setChatProvider: async (workspaceId, chatId, p) => {
-    if (get().chatProvider(workspaceId, chatId) === p) return
+    const chat = (get().chats[workspaceId] ?? []).find((c) => c.id === chatId)
+    if (get().chatProvider(workspaceId, chatId) === p && (!chat || chat.provider === p)) return
     // Both in one write: a session id kept without its backend is a Codex thread
     // that a later `claude --resume` looks for and never finds.
     await window.cove.chatUpdate(chatId, { provider: p, claudeSessionId: null })

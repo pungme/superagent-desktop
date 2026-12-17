@@ -4,7 +4,7 @@ import { carryTranscript } from '../transcript-carry'
 import { lowerAgentPriority } from '../agent-priority'
 import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
-import { StringDecoder } from 'string_decoder'
+import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
 import { getHookUrl } from '../hooks'
 import { getMcpUrl } from '../mcp'
@@ -131,7 +131,7 @@ export function buildAgentArgs(
 /**
  * The Claude Code backend: a long-lived `claude` reading stream-json on stdin.
  */
-function claudeBackend(proc: ChildProcessWithoutNullStreams): AgentBackend {
+function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void): AgentBackend {
   const write = (payload: Record<string, unknown>): boolean => {
     if (!proc.stdin.writable) return false
     proc.stdin.write(JSON.stringify(payload) + '\n')
@@ -185,6 +185,7 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams): AgentBackend {
      * Escalates: control request → SIGINT → kill.
      */
     async hardInterrupt() {
+      onEnd?.()
       this.interrupt()
       if (await gone(700)) return true
       killProcessTree(proc, 'SIGINT')
@@ -193,6 +194,7 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams): AgentBackend {
       return true
     },
     kill() {
+      onEnd?.()
       killProcessTreeForSure(proc)
     }
   }
@@ -213,6 +215,8 @@ export function startClaudeSession(
   // stdout — to tell a successful start from a failed resume, and only fall back
   // to a fresh session when a resume never reached init.
   let sawInit = false
+  /** Deliberately stopped via kill() or hardInterrupt(): never fall back to a fresh process. */
+  let ended = false
 
   const spawnProc = (resume: string | null): void => {
     // The chat's folder may have changed since its last run (a copy cut on its first write, a fresh
@@ -241,7 +245,7 @@ export function startClaudeSession(
     }) as ChildProcessWithoutNullStreams
 
     lowerAgentPriority(proc.pid)
-    host.ready(claudeBackend(proc))
+    host.ready(claudeBackend(proc, () => (ended = true)))
 
     // Writing to a claude that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and crashes the main process.
@@ -292,7 +296,7 @@ export function startClaudeSession(
     // not 'exit'; without this handler that's an unhandled error on the child.
     proc.on('error', (err) => {
       console.error('[claude] spawn error:', err.message)
-      if (resume && !sawInit) {
+      if (!ended && resume && !sawInit) {
         host.resumeLost()
         spawnProc(null)
         return
@@ -302,7 +306,7 @@ export function startClaudeSession(
 
     proc.on('exit', (code) => {
       if (code && code !== 0 && stderr) console.error('[claude] exited', code, stderr.slice(0, 300))
-      if (resume && !sawInit) {
+      if (!ended && resume && !sawInit) {
         // The resume target was unavailable (claude exited before emitting
         // anything) — retry once with a fresh session.
         host.resumeLost()

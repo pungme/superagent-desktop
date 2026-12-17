@@ -2662,6 +2662,8 @@ export const EasyChat = memo(function EasyChat({
     readyRef.current = ready
   }, [ready])
   const [agentFailed, setAgentFailed] = useState<boolean | 'missing-cwd'>(false)
+  /** Main's specific reason when the agent could not start (e.g. sign-in or Google verification). */
+  const [agentFailReason, setAgentFailReason] = useState<string | null>(null)
   /** The account this chat was on ran dry: the card offering the switch. */
   /** Set when the notice lands ahead of the failed result, so that result's ⚠ note stays quiet. */
   const limitPendingRef = useRef(false)
@@ -3082,6 +3084,7 @@ export const EasyChat = memo(function EasyChat({
   // it: disabled, it dropped the cursor of someone already typing their next
   // message, and did not give it back.
   const [restarting, setRestarting] = useState(false)
+  const restartingRef = useRef(false)
   const [lightbox, setShown] = useState<Shown | null>(null)
   // `origin` is the file a picture came from, when the agent named one: what
   // Download saves, rather than the preview on screen.
@@ -5538,10 +5541,12 @@ export const EasyChat = memo(function EasyChat({
           bgIdsKnownRef.current = false
           liveTasksRef.current = null
           setAgentFailed(false)
+          setAgentFailReason(null)
           // Ready as soon as the process is up — in stream-json input mode claude
           // waits for the first user message before it emits anything.
           setReady(true)
           setRestarting(false)
+          restartingRef.current = false
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
@@ -5599,6 +5604,7 @@ export const EasyChat = memo(function EasyChat({
               suspendedRef.current = true
               setSuspended(true)
               setRestarting(false)
+              restartingRef.current = false
               return
             }
             // A session that was up and then went away is started again here,
@@ -5610,7 +5616,27 @@ export const EasyChat = memo(function EasyChat({
             )
               return
             setAgentFailed(reason === 'missing-cwd' ? 'missing-cwd' : true)
+            setAgentFailReason(reason && reason !== 'missing-cwd' ? reason : null)
             setRestarting(false)
+            restartingRef.current = false
+            // If a message was in flight when the agent failed to start (for instance
+            // right after switching to Antigravity), say why in the transcript so it is
+            // never left silently unanswered.
+            if (wasWorking && reason && reason !== 'missing-cwd') {
+              setItems((prev) => [
+                ...prev,
+                {
+                  kind: 'msg',
+                  msg: {
+                    id: `sys-startfail-${Date.now()}`,
+                    at: Date.now(),
+                    role: 'assistant',
+                    text: `⚠ ${reason}`,
+                    system: true
+                  }
+                }
+              ])
+            }
           }
           // Resuming failed and a fresh session took its place. Main arms the
           // recap (it is the one path both this window and the phone send on);
@@ -6202,9 +6228,16 @@ export const EasyChat = memo(function EasyChat({
     // A file open in the editor is written before the agent hears anything, so
     // it works from what you see, not from the last save.
     window.dispatchEvent(new Event('cove:flush-edits'))
-    // A process exists but isn't accepting (crash) — the Retry UI owns that.
-    if (id && !ready) return
-    if (!id && !suspendedRef.current) return // already spawning; drop rather than double-send
+    // Cannot send to a folder that was moved or deleted.
+    if (agentFailed === 'missing-cwd') return
+    // While restarting (provider/model/account switch, interrupt) or after a
+    // recoverable startup failure, queue this message for the incoming session
+    // rather than dropping it or sending it to the outgoing process.
+    const queueForRestart = restartingRef.current || agentFailed === true
+    if (!queueForRestart) {
+      if (id && !ready) return
+      if (!id && !suspendedRef.current) return // already spawning; drop rather than double-send
+    }
     // /loop — Superagent's in-chat loop, like the terminal: re-run this prompt in
     // this conversation until you stop. Intercept it here so the literal command
     // is never sent to Claude as a message.
@@ -6377,7 +6410,15 @@ export const EasyChat = memo(function EasyChat({
     // unless anything still runs in the background (a restart would end it).
     const back = pendingSwitchBackRef.current
     const backgroundBusy = bgTasks.length > 0 || runningAgents.some((a) => a.background)
-    if (id && back && !interjecting && !backgroundBusy) {
+    if (queueForRestart) {
+      pendingSendsRef.current.push({
+        text: agentText,
+        images: payload,
+        replyTo: reply ?? undefined
+      })
+      if (agentFailed === true) retry()
+      else if (suspendedRef.current) wake()
+    } else if (id && back && !interjecting && !backgroundBusy) {
       pendingSwitchBackRef.current = null
       applySwitchBack(back, { text: agentText, images: payload, replyTo: reply ?? undefined })
     } else if (id) {
@@ -6418,6 +6459,7 @@ export const EasyChat = memo(function EasyChat({
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
+      restartingRef.current = true
       setItems((prev) => [
         ...prev,
         {
@@ -7281,7 +7323,12 @@ export const EasyChat = memo(function EasyChat({
   // session lock can't loop the Retry button.
   const retry = (): void => {
     setAgentFailed(false)
+    setAgentFailReason(null)
+    suspendedRef.current = false
+    setSuspended(false)
     setReady(false)
+    setRestarting(true)
+    restartingRef.current = true
     if (resumeRetriedRef.current && resumeIdRef.current) {
       resumeIdRef.current = null
       window.cove.chatUpdate(chatId, { claudeSessionId: null })
@@ -7305,6 +7352,7 @@ export const EasyChat = memo(function EasyChat({
     autoRestartsRef.current = recent
     const carryOn = wasWorking && !loop && !awaitsPersonNow()
     setRestarting(true)
+    restartingRef.current = true
     setItems((prev) => [
       ...prev,
       {
@@ -7384,6 +7432,10 @@ export const EasyChat = memo(function EasyChat({
     setControlMenu(null)
     if (agentIdRef.current) window.cove.agentInterrupt(agentIdRef.current)
     setReady(false)
+    if (!suspendedRef.current) {
+      setRestarting(true)
+      restartingRef.current = true
+    }
     setGenerating(false)
     setThinking(false)
     setResetKey((k) => k + 1)
@@ -7704,9 +7756,23 @@ export const EasyChat = memo(function EasyChat({
     setControlMenu(null)
     if (value === provider) return
     resumeIdRef.current = null
+    // The new provider has not started yet: never carry the old provider's
+    // "ever started" flag across, or a startup failure loops auto-restart.
+    everStartedRef.current = false
+    autoRestartsRef.current = []
+    setAgentFailed(false)
+    setAgentFailReason(null)
     setActiveModel(null)
     setReportedCtxWindow(null)
     setSessionModels(null)
+    if (!suspendedRef.current) {
+      setReady(false)
+      setRestarting(true)
+      restartingRef.current = true
+      setGenerating(false)
+      setThinking(false)
+      turnInFlightRef.current = false
+    }
     // The picked model belongs to the agent being left — "opus[1m]" means
     // nothing to Codex. Main keeps it for when this agent comes back and gives
     // the new one the pick it had (or its own default) as part of the switch;
@@ -7732,6 +7798,7 @@ export const EasyChat = memo(function EasyChat({
       })
       setGenerating(true)
       setThinking(true)
+      if (suspendedRef.current) wake()
     }
   }
   const moveToAgentRef = useRef(moveToAgent)
@@ -7987,6 +8054,8 @@ export const EasyChat = memo(function EasyChat({
               <>
                 ⚠ This project&rsquo;s folder isn&rsquo;t there any more — it was moved or deleted.
               </>
+            ) : agentFailReason ? (
+              <>⚠ {agentFailReason}</>
             ) : everStartedRef.current ? (
               <>
                 ⚠ This {agentName} session ended. Retry picks it up where it left off — nothing in

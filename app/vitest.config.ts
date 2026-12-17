@@ -18,6 +18,7 @@ const MAC_SHAPED = [
   'src/main/antigravity/**/*.test.ts', // Antigravity has no Windows installer
   'src/main/claude-cli.test.ts', // $SHELL -lic behaviour (Windows: platform-shell.test.ts)
   'src/main/claude/routine-limit.test.ts',
+  'src/main/claude/session.test.ts',
   'src/main/connectors.test.ts',
   'src/main/skills.test.ts',
   'src/main/cleanup-children.test.ts', // sleep(1) children and POSIX signals

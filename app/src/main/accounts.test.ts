@@ -1430,4 +1430,16 @@ describe('an account the CLI refuses as a whole (2026-12-13)', () => {
     expect(login.limitedUntil).toBeNull()
     vi.useRealTimers()
   })
+
+  it('marks the Antigravity login usable once a turn succeeds even if startup probe never settled', () => {
+    const before = listAccounts('antigravity')[0]
+    expect(before.detail).toBe('Checking…')
+    markAuth(LOGIN_ID.antigravity, null)
+    const after = listAccounts('antigravity')[0]
+    expect(after.needsAuth).toBeNull()
+    expect(after.detail).not.toBe('Checking…')
+    // Now carry-on from an exhausted Claude account can switch to Antigravity.
+    const notice = reportLimit('c-agy', 'claude', LOGIN_ID.claude, null)
+    expect(notice.switchedToAgent).toBe('antigravity')
+  })
 })

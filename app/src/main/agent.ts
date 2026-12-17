@@ -483,6 +483,12 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
 
   const host: SessionHost = {
     ready(backend) {
+      // A deliberately stopped session whose backend retried on exit must never
+      // be re-inserted into `sessions` as a zombie alongside its replacement.
+      if (stoppedOnPurpose.has(id)) {
+        backend.kill()
+        return
+      }
       const existing = sessions.get(id)
       // A backend that retried (resume → fresh) hands back a second one; the
       // session is the same conversation, so it adopts it rather than doubling.
@@ -741,6 +747,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (o && !o.isDestroyed()) o.send(`agent:exit:${id}`, code)
     },
     resumeLost() {
+      if (stoppedOnPurpose.has(id)) return
       notifyResumeLost(sessions.get(id)?.owner ?? owner, meta)
     },
     limit(limit) {
@@ -1635,11 +1642,13 @@ export function registerAgentIpc(): void {
   )
   setShellGapProbe(shellGapForChat)
   ipcMain.handle('agent:start', (e, opts: AgentStartOptions) => {
-    // The phone may already be running this chat's agent. Adopt it rather than
-    // spawning a second claude on the same conversation.
+    // The phone (or main) may already be running this chat's agent. Adopt it rather than
+    // spawning a second process on the same conversation — ONLY if it is the same provider.
+    // Switching a chat to another provider (e.g. Claude → Antigravity) must replace it.
     if (opts.chatId) {
+      const wantProvider = opts.provider ?? safeChatProvider(opts.chatId)
       for (const s of sessions.values()) {
-        if (s.chatId === opts.chatId && !s.owner) {
+        if (s.chatId === opts.chatId && !s.owner && s.provider === wantProvider) {
           adoptSession(s, e.sender)
           return s.id
         }

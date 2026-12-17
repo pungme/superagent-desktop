@@ -165,17 +165,35 @@ export function withBriefing(text: string, briefing: string): string {
   return text.trimStart().startsWith('/') ? `${text}\n\n${block}` : `${block}\n\n${text}`
 }
 
+const VERIFY_URL_RE = /https:\/\/accounts\.google\.com\/\S+/
+
+function isAccountVerification(detail: string): boolean {
+  return /verify your account|eligibility check|not eligible/i.test(detail)
+}
+
+/** Extract the actionable verification message (and link) when Google asks to verify the account. */
+function verificationDetail(detail: string): string {
+  if (!isAccountVerification(detail)) return ''
+  const url = VERIFY_URL_RE.exec(detail)?.[0]
+  return url
+    ? `Google asked you to verify your account before Antigravity can run. Verify it in your browser, then try again: ${url}`
+    : 'Google asked you to verify your account before Antigravity can run. Verify it in your browser, then try again.'
+}
+
 /** Turn a startup failure into the one line a person can act on. */
 export function agyStartupReason(detail: string): string {
   if (/ENOENT|not found|no such file/i.test(detail))
     return 'Antigravity is not installed. Install it, then try again.'
+  if (isAccountVerification(detail)) return verificationDetail(detail)
   if (isSignInFailure(detail))
     return 'Antigravity is not signed in. Run `agy` in a terminal to sign in, then try again.'
   return detail || 'Antigravity failed to start.'
 }
 
 function isSignInFailure(detail: string): boolean {
-  return /authenticat|not logged in|log ?in to|sign ?in/i.test(detail)
+  // Strip URLs so a verification link (/v3/signin/continue) is not misread as "not signed in".
+  const text = detail.replace(/https?:\/\/\S+/g, '')
+  return /authenticat|not logged in|log ?in to|sign ?in/i.test(text)
 }
 
 /** A file's text for a diff card, or null when it is missing, huge or binary. */
@@ -472,10 +490,16 @@ export function startAntigravitySession(
         if (ended) return finish(code, failure || undefined)
 
         if (!announced) {
-          const detail = spawnError || failure || lastLine(stderr)
+          const detail = spawnError || failure || verificationDetail(stderr) || lastLine(stderr)
           // The conversation could not be picked up. A fresh one beats a dead
           // chat — unless the reason is one a fresh one would hit too.
-          if (resume && !triedFresh && !spawnError && !isSignInFailure(detail)) {
+          if (
+            resume &&
+            !triedFresh &&
+            !spawnError &&
+            !isSignInFailure(detail) &&
+            !isAccountVerification(detail)
+          ) {
             triedFresh = true
             conversationId = ''
             briefed = false

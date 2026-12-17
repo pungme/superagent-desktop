@@ -37,6 +37,14 @@ const resume = args.includes('--conversation') ? args[args.indexOf('--conversati
 if (process.env.FAKE_AGY_SIGNED_OUT) {
   process.stderr.write("Error: authentication required. Run 'agy' to log in, then retry.\\n")
   fail('authentication failed or timed out', 1)
+} else if (process.env.FAKE_AGY_VERIFY) {
+  process.stderr.write(
+    'Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\\n\\n' +
+      'Alternatively, try signing in with another personal Google account.\\n\\n' +
+      'Please verify your account in your browser to continue:\\n' +
+      'https://accounts.google.com/v3/signin/continue?plt=abc123\\n'
+  )
+  process.exit(1)
 } else if (resume && resume === process.env.FAKE_AGY_LOST) {
   process.stderr.write('error: conversation ' + resume + ' was not found\\n')
   fail('conversation not found', 1)
@@ -493,5 +501,24 @@ describe('a failed start', () => {
     )
     expect(agyStartupReason('invalid model selection')).toBe('invalid model selection')
     expect(agyStartupReason('')).toBe('Antigravity failed to start.')
+  })
+
+  it('preserves Google account verification errors instead of misreading the /signin/ URL as signed out', async () => {
+    const raw =
+      'Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\n' +
+      'Alternatively, try signing in with another personal Google account.\n\n' +
+      'Please verify your account in your browser to continue:\n' +
+      'https://accounts.google.com/v3/signin/continue?plt=abc123'
+    const reason = agyStartupReason(raw)
+    expect(reason).toContain('verify your account')
+    expect(reason).toContain('https://accounts.google.com/v3/signin/continue?plt=abc123')
+    expect(reason).not.toMatch(/not signed in/i)
+
+    const run = start({ resumeSessionId: 'conv-prev' }, { FAKE_AGY_VERIFY: '1' })
+    await until('exit', () => !!run.exited)
+    expect(run.exited?.code).toBe(1)
+    expect(run.exited?.reason).toContain('verify your account')
+    expect(run.exited?.reason).toContain('https://accounts.google.com/v3/signin/continue?plt=abc123')
+    expect(run.resumeLost).toBe(0)
   })
 })

@@ -721,9 +721,26 @@ export function clearLimit(accountId: string): void {
 /** The CLI refused (or, with null, accepted again) this account's credentials. */
 export function markAuth(accountId: string, reason: string | null): void {
   const f = load()
+  const loginProvider = (Object.keys(LOGIN_ID) as AgentProvider[]).find(
+    (p) => LOGIN_ID[p] === accountId
+  )
+  const loginWasDown = !reason && !!loginProvider && !logins[loginProvider]?.signedIn
   if (reason) f.auth[accountId] = reason
-  else if (!(accountId in f.auth)) return
+  else if (!(accountId in f.auth) && !loginWasDown) return
   else delete f.auth[accountId]
+  if (loginWasDown && loginProvider) {
+    // A turn on the CLI's own login just succeeded, so it is signed in now even if
+    // the startup probe failed or said otherwise (e.g. Google verification cleared later).
+    logins[loginProvider] = {
+      detail:
+        loginProvider === 'antigravity'
+          ? antigravityLogWho() || 'Google account'
+          : loginProvider === 'codex'
+            ? codexHomeWho() || 'ChatGPT'
+            : 'Signed in',
+      signedIn: true
+    }
+  }
   save()
   broadcastToWindows('accounts:changed')
   if (!reason) for (const fn of restoredListeners) fn(accountId)
@@ -1929,7 +1946,7 @@ function probeAntigravityLogin(): Promise<LoginState | null> {
     })
     proc.on('exit', (code) => {
       clearTimeout(timer)
-      if (/sign in|not logged in|authenticat/i.test(err))
+      if (/verify your account|not eligible|eligibility check|sign ?in|not logged in|authenticat/i.test(err))
         return resolve({ detail: '', signedIn: false })
       if (code === 0 && out.trim())
         return resolve({ detail: antigravityLogWho() || 'Google account', signedIn: true })
