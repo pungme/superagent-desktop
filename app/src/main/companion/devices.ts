@@ -1,7 +1,7 @@
 import { connLog } from './conn-log'
 import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
-import { deriveKeys, hashToken, DeviceKeys } from './crypto'
+import { deriveKeys, hashToken, newSecret, DeviceKeys } from './crypto'
 import { derivePushKey } from './push-crypto'
 
 /**
@@ -24,8 +24,22 @@ interface Row extends Device {
   tokenHash: string
 }
 
+/** A phone not heard from for this long has to pair again. */
+export const DEVICE_IDLE_MS = 90 * 24 * 3600_000
+/** A paired phone's secret is replaced after this long (and at its first hello after pairing). */
+export const ROTATE_EVERY_MS = 30 * 24 * 3600_000
+
+/** Whether a phone has sat unused past DEVICE_IDLE_MS (counted from its last hello, else from pairing). */
+export function deviceExpired(
+  d: { lastSeenAt: number | null; createdAt: number; rotatedAt?: number | null },
+  now = Date.now()
+): boolean {
+  return now - (d.lastSeenAt ?? d.rotatedAt ?? d.createdAt) > DEVICE_IDLE_MS
+}
+
 const keyCache = new Map<string, DeviceKeys>()
 const pushKeyCache = new Map<string, Buffer>()
+const nextKeyCache = new Map<string, DeviceKeys>()
 
 export function listDevices(): Device[] {
   return getDb()
@@ -45,17 +59,47 @@ export function addDevice(
       `INSERT INTO devices (id, name, model, secret, tokenHash, pushToken, pushEnv, createdAt, lastSeenAt)
        VALUES (?, ?, ?, ?, ?, ?, 'production', ?, NULL)
        ON CONFLICT(id) DO UPDATE SET name = excluded.name, model = excluded.model,
-         secret = excluded.secret, tokenHash = excluded.tokenHash, pushToken = excluded.pushToken`
+         secret = excluded.secret, tokenHash = excluded.tokenHash, pushToken = excluded.pushToken,
+         nextSecret = NULL, rotatedAt = NULL, lastSeenAt = NULL, createdAt = excluded.createdAt`
     )
     .run(d.id, d.name, d.model, protect(secret), hashToken(token), d.pushToken ?? null, Date.now())
   keyCache.delete(d.id)
   pushKeyCache.delete(d.id)
 }
 
+/**
+ * Time to replace this phone's secret? (The one it was paired with travelled in a QR code / link.)
+ * Returns the new secret to send it, kept beside the old one until the phone proves it holds it
+ * (commitRekey); null when it is not due. Until then both open this phone's frames.
+ */
+export function beginRekey(id: string, now = Date.now()): Buffer | null {
+  const row = getDb().prepare('SELECT rotatedAt FROM devices WHERE id = ?').get(id) as
+    { rotatedAt: number | null } | undefined
+  if (!row) return null
+  if (row.rotatedAt !== null && now - row.rotatedAt < ROTATE_EVERY_MS) return null
+  const next = newSecret()
+  getDb().prepare('UPDATE devices SET nextSecret = ? WHERE id = ?').run(protect(next), id)
+  return next
+}
+
+/** The phone spoke with the new secret: it is the secret now, the old one is gone. */
+export function commitRekey(id: string, now = Date.now()): void {
+  getDb()
+    .prepare(
+      'UPDATE devices SET secret = nextSecret, nextSecret = NULL, rotatedAt = ? WHERE id = ? AND nextSecret IS NOT NULL'
+    )
+    .run(now, id)
+  keyCache.delete(id)
+  pushKeyCache.delete(id)
+  nextKeyCache.delete(id)
+}
+
 export function removeDevice(id: string): void {
   getDb().prepare('DELETE FROM devices WHERE id = ?').run(id)
   keyCache.delete(id)
   pushKeyCache.delete(id)
+  nextKeyCache.delete(id)
+  nextKeyCache.delete(id)
 }
 
 export function touchDevice(id: string): void {
@@ -71,18 +115,27 @@ export function setPushToken(
 }
 
 /** Every device's keys — used to work out which phone a fresh connection is. */
-export function allDeviceKeys(): { id: string; keys: DeviceKeys }[] {
-  const rows = getDb().prepare('SELECT id, secret FROM devices').all() as {
+export function allDeviceKeys(): { id: string; keys: DeviceKeys; next?: true }[] {
+  const rows = getDb().prepare('SELECT id, secret, nextSecret FROM devices').all() as {
     id: string
     secret: Buffer
+    nextSecret?: Buffer | null
   }[]
   // One row that will not open (its keychain item denied or gone, written by another build) used
   // to throw out of here, so no phone at all could connect: every hello went unanswered and the
   // phone sat on "Connecting". Skip it; the phone it belongs to cannot connect, the others can.
-  const out: { id: string; keys: DeviceKeys }[] = []
+  const out: { id: string; keys: DeviceKeys; next?: true }[] = []
   for (const r of rows) {
     try {
       out.push({ id: r.id, keys: keysFor(r.id, r.secret) })
+      if (r.nextSecret) {
+        let nk = nextKeyCache.get(r.id)
+        if (!nk) {
+          nk = deriveKeys(unprotect(r.nextSecret), machineId())
+          nextKeyCache.set(r.id, nk)
+        }
+        out.push({ id: r.id, keys: nk, next: true })
+      }
     } catch (e) {
       if (!unreadable.has(r.id)) {
         unreadable.add(r.id)

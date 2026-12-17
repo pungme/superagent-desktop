@@ -6,7 +6,18 @@ import { stringifyForPhone } from './wire-json'
 import { createHash } from 'crypto'
 import { Sealer, Opener, aadFor, probe, newToken, DeviceKeys } from './crypto'
 import { machineId } from './identity'
-import { addDevice, allDeviceKeys, tokenMatches, touchDevice, setPushToken } from './devices'
+import {
+  addDevice,
+  allDeviceKeys,
+  beginRekey,
+  commitRekey,
+  deviceExpired,
+  getDevice,
+  removeDevice,
+  tokenMatches,
+  touchDevice,
+  setPushToken
+} from './devices'
 import { pendingPairing, offerPairing, cancelPairing, prettyHostname } from './pairing'
 import { lastChatEventSeq } from '../store'
 import { eventsAfter, logDiverged, tailStart } from './log'
@@ -290,10 +301,12 @@ export class ClientConn {
       this.pairing = true
       return true
     }
-    for (const { id, keys } of allDeviceKeys()) {
+    for (const { id, keys, next } of allDeviceKeys()) {
       if (probe(keys.p2m, aad, data)) {
         this.bind(keys)
         this.deviceId = id
+        // The phone holds the secret we sent it: that is the secret now.
+        if (next) commitRekey(id)
         return true
       }
     }
@@ -355,6 +368,15 @@ export class ClientConn {
         this.close()
         return
       }
+      // Unused for 90 days: forget it, so it has to pair again.
+      const known = getDevice(this.deviceId)
+      if (known && deviceExpired(known)) {
+        connLog(`conn ${this.id}: ${this.deviceId} unused for 90 days: pair again`)
+        removeDevice(this.deviceId)
+        this.send({ t: 'bye', reason: 'unauthorized' })
+        this.close()
+        return
+      }
       connLog(`conn ${this.id}: ${this.deviceId} welcomed (${frame.app ?? '?'})`)
       this.helloDone = true
       touchDevice(this.deviceId)
@@ -380,6 +402,10 @@ export class ClientConn {
         if (b) this.send({ t: 'battery', battery: b })
       })
       this.onAuthed(this)
+      if (Array.isArray(frame.caps) && frame.caps.includes('rekey')) {
+        const next = beginRekey(this.deviceId)
+        if (next) this.send({ t: 'rekey', secret: next.toString('base64url') })
+      }
       return
     }
 

@@ -249,6 +249,9 @@ vi.mock('./devices', async () => {
     setPushToken: () => undefined,
     tokenMatches: (id: string, token: string) => h.devices.get(id)?.token === token,
     getDevice: (id: string) => h.devices.get(id),
+    deviceExpired: () => false,
+    beginRekey: () => null,
+    commitRekey: () => undefined,
     devicesWithPush: () => [],
     allDeviceKeys: () =>
       [...h.devices.values()].map((d) => ({ id: d.id, keys: deriveKeys(d.secret, machineId()) }))

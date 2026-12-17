@@ -266,6 +266,14 @@ export function initStore(): void {
     db.exec("ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
   }
 
+  // Migration: a paired phone's secret is rotated (nextSecret waits for the phone to prove it
+  // holds it; rotatedAt is when the secret last changed), for databases that predate it.
+  const devCols = db.prepare('PRAGMA table_info(devices)').all() as { name: string }[]
+  if (devCols.length && !devCols.some((c) => c.name === 'nextSecret')) {
+    db.exec('ALTER TABLE devices ADD COLUMN nextSecret BLOB')
+    db.exec('ALTER TABLE devices ADD COLUMN rotatedAt INTEGER')
+  }
+
   // Migration: add the project-kind column to pre-existing databases.
   const cols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
   if (!cols.some((c) => c.name === 'kind')) {

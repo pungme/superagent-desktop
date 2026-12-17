@@ -524,6 +524,20 @@ describe('while a session runs, and how it ends', () => {
     ended(c, 'phone-silent')
   })
 
+  it('revoking the phone at the Mac ends a live session at once and nothing revives it', async () => {
+    const a = make()
+    await a.begin()
+    // What the Mac's Revoke does to the phone's link (companion/index.ts): the conn is closed, so
+    // the transport no longer finds it alive, and its close tells remote control it is gone.
+    a.w.alive = false
+    a.c.connGone('c1')
+    ended(a, 'phone-left')
+    // A late frame from that phone (it still has the socket for a moment) starts nothing.
+    a.c.heard('c1')
+    await a.flush(1100)
+    ended(a, 'phone-left')
+  })
+
   it('ends after ten minutes without input, then has to be allowed at the Mac again', async () => {
     const t = make()
     await t.begin()

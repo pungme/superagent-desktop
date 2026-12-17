@@ -430,7 +430,7 @@ export type ClientFrame =
       device: string
       token: string
       app: string
-      /** What this phone understands beyond the base protocol: 'chats-delta'. Absent from older apps. */
+      /** What this phone understands beyond the base protocol: 'chats-delta', 'rekey'. Absent from older apps. */
       caps?: string[]
     }
   | { t: 'pair'; device: { id: string; name: string; model: string; pushToken?: string } }
@@ -453,6 +453,12 @@ export type ClientFrame =
 export type ServerFrame =
   | { t: 'welcome'; machine: WireMachine; tree: WireGroup[]; chats: WireChat[] }
   | { t: 'paired'; token: string; machine: WireMachine }
+  /**
+   * Replace the pairing secret (base64url) with this one. Sent only to a phone whose hello caps
+   * include 'rekey', after welcome. The phone keeps it for its next connection; the Mac still
+   * accepts the old one until a frame opens with the new one.
+   */
+  | { t: 'rekey'; secret: string }
   | { t: 'bye'; reason: 'unauthorized' | 'revoked' | 'version' | 'pairing-closed' }
   | { t: 'event'; event: WireEvent }
   | { t: 'delta'; chatId: string; text: string }
