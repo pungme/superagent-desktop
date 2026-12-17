@@ -32,7 +32,7 @@ export function stopSpeaking(): boolean {
   if (!c) return false
   child = null
   try {
-    c.kill('SIGTERM')
+    c.kill('SIGKILL')
   } catch {
     /* already gone */
   }

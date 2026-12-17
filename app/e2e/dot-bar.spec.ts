@@ -341,6 +341,47 @@ test('latency: click to panel, hold to listening', async () => {
       await bar0.waitForTimeout(400)
     }
   }
+  // Spoken reply: a spoken request, then the agent's final answer -> the voice is asked to start.
+  await main.evaluate(() => window.cove.setDotMuted(false))
+  await expect.poll(() => bar0.evaluate(() => window.cove.dotMuted())).toBe(false)
+  const speakMs: number[] = []
+  for (let i = 0; i < 3; i++) {
+    await app.evaluate(() => ((globalThis as unknown as { last: string }).last = 'tell me'))
+    await tray('mouse-down')
+    await bar0.waitForSelector('.dot-ask.listening', { state: 'visible', timeout: 8000 })
+    await hear('tell me')
+    const asked0 = (await v()).asked.length
+    await tray('mouse-up')
+    await expect.poll(async () => (await v()).asked.length, { timeout: 8000 }).toBe(asked0 + 1)
+    const n0 = said().length
+    await chatEvent({ kind: 'assistant', id: `lat${i}`, text: `Answer number ${i} ${'word '.repeat(7 + i * 5)}done.` })
+    const t0 = Date.now()
+    await chatEvent({ kind: 'turn_end', ok: true, subtype: 'success' })
+    await expect.poll(() => said().length, { timeout: 5000 }).toBeGreaterThan(n0)
+    speakMs.push(Date.now() - t0)
+    await bar0.waitForTimeout(500)
+    if ((await bar0.locator('.dot-panel').count()) > 0) {
+      await tray('click')
+      await bar0.waitForTimeout(400)
+    }
+  }
+  // Stop: the Stop button -> main stops the voice.
+  const stopMs: number[] = []
+  for (let i = 0; i < 3; i++) {
+    if ((await bar0.locator('.dot-panel').count()) === 0) {
+      await tray('click')
+      await bar0.waitForSelector('.dot-panel', { state: 'visible' })
+    }
+    await toDot('dot:speaking', true)
+    await bar0.waitForSelector('[data-testid=dot-speak-stop]', { state: 'visible' })
+    const s0 = (await v()).speakStops
+    const t0 = Date.now()
+    await bar0.locator('[data-testid=dot-speak-stop]').click()
+    await expect.poll(async () => (await v()).speakStops, { timeout: 3000 }).toBeGreaterThan(s0)
+    stopMs.push(Date.now() - t0)
+    await toDot('dot:speaking', false)
+  }
+  console.log('LATENCY turn_end→voice asked(ms)', JSON.stringify(speakMs), 'Stop click→main(ms)', JSON.stringify(stopMs))
   console.log('LATENCY open(ms)', JSON.stringify(open), 'hold→listening(ms)', JSON.stringify(talk))
 })
 

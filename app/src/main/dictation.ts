@@ -124,6 +124,12 @@ function ensureHelper(): Promise<boolean> {
   return ready
 }
 
+/** Start the speech helper ahead of the first hold-to-talk, so the first press does not pay its start-up. */
+export function warmDictation(): void {
+  if (process.env.COVE_E2E_FAKE_AUDIO) return
+  void ensureHelper()
+}
+
 function write(kind: 'S' | 'A' | 'E' | 'X', payload?: Buffer): void {
   if (proc?.stdin?.writable) proc.stdin.write(frame(kind, payload))
 }

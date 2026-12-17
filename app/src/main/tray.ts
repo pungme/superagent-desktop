@@ -30,6 +30,7 @@ import {
 } from './dot'
 import { computerUseEnabled, setComputerUseOn, stopComputerUse } from './computer-use'
 import { isSpeaking, setSpokenRepliesMuted, spokenRepliesMuted, stopSpeaking } from './dot-speak'
+import { warmDictation } from './dictation'
 import { barState, HOLD_MS, pressKind } from '../shared/dot-bar'
 import { clickWhileSpeaking } from '../shared/speak'
 
@@ -409,7 +410,10 @@ export function syncTray(): void {
     tray = new Tray(icon('idle', false))
     wireTray(tray)
     // Load the panel's page now, hidden, so the first click only has to show it.
-    if (dotEnabled()) setTimeout(warmBarPanel, 400)
+    if (dotEnabled()) {
+      setTimeout(warmBarPanel, 400)
+      setTimeout(warmDictation, 4000)
+    }
   } else if (!want && tray) {
     tray.destroy()
     tray = null
