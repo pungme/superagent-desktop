@@ -519,7 +519,7 @@ describe('a failed start', () => {
     const raw =
       'Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\n' +
       'Alternatively, try signing in with another personal Google account.\n\n' +
-      'Please verify your account in your browser to continue:\\n' +
+      'Please verify your account in your browser to continue:\n' +
       'https://accounts.google.com/v3/signin/continue?plt=abc123'
     const reason = agyStartupReason(raw)
     expect(reason).toContain('verify your account')
