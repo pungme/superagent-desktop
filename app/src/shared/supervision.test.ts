@@ -157,3 +157,30 @@ describe('the message Main gets', () => {
     expect(noticeLine(text)).toBe('#243 went quiet, let me look…')
   })
 })
+
+describe('2026-12-17: an agent that only stopped is chased too ("conductor doesnt do anything")', () => {
+  const stopped = (over: Partial<SuperviseFacts> = {}): SuperviseFacts =>
+    send({ state: 'idle', why: 'no report', tracked: false, gaps: [], ...over })
+  it('Main is told after 10 minutes, then again as the silence grows', () => {
+    expect(silenceOf(stopped({ now: T0 + 5 * MIN }))).toBeNull()
+    const s = silenceOf(stopped({ now: T0 + 11 * MIN }))
+    expect(s?.level).toBe(1)
+    expect(s?.because).toBe('it stopped without finishing')
+    expect(silenceOf(stopped({ now: T0 + 25 * MIN }))?.level).toBe(2)
+  })
+  it('Waiting · not finished counts, a real wait does not', () => {
+    expect(
+      silenceOf(stopped({ state: 'waiting', why: 'not finished', now: T0 + 11 * MIN }))
+    ).not.toBeNull()
+    expect(silenceOf(stopped({ state: 'waiting', why: 'CI', now: T0 + 60 * MIN }))).toBeNull()
+  })
+  it('never for one the person stopped, one that needs them or a finished one', () => {
+    for (const over of [
+      { handMarked: true },
+      { needsPerson: true },
+      { state: 'done' },
+      { closed: true }
+    ])
+      expect(silenceOf(stopped({ ...over, now: T0 + 60 * MIN }))).toBeNull()
+  })
+})

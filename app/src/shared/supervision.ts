@@ -1,5 +1,5 @@
 import { toolingNote } from './tooling-stuck'
-import { waitsOnPerson } from './conductor-state'
+import { isStoppedWhy, waitsOnPerson } from './conductor-state'
 import { NOT_OURS } from './conductor-stall'
 
 /**
@@ -86,8 +86,14 @@ export function supervisedBecause(f: SuperviseFacts): string | null {
   if (f.lastFailed)
     return f.lastNetwork ? 'its last turn failed on the network' : 'its last turn failed'
   if (f.tracked) return 'work is waiting on it'
+  // 2026-12-17 ("agent just stop working and conductor doesnt do anything"): an agent that only
+  // stopped, with no report, no promise and no real wait, is the Conductor's to send on too.
+  if (f.state === 'idle' || (f.state === 'waiting' && isStoppedWhy(f.why))) return STOPPED_BECAUSE
   return null
 }
+
+/** The reason for an agent that simply stopped: no rhythm to learn, so it is chased sooner. */
+export const STOPPED_BECAUSE = 'it stopped without finishing'
 
 export interface Silence {
   /** 1 = first notice, 2 = twice the limit, 3 = four times, then one more every SILENT_REPEAT_MS. */
@@ -105,7 +111,7 @@ export function silenceOf(f: SuperviseFacts): Silence | null {
   if (f.wokeAt != null && f.now - f.wokeAt < WAKE_GRACE_MS) return null
   const silentMs = f.now - f.endedAt
   if (silentMs > SUPERVISE_MAX_MS) return null
-  const limitMs = silenceLimit(f)
+  const limitMs = because === STOPPED_BECAUSE ? SILENT_MIN_MS : silenceLimit(f)
   let level = 0
   if (silentMs >= limitMs) level = 1
   if (silentMs >= 2 * limitMs) level = 2
