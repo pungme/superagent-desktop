@@ -20994,17 +20994,21 @@ body.cd-resizing * {
   background: #e8a317;
   opacity: 0.75;
 }
+/* Dark faces are opaque (the content colour lifted with a little white), never see-through white:
+   the sidebar is transparent over the window's vibrancy, so in every picture of the window
+   (a macOS window screenshot, a capture) there is nothing behind the card, and 4.5% white read
+   as a blank white card with white text wherever the picture's alpha is dropped. */
 [data-theme='dark'] .sidebar-conductor-row {
-  --scc-face: rgba(255, 255, 255, 0.045);
+  --scc-face: color-mix(in srgb, var(--bg-content), #ffffff 5%);
   --scc-line: rgba(255, 255, 255, 0.07);
   --scc-lift: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 [data-theme='dark'] .sidebar-conductor-row:hover {
-  --scc-face: rgba(255, 255, 255, 0.07);
+  --scc-face: color-mix(in srgb, var(--bg-content), #ffffff 7.5%);
   --scc-lift: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 [data-theme='dark'] .sidebar-conductor-row.active {
-  --scc-face: rgba(255, 255, 255, 0.095);
+  --scc-face: color-mix(in srgb, var(--bg-content), #ffffff 10%);
   --scc-line: color-mix(in srgb, var(--accent) 34%, transparent);
   --scc-lift: 0 2px 8px rgba(0, 0, 0, 0.4);
 }

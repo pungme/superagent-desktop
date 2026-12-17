@@ -123,6 +123,11 @@
   flex-direction: column;
   gap: 4px;
 }
+/* Opaque in dark, like the Conductor cards (main.css): see-through white over the transparent
+   sidebar reads as a white block in a picture of the window. */
+[data-theme='dark'] .scs-empty {
+  background: color-mix(in srgb, var(--bg-content), #ffffff 5%);
+}
 .scs-empty b {
   padding-right: 18px;
   font-size: 12.5px;
