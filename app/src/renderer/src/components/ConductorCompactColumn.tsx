@@ -31,8 +31,17 @@ export function ConductorCompactColumn({
   useEffect(() => {
     const row = ref.current?.parentElement
     if (!row) return
-    const ro = new ResizeObserver(() => setRowW(row.clientWidth || Infinity))
+    // The file tree sits in the same row but is not the chat's or the view's room: leave it out, or
+    // Files + To-dos hand this column space the chat's composer needs (it covered Attach/Mic/Send).
+    const measure = (): void => {
+      const tree = row.querySelector<HTMLElement>(':scope > .files-side')?.offsetWidth ?? 0
+      setRowW(row.clientWidth - tree || Infinity)
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(row)
+    // Opening or dragging the tree resizes its siblings, not the row.
+    const main = row.querySelector(':scope > .split-main')
+    if (main) ro.observe(main)
     return () => ro.disconnect()
   }, [])
 

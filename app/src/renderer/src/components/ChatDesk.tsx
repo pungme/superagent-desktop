@@ -805,6 +805,13 @@ export const ChatDesk = memo(function ChatDesk({
             ? parseFloat(getComputedStyle(split).paddingLeft) +
               parseFloat(getComputedStyle(split).paddingRight)
             : 0
+        // Beside the chat, the file tree takes its share of the same row: without it in the sum, Files +
+        // To-dos (or Files + Terminal) left the chat its minimum but pushed its right end under the
+        // agents column, covering Attach, Mic and Send. The sidebar folds (then the agents step aside)
+        // for it like for any other column.
+        const filesW = !conductorView
+          ? (row.querySelector('.files-side')?.getBoundingClientRect().width ?? 0)
+          : 0
         const open = conductorView && agentOpen
         let chrome: number | undefined
         if (open) {
@@ -820,7 +827,7 @@ export const ChatDesk = memo(function ChatDesk({
         const next = roomFit(
           room,
           sidebar,
-          roomNeed(layout, pad, chrome ?? openChrome ?? undefined),
+          roomNeed(layout, pad + filesW, chrome ?? openChrome ?? undefined),
           auto
         )
         setFit((f) =>
@@ -839,7 +846,7 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('resize', measure)
       say(false)
     }
-  }, [roomOn, conductorView, deskKey, agentOpen, openChrome])
+  }, [roomOn, conductorView, deskKey, agentOpen, openChrome, filesOpen])
   // Not even room for Main's chat and an opened agent's: Main steps aside while the agent is open
   // (kept mounted at no width, like a floating chat: its agent lives in it). Back brings it.
   const mainAside = roomOn && conductorView && agentOpen && fit.hideAgents

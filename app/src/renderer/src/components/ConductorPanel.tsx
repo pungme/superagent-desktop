@@ -394,6 +394,24 @@ export function ConductorPanel({
     )
   const [spot, setSpot] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
+  // The Connect agent picker closes on Esc and on a click outside it (its own button toggles it).
+  useEffect(() => {
+    if (!connecting) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setConnecting(false)
+    }
+    const onDown = (e: PointerEvent): void => {
+      const t = e.target as Element | null
+      if (t?.closest?.('.cd-connect-pop, .cd-connect-btn')) return
+      setConnecting(false)
+    }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('pointerdown', onDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('pointerdown', onDown, true)
+    }
+  }, [connecting])
   // The session shown in the inspector, inside this column; null shows the cards.
   const [inspecting, setInspecting] = useState<string | null>(null)
   // The agent the keyboard is on in the list (↑/↓, ⌥↑/⌥↓), opened with Return; null = none.
