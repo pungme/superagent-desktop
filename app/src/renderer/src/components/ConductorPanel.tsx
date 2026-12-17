@@ -1510,7 +1510,11 @@ export function ConductorPanel({
     const b = busy[s.chatId]
     const working = groupSessions([s])[0]?.key === 'working'
     const todo = todos[s.chatId] ?? []
-    const doneN = todo.filter((t) => t.status === 'completed').length
+    // The agent's own to-do list: the live store while its chat is mounted, else what main read from it.
+    const listItems: { text: string; status: string }[] = todo.length
+      ? todo.map((t) => ({ text: t.content, status: t.status }))
+      : (s.progress?.items ?? [])
+    const doneN = listItems.filter((t) => t.status === 'completed').length
     // The live line is the current step only; never the latest message, which is the summary line.
     const step = s.status === 'working' || b?.generating ? b?.step : undefined
     // Its sub-agents and background tasks by name: main's live list, else what its mounted chat says.
@@ -1949,20 +1953,26 @@ export function ConductorPanel({
                         nudges off
                       </span>
                     )}
-                    {todo.length > 0 && b?.generating && (
-                      <span className="cr-chip" title={`${doneN} of ${todo.length} tasks done`}>
-                        <span className="cr-bar">
-                          <i style={{ width: `${(doneN / todo.length) * 100}%` }} />
-                        </span>
-                        {doneN}/{todo.length}
-                      </span>
-                    )}
                   </span>
                 )}
               </span>
             </span>
           </span>
         </button>
+        {!slim && listItems.length > 0 && s.status !== 'closed' && (
+          <span className="cr-chips" data-testid="card-todos">
+            <span
+              className="cr-chip"
+              data-testid="card-todos-chip"
+              title={`${doneN} of ${listItems.length} to-dos done`}
+            >
+              <span className="cr-bar">
+                <i style={{ width: `${(doneN / listItems.length) * 100}%` }} />
+              </span>
+              {doneN} of {listItems.length} done
+            </span>
+          </span>
+        )}
         {showPics && (
           // Its own row under the summary: as many as the card's width holds, newest first, "+N".
           <div className="cr-pics" data-testid="conductor-pics">
@@ -2007,6 +2017,16 @@ export function ConductorPanel({
         )}
         {full && (
           <div className="cr-more">
+            {listItems.length > 0 && (
+              <ul className="cr-todos" data-testid="card-todos-list">
+                {listItems.map((t, i) => (
+                  <li key={i} className={`cr-todo cr-todo-${t.status}`}>
+                    <span className="cr-todo-dot" aria-hidden />
+                    {t.text}
+                  </li>
+                ))}
+              </ul>
+            )}
             <CardDetails
               s={s}
               d={det}

@@ -22757,3 +22757,18 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .sidebar .sidebar-conductor-row {
   padding-left: var(--sb-pad);
 }
+
+/* An agent's to-do list on its expanded card (agent_todos): done struck through, doing in the text colour. */
+.cr-todos { list-style: none; margin: 4px 0 2px; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); }
+.cr-todo { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.cr-todo-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--text-tertiary); transform: translateY(0.5px); }
+.cr-todo-in_progress { color: var(--text-primary); font-weight: 500; }
+.cr-todo-in_progress .cr-todo-dot { border-color: var(--accent); background: var(--accent); }
+.cr-todo-completed { color: var(--text-tertiary); text-decoration: line-through; }
+.cr-todo-completed .cr-todo-dot { background: var(--text-tertiary); border-color: var(--text-tertiary); }
+
+.oa-todos { margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+.oa-todos-head { display: flex; align-items: baseline; gap: 6px; width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.oa-todos-n { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
+.oa-todos-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oa-todos-chev { margin-left: auto; color: var(--text-tertiary); }

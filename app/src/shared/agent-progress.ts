@@ -32,6 +32,11 @@ export interface AgentProgress {
   detail?: string
   /** It waits on the person: show the number plus "needs you". */
   needsYou?: boolean
+  /** From a task list: how many are done of how many ("3 of 7 done"). */
+  done?: number
+  total?: number
+  /** The list itself when the agent keeps a whole one (agent_todos / TodoWrite), for the card and the phone. */
+  items?: { text: string; status: string }[]
 }
 
 export type Phase = 0 | 1 | 2 | 3 | 4
@@ -244,7 +249,10 @@ export function rawEstimate(t: ProgressTrack, ctx: EstimateContext): AgentProgre
       pct: Math.round(pct),
       source: 'tasks',
       detail: `${list.done} of ${list.total} ${list.total === 1 ? 'task' : 'tasks'}`,
-      needsYou
+      needsYou,
+      done: list.done,
+      total: list.total,
+      ...(t.todos?.length ? { items: t.todos.slice(0, 40).map((x) => ({ text: x.text, status: x.status })) } : {})
     }
   }
   if (t.plan) {
@@ -347,7 +355,7 @@ export const PROGRESS_BRIEF =
 
 /** Added to the Conductor's nudges when the agent has given nothing to read progress from. */
 export const PROGRESS_ASK =
-  'If you keep no task list, end your reply with one line "Progress: <done>/<total> steps".'
+  'You have no to-do list on your card: call agent_todos now with the steps you plan and keep it current (without that tool, end your reply with one line "Progress: <done>/<total> steps").'
 
 /** One live agent's number on the overview (the sidebar hover, the phone). */
 export interface ProgressLine {

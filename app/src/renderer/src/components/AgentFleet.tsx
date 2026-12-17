@@ -145,9 +145,46 @@ export function AgentHeaderCard({
             </span>
             <MacBusyLine load={load} chip />
           </div>
+          {session.status !== 'closed' && <OpenTodos items={session.progress?.items} />}
         </div>
       </header>
     </>
+  )
+}
+
+/** The opened agent's own to-do list (agent_todos): "3 of 7 done · now …", the whole list on a click. */
+function OpenTodos({ items }: { items?: { text: string; status: string }[] }): React.JSX.Element | null {
+  const [open, setOpen] = useState(false)
+  if (!items?.length) return null
+  const done = items.filter((t) => t.status === 'completed').length
+  const now = items.find((t) => t.status === 'in_progress')
+  return (
+    <div className="oa-todos" data-testid="open-todos">
+      <button
+        type="button"
+        className="oa-todos-head"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className="oa-todos-n">
+          {done} of {items.length} done
+        </span>
+        {now && !open && <span className="oa-todos-now">· now: {now.text}</span>}
+        <span className="oa-todos-chev" aria-hidden>
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+      {open && (
+        <ul className="cr-todos" data-testid="open-todos-list">
+          {items.map((t, i) => (
+            <li key={i} className={`cr-todo cr-todo-${t.status}`}>
+              <span className="cr-todo-dot" aria-hidden />
+              {t.text}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
