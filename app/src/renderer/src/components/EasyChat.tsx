@@ -9,6 +9,7 @@ import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
 import { describeApproval } from '../../../shared/approval-words'
+import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
   isStatusTool,
@@ -4823,7 +4824,20 @@ export const EasyChat = memo(function EasyChat({
             // Claude's task tools drive the Tasks panel. TaskCreate adds a task
             // (id assigned in creation order, matching Claude's #N), TaskUpdate
             // moves its status. We accumulate them and mirror into the store.
-            if (name === 'TaskCreate') {
+            if (isTodosTool(name)) {
+              // A worker's agent_todos: the whole list, replaced at each call.
+              const list = parseTodosCall(block.input)
+              if (list) {
+                tasks.current.clear()
+                list.forEach((t, i) =>
+                  tasks.current.set(`todo-${i}`, {
+                    content: t.text,
+                    status: t.status as TodoItem['status']
+                  })
+                )
+                syncTasks()
+              }
+            } else if (name === 'TaskCreate') {
               const inp = block.input as { subject?: string; activeForm?: string }
               // Provisional until the tool result reports the real id. Guessing
               // "creation order" here and hoping it matched Claude's numbering is

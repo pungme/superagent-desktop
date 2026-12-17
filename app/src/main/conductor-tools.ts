@@ -178,6 +178,7 @@ import {
   withStatus,
   type AgentStatusCall
 } from '../shared/agent-status'
+import { AGENT_TODOS_TOOL, TODO_STATES, TODOS_TOOL_RULE, parseTodosCall } from '../shared/agent-todos'
 import {
   countQueuedSends,
   getChatIdBySession,
@@ -4529,6 +4530,7 @@ function takeHidden(chatId: string): string {
 export function workerProtocol(): string {
   return [
     "You are an agent of this project's Conductor. The Conductor sends you work and the person answers your questions from its list or their phone. These rules hold for every message, whoever sends it:",
+    TODOS_TOOL_RULE,
     STATUS_TOOL_RULE,
     STATUS_LINE_RULE,
     DO_IT_YOURSELF_RULE,
@@ -4924,6 +4926,9 @@ function digest(chatId: string, turns: number): string {
  * call itself is the record: the transcript keeps it on the `tool` event (`agentStatus`) and every
  * reader folds it into the turn's last reply. Only a Conductor's worker gets it.
  */
+/** Worker chats that called agent_todos in this run, so agent_status can remind the ones that did not. */
+const todosKept = new Set<string>()
+
 export function registerWorkerTools(server: McpServer, ctx: { chatId: string | null }): void {
   if (!ctx.chatId) return
   try {
@@ -4931,6 +4936,32 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
   } catch {
     return
   }
+  server.registerTool(
+    AGENT_TODOS_TOOL,
+    {
+      description:
+        'Your to-do list, required: call it at the start of your work with every step you plan, and again with the WHOLE list whenever a step starts or finishes. Superagent shows "3 of 7 done" on your card and drives your progress from it. One item doing at a time.',
+      inputSchema: {
+        items: z
+          .array(
+            z.object({
+              text: z.string().min(1).max(200).describe('The step, in a few words'),
+              status: z.enum(TODO_STATES as unknown as [string, ...string[]])
+            })
+          )
+          .min(1)
+          .max(60)
+          .describe('The whole list, in order')
+      }
+    },
+    async (input) => {
+      const list = parseTodosCall(input)
+      if (!list) return said('Not recorded: items needs at least one step with text.', true)
+      todosKept.add(ctx.chatId!)
+      const done = list.filter((t) => t.status === 'completed').length
+      return said(`Recorded: ${done} of ${list.length} done.`)
+    }
+  )
   server.registerTool(
     AGENT_STATUS_TOOL,
     {
@@ -4986,10 +5017,13 @@ export function registerWorkerTools(server: McpServer, ctx: { chatId: string | n
         return said(
           'Recorded, but with no ask the person has nothing to click: it shows as waiting for their answer. Call agent_status again with an ask (question and 2-4 options) if you need a decision.'
         )
+      const noList = todosKept.has(ctx.chatId!)
+        ? ''
+        : ' You kept no to-do list: for your next piece of work, call agent_todos at the start and keep it current.'
       return said(
-        call.state === 'done'
+        (call.state === 'done'
           ? 'Recorded: done. End your turn now; anything you do after this is a new step.'
-          : `Recorded: ${call.state.replace(/_/g, ' ')}. End your turn now.`
+          : `Recorded: ${call.state.replace(/_/g, ' ')}. End your turn now.`) + noList
       )
     }
   )

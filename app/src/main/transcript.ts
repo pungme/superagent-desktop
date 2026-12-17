@@ -1,5 +1,6 @@
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
 import { friendlyFailure } from '../shared/network-failure'
+import { isTodosTool, parseTodosCall } from '../shared/agent-todos'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
@@ -283,6 +284,10 @@ export function taskInfo(name: string, input: unknown): TaskInfo | undefined {
   const o = input as Record<string, unknown>
   const str = (v: unknown): string | undefined =>
     typeof v === 'string' && v.trim() ? v.trim() : undefined
+  if (isTodosTool(name)) {
+    const todos = parseTodosCall(input)
+    return todos ? { todos } : undefined
+  }
   if (name === 'TodoWrite' && Array.isArray(o.todos)) {
     const todos = o.todos
       .map((t) => {

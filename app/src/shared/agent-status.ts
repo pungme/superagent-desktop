@@ -293,7 +293,8 @@ const PROTOCOL_OPENERS: RegExp[] = [
   /^Checks: keep them light\. For a small fix run only the tests\b/,
   /^Verification \(required before you report done\): test with REAL-shaped data\b/,
   /^Do not change the ticket's status, tags, assignee, dates or description\.$/,
-  /^At the end of every turn, as your last step, call the agent_status tool\b/
+  /^At the end of every turn, as your last step, call the agent_status tool\b/,
+  /^Keep a to-do list with the agent_todos tool\b/
 ]
 
 /** Whether this paragraph is Superagent's protocol for the agent. */
