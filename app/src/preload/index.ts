@@ -1,4 +1,5 @@
 import type { LoginMeta, LoginInput } from '../shared/logins'
+import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
 import type { ConductorSession } from '../shared/conductor'
@@ -371,7 +372,7 @@ export interface CompanionState {
 }
 
 /** A prompt-injection gate awaiting the user's tap before a tool runs. */
-export type { LoginMeta, LoginInput }
+export type { LoginMeta, LoginInput, RemoteEnv, RemoteProbe }
 
 export interface LoginOffer {
   offerId: string
@@ -766,6 +767,16 @@ export interface CoveApi {
   loginsRemove: (id: string) => Promise<boolean>
   loginsDisallow: (id: string, projectId: string) => Promise<boolean>
   loginsNever: (origin: string, never: boolean) => Promise<boolean>
+  /** Settings → Cloud environments (main/remote/remote-ipc.ts): machines an agent can run on over SSH. */
+  cloudEnvList: () => Promise<{ envs: RemoteEnv[]; defaultId: string | null }>
+  cloudEnvAdd: (
+    input: Partial<RemoteEnv>
+  ) => Promise<{ ok: true; env: RemoteEnv } | { ok: false; why: string }>
+  cloudEnvRemove: (id: string) => Promise<void>
+  cloudEnvSetDefault: (id: string | null) => Promise<void>
+  cloudEnvTest: (id: string) => Promise<RemoteProbe>
+  cloudEnvBindChat: (chatId: string, envId: string | null) => Promise<void>
+  onCloudEnvsChanged: (cb: () => void) => () => void
   onLoginsChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
@@ -2475,6 +2486,13 @@ const cove: CoveApi = {
   loginsRemove: (id) => ipcRenderer.invoke('logins:remove', id),
   loginsDisallow: (id, projectId) => ipcRenderer.invoke('logins:disallow', id, projectId),
   loginsNever: (origin, never) => ipcRenderer.invoke('logins:never', origin, never),
+  cloudEnvList: () => ipcRenderer.invoke('cloudenv:list'),
+  cloudEnvAdd: (input) => ipcRenderer.invoke('cloudenv:add', input),
+  cloudEnvRemove: (id) => ipcRenderer.invoke('cloudenv:remove', id),
+  cloudEnvSetDefault: (id) => ipcRenderer.invoke('cloudenv:set-default', id),
+  cloudEnvTest: (id) => ipcRenderer.invoke('cloudenv:test', id),
+  cloudEnvBindChat: (chatId, envId) => ipcRenderer.invoke('cloudenv:bind-chat', chatId, envId),
+  onCloudEnvsChanged: (cb) => subscribe('cloudenv:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),
   onLoginOfferGone: (cb) => subscribe('logins:offer-gone', (id) => cb(id as string)),

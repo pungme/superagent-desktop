@@ -28,6 +28,8 @@ import {
 } from './store'
 import type { LegacyItem } from './transcript'
 import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
+import { startRemoteSession } from './remote/remote-session'
+import { remoteEnvs, sshBinary } from './remote/remote-ipc'
 import { appleTitle } from './apple-model'
 import {
   accountEnv,
@@ -767,7 +769,34 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   const ctx: SessionContext = { mcpConfigPath: mcpConfig, env: accountEnv(account.id) }
   // The one place the backends meet. Below this line nothing is shared: each
   // starter owns its own process, its own wire format and its own retry.
-  if (provider === 'codex') startCodexSession(opts, ctx, host)
+  // A chat pinned to a cloud environment runs there, in tmux, and survives this Mac sleeping
+  // (main/remote/). Claude only for now, and never a Conductor's Main (it needs this Mac's tools).
+  const remoteEnv =
+    provider === 'claude' && opts.chatId
+      ? remoteEnvs.envForChat(opts.chatId, !conductorOfMain(getStoreDb(), opts.chatId))
+      : null
+  if (remoteEnv && opts.chatId) {
+    const chatId = opts.chatId
+    startRemoteSession(
+      {
+        env: remoteEnv,
+        chatId,
+        sshBin: sshBinary(),
+        resumeSessionId: opts.resumeSessionId,
+        model: opts.model || undefined,
+        permissionMode: opts.permissionMode === 'ask' ? undefined : opts.permissionMode,
+        store: remoteEnvs.runStore(chatId),
+        onLink: (up) =>
+          broadcastToWindows('chat:notice', {
+            chatId,
+            text: up
+              ? `Reconnected to ${remoteEnv.name}.`
+              : `Lost the link to ${remoteEnv.name}. The agent keeps working there; reconnecting.`
+          })
+      },
+      host
+    )
+  } else if (provider === 'codex') startCodexSession(opts, ctx, host)
   else if (provider === 'antigravity') startAntigravitySession(opts, ctx, host)
   else startClaudeSession(opts, ctx, host)
   return id

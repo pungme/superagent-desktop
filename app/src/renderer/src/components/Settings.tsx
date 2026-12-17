@@ -29,6 +29,7 @@ import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
+import { CloudEnvSettings } from './CloudEnvSettings'
 import {
   DEFAULT_SIDEBAR_KEY,
   acceleratorFromEvent,
@@ -93,6 +94,7 @@ export type SettingsSection =
   | 'skills'
   | 'connections'
   | 'logins'
+  | 'cloud'
   | 'phone'
   | 'keyboard'
   | 'advanced'
@@ -150,6 +152,12 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
       'logins passwords credentials sign in keychain 2fa totp two-factor autofill secure saved accounts'
   },
   {
+    id: 'cloud',
+    label: 'Cloud',
+    blurb: 'Run an agent on your own server, so it keeps going when this Mac sleeps.',
+    keywords: 'cloud server ssh vps hetzner remote environment tmux linux host'
+  },
+  {
     id: 'phone',
     label: 'Phone',
     blurb: 'Follow this Mac from your iPhone.',
@@ -191,6 +199,11 @@ function matchSections(query: string): SectionId[] {
  * two styles, and the emoji ignored the theme.
  */
 const NAV_ICONS: Record<SectionId, React.JSX.Element> = {
+  cloud: (
+    <>
+      <path d="M5.5 14.5h8.2a3 3 0 0 0 .5-5.96A4.5 4.5 0 0 0 5.6 7.9 3.3 3.3 0 0 0 5.5 14.5Z" />
+    </>
+  ),
   keyboard: (
     <>
       <rect x="2.5" y="5" width="15" height="10" rx="2" />
@@ -3068,6 +3081,12 @@ export function Settings({
           )}
 
           {section === 'statistics' && <StatisticsPanel onOpenAgents={() => goTo('agents')} />}
+
+          {section === 'cloud' && (
+            <section className="settings-section">
+              <CloudEnvSettings />
+            </section>
+          )}
 
           {section === 'phone' && <PhoneSettings />}
 

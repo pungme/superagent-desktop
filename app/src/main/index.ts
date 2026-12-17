@@ -123,6 +123,7 @@ import { registerDeskIpc } from './desk'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
   killAllAgents,
@@ -616,6 +617,7 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
   // The built-in pane took the agent's hands off for a Google sign-in (or Google

@@ -1,0 +1,34 @@
+/* Settings → Cloud (CloudEnvSettings.tsx). Built on the settings-* rows the Logins page uses. */
+.cloudenv-intro { margin-bottom: 4px; }
+.cloudenv-head { display: flex; align-items: center; justify-content: space-between; }
+.cloudenv-head .settings-agent-btn { text-transform: none; letter-spacing: 0; }
+.cloudenv-row { justify-content: flex-start; gap: 10px 12px; flex-wrap: wrap; }
+.cloudenv-icon {
+  flex: none; width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
+  color: var(--text-primary); background: var(--hover); border: 1px solid var(--border);
+}
+.cloudenv-label { flex: 1 1 240px; min-width: 0; }
+.cloudenv-label strong { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cloudenv-label > span { overflow-wrap: anywhere; }
+.cloudenv-chip {
+  font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  color: var(--accent, #4f46e5);
+  background: color-mix(in srgb, var(--accent, #4f46e5) 12%, transparent);
+}
+.cloudenv-status { font-size: 12px; color: var(--text-secondary); }
+.cloudenv-status.ok { color: var(--green, #1a7f37); }
+.cloudenv-status.bad { color: var(--red, #c0392b); }
+.cloudenv-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 1 auto; margin-left: auto; }
+.cloudenv-actions .settings-agent-btn { text-transform: none; letter-spacing: 0; }
+.cloudenv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; width: 100%; }
+.cloudenv-grid label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.cloudenv-grid label > span { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.cloudenv-grid em { font-size: 11.5px; font-style: normal; color: var(--text-tertiary); }
+.cloudenv-grid input {
+  font: inherit; padding: 6px 8px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--bg-content, transparent); color: var(--text-primary); min-width: 0;
+}
+.cloudenv-error { color: var(--red, #c0392b); font-size: 12.5px; margin: 8px 0 0; }
+.cloudenv-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; width: 100%; }
+@container (max-width: 560px) { .cloudenv-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .cloudenv-grid { grid-template-columns: 1fr; } }

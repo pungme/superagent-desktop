@@ -105,3 +105,102 @@ export function sshFailureLine(stderr: string, host: string): string {
     return `Could not reach ${host}. Is the server on and the port open?`
   return `Could not connect to ${host} over SSH.`
 }
+
+// ---- Detached runs: the agent lives in tmux on the remote, ssh only attaches --------------------
+
+/** Markers the attach script prints; everything before BEGIN is login-shell noise (motd, profile). */
+export const MARK_BEGIN = '@@SA-BEGIN'
+export const MARK_ENDED = '@@SA-ENDED'
+export const MARK_NOTMUX = '@@SA-NOTMUX'
+
+/** A run's name on the remote: one per agent process, so a finished run is never "reattached". */
+export const runName = (chatId: string, runId: string): string =>
+  `sa-${chatId.replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}-${runId}`
+
+/**
+ * The script ssh runs. One script both starts and attaches:
+ *  - run folder ~/.superagent/runs/<run> holds `in` (a fifo claude reads, kept open read-write so a
+ *    writer going away is never EOF), `out.log` (everything claude printed) and `exit` (its status);
+ *  - missing folder: start claude inside `tmux new-session -d`, so it keeps running when ssh drops,
+ *    the Mac sleeps or quits; present: just attach;
+ *  - attach = copy our stdin into `in`, and `tail -c +<offset+1>` the log from where the Mac stopped
+ *    reading, so nothing is lost or shown twice across a reconnect;
+ *  - when `exit` appears, print @@SA-ENDED <code> and finish.
+ * Detaching (ssh closing our stdin) stops only the cat and tail, never the agent.
+ */
+export function attachScript(o: {
+  run: string
+  offset: number
+  cwd?: string
+  command: string
+  agentArgs: string[]
+}): string {
+  const dir = o.cwd
+    ? o.cwd === '~'
+      ? 'cd ~'
+      : o.cwd.startsWith('~/')
+        ? `cd ~/${shellQuote(o.cwd.slice(2))}`
+        : `cd ${shellQuote(o.cwd)}`
+    : 'cd ~'
+  const agent = [o.command, ...o.agentArgs.map(shellQuote)].join(' ')
+  // What tmux runs: a small script of its own, so the exit status is recorded for the attach side.
+  const runSh = [
+    'D=$(dirname "$0")',
+    `${dir} && exec 3<>"$D/in" && ${agent} <&3 >>"$D/out.log" 2>>"$D/err.log"`,
+    'echo $? > "$D/exit"'
+  ].join('\n')
+  return [
+    `D="$HOME/.superagent/runs/${o.run}"`,
+    `command -v tmux >/dev/null 2>&1 || { echo ${MARK_NOTMUX}; exit 127; }`,
+    `if [ ! -d "$D" ]; then`,
+    `  mkdir -p "$D" && mkfifo "$D/in" && : > "$D/out.log" && : > "$D/err.log"`,
+    `  cat > "$D/run.sh" <<'SA_EOS'`,
+    runSh,
+    `SA_EOS`,
+    `  tmux new-session -d -s ${shellQuote(o.run)} "sh \\"$D/run.sh\\"" || { echo "@@SA-STARTFAIL"; exit 126; }`,
+    `fi`,
+    `exec 2>/dev/null`,
+    `echo ${MARK_BEGIN}`,
+    `exec 4<&0`,
+    `cat <&4 >> "$D/in" & C=$!`,
+    `tail -c +${Math.max(0, Math.floor(o.offset)) + 1} -F "$D/out.log" 2>/dev/null & T=$!`,
+    `( while [ ! -e "$D/exit" ] && kill -0 $C 2>/dev/null; do sleep 1; done; [ -e "$D/exit" ] && sleep 1; kill $T 2>/dev/null ) & W=$!`,
+    `wait $T`,
+    `kill $C $W 2>/dev/null`,
+    `if [ -e "$D/exit" ]; then echo "${MARK_ENDED} $(cat "$D/exit")"; fi`
+  ].join('\n')
+}
+
+/** The ssh remote command for the attach script (a login shell, for the same PATH as a terminal). */
+export const attachCommand = (script: string): string => `bash -lc ${shellQuote(script)}`
+
+/** One round trip to see whether a host is usable: ssh works, tmux and the agent are installed. */
+export const probeScript = (command = 'claude'): string =>
+  `bash -lc ${shellQuote(
+    `echo SA-OK; command -v tmux >/dev/null 2>&1 && echo SA-TMUX; command -v ${command} >/dev/null 2>&1 && echo SA-AGENT; true`
+  )}`
+
+export interface ProbeResult {
+  ok: boolean
+  tmux: boolean
+  agent: boolean
+  /** A sentence for the person: what works, or what to fix. */
+  line: string
+}
+
+export function parseProbe(stdout: string, stderr: string, code: number | null, env: RemoteEnv): ProbeResult {
+  if (code !== 0 || !stdout.includes('SA-OK'))
+    return { ok: false, tmux: false, agent: false, line: sshFailureLine(stderr, env.host) }
+  const tmux = stdout.includes('SA-TMUX')
+  const agent = stdout.includes('SA-AGENT')
+  const missing = [
+    ...(tmux ? [] : ['tmux (so work keeps going when the link drops)']),
+    ...(agent ? [] : [`${env.command || 'claude'} (installed and signed in on that machine)`])
+  ]
+  return {
+    ok: tmux && agent,
+    tmux,
+    agent,
+    line: missing.length ? `Connected, but ${env.host} still needs ${missing.join(' and ')}.` : `Connected. tmux and ${env.command || 'claude'} are ready.`
+  }
+}

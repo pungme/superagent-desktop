@@ -18,6 +18,8 @@ const OWNED = [
   'connections.',
   'power.',
   'migrated.',
+  // Cloud environments, which chat runs where, and each remote run's read offset (main/remote/).
+  'remote.',
   'sim.',
   'cove.betaUpdates',
   'cove.partitions-merged',
