@@ -43,7 +43,7 @@ import {
   CURRENT_MODEL,
   markAuth,
   markModelLimited,
-  modelLimitedUntil,
+  agyPoolLimitedUntil,
   recordUsage,
   reportLimit,
   listAccounts,
@@ -70,11 +70,11 @@ import { startCodexSession, suggestTitleWithCodex } from './codex/session'
 import { startAntigravitySession, suggestTitleWithAntigravity } from './antigravity/session'
 import {
   agyDefaultModel,
+  agyModelLabel,
   cachedAgyModelIds,
-  cachedAgyModels,
   noteAgyDefaultModel
 } from './antigravity/exec'
-import { agyFallback, agyGroup } from '../shared/agy-fallback'
+import { agyFallback, agyQuotaPool, MAX_AGY_FALLBACK_HOPS } from '../shared/agy-fallback'
 import { recapFrom, type RecapItem } from '../shared/recap'
 import type {
   AgentBackend,
@@ -149,6 +149,13 @@ interface AgentSession {
 }
 
 const sessions = new Map<string, AgentSession>()
+
+/**
+ * Antigravity quota pools already exhausted & tried for a chat during the
+ * current fallback chain. Bounded by MAX_AGY_FALLBACK_HOPS and cleared on any
+ * successful turn so fallback can never cycle or retry indefinitely.
+ */
+const agyFallbackTried = new Map<string, Set<string>>()
 
 /**
  * Everything a session says, for anyone in main who cares — the companion's
@@ -579,7 +586,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // Which model this session really runs (Default resolves to one here).
       if (event?.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') {
         runningModel = event.model
-        if (provider === 'antigravity' && !opts.model) noteAgyDefaultModel(event.model)
+        if (provider === 'antigravity' && !opts.model && !event.model_fallback)
+          noteAgyDefaultModel(event.model)
       }
       // Every Claude turn says how much of this account's allowance is used.
       const usage = usageFromClaudeEvent(event)
@@ -604,6 +612,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         const ended = sessions.get(id)
         if (ended) ended.inTurn = false
         const out = limits.result(event)
+        // A clean turn clears any in-flight same-provider fallback chain for this chat.
+        if (!out && !event.is_error && opts.chatId) agyFallbackTried.delete(opts.chatId)
         // Moved mid-run and the turn ended well: restart on the new account now. (A turn
         // that ended on a limit is carried on below by carryOnAfterLimit instead.)
         if (ended?.moveAfterTurn && !out) moveAtTurnEnd(id, ended.moveAfterTurn)
@@ -621,29 +631,45 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
           // A limit that did not name its model is the one this session runs
           // (Default is Fable where the account has it).
           if (out.model === CURRENT_MODEL) out.model = modelFamily(runningModel) ?? 'fable'
-          // Antigravity's quotas are per model: another model on the same
-          // account usually has plenty. Move to it before calling the account out.
+          // Antigravity's quotas are pooled by model family (Gemini vs Claude/GPT):
+          // mark the exhausted pool, bound retries, and move to another pool on the
+          // same account before calling the whole account out.
           const agyFrom =
             provider === 'antigravity'
-              ? (runningModel ?? agyDefaultModel() ?? cachedAgyModelIds()[0])
+              ? (runningModel ?? agyDefaultModel() ?? cachedAgyModelIds()[0] ?? null)
               : null
-          const agyTo = agyFrom
-            ? agyFallback(agyFrom, cachedAgyModelIds(), (g) => !!modelLimitedUntil(`agy:${g}`))
-            : null
+          let agyTo: string | null = null
+          let agyUntil: number | null = null
+          if (agyFrom && !out.blocked) {
+            const fromPool = agyQuotaPool(agyFrom)
+            agyUntil = markModelLimited(`agy:${fromPool}`, out.until)
+            const tried = agyFallbackTried.get(opts.chatId) ?? new Set<string>()
+            tried.add(fromPool)
+            agyFallbackTried.set(opts.chatId, tried)
+            if (tried.size <= MAX_AGY_FALLBACK_HOPS) {
+              agyTo = agyFallback(
+                agyFrom,
+                cachedAgyModelIds(),
+                (pool) => tried.has(pool) || !!agyPoolLimitedUntil(pool)
+              )
+            }
+          }
           const fallback = out.model ? fallbackModelFor(out.model) : null
           if (out.blocked) {
             // The account itself is refused: held out for a while, the chat moves on at once.
             carryOnAfterLimit(id, opts.chatId, blockedNotice(id, opts.chatId, provider, account.id, out.blocked))
           } else if (agyFrom && agyTo) {
-            const until = markModelLimited(`agy:${agyGroup(agyFrom)}`, out.until)
-            const names = new Map(cachedAgyModels().map((m) => [m.id, m.label]))
+            const until = agyUntil ?? markModelLimited(`agy:${agyQuotaPool(agyFrom)}`, out.until)
+            const fromLabel = agyModelLabel(agyFrom)
+            const toLabel = agyModelLabel(agyTo)
             broadcastToWindows('accounts:model-limit', {
               chatId: opts.chatId,
               model: agyFrom,
               fallback: agyTo,
               until,
-              modelLabel: names.get(agyFrom) ?? agyFrom,
-              fallbackLabel: names.get(agyTo) ?? agyTo
+              modelLabel: fromLabel,
+              fallbackLabel: toLabel,
+              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {})
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -651,7 +677,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               fallback: agyTo,
               trigger: 'usage_limit'
             })
-            carryOnAfterLimit(id, opts.chatId, null)
+            carryOnAfterLimit(id, opts.chatId, null, false, { from: fromLabel, to: toLabel })
           } else if (out.model && fallback) {
             // One model is out, not the account: remember it until the reset
             // (runModelFor starts chats on the next one down meanwhile) and
@@ -661,7 +687,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               chatId: opts.chatId,
               model: out.model,
               fallback,
-              until
+              until,
+              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {})
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -670,7 +697,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               trigger: 'usage_limit'
             })
             carryOnAfterLimit(id, opts.chatId, null)
-          } else
+          } else {
+            agyFallbackTried.delete(opts.chatId)
             carryOnAfterLimit(
               id,
               opts.chatId,
@@ -679,6 +707,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
                 resumable: canResume(opts.chatId)
               })
             )
+          }
         }
       }
       agentBus.emit('event', { ...meta, event })
@@ -1027,7 +1056,8 @@ function carryOnAfterLimit(
   id: string,
   chatId: string,
   notice: LimitNotice | null,
-  undelivered = false
+  undelivered = false,
+  modelMove?: { from: string; to: string }
 ): void {
   const s = sessions.get(id)
   if (!s) return
@@ -1047,7 +1077,10 @@ function carryOnAfterLimit(
   }
   if (s.owner && !s.owner.isDestroyed()) return
   let said: string
-  if (notice === null) said = 'The model ran out of allowance; continuing on the next one down.'
+  if (notice === null)
+    said = modelMove
+      ? `${modelMove.from} has used up its allowance; continuing on ${modelMove.to}.`
+      : 'The model ran out of allowance; continuing on the next one down.'
   else if (notice.switchedTo)
     said = switchNote({
       to: notice.switchedTo.name,

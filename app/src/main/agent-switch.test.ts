@@ -36,7 +36,13 @@ vi.mock('./store', () => ({
   loadChatItems: () => [],
   getChatProvider: (id: string) => state.chatProviders.get(id) ?? 'claude',
   setChatProvider: (id: string, p: string) => state.chatProviders.set(id, p),
-  setChatSession: () => undefined
+  setChatSession: () => undefined,
+  isChatArchived: () => false,
+  archiveChats: () => undefined,
+  isProjectArchived: () => false,
+  archiveProject: () => undefined,
+  kvGet: () => null,
+  kvSet: () => undefined
 }))
 vi.mock('./accounts', () => ({
   accountEnv: () => ({}),
@@ -58,7 +64,7 @@ vi.mock('./accounts', () => ({
   CURRENT_MODEL: 'current',
   markAuth: () => undefined,
   markModelLimited: () => Date.now(),
-  modelLimitedUntil: () => null,
+  agyPoolLimitedUntil: () => null,
   recordUsage: () => undefined,
   reportLimit: () => ({}),
   listAccounts: () => [],
@@ -108,8 +114,8 @@ vi.mock('./antigravity/session', () => ({
 }))
 vi.mock('./antigravity/exec', () => ({
   agyDefaultModel: () => undefined,
+  agyModelLabel: (id: string) => id,
   cachedAgyModelIds: () => [],
-  cachedAgyModels: () => [],
   noteAgyDefaultModel: () => undefined
 }))
 

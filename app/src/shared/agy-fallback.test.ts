@@ -1,41 +1,111 @@
 import { describe, it, expect } from 'vitest'
-import { agyGroup, agyFallback, agyRunModel } from './agy-fallback'
+import {
+  agyGroup,
+  agyQuotaPool,
+  agyFallback,
+  agyRunModel,
+  agyModelShift
+} from './agy-fallback'
 
+// Real line-up returned by `agy models`: Gemini + Orchestrator share the `gemini`
+// quota pool; Claude + GPT share the `3p` quota pool.
 const lineUp = [
   'gemini-4-neon-high',
   'gemini-4-neon-low',
-  'gemini-4-argon-high',
-  'gemini-4-argon-low',
+  'gemini-4-carbon-high',
+  'gemini-4-carbon-low',
+  'gemini-4-hydrogen-high',
+  'gemini-pro-orchestrator-neon',
+  'gemini-pro-orchestrator',
+  'claude-opus-5-5-low',
+  'claude-opus-5-5-medium',
   'claude-opus-5-5-high',
+  'claude-sonnet-5-5-low',
+  'claude-sonnet-5-5-high',
   'gpt-oss-120b-medium'
 ]
 
 describe('Antigravity model fallback', () => {
-  it('one quota per model, whatever the effort', () => {
+  it('strips effort tiers into model groups and maps shared quota pools', () => {
     expect(agyGroup('gemini-4-neon-xhigh')).toBe('gemini-4-neon')
     expect(agyGroup('gemini-pro-orchestrator-neon')).toBe('gemini-pro-orchestrator-neon')
+
+    expect(agyQuotaPool('gemini-4-neon-high')).toBe('gemini')
+    expect(agyQuotaPool('gemini-4-carbon-low')).toBe('gemini')
+    expect(agyQuotaPool('gemini-4-hydrogen-xhigh')).toBe('gemini')
+    expect(agyQuotaPool('gemini-pro-orchestrator-neon')).toBe('gemini')
+    expect(agyQuotaPool('gemini-pro-orchestrator')).toBe('gemini')
+
+    expect(agyQuotaPool('claude-opus-5-5-high')).toBe('3p')
+    expect(agyQuotaPool('claude-sonnet-5-5-low')).toBe('3p')
+    expect(agyQuotaPool('gpt-oss-120b-medium')).toBe('3p')
+
+    // Unknown future vendor gets its own group instead of colliding with gemini/3p.
+    expect(agyQuotaPool('llama-4-maverick-high')).toBe('llama-4-maverick')
   })
 
-  it('moves to the next model that is not out, at the same effort where it can', () => {
-    const out = new Set(['gemini-4-neon'])
-    expect(agyFallback('gemini-4-neon-low', lineUp, (g) => out.has(g))).toBe('gemini-4-argon-low')
-    out.add('gemini-4-argon')
-    expect(agyFallback('gemini-4-neon-low', lineUp, (g) => out.has(g))).toBe('claude-opus-5-5-high')
-    out.add('claude-opus-5-5').add('gpt-oss-120b')
-    expect(agyFallback('gemini-4-neon-low', lineUp, (g) => out.has(g))).toBeNull()
+  it('skips models sharing the same exhausted quota pool and matches effort in the next pool', () => {
+    const out = new Set(['gemini'])
+    // Skips carbon, hydrogen, orchestrator (all share `gemini`) and jumps straight to Claude Opus 5.5 at matching effort.
+    expect(agyFallback('gemini-4-neon-high', lineUp, (p) => out.has(p))).toBe('claude-opus-5-5-high')
+    expect(agyFallback('gemini-4-neon-low', lineUp, (p) => out.has(p))).toBe('claude-opus-5-5-low')
+    // Effort not offered by target falls back to its first listed slug.
+    expect(agyFallback('gemini-4-neon-xhigh', lineUp, (p) => out.has(p))).toBe('claude-opus-5-5-low')
+
+    // Once both pools are exhausted, returns null (never cycles back to gemini or sonnet in `3p`).
+    out.add('3p')
+    expect(agyFallback('claude-opus-5-5-high', lineUp, (p) => out.has(p))).toBeNull()
+    expect(agyFallback('gemini-4-neon-high', lineUp, (p) => out.has(p))).toBeNull()
   })
 
-  it('a chat starts on its pick until that is out; Default goes by what it turned out to be', () => {
-    const out = new Set(['gemini-4-neon'])
-    expect(agyRunModel('claude-opus-5-5-high', undefined, lineUp, (g) => out.has(g))).toBe(
+  it('moves from 3p back to gemini when only 3p is exhausted', () => {
+    const out = new Set(['3p'])
+    expect(agyFallback('claude-opus-5-5-high', lineUp, (p) => out.has(p))).toBe('gemini-4-neon-high')
+    expect(agyFallback('claude-sonnet-5-5-low', lineUp, (p) => out.has(p))).toBe('gemini-4-neon-low')
+  })
+
+  it('starts Default chats on the fallback pool even when agy init never reported defaultModel', () => {
+    const out = new Set(['gemini'])
+    // Explicit pick on an available pool stays untouched.
+    expect(agyRunModel('claude-opus-5-5-high', undefined, lineUp, (p) => out.has(p))).toBe(
       'claude-opus-5-5-high'
     )
-    expect(agyRunModel('gemini-4-neon-high', undefined, lineUp, (g) => out.has(g))).toBe(
-      'gemini-4-argon-high'
+    // Explicit pick on exhausted Gemini pool falls back to Claude Opus 5.5.
+    expect(agyRunModel('gemini-4-neon-high', undefined, lineUp, (p) => out.has(p))).toBe(
+      'claude-opus-5-5-high'
     )
-    expect(agyRunModel(undefined, 'gemini-4-neon-high', lineUp, (g) => out.has(g))).toBe(
-      'gemini-4-argon-high'
-    )
-    expect(agyRunModel(undefined, undefined, lineUp, (g) => out.has(g))).toBeUndefined()
+    // Default (`picked: undefined`) with unknown `defaultModel` uses `lineUp[0]` (`gemini-4-neon-high`)
+    // and switches to `claude-opus-5-5-high` instead of staying `undefined` on the exhausted default.
+    expect(agyRunModel(undefined, undefined, lineUp, (p) => out.has(p))).toBe('claude-opus-5-5-high')
+    // When nothing is exhausted, Default stays undefined so agy uses its own default.
+    expect(agyRunModel(undefined, undefined, lineUp, () => false)).toBeUndefined()
+    // Empty line-up degrades safely.
+    expect(agyRunModel(undefined, undefined, [], (p) => out.has(p))).toBeUndefined()
+  })
+
+  it('reports model shift for both explicit picks and Default fallback', () => {
+    const label = (id: string) =>
+      ({
+        'gemini-4-neon-high': 'Gemini 4 Neon (High)',
+        'claude-opus-5-5-high': 'Claude Opus 5.5 (High)'
+      })[id] ?? id
+
+    // No shift when running matches pick or Default's pool.
+    expect(agyModelShift('gemini-4-neon-high', 'gemini-4-neon-high', 'gemini-4-neon-high', label)).toBeNull()
+    expect(agyModelShift('', 'gemini-4-neon-high', 'gemini-4-neon-high', label)).toBeNull()
+
+    // Explicit pick fell back.
+    expect(
+      agyModelShift('gemini-4-neon-high', 'claude-opus-5-5-high', 'gemini-4-neon-high', label)
+    ).toEqual({
+      picked: 'Gemini 4 Neon (High)',
+      running: 'Claude Opus 5.5 (High)'
+    })
+
+    // Default fell back from Gemini pool to 3p pool.
+    expect(agyModelShift('', 'claude-opus-5-5-high', 'gemini-4-neon-high', label)).toEqual({
+      picked: 'Default',
+      running: 'Claude Opus 5.5 (High)'
+    })
   })
 })

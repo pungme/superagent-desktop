@@ -29,6 +29,12 @@ export interface UsageWindow {
    * shown but does not make the account full.
    */
   model?: string
+  /**
+   * Shared model-group quota pool (Antigravity: `'gemini'`, `'3p'`). Models in
+   * the same pool share these windows; the account is only out when EVERY pool
+   * is exhausted.
+   */
+  pool?: string
   /** 0–100, rounded. */
   percent: number
   /** Epoch ms when the window starts over, if known. */
@@ -222,15 +228,19 @@ export function usageFromAntigravity(out: unknown, now = Date.now()): Usage | nu
       reset_time?: string
     }[]) {
       if (typeof b.remaining_fraction !== 'number') continue
-      const who = /gemini/i.test(g.name ?? '')
-        ? 'Gemini'
-        : /claude|gpt/i.test(g.name ?? '')
-          ? 'Claude/GPT'
-          : (g.name ?? 'Models')
+      const isGemini = /gemini/i.test(g.name ?? '')
+      const is3p = /claude|gpt/i.test(g.name ?? '')
+      const who = isGemini ? 'Gemini' : is3p ? 'Claude/GPT' : (g.name ?? 'Models')
+      const pool = isGemini
+        ? 'gemini'
+        : is3p
+          ? '3p'
+          : (g.name ?? 'models').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')
       const span =
         b.window === 'weekly' ? 'weekly' : b.window === 'daily' ? 'daily' : (b.window ?? '')
       windows.push({
         label: span ? `${who} ${span}` : who,
+        pool,
         percent: clampPercent((1 - b.remaining_fraction) * 100),
         resetsAt: resetTime(b.reset_time)
       })

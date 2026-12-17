@@ -16,7 +16,7 @@ import { describeRepoSet } from '../repo-set'
 import { findAgy } from '../claude-cli'
 import { clearTurn } from '../guardrail'
 import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
-import { limitFromEvent, modelLimitedUntil } from '../accounts'
+import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
 import { agyRunModel } from '../../shared/agy-fallback'
 import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
 import { modelBelongsTo } from '../../shared/agent-provider'
@@ -294,17 +294,19 @@ export function startAntigravitySession(
     const modelsReady = agyModels().catch(() => [])
 
     const hooked = !!sidecar && !!getHookUrl()
-    // A model whose quota is out starts on the next one that is not (agy-fallback.ts).
+    // A model whose quota pool is out starts on the next pool that is not (agy-fallback.ts).
     const picked = opts.model && modelBelongsTo(opts.model, 'antigravity') ? opts.model : undefined
+    const runModel = agyRunModel(
+      picked,
+      agyDefaultModel(),
+      cachedAgyModelIds(),
+      (pool) => !!agyPoolLimitedUntil(pool)
+    )
     const runOpts = {
       ...opts,
-      model: agyRunModel(
-        picked,
-        agyDefaultModel(),
-        cachedAgyModelIds(),
-        (g) => !!modelLimitedUntil(`agy:${g}`)
-      )
+      model: runModel
     }
+    const isFallbackRun = !!runModel && runModel !== picked
     const p = spawn(
       findAgy(),
       buildAgyArgs(runOpts, {
@@ -364,13 +366,20 @@ export function startAntigravitySession(
         modelsReady,
         new Promise<never[]>((r) => setTimeout(() => r([]), MODELS_GRACE_MS))
       ])
+      // `agy`'s init event omits `model`. Stamp the model we actually launched
+      // (or the account's default) so both main's quota tracker and the model
+      // pill always know which model is running.
+      const effectiveModel =
+        (init.model as string | undefined) ?? runModel ?? agyDefaultModel() ?? models[0]?.id
       return {
         type: 'system',
         subtype: 'init',
         cwd,
         ...init,
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(isFallbackRun ? { model_fallback: true } : {}),
         ...(models.length ? { models } : {}),
-        context_window: contextWindowFor((init.model as string | undefined) ?? opts.model)
+        context_window: contextWindowFor(effectiveModel)
       }
     }
 

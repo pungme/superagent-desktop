@@ -67,6 +67,8 @@ import {
   markLimited,
   markModelLimited,
   modelLimitedUntil,
+  agyPoolLimitedUntil,
+  isContextOverflowError,
   pinChatAccount,
   pickChatAccount,
   removeAccount,
@@ -1441,5 +1443,82 @@ describe('an account the CLI refuses as a whole (2026-12-13)', () => {
     // Now carry-on from an exhausted Claude account can switch to Antigravity.
     const notice = reportLimit('c-agy', 'claude', LOGIN_ID.claude, null)
     expect(notice.switchedToAgent).toBe('antigravity')
+  })
+
+  it('distinguishes model quota exhaustion from context-window overflow and unrelated errors', () => {
+    // Real Antigravity quota exhaustion shapes.
+    expect(
+      limitFromEvent({
+        type: 'result',
+        is_error: true,
+        result: 'You have exhausted your capacity on this model. Your quota will reset after 4h35m.'
+      })
+    ).toMatchObject({ until: expect.any(Number) })
+    expect(
+      limitFromEvent({
+        type: 'result',
+        is_error: true,
+        result: 'MODEL_CAPACITY_EXHAUSTED: resets in 4 hours, 35 minutes'
+      })
+    ).toMatchObject({ until: expect.any(Number) })
+
+    // Context-window / prompt-length overflow must NEVER trigger quota fallback.
+    for (const msg of [
+      'Context window limit reached. Start a new chat or compact.',
+      'RESOURCE_EXHAUSTED: input token count exceeds the maximum number of tokens allowed.',
+      'Request failed: prompt is too long (1050000 tokens > 1000000 maximum context length).',
+      'Error: too many input tokens — maximum context limit exceeded.'
+    ]) {
+      expect(isContextOverflowError(msg)).toBe(true)
+      expect(limitFromEvent({ type: 'result', is_error: true, result: msg })).toBeNull()
+    }
+
+    // Unrelated runtime/network errors must NEVER trigger quota fallback.
+    for (const msg of [
+      '500 Internal Server Error',
+      'ECONNRESET: socket hang up',
+      'Tool Bash failed with exit code 1'
+    ]) {
+      expect(limitFromEvent({ type: 'result', is_error: true, result: msg })).toBeNull()
+    }
+  })
+
+  it('tracks Antigravity shared quota pools from /usage without evicting the whole account while another pool has quota', () => {
+    markAuth(LOGIN_ID.antigravity, null)
+    const now = Date.now()
+    const geminiReset = now + 3_600_000
+    const threePReset = now + 7_200_000
+    recordUsage(LOGIN_ID.antigravity, {
+      windows: [
+        { label: 'Gemini 5h', pool: 'gemini', percent: 100, resetsAt: geminiReset },
+        { label: 'Claude/GPT 5h', pool: '3p', percent: 0, resetsAt: null }
+      ],
+      at: now
+    })
+    expect(agyPoolLimitedUntil('gemini')).toBe(geminiReset)
+    expect(agyPoolLimitedUntil('3p')).toBeNull()
+    // Account stays usable because the 3p pool still has 100% quota left.
+    expect(listAccounts('antigravity')[0].limitedUntil).toBeNull()
+
+    // Once /usage shows Gemini back below 100%, a stale runtime pool mark is cleared too.
+    markModelLimited('agy:gemini', geminiReset)
+    recordUsage(LOGIN_ID.antigravity, {
+      windows: [
+        { label: 'Gemini 5h', pool: 'gemini', percent: 10, resetsAt: geminiReset },
+        { label: 'Claude/GPT 5h', pool: '3p', percent: 0, resetsAt: null }
+      ],
+      at: now + 1000
+    })
+    expect(agyPoolLimitedUntil('gemini')).toBeNull()
+
+    // When BOTH pools hit 100%, the whole Antigravity account is marked exhausted until the soonest reset.
+    recordUsage(LOGIN_ID.antigravity, {
+      windows: [
+        { label: 'Gemini 5h', pool: 'gemini', percent: 100, resetsAt: geminiReset },
+        { label: 'Claude/GPT 5h', pool: '3p', percent: 100, resetsAt: threePReset }
+      ],
+      at: now + 2000
+    })
+    expect(listAccounts('antigravity')[0].limitedUntil).toBe(geminiReset)
   })
 })

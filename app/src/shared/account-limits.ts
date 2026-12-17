@@ -13,6 +13,7 @@ import { NO_SELF_ANSWER } from './awaits-person'
 export interface LimitWindowLike {
   label: string
   model?: string
+  pool?: string
   percent: number
   resetsAt: number | null
 }
@@ -23,9 +24,31 @@ export interface UsageLike {
 }
 
 /**
+ * When a shared quota pool (`'gemini'`, `'3p'`) is fully used, return the reset
+ * time of its latest exhausted window; null when that pool still has room.
+ */
+export function poolExhaustedUntil(
+  usage: UsageLike | null | undefined,
+  pool: string,
+  now = Date.now()
+): number | null {
+  if (!usage) return null
+  let until: number | null = null
+  for (const w of usage.windows) {
+    if (w.pool !== pool || w.percent < 100 || !w.resetsAt || w.resetsAt <= now) continue
+    until = Math.max(until ?? 0, w.resetsAt)
+  }
+  return until
+}
+
+/**
  * The time a window of the account's own (not one model's) that is fully used starts
  * over, or null when none is known to be full. The latest such reset: an account out
  * on both its 5-hour and its weekly window is out until the weekly one.
+ *
+ * For pooled accounts (Antigravity: Gemini vs Claude/GPT), the account still has
+ * usable models while ANY pool has allowance left; it is only exhausted once EVERY
+ * pool is out, until the earliest pool resets.
  */
 export function exhaustedUntil(
   usage: UsageLike | null | undefined,
@@ -33,22 +56,44 @@ export function exhaustedUntil(
 ): number | null {
   if (!usage) return null
   let until: number | null = null
+  const pools = new Set<string>()
   for (const w of usage.windows) {
-    if (w.model || w.percent < 100 || !w.resetsAt || w.resetsAt <= now) continue
+    if (w.model) continue
+    if (w.pool) {
+      pools.add(w.pool)
+      continue
+    }
+    if (w.percent < 100 || !w.resetsAt || w.resetsAt <= now) continue
     until = Math.max(until ?? 0, w.resetsAt)
   }
-  return until
+  if (until !== null || pools.size === 0) return until
+  let soonestPoolReset: number | null = null
+  for (const pool of pools) {
+    const poolUntil = poolExhaustedUntil(usage, pool, now)
+    if (poolUntil === null) return null // at least one pool still has allowance
+    soonestPoolReset = soonestPoolReset === null ? poolUntil : Math.min(soonestPoolReset, poolUntil)
+  }
+  return soonestPoolReset
 }
 
 /**
  * How much room an account has left, 0–100: what is left of its fullest window.
- * Unknown (never read) counts as half, so an account known to have room comes
- * before it and one known to be nearly full comes after.
+ * For pooled accounts (Antigravity), what is left of its roomiest pool — since
+ * a chat can automatically run on whichever pool still has quota. Unknown (never
+ * read) counts as half, so an account known to have room comes before it and one
+ * known to be nearly full comes after.
  */
 export function headroom(usage: UsageLike | null | undefined): number {
   const counted = (usage?.windows ?? []).filter((w) => !w.model)
   if (!counted.length) return 50
-  return 100 - Math.max(...counted.map((w) => w.percent))
+  const unpooled = counted.filter((w) => !w.pool)
+  if (unpooled.length) return 100 - Math.max(...unpooled.map((w) => w.percent))
+  const byPool = new Map<string, number>()
+  for (const w of counted) {
+    const p = w.pool!
+    byPool.set(p, Math.max(byPool.get(p) ?? 0, w.percent))
+  }
+  return 100 - Math.min(...byPool.values())
 }
 
 export interface Pickable {
@@ -103,14 +148,35 @@ export function liveRoom(
 ): { room: number; resetsAt: number | null } | null {
   const counted = (usage?.windows ?? []).filter((w) => !w.model)
   if (!counted.length) return null
-  let used = 0
-  let resetsAt: number | null = null
-  for (const w of counted) {
-    if (w.resetsAt && w.resetsAt <= now) continue
-    used = Math.max(used, w.percent)
-    if (w.resetsAt && (resetsAt === null || w.resetsAt < resetsAt)) resetsAt = w.resetsAt
+  const unpooled = counted.filter((w) => !w.pool)
+  if (unpooled.length) {
+    let used = 0
+    let resetsAt: number | null = null
+    for (const w of unpooled) {
+      if (w.resetsAt && w.resetsAt <= now) continue
+      used = Math.max(used, w.percent)
+      if (w.resetsAt && (resetsAt === null || w.resetsAt < resetsAt)) resetsAt = w.resetsAt
+    }
+    return { room: 100 - used, resetsAt }
   }
-  return { room: 100 - used, resetsAt }
+  // Pooled account (Antigravity): report the pool with the most room left.
+  const byPool = new Map<string, { used: number; resetsAt: number | null }>()
+  for (const w of counted) {
+    const p = w.pool!
+    const cur = byPool.get(p) ?? { used: 0, resetsAt: null }
+    if (!w.resetsAt || w.resetsAt > now) {
+      cur.used = Math.max(cur.used, w.percent)
+      if (w.resetsAt && (cur.resetsAt === null || w.resetsAt < cur.resetsAt))
+        cur.resetsAt = w.resetsAt
+    }
+    byPool.set(p, cur)
+  }
+  let best: { room: number; resetsAt: number | null } | null = null
+  for (const cur of byPool.values()) {
+    const candidate = { room: 100 - cur.used, resetsAt: cur.resetsAt }
+    if (!best || candidate.room > best.room) best = candidate
+  }
+  return best
 }
 
 /**

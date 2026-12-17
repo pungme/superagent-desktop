@@ -17,6 +17,7 @@ import {
 import os from 'os'
 import { join } from 'path'
 import { agentEnv, findAgy, findClaude, findCodex } from './claude-cli'
+import { seedAgyModels } from './antigravity/exec'
 import { CodexClient } from './codex/client'
 import { broadcastToWindows } from './util'
 import { antigravityWho, codexWho } from '../shared/login-who'
@@ -34,6 +35,7 @@ import {
   type AccountOrder,
   earliestReset,
   exhaustedUntil,
+  poolExhaustedUntil,
   headroom,
   limitWindowFrom,
   resetFromText,
@@ -713,6 +715,20 @@ export function modelLimitedUntil(family: string | null): number | null {
   return family ? limitedUntil(`model:${family}`) : null
 }
 
+/**
+ * Whether an Antigravity shared quota pool (`'gemini'`, `'3p'`) is exhausted:
+ * either marked from a runtime quota error (`model:agy:<pool>`) OR shown at 100%
+ * in live `agy -p /usage` numbers. Returns the reset epoch ms, or null.
+ */
+export function agyPoolLimitedUntil(pool: string | null): number | null {
+  if (!pool) return null
+  const marked = limitedUntil(`model:agy:${pool}`)
+  const fromUsage = poolExhaustedUntil(load().usage[LOGIN_ID.antigravity], pool)
+  if (!marked) return fromUsage
+  if (!fromUsage) return marked
+  return Math.max(marked, fromUsage)
+}
+
 export function clearLimit(accountId: string): void {
   delete load().limits[accountId]
   save()
@@ -1178,6 +1194,9 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
     if (msg?.model === '<synthetic>') text = (msg.content ?? []).map((c) => c.text ?? '').join('\n')
   }
   if (!text) return null
+  // Context-window / prompt-length overflow is NOT quota exhaustion: never mark
+  // a model or account out of allowance, and never cycle models on it.
+  if (isContextOverflowError(text)) return null
   const refused = accessRefusalFrom(text)
   if (refused) return { until: null, blocked: refused }
   const model = /reached your (fable|mythos|opus|sonnet|haiku) limit/i.exec(text)?.[1]
@@ -1191,7 +1210,7 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
   // your subscription to increase your limits. Resets in 141h17m16s." It was not matched,
   // so the chat stopped on the error instead of moving on (2026-11-20).
   const quota =
-    /quota (has been )?(reached|exceeded|exhausted)|resource[_ ]exhausted|upgrade your subscription to increase your limits/i.test(
+    /quota (has been )?(reached|exceeded|exhausted)|resource[_ ]exhausted|model[_ ]capacity[_ ]exhausted|exhausted your (?:capacity|quota)|no remaining quota|upgrade your subscription to increase your limits/i.test(
       text
     )
   if (quota) {
@@ -1216,6 +1235,17 @@ export function limitFromEvent(event: Record<string, unknown>): Limit | null {
 }
 
 /**
+ * Context-window / prompt-length / max-token overflow errors. Distinct from
+ * usage quota exhaustion: switching models on the same long prompt would not
+ * clear quota and must not mark the current model's quota pool exhausted.
+ */
+export function isContextOverflowError(text: string): boolean {
+  return /context (?:window|length|size|limit)|prompt(?: is)? too long|too many (?:input )?tokens|maximum (?:context|input|prompt|token) (?:length|limit|size)|input token count exceeds|exceeds? (?:the )?(?:max(?:imum)? )?(?:context|token|input) (?:length|limit|window)/i.test(
+    text
+  )
+}
+
+/**
  * The CLI's own "you've hit your limit" message as a whole reply, never an agent's report that only
  * mentions a limit. 2026-12-01: a finished agent's short "nothing was lost to the usage limit" was
  * read as a limit stop, and the stall watcher resumed it three times; with no length cap at all, a
@@ -1236,14 +1266,19 @@ export function isLimitReply(text: string): boolean {
   return limitFromEvent({ type: 'result', is_error: true, result: bare }) !== null
 }
 
-/** "Resets in 141h17m16s" / "resets in 3m" as milliseconds, or null when the text names none. */
+/** "Resets in 141h17m16s" / "reset after 4 hours, 35 minutes" as milliseconds, or null. */
 function resetInMs(text: string): number | null {
-  const m = /resets? in\s+((?:\d+\s*[dhms]\s*)+)/i.exec(text)
+  const m =
+    /resets?\s+(?:in|after)\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*)+)/i.exec(
+      text
+    )
   if (!m) return null
   const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 }
   let ms = 0
-  for (const [, n, u] of m[1].matchAll(/(\d+)\s*([dhms])/gi))
-    ms += Number(n) * unit[u.toLowerCase()]
+  for (const [, n, u] of m[1].matchAll(
+    /(\d+)\s*(days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])/gi
+  ))
+    ms += Number(n) * unit[u[0].toLowerCase()]
   return ms || null
 }
 
@@ -1948,8 +1983,10 @@ function probeAntigravityLogin(): Promise<LoginState | null> {
       clearTimeout(timer)
       if (/verify your account|not eligible|eligibility check|sign ?in|not logged in|authenticat/i.test(err))
         return resolve({ detail: '', signedIn: false })
-      if (code === 0 && out.trim())
+      if (code === 0 && out.trim()) {
+        seedAgyModels(out)
         return resolve({ detail: antigravityLogWho() || 'Google account', signedIn: true })
+      }
       resolve(null)
     })
   })
@@ -2010,7 +2047,24 @@ export function recordUsage(accountId: string, usage: Usage): void {
   // unpickable for days with 0% of its 5-hour allowance used. A model's own
   // week does not count: running that out moves a chat to another model.
   const counted = usage.windows.filter((w) => !w.model)
-  if (f.limits[accountId] && counted.length > 0 && counted.every((w) => w.percent < 100)) {
+  const pooled = counted.filter((w) => !!w.pool)
+  if (pooled.length > 0 && pooled.length === counted.length) {
+    // Pooled account (Antigravity): clear stale per-pool marks whose live windows are below 100%,
+    // and clear a stale whole-account mark whenever at least one pool has allowance left.
+    const pools = new Set(pooled.map((w) => w.pool!))
+    let anyPoolOpen = false
+    for (const pool of pools) {
+      const ws = pooled.filter((w) => w.pool === pool)
+      if (ws.every((w) => w.percent < 100)) {
+        anyPoolOpen = true
+        delete f.limits[`model:agy:${pool}`]
+      }
+    }
+    if (f.limits[accountId] && anyPoolOpen) {
+      delete f.limits[accountId]
+      broadcastToWindows('accounts:changed')
+    }
+  } else if (f.limits[accountId] && counted.length > 0 && counted.every((w) => w.percent < 100)) {
     delete f.limits[accountId]
     broadcastToWindows('accounts:changed')
   }

@@ -203,8 +203,18 @@ describe('usageFromAntigravity', () => {
     }
     expect(usageFromAntigravity(out, NOW)).toEqual({
       windows: [
-        { label: 'Gemini weekly', percent: 100, resetsAt: Date.parse('2026-10-08T12:30:12Z') },
-        { label: 'Claude/GPT weekly', percent: 25, resetsAt: Date.parse('2026-10-11T20:58:02Z') }
+        {
+          label: 'Gemini weekly',
+          pool: 'gemini',
+          percent: 100,
+          resetsAt: Date.parse('2026-10-08T12:30:12Z')
+        },
+        {
+          label: 'Claude/GPT weekly',
+          pool: '3p',
+          percent: 25,
+          resetsAt: Date.parse('2026-10-11T20:58:02Z')
+        }
       ],
       at: NOW
     })

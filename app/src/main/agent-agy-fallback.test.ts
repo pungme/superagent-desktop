@@ -1,0 +1,267 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type { AgentBackend, SessionHost } from './agent-backend'
+
+const state = vi.hoisted(() => ({
+  broadcasts: [] as { ch: string; payload: Record<string, unknown> }[],
+  agyStarts: [] as { opts: Record<string, unknown>; host: SessionHost; killed: boolean }[],
+  limitedModels: new Map<string, number>(),
+  reportLimitCalls: [] as { chatId: string; provider: string; accountId: string }[],
+  lineUp: [
+    { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon', hint: 'High' },
+    { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon', hint: 'High' },
+    { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen', hint: 'High' },
+    { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5', hint: 'High' },
+    { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5', hint: 'High' }
+  ]
+}))
+
+vi.mock('electron', () => ({
+  ipcMain: { handle: () => undefined, on: () => undefined },
+  app: { getPath: () => '/tmp' }
+}))
+vi.mock('./util', () => ({
+  broadcastToWindows: (ch: string, payload: Record<string, unknown>) =>
+    state.broadcasts.push({ ch, payload })
+}))
+vi.mock('./attachment-log', () => ({ noteAttachments: () => undefined }))
+vi.mock('./agent-log', () => ({ agentLog: () => undefined }))
+vi.mock('./stuck-step-watch', () => ({
+  forgetStuckSamples: () => undefined,
+  stepStuck: () => null,
+  stopStep: () => false
+}))
+vi.mock('./mcp', () => ({ writeWorkspaceMcpConfig: () => undefined }))
+vi.mock('./computer-tools', () => ({ setShellGapProbe: () => undefined }))
+vi.mock('./conductor-store', () => ({ conductorOfMain: () => null }))
+vi.mock('./store', () => ({
+  clearChatSession: () => undefined,
+  getDb: () => ({}),
+  getChat: () => ({ id: 'c1', claudeSessionId: 'conv-1', provider: 'antigravity' }),
+  swapAgentSession: () => null,
+  takeCatchUp: () => null,
+  takeResumeNext: () => null,
+  loadChatItems: () => [],
+  getChatProvider: () => 'antigravity',
+  setChatProvider: () => undefined,
+  setChatSession: () => undefined,
+  isChatArchived: () => false,
+  archiveChats: () => undefined,
+  isProjectArchived: () => false,
+  archiveProject: () => undefined,
+  kvGet: () => null,
+  kvSet: () => undefined
+}))
+vi.mock('./remote/remote-session', () => ({ startRemoteSession: () => undefined }))
+vi.mock('./remote/remote-ipc', () => ({ remoteEnvs: () => [], sshBinary: () => 'ssh' }))
+vi.mock('./apple-model', () => ({ appleTitle: async () => null }))
+vi.mock('./usage', () => ({ usageFromClaudeEvent: () => null }))
+vi.mock('./connectors', () => ({ connectorsAskedFor: () => [], knownConnectors: () => [] }))
+vi.mock('./claude/session', () => ({
+  startClaudeSession: () => undefined,
+  suggestTitleWithClaude: async () => null
+}))
+vi.mock('./codex/session', () => ({
+  startCodexSession: () => undefined,
+  suggestTitleWithCodex: async () => null
+}))
+vi.mock('./antigravity/exec', () => ({
+  agyDefaultModel: () => undefined,
+  cachedAgyModelIds: () => state.lineUp.map((m) => m.id),
+  agyModelLabel: (id: string) => {
+    const m = state.lineUp.find((x) => x.id === id)
+    return m ? (m.hint ? `${m.label} (${m.hint})` : m.label) : id
+  },
+  noteAgyDefaultModel: () => undefined
+}))
+vi.mock('./accounts', async () => {
+  const actual = await vi.importActual<typeof import('./accounts')>('./accounts')
+  return {
+    accountEnv: () => ({}),
+    accountForChat: () => ({ id: 'antigravity:login', name: 'Your Antigravity login' }),
+    authFailureFrom: () => null,
+    accessRefusalFrom: () => null,
+    authFailureFromEvent: () => null,
+    LimitGate: actual.LimitGate,
+    limitFromEvent: actual.limitFromEvent,
+    isLimitReply: actual.isLimitReply,
+    CURRENT_MODEL: actual.CURRENT_MODEL,
+    markAuth: () => undefined,
+    markModelLimited: (key: string, until: number | null) => {
+      const at = until ?? Date.now() + 3_600_000
+      state.limitedModels.set(key, at)
+      return at
+    },
+    agyPoolLimitedUntil: (pool: string) => state.limitedModels.get(`agy:${pool}`) ?? null,
+    recordUsage: () => undefined,
+    reportLimit: (chatId: string, provider: string, accountId: string) => {
+      state.reportLimitCalls.push({ chatId, provider, accountId })
+      return {
+        chatId,
+        provider,
+        account: { id: accountId, name: 'Your Antigravity login' },
+        until: Date.now() + 3_600_000,
+        alternatives: [],
+        switchedTo: null,
+        mode: 'auto',
+        agents: ['codex'],
+        switchedToAgent: 'codex'
+      }
+    },
+    listAccounts: () => [],
+    credentialsWorkAgain: async () => false,
+    moveAfterAuthFailure: () => null,
+    onAuthRestored: () => undefined
+  }
+})
+vi.mock('./antigravity/session', () => ({
+  startAntigravitySession: (opts: Record<string, unknown>, _ctx: unknown, host: SessionHost) => {
+    const rec = { opts, host, killed: false }
+    state.agyStarts.push(rec)
+    const backend: AgentBackend = {
+      writable: true,
+      send: () => true,
+      interrupt: () => undefined,
+      hardInterrupt: async () => true,
+      kill: () => {
+        rec.killed = true
+      }
+    }
+    host.ready(backend)
+  },
+  suggestTitleWithAntigravity: async () => null
+}))
+
+const { startAgent, sendToAgent, killAllAgents } = await import('./agent')
+
+function fakeOwner() {
+  return {
+    isDestroyed: () => false,
+    send: () => undefined,
+    on: () => undefined
+  } as unknown as Electron.WebContents
+}
+
+describe('Antigravity same-provider model fallback routing in agent.ts', () => {
+  beforeEach(() => {
+    killAllAgents()
+    state.broadcasts.length = 0
+    state.agyStarts.length = 0
+    state.limitedModels.clear()
+    state.reportLimitCalls.length = 0
+    state.lineUp = [
+      { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon', hint: 'High' },
+      { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon', hint: 'High' },
+      { id: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen', hint: 'High' },
+      { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5', hint: 'High' },
+      { id: 'claude-sonnet-5-5-high', label: 'Claude Sonnet 5.5', hint: 'High' }
+    ]
+  })
+
+  it('prefers remaining same-provider pool (Gemini -> Claude Opus 5.5) before cross-provider fallback, then falls through when all pools are exhausted', () => {
+    const id1 = startAgent(fakeOwner(), { chatId: 'c1', cwd: '/tmp', provider: 'antigravity' })
+    const s1 = state.agyStarts[0]
+    s1.host.event({ type: 'system', subtype: 'init', session_id: 'conv-1', model: 'gemini-4-neon-high' })
+    sendToAgent(id1, 'fix the bug', [])
+
+    // 1) Gemini pool hits quota -> jumps directly to Claude Opus 5.5 (skipping Carbon/Hydrogen in Gemini pool).
+    const quotaEvent1 = {
+      type: 'result',
+      is_error: true,
+      result: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h35m.'
+    }
+    s1.host.limit({ until: Date.now() + 4 * 3_600_000 })
+    s1.host.event(quotaEvent1)
+
+    expect(state.limitedModels.has('agy:gemini')).toBe(true)
+    expect(state.reportLimitCalls).toHaveLength(0) // stayed on Antigravity; no cross-provider eviction!
+    const modelLimits = state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')
+    expect(modelLimits).toHaveLength(1)
+    expect(modelLimits[0].payload).toMatchObject({
+      chatId: 'c1',
+      model: 'gemini-4-neon-high',
+      fallback: 'claude-opus-5-5-high',
+      modelLabel: 'Gemini 4 Neon (High)',
+      fallbackLabel: 'Claude Opus 5.5 (High)',
+      again: 'fix the bug'
+    })
+
+    // 2) Respawned session runs Claude Opus 5.5 and ALSO exhausts the `3p` pool ->
+    // must NOT cycle back to Gemini or try Sonnet (same `3p` pool); falls through to cross-provider reportLimit.
+    const id2 = startAgent(fakeOwner(), {
+      chatId: 'c1',
+      cwd: '/tmp',
+      provider: 'antigravity',
+      resumeSessionId: 'conv-1'
+    })
+    const s2 = state.agyStarts[1]
+    s2.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'claude-opus-5-5-high',
+      model_fallback: true
+    })
+    sendToAgent(id2, 'fix the bug', [])
+    s2.host.limit({ until: Date.now() + 5 * 3_600_000 })
+    s2.host.event({
+      type: 'result',
+      is_error: true,
+      result: 'Individual quota reached. Resets in 5h.'
+    })
+
+    expect(state.limitedModels.has('agy:3p')).toBe(true)
+    // Still only 1 model-limit notice (no cycling!) and NOW cross-provider reportLimit runs.
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(1)
+    expect(state.reportLimitCalls).toHaveLength(1)
+    expect(state.reportLimitCalls[0]).toEqual({
+      chatId: 'c1',
+      provider: 'antigravity',
+      accountId: 'antigravity:login'
+    })
+  })
+
+  it('bounds same-provider fallback hops even when many pools fail in a row', () => {
+    state.lineUp = [
+      { id: 'pool-a-high', label: 'Pool A', hint: 'High' },
+      { id: 'pool-b-high', label: 'Pool B', hint: 'High' },
+      { id: 'pool-c-high', label: 'Pool C', hint: 'High' },
+      { id: 'pool-d-high', label: 'Pool D', hint: 'High' },
+      { id: 'pool-e-high', label: 'Pool E', hint: 'High' }
+    ]
+
+    for (let i = 0; i < 4; i++) {
+      const id = startAgent(fakeOwner(), { chatId: 'c-bound', cwd: '/tmp', provider: 'antigravity' })
+      const s = state.agyStarts[i]
+      s.host.event({ type: 'system', subtype: 'init', session_id: 'conv-b', model: state.lineUp[i].id })
+      sendToAgent(id, 'hello', [])
+      s.host.limit({ until: Date.now() + 3_600_000 })
+      s.host.event({ type: 'result', is_error: true, result: 'Individual quota reached. Resets in 2h.' })
+    }
+
+    // Capped at MAX_AGY_FALLBACK_HOPS = 3 same-provider switches; the 4th falls through to reportLimit.
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(3)
+    expect(state.reportLimitCalls).toHaveLength(1)
+  })
+
+  it('never marks a pool limited or triggers fallback on context-window overflow or unrelated errors', () => {
+    const id = startAgent(fakeOwner(), { chatId: 'c-ctx', cwd: '/tmp', provider: 'antigravity' })
+    const s = state.agyStarts[0]
+    s.host.event({ type: 'system', subtype: 'init', session_id: 'conv-c', model: 'gemini-4-neon-high' })
+    sendToAgent(id, 'huge prompt', [])
+    // Neither context-window overflow nor unrelated errors emit host.limit via limitFromEvent.
+    s.host.event({
+      type: 'result',
+      is_error: true,
+      result: 'Context window limit reached. Prompt is too long.'
+    })
+    s.host.event({
+      type: 'result',
+      is_error: true,
+      result: '500 Internal Server Error'
+    })
+
+    expect(state.limitedModels.size).toBe(0)
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+    expect(state.reportLimitCalls).toHaveLength(0)
+  })
+})

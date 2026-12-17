@@ -1493,6 +1493,8 @@ export interface CoveApi {
       /** Antigravity's names for the two ("Gemini 4 Neon (High)"). */
       modelLabel?: string
       fallbackLabel?: string
+      /** What the turn was given, when it did not come from this window's composer. */
+      again?: string
     }) => void
   ) => () => void
   onBrowsersSigningIn: (

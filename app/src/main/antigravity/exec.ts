@@ -196,6 +196,19 @@ export function cachedAgyModelIds(): string[] {
   return (cachedModels ?? []).map((m) => m.id)
 }
 
+/** Human-readable name for a model slug ("Gemini 4 Neon (High)"), falling back to the slug. */
+export function agyModelLabel(id: string): string {
+  const m = (cachedModels ?? []).find((x) => x.id === id)
+  if (!m) return id
+  return m.hint ? `${m.label} (${m.hint})` : m.label
+}
+
+/** Seed the model cache from an `agy models` call already made elsewhere (e.g. startup login probe). */
+export function seedAgyModels(stdout: string): void {
+  const models = parseAgyModels(stdout)
+  if (models.length) cachedModels = models
+}
+
 /** What Default turned out to run, as the last Default session reported it. */
 let defaultModel: string | undefined
 export function noteAgyDefaultModel(id: string): void {

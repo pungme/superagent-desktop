@@ -25,6 +25,7 @@ const fs = require('fs')
 const args = process.argv.slice(2)
 if (args[0] === 'models') {
   console.log('gemini-3.8-flash-high     Gemini 3.8 Flash (High)')
+  console.log('claude-opus-5-5-high      Claude Opus 5.5 (High)')
   process.exit(0)
 }
 fs.appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify(args) + '\\n')
@@ -131,7 +132,11 @@ vi.mock('../external-browser', () => ({
   browserScope: () => 'scope',
   browserName: () => 'Superagent'
 }))
-vi.mock('../accounts', () => ({ limitFromEvent: () => null }))
+const limitedPools = new Set<string>()
+vi.mock('../accounts', () => ({
+  limitFromEvent: () => null,
+  agyPoolLimitedUntil: (pool: string) => (limitedPools.has(pool) ? Date.now() + 3_600_000 : null)
+}))
 
 const { startAntigravitySession, buildAgyArgs, withBriefing, agyStartupReason } =
   await import('./session')
@@ -202,7 +207,10 @@ describe('an Antigravity chat', () => {
     await until('init', () => inits(run).length > 0)
     expect(inits(run)[0]).toMatchObject({
       session_id: 'conv-new',
-      models: [{ id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash', hint: 'High' }]
+      models: [
+        { id: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash', hint: 'High' },
+        { id: 'claude-opus-5-5-high', label: 'Claude Opus 5.5', hint: 'High' }
+      ]
     })
     run.backend.kill()
     await until('exit', () => !!run.exited)
@@ -548,4 +556,28 @@ describe('a failed start', () => {
     expect(JSON.stringify(last ?? {})).toContain('verify your account')
     expect(launches()).toHaveLength(1)
   }, 15000)
+
+  it('starts a Default chat on the fallback pool when Gemini quota is exhausted and stamps init.model', async () => {
+    const warmup = start({})
+    await until('warmup init', () => inits(warmup).length > 0)
+    warmup.backend.kill()
+    await until('warmup exit', () => !!warmup.exited)
+
+    writeFileSync(argvLog, '')
+    limitedPools.add('gemini')
+    try {
+      const run = start({ resumeSessionId: 'conv-keep-context' })
+      await until('fallback init', () => inits(run).length > 0)
+      const [init] = inits(run)
+      expect(init.model).toBe('claude-opus-5-5-high')
+      expect(init.model_fallback).toBe(true)
+      const args = JSON.parse(readFileSync(argvLog, 'utf8').trim()) as string[]
+      expect(valueAfter(args, '--model')).toBe('claude-opus-5-5-high')
+      expect(valueAfter(args, '--conversation')).toBe('conv-keep-context')
+      run.backend.kill()
+      await until('fallback exit', () => !!run.exited)
+    } finally {
+      limitedPools.delete('gemini')
+    }
+  })
 })

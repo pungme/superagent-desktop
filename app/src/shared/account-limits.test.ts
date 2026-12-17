@@ -6,6 +6,7 @@ import {
   setAccountOrderPolicy,
   earliestReset,
   exhaustedUntil,
+  poolExhaustedUntil,
   formatReset,
   headroom,
   limitWindowFrom,
@@ -212,6 +213,38 @@ describe('what the usage numbers say', () => {
         NOW
       )
     ).toBe(NOW + 20)
+  })
+
+  it('pooled accounts (Antigravity) stay usable while any pool has quota left', () => {
+    const geminiReset = NOW + 3_600_000
+    const threePReset = NOW + 7_200_000
+    const onePoolOut = {
+      windows: [
+        { label: 'Gemini 5h', pool: 'gemini', percent: 100, resetsAt: geminiReset },
+        { label: 'Gemini weekly', pool: 'gemini', percent: 60, resetsAt: NOW + 86_400_000 },
+        { label: 'Claude/GPT 5h', pool: '3p', percent: 0, resetsAt: null },
+        { label: 'Claude/GPT weekly', pool: '3p', percent: 10, resetsAt: null }
+      ],
+      at: NOW
+    }
+    // Gemini pool is exhausted, but 3p still has 90% left -> account is NOT exhausted.
+    expect(poolExhaustedUntil(onePoolOut, 'gemini', NOW)).toBe(geminiReset)
+    expect(poolExhaustedUntil(onePoolOut, '3p', NOW)).toBeNull()
+    expect(exhaustedUntil(onePoolOut, NOW)).toBeNull()
+    expect(headroom(onePoolOut)).toBe(90)
+    expect(liveRoom(onePoolOut, NOW)?.room).toBe(90)
+
+    // Both pools exhausted -> account IS exhausted until the SOONEST pool resets.
+    const allPoolsOut = {
+      windows: [
+        { label: 'Gemini 5h', pool: 'gemini', percent: 100, resetsAt: geminiReset },
+        { label: 'Claude/GPT 5h', pool: '3p', percent: 100, resetsAt: threePReset }
+      ],
+      at: NOW
+    }
+    expect(exhaustedUntil(allPoolsOut, NOW)).toBe(geminiReset)
+    expect(headroom(allPoolsOut)).toBe(0)
+    expect(liveRoom(allPoolsOut, NOW)?.room).toBe(0)
   })
 
   it('headroom is what the fullest window leaves', () => {

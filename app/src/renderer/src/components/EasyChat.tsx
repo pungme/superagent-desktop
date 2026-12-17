@@ -76,6 +76,7 @@ import {
   modelShift,
   prettyModel
 } from '../../../shared/model-fallback'
+import { agyModelShift } from '../../../shared/agy-fallback'
 import { ProviderLogo } from './ProviderLogo'
 import { withoutAgentNudge } from '../../../shared/agent-nudge'
 import { TasksPanel } from './TasksPanel'
@@ -7545,7 +7546,9 @@ export const EasyChat = memo(function EasyChat({
       // switch of account, minus the pin.
       setTimeout(() => {
         limitPendingRef.current = false
-        const again = inFlightSendRef.current
+        const again =
+          inFlightSendRef.current ??
+          (n.again ? { text: n.again, images: [], replyTo: undefined } : null)
         if (again) {
           pendingSendsRef.current.push({
             text: again.text,
@@ -7919,7 +7922,15 @@ export const EasyChat = memo(function EasyChat({
   // The pick is not always what runs: when a model's allowance is used up, or it is
   // overloaded, a lower one carries the chat until it is back. The pill says what is
   // running, and what was asked for, instead of quietly showing the pick.
-  const shift = modelShift(effectiveModel, activeModel)
+  const shift =
+    provider === 'antigravity'
+      ? agyModelShift(
+          effectiveModel,
+          activeModel,
+          agyList?.[0]?.value,
+          (id) => modelPillLabel(modelOptions, id) ?? id
+        )
+      : modelShift(effectiveModel, activeModel)
   /**
    * How much of the agent's memory this conversation fills. The window depends on
    * the model running — read from the id it reports at startup.
@@ -9456,7 +9467,7 @@ export const EasyChat = memo(function EasyChat({
                         pill showing "Opus 5" while the menu said Default read
                         as though Opus had been picked. */}
                       {row.option.value === '' && activeModel
-                        ? `${row.option.hint} — right now ${shortModel(activeModel)}`
+                        ? `${row.option.hint} — right now ${modelPillLabel(modelOptions, activeModel) ?? shortModel(activeModel)}`
                         : row.option.hint}
                     </span>
                   </button>
