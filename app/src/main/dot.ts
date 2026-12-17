@@ -31,7 +31,8 @@ import {
   speak,
   speech,
   spokenRepliesMuted,
-  stopSpeaking
+  stopSpeaking,
+  stopVoiceProcess
 } from './dot-speak'
 import {
   dotHotkeyFrom,
@@ -388,6 +389,8 @@ let barHiddenAt = 0
 
 /** Make the panel's window and load its page, hidden, ahead of the first click (it is shown with no load wait). */
 export function warmBarPanel(): void {
+  // A test run that is not about the menu bar keeps to its own windows (older specs pick "the window that is not #dot").
+  if (process.env.COVE_USER_DATA && process.env.COVE_E2E_WARM_BAR !== '1') return
   if (dotEnabled()) createBar()
 }
 
@@ -815,6 +818,7 @@ export function registerDot(): void {
   })
   app.on('will-quit', () => {
     stopSpeaking()
+    stopVoiceProcess()
     if (held) globalShortcut.unregister(held)
     if (talkHeld) globalShortcut.unregister(talkHeld)
   })

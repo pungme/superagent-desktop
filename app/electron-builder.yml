@@ -63,6 +63,9 @@ mac:
     # without it dictation uses Whisper in the page.
     - from: native/dictate
       to: dictate
+    # The Dot's warm voice (AVSpeechSynthesizer). Optional: without it replies use `say`.
+    - from: native/voice
+      to: voice
     # The fold helper for foldable simulators, as SOURCE: it is a simulator
     # binary, compiled on first use against the user's own Xcode (simulator.ts).
     - from: native/simfold.c

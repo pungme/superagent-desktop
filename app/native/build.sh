@@ -77,3 +77,12 @@ if command -v swiftc >/dev/null 2>&1; then
 else
   echo "dictate: no swiftc, skipping"
 fi
+
+# The Dot's warm voice (voice.swift): AVSpeechSynthesizer kept loaded, so a spoken
+# reply starts in tens of milliseconds instead of ~700 (`say` reloads the voice
+# every time). Optional: without it the Dot speaks through `say`.
+if command -v swiftc >/dev/null 2>&1; then
+  swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
+    -o voice voice.swift 2>/dev/null && echo "voice: built" \
+    || echo "voice: not built, the Dot speaks through say"
+fi

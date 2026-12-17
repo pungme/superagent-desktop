@@ -99,6 +99,7 @@ test.beforeAll(async () => {
       COVE_USER_DATA: data,
       COVE_E2E_PROJECT: proj,
       COVE_E2E_DOT: '1',
+      COVE_E2E_WARM_BAR: '1',
       COVE_E2E_FAKE_AUDIO: wav,
       COVE_E2E_SAY_LOG: sayLog,
       NODE_ENV: 'production'

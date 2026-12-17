@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'events'
 
+process.env.COVE_NO_WARM_VOICE = '1'
+vi.mock('electron', () => ({ app: { isPackaged: false } }))
+
 const kv = new Map<string, string>()
 vi.mock('./store', () => ({
   kvGet: (k: string) => kv.get(k) ?? null,

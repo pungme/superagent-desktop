@@ -29,7 +29,13 @@ import {
   warmBarPanel
 } from './dot'
 import { computerUseEnabled, setComputerUseOn, stopComputerUse } from './computer-use'
-import { isSpeaking, setSpokenRepliesMuted, spokenRepliesMuted, stopSpeaking } from './dot-speak'
+import {
+  isSpeaking,
+  setSpokenRepliesMuted,
+  spokenRepliesMuted,
+  stopSpeaking,
+  warmVoice
+} from './dot-speak'
 import { warmDictation } from './dictation'
 import { barState, HOLD_MS, pressKind } from '../shared/dot-bar'
 import { clickWhileSpeaking } from '../shared/speak'
@@ -413,6 +419,7 @@ export function syncTray(): void {
     if (dotEnabled()) {
       setTimeout(warmBarPanel, 400)
       setTimeout(warmDictation, 4000)
+      setTimeout(warmVoice, 1500)
     }
   } else if (!want && tray) {
     tray.destroy()

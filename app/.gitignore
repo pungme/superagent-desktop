@@ -33,6 +33,7 @@ native/ring
 native/screenstream
 native/keywatch
 native/dictate
+native/voice
 
 # Incremental TypeScript caches (seeded into new agent copies by Superagent: main/build-cache.ts)
 .cache
