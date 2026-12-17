@@ -153,6 +153,7 @@ import {
   type ReceiptVerdict
 } from '../lib/conductor-receipts'
 import { composerDisabled } from '../lib/composer-lock'
+import { useInputHistory } from '../lib/input-history'
 import {
   compactMentions,
   expandMentions,
@@ -2639,6 +2640,16 @@ export const EasyChat = memo(function EasyChat({
   const mirrorRef = useRef<HTMLDivElement>(null)
   // Where the caret belongs after a mention was shortened under it.
   const caretAfterRef = useRef<number | null>(null)
+  // ↑ / ↓ walk through what the person sent before (per chat, kept across restarts).
+  const itemsForHistory = useRef<Item[]>([])
+  itemsForHistory.current = items
+  const history = useInputHistory(chatId, () =>
+    itemsForHistory.current.flatMap((it) =>
+      it.kind === 'msg' && it.msg.role === 'user' && !it.msg.system && it.msg.source !== 'superagent' && it.msg.text.trim()
+        ? [it.msg.text.trim()]
+        : []
+    )
+  )
   const [thinking, setThinking] = useState(false)
   const [ready, setReady] = useState(false)
   const readyRef = useRef(false)
@@ -6494,6 +6505,7 @@ export const EasyChat = memo(function EasyChat({
   const refocusAfterSendRef = useRef(false)
   const send = (): void => {
     setAtBottom(true)
+    history.record(expandMentions(input.trim(), mentionMap))
     submit(expandMentions(input.trim(), mentionMap), pendingImages)
     refocusAfterSendRef.current = true
     requestAnimationFrame(() => {
@@ -8793,11 +8805,15 @@ export const EasyChat = memo(function EasyChat({
                 : 'Starting…'
             }
             rows={1}
+            data-keytip="Earlier messages"
+            data-keytip-keys="↑|↓"
+            data-keytip-hint="Walk through what you sent before (⌃P / ⌃N from an empty box) · Esc brings your draft back"
             disabled={composerDisabled({ ready, suspended, restarting, wasReady })}
             onChange={(e) => {
               const el = e.target
               const c = compactMentions(el.value, el.selectionStart, mentionMap)
               if (c.text !== el.value) caretAfterRef.current = c.caret
+              history.edited()
               setInput(c.text)
               autoResize()
               updateMention(c.text)
@@ -8851,6 +8867,21 @@ export const EasyChat = memo(function EasyChat({
                   return
                 }
               }
+              // ↑ / ↓ / Esc walk through earlier messages (only at the caret's start / end).
+              if (
+                !dictation.partial &&
+                history.onKey(e, (text, caret) => {
+                  const el = e.currentTarget
+                  caretAfterRef.current = caret === 'start' ? 0 : text.length
+                  setInput(text)
+                  requestAnimationFrame(() => {
+                    const at = caret === 'start' ? 0 : text.length
+                    el.setSelectionRange(at, at)
+                    autoResize()
+                  })
+                })
+              )
+                return
               // Typing while dictated words are being polished: take them as
               // heard, now, rather than make the person wait for the cleanup.
               if (dictation.state === 'polishing' && !cmdKey(e) && !e.altKey) {
@@ -8890,6 +8921,7 @@ export const EasyChat = memo(function EasyChat({
                 if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
                   const text = expandMentions(input.trim(), mentionMap)
                   if (text) {
+                    history.record(text)
                     setItems((prev) => [
                       ...prev,
                       {

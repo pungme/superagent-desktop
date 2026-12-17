@@ -1,6 +1,7 @@
 import { FieldMic } from './FieldMic'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { composerKey, type CardImage } from '../lib/card-composer'
+import { useInputHistory } from '../lib/input-history'
 import './card-composer.css'
 
 /** What was just sent from this card, shown under the details until the agent's tail has it. */
@@ -50,6 +51,7 @@ export const CardComposer = memo(function CardComposer({
     el.style.height = `${Math.min(el.scrollHeight, 4 * 18 + 10)}px`
   }, [text])
 
+  const history = useInputHistory(chatId, () => [])
   const setDraft = (v: string): void => {
     setText(v)
     if (v) drafts.set(chatId, v)
@@ -93,6 +95,7 @@ export const CardComposer = memo(function CardComposer({
       at: Date.now(),
       queued: busy
     })
+    history.record(t)
     setDraft('')
     setPics([])
     ref.current?.focus()
@@ -149,7 +152,13 @@ export const CardComposer = memo(function CardComposer({
           placeholder={`Message ${label}…`}
           aria-label={`Message ${label}`}
           data-testid="card-composer-input"
-          onChange={(e) => setDraft(e.target.value)}
+          data-keytip="Earlier messages"
+          data-keytip-keys="↑|↓"
+          data-keytip-hint="Walk through what you sent before (⌃P / ⌃N from an empty box) · Esc brings your draft back"
+          onChange={(e) => {
+            history.edited()
+            setDraft(e.target.value)
+          }}
           onFocus={() => onFocusChange?.(chatId, true)}
           onBlur={() => onFocusChange?.(chatId, false)}
           onPaste={(e) => {
@@ -159,6 +168,17 @@ export const CardComposer = memo(function CardComposer({
             add(files)
           }}
           onKeyDown={(e) => {
+            if (
+              history.onKey(e, (t, caret) => {
+                const el = e.currentTarget
+                setDraft(t)
+                requestAnimationFrame(() => {
+                  const at = caret === 'start' ? 0 : t.length
+                  el.setSelectionRange(at, at)
+                })
+              })
+            )
+              return
             const k = composerKey(e)
             if (k === 'send') {
               e.preventDefault()
