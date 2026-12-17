@@ -22,6 +22,7 @@ import {
   elapsed,
   followUp,
   newTask,
+  quickShown,
   suggestions,
   type DotTask
 } from './dot-state'
@@ -187,6 +188,10 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
   const dictation = useDictation({
     context: () => ({ words: dictationWords({ projects: namesRef.current, chats: [] }) })
   })
+  // Opening the panel loads Apple's model, so the first words of the request wait for nothing.
+  useEffect(() => {
+    if (open) window.cove.dotPrewarm?.()
+  }, [open])
   const openRef = useRef(open)
   useEffect(() => {
     openRef.current = open
@@ -334,6 +339,9 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
     // it: the same conversation carries on. Clear, or another project, starts
     // a new one.
     const into = task && task.workspaceId === project.id ? task.chatId : undefined
+    // Apple's on-device model starts at the same moment as the agent: its first words land in
+    // under a second, the agent's after its start. A follow-up needs the conversation, so none.
+    const quick = into ? null : window.cove.dotQuick(q).catch(() => null)
     const res = await window.cove.dotAsk(project.id, q, into)
     setSending(false)
     if (!res.ok) {
@@ -348,6 +356,25 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
     )
     setNow(Date.now())
     setText('')
+    const askedBy = askedByRef.current
+    void quick?.then((r) => {
+      if (!r) return
+      const t = taskRef.current
+      // Only while this request is still waiting on the agent's first words.
+      if (
+        !t ||
+        t.chatId !== res.chatId ||
+        t.question !== q ||
+        t.status !== 'working' ||
+        t.answer ||
+        t.live
+      )
+        return
+      setTask((cur) => (cur === t ? { ...cur, quick: { kind: r.kind, text: r.text } } : cur))
+      // Asked by voice: the first words are heard at once too (the agent's answer replaces them).
+      if (shouldSpeak({ askedBy, muted: mutedRef.current, answer: r.text }))
+        void window.cove.dotSpeak?.(r.text)
+    })
   }
 
   const pick = (p: Project): void => {
@@ -796,9 +823,21 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
                       {task.steps.length === 0 && !task.live && !task.answer && (
                         <div className="dot-step now">
                           <i />
-                          <span>Starting…</span>
+                          <span>
+                            {quickShown(task)?.kind === 'doing'
+                              ? quickShown(task)!.text
+                              : 'Starting…'}
+                          </span>
                         </div>
                       )}
+                    </div>
+                  )}
+                  {quickShown(task)?.kind === 'answer' && (
+                    <div className="dot-quick" data-testid="dot-quick">
+                      <div className="dot-quick-text">{quickShown(task)!.text}</div>
+                      <div className="dot-quick-tag">
+                        Quick answer on this Mac · the agent is checking
+                      </div>
                     </div>
                   )}
                   {(task.answer || task.live) && (

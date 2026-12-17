@@ -34,6 +34,20 @@ export interface DotTask {
   approval: DotApproval | null
   /** Why it failed, when it did. */
   error: string
+  /**
+   * Apple's on-device model's first words while the agent starts (main/apple-model.ts): a short
+   * answer to a simple question, or what the agent is about to do. Null until (unless) it comes.
+   */
+  quick?: { kind: 'answer' | 'doing'; text: string } | null
+}
+
+/** The quick words that still have something to say: until the agent shows anything of its own. */
+export function quickShown(task: DotTask): DotTask['quick'] {
+  if (!task.quick || task.status !== 'working') return null
+  if (task.answer || task.live) return null
+  // A "doing" line only stands in for "Starting…"; the agent's own steps replace it.
+  if (task.quick.kind === 'doing' && task.steps.length) return null
+  return task.quick
 }
 
 export function newTask(
@@ -72,7 +86,8 @@ export function followUp(task: DotTask, question: string, now: number, saw = fal
     steps: [],
     answer: '',
     live: '',
-    error: ''
+    error: '',
+    quick: null
   }
 }
 

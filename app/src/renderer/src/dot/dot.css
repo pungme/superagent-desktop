@@ -460,6 +460,29 @@ html.dot-window #root {
     opacity: 0.35;
   }
 }
+/* Apple's on-device first words, before the agent's answer (dot-state.ts quickShown). */
+.dot-quick {
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  animation: dot-quick-in 160ms ease-out;
+}
+.dot-quick-tag {
+  margin-top: 4px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+@keyframes dot-quick-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot-quick {
+    animation: none;
+  }
+}
 .dot-answer {
   overflow-y: auto;
   max-height: 260px;

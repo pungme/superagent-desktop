@@ -66,6 +66,10 @@ mac:
     # The Dot's warm voice (AVSpeechSynthesizer). Optional: without it replies use `say`.
     - from: native/voice
       to: voice
+    # Apple's language models (Foundation Models on-device, PCC where allowed). Optional: without
+    # it titles come from the agent's CLI and the Dot shows "Starting…".
+    - from: native/fm
+      to: fm
     # The fold helper for foldable simulators, as SOURCE: it is a simulator
     # binary, compiled on first use against the user's own Xcode (simulator.ts).
     - from: native/simfold.c

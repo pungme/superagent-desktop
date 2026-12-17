@@ -1650,6 +1650,10 @@ export interface CoveApi {
   }) => void
   /** Spoken replies (main/dot-speak.ts). */
   dotSpeak: (answer: string) => Promise<boolean>
+  /** The Dot's first words from Apple's on-device model (null when it cannot answer). */
+  dotQuick: (text: string) => Promise<{ kind: 'answer' | 'doing'; text: string; ms: number } | null>
+  /** Load Apple's model ahead of a request (the Dot opened). */
+  dotPrewarm: () => void
   dotSpeaking: () => Promise<boolean>
   dotSpeakStop: () => void
   onDotSpeaking: (cb: (speaking: boolean) => void) => () => void
@@ -2824,6 +2828,8 @@ const cove: CoveApi = {
   onDotHold: (cb) => subscribe('dot:hold', (d) => cb(!!d)),
   dotState: (f) => ipcRenderer.send('dot:state', f),
   dotSpeak: (answer) => ipcRenderer.invoke('dot:speak', answer),
+  dotQuick: (text) => ipcRenderer.invoke('dot:quick', text),
+  dotPrewarm: () => ipcRenderer.send('dot:prewarm'),
   dotSpeaking: () => ipcRenderer.invoke('dot:speaking'),
   dotSpeakStop: () => ipcRenderer.send('dot:speak-stop'),
   onDotSpeaking: (cb) => subscribe('dot:speaking', (v) => cb(!!v)),

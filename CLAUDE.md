@@ -164,6 +164,23 @@ out too. **Menu events reach the window only as `menu:<action>` channels** (prel
 the icon / Esc / Stop cuts it. Test hooks (`COVE_E2E_DOT=1`): `globalThis.trayTest`, `globalThis.dotNumbers`. e2e
 `dot-bar.spec.ts` (SHOTS=<dir>). Not verified without a real Mac: Electron's `mouse-down`/`mouse-up` on a real tray icon.
 
+## Apple's models for the fast jobs (2026-12-17, "why are we not supporting PCC!!!")
+
+`native/fm.swift` (Foundation Models over stdio, built by `native/build.sh`, shipped as `fm`) and
+`main/apple-model.ts` (main only; rules in `shared/apple-model.ts`). On-device `SystemLanguageModel`
+(macOS 26+, Apple Silicon, Apple Intelligence on): chat titles (`suggestTitle`) and agent retitles try it
+first, then the chat's CLI as before; Superagent Control's panel (`dot:quick`) shows its first words
+while the agent starts: a short direct answer only for general questions (`mayAnswerDirectly`, a fixed
+rule: the small model invents answers about "this build" otherwise), else a "doing" line; spoken
+requests hear it too. Measured here: first words median 548 ms over IPC (10 requests), titles 462 ms
+median on 30 real chats; the CLI one-shot took 7.6-8.8 s. **PCC** (`PrivateCloudComputeLanguageModel`,
+macOS 27+) is compiled in when the SDK has it (`-D HAS_PCC`) but the app never touches it unless
+`COVE_APPLE_PCC=1`: without Apple's managed entitlement every request fails (ModelManagerError 1046),
+and iOS even ends the app. The status call skips PCC unless asked. Off: kv `apple.model` = '0',
+`COVE_APPLE_MODEL=0`; test runs only with `COVE_E2E_APPLE=1`. Tests: `shared/apple-model.test.ts`,
+`main/apple-model-helper.test.ts` (the real helper, skips without it), e2e `dot-quick.spec.ts`
+(real model, DOTQ_SHOTS). The entitlement request: `.superagent/apple-intelligence/PCC-REQUEST.md`.
+
 ## Split view (2.1)
 
 Up to eight conversations in the window at once (`lib/split.ts` for the model

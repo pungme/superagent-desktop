@@ -4275,6 +4275,10 @@ export function retitler(): Retitler {
       return said.sort((a, b) => b.length - a.length)[0] ?? null
     },
     suggest: async (cwd, prompt) => {
+      // Apple's model first (on this Mac, under a second); the haiku one-shot where it cannot.
+      const { appleTitle } = await import('./apple-model')
+      const quick = await appleTitle(prompt)
+      if (quick) return quick
       const { titleOneShotClaude } = await import('./claude/session')
       const { existsSync } = await import('fs')
       return titleOneShotClaude(cwd && existsSync(cwd) ? cwd : '', prompt, process.env.COVE_E2E_CLAUDE_BIN ? undefined : 'haiku')

@@ -5,8 +5,10 @@ import {
   elapsed,
   followUp,
   newTask,
+  quickShown,
   stepLabel,
-  suggestions
+  suggestions,
+  type DotTask
 } from './dot-state'
 
 const start = (): ReturnType<typeof newTask> => newTask('c1', 'w1', 'Tidy my Downloads', 1000)
@@ -155,4 +157,23 @@ it('offers things to do on the Mac for the Computer, and questions for a project
   expect(suggestions('computer')).toContain('Tidy my Downloads folder')
   expect(suggestions('folder')).toContain('What changed here this week?')
   expect(suggestions('computer')).not.toEqual(suggestions('folder'))
+})
+
+describe('quickShown', () => {
+  const base = (): DotTask => newTask('c1', 'w1', 'what time zone is Berlin in?', 0)
+  it('shows a quick answer until the agent writes its own', () => {
+    const t = { ...base(), quick: { kind: 'answer' as const, text: 'Central European Time.' } }
+    expect(quickShown(t)?.text).toBe('Central European Time.')
+    expect(quickShown({ ...t, steps: ['Searching the web'] })?.kind).toBe('answer')
+    expect(quickShown({ ...t, live: 'Berlin' })).toBeNull()
+    expect(quickShown({ ...t, status: 'done', answer: 'CET' })).toBeNull()
+  })
+  it('lets a "doing" line stand in for Starting… only until the first step', () => {
+    const t = { ...base(), quick: { kind: 'doing' as const, text: 'Looking at the header…' } }
+    expect(quickShown(t)?.kind).toBe('doing')
+    expect(quickShown({ ...t, steps: ['Reading a file'] })).toBeNull()
+  })
+  it('is nothing without quick words', () => {
+    expect(quickShown(base())).toBeNull()
+  })
 })

@@ -28,6 +28,7 @@ import {
 } from './store'
 import type { LegacyItem } from './transcript'
 import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
+import { appleTitle } from './apple-model'
 import {
   accountEnv,
   accountForChat,
@@ -1596,10 +1597,17 @@ export function suggestTitle(
   excerpt: string,
   provider: AgentProvider = DEFAULT_PROVIDER
 ): Promise<string | null> {
-  if (provider === 'antigravity') return suggestTitleWithAntigravity(cwd, excerpt)
-  return provider === 'codex'
-    ? suggestTitleWithCodex(cwd, excerpt)
-    : suggestTitleWithClaude(cwd, excerpt)
+  return appleTitle(
+    'Summarize what this conversation is about as a title of at most 6 words.\n\n' + excerpt
+  ).then((quick) => {
+    // Apple's on-device model answers in under a second, offline, without a CLI start or a
+    // subscription turn; where it cannot (no Apple Intelligence), the chat's own CLI as before.
+    if (quick) return quick
+    if (provider === 'antigravity') return suggestTitleWithAntigravity(cwd, excerpt)
+    return provider === 'codex'
+      ? suggestTitleWithCodex(cwd, excerpt)
+      : suggestTitleWithClaude(cwd, excerpt)
+  })
 }
 
 /**

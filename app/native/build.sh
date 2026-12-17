@@ -86,3 +86,16 @@ if command -v swiftc >/dev/null 2>&1; then
     -o voice voice.swift 2>/dev/null && echo "voice: built" \
     || echo "voice: not built, the Dot speaks through say"
 fi
+
+# Apple's language models (fm.swift): Foundation Models' on-device model (macOS 26+) for titles and
+# the Dot's first words, and Private Cloud Compute (macOS 27+) where Apple lets this build use it.
+# Optional: without it (or without Apple Intelligence) titles come from the agent's CLI as before.
+if command -v swiftc >/dev/null 2>&1 && [ "$(uname -m)" = "arm64" ]; then
+  # Private Cloud Compute is compiled in only when this SDK has it (macOS 27 SDK and newer).
+  FM_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  FM_PCC=""
+  grep -rqs PrivateCloudComputeLanguageModel "$FM_SDK/System/Library/Frameworks/FoundationModels.framework/Versions" && FM_PCC="-D HAS_PCC"
+  swiftc -O -swift-version 5 -target arm64-apple-macos26.0 $FM_PCC \
+    -o fm fm.swift 2>/dev/null && echo "fm: built" \
+    || echo "fm: not built (needs the macOS 27 SDK), titles use the agent's CLI"
+fi

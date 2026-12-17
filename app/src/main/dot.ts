@@ -1,3 +1,4 @@
+import { appleQuick, prewarmAppleModel, stopAppleModel } from './apple-model'
 import { askToOpen } from './open-request'
 import { linkDot } from './dot-link'
 import { bringAppForward } from './app-hotkey'
@@ -743,6 +744,13 @@ export function registerDot(): void {
   ipcMain.handle('dot:bar-open', () => barPanelOpen())
   ipcMain.handle('dot:float', () => dotFloats())
   ipcMain.handle('dot:set-float', (_e, on: boolean) => setDotFloat(!!on))
+  /**
+   * The Dot's first words for a new request, from Apple's on-device model while the agent starts:
+   * a short answer to a simple question, or what the agent is about to do. Null where Apple
+   * Intelligence cannot answer; the Dot then shows "Starting…" as before.
+   */
+  ipcMain.handle('dot:quick', (_e, text: string) => appleQuick(String(text ?? '').trim()))
+  ipcMain.on('dot:prewarm', () => void prewarmAppleModel())
   /** A request: a new chat in the chosen project, sent like a phone sends one. */
   ipcMain.handle('dot:ask', async (_e, workspaceId: string, text: string, into?: string) => {
     const said = String(text ?? '').trim()
@@ -827,6 +835,7 @@ export function registerDot(): void {
   app.on('will-quit', () => {
     stopSpeaking()
     stopVoiceProcess()
+    stopAppleModel()
     if (held) globalShortcut.unregister(held)
     if (talkHeld) globalShortcut.unregister(talkHeld)
   })
