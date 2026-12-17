@@ -50,8 +50,8 @@ test('real data: What’s new shows the Dot once, Try it, Got it', async () => {
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     const card = page.getByTestId('whats-new')
     await expect(card).toBeVisible({ timeout: 10_000 })
-    await expect(card).toContainText('The Dot')
-    await expect(card).toContainText('Superagent in your menu bar.')
+    await expect(card).toContainText('Menu bar')
+    await expect(card).toContainText('Superagent Control: in your menu bar.')
     await page.waitForTimeout(1500) // the picture's box rises
 
     const noCover = async (): Promise<void> => {

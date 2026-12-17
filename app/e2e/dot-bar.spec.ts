@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { GLYPH_SIZE, trayGlyph, type TrayState } from '../src/main/tray-glyph'
 
 /**
- * The Dot in the menu bar: the icon's four states, a click that opens the panel,
+ * Show Superagent Control in the menu bar: the icon's four states, a click that opens the panel,
  * hold-to-talk on the icon, spoken replies (only for a spoken request, never when
  * muted, the microphone off while it speaks), and the stream exclusion. The agent,
  * the speech engine and the microphone are stood in for; the icon is driven by the
@@ -288,7 +288,7 @@ test('right-click menu: the Dot's use-this-Mac switch, mute, Stop, Settings', as
     ).trayTest.menu()
   )
   const labels = items.map((i) => i.label)
-  for (const l of ['Let the Dot use this Mac', 'Mute spoken replies', 'Stop', 'Settings…'])
+  for (const l of ['Let Superagent Control use this Mac', 'Mute spoken replies', 'Stop', 'Settings…'])
     expect(labels).toContain(l)
   expect(labels.some((l) => /phone|Open Superagent/i.test(l ?? ''))).toBe(true)
 })

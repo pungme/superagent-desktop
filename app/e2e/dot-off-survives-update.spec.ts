@@ -46,7 +46,7 @@ test('the dot turned off in Settings stays off across Restart to update', async 
   await main.waitForSelector('.sidebar', { timeout: 20_000 })
   expect(await dots(app)).toBe(1)
   await main.click('.sidebar-settings[title="Settings"]')
-  const row = main.locator('.settings-row', { hasText: 'The Dot in the menu bar' })
+  const row = main.locator('.settings-row', { hasText: 'Show Superagent Control in the menu bar' })
   await expect(row.locator('input[type="checkbox"]')).toBeChecked()
   await row.locator('.switch').click()
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()

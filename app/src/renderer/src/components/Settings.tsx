@@ -99,7 +99,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'general',
     label: 'General',
-    blurb: 'How Superagent looks, where links open, when it tells you things, and the Dot.',
+    blurb: 'How Superagent looks, where links open, when it tells you things, and Superagent Control in the menu bar.',
     keywords:
       'appearance theme dark light accent colour color icon notifications lid awake battery browser links open brave chrome edge favorites favourites star sidebar dot menu bar computer use screen mouse'
   },
@@ -2491,7 +2491,7 @@ export function Settings({
               </Row>
               {dotAvail && (
                 <>
-                  <GroupLabel>The Dot</GroupLabel>
+                  <GroupLabel>Superagent Control</GroupLabel>
                   <div id="settings-dot-group" ref={dotGroupRef} />
                   {/* An agent never flips what widens its own powers: the whole group is fenced. */}
                   <AgentFence />
@@ -2504,11 +2504,11 @@ export function Settings({
                     </Row>
                   ) : (
                     <Row
-                      title="Let the Dot use this Mac"
+                      title="Let Superagent Control use this Mac"
                       desc={
                         computer.stopKeyRefused
-                          ? 'The Dot, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the Dot’s menu or panel.'
-                          : "The Dot, and any agent, can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere. Turning it on takes you through Screen Recording, Accessibility and a check, here."
+                          ? 'Superagent Control, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the menu-bar icon’s menu or in its panel.'
+                          : "Superagent Control, and any agent, can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere. Turning it on takes you through Screen Recording, Accessibility and a check, here."
                       }
                     >
                       <Toggle checked={computer.enabled} onChange={(v) => void toggleDotMac(v)} />
@@ -2565,7 +2565,7 @@ export function Settings({
                     </Row>
                   )}
                   <Row
-                    title="The Dot in the menu bar"
+                    title="Show Superagent Control in the menu bar"
                     desc="Superagent's icon in the top bar of your Mac. Click it to ask something or hand it a job; press and hold it to talk, let go to send. It shows when it is listening, working or needs you."
                   >
                     <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
@@ -2573,7 +2573,7 @@ export function Settings({
                   {dotOn && (
                     <Row
                       title="Also float on screen"
-                      desc="A small tile in the corner of your screen, over every app, as the Dot used to be. Off: the menu bar is the only place it lives."
+                      desc="A small tile in the corner of your screen, over every app, as Superagent Control used to float. Off: the menu bar is the only place it lives."
                     >
                       <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
                     </Row>
@@ -2581,23 +2581,23 @@ export function Settings({
                   {dotOn && (
                     <Row
                       title="Speak answers aloud"
-                      desc="When you spoke the request, the Dot reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
+                      desc="When you spoke the request, Superagent Control reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
                     >
                       <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
                     </Row>
                   )}
                   {dotOn && (
                     <Row
-                      title="Open the Dot"
+                      title="Open the menu-bar panel"
                       desc={
                         dotKey.ok
-                          ? 'From any app: opens the Dot, and closes it again.'
-                          : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
+                          ? 'From any app: opens the panel, and closes it again.'
+                          : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the menu-bar icon.`
                       }
                     >
                       <select
                         className={`settings-select ${dotKey.ok ? '' : 'warn'}`}
-                        aria-label="Shortcut for the dot"
+                        aria-label="Shortcut for the menu-bar panel"
                         value={dotKey.hotkey}
                         onChange={(e) =>
                           void window.cove.setDotHotkey(e.target.value).then(setDotKey)
@@ -2614,16 +2614,16 @@ export function Settings({
                   )}
                   {dotOn && (
                     <Row
-                      title="Talk to the Dot"
+                      title="Talk to Superagent Control"
                       desc={
                         talkKey.ok
                           ? 'From any app: press once and speak, press again to send.'
-                          : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
+                          : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button in the panel.`
                       }
                     >
                       <select
                         className={`settings-select ${talkKey.ok ? '' : 'warn'}`}
-                        aria-label="Shortcut for talking to the dot"
+                        aria-label="Shortcut for talking to Superagent Control"
                         value={talkKey.hotkey}
                         onChange={(e) =>
                           void window.cove.setTalkHotkey(e.target.value).then(setTalkKey)
@@ -2692,8 +2692,8 @@ export function Settings({
                   )}
                   {computer.enabled && (
                     <Row
-                      title="Let the dot see the screen when you ask"
-                      desc="A question typed at the dot carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
+                      title="Let Superagent Control see the screen when you ask"
+                      desc="A question typed in the menu-bar panel carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
                     >
                       <Toggle
                         checked={computer.glance !== false}

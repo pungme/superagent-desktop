@@ -99,7 +99,7 @@ export function pointRefusal(
 ): string | null {
   // Only the main window, in the ordinary layer: a dialog, a panel or the banner is another window.
   if (hit.layer !== 0 || hit.win === null || scene.windowId === null || hit.win !== scene.windowId)
-    return "That is a dialog, a panel or another window of Superagent's own (the dot, a native question), and computer use does not click those."
+    return "That is a dialog, a panel or another window of Superagent's own (the menu-bar panel, a native question), and computer use does not click those."
   // The title bar and the window's edges (traffic lights: close, minimise) are not the page.
   if (!inContent(scene.content, x, y))
     return "That is the frame of Superagent's window (its title bar and buttons), not its page."

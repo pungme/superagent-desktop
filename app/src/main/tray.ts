@@ -245,7 +245,7 @@ function dotItems(): Electron.MenuItemConstructorOptions[] {
   const mac = computerUseEnabled()
   return [
     {
-      label: 'Let the Dot use this Mac',
+      label: 'Let Superagent Control use this Mac',
       type: 'checkbox',
       checked: mac,
       click: () => {
@@ -325,7 +325,7 @@ function rebuild(): void {
   paint()
   tray.setToolTip(
     dotEnabled()
-      ? 'Superagent — click to ask, hold to talk'
+      ? 'Superagent Control — click to ask, hold to talk'
       : `Superagent — ${linked ? 'reachable by your phone' : 'not connected to the relay'}`
   )
 }

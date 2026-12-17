@@ -27,9 +27,9 @@ export interface WhatsNewEntry {
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
     id: 'dot-2026-12',
-    kicker: 'The Dot',
-    title: 'Superagent in your menu bar.',
-    text: 'Superagent now lives in your Mac’s menu bar. Click its icon to ask something or hand off a job. Press and hold to talk, let go to send.',
+    kicker: 'Menu bar',
+    title: 'Superagent Control: in your menu bar.',
+    text: 'Superagent Control lives in your Mac’s menu bar. Click its icon to ask something or hand off a job. Press and hold to talk, let go to send.',
     scene: 'dot',
     action: 'try-dot',
     betaOnly: true

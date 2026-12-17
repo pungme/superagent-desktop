@@ -143,7 +143,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       // Asked from the dot: the dot switches, and the window stays out of the
       // way, which is the point of asking from there.
       if (dotOwns(ctx.chatId) && switchDotProject(match.id))
-        return said(`The dot is now on ${match.name}: the next request goes there.`)
+        return said(`Superagent Control's panel is now on ${match.name}: the next request goes there.`)
       // A quiet test run has no window to raise, and must not raise one.
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       askToOpen(match.id, '')

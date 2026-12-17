@@ -551,7 +551,7 @@ test('the shortcut can be changed, and Settings says when another app has it', a
   expect(await registered('Alt+Space')).toBe(true)
   if (process.env.SHOT)
     await main
-      .locator('.settings-row', { hasText: 'The Dot in the menu bar' })
+      .locator('.settings-row', { hasText: 'Show Superagent Control in the menu bar' })
       .locator('xpath=..')
       .screenshot({ path: '/tmp/sa-dot-settings.png' })
 })
@@ -652,7 +652,7 @@ test('computer use is off until turned on, and shows which permissions it still 
   await main.reload()
   await main.waitForSelector('.sidebar', { timeout: 20_000 })
   await main.click('.sidebar-settings[title="Settings"]')
-  const row = main.locator('.settings-row', { hasText: 'Let the Dot use this Mac' })
+  const row = main.locator('.settings-row', { hasText: 'Let Superagent Control use this Mac' })
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()
   // Nothing about permissions until it is wanted.
   await expect(main.locator('.settings-row', { hasText: /^Screen Recording/ })).toHaveCount(0)
@@ -869,7 +869,7 @@ test('Settings shows what agents have done with the Mac', async () => {
 test('it can be turned off in Settings, and back on', async () => {
   if ((await main.locator('.settings-row').count()) === 0)
     await main.click('.sidebar-settings[title="Settings"]')
-  const row = main.locator('.settings-row', { hasText: 'The Dot in the menu bar' })
+  const row = main.locator('.settings-row', { hasText: 'Show Superagent Control in the menu bar' })
   await expect(row.locator('input[type="checkbox"]')).toBeChecked()
   await row.locator('.switch').click()
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()
@@ -987,7 +987,7 @@ test('asked from the dot to switch project, the dot switches and the window stay
   // What the agent does with "switch to the computer": the tool, from that chat.
   const said = await toolFrom(ws, 'chat-1', 'app_open_project', { name: 'Computer' })
   expect(said.isError).toBe(false)
-  expect(said.text).toBe('The dot is now on Computer: the next request goes there.')
+  expect(said.text).toBe('Superagent Control's panel is now on Computer: the next request goes there.')
   await expect(panel.locator('.dot-chip-name')).toHaveText('Computer')
   // The window was not touched: still on Settings.
   await dot.waitForTimeout(400)

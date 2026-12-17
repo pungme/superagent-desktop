@@ -2470,7 +2470,7 @@ export async function act(owner: string, action: ComputerAction): Promise<void> 
     (onOwnSurface(pts[0], pts[1]) || (action.type === 'drag' && onOwnSurface(pts[2], pts[3])))
   )
     throw new Error(
-      "That point is on Superagent's own dot, and computer use does not click its own controls. If the dot is in the way, ask the user to move it."
+      "That point is on Superagent Control's own panel or floating tile, and computer use does not click its own controls. If it is in the way, ask the user to move it."
     )
   // The yes was for this conversation, a while ago: check it still stands here
   // too, not only in the tools.

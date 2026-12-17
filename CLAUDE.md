@@ -129,14 +129,14 @@ panel with a tile in its corner, loaded from the same page with `#dot`
   window would be "the first window" to other specs. `e2e/dot.spec.ts` sets it;
   `e2e/dot-live.spec.ts` (`CLAUDE_LIVE=1`) asks a real agent.
 
-### The Dot lives in the menu bar (2026-12-17, "dot can live inside the top toolbar", "can it also speak back")
+### Superagent Control lives in the menu bar (2026-12-17, "dot can live inside the top toolbar", "can it also speak back")
 
-The menu-bar icon (`main/tray.ts`, glyphs in `tray-glyph.ts`) IS the Dot: four states (idle, listening, working,
+The menu-bar icon (`main/tray.ts`, glyphs in `tray-glyph.ts`) IS Superagent Control: four states (idle, listening, working,
 needs you; `shared/dot-bar.ts` `barState`). A click opens the panel (`#dot-bar` window, `barWin` in dot.ts, anchored under
 the icon by `panelBounds`); press and hold talks, release sends (`HOLD_MS`, `holdTalkStart/End`; a click right behind a
-hold is ignored); right-click = menu (Let the Dot use this Mac = the Dot's switch, Mute spoken replies, Stop, Settings…).
+hold is ignored); right-click = menu (Let Superagent Control use this Mac = the on/off switch, Mute spoken replies, Stop, Settings…).
 The corner tile is the optional "Also float on screen" (`dot.float`; `migrateDotSettings` keeps it on for anyone who had
-the Dot, and turns the Dot on for anyone who had Computer use on). Settings → General has ONE group "The Dot"
+the Dot, and turns the Dot on for anyone who had Computer use on). Settings → General has ONE group "Superagent Control"
 (`#settings-dot-group`, inside the AgentFence). `dotWindowNumbers()` covers both windows, so the stream leaves the panel
 out too. **Menu events reach the window only as `menu:<action>` channels** (preload `onMenu` list): `broadcastToWindows('menu',
 …)` goes nowhere. Spoken replies: renderer decides (`shared/speak.ts` `shouldSpeak`: spoken request = spoken answer, typed
@@ -1403,9 +1403,9 @@ memory pressure (pages are compressed); compare the V8 heap and the memory-infra
 
 Any Playwright/Puppeteer Chromium launch (scripts, e2e) passes `--use-mock-keychain` and `--password-store=basic`, or macOS asks for "Chromium Safe Storage" in the login keychain. Agents are told this in `app/src/main/prompts.ts`.
 
-## Naming: it is "the Dot", never "Skydive" (2026-12-17)
+## Naming: it is "Superagent Control" (2026-12-17)
 
-The person: "lets not call it skydive anymore. call it dot please". Computer use, the live screen stream and the menu-bar Dot are one feature, called **the Dot**, in UI text, Settings, What's new, release notes, prompts, tool descriptions and docs. Past release notes (`app/notes-2.1.22-beta.1.md`, `notes-2.1.23-beta.1.md`) keep the old name. Internal paths (`.superagent/skydive/...`) and verbatim quotes of the person stay as they are. The Dot stays beta-only: stable builds must not show it.
+Skydive became "the Dot" ("lets not call it skydive anymore"), then "dot is used by openai already" and the person picked **Superagent Control**. Computer use, the live screen stream and the menu-bar icon are one feature with that name, in UI text (Settings group "Superagent Control", switch "Let Superagent Control use this Mac", What's new "Superagent Control: in your menu bar"), prompts, tool descriptions, docs and future notes. Past release notes (`app/notes-2.1.22-beta.1.md`, `notes-2.1.23-beta.1.md`) keep the old name; internal identifiers (`dot.ts`, `dot.*` keys, `#dot` hashes) and verbatim quotes stay. It stays beta-only: stable builds must not show it.
 
 ## The dot's voice session (2026-12-14, Dot plan T6)
 

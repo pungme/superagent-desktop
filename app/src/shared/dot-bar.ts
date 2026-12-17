@@ -1,5 +1,5 @@
 /**
- * The Dot in the menu bar: the rules with no Electron (main/tray.ts and
+ * Show Superagent Control in the menu bar: the rules with no Electron (main/tray.ts and
  * main/dot.ts apply them). "dot can live inside the top toolbar".
  */
 
@@ -47,7 +47,7 @@ export function panelBounds(
 }
 
 /**
- * The two old switches become one ("Let the Dot use this Mac"). Nobody loses
+ * The two old switches become one ("Let Superagent Control use this Mac"). Nobody loses
  * what they had on: a floating Dot stays on screen (as the new "also float on
  * screen"), and a person who had only Computer use on gets the Dot in the menu
  * bar with it, so the one switch is not off while its power is on.
