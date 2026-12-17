@@ -532,6 +532,27 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
   })
   useEffect(() => window.cove.onDotTalk?.(() => talkRef.current()), [])
 
+  // Dictate anywhere (main/dictate-anywhere.ts): this page only listens and hands the words back;
+  // main shapes them for the app the person is in and types them there. The panel stays hidden.
+  useEffect(
+    () =>
+      window.cove.onDictateAnywhere?.((cmd) => {
+        const d = dictRef.current
+        if (cmd === 'start') {
+          void d.start().then(
+            () => window.cove.dictateAnywhereReply({ t: 'started', ok: true }),
+            () => window.cove.dictateAnywhereReply({ t: 'started', ok: false })
+          )
+        } else if (cmd === 'stop') {
+          void d.stop().then(
+            (heard) => window.cove.dictateAnywhereReply({ t: 'heard', text: heard }),
+            () => window.cove.dictateAnywhereReply({ t: 'heard', text: '' })
+          )
+        } else d.cancel()
+      }),
+    []
+  )
+
   // The final answer, read aloud when the request was spoken (shared/speak.ts).
   const spokenFor = useRef('')
   useEffect(() => {

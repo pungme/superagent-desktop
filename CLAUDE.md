@@ -173,6 +173,21 @@ out too. **Menu events reach the window only as `menu:<action>` channels** (prel
 the icon / Esc / Stop cuts it. Test hooks (`COVE_E2E_DOT=1`): `globalThis.trayTest`, `globalThis.dotNumbers`. e2e
 `dot-bar.spec.ts` (SHOTS=<dir>). Not verified without a real Mac: Electron's `mouse-down`/`mouse-up` on a real tray icon.
 
+## Dictate anywhere (2026-12-17, "like Wispr Flow, shaped by where I write, run locally"; beta only)
+
+Press ⌃⌥ D in any app, speak, press again: the words are shaped for the place (email, chat, code, terminal, notes,
+document, search, web form) and typed into the focused field. Design, limits and next steps:
+`.superagent/dictation-everywhere/DESIGN.md`. `shared/dictation-context.ts` classifies the place and builds the
+rules (tests), `main/dictate-anywhere-core.ts` is the state machine (fakes, tests), `main/dictate-anywhere.ts` the
+wiring, `native/focusctx.swift` reads WHERE (never the text) and inserts (AXSelectedText, else ⌘V with the
+clipboard restored; refuses password fields; tied to the app's pid). The listening is the menu-bar page's mic code
+(`barPageForDictation`, `dictate-anywhere:cmd` / `:reply`); the rewrite is Apple's ON-DEVICE model or plain rules:
+nothing leaves the Mac, the Dot's Claude cleanup is not used. Off until Settings → Superagent Control → "Dictate
+anywhere" (kv `dictate.anywhere`); beta only through `dotAvailable()`. Press/press, not hold: `globalShortcut` has no
+key-up. Opt-in real model check: `FM_BIN=<fm> DICT_OUT=<file> npx vitest run src/shared/dictation-context-real.test.ts`.
+NOT verified on a real Mac: typing into Mail / Messages / Gmail / Slack, the hidden page's microphone, the
+Accessibility prompt, the Settings row's look (the checkout had no @xterm packages, so the app could not be built).
+
 ## Apple's models for the fast jobs (2026-12-17, "why are we not supporting PCC!!!")
 
 `native/fm.swift` (Foundation Models over stdio, built by `native/build.sh`, shipped as `fm`) and

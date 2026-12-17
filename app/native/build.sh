@@ -99,3 +99,11 @@ if command -v swiftc >/dev/null 2>&1 && [ "$(uname -m)" = "arm64" ]; then
     -o fm fm.swift 2>/dev/null && echo "fm: built" \
     || echo "fm: not built (needs the macOS 27 SDK), titles use the agent's CLI"
 fi
+
+# Dictate anywhere (focusctx.swift, beta): reads which app and field the person is in (never the
+# text) and types dictated words there. Optional: without it the shortcut says it cannot work.
+if command -v swiftc >/dev/null 2>&1; then
+  swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
+    -o focusctx focusctx.swift 2>/dev/null && echo "focusctx: built" \
+    || echo "focusctx: not built, dictate anywhere is unavailable"
+fi

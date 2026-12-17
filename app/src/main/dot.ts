@@ -394,6 +394,18 @@ function createBar(): BrowserWindow {
 let holding = false
 let barHiddenAt = 0
 
+/**
+ * The menu-bar panel's page, loaded and hidden, for features that listen with its microphone
+ * code without showing it (dictate anywhere). Null when it cannot be made.
+ */
+export async function barPageForDictation(): Promise<Electron.WebContents | null> {
+  const w = createBar()
+  if (w.isDestroyed()) return null
+  if (w.webContents.isLoading())
+    await new Promise<void>((r) => w.webContents.once('did-finish-load', () => r()))
+  return w.isDestroyed() ? null : w.webContents
+}
+
 /** Make the panel's window and load its page, hidden, ahead of the first click (it is shown with no load wait). */
 export function warmBarPanel(): void {
   // A test run that is not about the menu bar keeps to its own windows (older specs pick "the window that is not #dot").

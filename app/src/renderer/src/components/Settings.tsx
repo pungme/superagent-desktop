@@ -24,6 +24,7 @@ import {
 } from '../../../shared/dot-hotkey'
 import { APP_HOTKEYS, NO_APP_HOTKEY, appHotkeyLabel } from '../../../shared/app-hotkey'
 import { resetLabel } from '../../../shared/usage-reset'
+import { DICTATE_ANYWHERE_LABEL } from '../../../shared/dictate-anywhere'
 import { AccountUsage } from './AccountUsage'
 import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
@@ -2023,6 +2024,21 @@ export function Settings({
   // "Also float on screen" and the spoken-replies mute (main/dot.ts, main/dot-speak.ts).
   const [dotFloat, setDotFloatOn] = useState(false)
   const [dotMuted, setDotMutedOn] = useState(false)
+  // Dictate anywhere (beta): speak into any app, shaped for where you are writing.
+  const [dictAny, setDictAny] = useState<{ on: boolean; registered: boolean; helper: boolean }>({
+    on: false,
+    registered: false,
+    helper: true
+  })
+  useEffect(() => {
+    void window.cove.dictateAnywhere?.().then((d) => d && setDictAny(d))
+  }, [])
+  const toggleDictAny = async (on: boolean): Promise<void> => {
+    setDictAny((d) => ({ ...d, on }))
+    const r = await window.cove.setDictateAnywhere?.(on)
+    if (r?.ok) setDictAny((d) => ({ ...d, on: !!r.on, registered: !!r.registered }))
+    else setDictAny((d) => ({ ...d, on: !on }))
+  }
   useEffect(() => {
     void window.cove.dotFloat?.().then(setDotFloatOn)
     void window.cove.dotMuted?.().then(setDotMutedOn)
@@ -2621,6 +2637,20 @@ export function Settings({
                       desc="When you spoke the request, the answer is read aloud. Typed requests get silent answers."
                     >
                       <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
+                    </Row>
+                  )}
+                  {dotOn && (
+                    <Row
+                      title="Dictate anywhere"
+                      desc={
+                        !dictAny.helper
+                          ? 'Not in this build.'
+                          : dictAny.on && !dictAny.registered
+                            ? `${DICTATE_ANYWHERE_LABEL} is already used by another app, so it does nothing here.`
+                            : `Press ${DICTATE_ANYWHERE_LABEL} in any app, speak, press it again. Your words are shaped for where you are writing (an email, a text message, a note) and typed there. Runs on this Mac; nothing is sent out. Beta.`
+                      }
+                    >
+                      <Toggle checked={dictAny.on} onChange={(v) => void toggleDictAny(v)} />
                     </Row>
                   )}
                   {dotOn && (

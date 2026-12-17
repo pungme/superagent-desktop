@@ -1673,6 +1673,11 @@ export interface CoveApi {
   onDotMuted: (cb: (muted: boolean) => void) => () => void
   /** Stop everything the Dot is doing (the menu bar's Stop). */
   onDotStopAll: (cb: () => void) => () => void
+  /** Dictate anywhere (beta): the Settings switch, and the menu-bar page's microphone commands. */
+  dictateAnywhere: () => Promise<{ available: boolean; on: boolean; hotkey: string; registered: boolean; helper: boolean }>
+  setDictateAnywhere: (on: boolean) => Promise<{ ok: boolean; on?: boolean; registered?: boolean; why?: string }>
+  onDictateAnywhere: (cb: (cmd: 'start' | 'stop' | 'cancel') => void) => () => void
+  dictateAnywhereReply: (m: { t: 'started'; ok: boolean } | { t: 'heard'; text: string }) => void
   /** "Also float on screen": the corner tile. */
   dotFloat: () => Promise<boolean>
   setDotFloat: (on: boolean) => Promise<boolean>
@@ -2861,6 +2866,10 @@ const cove: CoveApi = {
   setDotMuted: (muted) => ipcRenderer.invoke('dot:set-muted', muted),
   onDotMuted: (cb) => subscribe('dot:muted', (v) => cb(!!v)),
   onDotStopAll: (cb) => subscribe('dot:stop-all', () => cb()),
+  dictateAnywhere: () => ipcRenderer.invoke('dictate-anywhere:get'),
+  setDictateAnywhere: (on) => ipcRenderer.invoke('dictate-anywhere:set', on),
+  onDictateAnywhere: (cb) => subscribe('dictate-anywhere:cmd', (c) => cb(c as 'start' | 'stop' | 'cancel')),
+  dictateAnywhereReply: (m) => ipcRenderer.send('dictate-anywhere:reply', m),
   dotFloat: () => ipcRenderer.invoke('dot:float'),
   setDotFloat: (on) => ipcRenderer.invoke('dot:set-float', on),
   onDotFloat: (cb) => subscribe('dot:float', (v) => cb(!!v)),

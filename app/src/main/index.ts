@@ -29,6 +29,7 @@ import { registerSimWatchIpc, startSimWatch } from './sim-watch'
 import './harden'
 import { registerMicIpc } from './mic'
 import { registerDictationIpc } from './dictation'
+import { registerDictateAnywhere } from './dictate-anywhere'
 import { afterLastWindow } from '../shared/last-window'
 import { registerMailIpc } from './mail'
 import { registerCloudIpc } from './cloud-cli'
@@ -754,6 +755,7 @@ app.whenReady().then(async () => {
   registerDot()
   registerMicIpc()
   registerDictationIpc()
+  registerDictateAnywhere()
   registerAppHotkey({
     window: () => (appWindow && !appWindow.isDestroyed() ? appWindow : null),
     create: () => void createWindow(),
