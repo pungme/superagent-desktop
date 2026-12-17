@@ -22593,10 +22593,13 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
   text-overflow: ellipsis;
 }
 .easy-input-pill.agent {
-  background: var(--accent-soft);
+  /* A chip, not an outlined box: a soft accent tint with a hair of its own colour round it. The
+     tint only paints behind the glyphs (no padding), so the caret stays where the text is. */
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
   box-shadow:
-    0 0 0 2px var(--accent-soft),
-    0 0 0 2.5px color-mix(in srgb, var(--accent) 40%, transparent);
+    0 0 0 2px color-mix(in srgb, var(--accent) 13%, transparent),
+    0 0 0 2.5px color-mix(in srgb, var(--accent) 7%, transparent);
 }
 
 /* A PDF the chat sent, open over the app (PdfModal). */
