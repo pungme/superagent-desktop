@@ -1618,6 +1618,35 @@ export interface CoveApi {
   onDotAway: (cb: () => void) => () => void
   /** Whether the dot is out of the way for the app's window right now. */
   dotAway: () => Promise<boolean>
+  /** The menu-bar panel (main/dot.ts): shown under the icon / put away. */
+  onDotEnabled: (cb: (on: boolean) => void) => () => void
+  onDotBarShown: (cb: () => void) => () => void
+  onDotBarHidden: (cb: () => void) => () => void
+  /** Whether the panel is meant to be open (asked on mount: the page may load after the event). */
+  dotBarOpen: () => Promise<boolean>
+  /** Hold-to-talk on the icon: true while the press lasts, false on release. */
+  onDotHold: (cb: (down: boolean) => void) => () => void
+  /** What this Dot page is doing, for the menu-bar icon. */
+  dotState: (f: {
+    listening: boolean
+    working: boolean
+    needsYou: boolean
+    usingMac: boolean
+  }) => void
+  /** Spoken replies (main/dot-speak.ts). */
+  dotSpeak: (answer: string) => Promise<boolean>
+  dotSpeaking: () => Promise<boolean>
+  dotSpeakStop: () => void
+  onDotSpeaking: (cb: (speaking: boolean) => void) => () => void
+  dotMuted: () => Promise<boolean>
+  setDotMuted: (muted: boolean) => Promise<boolean>
+  onDotMuted: (cb: (muted: boolean) => void) => () => void
+  /** Stop everything the Dot is doing (the menu bar's Stop). */
+  onDotStopAll: (cb: () => void) => () => void
+  /** "Also float on screen": the corner tile. */
+  dotFloat: () => Promise<boolean>
+  setDotFloat: (on: boolean) => Promise<boolean>
+  onDotFloat: (cb: (on: boolean) => void) => () => void
   /** Asked, from the dot, to switch to a project: the dot's target moves there. */
   onDotSwitchProject: (cb: (workspaceId: string) => void) => () => void
   /** Browser first (main/float-chat.ts): where the chat floats, or null to take it down. */
@@ -2595,6 +2624,7 @@ const cove: CoveApi = {
   onMenu: (cb) => {
     const actions = [
       'menu:settings',
+      'menu:settings:dot',
       'menu:command-palette',
       'menu:new-project',
       'menu:new-chat',
@@ -2774,6 +2804,23 @@ const cove: CoveApi = {
   onDotSummon: (cb) => subscribe('dot:summon', () => cb()),
   onDotAway: (cb) => subscribe('dot:away', () => cb()),
   dotAway: () => ipcRenderer.invoke('dot:away'),
+  onDotEnabled: (cb) => subscribe('dot:enabled', (v) => cb(!!v)),
+  onDotBarShown: (cb) => subscribe('dot:bar-shown', () => cb()),
+  onDotBarHidden: (cb) => subscribe('dot:bar-hidden', () => cb()),
+  dotBarOpen: () => ipcRenderer.invoke('dot:bar-open'),
+  onDotHold: (cb) => subscribe('dot:hold', (d) => cb(!!d)),
+  dotState: (f) => ipcRenderer.send('dot:state', f),
+  dotSpeak: (answer) => ipcRenderer.invoke('dot:speak', answer),
+  dotSpeaking: () => ipcRenderer.invoke('dot:speaking'),
+  dotSpeakStop: () => ipcRenderer.send('dot:speak-stop'),
+  onDotSpeaking: (cb) => subscribe('dot:speaking', (v) => cb(!!v)),
+  dotMuted: () => ipcRenderer.invoke('dot:muted'),
+  setDotMuted: (muted) => ipcRenderer.invoke('dot:set-muted', muted),
+  onDotMuted: (cb) => subscribe('dot:muted', (v) => cb(!!v)),
+  onDotStopAll: (cb) => subscribe('dot:stop-all', () => cb()),
+  dotFloat: () => ipcRenderer.invoke('dot:float'),
+  setDotFloat: (on) => ipcRenderer.invoke('dot:set-float', on),
+  onDotFloat: (cb) => subscribe('dot:float', (v) => cb(!!v)),
   onDotSwitchProject: (cb) => subscribe('dot:switch-project', (id) => cb(String(id))),
   talkHotkey: () => ipcRenderer.invoke('dot:talk-hotkey'),
   setTalkHotkey: (accelerator) => ipcRenderer.invoke('dot:set-talk-hotkey', accelerator),

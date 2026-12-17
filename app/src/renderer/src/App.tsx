@@ -938,7 +938,12 @@ function App(): React.JSX.Element {
   useEffect(() => {
     return window.cove.onMenu((action) => {
       if (action === 'settings') setSettingsOpen(true)
-      else if (action === 'command-palette') setPaletteOpen((v) => !v)
+      else if (action === 'settings:dot') {
+        // The menu bar's "Let the Dot use this Mac" / Settings…: open the Dot group.
+        sessionStorage.setItem('cove.settingsScrollTo', 'dot')
+        setSettingsOpen(true)
+        window.dispatchEvent(new CustomEvent('cove:settings-scroll', { detail: 'dot' }))
+      } else if (action === 'command-palette') setPaletteOpen((v) => !v)
       else if (action === 'toggle-sidebar')
         window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))
       else if (action === 'new-group') addGroup()

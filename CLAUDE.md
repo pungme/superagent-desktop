@@ -117,6 +117,21 @@ panel with a tile in its corner, loaded from the same page with `#dot`
   window would be "the first window" to other specs. `e2e/dot.spec.ts` sets it;
   `e2e/dot-live.spec.ts` (`CLAUDE_LIVE=1`) asks a real agent.
 
+### The Dot lives in the menu bar (2026-12-17, "dot can live inside the top toolbar", "can it also speak back")
+
+The menu-bar icon (`main/tray.ts`, glyphs in `tray-glyph.ts`) IS the Dot: four states (idle, listening, working,
+needs you; `shared/dot-bar.ts` `barState`). A click opens the panel (`#dot-bar` window, `barWin` in dot.ts, anchored under
+the icon by `panelBounds`); press and hold talks, release sends (`HOLD_MS`, `holdTalkStart/End`; a click right behind a
+hold is ignored); right-click = menu (Let the Dot use this Mac = the Skydive switch, Mute spoken replies, Stop, Settings…).
+The corner tile is the optional "Also float on screen" (`dot.float`; `migrateDotSettings` keeps it on for anyone who had
+the Dot, and turns the Dot on for anyone who had Computer use on). Settings → General has ONE group "The Dot"
+(`#settings-dot-group`, inside the AgentFence). `dotWindowNumbers()` covers both windows, so the stream leaves the panel
+out too. **Menu events reach the window only as `menu:<action>` channels** (preload `onMenu` list): `broadcastToWindows('menu',
+…)` goes nowhere. Spoken replies: renderer decides (`shared/speak.ts` `shouldSpeak`: spoken request = spoken answer, typed
+= silent, mute), main speaks with `say` (`main/dot-speak.ts`, `COVE_E2E_SAY_LOG`), the mic stays off meanwhile, a click on
+the icon / Esc / Stop cuts it. Test hooks (`COVE_E2E_DOT=1`): `globalThis.trayTest`, `globalThis.dotNumbers`. e2e
+`dot-bar.spec.ts` (SHOTS=<dir>). Not verified without a real Mac: Electron's `mouse-down`/`mouse-up` on a real tray icon.
+
 ## Split view (2.1)
 
 Up to eight conversations in the window at once (`lib/split.ts` for the model

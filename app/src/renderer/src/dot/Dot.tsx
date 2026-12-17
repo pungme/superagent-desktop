@@ -35,6 +35,7 @@ import {
   type VoiceAction,
   type VoiceState
 } from '../../../shared/voice-session'
+import { shouldSpeak, type AskedBy } from '../../../shared/speak'
 import './dot.css'
 
 interface Project {
@@ -133,7 +134,7 @@ function Mark({ project, size = 16 }: { project: Project; size?: number }): Reac
  * Superagent as a tile in the corner of the screen. See main/dot.ts for the
  * window it lives in; this is everything drawn in it.
  */
-export function Dot(): React.JSX.Element {
+export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState(false)
   const [filter, setFilter] = useState('')
@@ -148,6 +149,14 @@ export function Dot(): React.JSX.Element {
   /** A finished answer nobody has looked at yet. */
   const [unseen, setUnseen] = useState(false)
   const [now, setNow] = useState(() => Date.now())
+  /** How the latest request reached the Dot: a spoken one gets a spoken answer. */
+  const askedByRef = useRef<AskedBy>('typed')
+  /** Words in the box came from the microphone (the dictation button). */
+  const spokenDraft = useRef(false)
+  const [speaking, setSpeaking] = useState(false)
+  const speakingRef = useRef(false)
+  const [muted, setMuted] = useState(false)
+  const mutedRef = useRef(false)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const filterRef = useRef<HTMLInputElement>(null)
   // The shortcut that opens it, for the tile's tooltip; blank when there is
@@ -234,6 +243,57 @@ export function Dot(): React.JSX.Element {
   useEffect(() => window.cove.onDotSummon(() => (openRef.current ? hide() : show())), [hide, show])
   // Out of the way for the app's own window: a half-open panel closes with it.
   useEffect(() => window.cove.onDotAway?.(() => openRef.current && hide()), [hide])
+  // The menu-bar panel: main shows its window under the icon and says so; it
+  // is the panel, there is no tile.
+  useEffect(() => {
+    if (!bar) return
+    const offShown = window.cove.onDotBarShown?.(() => {
+      setOpen(true)
+      setUnseen(false)
+      loadProjects()
+      setTimeout(() => inputRef.current?.focus(), 30)
+    })
+    void window.cove.dotBarOpen?.().then((on) => {
+      if (!on) return
+      setOpen(true)
+      loadProjects()
+      setTimeout(() => inputRef.current?.focus(), 30)
+    })
+    const offHidden = window.cove.onDotBarHidden?.(() => {
+      setOpen(false)
+      setPicking(false)
+      setFilter('')
+    })
+    return () => {
+      offShown?.()
+      offHidden?.()
+    }
+  }, [bar, loadProjects])
+  // Speaking: main reads the answer with the Mac's voice and says when it starts and stops.
+  useEffect(() => {
+    void window.cove.dotMuted?.().then((m) => {
+      mutedRef.current = m
+      setMuted(m)
+    })
+    void window.cove.dotSpeaking?.().then((v) => {
+      speakingRef.current = v
+      setSpeaking(v)
+    })
+    const offS = window.cove.onDotSpeaking?.((v) => {
+      speakingRef.current = v
+      setSpeaking(v)
+      // The microphone is not open while it speaks: it would hear itself.
+      if (v) dictRef.current.cancel()
+    })
+    const offM = window.cove.onDotMuted?.((m) => {
+      mutedRef.current = m
+      setMuted(m)
+    })
+    return () => {
+      offS?.()
+      offM?.()
+    }
+  }, [])
 
   // The chat's events, as the phone would receive them.
   useEffect(() => {
@@ -263,9 +323,11 @@ export function Dot(): React.JSX.Element {
     return () => clearInterval(t)
   }, [working])
 
-  const ask = async (said: string): Promise<void> => {
+  const ask = async (said: string, by: AskedBy = 'typed'): Promise<void> => {
     const q = said.trim()
     if (!q || !project || sending) return
+    askedByRef.current = by === 'spoken' || spokenDraft.current ? 'spoken' : 'typed'
+    spokenDraft.current = false
     setSending(true)
     setError('')
     // With a request on screen, in the same project, this is a follow-up to
@@ -320,7 +382,10 @@ export function Dot(): React.JSX.Element {
   const toggleMic = async (): Promise<void> => {
     if (dictation.state === 'recording') {
       const heard = (await dictation.stop()).trim()
-      if (heard) setText((t) => (t ? `${t} ${heard}` : heard))
+      if (heard) {
+        spokenDraft.current = true
+        setText((t) => (t ? `${t} ${heard}` : heard))
+      }
       inputRef.current?.focus()
     } else if (dictation.state === 'idle') await dictation.start()
   }
@@ -337,10 +402,12 @@ export function Dot(): React.JSX.Element {
   const busyRef = useRef(false)
   const askRef = useRef(ask)
   const taskRef = useRef(task)
+  const textRef = useRef(text)
   const dictRef = useRef(dictation)
   useEffect(() => {
     askRef.current = ask
     taskRef.current = task
+    textRef.current = text
     dictRef.current = dictation
   })
   const endTalk = useCallback((): void => {
@@ -360,6 +427,7 @@ export function Dot(): React.JSX.Element {
   const stopByVoice = useCallback((): void => {
     // Same ends as the banner's Stop: the Mac's mouse and keyboard, and the turn.
     void window.cove.computerStop()
+    window.cove.dotSpeakStop?.()
     const t = taskRef.current
     if (t && (t.status === 'working' || t.status === 'needs')) void window.cove.dotStop(t.chatId)
     voiceRef.current = startVoice(Date.now())
@@ -367,9 +435,15 @@ export function Dot(): React.JSX.Element {
   }, [])
   // The microphone is on exactly while a session is: one segment at a time.
   useEffect(() => {
-    if (talking && dictation.state === 'idle' && !dictation.micDenied && !dictation.error)
+    if (
+      talking &&
+      !speaking &&
+      dictation.state === 'idle' &&
+      !dictation.micDenied &&
+      !dictation.error
+    )
       void dictation.start()
-  }, [talking, dictation.state, dictation.micDenied, dictation.error]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [talking, speaking, dictation.state, dictation.micDenied, dictation.error]) // eslint-disable-line react-hooks/exhaustive-deps
   // Microphone refused (or the engine failed): say so in place and drop the session; typing still works.
   useEffect(() => {
     if (talking && (dictation.micDenied || dictation.error)) endTalk()
@@ -384,7 +458,7 @@ export function Dot(): React.JSX.Element {
           const heard = await dictRef.current.stop()
           const f = finalAction(heard || a.text)
           if (f.kind === 'stop') stopByVoice()
-          else if (f.kind === 'send') await askRef.current(f.text)
+          else if (f.kind === 'send') await askRef.current(f.text, 'spoken')
         } finally {
           voiceRef.current = startVoice(Date.now())
           busyRef.current = false
@@ -392,7 +466,7 @@ export function Dot(): React.JSX.Element {
       }
     }
     const tick = setInterval(() => {
-      if (busyRef.current || !talkingRef.current) return
+      if (busyRef.current || !talkingRef.current || speakingRef.current) return
       const d = dictRef.current
       if (d.state !== 'recording') return
       const before = voiceRef.current
@@ -425,11 +499,60 @@ export function Dot(): React.JSX.Element {
       } else if (what === 'send')
         void dictation.stop().then((heard) => {
           const said = `${text} ${heard}`.trim()
-          if (said) void ask(said)
+          if (said) void ask(said, 'spoken')
         })
     }
   })
   useEffect(() => window.cove.onDotTalk?.(() => talkRef.current()), [])
+
+  // The final answer, read aloud when the request was spoken (shared/speak.ts).
+  const spokenFor = useRef('')
+  useEffect(() => {
+    if (!task || task.status !== 'done' || !task.answer) return
+    const key = `${task.chatId}:${task.answer.length}`
+    if (spokenFor.current === key) return
+    spokenFor.current = key
+    if (shouldSpeak({ askedBy: askedByRef.current, muted: mutedRef.current, answer: task.answer }))
+      void window.cove.dotSpeak?.(task.answer)
+  }, [task])
+  // Hold to talk on the menu-bar icon: press talks, release sends what was said.
+  const holdRef = useRef(false)
+  useEffect(
+    () =>
+      window.cove.onDotHold?.((down) => {
+        if (down) {
+          holdRef.current = true
+          spokenDraft.current = true
+          if (!openRef.current) setOpen(true)
+          if (dictRef.current.state === 'idle') void dictRef.current.start()
+          return
+        }
+        if (!holdRef.current) return
+        holdRef.current = false
+        void (async () => {
+          // Released before the microphone was up: give it a moment to be.
+          for (let i = 0; i < 30 && dictRef.current.state !== 'recording'; i++)
+            await new Promise((r) => setTimeout(r, 100))
+          const heard = (await dictRef.current.stop()).trim()
+          const said = `${textRef.current} ${heard}`.trim()
+          const f = finalAction(heard)
+          if (f.kind === 'stop') stopByVoice()
+          else if (said) await askRef.current(said, 'spoken')
+        })()
+      }),
+    [stopByVoice]
+  )
+  // Stop from the menu bar (right-click → Stop): the agent's turn, and its voice.
+  useEffect(
+    () =>
+      window.cove.onDotStopAll?.(() => {
+        const t = taskRef.current
+        if (t && (t.status === 'working' || t.status === 'needs'))
+          void window.cove.dotStop(t.chatId)
+        window.cove.dotSpeakStop?.()
+      }),
+    []
+  )
 
   const listening = dictation.state === 'recording' || talking
   // Words arriving by voice can run past one line: the box grows to show them all (as typing does).
@@ -450,6 +573,16 @@ export function Dot(): React.JSX.Element {
           : unseen && task?.status === 'done'
             ? 'done'
             : 'idle'
+  // What the icon in the menu bar says (listening / working / needs you).
+  const flagsSig = `${listening}|${working && task?.status === 'working'}|${task?.status === 'needs'}|${controlling}`
+  useEffect(() => {
+    window.cove.dotState?.({
+      listening,
+      working: task?.status === 'working',
+      needsYou: task?.status === 'needs',
+      usingMac: controlling
+    })
+  }, [flagsSig]) // eslint-disable-line react-hooks/exhaustive-deps
   const taskProject = task ? projects.find((p) => p.id === task.workspaceId) : null
 
   // Left alone, it fades to an ember (dot.css): a tile nobody is using has no
@@ -462,10 +595,14 @@ export function Dot(): React.JSX.Element {
 
   return (
     <div
-      className={`dot-root ${canRest ? 'dot-restable' : ''}`}
+      className={`dot-root ${bar ? 'dot-bar' : ''} ${canRest && !bar ? 'dot-restable' : ''}`}
       style={restMs ? ({ '--dot-rest-delay': `${restMs}ms` } as CSSProperties) : undefined}
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return
+        if (speakingRef.current) {
+          window.cove.dotSpeakStop?.()
+          return
+        }
         if (picking) setPicking(false)
         else hide()
       }}
@@ -494,6 +631,35 @@ export function Dot(): React.JSX.Element {
               <span className="dot-chip-caret">{picking ? '▴' : '▾'}</span>
             </button>
           </div>
+
+          {bar && controlling && (
+            <button
+              className="dot-btn dot-control-bar"
+              onClick={() => void window.cove.computerStop()}
+            >
+              Using your Mac. Stop <kbd>⌥Esc</kbd>
+            </button>
+          )}
+          {speaking && (
+            <div className="dot-speaking" role="status">
+              <span className="dot-speaking-bars" aria-hidden>
+                <i />
+                <i />
+                <i />
+              </span>
+              Speaking
+              <button
+                className="dot-btn"
+                data-testid="dot-speak-stop"
+                onClick={() => window.cove.dotSpeakStop?.()}
+              >
+                Stop
+              </button>
+            </div>
+          )}
+          {muted && !speaking && !task && (
+            <div className="dot-quiet dot-muted">Spoken replies are muted.</div>
+          )}
 
           {picking && (
             <div className="dot-menu" role="listbox" aria-label="Projects">
@@ -788,7 +954,7 @@ export function Dot(): React.JSX.Element {
         </div>
       )}
 
-      {controlling && (
+      {controlling && !bar && (
         <button
           className="dot-tag dot-control"
           data-solid
@@ -801,29 +967,31 @@ export function Dot(): React.JSX.Element {
           <span className="dot-control-stop">Stop</span>
         </button>
       )}
-      {working && taskProject && !open && !controlling && (
+      {!bar && working && taskProject && !open && !controlling && (
         <div className="dot-tag" data-solid>
           <Mark project={taskProject} size={13} />
           {taskProject.name}
         </div>
       )}
-      {unseen && !open && <div className="dot-badge">1</div>}
+      {!bar && unseen && !open && <div className="dot-badge">1</div>}
       {/* What it is and how to call it, on hover, as in the mockup. */}
-      {!open && !working && !controlling && (
+      {!bar && !open && !working && !controlling && (
         <div className="dot-hint" aria-hidden>
           Ask Superagent{hotkey && <kbd>{hotkey}</kbd>}
         </div>
       )}
-      <button
-        className={`dot-tile dot-${state}`}
-        data-solid
-        aria-label="Superagent"
-        title={open ? 'Close' : `Ask Superagent${hotkey ? `  ${hotkey}` : ''}`}
-        // A button and nothing else: it stays in its corner, not dragged about.
-        onClick={() => (open ? hide() : show())}
-      >
-        <span className="dot-core" />
-      </button>
+      {!bar && (
+        <button
+          className={`dot-tile dot-${state}`}
+          data-solid
+          aria-label="Superagent"
+          title={open ? 'Close' : `Ask Superagent${hotkey ? `  ${hotkey}` : ''}`}
+          // A button and nothing else: it stays in its corner, not dragged about.
+          onClick={() => (open ? hide() : show())}
+        >
+          <span className="dot-core" />
+        </button>
+      )}
     </div>
   )
 }

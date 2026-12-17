@@ -11,12 +11,13 @@
  * or black to suit the menu bar. State shows in the mark itself:
  *
  *   idle       the mark
- *   working    the inner square breathes (two frames)
+ *   listening  the middle is three sound bars (the microphone is open)
+ *   working    the middle is a ring with a gap (something is being done)
  *   needs-you  a dot in the corner, set into the outline
  *   unlinked   the mark faded: the relay is not connected
  */
 
-export type TrayState = 'idle' | 'working' | 'needs-you'
+export type TrayState = 'idle' | 'listening' | 'working' | 'needs-you'
 
 export const GLYPH_SIZE = 32
 
@@ -48,7 +49,8 @@ export function trayGlyph(state: TrayState, linked: boolean, frame = 0): Buffer 
   const buf = Buffer.alloc(n * n * 4)
   // The inner square: the app icon's proportions; a breath smaller on the
   // working beat.
-  const inner = state === 'working' && frame % 2 ? 4.2 : 5.4
+  void frame // kept for callers: a still mark says "working" as well as a breathing one
+  const inner = 5.4
   const dot = state === 'needs-you' ? { x: 26, y: 6, r: 5 } : null
   const gap = 2
   const strength = linked ? 1 : 0.45
@@ -60,8 +62,28 @@ export function trayGlyph(state: TrayState, linked: boolean, frame = 0): Buffer 
       const d = roundedRectSdf(px, py, 16, 16, 13, 13, 6)
       let a = clamp01(0.5 - (Math.abs(d) - 1.2))
       // The solid square in the middle.
-      const c = roundedRectSdf(px, py, 16, 16, inner, inner, inner * 0.42)
-      a = Math.max(a, clamp01(0.5 - c))
+      if (state === 'listening') {
+        // Three upright bars of different heights, round-ended.
+        for (const [bx, half] of [
+          [11.5, 3.2],
+          [16, 6],
+          [20.5, 3.2]
+        ] as const) {
+          const bar = roundedRectSdf(px, py, bx, 16, 1.5, half, 1.5)
+          a = Math.max(a, clamp01(0.5 - bar))
+        }
+      } else if (state === 'working') {
+        // A ring with a gap at the upper right: something is being done.
+        const r = Math.hypot(px - 16, py - 16)
+        let ring = clamp01(0.5 - (Math.abs(r - 6.3) - 1.2))
+        const ang = Math.atan2(py - 16, px - 16) // 0 = right, -pi/2 = up
+        const inGap = ang > -1.35 && ang < -0.35
+        if (inGap) ring = 0
+        a = Math.max(a, ring)
+      } else {
+        const c = roundedRectSdf(px, py, 16, 16, inner, inner, inner * 0.42)
+        a = Math.max(a, clamp01(0.5 - c))
+      }
       if (dot) {
         const dd = Math.hypot(px - dot.x, py - dot.y)
         // Cut the mark away around the dot, then the dot itself.

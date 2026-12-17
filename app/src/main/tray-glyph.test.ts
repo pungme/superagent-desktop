@@ -15,11 +15,21 @@ const inked = (buf: Buffer): number => {
  */
 describe('trayGlyph', () => {
   it('draws something in every state', () => {
-    for (const state of ['idle', 'working', 'needs-you'] as const) {
+    for (const state of ['idle', 'listening', 'working', 'needs-you'] as const) {
       const g = trayGlyph(state, true)
       expect(g.length).toBe(GLYPH_SIZE * GLYPH_SIZE * 4)
       expect(inked(g)).toBeGreaterThan(80)
     }
+  })
+
+  it('listening is its own picture: bars where the middle square was', () => {
+    const idle = trayGlyph('idle', true)
+    const listening = trayGlyph('listening', true)
+    expect(listening.equals(idle)).toBe(false)
+    expect(alpha(listening, 16, 16)).toBeGreaterThan(200)
+    expect(alpha(listening, 16, 11)).toBeGreaterThan(200)
+    expect(alpha(listening, 11, 11)).toBe(0)
+    expect(trayGlyph('needs-you', true).equals(listening)).toBe(false)
   })
 
   it('is black, so macOS can tint it as a template', () => {
@@ -34,11 +44,11 @@ describe('trayGlyph', () => {
     expect(alpha(trayGlyph('idle', true), 8, 16)).toBe(0)
   })
 
-  it('breathes while working: the middle square changes size between frames', () => {
-    const a = trayGlyph('working', true, 0)
-    const b = trayGlyph('working', true, 1)
-    expect(a.equals(b)).toBe(false)
-    expect(alpha(a, 11, 16)).toBeGreaterThan(alpha(b, 11, 16))
+  it('working is a ring with a gap: clear in the middle, ink on the ring', () => {
+    const w = trayGlyph('working', true)
+    expect(alpha(w, 16, 16)).toBe(0)
+    expect(alpha(w, 10, 16)).toBeGreaterThan(150)
+    expect(w.equals(trayGlyph('idle', true))).toBe(false)
   })
 
   it('shows a dot in the corner only when a chat needs you', () => {
@@ -51,5 +61,13 @@ describe('trayGlyph', () => {
     expect(alpha(trayGlyph('idle', false), 3, 16)).toBeLessThan(
       alpha(trayGlyph('idle', true), 3, 16)
     )
+  })
+})
+
+describe('the four menu-bar states look different', () => {
+  it('no two states draw the same pixels', () => {
+    const states = ['idle', 'listening', 'working', 'needs-you'] as const
+    const pics = states.map((s) => trayGlyph(s, true).toString('hex'))
+    expect(new Set(pics).size).toBe(4)
   })
 })

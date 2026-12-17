@@ -2,6 +2,7 @@ import { askToOpen } from './open-request'
 import { linkDot } from './dot-link'
 import { bringAppForward } from './app-hotkey'
 import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import { EventEmitter } from 'events'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
@@ -19,10 +20,19 @@ import { logBus } from './companion/log'
 import { askFromDot, stopFromDot } from './companion/rpc'
 import { resolveGate } from './hooks'
 import { dotProjects } from './dot-projects'
-import { glanceForDot } from './computer-use'
+import { computerUseEnabled, glanceForDot } from './computer-use'
 import { dotBounds, DOT_H as H, DOT_W as W, pointOnDot } from './dot-bounds'
 import { QUIET, showInactiveForReal } from './quiet'
 import { healthLog } from './health'
+import { floatWanted, migrateDotSettings, panelBounds } from '../shared/dot-bar'
+import {
+  isSpeaking,
+  setSpokenRepliesMuted,
+  speak,
+  speech,
+  spokenRepliesMuted,
+  stopSpeaking
+} from './dot-speak'
 import {
   dotHotkeyFrom,
   NO_DOT_HOTKEY,
@@ -47,6 +57,38 @@ import {
  */
 
 const ENABLED_KEY = 'dot.enabled'
+const FLOAT_KEY = 'dot.float'
+
+/**
+ * The menu-bar panel: the Dot's page in a window of its own, dropped under the
+ * icon (main/tray.ts). The corner tile (`win`) is now the optional "also float
+ * on screen"; both are the Dot's windows to everything that counts windows.
+ */
+let barWin: BrowserWindow | null = null
+const BAR_W = 380
+const BAR_H = 560
+/** Something about the Dot changed that the menu-bar icon shows. */
+export const dotBus = new EventEmitter()
+
+/** What each Dot window's page says it is doing (by window id), for the icon. */
+const flags = new Map<
+  number,
+  { listening: boolean; working: boolean; needsYou: boolean; usingMac: boolean }
+>()
+export function dotFlags(): {
+  listening: boolean
+  working: boolean
+  needsYou: boolean
+  usingMac: boolean
+} {
+  const all = [...flags.values()]
+  return {
+    listening: all.some((f) => f.listening),
+    working: all.some((f) => f.working),
+    needsYou: all.some((f) => f.needsYou),
+    usingMac: all.some((f) => f.usingMac)
+  }
+}
 
 let win: BrowserWindow | null = null
 /** Chats the dot started: only their events are passed on to it. */
@@ -69,7 +111,7 @@ export function dotOwns(chatId: string | null | undefined): boolean {
  * it is, which from the dot is out of the way.
  */
 export function switchDotProject(workspaceId: string): boolean {
-  if (!win || win.isDestroyed()) return false
+  if (dotWindows().length === 0) return false
   if (!dotProjects().some((p) => p.id === workspaceId)) return false
   send('dot:switch-project', workspaceId)
   return true
@@ -84,10 +126,11 @@ export function switchDotProject(workspaceId: string): boolean {
 let curtains = 0
 const CURTAIN_MS = 120
 export async function outOfShot<T>(take: () => Promise<T>): Promise<T> {
-  if (!win || win.isDestroyed() || !win.isVisible()) return take()
+  const shown = dotWindows().filter((w) => w.isVisible())
+  if (shown.length === 0) return take()
   curtains += 1
   if (curtains === 1) {
-    win.setContentProtection(true)
+    for (const w of shown) w.setContentProtection(true)
     // The window server takes a moment to leave it out.
     await new Promise((r) => setTimeout(r, CURTAIN_MS))
   }
@@ -95,25 +138,33 @@ export async function outOfShot<T>(take: () => Promise<T>): Promise<T> {
     return await take()
   } finally {
     curtains -= 1
-    if (curtains === 0 && win && !win.isDestroyed()) win.setContentProtection(false)
+    if (curtains === 0) for (const w of dotWindows()) w.setContentProtection(false)
   }
 }
 
+/** The Dot's windows that exist: the corner tile and the menu-bar panel. */
+function dotWindows(): BrowserWindow[] {
+  return [win, barWin].filter((w): w is BrowserWindow => !!w && !w.isDestroyed())
+}
+
 /**
- * The dot's window number, to leave it out of the live stream's frames as
- * `outOfShot` leaves it out of a capture (computer use's T3 stream). Empty when
- * there is no dot.
+ * The Dot's window numbers (corner tile and menu-bar panel), to leave them out
+ * of the live screen stream's frames as `outOfShot` leaves them out of a
+ * capture. Empty when there are none.
  */
 export function dotWindowNumbers(): number[] {
-  if (!win || win.isDestroyed()) return []
-  // "window:<CGWindowID>:0"
-  const id = Number(win.getMediaSourceId().split(':')[1])
-  return Number.isFinite(id) && id > 0 ? [id] : []
+  const out: number[] = []
+  for (const w of dotWindows()) {
+    // "window:<CGWindowID>:0"
+    const id = Number(w.getMediaSourceId().split(':')[1])
+    if (Number.isFinite(id) && id > 0) out.push(id)
+  }
+  return out
 }
 
 /** One of the app's own windows, as against the dot: the window in question. */
 function appWindow(w: BrowserWindow | null | undefined): w is BrowserWindow {
-  return !!w && w !== win && !w.isDestroyed()
+  return !!w && w !== win && w !== barWin && !w.isDestroyed()
 }
 
 /** Whether one of the app's own windows is in front right now. */
@@ -139,7 +190,8 @@ function appInFront(front: boolean): void {
   if (front) {
     // The panel, if open, closes with it: a question half-typed into a hidden
     // window would be a surprise when the tile comes back.
-    send('dot:away')
+    // Only the corner tile steps aside: the menu-bar panel is opened on purpose, with the app in front or not.
+    win.webContents.send('dot:away')
     win.hide()
   } else reveal()
 }
@@ -153,6 +205,13 @@ export function dotEnabled(): boolean {
   const v = kvGet(ENABLED_KEY)
   if (v === '1') return true
   return v !== '0' && process.env.COVE_E2E_DOT === '1'
+}
+
+/** "Also float on screen": the corner tile, for anyone who had the floating Dot. */
+export function dotFloats(): boolean {
+  const v = kvGet(FLOAT_KEY)
+  // A test about the corner tile has it from the start.
+  return floatWanted(dotEnabled(), v == null && process.env.COVE_E2E_DOT === '1' ? '1' : v)
 }
 
 /**
@@ -189,7 +248,7 @@ function follow(): void {
 }
 
 function send(channel: string, payload?: unknown): void {
-  if (win && !win.isDestroyed()) win.webContents.send(channel, payload)
+  for (const w of dotWindows()) w.webContents.send(channel, payload)
 }
 
 /** The panel is open: its whole window can hold buttons, an Allow among them. */
@@ -201,15 +260,21 @@ let panelOpen = false
  * so that an agent never clicks Superagent's own controls.
  */
 export function dotCovers(x: number, y: number): boolean {
+  // The menu-bar panel: its whole window, while it is up.
+  if (barWin && !barWin.isDestroyed() && barWin.isVisible()) {
+    const b = barWin.getBounds()
+    if (x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height) return true
+  }
   if (!win || win.isDestroyed() || !win.isVisible()) return false
   return pointOnDot(win.getBounds(), panelOpen, x, y)
 }
 
 export function isDotWindow(w: BrowserWindow | null | undefined): boolean {
-  return !!w && w === win
+  return !!w && (w === win || w === barWin)
 }
 
 function createDot(): void {
+  if (!dotFloats()) return
   healthLog(
     `dot window created (setting ${kvGet(ENABLED_KEY) ?? 'unset'}, ${new Error().stack?.split('\n')[2]?.trim() ?? ''})`
   )
@@ -269,6 +334,153 @@ export function refloatDot(): boolean {
   return true
 }
 
+/** The menu-bar panel's window, made once and kept hidden between uses. */
+function createBar(): BrowserWindow {
+  if (barWin && !barWin.isDestroyed()) return barWin
+  const w = new BrowserWindow({
+    width: BAR_W,
+    height: BAR_H,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    type: 'panel',
+    alwaysOnTop: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  barWin = w
+  w.setAlwaysOnTop(true, 'pop-up-menu')
+  w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  // See-through and click-through until the page says it is over the panel.
+  w.setIgnoreMouseEvents(true, { forward: true })
+  if (is.dev && process.env['ELECTRON_RENDERER_URL'])
+    void w.loadURL(`${process.env['ELECTRON_RENDERER_URL']}#dot-bar`)
+  else void w.loadFile(join(__dirname, '../renderer/index.html'), { hash: 'dot-bar' })
+  // Like any menu-bar panel: a click elsewhere puts it away (not while it is
+  // being held for hold-to-talk, nor while a test keeps it up).
+  w.on('blur', () => {
+    if (holding || process.env.COVE_E2E_KEEP_BAR === '1') return
+    closeBarPanel()
+  })
+  w.on('closed', () => {
+    flags.delete(w.id)
+    if (barWin === w) barWin = null
+    barOpen = false
+    dotBus.emit('changed')
+  })
+  return w
+}
+
+let holding = false
+let barHiddenAt = 0
+
+/** Open as far as the Dot is concerned. A hidden test run never shows the window, but the panel is still "open". */
+let barOpen = false
+export function barPanelOpen(): boolean {
+  return barOpen && !!barWin && !barWin.isDestroyed()
+}
+
+/** Put the panel under the icon (its bounds), and tell its page to open. */
+export function openBarPanel(icon: Electron.Rectangle, focus = true): void {
+  const w = createBar()
+  const area = screen.getDisplayMatching(icon).workArea
+  w.setBounds(panelBounds(icon, { width: BAR_W, height: BAR_H }, area))
+  const show = (): void => {
+    if (!w.isDestroyed()) {
+      barOpen = true
+      dotBus.emit('changed')
+      if (focus && !QUIET) w.show()
+      else if (!QUIET) w.showInactive()
+      else if (process.env.COVE_E2E_SHOW_DOT === '1') showInactiveForReal.call(w)
+      if (focus && !QUIET) w.focus()
+      w.webContents.send('dot:bar-shown')
+    }
+  }
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', show)
+  else show()
+}
+
+export function closeBarPanel(): void {
+  if (!barWin || barWin.isDestroyed() || !barOpen) return
+  barOpen = false
+  barHiddenAt = Date.now()
+  barWin.webContents.send('dot:bar-hidden')
+  barWin.hide()
+  dotBus.emit('changed')
+}
+
+/** A click on the icon: opens the panel, or puts it away. A click that only ended a blur does not reopen it. */
+export function toggleBarPanel(icon: Electron.Rectangle): void {
+  if (barPanelOpen()) return closeBarPanel()
+  if (Date.now() - barHiddenAt < 250) return
+  openBarPanel(icon)
+}
+
+/** Hold-to-talk on the icon: the panel opens listening (never taking the keyboard) while the press lasts... */
+export function holdTalkStart(icon: Electron.Rectangle): void {
+  holding = true
+  if (isSpeaking()) stopSpeaking()
+  openBarPanel(icon, false)
+  const go = (): void => {
+    if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', true)
+  }
+  if (barWin?.webContents.isLoading())
+    barWin.webContents.once('did-finish-load', () => setTimeout(go, 60))
+  else setTimeout(go, 60)
+}
+
+/** ...and its release sends what was said. */
+export function holdTalkEnd(): void {
+  if (!holding) return
+  holding = false
+  if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', false)
+}
+
+export function dotSpeaking(): boolean {
+  return isSpeaking()
+}
+
+function destroyBar(): void {
+  const w = barWin
+  barWin = null
+  barOpen = false
+  holding = false
+  try {
+    if (w && !w.isDestroyed()) w.destroy()
+  } catch (e) {
+    console.error('[dot] bar destroy failed', e)
+  }
+}
+
+/** The window that takes the summon and talk shortcuts: the corner tile if it floats, else the menu-bar panel. */
+function shortcutTarget(): 'float' | 'bar' {
+  return dotFloats() ? 'float' : 'bar'
+}
+
+/** Where the menu-bar icon is, for a shortcut: set by tray.ts. */
+let iconBoundsNow: () => Electron.Rectangle | null = () => null
+export function setIconBoundsProbe(f: () => Electron.Rectangle | null): void {
+  iconBoundsNow = f
+}
+function barFromShortcut(): boolean {
+  const b = iconBoundsNow()
+  if (!b) return false
+  openBarPanel(b)
+  return true
+}
+
 function destroyDot(): void {
   // The reference goes first: a destroy that throws must not leave a window
   // the rest of this module still thinks is the dot, showing it again.
@@ -306,11 +518,16 @@ function registerHotkey(): void {
   if (!dotEnabled() || want === NO_DOT_HOTKEY) return
   try {
     hotkeyOk = globalShortcut.register(want, () => {
+      if (shortcutTarget() === 'bar') {
+        const b = iconBoundsNow()
+        if (b) toggleBarPanel(b)
+        return
+      }
       if (!win || win.isDestroyed()) createDot()
       else if (!panelOpen) place()
       win?.show()
       win?.focus()
-      send('dot:summon')
+      win?.webContents.send('dot:summon')
     })
   } catch {
     hotkeyOk = false
@@ -335,10 +552,18 @@ function registerTalkHotkey(): void {
   if (!dotEnabled() || want === NO_DOT_HOTKEY) return
   try {
     talkOk = globalShortcut.register(want, () => {
+      if (shortcutTarget() === 'bar') {
+        if (!barPanelOpen() && !barFromShortcut()) return
+        const w = barWin
+        // The page is told once it is up; a press on an open panel goes straight through.
+        if (w && !w.isDestroyed())
+          setTimeout(() => w.webContents.send('dot:talk'), barPanelOpen() ? 0 : 120)
+        return
+      }
       if (!win || win.isDestroyed()) createDot()
       win?.show()
       win?.focus()
-      send('dot:talk')
+      win?.webContents.send('dot:talk')
     })
   } catch {
     talkOk = false
@@ -368,12 +593,25 @@ export function setDotEnabled(on: boolean, by = 'main'): boolean {
   healthLog(`dot ${on ? 'on' : 'off'} by ${by} (was ${kvGet(ENABLED_KEY) ?? 'unset'})`)
   kvSet(ENABLED_KEY, on ? '1' : '0')
   if (on) createDot()
-  else destroyDot()
+  else {
+    destroyDot()
+    destroyBar()
+  }
   registerHotkey()
   registerTalkHotkey()
   broadcastToWindows('dot:enabled', on)
   broadcastToWindows('dot:hotkey', dotHotkey())
+  dotBus.emit('changed')
   return on
+}
+
+/** "Also float on screen": the corner tile, on top of the menu-bar Dot. */
+export function setDotFloat(on: boolean): boolean {
+  kvSet(FLOAT_KEY, on ? '1' : '0')
+  if (on) createDot()
+  else destroyDot()
+  broadcastToWindows('dot:float', dotFloats())
+  return dotFloats()
 }
 
 export function registerDot(): void {
@@ -405,7 +643,7 @@ export function registerDot(): void {
     // Off means no dot, whatever put one up: a window still here with the
     // setting off (the user turned it off and it was back) is taken down,
     // not reasoned about.
-    if (!dotEnabled()) {
+    if (!dotEnabled() || !dotFloats()) {
       console.error('[dot] a dot window with the setting off; taking it down')
       destroyDot()
       return
@@ -420,6 +658,7 @@ export function registerDot(): void {
     (globalThis as { dotOwn?: (id: string) => void }).dotOwn = (id) => {
       watched.add(id)
     }
+  if (process.env.COVE_E2E_DOT === '1') (globalThis as { dotNumbers?: () => number[] }).dotNumbers = dotWindowNumbers
   ipcMain.handle('dot:enabled', () => dotEnabled())
   ipcMain.handle('dot:set-enabled', (e, on: boolean) =>
     setDotEnabled(!!on, `window ${e.sender.id} ${e.sender.getURL().split('/').pop() ?? ''}`)
@@ -433,12 +672,19 @@ export function registerDot(): void {
   ipcMain.handle('dot:set-hotkey', (_e, accelerator: string) => setDotHotkey(String(accelerator)))
 
   /** The page is solid under the pointer (true) or see-through (false). */
-  ipcMain.on('dot:solid', (_e, solid: boolean) => {
-    if (!win || win.isDestroyed()) return
-    win.setIgnoreMouseEvents(!solid, { forward: true })
+  ipcMain.on('dot:solid', (e, solid: boolean) => {
+    const w = BrowserWindow.fromWebContents(e.sender)
+    if (!w || w.isDestroyed() || !isDotWindow(w)) return
+    w.setIgnoreMouseEvents(!solid, { forward: true })
   })
   /** The panel opened and wants the keyboard; closed, it gives it back. */
-  ipcMain.on('dot:focus', (_e, want: boolean) => {
+  ipcMain.on('dot:focus', (e, want: boolean) => {
+    const from = BrowserWindow.fromWebContents(e.sender)
+    // The menu-bar panel is its own window: closing the panel puts it away.
+    if (from && from === barWin) {
+      if (!want) closeBarPanel()
+      return
+    }
     panelOpen = !!want
     if (!win || win.isDestroyed()) return
     if (want) {
@@ -446,6 +692,41 @@ export function registerDot(): void {
       win.focus()
     } else win.blur()
   })
+  /** What a Dot page is doing, for the menu-bar icon. */
+  ipcMain.on(
+    'dot:state',
+    (e, f: { listening?: boolean; working?: boolean; needsYou?: boolean; usingMac?: boolean }) => {
+      const w = BrowserWindow.fromWebContents(e.sender)
+      if (!w || !isDotWindow(w)) return
+      flags.set(w.id, {
+        listening: !!f?.listening,
+        working: !!f?.working,
+        needsYou: !!f?.needsYou,
+        usingMac: !!f?.usingMac
+      })
+      dotBus.emit('changed')
+    }
+  )
+  // Spoken replies (main/dot-speak.ts, rules in shared/speak.ts). The page
+  // decides (the request was spoken, not muted); main speaks and tells every
+  // Dot page when it starts and stops, so the microphone is paused meanwhile.
+  speech.on('speaking', (on: boolean) => {
+    send('dot:speaking', on)
+    dotBus.emit('changed')
+  })
+  speech.on('muted', (m: boolean) => send('dot:muted', m))
+  ipcMain.handle('dot:speak', (_e, answer: string) => speak(String(answer ?? '')))
+  ipcMain.handle('dot:speaking', () => isSpeaking())
+  ipcMain.on('dot:speak-stop', () => void stopSpeaking())
+  ipcMain.handle('dot:muted', () => spokenRepliesMuted())
+  ipcMain.handle('dot:set-muted', (_e, m: boolean) => {
+    setSpokenRepliesMuted(!!m)
+    return spokenRepliesMuted()
+  })
+  // The page asks on mount: it may have loaded after the panel was told to open.
+  ipcMain.handle('dot:bar-open', () => barPanelOpen())
+  ipcMain.handle('dot:float', () => dotFloats())
+  ipcMain.handle('dot:set-float', (_e, on: boolean) => setDotFloat(!!on))
   /** A request: a new chat in the chosen project, sent like a phone sends one. */
   ipcMain.handle('dot:ask', async (_e, workspaceId: string, text: string, into?: string) => {
     const said = String(text ?? '').trim()
@@ -514,6 +795,10 @@ export function registerDot(): void {
   const wanted = process.env.COVE_USER_DATA ? process.env.COVE_E2E_DOT === '1' : true
   if (!wanted) return
   void app.whenReady().then(() => {
+    // The two old switches (the floating Dot, Computer use) are one: carry
+    // over what each person had on, once (shared/dot-bar.ts).
+    const carried = migrateDotSettings(kvGet, computerUseEnabled())
+    for (const [k, v] of Object.entries(carried)) kvSet(k, v)
     if (dotEnabled()) createDot()
     registerHotkey()
     registerTalkHotkey()
@@ -524,6 +809,7 @@ export function registerDot(): void {
     screen.on('display-metrics-changed', place)
   })
   app.on('will-quit', () => {
+    stopSpeaking()
     if (held) globalShortcut.unregister(held)
     if (talkHeld) globalShortcut.unregister(talkHeld)
   })

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, Tray, nativeImage } from 'electron'
+import { app, BrowserWindow, Menu, Tray, nativeImage, screen } from 'electron'
 import { hookBus } from './hooks'
 import { GLYPH_SIZE, trayGlyph, type TrayState } from './tray-glyph'
 import { workspaceStatuses } from './companion/status'
@@ -17,6 +17,20 @@ import { isChatActive } from './companion/reaper'
 import { dotProjects } from './dot-projects'
 import { askToOpen } from './open-request'
 import { bringAppForward } from './app-hotkey'
+import {
+  closeBarPanel,
+  dotBus,
+  dotEnabled,
+  dotFlags,
+  holdTalkEnd,
+  holdTalkStart,
+  setIconBoundsProbe,
+  toggleBarPanel
+} from './dot'
+import { computerUseEnabled, setComputerUseOn, stopComputerUse } from './computer-use'
+import { isSpeaking, setSpokenRepliesMuted, spokenRepliesMuted, stopSpeaking } from './dot-speak'
+import { barState, HOLD_MS, pressKind } from '../shared/dot-bar'
+import { clickWhileSpeaking } from '../shared/speak'
 
 /**
  * A menu-bar presence for when a phone is watching this Mac. Closing the
@@ -47,9 +61,14 @@ function icon(state: TrayState, linked: boolean, frame = 0): Electron.NativeImag
  */
 function currentState(): TrayState {
   const statuses = [...workspaceStatuses().values()]
-  if (statuses.includes('needs-you')) return 'needs-you'
-  if (statuses.includes('working')) return 'working'
-  return listAllChats().some((c) => isChatActive(c.id)) ? 'working' : 'idle'
+  const f = dotFlags()
+  return barState({
+    needsYou: statuses.includes('needs-you') || f.needsYou,
+    listening: f.listening,
+    working:
+      statuses.includes('working') || f.working || listAllChats().some((c) => isChatActive(c.id)),
+    usingMac: f.usingMac
+  })
 }
 
 let shown = ''
@@ -212,55 +231,182 @@ const short = (t: string): string => {
   return one.length > 44 ? `${one.slice(0, 43)}…` : one
 }
 
-function rebuild(): void {
-  if (!tray) return
+/** The Dot's own items at the top of the right-click menu. */
+function dotItems(): Electron.MenuItemConstructorOptions[] {
+  if (!dotEnabled()) return []
+  const mac = computerUseEnabled()
+  return [
+    {
+      label: 'Let the Dot use this Mac',
+      type: 'checkbox',
+      checked: mac,
+      click: () => {
+        // Off is one click. On walks Screen Recording, Accessibility and the
+        // check in Settings, in place, so it is never a switch that does nothing.
+        if (mac) setComputerUseOn(false)
+        else {
+          showWindow()
+          broadcastToWindows('menu:settings:dot')
+        }
+        refreshTray()
+      }
+    },
+    {
+      label: 'Mute spoken replies',
+      type: 'checkbox',
+      checked: spokenRepliesMuted(),
+      click: (item) => setSpokenRepliesMuted(item.checked)
+    },
+    {
+      label: 'Stop',
+      click: () => {
+        stopSpeaking()
+        stopComputerUse()
+        broadcastDot('dot:stop-all')
+      }
+    },
+    {
+      label: 'Settings…',
+      click: () => {
+        showWindow()
+        broadcastToWindows('menu:settings:dot')
+      }
+    },
+    { type: 'separator' }
+  ]
+}
+
+function broadcastDot(channel: string): void {
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send(channel)
+}
+
+function menuTemplate(): Electron.MenuItemConstructorOptions[] {
   const s = companionState()
   const linked = s.relay.state === 'connected'
-  paint()
   const phones = s.devices.length
+  return [
+    ...dotItems(),
+    // How the phone link stands, the way macOS shows a connection: a
+    // coloured dot and a line under it, not a greyed-out sentence.
+    {
+      label: linked ? 'Connected to your phone' : 'Not connected',
+      sublabel: linked
+        ? `${phones} phone${phones === 1 ? '' : 's'} paired`
+        : `Relay: ${s.relay.state}`,
+      icon: statusDot(linked ? GREEN : s.relay.state === 'connecting' ? AMBER : GREY),
+      enabled: false
+    },
+    { type: 'separator' },
+    ...chatItems(),
+    { label: 'Open Superagent', click: showWindow },
+    {
+      label: 'Pair a phone…',
+      click: () => {
+        showWindow()
+        broadcastToWindows('menu:settings')
+      }
+    },
+    { type: 'separator' },
+    { label: 'Quit Superagent', role: 'quit' }
+  ]
+}
+
+function rebuild(): void {
+  if (!tray) return
+  const linked = companionState().relay.state === 'connected'
+  paint()
   tray.setToolTip(
-    `Superagent — ${linked ? 'reachable by your phone' : 'not connected to the relay'}`
+    dotEnabled()
+      ? 'Superagent — click to ask, hold to talk'
+      : `Superagent — ${linked ? 'reachable by your phone' : 'not connected to the relay'}`
   )
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      // How the phone link stands, the way macOS shows a connection: a
-      // coloured dot and a line under it, not a greyed-out sentence.
-      {
-        label: linked ? 'Connected to your phone' : 'Not connected',
-        sublabel: linked
-          ? `${phones} phone${phones === 1 ? '' : 's'} paired`
-          : `Relay: ${s.relay.state}`,
-        icon: statusDot(linked ? GREEN : s.relay.state === 'connecting' ? AMBER : GREY),
-        enabled: false
-      },
-      { type: 'separator' },
-      ...chatItems(),
-      { label: 'Open Superagent', click: showWindow },
-      {
-        label: 'Pair a phone…',
-        click: () => {
-          showWindow()
-          broadcastToWindows('menu', 'settings:phone')
-        }
-      },
-      { type: 'separator' },
-      { label: 'Quit Superagent', role: 'quit' }
-    ])
-  )
+}
+
+/** The menu, as of now: read when it is asked for, not when the pointer passes. */
+function popMenu(): void {
+  if (!tray) return
+  tray.popUpContextMenu(Menu.buildFromTemplate(menuTemplate()))
 }
 
 let beat: ReturnType<typeof setInterval> | null = null
 
+/** A press that went down on the icon, for hold-to-talk. */
+let pressedAt = 0
+let holdTimer: ReturnType<typeof setTimeout> | null = null
+let holding = false
+
+function iconBounds(): Electron.Rectangle | null {
+  if (!tray) return null
+  const b = tray.getBounds()
+  if (b.width > 0 && b.height > 0) return b
+  // A hidden run (or a display that will not say): the right end of the menu bar.
+  const a = screen.getPrimaryDisplay().workArea
+  return { x: a.x + a.width - 120, y: a.y - 24, width: 24, height: 24 }
+}
+
+function wireTray(t: Tray): void {
+  setIconBoundsProbe(iconBounds)
+  // Click: with the Dot on, its panel under the icon; otherwise the menu, as before.
+  t.on('click', () => {
+    if (holding) return
+    if (!dotEnabled()) return popMenu()
+    if (clickWhileSpeaking(isSpeaking()) === 'cut-off') {
+      stopSpeaking()
+      return
+    }
+    const b = iconBounds()
+    if (b) toggleBarPanel(b)
+  })
+  t.on('right-click', () => {
+    closeBarPanel()
+    popMenu()
+  })
+  // Hold to talk: press and hold on the icon talks, release sends.
+  t.on('mouse-down', () => {
+    if (!dotEnabled()) return
+    pressedAt = Date.now()
+    if (holdTimer) clearTimeout(holdTimer)
+    holdTimer = setTimeout(() => {
+      holdTimer = null
+      const b = iconBounds()
+      if (!b || !pressedAt) return
+      holding = true
+      holdTalkStart(b)
+    }, HOLD_MS)
+  })
+  t.on('mouse-up', () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer)
+      holdTimer = null
+    }
+    const kind = pressedAt ? pressKind(Date.now() - pressedAt) : 'click'
+    pressedAt = 0
+    if (holding && kind === 'hold') {
+      holdTalkEnd()
+      // The click that follows the release is not a click.
+      setTimeout(() => (holding = false), 80)
+    } else holding = false
+  })
+  t.on('mouse-enter', rebuild)
+  // A test drives the icon through these (never in a packaged app).
+  if (process.env.COVE_E2E_DOT === '1' && process.env.COVE_USER_DATA)
+    (globalThis as { trayTest?: unknown }).trayTest = {
+      emit: (ev: string) => t.emit(ev),
+      state: () => shown,
+      menu: () => menuTemplate().map((i) => ({ label: i.label, type: i.type, checked: i.checked }))
+    }
+}
+
 /** Show the tray while at least one phone is paired; hide it otherwise. */
 export function syncTray(): void {
-  const want = listDevices().length > 0
+  // A phone paired, or the Dot on (the Dot lives here now). A test run keeps
+  // to its own windows unless the test is about the Dot.
+  const quietTest = !!process.env.COVE_USER_DATA && process.env.COVE_E2E_DOT !== '1'
+  const want = listDevices().length > 0 || (dotEnabled() && !quietTest)
   if (want && !tray) {
     shown = ''
     tray = new Tray(icon('idle', false))
-    tray.on('click', showWindow)
-    // What is working changes all the time: read it again as the pointer
-    // arrives, so the menu that opens is the one true now.
-    tray.on('mouse-enter', rebuild)
+    wireTray(tray)
   } else if (!want && tray) {
     tray.destroy()
     tray = null
@@ -280,6 +426,9 @@ export function startTray(): void {
   hookBus.on('event', (e: { status?: TrayState }) => {
     if (e.status) rebuild()
   })
+  // The Dot switched on or off, or what it is doing changed (listening,
+  // speaking): the icon follows at once.
+  dotBus.on('changed', () => syncTray())
 }
 
 export function refreshTray(): void {

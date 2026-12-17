@@ -551,7 +551,7 @@ test('the shortcut can be changed, and Settings says when another app has it', a
   expect(await registered('Alt+Space')).toBe(true)
   if (process.env.SHOT)
     await main
-      .locator('.settings-row', { hasText: 'Show Superagent as a floating dot' })
+      .locator('.settings-row', { hasText: 'The Dot in the menu bar' })
       .locator('xpath=..')
       .screenshot({ path: '/tmp/sa-dot-settings.png' })
 })
@@ -652,15 +652,16 @@ test('computer use is off until turned on, and shows which permissions it still 
   await main.reload()
   await main.waitForSelector('.sidebar', { timeout: 20_000 })
   await main.click('.sidebar-settings[title="Settings"]')
-  const row = main.locator('.settings-row', { hasText: 'Let agents use this Mac' })
+  const row = main.locator('.settings-row', { hasText: 'Let the Dot use this Mac' })
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()
+  console.log('DBGROWS', JSON.stringify(await main.locator('.settings-row', { hasText: /^Screen Recording/ }).allInnerTexts()))
   // Nothing about permissions until it is wanted.
-  await expect(main.locator('.settings-row', { hasText: 'Screen Recording' })).toHaveCount(0)
+  await expect(main.locator('.settings-row', { hasText: /^Screen Recording/ })).toHaveCount(0)
 
   await row.locator('.switch').click()
   await expect(row.locator('input[type="checkbox"]')).toBeChecked()
-  const screenRow = main.locator('.settings-row', { hasText: 'Screen Recording' })
-  const accessRow = main.locator('.settings-row', { hasText: 'Accessibility' })
+  const screenRow = main.locator('.settings-row', { hasText: /^Screen Recording/ })
+  const accessRow = main.locator('.settings-row', { hasText: /^Accessibility/ })
   await expect(accessRow).toContainText('Granted')
   await expect(screenRow).toContainText('Not granted yet')
   if (process.env.SHOT)
@@ -869,7 +870,7 @@ test('Settings shows what agents have done with the Mac', async () => {
 test('it can be turned off in Settings, and back on', async () => {
   if ((await main.locator('.settings-row').count()) === 0)
     await main.click('.sidebar-settings[title="Settings"]')
-  const row = main.locator('.settings-row', { hasText: 'Show Superagent as a floating dot' })
+  const row = main.locator('.settings-row', { hasText: 'The Dot in the menu bar' })
   await expect(row.locator('input[type="checkbox"]')).toBeChecked()
   await row.locator('.switch').click()
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()

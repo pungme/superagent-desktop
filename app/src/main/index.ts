@@ -938,7 +938,8 @@ app.whenReady().then(async () => {
   startSimWatch()
   // Menu-bar presence while a phone is paired; follows pairing/relay changes.
   // Quiet tests leave the menu bar alone too.
-  if (!QUIET) startTray()
+  // A hidden run has no menu-bar icon, except one that is about the Dot's icon.
+  if (!QUIET || process.env.COVE_E2E_DOT === '1') startTray()
   companionBus.on('state', refreshTray)
 
   // Which Superagent this is. Worth surfacing now that builds auto-update in the

@@ -84,7 +84,8 @@ void hydrateStorage().then(async () => {
 
   // The dot is a second window on the same page (main/dot.ts): a tile and its
   // panel, not the app. None of the app's own start-up applies to it.
-  if (location.hash === '#dot') {
+  if (location.hash === '#dot' || location.hash === '#dot-bar') {
+    const bar = location.hash === '#dot-bar'
     document.documentElement.classList.add('dot-window')
     // Always the dark palette: its panel is dark whatever the app is set to,
     // and an answer drawn with the light theme's ink on it could not be read.
@@ -94,7 +95,7 @@ void hydrateStorage().then(async () => {
     const { Dot } = await import('./dot/Dot')
     createRoot(document.getElementById('root')!).render(
       <StrictMode>
-        <Dot />
+        <Dot bar={bar} />
       </StrictMode>
     )
     return

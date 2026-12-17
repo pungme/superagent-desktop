@@ -130,6 +130,14 @@ export function enableComputerUse(): void {
   broadcastToWindows('computer:changed')
 }
 
+/** The one place the switch is changed (Settings, the menu bar's right-click menu). */
+export function setComputerUseOn(on: boolean): void {
+  enabledNow = on
+  settingSet(KEY, on ? '1' : '0')
+  if (!on) stopComputerUse()
+  broadcastToWindows('computer:changed')
+}
+
 export function computerUseEnabled(): boolean {
   if (enabledNow === null) {
     const v = settingGet(KEY)
@@ -2836,9 +2844,7 @@ export function registerComputerUseIpc(): void {
     return computerStatus()
   })
   ipcMain.handle('computer:set-enabled', (_e, on: boolean) => {
-    enabledNow = !!on
-    settingSet(KEY, on ? '1' : '0')
-    if (!on) stopComputerUse()
+    setComputerUseOn(!!on)
     return computerStatus()
   })
   /** Ask macOS for a permission, which shows its own prompt the first time. */

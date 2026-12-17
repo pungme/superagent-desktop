@@ -282,7 +282,12 @@ function AgentFence({ end = false }: { end?: boolean }): React.JSX.Element {
 }
 
 /** Settings pages an agent never works in: sign-ins, the phone's remote control, connections. */
-const AGENT_OPEN_SECTIONS: ReadonlySet<string> = new Set(['general', 'keyboard', 'statistics', 'about'])
+const AGENT_OPEN_SECTIONS: ReadonlySet<string> = new Set([
+  'general',
+  'keyboard',
+  'statistics',
+  'about'
+])
 const AGENT_SEALED_SECTIONS = { has: (id: string): boolean => !AGENT_OPEN_SECTIONS.has(id) }
 
 function GroupLabel({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -1879,6 +1884,23 @@ export function Settings({
     setDotOn(on)
     setDotOn(await window.cove.setDotEnabled(on))
   }
+  // Opened from the menu bar's right-click menu: land on this group.
+  const dotGroupRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const go = (): void => {
+      if (sessionStorage.getItem('cove.settingsScrollTo') !== 'dot') return
+      dotGroupRef.current?.scrollIntoView({ block: 'start' })
+    }
+    go()
+    const timers = [150, 500, 1000].map((ms) => setTimeout(go, ms))
+    const on = (): void => go()
+    window.addEventListener('cove:settings-scroll', on)
+    return () => {
+      timers.forEach(clearTimeout)
+      window.removeEventListener('cove:settings-scroll', on)
+      sessionStorage.removeItem('cove.settingsScrollTo')
+    }
+  }, [])
   // Computer use (main/computer-use.ts): off unless turned on, and then it
   // needs two permissions only macOS can give.
   const [computer, setComputer] = useState<ComputerStatus>({
@@ -1920,11 +1942,51 @@ export function Settings({
     setComputerCheck(await window.cove.computerCheck())
     setComputerChecking(false)
   }
+  // Both permissions granted and never checked: do the check in place, so
+  // the walk ends on "it works" (or what is missing) without another click.
+  useEffect(() => {
+    if (!computer.enabled || !computer.screen || !computer.accessibility) return
+    if (computerCheck || computerChecking) return
+    void checkComputer()
+  }, [computer.enabled, computer.screen, computer.accessibility]) // eslint-disable-line react-hooks/exhaustive-deps
   const grantComputer = async (which: 'screen' | 'accessibility'): Promise<void> => {
     // macOS's own prompt the first time; its settings page in any case, since
     // after a refusal the prompt never comes back.
     setComputer(await window.cove.computerRequest(which))
     await window.cove.computerOpenSettings(which)
+  }
+  // "Also float on screen" and the spoken-replies mute (main/dot.ts, main/dot-speak.ts).
+  const [dotFloat, setDotFloatOn] = useState(false)
+  const [dotMuted, setDotMutedOn] = useState(false)
+  useEffect(() => {
+    void window.cove.dotFloat?.().then(setDotFloatOn)
+    void window.cove.dotMuted?.().then(setDotMutedOn)
+    const offF = window.cove.onDotFloat?.(setDotFloatOn)
+    const offM = window.cove.onDotMuted?.(setDotMutedOn)
+    const offE = window.cove.onDotEnabled?.((on) => {
+      setDotOn(on)
+      void window.cove.computerStatus?.().then(setComputer)
+    })
+    return () => {
+      offF?.()
+      offM?.()
+      offE?.()
+    }
+  }, [])
+  const toggleFloat = async (on: boolean): Promise<void> => {
+    setDotFloatOn(on)
+    setDotFloatOn(await window.cove.setDotFloat(on))
+  }
+  const toggleMuted = async (muted: boolean): Promise<void> => {
+    setDotMutedOn(muted)
+    setDotMutedOn(await window.cove.setDotMuted(muted))
+  }
+  // The one switch: on turns the Dot on and lets it use the Mac (then the
+  // permission rows below walk Screen Recording, Accessibility and the check);
+  // off turns Mac use off and leaves the menu-bar Dot as it is.
+  const toggleDotMac = async (on: boolean): Promise<void> => {
+    if (on && !dotOn) await toggleDot(true)
+    await toggleComputer(on)
   }
   const [lidAwake, setLidAwakeState] = useState(false)
   const [lidAwakeError, setLidAwakeError] = useState('')
@@ -2415,66 +2477,10 @@ export function Settings({
                   <option value={NO_APP_HOTKEY}>None</option>
                 </select>
               </Row>
-              <GroupLabel>The dot</GroupLabel>
-              <Row
-                title="Show Superagent as a floating dot"
-                desc="A small tile in the corner of your screen, over every app. Click it, or press its shortcut, to ask something or hand it a job, in the Computer or any project, without opening this window."
-              >
-                <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
-              </Row>
-              {dotOn && (
-                <Row
-                  title="Shortcut"
-                  desc={
-                    dotKey.ok
-                      ? 'Opens the dot from anywhere, and closes it again.'
-                      : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
-                  }
-                >
-                  <select
-                    className={`settings-select ${dotKey.ok ? '' : 'warn'}`}
-                    aria-label="Shortcut for the dot"
-                    value={dotKey.hotkey}
-                    onChange={(e) => void window.cove.setDotHotkey(e.target.value).then(setDotKey)}
-                  >
-                    {DOT_HOTKEYS.map((h) => (
-                      <option key={h.accelerator} value={h.accelerator}>
-                        {h.label}
-                      </option>
-                    ))}
-                    <option value={NO_DOT_HOTKEY}>None</option>
-                  </select>
-                </Row>
-              )}
-              {dotOn && (
-                <Row
-                  title="Talk to it"
-                  desc={
-                    talkKey.ok
-                      ? 'From anywhere: press once and speak, press again to send what you said.'
-                      : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
-                  }
-                >
-                  <select
-                    className={`settings-select ${talkKey.ok ? '' : 'warn'}`}
-                    aria-label="Shortcut for talking to the dot"
-                    value={talkKey.hotkey}
-                    onChange={(e) =>
-                      void window.cove.setTalkHotkey(e.target.value).then(setTalkKey)
-                    }
-                  >
-                    {TALK_HOTKEYS.map((h) => (
-                      <option key={h.accelerator} value={h.accelerator}>
-                        {h.label}
-                      </option>
-                    ))}
-                    <option value={NO_DOT_HOTKEY}>None</option>
-                  </select>
-                </Row>
-              )}
-              <DictationSettings />
+              <GroupLabel>The Dot</GroupLabel>
+              <div id="settings-dot-group" ref={dotGroupRef} />
+              {/* An agent never flips what widens its own powers: the whole group is fenced. */}
               <AgentFence />
-              <GroupLabel>Computer use</GroupLabel>
               {!isMac ? (
                 <Row
                   title="Let agents use this computer"
@@ -2484,14 +2490,14 @@ export function Settings({
                 </Row>
               ) : (
                 <Row
-                  title="Let agents use this Mac"
+                  title="Let the Dot use this Mac"
                   desc={
                     computer.stopKeyRefused
-                      ? 'An agent can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop computer use here: use the Stop button in the chat or on the dot.'
-                      : "An agent can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere."
+                      ? 'The Dot, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the Dot’s menu or panel.'
+                      : "The Dot, and any agent, can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere. Turning it on takes you through Screen Recording, Accessibility and a check, here."
                   }
                 >
-                  <Toggle checked={computer.enabled} onChange={(v) => void toggleComputer(v)} />
+                  <Toggle checked={computer.enabled} onChange={(v) => void toggleDotMac(v)} />
                 </Row>
               )}
               {isMac &&
@@ -2544,6 +2550,79 @@ export function Settings({
                   </button>
                 </Row>
               )}
+              <Row
+                title="The Dot in the menu bar"
+                desc="Superagent's icon in the top bar of your Mac. Click it to ask something or hand it a job; press and hold it to talk, let go to send. It shows when it is listening, working or needs you."
+              >
+                <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
+              </Row>
+              {dotOn && (
+                <Row
+                  title="Also float on screen"
+                  desc="A small tile in the corner of your screen, over every app, as the Dot used to be. Off: the menu bar is the only place it lives."
+                >
+                  <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
+                </Row>
+              )}
+              {dotOn && (
+                <Row
+                  title="Speak answers aloud"
+                  desc="When you spoke the request, the Dot reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
+                >
+                  <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
+                </Row>
+              )}
+              {dotOn && (
+                <Row
+                  title="Shortcut"
+                  desc={
+                    dotKey.ok
+                      ? 'Opens the dot from anywhere, and closes it again.'
+                      : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
+                  }
+                >
+                  <select
+                    className={`settings-select ${dotKey.ok ? '' : 'warn'}`}
+                    aria-label="Shortcut for the dot"
+                    value={dotKey.hotkey}
+                    onChange={(e) => void window.cove.setDotHotkey(e.target.value).then(setDotKey)}
+                  >
+                    {DOT_HOTKEYS.map((h) => (
+                      <option key={h.accelerator} value={h.accelerator}>
+                        {h.label}
+                      </option>
+                    ))}
+                    <option value={NO_DOT_HOTKEY}>None</option>
+                  </select>
+                </Row>
+              )}
+              {dotOn && (
+                <Row
+                  title="Talk to it"
+                  desc={
+                    talkKey.ok
+                      ? 'From anywhere: press once and speak, press again to send what you said.'
+                      : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
+                  }
+                >
+                  <select
+                    className={`settings-select ${talkKey.ok ? '' : 'warn'}`}
+                    aria-label="Shortcut for talking to the dot"
+                    value={talkKey.hotkey}
+                    onChange={(e) =>
+                      void window.cove.setTalkHotkey(e.target.value).then(setTalkKey)
+                    }
+                  >
+                    {TALK_HOTKEYS.map((h) => (
+                      <option key={h.accelerator} value={h.accelerator}>
+                        {h.label}
+                      </option>
+                    ))}
+                    <option value={NO_DOT_HOTKEY}>None</option>
+                  </select>
+                </Row>
+              )}
+              <DictationSettings />
               {computer.enabled && (
                 <Row
                   title="Show where it is about to act"
