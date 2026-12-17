@@ -20,7 +20,7 @@ import './whats-new.css'
  * one. It waits a moment after launch so it never lands on top of start-up.
  */
 
-/** The Dot, drawn: a Mac desktop with the menu bar icon and the tile, its box rising. */
+/** The Dot, drawn: a Mac desktop with its menu bar icon and the panel dropping under it. */
 function DotScene(): React.JSX.Element {
   return (
     <div className="wn-desk" aria-hidden="true">
@@ -53,9 +53,6 @@ function DotScene(): React.JSX.Element {
           <span className="wn-chip">Computer ▾</span>
           <span className="wn-send" />
         </span>
-      </div>
-      <div className="wn-tile">
-        <i />
       </div>
     </div>
   )
@@ -136,8 +133,8 @@ export function WhatsNew({ hidden = false }: { hidden?: boolean }): React.JSX.El
     const label = key?.ok ? dotHotkeyLabel(key.hotkey) : ''
     setTried(
       label
-        ? `It is in the corner of your screen. Press ${label} from any app, or click it.`
-        : 'It is in the corner of your screen. Click it from any app.'
+        ? `Look at the top right of your screen. Click the icon, or press ${label} from any app.`
+        : 'Look at the top right of your screen and click the icon.'
     )
   }
 

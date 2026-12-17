@@ -28,8 +28,8 @@ export const WHATS_NEW: WhatsNewEntry[] = [
   {
     id: 'dot-2026-12',
     kicker: 'The Dot',
-    title: 'Superagent from any app.',
-    text: 'A small tile over every app, and in the menu bar too. Click it or press its shortcut to ask something or hand off a job, without opening this window.',
+    title: 'Superagent in your menu bar.',
+    text: 'Superagent now lives in your Mac’s menu bar. Click its icon to ask something or hand off a job. Press and hold to talk, let go to send.',
     scene: 'dot',
     action: 'try-dot'
   }

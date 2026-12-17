@@ -221,8 +221,8 @@
 }
 .wn-panel {
   position: absolute;
-  right: 12px;
-  bottom: 46px;
+  right: 14px;
+  top: 18px;
   width: 128px;
   padding: 7px 8px;
   border-radius: 8px;
@@ -232,7 +232,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  transform-origin: 100% 100%;
+  transform-origin: 100% 0;
   animation: wn-rise 4.2s cubic-bezier(0.2, 0.9, 0.3, 1.1) infinite;
 }
 .wn-panel-q {
@@ -262,7 +262,7 @@
   0%,
   12% {
     opacity: 0;
-    transform: scale(0.85) translateY(6px);
+    transform: scale(0.85) translateY(-6px);
   }
   22%,
   86% {
@@ -271,27 +271,8 @@
   }
   100% {
     opacity: 0;
-    transform: scale(0.95) translateY(3px);
+    transform: scale(0.95) translateY(-3px);
   }
-}
-.wn-tile {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 26px;
-  height: 26px;
-  border-radius: 8px;
-  background: linear-gradient(#2a2b31, #121317);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
-  display: grid;
-  place-items: center;
-}
-.wn-tile i {
-  width: 9px;
-  height: 9px;
-  border-radius: 2.5px;
-  background: linear-gradient(#fff, #e6e6ea);
 }
 @media (prefers-reduced-motion: reduce) {
   .whats-new,

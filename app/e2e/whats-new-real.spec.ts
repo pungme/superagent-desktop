@@ -51,7 +51,7 @@ test('real data: What’s new shows the Dot once, Try it, Got it', async () => {
     const card = page.getByTestId('whats-new')
     await expect(card).toBeVisible({ timeout: 10_000 })
     await expect(card).toContainText('The Dot')
-    await expect(card).toContainText('Superagent from any app.')
+    await expect(card).toContainText('Superagent in your menu bar.')
     await page.waitForTimeout(1500) // the picture's box rises
 
     const noCover = async (): Promise<void> => {
@@ -91,7 +91,7 @@ test('real data: What’s new shows the Dot once, Try it, Got it', async () => {
     await noCover()
     // Try it: turns the Dot on if needed and says where it is.
     await card.getByRole('button', { name: 'Try it' }).click()
-    await expect(card).toContainText('corner of your screen')
+    await expect(card).toContainText('top right of your screen')
     if (OUT) await card.screenshot({ path: join(OUT, 'whats-new-tried-dark.png') })
 
     // Got it: gone, and gone after a restart too.
