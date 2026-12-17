@@ -155,7 +155,7 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
   chmodSync(join(tmp, 'claude'), 0o755)
   const main = process.env.PERF_APP_MAIN || join(__dirname, '..', '..', 'out', 'main', 'index.js')
   const app = await electron.launch({
-    args: [main],
+    args: [main, '--use-mock-keychain', '--password-store=basic'],
     env: {
       ...process.env,
       COVE_USER_DATA: data,
@@ -704,19 +704,26 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
         )
         await settle()
       }
-      // 7. The Agents list: Closed, then back to Active.
-      const closedBtn = page.getByTestId('conductor-filter-closed')
-      if (await closedBtn.count()) {
+      // 7. The Agents list: Closed, then back to Active. Several Conductor desks stay mounted, so the
+      // test id matches 4 buttons: take the visible one. At 1440 px the filter is a menu (a select).
+      const vis = (id: string): Locator => page.locator(`[data-testid="${id}"]:visible`).first()
+      const pick = async (f: 'closed' | 'active'): Promise<void> => {
+        const seg = vis(`conductor-filter-${f}`)
+        if (await seg.count()) await seg.click()
+        else await vis('conductor-filter-menu').selectOption(f)
+      }
+      if (
+        (await vis('conductor-filter-closed').count()) ||
+        (await vis('conductor-filter-menu').count())
+      ) {
         await add(
           'Agents → Closed',
-          await measure(() => closedBtn.click(), { sel: `${panel}.closed, .cd-tree .cd-empty` })
+          await measure(() => pick('closed'), { sel: `${panel}.closed, .cd-tree .cd-empty` })
         )
         await settle()
         await add(
           'Closed → Active',
-          await measure(() => page.getByTestId('conductor-filter-active').click(), {
-            sel: `${panel}:not(.closed)`
-          })
+          await measure(() => pick('active'), { sel: `${panel}:not(.closed)` })
         )
         await settle()
       }
