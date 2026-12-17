@@ -309,6 +309,41 @@ test('the screen stream and screenshots leave out the panel as well as the tile'
   expect(listed).toContain(bar.id)
 })
 
+test('latency: click to panel, hold to listening', async () => {
+  // Measured from the tray event to the page showing it (an upper bound: includes Playwright polling).
+  const open: number[] = []
+  const talk: number[] = []
+  const bar0 = barPage()!
+  for (let i = 0; i < 5; i++) {
+    if ((await bar0.locator('.dot-panel').count()) > 0) {
+      await tray('click')
+      await expect(bar0.locator('.dot-panel')).toHaveCount(0)
+      await bar0.waitForTimeout(400)
+    }
+    const t0 = Date.now()
+    await tray('click')
+    await bar0.waitForSelector('.dot-panel', { state: 'visible', timeout: 5000 })
+    open.push(Date.now() - t0)
+    await tray('click')
+    await expect(bar0.locator('.dot-panel')).toHaveCount(0)
+    await bar0.waitForTimeout(400)
+  }
+  for (let i = 0; i < 5; i++) {
+    await app.evaluate(() => ((globalThis as unknown as { last: string }).last = 'x'))
+    const t0 = Date.now()
+    await tray('mouse-down')
+    await bar0.waitForSelector('.dot-ask.listening', { state: 'visible', timeout: 8000 })
+    talk.push(Date.now() - t0)
+    await tray('mouse-up')
+    await bar0.waitForTimeout(900)
+    if ((await bar0.locator('.dot-panel').count()) > 0) {
+      await tray('click')
+      await bar0.waitForTimeout(400)
+    }
+  }
+  console.log('LATENCY open(ms)', JSON.stringify(open), 'hold→listening(ms)', JSON.stringify(talk))
+})
+
 test('pictures: the four icon states on a light and a dark menu bar, Settings in light and dark', async () => {
   test.skip(!SHOTS, 'SHOTS=<dir> to save them')
   mkdirSync(SHOTS!, { recursive: true })
@@ -361,7 +396,7 @@ test('pictures: the four icon states on a light and a dark menu bar, Settings in
   await main.waitForSelector('#settings-dot-group', { state: 'attached', timeout: 15_000 })
   for (const theme of ['light', 'dark']) {
     await main.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-    await main.waitForTimeout(500)
+    await main.waitForTimeout(1800)
     await main.screenshot({ path: join(SHOTS!, `settings-${theme}.png`) })
   }
 })

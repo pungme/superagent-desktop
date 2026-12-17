@@ -23,7 +23,7 @@ export function barState(f: {
 }
 
 /** Pressed this long on the icon, it is hold-to-talk; shorter, it is a click. */
-export const HOLD_MS = 320
+export const HOLD_MS = 260
 
 /** A press that ended: a click, or the end of a hold (send what was said). */
 export function pressKind(heldMs: number): 'click' | 'hold' {

@@ -386,6 +386,11 @@ function createBar(): BrowserWindow {
 let holding = false
 let barHiddenAt = 0
 
+/** Make the panel's window and load its page, hidden, ahead of the first click (it is shown with no load wait). */
+export function warmBarPanel(): void {
+  if (dotEnabled()) createBar()
+}
+
 /** Open as far as the Dot is concerned. A hidden test run never shows the window, but the panel is still "open". */
 let barOpen = false
 export function barPanelOpen(): boolean {
