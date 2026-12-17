@@ -654,7 +654,6 @@ test('computer use is off until turned on, and shows which permissions it still 
   await main.click('.sidebar-settings[title="Settings"]')
   const row = main.locator('.settings-row', { hasText: 'Let the Dot use this Mac' })
   await expect(row.locator('input[type="checkbox"]')).not.toBeChecked()
-  console.log('DBGROWS', JSON.stringify(await main.locator('.settings-row', { hasText: /^Screen Recording/ }).allInnerTexts()))
   // Nothing about permissions until it is wanted.
   await expect(main.locator('.settings-row', { hasText: /^Screen Recording/ })).toHaveCount(0)
 
