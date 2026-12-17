@@ -1,4 +1,4 @@
-import { DESKTOP_WORKSPACE_ID, getTree, lastUsedByWorkspace } from './store'
+import { DESKTOP_WORKSPACE_ID, getFullTree, getTree, lastUsedByWorkspace } from './store'
 
 export interface DotProject {
   id: string
@@ -46,6 +46,19 @@ export function dotProjects(): DotProject[] {
   const projects = getTree()
     .flatMap((g) => g.workspaces)
     .filter((w) => w.kind !== 'browser' && w.id !== DESKTOP_WORKSPACE_ID)
+    .map((w) => ({ id: w.id, name: w.name, kind: String(w.kind), path: w.path }))
+  return orderDotProjects(projects, lastUsedByWorkspace())
+}
+
+/**
+ * Every project of EVERY workspace (not archived), in the same order: what an agent may name in a
+ * tool that does not change the screen (a board, a name, moving a chat). dotProjects() is only the
+ * workspace on screen, so "the Recruiting board" failed while Default was showing.
+ */
+export function allProjects(): DotProject[] {
+  const projects = getFullTree()
+    .flatMap((g) => g.workspaces)
+    .filter((w) => w.kind !== 'browser' && w.id !== DESKTOP_WORKSPACE_ID && w.archivedAt == null)
     .map((w) => ({ id: w.id, name: w.name, kind: String(w.kind), path: w.path }))
   return orderDotProjects(projects, lastUsedByWorkspace())
 }

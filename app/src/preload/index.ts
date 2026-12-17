@@ -37,6 +37,20 @@ import type {
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
 
+/** The app's own screens an agent can ask for (main/app-tools.ts app_open_view). */
+export type AppView =
+  | 'settings'
+  | 'computer'
+  | 'chats'
+  | 'today'
+  | 'routines'
+  | 'archived'
+  | 'board'
+  | 'contacts'
+  | 'files'
+  | 'browser'
+  | 'simulator'
+
 /** One subscription an agent can run on (main/accounts.ts). */
 export interface Account {
   id: string
@@ -1676,12 +1690,9 @@ export interface CoveApi {
   /** An agent asked to go back to where the user was before (main/app-tools.ts). */
   onAppGoBack: (cb: () => void) => () => void
   /** An agent asked for one of the app's own screens (main/app-tools.ts). */
-  onAppOpenView: (
-    cb: (p: {
-      view:
-        'settings' | 'computer' | 'chats' | 'board' | 'contacts' | 'files' | 'browser' | 'simulator'
-    }) => void
-  ) => () => void
+  onAppOpenView: (cb: (p: { view: AppView; section?: string }) => void) => () => void
+  /** An agent changed the appearance (app_set_setting theme): applied as the Settings picker does. */
+  onAppSetTheme: (cb: (p: { theme: 'light' | 'dark' | 'system' }) => void) => () => void
   /** Keep working with the lid closed: whether it is on, and turning it on or off. */
   lidAwake: () => Promise<boolean>
   /** The battery level under which a closed Mac is let go to sleep; 0 is never. */
@@ -2857,21 +2868,9 @@ const cove: CoveApi = {
   onDotDelta: (cb) => subscribe('dot:delta', (p) => cb(p as { chatId: string; text: string })),
   onAppGoBack: (cb) => subscribe('app:go-back', () => cb()),
   onAppOpenView: (cb) =>
-    subscribe('app:open-view', (p) =>
-      cb(
-        p as {
-          view:
-            | 'settings'
-            | 'computer'
-            | 'chats'
-            | 'board'
-            | 'contacts'
-            | 'files'
-            | 'browser'
-            | 'simulator'
-        }
-      )
-    ),
+    subscribe('app:open-view', (p) => cb(p as { view: AppView; section?: string })),
+  onAppSetTheme: (cb) =>
+    subscribe('app:set-theme', (p) => cb(p as { theme: 'light' | 'dark' | 'system' })),
   pendingOpen: () => ipcRenderer.invoke('app:pending-open'),
   openDelivered: () => ipcRenderer.send('app:open-delivered'),
   onDotOpenChat: (cb) =>

@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
-import { dotProjects } from './dot-projects'
+import { allProjects, dotProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
@@ -31,6 +31,7 @@ import {
 } from './store'
 import { isChatActive } from './companion/reaper'
 import type { LookResult } from './project-look'
+import { registerMoreAppTools } from './app-tools-more'
 
 type Result = { content: { type: 'text'; text: string }[]; isError?: boolean }
 const said = (text: string, isError = false): Result => ({
@@ -327,8 +328,9 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
 
   /** A project by what the user called it, or what to tell the agent instead. */
   const projectNamed = (name: string): { id: string; name: string } | Result => {
+    // Every workspace's projects: a board or a name does not change the screen.
     const { match, candidates } = findProject(
-      dotProjects().filter((p) => p.id !== DESKTOP_WORKSPACE_ID),
+      allProjects().filter((p) => p.id !== DESKTOP_WORKSPACE_ID),
       name
     )
     return (
@@ -729,6 +731,9 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     settings: 'Settings',
     computer: 'the Computer',
     chats: 'Chats',
+    today: 'Today',
+    routines: 'the Routines',
+    archived: 'Archived',
     board: 'the todo board',
     contacts: 'the contacts',
     files: 'the files',
@@ -739,23 +744,29 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_open_view',
     {
       description:
-        'Show one of Superagent\'s screens. For the whole app: "settings", "computer" (the desktop with its Dashboard, Skills and Routines), "chats" (conversations that belong to no project). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
+        'Show one of Superagent\'s screens. For the whole app: "settings" (with `section` for one page: general, agents, statistics, conductor, skills, keyboard, advanced, about), "computer" (the desktop), "chats" (conversations that belong to no project), "today", "routines" (every routine of every project), "archived" (archived chats and projects). For a project: its "board" (todo list), "contacts" (who it is reaching out to), "files", "browser" or "simulator"; give `project` to go to that project first ("show me the wepush board"), or leave it out for the project on screen.',
       inputSchema: {
         view: z.enum([
           'settings',
           'computer',
           'chats',
+          'today',
+          'routines',
+          'archived',
           'board',
           'contacts',
           'files',
           'browser',
           'simulator'
         ]),
-        project: z.string().max(200).optional()
+        project: z.string().max(200).optional(),
+        section: z
+          .enum(['general', 'agents', 'statistics', 'conductor', 'skills', 'keyboard', 'advanced', 'about'])
+          .optional()
       }
     },
-    async ({ view, project }) => {
-      const pane = !['settings', 'computer', 'chats'].includes(view)
+    async ({ view, project, section }) => {
+      const pane = !['settings', 'computer', 'chats', 'today', 'routines', 'archived'].includes(view)
       let where = ''
       if (pane && project) {
         const { match, candidates } = findProject(
@@ -775,8 +786,13 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
         await new Promise((r) => setTimeout(r, 350))
       }
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
-      broadcastToWindows('app:open-view', { view })
-      return said(`Superagent is now showing ${VIEW_NAMES[view]}${where}.`)
+      broadcastToWindows('app:open-view', { view, ...(view === 'settings' && section ? { section } : {}) })
+      return said(
+        `Superagent is now showing ${VIEW_NAMES[view]}${view === 'settings' && section ? ` (${section})` : ''}${where}.`
+      )
     }
   )
+
+  // Archive, Favorites, duplicate and move, workspaces, removing items, skills, settings.
+  registerMoreAppTools(server, ctx)
 }

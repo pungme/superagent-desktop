@@ -712,6 +712,53 @@ export function assignSpace(workspaceId: string, spaceId: string): boolean {
   return db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes > 0
 }
 
+/** The workspaces (Spaces) and which one is on screen. */
+export function spacesState(): { spaces: Space[]; active: string } {
+  return { spaces: listSpaces(), active: activeSpaceId() }
+}
+
+/**
+ * After any change to the workspaces (the window's menus and the agents' app_workspace alike):
+ * every window reloads its tree and its workspace switcher.
+ */
+export function spacesChanged(): { spaces: Space[]; active: string } {
+  broadcastToWindows('projects:changed', {})
+  broadcastToWindows('spaces:changed', {})
+  return spacesState()
+}
+
+/**
+ * A board changed: every window showing it redraws, and so does a root project's board, which
+ * aggregates its repos' cards.
+ */
+export function announceBoard(workspaceId: string | undefined): void {
+  if (!workspaceId) return
+  broadcastToWindows('board:changed', { workspaceId })
+  const ws = getWorkspace(workspaceId)
+  if (!ws?.path) return
+  for (const root of db.prepare('SELECT * FROM workspaces').all() as Workspace[]) {
+    if (isNestedPath(ws.path, root.path))
+      broadcastToWindows('board:changed', { workspaceId: root.id })
+  }
+}
+
+function cardOwner(id: string): string | undefined {
+  return (
+    db.prepare('SELECT workspaceId FROM cards WHERE id = ?').get(id) as
+      | { workspaceId: string }
+      | undefined
+  )?.workspaceId
+}
+
+/** Delete a board item and redraw every board that showed it (the board's ✕ and app_board_remove). */
+export function removeCardAndTell(id: string): boolean {
+  // Read the owner before the row goes away, or there is nothing left to name.
+  const ws = cardOwner(id)
+  removeCard(id)
+  announceBoard(ws)
+  return true
+}
+
 export function spaceOfWorkspace(workspaceId: string): string | undefined {
   // The no-project row belongs to no workspace (its chats carry their own spaceId). An old
   // migration stamped it 'default', so revealing it switched a WePush favorite's click to Default.
@@ -2685,15 +2732,6 @@ export async function registerStoreIpc(): Promise<void> {
   })
 
   // Spaces (shown to the person as "workspaces"): list, make, rename, delete, switch, file a project.
-  const spacesState = (): { spaces: Space[]; active: string } => ({
-    spaces: listSpaces(),
-    active: activeSpaceId()
-  })
-  const spacesChanged = (): { spaces: Space[]; active: string } => {
-    broadcastToWindows('projects:changed', {})
-    broadcastToWindows('spaces:changed', {})
-    return spacesState()
-  }
   ipcMain.handle('spaces:list', () => spacesState())
   // The projects of the OTHER Spaces. The window keeps the ones it has open mounted (hidden) through
   // a switch: unmounting a chat view stops its agent, so a switch used to stop every agent of the
@@ -2740,21 +2778,8 @@ export async function registerStoreIpc(): Promise<void> {
   // matter who moved the card — the agent, this window, or another one. A
   // root project's board aggregates its repos' cards, so a change inside a
   // repo has to redraw the root's view too, not just the repo's own.
-  const announce = (workspaceId: string | undefined): void => {
-    if (!workspaceId) return
-    broadcastToWindows('board:changed', { workspaceId })
-    const ws = getWorkspace(workspaceId)
-    if (!ws?.path) return
-    for (const root of db.prepare('SELECT * FROM workspaces').all() as Workspace[]) {
-      if (isNestedPath(ws.path, root.path))
-        broadcastToWindows('board:changed', { workspaceId: root.id })
-    }
-  }
-  const ownerOf = (id: string): string | undefined =>
-    (
-      db.prepare('SELECT workspaceId FROM cards WHERE id = ?').get(id) as
-        { workspaceId: string } | undefined
-    )?.workspaceId
+  const announce = announceBoard
+  const ownerOf = cardOwner
 
   ipcMain.handle('board:list', (_e, workspaceId: string) => listCards(workspaceId))
   ipcMain.handle(
@@ -2813,13 +2838,7 @@ export async function registerStoreIpc(): Promise<void> {
   ipcMain.handle('calendar:add', (_e, e) => addCalendarEvent(e))
   ipcMain.handle('calendar:update', (_e, id: string, patch) => updateCalendarEvent(id, patch))
   ipcMain.handle('calendar:remove', (_e, id: string) => removeCalendarEvent(id))
-  ipcMain.handle('board:remove', (_e, id: string) => {
-    // Read the owner before the row goes away, or there is nothing left to name.
-    const ws = ownerOf(id)
-    removeCard(id)
-    announce(ws)
-    return true
-  })
+  ipcMain.handle('board:remove', (_e, id: string) => removeCardAndTell(id))
 
   ipcMain.handle('store:createGroup', (_e, name: string) => {
     const id = createGroup(name)

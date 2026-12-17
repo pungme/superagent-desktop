@@ -6,7 +6,12 @@ import { popupMenu, registerCtxMenuIpc } from './ctx-menu'
 import { openInSystemBrowser, registerLinkIpc } from './links'
 import { requestCompact, runPendingCompact, storeSpace, takeCompactResult } from './storage-compact'
 import { registerTodayIpc } from './today'
-import { duplicateChat } from './chat-duplicate'
+import {
+  archiveProjectChecked,
+  duplicateAndShow,
+  moveChatToProject,
+  moveChatToSpaceAndTell
+} from './chat-actions'
 import { registerCliUpdaterIpc, startCliAutoUpdate } from './cli-updater'
 import {
   cardInfo as cleanupCardInfo,
@@ -94,8 +99,6 @@ import {
   assignSpace,
   spaceOfWorkspace,
   DESKTOP_WORKSPACE_ID,
-  moveChatToWorkspace,
-  moveChatToSpace,
   spaceOfChat,
   registerStoreIpc,
   setChatPinned,
@@ -123,7 +126,6 @@ import { registerLoginIpc, setAgentPidsProbe } from './logins'
 import {
   registerAgentIpc,
   killAllAgents,
-  markContextLost,
   agentBus,
   findSessionByChat,
   stopAgent,
@@ -169,8 +171,7 @@ import {
   setAutoAllow
 } from './conductor-tools'
 import { getConductor } from './conductor-store'
-import { getDb, getWorkspaceName } from './store'
-import { projectArchiveRefusal } from './chat-archive'
+import { getDb } from './store'
 import { isHeldByAnother } from './sqlite-retry'
 import { fromMainWindow, registerRemoteControlIpc, startRemoteControl } from './remote-control'
 import {
@@ -1006,28 +1007,6 @@ app.whenReady().then(async () => {
   // the conversation so far.
   // A whole project (chat-archive.ts): refused while anything in it runs, and the window says why
   // (`project:archive-refused`, the same toast as the archive itself). Menu, ⋯ and ⌘K come here.
-  const archiveProjectChecked = (wsId: string): { ok: boolean; why?: string } => {
-    const name = getWorkspaceName(wsId) ?? 'this project'
-    const rows = getDb()
-      .prepare('SELECT id, title, ticketNumber FROM chats WHERE workspaceId = ?')
-      .all(wsId) as { id: string; title: string | null; ticketNumber: number | null }[]
-    const mainId = (
-      getDb().prepare('SELECT conductorChatId FROM workspaces WHERE id = ?').get(wsId) as
-        | { conductorChatId: string | null }
-        | undefined
-    )?.conductorChatId
-    const busy = rows
-      .filter(
-        (r) => chatIsGenerating(r.id) || backgroundOfChat(r.id) > 0 || subAgentsOfChat(r.id) > 0
-      )
-      .map((r) => ({ title: r.title, ticket: r.ticketNumber, main: r.id === mainId }))
-    const why = projectArchiveRefusal(name, busy)
-    if (why) {
-      broadcastToWindows('project:archive-refused', { workspaceId: wsId, name, why })
-      return { ok: false, why }
-    }
-    return { ok: archiveProject(wsId, true) }
-  }
   ipcMain.handle('project:archive', (_e, wsId: unknown, archived: unknown) =>
     archived ? archiveProjectChecked(String(wsId)) : { ok: archiveProject(String(wsId), false) }
   )
@@ -1044,14 +1023,9 @@ app.whenReady().then(async () => {
     reorderPinned(chatIds.map(String))
     pushChats()
   })
-  ipcMain.handle('chat:move-to-workspace', (_e, chatId: string, toWorkspaceId: string) => {
-    const moved = moveChatToWorkspace(String(chatId), String(toWorkspaceId))
-    if (moved) {
-      markContextLost(String(chatId))
-      broadcastToWindows('projects:changed', {})
-    }
-    return moved
-  })
+  ipcMain.handle('chat:move-to-workspace', (_e, chatId: string, toWorkspaceId: string) =>
+    moveChatToProject(String(chatId), String(toWorkspaceId))
+  )
   // Deleting a chat that still has unkept changes: the renderer asks here for
   // the three-way native dialog before anything happens.
   ipcMain.handle('chat:confirm-unkept', async (e) => {
@@ -1092,39 +1066,16 @@ app.whenReady().then(async () => {
     return true
   })
 
-  /** Copy a chat, then show the copy. */
-  const duplicateAndShow = async (
-    win: BrowserWindow,
-    chatId: string
-  ): Promise<{ workspaceId: string; chatId: string } | null> => {
-    const copy = await duplicateChat(chatId)
-    if (!copy) return null
-    win.webContents.send('projects:changed', {})
-    pushChats()
-    // A quiet test run has no window to open the copy in.
-    if (process.env.COVE_E2E_QUIET !== '1') askToOpen(copy.workspaceId, copy.chatId)
-    return copy
-  }
-  ipcMain.handle('chat:duplicate', (e, chatId: string) => {
-    const win = BrowserWindow.fromWebContents(e.sender)
-    return win ? duplicateAndShow(win, String(chatId)) : null
-  })
+  ipcMain.handle('chat:duplicate', (e, chatId: string) =>
+    BrowserWindow.fromWebContents(e.sender) ? duplicateAndShow(String(chatId)) : null
+  )
 
-  // The chat menu's Move to Workspace, and the same call for a test: the chat changes workspace,
-  // the window that asked drops it from its lists, every other view reloads.
-  const moveChatToSpaceAndTell = (win: BrowserWindow, chatId: string, spaceId: string): boolean => {
-    const from = getChat(chatId)?.workspaceId
-    if (!from || !moveChatToSpace(chatId, spaceId)) return false
-    if (from !== DESKTOP_WORKSPACE_ID) markContextLost(chatId)
-    win.webContents.send('chat:left-workspace', { chatId, workspaceId: from })
-    broadcastToWindows('projects:changed', {})
-    pushChats()
-    return true
-  }
-  ipcMain.handle('chat:move-to-space', (e, chatId: string, spaceId: string) => {
-    const win = BrowserWindow.fromWebContents(e.sender)
-    return win ? moveChatToSpaceAndTell(win, String(chatId), String(spaceId)) : false
-  })
+  // The chat menu's Move to Workspace, and the same call for a test (chat-actions.ts).
+  ipcMain.handle('chat:move-to-space', (e, chatId: string, spaceId: string) =>
+    BrowserWindow.fromWebContents(e.sender)
+      ? moveChatToSpaceAndTell(String(chatId), String(spaceId))
+      : false
+  )
 
   ipcMain.on(
     'chat:menu',
@@ -1172,7 +1123,7 @@ app.whenReady().then(async () => {
             .filter((sp) => sp.id !== here)
             .map((sp) => ({
               label: sp.name,
-              click: () => moveChatToSpaceAndTell(win, chatId, sp.id)
+              click: () => moveChatToSpaceAndTell(chatId, sp.id)
             }))
         })
       }
@@ -1185,7 +1136,7 @@ app.whenReady().then(async () => {
       const pinned = Boolean(getChat(chatId)?.pinned)
       template.push({
         label: 'Duplicate chat',
-        click: () => void duplicateAndShow(win, chatId)
+        click: () => void duplicateAndShow(chatId)
       })
       template.push({
         label: pinned ? 'Unpin chat' : 'Pin chat',

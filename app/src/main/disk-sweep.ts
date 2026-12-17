@@ -76,6 +76,12 @@ export interface RescueSize {
   at: number
 }
 
+/** Settings → Advanced's switch and app_set_setting alike. */
+export function setAutoClean(on: boolean): boolean {
+  kvSet(KEY, on ? '1' : '0')
+  return on
+}
+
 export function autoCleanEnabled(): boolean {
   return kvGet(KEY) !== '0'
 }
@@ -479,10 +485,7 @@ export function registerDiskSweepIpc(): void {
       })()
     }
   })
-  ipcMain.handle('disk:set-auto-clean', (_e, on: boolean) => {
-    kvSet(KEY, on ? '1' : '0')
-    return !!on
-  })
+  ipcMain.handle('disk:set-auto-clean', (_e, on: boolean) => setAutoClean(!!on))
   ipcMain.handle('disk:clean-now', async () => {
     const note = await sweep('manual', true)
     return { note, skipped: note === null }

@@ -231,7 +231,12 @@ const APP_PROMPT =
   "app_calendar_update / app_calendar_remove work Superagent's own calendar (put dates and deadlines there with " +
   'app_calendar_add, many at once; never make an .ics file for it), app_routines and app_routine ' +
   'list, run and pause scheduled tasks, and app_delete_chat deletes a conversation (the user confirms). app_go_back ' +
-  'returns to the conversation that was on screen before. These ' +
+  'returns to the conversation that was on screen before. The rest of the sidebar is yours too: app_archive_chat / ' +
+  'app_archived (archive and bring back), app_favorite_chat, app_duplicate_chat, app_move_chat (another project, Chats or ' +
+  'workspace), app_workspaces / app_workspace (create, rename, switch, file a project, delete: the user confirms), ' +
+  'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_about and ' +
+  'app_set_setting (theme, spoken replies, disk cleaning; computer use, accounts, Auto-allow, logins, the phone and ' +
+  'connections are the person\'s alone: say where in Settings). These ' +
   'change what the user is looking at, so only use them when asked.'
 
 const FILE_OPEN_PROMPT =

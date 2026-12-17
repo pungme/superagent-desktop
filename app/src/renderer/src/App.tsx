@@ -725,9 +725,22 @@ function App(): React.JSX.Element {
       goingBack = false
     })
     // Asked for by an agent, by name (app_open_view).
-    const offView = window.cove.onAppOpenView?.(({ view }) => {
-      if (view === 'settings') setSettingsOpen(true)
-      else if (view === 'computer' || view === 'chats') show(view)
+    // Asked for by an agent (app_set_setting theme): the store's own setTheme, as Settings does.
+    const offTheme = window.cove.onAppSetTheme?.(({ theme }) => useStore.getState().setTheme(theme))
+    const offView = window.cove.onAppOpenView?.(({ view, section }) => {
+      if (view === 'settings') {
+        // A page of Settings: the same path as the app's own links to one (cove:open-settings).
+        if (section)
+          window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section } }))
+        else setSettingsOpen(true)
+      } else if (
+        view === 'computer' ||
+        view === 'chats' ||
+        view === 'today' ||
+        view === 'routines' ||
+        view === 'archived'
+      )
+        show(view)
       else {
         // A pane of the project on screen: its own view opens it.
         setOverlay(null)
@@ -778,6 +791,7 @@ function App(): React.JSX.Element {
       window.removeEventListener('cove:new-chat', onNewChat)
       offDotOpen?.()
       offView?.()
+      offTheme?.()
       offVisits()
       offBack?.()
       window.removeEventListener('cove:close-dashboard', close)

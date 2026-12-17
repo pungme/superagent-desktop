@@ -116,6 +116,26 @@ this. It never blocks: no overlay, hidden while the tour or Settings is open, 2.
 sidebar and lifted above any message box it would cover (`placeCard`). Tests `lib/whats-new.test.ts`; real data
 `e2e/whats-new-real.spec.ts` (COVE_PERF_DATA, WHATSNEW_SHOTS: light, dark, folded sidebar, Try it, Got it + reload).
 
+## Every feature has a tool (2026-12-17, "every function in superagent should be able to have tool call or mcp")
+
+Audit and gap list: `.superagent/tool-coverage/GAPS.md`. `main/app-tools-more.ts` (registered from `registerAppTools`)
+adds app_archive_chat, app_archived, app_favorite_chat, app_duplicate_chat, app_move_chat, app_workspaces,
+app_workspace, app_archive_project, app_board_remove, contacts_remove, app_skills, app_about, app_set_setting;
+app_open_view gained today / routines / archived and a Settings `section`.
+
+- **One code path**: a tool calls the function the window's IPC handler or menu calls. Logic that lived inline in
+  index.ts / store.ts moved out for it: `chat-actions.ts` (duplicateAndShow, moveChatToSpaceAndTell,
+  moveChatToProject, archiveProjectChecked), store's `spacesChanged` / `removeCardAndTell` / `announceBoard`,
+  disk-sweep's `setAutoClean`. The theme goes to the window (`app:set-theme`) and through state.ts `setTheme`.
+- **Guards kept**: deleting (a workspace, board items, contacts) asks through `requestApproval`; a conversation never
+  archives / moves itself; a Conductor's Main or agent is refused by archive / move / duplicate (`conductorRole`: the
+  window offers none of these for them). `SEALED_SETTINGS` (computer use, accounts, Auto-allow, self-answer, logins,
+  phone, connections) are refused with where the person changes them. No tool for the Terminal pane.
+- Projects are found in EVERY workspace (`allProjects` in dot-projects.ts) for tools that do not change the screen
+  (these, and app_board*/rename/icon); app_open_project / app_new_chat still use the workspace on screen.
+- Real data: `e2e/app-tools-more-real.spec.ts` (COVE_PERF_DATA a clone, TOOLS_SHOTS, TOOLS_PROJECT; quiet run).
+  `e2e/app-tools.spec.ts` fails 10 tests in a quiet run on origin/main too (they need a visible window).
+
 ## The dot
 
 `src/main/dot.ts` is a second window: a frameless, transparent, always-on-top
