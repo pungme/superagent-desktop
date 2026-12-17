@@ -42,6 +42,8 @@ export interface UsageWindow {
 }
 
 export interface Usage {
+  /** Both Codex windows were explicitly reported, including removed (null) windows. */
+  complete?: boolean
   windows: UsageWindow[]
   /** Epoch ms the numbers were read. */
   at: number
@@ -199,14 +201,20 @@ export function usageFromCodex(rateLimits: unknown, now = Date.now()): Usage | n
     ['secondary', 'Weekly']
   ] as const) {
     const w = r[key]
-    if (w && typeof w.usedPercent === 'number')
+    if (w && typeof w.usedPercent === 'number' && Number.isFinite(w.usedPercent))
       windows.push({
         label: windowLabel(w.windowDurationMins) ?? fallback,
         percent: clampPercent(w.usedPercent),
         resetsAt: resetTime(w.resetsAt)
       })
   }
-  return windows.length ? { windows, at: now } : null
+  const complete = ['primary', 'secondary'].every((key) => {
+    const w = r[key]
+    return w === null || (typeof w?.usedPercent === 'number' && Number.isFinite(w.usedPercent))
+  })
+  return windows.length || complete
+    ? { windows, at: now, ...(complete ? { complete: true } : {}) }
+    : null
 }
 
 /**
@@ -235,7 +243,10 @@ export function usageFromAntigravity(out: unknown, now = Date.now()): Usage | nu
         ? 'gemini'
         : is3p
           ? '3p'
-          : (g.name ?? 'models').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')
+          : (g.name ?? 'models')
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
       const span =
         b.window === 'weekly' ? 'weekly' : b.window === 'daily' ? 'daily' : (b.window ?? '')
       windows.push({

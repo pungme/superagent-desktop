@@ -61,7 +61,16 @@ vi.mock('./claude/session', () => ({
   suggestTitleWithClaude: async () => null
 }))
 vi.mock('./codex/session', () => ({
-  startCodexSession: () => undefined,
+  startCodexSession: (opts: Record<string, unknown>, _ctx: unknown, host: SessionHost) => {
+    state.agyStarts.push({ opts, host, killed: false })
+    host.ready({
+      writable: true,
+      send: () => true,
+      interrupt: () => undefined,
+      hardInterrupt: async () => true,
+      kill: () => undefined
+    })
+  },
   suggestTitleWithCodex: async () => null
 }))
 vi.mock('./antigravity/exec', () => ({
@@ -157,17 +166,39 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
     ]
   })
 
+  it('routes Codex model-credit exhaustion to account handling instead of restarting on a Claude model', () => {
+    const id = startAgent(fakeOwner(), { chatId: 'codex-quota', cwd: '/tmp', provider: 'codex' })
+    const session = state.agyStarts[0]
+    sendToAgent(id, 'continue work', [])
+    session.host.limit({ until: null, model: 'current' })
+    session.host.event({
+      type: 'result',
+      is_error: true,
+      result: "You're out of usage credits. Switch to another model to continue."
+    })
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+    expect(state.limitedModels.size).toBe(0)
+    expect(state.reportLimitCalls).toHaveLength(1)
+    expect(state.reportLimitCalls[0].provider).toBe('codex')
+  })
+
   it('prefers remaining same-provider pool (Gemini -> Claude Opus 5.5) before cross-provider fallback, then falls through when all pools are exhausted', () => {
     const id1 = startAgent(fakeOwner(), { chatId: 'c1', cwd: '/tmp', provider: 'antigravity' })
     const s1 = state.agyStarts[0]
-    s1.host.event({ type: 'system', subtype: 'init', session_id: 'conv-1', model: 'gemini-4-neon-high' })
+    s1.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'gemini-4-neon-high'
+    })
     sendToAgent(id1, 'fix the bug', [])
 
     // 1) Gemini pool hits quota -> jumps directly to Claude Opus 5.5 (skipping Carbon/Hydrogen in Gemini pool).
     const quotaEvent1 = {
       type: 'result',
       is_error: true,
-      result: 'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h35m.'
+      result:
+        'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h35m.'
     }
     s1.host.limit({ until: Date.now() + 4 * 3_600_000 })
     s1.host.event(quotaEvent1)
@@ -230,12 +261,25 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
     ]
 
     for (let i = 0; i < 4; i++) {
-      const id = startAgent(fakeOwner(), { chatId: 'c-bound', cwd: '/tmp', provider: 'antigravity' })
+      const id = startAgent(fakeOwner(), {
+        chatId: 'c-bound',
+        cwd: '/tmp',
+        provider: 'antigravity'
+      })
       const s = state.agyStarts[i]
-      s.host.event({ type: 'system', subtype: 'init', session_id: 'conv-b', model: state.lineUp[i].id })
+      s.host.event({
+        type: 'system',
+        subtype: 'init',
+        session_id: 'conv-b',
+        model: state.lineUp[i].id
+      })
       sendToAgent(id, 'hello', [])
       s.host.limit({ until: Date.now() + 3_600_000 })
-      s.host.event({ type: 'result', is_error: true, result: 'Individual quota reached. Resets in 2h.' })
+      s.host.event({
+        type: 'result',
+        is_error: true,
+        result: 'Individual quota reached. Resets in 2h.'
+      })
     }
 
     // Capped at MAX_AGY_FALLBACK_HOPS = 3 same-provider switches; the 4th falls through to reportLimit.
@@ -246,7 +290,12 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
   it('never marks a pool limited or triggers fallback on context-window overflow or unrelated errors', () => {
     const id = startAgent(fakeOwner(), { chatId: 'c-ctx', cwd: '/tmp', provider: 'antigravity' })
     const s = state.agyStarts[0]
-    s.host.event({ type: 'system', subtype: 'init', session_id: 'conv-c', model: 'gemini-4-neon-high' })
+    s.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-c',
+      model: 'gemini-4-neon-high'
+    })
     sendToAgent(id, 'huge prompt', [])
     // Neither context-window overflow nor unrelated errors emit host.limit via limitFromEvent.
     s.host.event({

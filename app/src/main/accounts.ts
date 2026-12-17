@@ -1981,7 +1981,11 @@ function probeAntigravityLogin(): Promise<LoginState | null> {
     })
     proc.on('exit', (code) => {
       clearTimeout(timer)
-      if (/verify your account|not eligible|eligibility check|sign ?in|not logged in|authenticat/i.test(err))
+      if (
+        /verify your account|not eligible|eligibility check|sign ?in|not logged in|authenticat/i.test(
+          err
+        )
+      )
         return resolve({ detail: '', signedIn: false })
       if (code === 0 && out.trim()) {
         seedAgyModels(out)
@@ -2037,7 +2041,11 @@ export function recordUsage(accountId: string, usage: Usage): void {
   // Dropping it, and then the mark, sent chats back to an account that was out until
   // 9:20pm (2026-11-29). A window is kept until its own reset.
   const kept = (before?.windows ?? []).filter(
-    (w) => !!w.resetsAt && w.resetsAt > usage.at && !usage.windows.some((n) => n.label === w.label)
+    (w) =>
+      !usage.complete &&
+      !!w.resetsAt &&
+      w.resetsAt > usage.at &&
+      !usage.windows.some((n) => n.label === w.label)
   )
   if (kept.length) usage = { ...usage, windows: [...usage.windows, ...kept] }
   f.usage[accountId] = usage
@@ -2064,7 +2072,11 @@ export function recordUsage(accountId: string, usage: Usage): void {
       delete f.limits[accountId]
       broadcastToWindows('accounts:changed')
     }
-  } else if (f.limits[accountId] && counted.length > 0 && counted.every((w) => w.percent < 100)) {
+  } else if (
+    f.limits[accountId] &&
+    (counted.length > 0 || usage.complete) &&
+    counted.every((w) => w.percent < 100)
+  ) {
     delete f.limits[accountId]
     broadcastToWindows('accounts:changed')
   }
@@ -2288,7 +2300,16 @@ export function refreshUsage(force = false): Promise<void> {
 
 export function registerAccountsIpc(): void {
   // Limits end at a time, not on an event: look once a minute for chats that can go back.
-  setInterval(announceSwitchBacks, 60_000).unref?.()
+  setInterval(() => {
+    announceSwitchBacks()
+    // A plan upgrade can remove a window before its old reset time. Blocked
+    // Codex accounts have no running turns to send fresh rate-limit events.
+    if (listAccounts('codex').some((account) => account.limitedUntil)) {
+      void refreshUsage()
+        .then(announceSwitchBacks)
+        .catch(() => undefined)
+    }
+  }, 60_000).unref?.()
   ipcMain.handle('accounts:list', async (_e, recheck?: boolean) => {
     // Asked to re-check, the answer waits for the checks. Otherwise the list
     // goes back at once — a login not heard from yet says "Checking…" — and

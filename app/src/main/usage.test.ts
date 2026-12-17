@@ -118,12 +118,20 @@ describe('usageFromCodex', () => {
         { label: '5-hour', percent: 18, resetsAt: 1790966260_000 },
         { label: 'Weekly', percent: 12, resetsAt: 1791478615_000 }
       ],
-      at: NOW
+      at: NOW,
+      complete: true
     })
     expect(
       usageFromCodex({ primary: { usedPercent: 140, windowDurationMins: 2880 } }, NOW)?.windows
     ).toEqual([{ label: '2-day', percent: 100, resetsAt: null }])
-    expect(usageFromCodex({ primary: null, secondary: null }, NOW)).toBeNull()
+    expect(usageFromCodex({ primary: null, secondary: null }, NOW)).toEqual({
+      windows: [],
+      at: NOW,
+      complete: true
+    })
+    expect(usageFromCodex({}, NOW)).toBeNull()
+    expect(usageFromCodex({ primary: null }, NOW)).toBeNull()
+    expect(usageFromCodex({ primary: { usedPercent: NaN }, secondary: null }, NOW)).toBeNull()
   })
 })
 

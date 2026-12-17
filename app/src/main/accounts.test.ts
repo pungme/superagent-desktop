@@ -1,3 +1,4 @@
+import { usageFromCodex } from './usage'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   mkdtempSync,
@@ -684,6 +685,53 @@ describe('usage', () => {
 })
 
 describe('a mark that outlived its reason', () => {
+  it.each([20, 100, null])(
+    'replaces removed Codex windows after upgrade, preserving a real weekly limit (%s)',
+    (weekly) => {
+      const login = LOGIN_ID.codex
+      const reset = Date.now() + 3600_000
+      recordUsage(login, {
+        windows: [{ label: '5-hour', percent: 100, resetsAt: reset }],
+        at: Date.now()
+      })
+      markLimited(login, reset)
+      recordUsage(
+        login,
+        usageFromCodex({
+          primary: null,
+          secondary:
+            weekly === null
+              ? null
+              : {
+                  usedPercent: weekly,
+                  windowDurationMins: 10080,
+                  resetsAt: reset / 1000
+                }
+        })!
+      )
+      const account = listAccounts('codex')[0]
+      expect(account.usage?.windows.some((w) => w.label === '5-hour')).toBe(false)
+      if (weekly === 100) expect(account.limitedUntil).not.toBeNull()
+      else expect(account.limitedUntil).toBeNull()
+    }
+  )
+
+  it('does not erase Codex exhaustion on a partial update', () => {
+    const login = LOGIN_ID.codex
+    const reset = Date.now() + 3600_000
+    recordUsage(login, {
+      windows: [{ label: '5-hour', percent: 100, resetsAt: reset }],
+      at: Date.now()
+    })
+    markLimited(login, reset)
+    recordUsage(
+      login,
+      usageFromCodex({ secondary: { usedPercent: 20, windowDurationMins: 10080 } })!
+    )
+    expect(listAccounts('codex')[0].limitedUntil).not.toBeNull()
+    expect(listAccounts('codex')[0].usage?.windows.some((w) => w.label === '5-hour')).toBe(true)
+  })
+
   it('goes when fresh usage shows every allowance below its limit', () => {
     const login = LOGIN_ID.claude
     markLimited(login, Date.now() + 3 * 24 * 3600_000)

@@ -630,7 +630,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
           // for this turn rather than the generic "hit an error" note.
           // A limit that did not name its model is the one this session runs
           // (Default is Fable where the account has it).
-          if (out.model === CURRENT_MODEL) out.model = modelFamily(runningModel) ?? 'fable'
+          if (out.model === CURRENT_MODEL)
+            out.model = provider === 'claude' ? (modelFamily(runningModel) ?? 'fable') : undefined
           // Antigravity's quotas are pooled by model family (Gemini vs Claude/GPT):
           // mark the exhausted pool, bound retries, and move to another pool on the
           // same account before calling the whole account out.
@@ -654,7 +655,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               )
             }
           }
-          const fallback = out.model ? fallbackModelFor(out.model) : null
+          const fallback = provider === 'claude' && out.model ? fallbackModelFor(out.model) : null
           if (out.blocked) {
             // The account itself is refused: held out for a while, the chat moves on at once.
             carryOnAfterLimit(id, opts.chatId, blockedNotice(id, opts.chatId, provider, account.id, out.blocked))
