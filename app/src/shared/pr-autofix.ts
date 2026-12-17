@@ -109,7 +109,10 @@ export function parseChecks(json: string): { checks: ChecksState; failed: Failed
     counted++
     if (b === 'fail' || b === 'cancel') {
       const link = str(c.link)
-      failed.push({ name: str(c.name), link, runId: runIdOf(link) })
+      const runId = runIdOf(link)
+      // A workflow on push and pull_request shows the same job twice (seen on a real PR): one entry per run.
+      if (failed.some((x) => x.name === str(c.name) && x.runId === runId && runId)) continue
+      failed.push({ name: str(c.name), link, runId })
     } else if (b === 'pending') pending = true
   }
   if (!counted) return { checks: 'none', failed: [] }
@@ -120,10 +123,7 @@ export function parseChecks(json: string): { checks: ChecksState; failed: Failed
 
 /** Short stable text for "the same failure": failed names plus the last lines of the log. */
 export function failureSig(f: Pick<PrFacts, 'failed' | 'logTail'>): string {
-  const names = f.failed
-    .map((x) => x.name)
-    .sort()
-    .join('|')
+  const names = [...new Set(f.failed.map((x) => x.name))].sort().join('|')
   const tail = (f.logTail ?? '')
     .split('\n')
     .slice(-12)
@@ -199,7 +199,9 @@ export function redactLog(text: string): string {
 /** The last `lines` lines, redacted, capped in size. */
 export function tailLog(text: string, lines = 200, maxChars = 12_000): string {
   const t = redactLog(text.split('\n').slice(-lines).join('\n'))
-  return t.length > maxChars ? t.slice(t.length - maxChars) : t
+  if (t.length <= maxChars) return t
+  const cut = t.slice(t.length - maxChars)
+  return cut.slice(cut.indexOf('\n') + 1)
 }
 
 /** The brief for the builder that fixes one failing CI run on the PR's own branch. */

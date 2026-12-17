@@ -96,6 +96,18 @@ describe('prStep', () => {
     expect(prStep(cond(), facts({ isDraft: true }), 1).kind).toBe('ended')
     expect(prStep(cond(), facts({ isFork: true }), 1).kind).toBe('ended')
   })
+  it('the same job from push and pull_request is two runs; the same run twice is one; the sig counts a name once', () => {
+    const a = { ...chk('fail', 'test'), link: 'https://github.com/o/r/actions/runs/1/job/1' }
+    const b = { ...chk('fail', 'test'), link: 'https://github.com/o/r/actions/runs/2/job/2' }
+    const r = parseChecks(JSON.stringify([a, b, a]))
+    expect(r.failed.map((x) => x.runId)).toEqual(['1', '2'])
+    expect(failureSig({ failed: r.failed })).toBe(failureSig({ failed: [r.failed[0]] }))
+  })
+  it('tailLog cuts at a line start', () => {
+    const t = tailLog('a'.repeat(50) + '\nline two\nline three', 200, 25)
+    expect(t.startsWith('line') || t.startsWith('a'.repeat(1)) === false).toBe(true)
+    expect(t).toBe('line two\nline three')
+  })
   it('failureSig ignores timestamps and durations', () => {
     const a = failureSig({ failed: [{ name: 'b', link: '' }], logTail: 'x 2026-12-17T10:00:00.123Z failed in 12s' })
     const b = failureSig({ failed: [{ name: 'b', link: '' }], logTail: 'x 2026-12-17T11:11:11.999Z failed in 31s' })
