@@ -299,7 +299,7 @@ test('real data: 20+ idle agents sleep and free their memory; a message wakes on
     if (OUT) {
       await page.evaluate(() =>
         window.dispatchEvent(
-          new CustomEvent('cove:open-settings', { detail: { section: 'agents' } })
+          new CustomEvent('cove:open-settings', { detail: { section: 'advanced' } })
         )
       )
       const ctl = page.getByTestId('settings-agent-sleep')

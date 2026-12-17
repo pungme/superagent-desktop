@@ -21957,6 +21957,12 @@ html.platform-win .easy-lightbox.gallery {
     margin-top: 12px;
   }
 }
+/* Conductor: a form page a little wider than the others (rules are long lines). The heading and the
+   section share one column so every label, card and note has the same two edges. */
+.settings-content.mid .settings-section-head,
+.settings-content.mid .settings-section {
+  max-width: 720px;
+}
 /* A narrow Settings keeps its sections as icons (their names as tooltips), and the content the room. */
 @container settings-page (max-width: 640px) {
   .settings-nav {

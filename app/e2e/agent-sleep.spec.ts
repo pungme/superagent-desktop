@@ -281,7 +281,7 @@ test('idle agents sleep, keep their state, and wake into the same conversation',
     if (shots) {
       await page.evaluate(() =>
         window.dispatchEvent(
-          new CustomEvent('cove:open-settings', { detail: { section: 'agents' } })
+          new CustomEvent('cove:open-settings', { detail: { section: 'advanced' } })
         )
       )
       const ctl = page.getByTestId('settings-agent-sleep')

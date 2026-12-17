@@ -118,7 +118,6 @@ export function ConductorRules({
                   className={`cprj-row${r.id === sel?.id ? ' active' : ''}`}
                   data-ws={r.id}
                   aria-current={r.id === sel?.id}
-                  title={r.name}
                   onClick={() => setPicked(r.id)}
                 >
                   <Tile p={projects.find((p) => p.id === r.id)} className="cprj-tile" />

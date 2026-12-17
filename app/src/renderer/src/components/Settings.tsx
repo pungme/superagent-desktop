@@ -99,15 +99,15 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'general',
     label: 'General',
-    blurb: 'How Superagent looks, where links open, and when it notifies you.',
+    blurb: 'How Superagent looks, where links open, when it tells you things, and the Dot.',
     keywords:
-      'appearance theme dark light accent colour color icon notifications sound sleep lid awake browser links open brave chrome edge favorites favourites star sidebar'
+      'appearance theme dark light accent colour color icon notifications lid awake battery browser links open brave chrome edge favorites favourites star sidebar dot menu bar computer use screen mouse'
   },
   {
     id: 'agents',
     label: 'Agents',
-    blurb: 'The coding agents on this Mac, the accounts they run on, and how new chats start.',
-    keywords: 'claude codex antigravity accounts sign in login token permissions provider limits'
+    blurb: 'The coding agents on this Mac, their accounts, and how new chats start.',
+    keywords: 'claude codex antigravity accounts sign in login token permissions provider limits update'
   },
   {
     id: 'statistics',
@@ -121,7 +121,7 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
     label: 'Conductor',
     blurb:
       "Each project's Conductor runs its agents and follows your rules. You can also tell it a rule in chat.",
-    keywords: 'rules cleanup finished agents done memory'
+    keywords: 'rules cleanup finished agents done auto-allow permission answer questions folders'
   },
   {
     id: 'skills',
@@ -151,14 +151,15 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'keyboard',
     label: 'Keyboard',
-    blurb: 'The main shortcuts, and the one you can change.',
-    keywords: 'shortcuts hotkey keys dictation'
+    blurb: 'Shortcuts, and dictation.',
+    keywords: 'shortcuts hotkey keys dictation voice microphone sounds bring forward sidebar'
   },
   {
     id: 'advanced',
     label: 'Advanced',
-    blurb: 'Storage, developer tools, and starting over.',
-    keywords: 'storage disk developer dev tools reset data cpu simulators'
+    blurb: 'Disk, memory, busy-Mac limits, simulators, developer tools, and starting over.',
+    keywords:
+      'storage disk clean developer dev tools reset data cpu simulators sleep idle memory busy load limit agents at once'
   },
   {
     id: 'about',
@@ -1022,7 +1023,13 @@ function AccountPriority(): React.JSX.Element | null {
 }
 
 /** Settings → Keyboard: the app's main shortcuts; Toggle sidebar can be rebound (main/sidebar-key.ts). */
-function KeyboardSettings(): React.JSX.Element {
+function KeyboardSettings({
+  appKey,
+  onAppKey
+}: {
+  appKey: { hotkey: string; ok: boolean }
+  onAppKey: (k: { hotkey: string; ok: boolean }) => void
+}): React.JSX.Element {
   const { key, label } = useSidebarKey()
   const [recording, setRecording] = useState(false)
   const [note, setNote] = useState<string | null>(null)
@@ -1064,6 +1071,7 @@ function KeyboardSettings(): React.JSX.Element {
   }, [recording])
   return (
     <section className="settings-section">
+      <GroupLabel>Shortcuts</GroupLabel>
       <Row
         title="Toggle sidebar"
         desc={
@@ -1096,7 +1104,30 @@ function KeyboardSettings(): React.JSX.Element {
           )}
         </div>
       </Row>
-      <GroupLabel>Other shortcuts</GroupLabel>
+        <Row
+          title="Bring Superagent forward"
+          desc={
+            appKey.ok
+              ? 'From any app: brings this window to the front. Press it again to put it away and go back to where you were.'
+              : `${appHotkeyLabel(appKey.hotkey)} is already used by another app, so it does nothing here. Pick another.`
+          }
+        >
+          <select
+            className={`settings-select ${appKey.ok ? '' : 'warn'}`}
+            aria-label="Shortcut that brings Superagent forward"
+            value={appKey.hotkey}
+            onChange={(e) => void window.cove.setAppHotkey(e.target.value).then(onAppKey)}
+          >
+            {APP_HOTKEYS.map((h) => (
+              <option key={h.accelerator} value={h.accelerator}>
+                {h.label}
+              </option>
+            ))}
+            <option value={NO_APP_HOTKEY}>None</option>
+          </select>
+        </Row>
+      <DictationSettings />
+      <GroupLabel>All shortcuts</GroupLabel>
       <button
         className="settings-agent-btn ghost kbd-all"
         data-testid="settings-all-shortcuts"
@@ -1255,8 +1286,8 @@ function ClaudeCodeUpdates(): React.JSX.Element {
     <>
       <GroupLabel>Agent updates</GroupLabel>
       <Row
-        title="Keep the agents up to date"
-        desc={`${lines.length ? lines.join(' · ') + '. ' : ''}Claude Code, Antigravity and Codex are checked every 12 hours. New models show up in the picker once their agent is new enough to list them. Chats already open keep the version they started with.`}
+        title="Update the agents automatically"
+        desc={`${lines.length ? lines.join(' · ') + '. ' : ''}Checked every 12 hours, so new models show up in the picker. Open chats keep the version they started with.`}
       >
         <button className="settings-cli-check" disabled={checking} onClick={() => void checkNow()}>
           {checking ? 'Checking…' : 'Check now'}
@@ -1341,13 +1372,13 @@ function AgentSleep(): React.JSX.Element {
   }
   return (
     <>
-      <GroupLabel>Memory</GroupLabel>
+      <GroupLabel>Agents' memory</GroupLabel>
       <Row
         title="Put idle agents to sleep"
         desc={
           min === 0
-            ? 'Every agent keeps its process running until it is closed. Each one holds about 300 MB of memory.'
-            : `An agent with nothing to do for ${sleepLabel(min)} stops its process to free about 300 MB of memory. It keeps its state, its conversation and its copy of the project, and the next message wakes it where it left off. Never while it works, runs something in the background, waits for a build slot or for you to allow something, or while you have it open.`
+            ? 'Every agent keeps running until it is closed, about 300 MB each.'
+            : `An agent idle for ${sleepLabel(min)} stops its process and frees about 300 MB. Its conversation and files are kept; the next message wakes it. Never while it works, waits for you or is open.`
         }
       >
         <select
@@ -1382,8 +1413,8 @@ function DictationSettings(): React.JSX.Element {
         title="Clean up what I say"
         desc={
           cleanup
-            ? 'Hold ⌥Space or the microphone and speak; your voice is turned into text on this Mac. Then Claude Haiku tidies the text on your Claude account: no "um", your corrections applied, punctuation, lists, and your project and agent names spelled right. Only the text goes, with the names and the last lines of the chat, never the audio. Undo puts back what was heard.'
-            : 'Off: your voice is turned into text on this Mac and nothing leaves it. The words go in as they were heard.'
+            ? 'Hold ⌥Space or the microphone and speak. Your voice becomes text on this Mac; Claude Haiku then tidies the text (no "um", punctuation, names spelled right). Only the text goes, never the audio.'
+            : 'Off: your voice becomes text on this Mac and nothing leaves it. Words go in as heard.'
         }
       >
         <Toggle
@@ -1396,7 +1427,7 @@ function DictationSettings(): React.JSX.Element {
       </Row>
       <Row
         title="Dictation sounds"
-        desc="A soft tone when listening starts and another when it stops. Silent when macOS has interface sound effects off. The microphone button shows the same moment either way."
+        desc="A soft tone when listening starts and stops."
       >
         <Toggle
           checked={sounds}
@@ -1420,10 +1451,10 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
   if (on === null) return <></>
   return (
     <>
-      <GroupLabel>Automation</GroupLabel>
+      <GroupLabel>Questions</GroupLabel>
       <Row
         title="Answer simple questions for me"
-        desc="When your rules or earlier answers already settle an agent's low-risk question, the Conductor answers it and tells you in one line. Never for releases, merges, deleting, mail, tickets, payments, logins or permissions."
+        desc="When your rules already settle an agent's low-risk question, the Conductor answers and tells you in one line. Never for releases, merges, deleting, mail, tickets, payments, logins or permissions."
       >
         <Toggle
           checked={on}
@@ -1448,7 +1479,12 @@ function ConductorAutoAllowSettings(): React.JSX.Element {
   if (!list?.length) return <></>
   return (
     <>
-      <GroupLabel>Permission requests</GroupLabel>
+      <GroupLabel>Auto-allow permission requests</GroupLabel>
+      <p className="settings-group-note">
+        One switch per Conductor: its agents' permission requests are allowed at once, each with a
+        line in its chat. Computer use, saved logins and the phone remote still ask. A switch
+        turns itself off when Superagent restarts, unless you tick Keep.
+      </p>
       {list.map((c) => (
         <ConductorAutoAllowSetting key={c.workspaceId} workspaceId={c.workspaceId} name={c.name} />
       ))}
@@ -1466,22 +1502,17 @@ function ConductorAutoAllowSetting({
   const [st, set] = useAutoAllow(workspaceId)
   if (!st) return <></>
   return (
-    <>
-      <Row
-        title={`Auto-allow in ${name}`}
-        desc="Every permission request of this Conductor's agents is allowed at once, with one line in its chat. Computer use, saved logins and the phone remote still ask. Off again when Superagent restarts."
-      >
+    <Row title={name} desc={st.on ? 'Allowing every request.' : 'Asks you each time.'}>
+      <div className="aa-set-ctl">
+        {st.on && (
+          <label className="aa-keep-inline">
+            <input type="checkbox" checked={st.keep} onChange={(e) => set(true, e.target.checked)} />
+            Keep after restart
+          </label>
+        )}
         <Toggle checked={st.on} onChange={(v) => set(v)} />
-      </Row>
-      {st.on && (
-        <Row
-          title="Keep on after restart"
-          desc={`Leave Auto-allow on for ${name} when Superagent starts again.`}
-        >
-          <Toggle checked={st.keep} onChange={(v) => set(true, v)} />
-        </Row>
-      )}
-    </>
+      </div>
+    </Row>
   )
 }
 
@@ -1509,11 +1540,11 @@ function ConductorCleanupSetting(): React.JSX.Element {
   return (
     <>
       <Row
-        title="Remove a closed agent's folder"
+        title="Closed agents' folders"
         desc={
           folders === 'off'
-            ? "Off. A finished agent's working folder stays on disk (often about 1 GB each, with its node_modules) until the agent is cleaned up."
-            : "When an agent is closed, its working folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder, so a follow-up starts warm, and it is brought up to date with main first when its work is merged. A reopened agent with no folder gets a fresh one from main. A .superagent folder in it is moved to the project's .superagent/from-agents."
+            ? "Off. A finished agent's folder stays on disk (often about 1 GB with its node_modules) until the agent is cleaned up."
+            : "When an agent is closed, its folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder so a follow-up starts warm."
         }
       >
         <FolderSelect
@@ -1527,11 +1558,11 @@ function ConductorCleanupSetting(): React.JSX.Element {
       <FoldersLine />
       <div ref={daysRef} />
       <Row
-        title="Clean up closed agents after"
+        title="Clean up old closed agents"
         desc={
           days === 0
-            ? 'Off. Closed agents, their working folders and their records stay until you remove them. "Clean up now" still works.'
-            : `Closed (or done and idle) Conductor agents older than ${days} days lose their working folder and record, but only when nothing in them is unmerged or uncommitted; the Conductor keeps one line of history. Applies to every project on this Mac.`
+            ? 'Off. Closed agents and their folders stay until you remove them. "Clean up now" still works.'
+            : `Closed agents older than ${days} days lose their folder and record, only when nothing in them is unmerged or uncommitted. The Conductor keeps one line of history. Applies to every project.`
         }
       >
         <button
@@ -1589,7 +1620,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
   const guardRow = (
     <Row
       title="Stop simulators that crash in a loop"
-      desc="A simulator whose system keeps crashing (SpringBoard, PosterBoard) is restarted once. If it crashes again right after, Superagent shuts it down and tells you, so it cannot fill the screen with pop-ups or burn the Mac. On by default; it applies to every simulator, whichever chat is using it."
+      desc="A simulator that keeps crashing is restarted once; if it crashes again right away, Superagent shuts it down and tells you."
     >
       <Toggle
         checked={guard !== false}
@@ -1603,7 +1634,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
   const popups = (
     <Row
       title="Hide “quit unexpectedly” pop-ups"
-      desc="The simulator's SpringBoard sometimes crashes (a macOS 27 beta bug) and macOS shows a pop-up each time. Superagent already restarts a simulator that crashes in a loop. This switches the pop-ups off for every app on this Mac; the crash reports are still kept."
+      desc="Turns macOS's crash pop-ups off for every app on this Mac (the simulator crashes a lot on the macOS 27 beta). Crash reports are still kept."
     >
       <Toggle
         checked={!!hidden}
@@ -1659,7 +1690,7 @@ function SimulatorCleanup(): React.JSX.Element | null {
       <GroupLabel>Simulators</GroupLabel>
       <Row
         title="Clear out unused simulators"
-        desc={`Agents create simulators and never delete them: ${rows.length} here take ${sizeLabel(st.totalBytes)}. With this on, one that nobody has used for ${IDLE_DAYS} days is deleted by itself, every few hours. Apple's own devices (named for a device type, like “iPhone 17”), ones in use and ones you mark Keep are never deleted.`}
+        desc={`${rows.length} simulators here take ${sizeLabel(st.totalBytes)}. One nobody used for ${IDLE_DAYS} days is deleted every few hours. Apple's own devices, ones in use and ones you mark Keep stay.`}
       >
         <Toggle
           checked={st.auto}
@@ -1757,7 +1788,7 @@ function fmtBytes(b: number): string {
 
 /** Sections that are data to look at, not settings to read: they grow with the window (to
  *  ~1160px) and lay their sections side by side (2026-12-08, "we waste a lot of space"). */
-const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics', 'conductor'])
+const WIDE_SECTIONS: ReadonlySet<string> = new Set(['statistics'])
 
 export function Settings({
   onClose,
@@ -2323,7 +2354,7 @@ export function Settings({
         {/* Data pages (Statistics) take the room a wide window gives; form pages keep their
             readable column. */}
         <div
-          className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''}`}
+          className={`settings-content ${WIDE_SECTIONS.has(section) ? 'wide' : ''} ${section === 'conductor' ? 'mid' : ''}`}
           data-agent-sealed={AGENT_SEALED_SECTIONS.has(section) ? '' : undefined}
         >
           {/* One heading for whichever section is showing: the list on the left
@@ -2350,7 +2381,7 @@ export function Settings({
               </Row>
               <Row
                 title="App icon"
-                desc="Recolour it, or use your own picture. Changes the Dock icon while the app runs."
+                desc="Recolour the Dock icon, or use your own picture."
               >
                 <div className="accent-swatches">
                   {ACCENTS.map((a) => (
@@ -2443,39 +2474,16 @@ export function Settings({
               <FavoritesSettings />
               <GroupLabel>Notifications</GroupLabel>
               <Row
-                title="When the agent finishes"
-                desc="A banner when a turn completes while you're in another app."
+                title="Agent finished"
+                desc="A banner when an agent finishes while you're in another app."
               >
                 <Toggle checked={notifyDone} onChange={toggleNotifyDone} />
               </Row>
               <Row
-                title="When the agent needs you"
-                desc="A banner when the agent is waiting on your input."
+                title="Agent needs you"
+                desc="A banner when an agent is waiting for your answer."
               >
                 <Toggle checked={notifyNeedsYou} onChange={toggleNotifyNeedsYou} />
-              </Row>
-              <GroupLabel>Shortcut</GroupLabel>
-              <Row
-                title="Bring Superagent forward"
-                desc={
-                  appKey.ok
-                    ? 'From any app: brings this window to the front. Press it again to put it away and go back to where you were.'
-                    : `${appHotkeyLabel(appKey.hotkey)} is already used by another app, so it does nothing here. Pick another.`
-                }
-              >
-                <select
-                  className={`settings-select ${appKey.ok ? '' : 'warn'}`}
-                  aria-label="Shortcut that brings Superagent forward"
-                  value={appKey.hotkey}
-                  onChange={(e) => void window.cove.setAppHotkey(e.target.value).then(setAppKey)}
-                >
-                  {APP_HOTKEYS.map((h) => (
-                    <option key={h.accelerator} value={h.accelerator}>
-                      {h.label}
-                    </option>
-                  ))}
-                  <option value={NO_APP_HOTKEY}>None</option>
-                </select>
               </Row>
               <GroupLabel>The Dot</GroupLabel>
               <div id="settings-dot-group" ref={dotGroupRef} />
@@ -2574,10 +2582,10 @@ export function Settings({
               )}
               {dotOn && (
                 <Row
-                  title="Shortcut"
+                  title="Open the Dot"
                   desc={
                     dotKey.ok
-                      ? 'Opens the dot from anywhere, and closes it again.'
+                      ? 'From any app: opens the Dot, and closes it again.'
                       : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
                   }
                 >
@@ -2598,10 +2606,10 @@ export function Settings({
               )}
               {dotOn && (
                 <Row
-                  title="Talk to it"
+                  title="Talk to the Dot"
                   desc={
                     talkKey.ok
-                      ? 'From anywhere: press once and speak, press again to send what you said.'
+                      ? 'From any app: press once and speak, press again to send.'
                       : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
                   }
                 >
@@ -2622,7 +2630,6 @@ export function Settings({
                   </select>
                 </Row>
               )}
-              <DictationSettings />
               {computer.enabled && (
                 <Row
                   title="Show where it is about to act"
@@ -2948,12 +2955,10 @@ export function Settings({
               <AgentsPanel env={env} envChecking={envChecking} onRecheck={checkAgents} />
               <AgentFence end />
               <ClaudeCodeUpdates />
-              <AgentSleep />
-              <SimulatorCleanup />
               <GroupLabel>New chats</GroupLabel>
               <Row
                 title="Agent"
-                desc="Where a new chat starts. Every chat keeps its own agent; change one from the Agent pill under its composer."
+                desc="Which agent a new chat starts with. Change one chat from the pill under its message box."
               >
                 <div className="mode-switch">
                   {AGENT_PROVIDERS.map((p) => (
@@ -3027,12 +3032,13 @@ export function Settings({
 
           {section === 'phone' && <PhoneSettings />}
 
-          {section === 'keyboard' && <KeyboardSettings />}
+          {section === 'keyboard' && <KeyboardSettings appKey={appKey} onAppKey={setAppKey} />}
           {section === 'advanced' && (
             <section className="settings-section">
+              <GroupLabel>Disk</GroupLabel>
               <Row
                 title="Clean build junk automatically"
-                desc="Clears Xcode build caches, old simulator logs, old temp screenshots, agents' test copies of the stores, package caches, the node_modules and build folders of closed agents, and build output agents left in .superagent folders (after 3 h unused), when the disk is under 15% free and every few hours. Files saved from closed agents (.superagent/from-agents) go after 14 days once their work is on main. Never touches your chats, kept screenshots or unmerged work."
+                desc="Clears build caches, old simulator logs and screenshots, agents' test copies of the stores, and the node_modules and build folders of closed agents, when the disk is under 15% free. Never touches your chats, kept screenshots or unmerged work."
               >
                 <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
               </Row>
@@ -3060,9 +3066,10 @@ export function Settings({
                   {diskCleaning ? 'Cleaning…' : 'Clean now'}
                 </button>
               </div>
+              <GroupLabel>Busy Mac</GroupLabel>
               <Row
                 title="What Superagent uses"
-                desc="All of its processes together, as Activity Monitor counts them (100% is one core), and the copies agents work in (each project's .worktrees), not counting node_modules and build caches: copies share the main checkout's node_modules."
+                desc="All its processes together (100% is one core), and the copies agents work in."
               >
                 <span className="settings-usage" data-testid="settings-usage">
                   {usage ? `Superagent is using ${usage.cpu}% CPU` : 'Measuring…'}
@@ -3082,7 +3089,7 @@ export function Settings({
               </Row>
               <Row
                 title="Hold back agents when the Mac is busy"
-                desc="Agents' builds and tests run at once unless the Mac is busy (load at two and a half times its cores, until it falls below one and a half times). Then only a few run at a time (two e2e runs at most), nobody waits more than two minutes while the Mac is calm or ten while it is busy, and the Conductor waits before starting or keeping agents going. Type checks never wait. Off: agents run as they ask."
+                desc="When the Mac is busy, only a few builds and tests run at a time and agents wait their turn. Type checks never wait. Off: agents run as they ask."
               >
                 <Toggle
                   checked={gov?.holdBack ?? true}
@@ -3093,7 +3100,7 @@ export function Settings({
               </Row>
               <Row
                 title="Most agents working at once"
-                desc="A safety ceiling per project, not the main gate: agents start freely while the Mac has room and wait only when it is really busy or low on memory. Past this many working, a new start waits until one finishes."
+                desc="A ceiling per project. Past it, a new agent waits until one finishes."
               >
                 <select
                   className="settings-select"
@@ -3125,8 +3132,8 @@ export function Settings({
                 </select>
               </Row>
               <Row
-                title="Heavy jobs at once while busy"
-                desc="How many builds, test suites and installs run at once while the Mac is busy; otherwise there is no limit. One Xcode build, two e2e runs and one e2e run with windows at a time (unless the Mac is idle); type checks never wait; nothing waits more than ten minutes, and Run now on the card skips the line. Applies at once."
+                title="Builds and tests at once while busy"
+                desc="How many builds, test suites and installs run together while the Mac is busy. Nothing waits more than ten minutes; Run now on a card skips the line."
               >
                 <select
                   className="settings-select"
@@ -3150,10 +3157,11 @@ export function Settings({
                   <option value="none">No limit</option>
                 </select>
               </Row>
+              <GroupLabel>Storage</GroupLabel>
               <Row
                 stacked
                 title="Storage"
-                desc="What Superagent keeps on this Mac. Browsing data is sites the agent visited storing their own caches and logins, the way any browser profile grows."
+                desc="What Superagent keeps on this Mac. Browsing data is the caches and logins of sites an agent visited."
               >
                 <div className="storage-usage">
                   {storage === null ? (
@@ -3301,6 +3309,8 @@ export function Settings({
                   )}
                 </div>
               </Row>
+              <AgentSleep />
+              <SimulatorCleanup />
               <GroupLabel>Developer</GroupLabel>
               <Row title="Developer mode" desc="Show DevTools and verbose details.">
                 <Toggle checked={devMode} onChange={toggleDev} />
@@ -3308,7 +3318,7 @@ export function Settings({
               <GroupLabel>Start over</GroupLabel>
               <Row
                 title="Reset Superagent"
-                desc="Start fresh: removes every project, chat, board and routine. Your files, paired phones and browser logins stay."
+                desc="Removes every project, chat, board and routine. Your files, paired phones and logins stay."
               >
                 <button className="storage-clear settings-reset" onClick={() => void resetApp()}>
                   Reset…

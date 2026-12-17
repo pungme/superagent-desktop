@@ -5,27 +5,22 @@
   line-height: 1.4;
   color: var(--text-secondary);
 }
-/* A quiet list of Conductors on the left, one column of rules on the right. */
-.cset-layout {
-  display: grid;
-  grid-template-columns: 188px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
-}
+/* One column: the Conductors are a row of chips above the cards, and every section label, card and
+   note below shares the page column's left and right edges (2026-12-17, "can u align ui please"). */
+.cset-layout,
 .cset-layout.solo {
-  grid-template-columns: minmax(0, 640px);
+  display: block;
 }
 .cset-rail {
-  position: sticky;
-  top: 0;
   min-width: 0;
+  margin-bottom: 18px;
 }
 .cset-rail-label {
   display: block;
-  margin: 0 8px 6px;
+  margin: 0 2px 8px;
   font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
@@ -34,24 +29,22 @@
   flex-direction: column;
   gap: 22px;
   min-width: 0;
-  max-width: 680px;
 }
 .cprj {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  max-height: 420px;
-  overflow-y: auto;
+  flex-flow: row wrap;
+  gap: 6px;
 }
 .cprj-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
+  gap: 7px;
+  width: auto;
+  max-width: 220px;
   min-width: 0;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
+  padding: 5px 12px 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 999px;
   background: transparent;
   font: inherit;
   font-size: 13px;
@@ -64,10 +57,11 @@
 }
 .cprj-row.active {
   background: color-mix(in srgb, var(--text-primary) 9%, transparent);
+  border-color: var(--border-strong, var(--border));
   color: var(--text-primary);
 }
 .cprj-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -114,36 +108,24 @@
   white-space: nowrap;
 }
 
+/* Same column as the rules above: no width of its own. */
 .cset-bottom {
-  max-width: 680px;
-  margin-top: 30px;
+  margin-top: 26px;
 }
-
-/* Not enough room for the list beside the rules: it becomes one scrolling row above them. */
-@container settings-content (max-width: 640px) {
-  .cset-layout,
-  .cset-layout.solo {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-  }
-  .cset-rail {
-    position: static;
-  }
-  .cprj {
-    flex-direction: row;
-    gap: 6px;
-    max-height: none;
-    overflow-x: auto;
-    padding-bottom: 2px;
-  }
-  .cprj-row {
-    width: auto;
-    flex: none;
-    max-width: 220px;
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    border-radius: 999px;
-    padding: 5px 12px;
-  }
+/* Auto-allow rows: one line per Conductor, the switch in the column every other switch is in. */
+.aa-set-ctl {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.aa-keep-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 /* Each Conductor's project icon, the sidebar's tile, small. */

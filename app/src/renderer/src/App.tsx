@@ -911,12 +911,22 @@ function App(): React.JSX.Element {
     const openSettings = (e: Event): void => {
       const section = (e as CustomEvent<{ section?: string } | null>).detail?.section
       if (
-        section === 'agents' ||
-        section === 'advanced' ||
-        section === 'statistics' ||
-        section === 'conductor'
+        section &&
+        [
+          'general',
+          'agents',
+          'statistics',
+          'conductor',
+          'skills',
+          'connections',
+          'logins',
+          'phone',
+          'keyboard',
+          'advanced',
+          'about'
+        ].includes(section)
       )
-        setSettingsInitialSection(section)
+        setSettingsInitialSection(section as SettingsSection)
       setSettingsOpen(true)
     }
     window.addEventListener('cove:open-settings', openSettings)

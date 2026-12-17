@@ -116,7 +116,7 @@ test('the simulator list shows size and why one is kept, and deletes what is pic
     await page.reload()
     await page.waitForSelector('.sidebar', { timeout: 20_000 })
     await page.click('.sidebar-settings[title="Settings"]')
-    await page.click('.settings-nav-item:has-text("Agents")')
+    await page.click('.settings-nav-item:has-text("Advanced")')
 
     const rows = page.locator('.settings-sim-row')
     await expect(rows).toHaveCount(5)

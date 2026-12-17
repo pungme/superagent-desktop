@@ -189,11 +189,11 @@ test('a dictation starts and stops with a cue; with the sounds off the cue is si
     ])
 })
 
-test('Settings → General has the two dictation switches, on by default', async () => {
+test('Settings → Keyboard has the two dictation switches, on by default', async () => {
   await window.evaluate(() => {
     localStorage.removeItem('cove.dictation.sounds')
     localStorage.removeItem('cove.dictation.cleanup')
-    window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'general' } }))
+    window.dispatchEvent(new CustomEvent('cove:open-settings', { detail: { section: 'keyboard' } }))
   })
   const row = (t: string): ReturnType<Page['locator']> =>
     window.locator('.settings-row', { hasText: t }).first()
