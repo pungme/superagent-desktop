@@ -343,6 +343,8 @@ export function startAntigravitySession(
     let pendingInit: Promise<void> | null = null
     /** What a process that never came up said was wrong. */
     let failure = ''
+    /** An error result after the announce (the process may still explain itself on exit). */
+    let lateError = ''
     let stderr = ''
 
     /** Send an init, then everything that was waiting behind it. */
@@ -421,6 +423,8 @@ export function startAntigravitySession(
           if (typeof result.error === 'string' && result.error) failure = result.error
           return
         }
+        const late = (line.result ?? {}) as Record<string, unknown>
+        if (typeof late.error === 'string' && late.error) lateError = late.error
         unanswered.shift()
         const events = translator.handle(line)
         // A message sent mid-turn is queued by agy into a turn of its own, so
@@ -512,6 +516,22 @@ export function startAntigravitySession(
             return
           }
           return finish(code || 1, agyStartupReason(detail))
+        }
+
+        // It was announced (the grace timer does that for a silent process), but
+        // Google's account check can land seconds later. That is not a crash the
+        // next message gets past: end the session with the same words and Retry
+        // banner as a failed start, never a bare link as the turn's error.
+        const verify = interrupting ? '' : verificationDetail(`${stderr}\n${lateError}`)
+        if (verify) {
+          ended = true
+          if (unanswered.length) {
+            unanswered = []
+            for (const event of translator.abortTurn(false, verify)) emit(event)
+            lifecycle('Stop')
+          }
+          afterInterrupt = []
+          return finish(code || 1, verify)
         }
 
         // It was up and now it is not: an interrupt, an error result, a crash.

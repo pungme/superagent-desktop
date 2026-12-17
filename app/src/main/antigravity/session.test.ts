@@ -45,6 +45,18 @@ if (process.env.FAKE_AGY_SIGNED_OUT) {
       'https://accounts.google.com/v3/signin/continue?plt=abc123\\n'
   )
   process.exit(1)
+} else if (process.env.FAKE_AGY_VERIFY_LATE) {
+  // Silent past the grace period, then Google's check fails (as seen 2026-12-17).
+  process.stdin.once('data', () =>
+    setTimeout(() => {
+      process.stderr.write(
+        'Eligibility check failed: Verify your account to continue.\\n' +
+          'Please verify your account in your browser to continue:\\n' +
+          'https://accounts.google.com/v3/signin/continue?plt=late123\\n'
+      )
+      process.exit(1)
+    }, 300)
+  )
 } else if (resume && resume === process.env.FAKE_AGY_LOST) {
   process.stderr.write('error: conversation ' + resume + ' was not found\\n')
   fail('conversation not found', 1)
@@ -507,7 +519,7 @@ describe('a failed start', () => {
     const raw =
       'Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\n' +
       'Alternatively, try signing in with another personal Google account.\n\n' +
-      'Please verify your account in your browser to continue:\n' +
+      'Please verify your account in your browser to continue:\\n' +
       'https://accounts.google.com/v3/signin/continue?plt=abc123'
     const reason = agyStartupReason(raw)
     expect(reason).toContain('verify your account')
@@ -521,4 +533,19 @@ describe('a failed start', () => {
     expect(run.exited?.reason).toContain('https://accounts.google.com/v3/signin/continue?plt=abc123')
     expect(run.resumeLost).toBe(0)
   })
+
+  it('treats a verification failure that lands after the grace period like a failed start', async () => {
+    const run = start({}, { FAKE_AGY_VERIFY_LATE: '1' })
+    // Announced by the grace timer, with nothing from the process yet.
+    await until('grace init', () => inits(run).length > 0, 7000)
+    run.backend.send('hello', [], [])
+    await until('exit', () => !!run.exited, 7000)
+    expect(run.exited?.code).toBe(1)
+    expect(run.exited?.reason).toContain('verify your account')
+    expect(run.exited?.reason).toContain('https://accounts.google.com/v3/signin/continue?plt=late123')
+    // The turn ends on the explanation, never on the bare link.
+    const last = results(run).at(-1) as Record<string, unknown> | undefined
+    expect(JSON.stringify(last ?? {})).toContain('verify your account')
+    expect(launches()).toHaveLength(1)
+  }, 15000)
 })

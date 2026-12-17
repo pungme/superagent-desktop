@@ -2667,6 +2667,8 @@ export const EasyChat = memo(function EasyChat({
   /** The account this chat was on ran dry: the card offering the switch. */
   /** Set when the notice lands ahead of the failed result, so that result's ⚠ note stays quiet. */
   const limitPendingRef = useRef(false)
+  // Separate from result suppression: a failed result must not unlock a second handoff.
+  const accountHandoffRef = useRef(false)
   /** Main is recovering from a refused sign-in: the failed result passes quietly. */
   const authPendingRef = useRef(false)
   /** This chat waits on a sign-in: the Sign in card shows above the message box. */
@@ -5609,8 +5611,13 @@ export const EasyChat = memo(function EasyChat({
             }
             // A session that was up and then went away is started again here,
             // not left under a banner for someone to find and press Retry on.
+            // Unless only the person can fix it (Google's account check can fail
+            // seconds after a start that looked fine): a restart hits the same wall.
+            const personMustAct =
+              !!reason && /verify your account|not signed in|not installed/i.test(reason)
             if (
               reason !== 'missing-cwd' &&
+              !personMustAct &&
               everStartedRef.current &&
               autoRestartRef.current(wasWorking)
             )
@@ -7598,6 +7605,8 @@ export const EasyChat = memo(function EasyChat({
   useEffect(() => {
     return window.cove.onAccountsLimit?.((n) => {
       if (n.chatId !== chatId) return
+      if (accountHandoffRef.current) return
+      accountHandoffRef.current = !!(n.switchedTo || n.switchedToAgent)
       limitPendingRef.current = true
       const to = n.switchedTo
       if (to) {
@@ -7616,7 +7625,10 @@ export const EasyChat = memo(function EasyChat({
           }
         ])
         // The failed result may still be on its way; let it pass quietly.
-        setTimeout(() => switchAccountRef.current(to.id, n.again, n.carryOn), 300)
+        setTimeout(() => {
+          accountHandoffRef.current = false
+          switchAccountRef.current(to.id, n.again, n.carryOn)
+        }, 300)
         return
       }
       if (!n.switchedToAgent) {
@@ -7665,7 +7677,10 @@ export const EasyChat = memo(function EasyChat({
             }
           }
         ])
-        setTimeout(() => moveToAgentRef.current(agent), 300)
+        setTimeout(() => {
+          accountHandoffRef.current = false
+          moveToAgentRef.current(agent, n.again)
+        }, 300)
       }
     })
   }, [chatId])
@@ -7786,10 +7801,26 @@ export const EasyChat = memo(function EasyChat({
    * The conversation goes along as a recap (see pickProvider), and the message that
    * hit the limit is sent again, as a switch of account does.
    */
-  const moveToAgent = (agent: AgentProvider): void => {
+  const moveToAgent = (agent: AgentProvider, fallbackText?: string): void => {
     limitPendingRef.current = false
-    const again = inFlightSendRef.current
-    pickProvider(agent)
+    pendingSwitchBackRef.current = null
+    // Main carries messages sent outside this view (phone, Conductor, adopted
+    // sessions). They are not necessarily in the composer's in-flight slot.
+    const local = inFlightSendRef.current
+    const again =
+      fallbackText && fallbackText !== local?.text
+        ? { text: fallbackText, images: [], replyTo: undefined }
+        : local
+    // A view can already name the destination while its adopted process still
+    // runs the exhausted provider. Picking the same value is a no-op, leaving
+    // the retry queued forever and repeating the notice on every later send.
+    if (agent === provider) {
+      resumeIdRef.current = null
+      // Repair the persisted selection too; the outgoing thread may belong to
+      // the exhausted provider. IPC writes precede the replacement's start.
+      void window.cove.chatUpdate(chatId, { provider: agent, claudeSessionId: null })
+      applyRespawn()
+    } else pickProvider(agent)
     if (again) {
       pendingSendsRef.current.push({
         text: again.text,
@@ -9063,7 +9094,7 @@ export const EasyChat = memo(function EasyChat({
           <button
             className="easy-attach"
             onClick={() => fileInputRef.current?.click()}
-            disabled={!ready && !suspended}
+            disabled={!ready && !suspended && !restarting && agentFailed !== true}
             data-keytip="Attach a file or image"
             aria-label="Attach a file"
           >
@@ -9172,7 +9203,10 @@ export const EasyChat = memo(function EasyChat({
                 setSendMenu(true)
               }}
               disabled={
-                (!ready && !suspended) ||
+                // The same states submit accepts: switching or a failed start
+                // queues the message for the next session (Enter did, the
+                // button did not).
+                (!ready && !suspended && !restarting && agentFailed !== true) ||
                 (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0)
               }
               data-keytip={generating ? 'Send now' : 'Send'}
