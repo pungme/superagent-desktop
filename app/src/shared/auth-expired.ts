@@ -16,7 +16,7 @@
  * first match in the text is reported.
  */
 const AUTH_FAILURE =
-  /(failed to authenticate|(?:login|session|token|sign-?in)[^\n]{0,40}(?:reached its time limit|cannot be renewed|can ?not be refreshed|could not be refreshed)|cannot be renewed|invalid api key|invalid (?:oauth|bearer|access) token|invalid[_ ]grant|authentication[_ ](?:error|failed)|oauth token (?:has )?(?:expired|been revoked|revoked|invalid)|(?:access |auth )?token (?:has )?expired|credentials? (?:have |has )?expired|not logged in|please run \/login|please log ?in|run `?claude (?:auth )?login`?|api error: 401|status(?: code)? 401|\b401\b[^\n]{0,20}unauthori[sz]ed|unauthori[sz]ed)/i
+  /(failed to authenticate|(?:login|session|token|sign-?in)[^\n]{0,40}(?:reached its time limit|cannot be renewed|can ?not be refreshed|could not be refreshed)|cannot be renewed|invalid api key|invalid (?:oauth|bearer|access|auth|external auth) token|invalid authorization header|fix external auth token|replacement character|invalid[_ ]grant|authentication[_ ](?:error|failed)|oauth token (?:has )?(?:expired|been revoked|revoked|invalid)|(?:access |auth )?token (?:has )?expired|credentials? (?:have |has )?expired|not logged in|please run \/login|please log ?in|run `?claude (?:auth )?login`?|api error: 401|status(?: code)? 401|\b401\b[^\n]{0,20}unauthori[sz]ed|unauthori[sz]ed)/i
 
 /** The line that says it, trimmed of colour codes; null when the text says nothing of the kind. */
 export function authFailureIn(text: string): string | null {

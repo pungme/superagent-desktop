@@ -308,15 +308,33 @@ function encrypt(text: string): string {
   ).toString('base64')
 }
 
-function decrypt(b64: string): string {
+/**
+ * A stored token in the clear, or null when it cannot be read. safeStorage blobs start with
+ * "v10"/"v11"; when one of those cannot be decrypted (Keychain locked, key changed) its bytes
+ * must never be used as the token: read as UTF-8 they became "Invalid Authorization header …
+ * replacement character (U+FFFD)" in the chat (2026-12-17). Only a token stored while
+ * encryption was unavailable is plain text, and it must look like one.
+ */
+export function decryptToken(
+  b64: string,
+  enc: Pick<typeof safeStorage, 'isEncryptionAvailable' | 'decryptString'> = safeStorage
+): string | null {
   const raw = Buffer.from(b64, 'base64')
+  const sealed = /^v1[01]/.test(raw.subarray(0, 3).toString('latin1'))
+  let text: string | null = null
   try {
-    return safeStorage.isEncryptionAvailable()
-      ? safeStorage.decryptString(raw)
-      : raw.toString('utf8')
+    if (enc.isEncryptionAvailable()) text = enc.decryptString(raw)
   } catch {
-    return raw.toString('utf8')
+    text = null
   }
+  // Not decrypted: plain text only when it is not a sealed blob.
+  if (text === null && !sealed) text = raw.toString('utf8')
+  text = text?.trim() ?? null
+  return text && /^[\x21-\x7e]+$/.test(text) ? text : null
+}
+
+function decrypt(b64: string): string | null {
+  return decryptToken(b64)
 }
 
 /** Why the CLI refused this account as a whole, while that hold lasts. */
@@ -628,8 +646,12 @@ export function pickChatAccount(chatId: string, accountId: string): void {
 export function accountEnv(accountId: string): Record<string, string> {
   const stored = load().accounts.find((a) => a.id === accountId)
   if (!stored) return {}
-  if (stored.kind === 'token' && stored.token)
-    return { CLAUDE_CODE_OAUTH_TOKEN: decrypt(stored.token) }
+  if (stored.kind === 'token' && stored.token) {
+    const t = decrypt(stored.token)
+    // Unreadable: no token at all (the CLI then says it is signed out and the sign-in
+    // recovery takes over) rather than garbage in the Authorization header.
+    return t ? { CLAUDE_CODE_OAUTH_TOKEN: t } : {}
+  }
   if (stored.kind === 'home' && stored.home) {
     linkCodexHome(stored.home)
     return { CODEX_HOME: stored.home }
@@ -2164,6 +2186,7 @@ export function refreshUsage(force = false): Promise<void> {
   for (const a of load().accounts) {
     if (a.provider === 'claude' && a.kind === 'token' && a.token && liveUsage()) {
       const token = decrypt(a.token)
+      if (!token) continue
       const known = load().usage[a.id]
       const fresh = known && Date.now() - known.at < PROBE_EVERY_MS
       jobs.push(

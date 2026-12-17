@@ -1,3 +1,4 @@
+import { friendlyFailure, NO_INTERNET_NOTE } from '../../../shared/network-failure'
 import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
@@ -5340,9 +5341,12 @@ export const EasyChat = memo(function EasyChat({
           // auth problem, a bad key — that's exactly what the user needs to see,
           // so show it verbatim instead of guessing with the generic note.
           const real = isError ? lastStderrRef.current : null
-          let note = real
-            ? real
-            : `${agentName} ended the turn without a response. Try sending your message again.`
+          const friendly = friendlyFailure(real)
+          let note = friendly
+            ? friendly
+            : real
+              ? real
+              : `${agentName} ended the turn without a response. Try sending your message again.`
           if (!real && sub === 'error_max_turns')
             note = `${agentName} reached its step limit for this turn. Send “continue” to let it keep going.`
           else if (!real && sub === 'error_during_execution') {
@@ -5374,6 +5378,15 @@ export const EasyChat = memo(function EasyChat({
                 ')'
               : ''
           const noteText = `⚠ ${note}${detail}`
+          // Offline: try again by itself as soon as the Mac is back on the network.
+          if (friendly === NO_INTERNET_NOTE) {
+            const retry = (): void => {
+              window.removeEventListener('online', retry)
+              submitRef.current?.('continue', [], { files: [], reply: null, keepComposer: true })
+            }
+            if (navigator.onLine) window.setTimeout(retry, 15_000)
+            else window.addEventListener('online', retry, { once: true })
+          }
           setItems((prev) => {
             // Don't stack the same notice twice in a row. A flaky session can end
             // several turns the same empty way; one bubble reads as a state, a

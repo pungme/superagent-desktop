@@ -20,3 +20,25 @@ export function networkRetryMs(tries: number): number {
 }
 /** How long after the outage began an agent is still brought back by itself. */
 export const NETWORK_WINDOW_MS = 12 * 3_600_000
+
+export const NO_INTERNET_NOTE = "No internet. I'll retry when you're back online."
+export const SIGN_IN_TROUBLE_NOTE =
+  'Signing in to your account did not work. Superagent is sorting it out; try sending again in a moment.'
+
+/**
+ * What a person reads in place of a CLI's raw error line: the offline line for a network
+ * failure, a plain sign-in line for anything about tokens or auth headers (such a line can
+ * quote header text, so it is never shown), else null (the text is fine as it is).
+ */
+export function friendlyFailure(text: string | null | undefined): string | null {
+  const t = (text ?? '').trim()
+  if (!t) return null
+  if (isNetworkFailure(t)) return NO_INTERNET_NOTE
+  if (
+    /authorization header|auth token|oauth[_ ]token|replacement character|U\+FFFD|invalid (?:api key|bearer)|failed to authenticate|\bunauthori[sz]ed\b|\b401\b/i.test(
+      t
+    )
+  )
+    return SIGN_IN_TROUBLE_NOTE
+  return null
+}
