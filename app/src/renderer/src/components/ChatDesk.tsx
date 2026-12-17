@@ -1720,8 +1720,10 @@ export const ChatDesk = memo(function ChatDesk({
             {activeRun && focused && <RoutineRunView routine={activeRun} />}
           </div>
         </div>
-        {cdCompact && !hidden && !dock && !agentsAside && (
-          <ConductorCompactColumn workspaceId={ws.id} />
+        {/* Stepping aside keeps the column mounted (no width): taking it out made every Files open and close
+            mount or unmount the whole agent list (53 agents: Files close 190 → 480 ms). */}
+        {cdCompact && !hidden && !dock && (
+          <ConductorCompactColumn workspaceId={ws.id} aside={agentsAside} />
         )}
       </div>
       {!!activeChatId &&

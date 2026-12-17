@@ -17,9 +17,12 @@ import {
  * resets); the width is kept per Mac. Narrower than COMPACT_MIN the cards show tile and title only.
  */
 export function ConductorCompactColumn({
-  workspaceId
+  workspaceId,
+  aside = false
 }: {
   workspaceId: string
+  /** No room beside the chat: the column takes no space but stays mounted, so coming back is instant. */
+  aside?: boolean
 }): React.JSX.Element {
   const [width, setWidth] = useState(() =>
     readCompactWidth(localStorage.getItem(COMPACT_WIDTH_KEY))
@@ -61,6 +64,11 @@ export function ConductorCompactColumn({
     moved()
     return moved
   }, [])
+  const firstAside = useRef(true)
+  useEffect(() => {
+    if (firstAside.current) firstAside.current = false
+    else moved()
+  }, [aside])
 
   const onDown = (e: React.PointerEvent): void => {
     e.preventDefault()
@@ -99,7 +107,7 @@ export function ConductorCompactColumn({
     <div
       ref={ref}
       className={`cd-compact-col${compactSlim(shown) ? ' slim' : ''}${dragging ? ' dragging' : ''}`}
-      style={{ flexBasis: shown, width: shown }}
+      style={aside ? { display: 'none' } : { flexBasis: shown, width: shown }}
       data-testid="conductor-compact"
     >
       <div

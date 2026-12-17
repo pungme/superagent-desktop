@@ -1958,6 +1958,12 @@ button {
   transition: height 0.22s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
+html.sidebar-snap .sidebar,
+html.sidebar-snap .content,
+html.sidebar-snap .content-titlebar {
+  transition: none;
+}
+
 /* Sidebar hidden: reclaim its width, and grow the drag strip so the macOS
    traffic lights (x18/y18) don't land on top of the content. */
 .app.sidebar-collapsed .sidebar {

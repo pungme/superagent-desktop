@@ -270,6 +270,20 @@ function App(): React.JSX.Element {
   }, [])
   const folded = Object.keys(roomFolds).length > 0
   const autoFold = !sidebarCollapsed && folded
+  // The room fold is the app's doing, not the person's: it snaps (no width animation). Animating it
+  // re-laid the chat out on every frame for 220 ms, so opening and closing Files took 2-3 times as
+  // long as any other pane.
+  const firstFold = useRef(true)
+  useLayoutEffect(() => {
+    if (firstFold.current) {
+      firstFold.current = false
+      return
+    }
+    const root = document.documentElement
+    root.classList.add('sidebar-snap')
+    const t = window.setTimeout(() => root.classList.remove('sidebar-snap'), 600)
+    return () => window.clearTimeout(t)
+  }, [folded])
   // Room came back everywhere: a sidebar laid over the content goes away with the fold. (Not on
   // any desk's "no fold": every Conductor desk reports its own, and one with room would wipe a
   // peek another one's narrow window still needs.)
