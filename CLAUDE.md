@@ -104,6 +104,18 @@ limits: ordinary SOURCE edited now can run in a later untainted turn, and a glob
 outside the project. `agents.log` has `approval-card`, `auto-allow-held`, `injection-quiet` lines. Tests:
 `shared/injection-risk.test.ts`, `main/real-path.test.ts`; real data `e2e/held-real.spec.ts` (COVE_PERF_DATA, AA_SHOTS).
 
+## What's new (2026-12-17, "add also intro onboard for new feature in whats new, like dot feature")
+
+After an update a calm card in the bottom-left corner shows each new feature once (`components/WhatsNew.tsx`,
+`whats-new.css`; entries and rules in `lib/whats-new.ts`). **Adding the next feature is one entry at the top of
+`WHATS_NEW`**: a new `id` (never reused; "seen" is kv-free localStorage `cove.whatsNewSeen`), kicker, title, one or
+two lines, a `scene` drawn in WhatsNew.tsx's `SCENES` (268x136, scaled to the card), an optional `action` ("Try it"),
+`betaOnly` for features still behind the beta (shown only on a `-beta` build). × or Got it marks every entry of that
+run seen; setting up for the first time marks all seen (App's onboarding `onDone`), so new people get the tour, not
+this. It never blocks: no overlay, hidden while the tour or Settings is open, 2.5 s after launch, sized to the
+sidebar and lifted above any message box it would cover (`placeCard`). Tests `lib/whats-new.test.ts`; real data
+`e2e/whats-new-real.spec.ts` (COVE_PERF_DATA, WHATSNEW_SHOTS: light, dark, folded sidebar, Try it, Got it + reload).
+
 ## The dot
 
 `src/main/dot.ts` is a second window: a frameless, transparent, always-on-top

@@ -56,6 +56,8 @@ import { askRemoveConductor } from './lib/remove-conductor'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import { useAppShortcuts } from './lib/app-shortcuts'
 import { UpdateBanner } from './components/UpdateBanner'
+import { WhatsNew } from './components/WhatsNew'
+import { markAllSeen } from './lib/whats-new'
 import { IntroSplash } from './components/IntroSplash'
 import { Tour } from './tour/Tour'
 import { REPLAY_TOUR_EVENT } from './tour/tour-keys'
@@ -1012,6 +1014,8 @@ function App(): React.JSX.Element {
               // Apple Mail is not a setup step: the app offers it in place, in a
               // dismissible line over the first screen (connections-offer).
               localStorage.setItem('cove.onboarded', '1')
+              // Everything there is today is not "new" to someone who just set it up.
+              markAllSeen(localStorage)
               setOnboarded(true)
               // "Start a Conductor for …" in setting up: its sheet, now the app is on screen.
               const pending = localStorage.getItem(PENDING_CONDUCTOR_KEY)
@@ -1198,6 +1202,7 @@ function App(): React.JSX.Element {
       <BulkDeleteLayer />
       <RemoveConductorLayer />
       <UpdateBanner />
+      <WhatsNew hidden={tourOpen || settingsOpen} />
       <ContextMenu />
       {lookFor && <ProjectLookSheet workspaceId={lookFor} onClose={() => setLookFor(null)} />}
       {startConductorFor && (

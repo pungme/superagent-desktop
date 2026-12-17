@@ -1,0 +1,303 @@
+/* "What's new" (WhatsNew.tsx): a calm card in the bottom-left corner, over the
+   sidebar's foot. Never a modal; nothing behind it is blocked. */
+.whats-new {
+  -webkit-app-region: no-drag;
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 58;
+  width: 292px;
+  padding: 10px 12px 12px;
+  border-radius: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 14px 40px var(--shadow);
+  color: var(--text-primary);
+  font-size: 13px;
+  animation: wn-in 0.32s cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+@keyframes wn-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+.wn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.wn-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.wn-count {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.wn-close {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.wn-close:hover {
+  background: var(--hover);
+  color: var(--text-primary);
+}
+.wn-close svg {
+  width: 10px;
+  height: 10px;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+.wn-body {
+  animation: wn-fade 0.24s ease both;
+}
+@keyframes wn-fade {
+  from {
+    opacity: 0;
+  }
+}
+.wn-picture {
+  aspect-ratio: 268 / 136;
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+}
+.wn-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.wn-beta {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--text-secondary);
+}
+.wn-title {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.wn-text {
+  margin: 4px 0 0;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.wn-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.wn-spacer {
+  flex: 1;
+}
+.wn-btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.wn-btn.quiet {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+.wn-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* ---- the Dot, drawn: a Mac desktop, always dark-ish like the real thing ---- */
+.wn-desk {
+  position: relative;
+  width: 268px;
+  height: 136px;
+  zoom: var(--wn-zoom, 1);
+  background: linear-gradient(150deg, #5d6b8a, #2c3347 60%, #1d2130);
+}
+.wn-menubar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: rgba(255, 255, 255, 0.16);
+}
+.wn-apple {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.8);
+}
+.wn-mb-ln {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.55);
+}
+.wn-mb-gap {
+  flex: 1;
+}
+.wn-mb-icon {
+  width: 13px;
+  height: 11px;
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.18);
+  animation: wn-glow 2.6s ease-in-out infinite;
+}
+.wn-mb-icon i {
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: #fff;
+}
+@keyframes wn-glow {
+  50% {
+    box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.32);
+  }
+}
+.wn-win {
+  position: absolute;
+  left: 14px;
+  top: 24px;
+  width: 150px;
+  height: 92px;
+  border-radius: 7px;
+  background: rgba(246, 246, 248, 0.94);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 10px;
+}
+.wn-win-top {
+  display: flex;
+  gap: 3px;
+  padding: 6px 0 2px;
+}
+.wn-win .tl {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.wn-win .tl.r {
+  background: #ff5f57;
+}
+.wn-win .tl.y {
+  background: #febc2e;
+}
+.wn-win .tl.g {
+  background: #28c840;
+}
+.wn-ln {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.16);
+}
+.wn-panel {
+  position: absolute;
+  right: 12px;
+  bottom: 46px;
+  width: 128px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(28, 29, 34, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transform-origin: 100% 100%;
+  animation: wn-rise 4.2s cubic-bezier(0.2, 0.9, 0.3, 1.1) infinite;
+}
+.wn-panel-q {
+  font-size: 8.5px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.88);
+}
+.wn-panel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.wn-chip {
+  font-size: 7px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.7);
+}
+.wn-send {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+}
+@keyframes wn-rise {
+  0%,
+  12% {
+    opacity: 0;
+    transform: scale(0.85) translateY(6px);
+  }
+  22%,
+  86% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95) translateY(3px);
+  }
+}
+.wn-tile {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: linear-gradient(#2a2b31, #121317);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+}
+.wn-tile i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2.5px;
+  background: linear-gradient(#fff, #e6e6ea);
+}
+@media (prefers-reduced-motion: reduce) {
+  .whats-new,
+  .wn-body,
+  .wn-panel,
+  .wn-mb-icon {
+    animation: none;
+  }
+}
