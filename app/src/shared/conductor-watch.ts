@@ -237,6 +237,8 @@ export interface HeartbeatInput {
   repeats?: number
   /** Agents the watchdog carried on by itself, or gave up on, in the last hours (listed in the heartbeat). */
   revived?: { ticket: number | null; title: string; note: string; gaveUp: boolean }[]
+  /** Test builds only: quiet time before a heartbeat (default HEARTBEAT_AFTER_MS). */
+  afterMs?: number
   /** What Superagent tidied by itself just before (finished reviewers closed…), said in one line. */
   tidied?: string
 }
@@ -276,7 +278,7 @@ export function heartbeatDecision(
   if (!i.promises.length && !i.waiting.length && !(i.ready ?? []).length && !(i.revived ?? []).some((r) => r.gaveUp))
     return { send: false }
   if (i.mainBusy || i.typing) return { send: false }
-  if (i.now - i.lastActivity < HEARTBEAT_AFTER_MS) return { send: false }
+  if (i.now - i.lastActivity < (i.afterMs ?? HEARTBEAT_AFTER_MS)) return { send: false }
   const sig = heartbeatSig(i)
   const same = sig === i.lastSig
   if (same && (i.lastSentAt == null || i.now - i.lastSentAt < heartbeatRepeatAfter(i.repeats ?? 0)))

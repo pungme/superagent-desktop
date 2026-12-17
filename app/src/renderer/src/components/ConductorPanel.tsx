@@ -1568,7 +1568,9 @@ export function ConductorPanel({
     const outOfUsage = !!s.stalledOnLimit && !!s.limitResumeAt && s.status !== 'closed'
     // Slim unless something keeps it open. It stays one line under the pointer; its detail floats
     // beside it in the hover peek (HoverPeek.tsx) instead.
-    const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage
+    // The watchdog's line ("Carried on after an error, 2nd try") keeps its row open too: a slim row hides it.
+    const carriedOn = !!s.keepNote && /^carried on/i.test(s.keepNote) && s.status !== 'closed'
+    const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn
     // The pictures get their own row under the summary on an open card only, never on a slim row.
     // While its question is open the strip hides (agent-cards.css): it is not the question's.
     const showPics = pics.length > 0 && !slim

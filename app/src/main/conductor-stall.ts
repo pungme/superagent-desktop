@@ -53,6 +53,8 @@ export interface StallDeps {
    * resume waits ROOM_RETRY_MS at a time, at most ROOM_WAITS times, then goes anyway (never a wedge).
    */
   room?: (chatId: string) => boolean
+  /** The person is writing to this chat right now: a revival waits, a minute at a time. */
+  personBusy?: (chatId: string) => boolean
   /**
    * The Mac can reach the network (a DNS lookup of the API host). Offline: a resume after a network
    * failure is not sent, it looks again in a minute. Unknown (no probe): it goes by the backoff alone.
@@ -168,6 +170,11 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         schedule(chatId, deps.now() + ROOM_RETRY_MS)
         return null
       }
+    }
+    if (d.act === 'resume' && deps.personBusy?.(chatId)) {
+      deps.log?.(chatId, 'resume waits: the person is typing to it')
+      schedule(chatId, deps.now() + ROOM_RETRY_MS)
+      return { act: 'wait', at: deps.now() + ROOM_RETRY_MS }
     }
     // The pause grows with each revival (1, 2, 4, 8 min), counted from the last one that went.
     if (d.act === 'resume') {

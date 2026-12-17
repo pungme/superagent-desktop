@@ -468,6 +468,9 @@ export function createWatcher(deps: WatchDeps): Watcher {
       waiting,
       ready,
       revived: deps.revivals?.(c.workspaceId) ?? [],
+      ...(process.env.COVE_USER_DATA && Number(process.env.COVE_E2E_HEARTBEAT_MS) > 0
+        ? { afterMs: Number(process.env.COVE_E2E_HEARTBEAT_MS) }
+        : {}),
       load1,
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),

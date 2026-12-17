@@ -2809,6 +2809,8 @@ export function watchConductor(
   stall = createStallWatcher({
     now: () => Date.now(),
     facts: stallFacts,
+    // The person is typing to it right now: theirs, not ours.
+    personBusy: (chatId) => typingProbe(chatId),
     room: (chatId) => roomFor(chatId) && !macIsLoaded(),
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
@@ -2818,11 +2820,11 @@ export function watchConductor(
     lastTurn: (chatId) => {
       const why = stallFacts(chatId)?.why
       if (lastTurnEnd.get(chatId) === 'stopped') return null
-      return {
-        ok: lastTurnEnd.get(chatId) ? lastTurnEnd.get(chatId) === 'ok' : why !== 'stopped on an error',
-        reply: afterLastReply(tailChatEvents(chatId, 120)).reply ?? '',
-        tools: 0
-      }
+      const ok = lastTurnEnd.get(chatId) ? lastTurnEnd.get(chatId) === 'ok' : why !== 'stopped on an error'
+      const reply = afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''
+      // A chat that never ran a turn (no words, no error) has nothing to carry on from.
+      if (ok && !reply.trim()) return null
+      return { ok, reply, tools: 0 }
     },
     escalate: (chatId, note, lastWords) => {
       try {
@@ -2841,8 +2843,9 @@ export function watchConductor(
       try {
         const note = revivalNote(_why, info.limit, info.network, info.n)
         revivals.set(chatId, { n: info.n, at: Date.now(), note, gaveUp: null, told: false })
-        setKeepNote(getDb(), chatId, note)
+        // bumpNudges clears the keep note, so the revival's line goes in after it.
         bumpNudges(getDb(), chatId)
+        setKeepNote(getDb(), chatId, note)
         const c = conductorOfWorker(getDb(), chatId)
         if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
       } catch {
@@ -3095,6 +3098,10 @@ export function watchConductor(
       try {
         if (conductorOfWorker(getDb(), chatId)) {
           clearMarks(getDb(), chatId)
+          // Our own revival is not new work from the person: its card line stays until a clean turn.
+          const rv = revivals.get(chatId)
+          if (rv && !rv.gaveUp && /^\s*\[Conductor\] Continue from where you stopped/.test(data.text ?? ''))
+            setKeepNote(getDb(), chatId, rv.note)
           lastMessageAt.set(chatId, Date.now())
           const src = (data as { source?: string }).source
           if (src !== 'superagent' && !/^\s*\[(?:Superagent|Conductor)\]/.test(data.text ?? '')) {
@@ -3210,6 +3217,8 @@ export function watchConductor(
           // Conductor's note was about the turn before; the keeper looks at this one afresh. A
           // self-answer caught in THIS turn stays on the card until the next message.
           if (!selfAnsweredTurn.delete(chatId)) setKeepNote(getDb(), chatId, '')
+          // A clean turn ends the revival: nothing to list any more.
+          revivals.delete(chatId)
           // Where it stands now, from what it said: done only when it reported the task finished.
           // A hand mark set during this turn holds: only a new turn (a user event) clears it.
           if (!getHandMark(getDb(), chatId)) {
