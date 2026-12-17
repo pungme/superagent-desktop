@@ -200,26 +200,37 @@ export function sectionOf(
   return g ? `group:${g}` : state
 }
 
-const STATE_RANK: Record<AgentState, number> = {
+/**
+ * The list's state order (2026-12-17, the person: Ready to check buried at the bottom "makes no
+ * sense"): what needs the person first (Needs you, Ready to check), then what is moving (Working,
+ * Later, Waiting), then Done, Stopped, Closed. Every list, strip and palette ranks by this.
+ */
+export const STATE_RANK: Record<AgentState, number> = {
   'needs-you': 0,
-  working: 1,
-  later: 2,
-  waiting: 3,
-  ready: 4,
+  ready: 1,
+  working: 2,
+  later: 3,
+  waiting: 4,
   done: 5,
   idle: 6,
   closed: 7
 }
 
+/** The states in list order. */
+export const STATE_ORDER = (Object.keys(STATE_RANK) as AgentState[]).sort(
+  (a, b) => STATE_RANK[a] - STATE_RANK[b]
+)
+
 /**
- * A section's place in the list: Needs you, then the custom groups in the order they were made,
- * then Working, Later, Waiting, Ready to check, Done, Closed. Inside a custom group agents keep the
+ * A section's place in the list: Needs you, Ready to check, then the custom groups in the order
+ * they were made, then Working, Later, Waiting, Done, Stopped, Closed. Inside a custom group agents keep the
  * state order (`STATE_RANK`) and then the most recently active first.
  */
 export function sectionRank(sec: ListSection, groupOrder: Map<string, number>): number {
-  if (sec.startsWith('group:')) return 1 + (groupOrder.get(sec.slice(6)) ?? 0)
+  if (sec.startsWith('group:')) return 2 + (groupOrder.get(sec.slice(6)) ?? 0)
   const r = STATE_RANK[sec as AgentState] ?? 3
-  return r === 0 ? 0 : r + groupOrder.size
+  // Needs you and Ready to check stay above the custom groups: both wait on the person.
+  return r <= 1 ? r : r + groupOrder.size
 }
 
 export function stateRank(s: AgentState): number {

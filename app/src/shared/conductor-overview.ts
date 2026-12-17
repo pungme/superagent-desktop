@@ -139,12 +139,12 @@ export interface OverviewAgent {
   icon?: string
 }
 
-const STRIP_ORDER = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'idle']
+const STRIP_ORDER = ['needs-you', 'ready', 'working', 'later', 'waiting', 'done', 'idle']
 /** At most this many agents travel with each project's overview. */
 export const STRIP_MAX = 24
 
 /**
- * The row's agents in the list's order (needs you, working, later, waiting, done), the most
+ * The row's agents in the list's order (needs you, ready to check, working, later, waiting, done), the most
  * recently active first within a state, capped at STRIP_MAX.
  */
 export function stripAgents(agents: (OverviewAgent & { updatedAt: number })[]): OverviewAgent[] {

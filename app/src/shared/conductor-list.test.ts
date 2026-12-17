@@ -248,6 +248,34 @@ describe('orderAgents', () => {
       'idle old'
     ])
   })
+  it('puts Ready to check right after Needs you, above Working, Waiting and Done (2026-12-17)', () => {
+    const all = [
+      s({ title: 'fin', status: 'idle', state: 'done', updatedAt: 9 }),
+      s({ title: 'wait', status: 'idle', state: 'waiting', stateWhy: 'CI', updatedAt: 8 }),
+      s({ title: 'soon', status: 'idle', state: 'later', updatedAt: 7 }),
+      s({ title: 'work', status: 'working', updatedAt: 6 }),
+      s({ title: 'check', status: 'idle', state: 'ready', updatedAt: 1 }),
+      s({ title: 'ask', status: 'needs-you', state: 'needs-you', updatedAt: 0 })
+    ]
+    expect(orderAgents(all, 'active').map((x) => x.title)).toEqual([
+      'ask',
+      'check',
+      'work',
+      'soon',
+      'wait',
+      'fin'
+    ])
+    const g = [{ id: 'g1', name: 'Group', by: 'person', at: 1, members: [all[0].chatId, all[3].chatId] }]
+    // Custom groups sit below Needs you and Ready to check: both wait on the person.
+    expect(orderAgents(all, 'active', '', undefined, g as never).map((x) => x.title)).toEqual([
+      'ask',
+      'check',
+      'work',
+      'fin',
+      'soon',
+      'wait'
+    ])
+  })
   it('filters Needs you and Closed, and a search under All looks through everything', () => {
     expect(orderAgents(list, 'needs').map((x) => x.title)).toEqual(['ask'])
     expect(orderAgents(list, 'closed').map((x) => x.title)).toEqual(['gone'])

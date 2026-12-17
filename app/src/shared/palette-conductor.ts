@@ -7,6 +7,7 @@
 import { agentRef, idMatch, type AgentTopic } from './conductor'
 import { queryWords, wordsScore } from './agent-fuzzy'
 import type { AgentState } from './conductor-state'
+import { STATE_RANK } from './agent-groups'
 
 export interface PaletteAgent {
   chatId: string
@@ -43,16 +44,6 @@ export interface AgentHit {
 }
 
 /** Order of states in the agents list (`orderAgents`): the loud ones first. */
-const STATE_RANK: Record<AgentState, number> = {
-  'needs-you': 0,
-  working: 1,
-  later: 2,
-  waiting: 3,
-  ready: 4,
-  done: 5,
-  idle: 6,
-  closed: 7
-}
 
 /**
  * The words' score (agent-fuzzy.ts, 1111..3299) on the palette's scale, where a plain result's

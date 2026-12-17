@@ -18,6 +18,8 @@ import {
   sectionOf,
   sectionRank,
   stateRank,
+  STATE_ORDER,
+  STATE_RANK,
   type AgentGroup
 } from './agent-groups'
 
@@ -1240,8 +1242,7 @@ export function groupSessions(
 ): { key: SessionGroupKey; label: string; items: ConductorSession[] }[] {
   const q = query.trim()
   const match = (s: ConductorSession): boolean => !q || agentMatch(s, q) > 0
-  const order: SessionGroupKey[] = ['needs-you', 'working', 'later', 'waiting', 'ready', 'done', 'idle', 'closed']
-  return order
+  return STATE_ORDER
     .map((key) => ({
       key,
       label: GROUP_LABEL[key],
@@ -1385,7 +1386,8 @@ export function waitingReasons(
 }
 
 /**
- * The cards list: one flat order. Needs you, Working, Later, Waiting, Done, Closed; inside each the
+ * The cards list: one flat order. Needs you, Ready to check, Working, Later, Waiting, Done,
+ * Stopped, Closed (`STATE_RANK`); inside each the
  * most recently active first (`byActivity`; `at` = held times while the pointer is on the list).
  * A search narrows the chosen segment; under All it also looks through Closed, so a finished
  * agent can be found without switching.
@@ -1398,17 +1400,7 @@ export function orderAgents(
   groups: AgentGroup[] = []
 ): ConductorSession[] {
   const q = query.trim().toLowerCase()
-  const RANK: Record<AgentState, number> = {
-    'needs-you': 0,
-    working: 1,
-    later: 2,
-    waiting: 3,
-    ready: 4,
-    done: 5,
-    idle: 6,
-    closed: 7
-  }
-  // Custom groups (shared/agent-groups.ts): Needs you first, then each group, then the states;
+  // Custom groups (shared/agent-groups.ts): Needs you and Ready to check first, then each group, then the states;
   // inside a group the state order, then the newest activity.
   const order = new Map(orderedGroups(groups).map((g, i) => [g.id, i]))
   const member = new Map<string, string>()
@@ -1417,7 +1409,7 @@ export function orderAgents(
     groups.length
       ? sectionRank(sectionOf(s.chatId, groupOf(s), (id) => member.get(id)), order) * 10 +
         (member.has(s.chatId) ? stateRank(groupOf(s)) : 0)
-      : RANK[groupOf(s)]
+      : STATE_RANK[groupOf(s)]
   const score = new Map<string, number>()
   if (q) {
     const words = queryWords(q)

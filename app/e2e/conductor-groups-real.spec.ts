@@ -145,11 +145,12 @@ test('real data: custom groups by the Conductor and by hand', async () => {
     await expect.poll(labels).toContain('Waiting on Apple')
     const l1 = await labels()
     console.log('LABELS', JSON.stringify(l1))
-    // Needs you first (when any), then the two groups, then the states.
+    // Needs you and Ready to check first (when any), then the two groups, then the states.
     const gi = l1.indexOf('Waiting on Apple')
     expect(l1[gi + 1]).toBe('Beta.89 follow-ups')
     if (needs.length) expect(l1[0]).toBe('Needs you')
-    for (const w of ['Working', 'Later', 'Waiting', 'Ready to check', 'Done'])
+    if (l1.includes('Ready to check')) expect(l1.indexOf('Ready to check')).toBeLessThan(gi)
+    for (const w of ['Working', 'Later', 'Waiting', 'Done'])
       if (l1.includes(w)) expect(l1.indexOf(w)).toBeGreaterThan(gi + 1)
     // The needs-you member sits under Needs you, its meta naming its group.
     if (needs.length) {

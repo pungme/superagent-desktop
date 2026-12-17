@@ -57,15 +57,15 @@ export type FleetGroup = {
 
 const GROUPS: Omit<FleetGroup, 'items'>[] = [
   { key: 'needs-you', word: 'needs you', filter: 'needs' },
+  { key: 'ready', word: 'to check', filter: 'ready' },
   { key: 'working', word: 'working', filter: 'working' },
   { key: 'later', word: 'later', filter: 'later' },
   { key: 'waiting', word: 'waiting', filter: 'waiting' },
-  { key: 'ready', word: 'to check', filter: 'ready' },
   { key: 'done', word: 'done', filter: 'done' },
   { key: 'idle', word: 'stopped', filter: 'stopped' }
 ]
 
-/** The strip's groups in the list's order (Needs you, Working, Waiting, Done), empty ones left out. */
+/** The strip's groups in the list's order (Needs you, Ready to check, Working, Waiting, Done), empty ones left out. */
 export function fleetGroups(sessions: ConductorSession[]): FleetGroup[] {
   const order = fleetOrder(sessions)
   return GROUPS.map((g) => ({ ...g, items: order.filter((s) => groupOf(s) === g.key) })).filter(
