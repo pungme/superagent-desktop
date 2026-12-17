@@ -635,56 +635,62 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
     }
     for (let i = 0; i < (process.env.PERF_CLICK_ONLY === 'switch' ? 0 : RUNS); i++) {
       profiling = !!profDir && (process.env.PERF_CLICK_PROFILE_RUN === 'all' || i === profRun)
-      // 1. A chat of another project → this project's Conductor (sidebar).
-      await otherChat.click()
-      await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(0)
-      await settle()
-      await add('sidebar → Conductor', await measure(() => sidebarRow.click(), { sel: panel }))
-      await settle()
-      // 2. Conductor → an agent (a different one each run, the longest transcripts first).
-      const a = agents[i % agents.length]
-      if (!(await cardOpen(a.id).count())) continue
-      await add(
-        'Conductor → open agent',
-        await measure(() => cardOpen(a.id).click(), {
-          sel: `[data-testid=agent-docked-chat][data-desk="${a.id}"] .easy-msg`
-        })
-      )
-      await settle()
-      // 2b. The opened agent → another agent, from the fleet strip (one not opened lately).
-      const b = agents[(i + 10) % agents.length]
-      const chip = page.locator(
-        `.cd-view:not(.cd-out) [data-testid=fleet-chip][data-chat="${b.id}"]`
-      )
-      if (b.id !== a.id && (await chip.count())) {
+      // PERF_ONLY_PANES=1 skips 1-5 (older builds lack their test ids: used to bisect the panes).
+      if (!process.env.PERF_ONLY_PANES) {
+        // 1. A chat of another project → this project's Conductor (sidebar).
+        await otherChat.click()
+        await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(0)
+        await settle()
+        await add('sidebar → Conductor', await measure(() => sidebarRow.click(), { sel: panel }))
+        await settle()
+        // 2. Conductor → an agent (a different one each run, the longest transcripts first).
+        const a = agents[i % agents.length]
+        if (!(await cardOpen(a.id).count())) continue
         await add(
-          'open agent → another agent',
-          await measure(() => chip.click(), {
-            sel: `[data-testid=agent-docked-chat][data-desk="${b.id}"] .easy-msg`
+          'Conductor → open agent',
+          await measure(() => cardOpen(a.id).click(), {
+            sel: `[data-testid=agent-docked-chat][data-desk="${a.id}"] .easy-msg`
           })
         )
         await settle()
+        // 2b. The opened agent → another agent, from the fleet strip (one not opened lately).
+        const b = agents[(i + 10) % agents.length]
+        const chip = page.locator(
+          `.cd-view:not(.cd-out) [data-testid=fleet-chip][data-chat="${b.id}"]`
+        )
+        if (b.id !== a.id && (await chip.count())) {
+          await add(
+            'open agent → another agent',
+            await measure(() => chip.click(), {
+              sel: `[data-testid=agent-docked-chat][data-desk="${b.id}"] .easy-msg`
+            })
+          )
+          await settle()
+        }
+        // 3. The opened agent → back to the list.
+        await add(
+          'open agent → back',
+          // The list sliding in (the agent's view slides out over 240 ms, by design).
+          await measure(() => page.getByTestId('conductor-inspector-back').click(), {
+            sel: '[data-testid=conductor-panel] .cd-view:not(.cd-out) .cd-tree .cr'
+          })
+        )
+        await settle()
+        // 4. Conductor → a normal chat; 5. that chat → Conductor.
+        await add(
+          'Conductor → normal chat',
+          await measure(() => otherChat.click(), {
+            sel: '.workspace-view:not(.docked) .chat-mount .easy-msg',
+            gone: '[data-testid=conductor-panel]'
+          })
+        )
+        await settle()
+        await add(
+          'normal chat → Conductor',
+          await measure(() => sidebarRow.click(), { sel: panel })
+        )
+        await settle()
       }
-      // 3. The opened agent → back to the list.
-      await add(
-        'open agent → back',
-        // The list sliding in (the agent's view slides out over 240 ms, by design).
-        await measure(() => page.getByTestId('conductor-inspector-back').click(), {
-          sel: '[data-testid=conductor-panel] .cd-view:not(.cd-out) .cd-tree .cr'
-        })
-      )
-      await settle()
-      // 4. Conductor → a normal chat; 5. that chat → Conductor.
-      await add(
-        'Conductor → normal chat',
-        await measure(() => otherChat.click(), {
-          sel: '.workspace-view:not(.docked) .chat-mount .easy-msg',
-          gone: '[data-testid=conductor-panel]'
-        })
-      )
-      await settle()
-      await add('normal chat → Conductor', await measure(() => sidebarRow.click(), { sel: panel }))
-      await settle()
       // 6. The panes, opened and closed with the Conductor on screen.
       for (const [label, sel] of [
         ['Browser', '.browser-pane'],

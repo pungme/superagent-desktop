@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConductorPanel } from './ConductorPanel'
 import {
   COMPACT_DEFAULT,
@@ -90,6 +90,10 @@ export function ConductorCompactColumn({
     e.preventDefault()
   }
   const shown = clampCompact(width, rowW)
+  // The column's own width (the row it sits in, the drag) changes often; the agent list inside it does
+  // not depend on it, so the same element lets React skip it. Without this, opening Files re-ran
+  // ~4000 components of the list (Files open 164 → 355 ms).
+  const panel = useMemo(() => <ConductorPanel workspaceId={workspaceId} mini />, [workspaceId])
 
   return (
     <div
@@ -113,7 +117,7 @@ export function ConductorCompactColumn({
         onDoubleClick={() => set(COMPACT_DEFAULT, true)}
         onKeyDown={onKey}
       />
-      <ConductorPanel workspaceId={workspaceId} mini />
+      {panel}
     </div>
   )
 }
