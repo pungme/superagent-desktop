@@ -9,7 +9,7 @@
 
 import { duplicateChat } from './chat-duplicate'
 import { projectArchiveRefusal } from './chat-archive'
-import { markContextLost } from './agent'
+import { findSessionByChat, markContextLost, stopAgent } from './agent'
 import { isGenerating as chatIsGenerating } from './companion/log'
 import { backgroundOfChat, subAgentsOfChat } from './companion/reaper'
 import { pushChats } from './companion'
@@ -17,10 +17,12 @@ import { askToOpen } from './open-request'
 import { broadcastToWindows } from './util'
 import {
   archiveProject,
+  deleteWorkspace,
   DESKTOP_WORKSPACE_ID,
   getChat,
   getDb,
   getWorkspaceName,
+  listAllChats,
   moveChatToSpace,
   moveChatToWorkspace
 } from './store'
@@ -90,4 +92,24 @@ export function archiveProjectChecked(wsId: string): { ok: boolean; why?: string
     return { ok: false, why }
   }
   return { ok: archiveProject(wsId, true) }
+}
+
+/**
+ * Remove a project from Superagent for good (its chats, routines and browser views go; the folder on
+ * disk is never touched). The window's Remove and the phone's `workspace.remove` stop the agents and
+ * drop the browser panes first, and so does app_delete_project.
+ */
+export async function removeProject(wsId: string, why: string): Promise<boolean> {
+  if (!getWorkspaceName(wsId) || wsId === DESKTOP_WORKSPACE_ID) return false
+  for (const c of listAllChats()) {
+    if (c.workspaceId !== wsId) continue
+    const s = findSessionByChat(c.id)
+    if (s) stopAgent(s.id, why)
+  }
+  const { destroyWorkspacePanes } = await import('./browser')
+  destroyWorkspacePanes(wsId)
+  deleteWorkspace(wsId)
+  broadcastToWindows('projects:changed', {})
+  pushChats()
+  return true
 }

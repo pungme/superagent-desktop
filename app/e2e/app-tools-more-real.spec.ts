@@ -2,7 +2,7 @@ import { test, expect, _electron as electron, type Page, type ElectronApplicatio
 import { join } from 'path'
 import { execFileSync } from 'child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 
 /**
  * The rest of Superagent's features as agent tools (main/app-tools-more.ts, 2026-12-17), each called
@@ -138,12 +138,15 @@ test('real data: every new app tool does what its button does, over MCP', async 
       })
     ).text()
     for (const n of [
+      'app_group', 'app_add_project', 'app_delete_project', 'app_routine_edit', 'app_split',
+      'app_mark_chat', 'app_clean_disk',
       'app_archive_chat', 'app_archived', 'app_favorite_chat', 'app_duplicate_chat', 'app_move_chat',
       'app_workspaces', 'app_workspace', 'app_archive_project', 'app_board_remove', 'contacts_remove',
       'app_skills', 'app_about', 'app_set_setting'
     ])
       expect(listed, n).toContain(`"${n}"`)
 
+    const realProjects = q(`select count(*) from workspaces`)
     // ── Workspaces: list, create, rename, assign a project, switch, delete (asked).
     let r = await tool('app_workspaces')
     say('app_workspaces', r)
@@ -295,6 +298,123 @@ test('real data: every new app tool does what its button does, over MCP', async 
     expect(q(`select value from kv where key='disk.autoClean'`)).toBe('0')
     await tool('app_set_setting', { setting: 'disk_auto_clean', value: 'on' })
 
+    // ── Batch 2: projects of another workspace are found and opened (the workspace switches).
+    const otherSpace = q(`select name from spaces where id != (select value from kv where key='space.active') limit 1`) || 'WePush'
+    const inOther = q(
+      `select w.name from workspaces w join spaces s on s.id = w.spaceId where s.name='${otherSpace}' and w.kind != 'browser'
+       and (select count(*) from workspaces x where x.name = w.name) = 1 and w.archivedAt is null order by w.name limit 1`
+    )
+    const activeSpace = async (): Promise<string> => (await page.evaluate(() => window.cove.spacesList())).active
+    const before = await activeSpace()
+    r = await tool('app_open_project', { name: inOther })
+    say(`app_open_project ${inOther} (another workspace)`, r)
+    expect(r.isError, r.text).toBe(false)
+    await expect.poll(activeSpace).not.toBe(before)
+    await tool('app_workspace', { action: 'switch', workspace: 'Default' })
+    await expect.poll(activeSpace).toBe(before)
+
+    // ── Groups: create, list, rename, colour, file a project, collapse, move, delete (asked).
+    r = await tool('app_group', { action: 'create', name: 'Tool group' })
+    say('app_group create', r)
+    r = await tool('app_group', { action: 'rename', group: 'Tool group', name: 'Tool group 2' })
+    r = await tool('app_group', { action: 'color', group: 'Tool group 2', color: '#ff0066' })
+    say('app_group color', r)
+    r = await tool('app_group', { action: 'file', project: targetProject, group: 'Tool group 2' })
+    say('app_group file', r)
+    expect(r.isError, r.text).toBe(false)
+    let tree = await page.evaluate(() => window.cove.storeTree())
+    const grp = tree.find((g) => g.name === 'Tool group 2')
+    expect(grp?.color).toBe('#ff0066')
+    expect(grp?.workspaces.map((w) => w.id)).toContain(targetWs)
+    expect(tree[0].name).toBe('Tool group 2')
+    r = await tool('app_group', { action: 'collapse', group: 'Tool group 2' })
+    expect((await page.evaluate(() => window.cove.storeTree())).find((g) => g.name === 'Tool group 2')?.collapsed).toBe(1)
+    r = await tool('app_group', { action: 'list' })
+    say('app_group list', r)
+    expect(r.text).toContain('Tool group 2')
+    await shoot(page, '05-group-made')
+    r = await answered(false, tool('app_group', { action: 'delete', group: 'Tool group 2' }))
+    expect(r.text).toContain('did not allow')
+    r = await answered(true, tool('app_group', { action: 'delete', group: 'Tool group 2' }))
+    say('app_group delete (yes)', r)
+    tree = await page.evaluate(() => window.cove.storeTree())
+    expect(tree.find((g) => g.name === 'Tool group 2')).toBeUndefined()
+    expect(tree.flatMap((g) => g.workspaces).map((w) => w.id)).toContain(targetWs)
+
+    // ── Add a folder as a project (asked; the disk and the home folder are refused), then remove it (asked).
+    // Under the home folder (a project is never in the system temp folder, which the tool refuses).
+    const folder = join(homedir(), '.superagent-tool-project-test')
+    mkdirSync(folder, { recursive: true })
+    expect((await tool('app_add_project', { path: tmp })).isError).toBe(true)
+    expect((await tool('app_add_project', { path: '/' })).isError).toBe(true)
+    expect((await tool('app_add_project', { path: 'relative/dir' })).isError).toBe(true)
+    expect((await tool('app_add_project', { path: join(tmp, 'nope') })).isError).toBe(true)
+    r = await answered(false, tool('app_add_project', { path: folder, name: 'Tool project' }))
+    say('app_add_project (no)', r)
+    expect(q(`select count(*) from workspaces where path='${folder}'`)).toBe('0')
+    r = await answered(true, tool('app_add_project', { path: folder, name: 'Tool project' }))
+    say('app_add_project (yes)', r)
+    expect(q(`select count(*) from workspaces where path='${folder}'`)).toBe('1')
+    const newWs = q(`select id from workspaces where path='${folder}'`)
+    await tool('app_board_add', { project: 'Tool project', title: 'goes with the project' })
+    expect(q(`select count(*) from cards where workspaceId='${newWs}'`)).toBe('1')
+    expect((await tool('app_delete_project', { project: PROJECT })).isError).toBe(true)
+    r = await answered(false, tool('app_delete_project', { project: 'Tool project' }))
+    say('app_delete_project (no)', r)
+    expect(q(`select count(*) from workspaces where id='${newWs}'`)).toBe('1')
+    r = await answered(true, tool('app_delete_project', { project: 'Tool project' }))
+    say('app_delete_project (yes)', r)
+    expect(q(`select count(*) from workspaces where id='${newWs}'`)).toBe('0')
+    expect(existsSync(folder)).toBe(true)
+    // The person's real projects are all still there.
+    expect(q(`select count(*) from workspaces`)).toBe(realProjects)
+
+    // ── A routine is edited in place, then deleted again (its own, made here).
+    r = await tool('create_routine', { prompt: 'tool test routine', intervalMinutes: 120 })
+    say('create_routine', r)
+    const routine = q(`select id from routines where prompt='tool test routine'`)
+    expect(routine).toBeTruthy()
+    r = await tool('app_routine_edit', { id: routine, prompt: 'tool test routine, edited', intervalMinutes: 180 })
+    say('app_routine_edit', r)
+    expect(q(`select intervalMs from routines where id='${routine}'`)).toBe(String(180 * 60_000))
+    expect(q(`select prompt from routines where id='${routine}'`)).toBe('tool test routine, edited')
+    expect((await tool('app_routine_edit', { id: routine })).isError).toBe(true)
+    expect((await tool('app_routine_edit', { id: 'nope', prompt: 'x' })).isError).toBe(true)
+    r = await tool('delete_routine', { id: routine })
+    expect(q(`select count(*) from routines where id='${routine}'`)).toBe('0')
+
+    // ── Split view and unread marks go through the window's own handlers.
+    r = await tool('app_split', { chatId: target })
+    say('app_split', r)
+    expect(r.isError).toBe(false)
+    await page.waitForTimeout(1200)
+    await shoot(page, '06-split')
+    r = await tool('app_mark_chat', { chatId: target, unread: true })
+    say('app_mark_chat', r)
+    expect(r.isError).toBe(false)
+    expect((await tool('app_mark_chat', { chatId: 'nope', unread: true })).isError).toBe(true)
+
+    // ── More settings.
+    r = await tool('app_set_setting', { setting: 'accent', value: 'pink' })
+    say('app_set_setting accent', r)
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('cove.accent'))).toBe('pink')
+    await tool('app_set_setting', { setting: 'accent', value: 'default' })
+    expect((await tool('app_set_setting', { setting: 'accent', value: 'chartreuse' })).isError).toBe(true)
+    r = await tool('app_set_setting', { setting: 'links_open_in', value: 'system' })
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('cove.linkTarget'))).toBe('system')
+    expect(q(`select value from kv where key='cove.linkTarget'`)).toBe('system')
+    await tool('app_set_setting', { setting: 'links_open_in', value: 'superagent' })
+    r = await tool('app_set_setting', { setting: 'keep_clis_updated', value: 'off' })
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('cove.cliAutoUpdate'))).toBe('0')
+    await tool('app_set_setting', { setting: 'keep_clis_updated', value: 'on' })
+    for (const s of ['agent_browser', 'lid_awake', 'beta_updates']) {
+      r = await tool('app_set_setting', { setting: s, value: 'on' })
+      expect(r.isError, s).toBe(true)
+      expect(r.text).toContain("person's setting alone")
+    }
+    // Clean now is listed but NOT run here: on a copy it would still sweep this Mac's real build folders.
+    expect(listed).toContain('"app_clean_disk"')
+
     // ── The new screens.
     r = await tool('app_open_view', { view: 'today' })
     await expect(page.locator('[data-testid=today-needs-you], .today-sec').first()).toBeVisible({ timeout: 10_000 })
@@ -307,5 +427,6 @@ test('real data: every new app tool does what its button does, over MCP', async 
     if (OUT) writeFileSync(join(OUT, 'tool-answers.md'), log.join('\n'))
     await app.close().catch(() => undefined)
     rmSync(tmp, { recursive: true, force: true })
+    rmSync(join(homedir(), '.superagent-tool-project-test'), { recursive: true, force: true })
   }
 })

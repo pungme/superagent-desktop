@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { findProject } from '../shared/find-project'
 import { allProjects } from './dot-projects'
 import { requestApproval } from './hooks'
+import { registerManageTools } from './app-tools-manage'
 import { broadcastToWindows } from './util'
 import {
   archivedChats,
@@ -62,11 +63,22 @@ export const SEALED_SETTINGS: Record<string, string> = {
   self_answer: 'Settings → Conductor ("Answer simple questions for me")',
   logins: 'Settings → Logins',
   phone: 'Settings → Phone (pairing and remote control)',
-  connections: 'Settings → Connections'
+  connections: 'Settings → Connections',
+  agent_browser: 'Settings → General → Browser ("Agents use": it lets agents drive your own signed-in browser)',
+  lid_awake: 'Settings → General (keeping the Mac awake with the lid closed asks for your password)',
+  beta_updates: 'Settings → About (the update channel is your release choice)'
 }
 
 /** What app_set_setting may change: harmless, the person's own look and noise. */
-export const SETTABLE = ['theme', 'spoken_replies', 'disk_auto_clean'] as const
+export const SETTABLE = [
+  'theme',
+  'accent',
+  'spoken_replies',
+  'disk_auto_clean',
+  'links_open_in',
+  'keep_clis_updated'
+] as const
+const ACCENTS = ['default', 'pink', 'violet', 'blue', 'teal', 'green', 'amber']
 
 const chatName = (c: { title: string | null }): string => `"${c.title ?? 'New chat'}"`
 
@@ -93,6 +105,7 @@ const conductorRefusal = (role: 'main' | 'agent'): Result =>
   )
 
 export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): void {
+  registerManageTools(server, ctx)
   const ask = (tool: string, preview: string): Promise<boolean> =>
     requestApproval(ctx.workspaceId, ctx.sessionId, `mcp__cove-browser__${tool}`, preview, 'permission')
 
@@ -488,6 +501,8 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
           `Superagent ${app.getVersion()}`,
           `Update channel: ${updater.betaUpdatesEnabled() ? 'beta' : 'stable'}${updater.isUpdateDownloaded() ? ' · an update is downloaded and installs on the next restart' : ''}`,
           `theme: ${kvGet('cove.theme') || 'system'}`,
+          `accent: ${kvGet('cove.accent') || 'default'}`,
+          `links_open_in: ${kvGet('cove.linkTarget') === 'system' ? 'system browser' : 'superagent browser'}`,
           `spoken_replies: ${spokenRepliesMuted() ? 'off (muted)' : 'on'}`,
           `disk_auto_clean: ${autoCleanEnabled() ? 'on' : 'off'}`,
           `Keep agent CLIs up to date: ${cliAutoUpdateOn() ? 'on' : 'off'}`,
@@ -531,6 +546,24 @@ export function registerMoreAppTools(server: McpServer, ctx: MoreToolsContext): 
         const { setSpokenRepliesMuted } = await import('./dot-speak')
         setSpokenRepliesMuted(!on)
         return said(`Spoken replies are ${on ? 'on' : 'off'}.`)
+      }
+      // The window's own preferences: written by the window as Settings does (it mirrors them to kv).
+      if (key === 'accent') {
+        if (!ACCENTS.includes(v)) return said(`accent is one of: ${ACCENTS.join(', ')}.`, true)
+        broadcastToWindows('app:set-accent', { accent: v })
+        return said(`The accent colour is now ${v}.`)
+      }
+      if (key === 'links_open_in') {
+        const target = v === 'system' || v === 'system browser' ? 'system' : v === 'superagent' || v === 'pane' ? 'pane' : null
+        if (!target) return said('links_open_in is "superagent" or "system".', true)
+        broadcastToWindows('app:set-pref', { key: 'cove.linkTarget', value: target })
+        return said(`Links open in ${target === 'system' ? "the Mac's browser" : "Superagent's browser"} now.`)
+      }
+      if (key === 'keep_clis_updated') {
+        const on = onOff()
+        if (on === null) return said('keep_clis_updated is "on" or "off".', true)
+        broadcastToWindows('app:set-pref', { key: 'cove.cliAutoUpdate', value: on ? '1' : '0' })
+        return said(`Keeping the agent CLIs up to date is ${on ? 'on' : 'off'}.`)
       }
       if (key === 'disk_auto_clean') {
         const on = onOff()

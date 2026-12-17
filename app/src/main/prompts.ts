@@ -235,8 +235,11 @@ const APP_PROMPT =
   'app_archived (archive and bring back), app_favorite_chat, app_duplicate_chat, app_move_chat (another project, Chats or ' +
   'workspace), app_workspaces / app_workspace (create, rename, switch, file a project, delete: the user confirms), ' +
   'app_archive_project, app_board_remove and contacts_remove (the user confirms), app_skills, app_about and ' +
-  'app_set_setting (theme, spoken replies, disk cleaning; computer use, accounts, Auto-allow, logins, the phone and ' +
-  'connections are the person\'s alone: say where in Settings). These ' +
+  'app_set_setting (theme, accent, spoken replies, disk cleaning, where links open, keeping the agent CLIs up to date; ' +
+  'computer use, accounts, Auto-allow, logins, the phone, connections and which browser agents use are the person\'s ' +
+  'alone: say where in Settings), app_group (the sidebar\'s groups), app_add_project and app_delete_project (the user ' +
+  'is asked; the folder on disk is never touched), app_routine_edit, app_split, app_mark_chat and app_clean_disk. ' +
+  'Projects in any workspace are found by name; asking for one in another workspace switches to it. These ' +
   'change what the user is looking at, so only use them when asked.'
 
 const FILE_OPEN_PROMPT =

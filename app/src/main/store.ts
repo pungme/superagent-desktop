@@ -551,6 +551,49 @@ export function createGroup(name: string): string {
   return id
 }
 
+/**
+ * A group the user makes goes first: at the end it landed under every other group, out of sight in
+ * a long sidebar. The window's "new group" and app_group alike.
+ */
+export function createGroupFirst(name: string): string {
+  const id = createGroup(name)
+  if (name !== TABS_GROUP && name !== FLAT_GROUP) {
+    const rest = db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(id) as {
+      id: string
+    }[]
+    db.transaction(() => {
+      ;[id, ...rest.map((g) => g.id)].forEach((gid, i) =>
+        db.prepare('UPDATE groups SET position = ? WHERE id = ?').run(i, gid)
+      )
+    })()
+  }
+  return id
+}
+
+/** Drag a project into a group at a place (the sidebar's drop and app_group move). */
+export function moveWorkspaceToGroup(workspaceId: string, toGroupId: string, toIndex: number): void {
+  const siblings = db
+    .prepare('SELECT id FROM workspaces WHERE groupId = ? AND id != ? ORDER BY position')
+    .all(toGroupId, workspaceId) as { id: string }[]
+  const order = siblings.map((s) => s.id)
+  order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, workspaceId)
+  db.transaction(() => {
+    db.prepare('UPDATE workspaces SET groupId = ? WHERE id = ?').run(toGroupId, workspaceId)
+    order.forEach((id, i) => db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id))
+  })()
+}
+
+/** Drag a group to a place in the list. */
+export function moveGroupTo(groupId: string, toIndex: number): void {
+  const order = (
+    db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as { id: string }[]
+  ).map((g) => g.id)
+  order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, groupId)
+  db.transaction(() => {
+    order.forEach((id, i) => db.prepare('UPDATE groups SET position = ? WHERE id = ?').run(i, id))
+  })()
+}
+
 export function updateGroup(
   id: string,
   patch: Partial<Pick<Group, 'name' | 'color' | 'collapsed'>>
@@ -2841,19 +2884,7 @@ export async function registerStoreIpc(): Promise<void> {
   ipcMain.handle('board:remove', (_e, id: string) => removeCardAndTell(id))
 
   ipcMain.handle('store:createGroup', (_e, name: string) => {
-    const id = createGroup(name)
-    // A group the user makes goes first: at the end it landed under every
-    // other group, out of sight in a long sidebar.
-    if (name !== TABS_GROUP && name !== FLAT_GROUP) {
-      const rest = db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(id) as {
-        id: string
-      }[]
-      db.transaction(() => {
-        ;[id, ...rest.map((g) => g.id)].forEach((gid, i) =>
-          db.prepare('UPDATE groups SET position = ? WHERE id = ?').run(i, gid)
-        )
-      })()
-    }
+    createGroupFirst(name)
     return getTree()
   })
 
@@ -3239,33 +3270,13 @@ function registerStoreIpcTail(): void {
   ipcMain.handle(
     'store:moveWorkspace',
     (_e, workspaceId: string, toGroupId: string, toIndex: number) => {
-      const siblings = db
-        .prepare('SELECT id FROM workspaces WHERE groupId = ? AND id != ? ORDER BY position')
-        .all(toGroupId, workspaceId) as { id: string }[]
-      const order = siblings.map((s) => s.id)
-      order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, workspaceId)
-      const tx = db.transaction(() => {
-        db.prepare('UPDATE workspaces SET groupId = ? WHERE id = ?').run(toGroupId, workspaceId)
-        order.forEach((id, i) =>
-          db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id)
-        )
-      })
-      tx()
+      moveWorkspaceToGroup(workspaceId, toGroupId, toIndex)
       return getTree()
     }
   )
 
   ipcMain.handle('store:moveGroup', (_e, groupId: string, toIndex: number) => {
-    const order = (
-      db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as {
-        id: string
-      }[]
-    ).map((g) => g.id)
-    order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, groupId)
-    const tx = db.transaction(() => {
-      order.forEach((id, i) => db.prepare('UPDATE groups SET position = ? WHERE id = ?').run(i, id))
-    })
-    tx()
+    moveGroupTo(groupId, toIndex)
     return getTree()
   })
 }

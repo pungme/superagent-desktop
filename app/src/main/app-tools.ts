@@ -3,7 +3,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { bringAppForward } from './app-hotkey'
 import { dotOwns, switchDotProject } from './dot-link'
-import { allProjects, dotProjects } from './dot-projects'
+import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
@@ -21,6 +21,8 @@ import {
   listCalendarEvents,
   listCards,
   moveCard,
+  revealSpaceOf,
+  spacesChanged,
   markPendingBranch,
   removeCalendarEvent,
   searchChats,
@@ -55,7 +57,7 @@ function ago(at: number, now = Date.now()): string {
  */
 /** Every chat as something a description can be matched against. */
 function findable(words: string[]): (FindableChat & { running: boolean })[] {
-  const projects = new Map(dotProjects().map((p) => [p.id, p.name]))
+  const projects = new Map(allProjects().map((p) => [p.id, p.name]))
   const home = ensureDesktopWorkspace().workspaceId
   // What was said in each chat, a word at a time: which words, and one line.
   const said = new Map<string, { words: Set<string>; snippet: string }>()
@@ -117,7 +119,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     },
     async () =>
       said(
-        dotProjects()
+        allProjects()
           .map((p) => `${p.name}${p.path ? `  (${p.path})` : ''}  ·  ${ago(p.usedAt)}`)
           .join('\n') || 'There are no projects yet.'
       )
@@ -131,12 +133,13 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       inputSchema: { name: z.string().min(1).max(200) }
     },
     async ({ name }) => {
-      const { match, candidates } = findProject(dotProjects(), name)
+      // Every workspace's projects: one in another workspace switches to it, as ⌘K does.
+      const { match, candidates } = findProject(allProjects(), name)
       if (!match)
         return said(
           candidates.length
             ? `More than one project fits "${name}": ${candidates.map((p) => p.name).join(', ')}. Ask the user which.`
-            : `No project is called "${name}". The projects are: ${dotProjects()
+            : `No project is called "${name}". The projects are: ${allProjects()
                 .map((p) => p.name)
                 .join(', ')}.`,
           true
@@ -145,6 +148,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       // way, which is the point of asking from there.
       if (dotOwns(ctx.chatId) && switchDotProject(match.id))
         return said(`Superagent Control's panel is now on ${match.name}: the next request goes there.`)
+      if (revealSpaceOf(match.id)) spacesChanged()
       // A quiet test run has no window to raise, and must not raise one.
       if (process.env.COVE_E2E_QUIET !== '1') bringAppForward()
       askToOpen(match.id, '')
@@ -212,7 +216,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       }
     },
     async ({ project, message }) => {
-      const { match, candidates } = findProject(dotProjects(), project)
+      const { match, candidates } = findProject(allProjects(), project)
       if (!match)
         return said(
           candidates.length
@@ -220,6 +224,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
             : `No project is called "${project}".`,
           true
         )
+      if (revealSpaceOf(match.id)) spacesChanged()
       const text = message?.trim()
       if (text && !(await mayMessage(`a new chat in ${match.name}`, text)))
         return said('The user did not allow that message. Do not send it another way.', true)
@@ -674,7 +679,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     },
     async () => {
       const { listRoutines } = await import('./routines')
-      const names = new Map(dotProjects().map((p) => [p.id, p.name]))
+      const names = new Map(allProjects().map((p) => [p.id, p.name]))
       const rows = listRoutines()
       return said(
         rows.length
@@ -770,7 +775,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       let where = ''
       if (pane && project) {
         const { match, candidates } = findProject(
-          dotProjects().filter((p) => p.id !== DESKTOP_WORKSPACE_ID),
+          allProjects().filter((p) => p.id !== DESKTOP_WORKSPACE_ID),
           project
         )
         if (!match)
@@ -780,6 +785,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
               : `No project is called "${project}".`,
             true
           )
+        if (revealSpaceOf(match.id)) spacesChanged()
         askToOpen(match.id, '')
         where = ` of ${match.name}`
         // The project's own view has to be the one on screen before it is asked.

@@ -66,7 +66,7 @@ import { StartScreen } from './components/StartScreen'
 import { CommandPalette } from './components/CommandPalette'
 import { ArchiveToast } from './components/ArchiveToast'
 import { PdfModal } from './components/PdfModal'
-import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS } from './state'
+import { useStore, useOverlayLock, keepChatChanges, keepErrorText, SHOT_TTL_MS, ACCENTS, type Accent } from './state'
 
 const SIDEBAR_MIN = 200
 const SIDEBAR_MAX = 460
@@ -727,6 +727,19 @@ function App(): React.JSX.Element {
     // Asked for by an agent, by name (app_open_view).
     // Asked for by an agent (app_set_setting theme): the store's own setTheme, as Settings does.
     const offTheme = window.cove.onAppSetTheme?.(({ theme }) => useStore.getState().setTheme(theme))
+    const offAccent = window.cove.onAppSetAccent?.(({ accent }) => {
+      if ((ACCENTS as readonly string[]).includes(accent)) useStore.getState().setAccent(accent as Accent)
+    })
+    // Only these preferences, as Settings writes them (localStorage mirrors to kv).
+    const offPref = window.cove.onAppSetPref?.(({ key, value }) => {
+      if (key === 'cove.linkTarget' && (value === 'pane' || value === 'system'))
+        localStorage.setItem(key, value)
+      if (key === 'cove.cliAutoUpdate' && (value === '0' || value === '1'))
+        localStorage.setItem(key, value)
+    })
+    const offSplit = window.cove.onAppSplit?.(({ workspaceId, chatId }) =>
+      useStore.getState().openBeside(workspaceId, chatId)
+    )
     const offView = window.cove.onAppOpenView?.(({ view, section }) => {
       if (view === 'settings') {
         // A page of Settings: the same path as the app's own links to one (cove:open-settings).
@@ -792,6 +805,9 @@ function App(): React.JSX.Element {
       offDotOpen?.()
       offView?.()
       offTheme?.()
+      offAccent?.()
+      offPref?.()
+      offSplit?.()
       offVisits()
       offBack?.()
       window.removeEventListener('cove:close-dashboard', close)

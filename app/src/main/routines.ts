@@ -303,6 +303,19 @@ function broadcast(): void {
   broadcastToWindows('routines:changed')
 }
 
+/** The Routines panel's edit and app_routine_edit alike: change it, tell every window. */
+export function updateRoutineAndTell(
+  id: string,
+  patch: { prompt?: string; intervalMinutes?: number }
+): boolean {
+  const ok = updateRoutine(id, {
+    prompt: patch.prompt,
+    intervalMs: patch.intervalMinutes === undefined ? undefined : patch.intervalMinutes * 60_000
+  })
+  broadcast()
+  return ok
+}
+
 export async function runRoutine(routine: Routine): Promise<void> {
   if (running.has(routine.id)) return
   running.add(routine.id)
@@ -511,15 +524,13 @@ export function registerRoutinesIpc(): void {
   )
   ipcMain.handle(
     'routines:update',
-    (_e, id: string, patch: { prompt?: unknown; intervalMinutes?: unknown }) => {
-      const ok = updateRoutine(String(id), {
+    (_e, id: string, patch: { prompt?: unknown; intervalMinutes?: unknown }) =>
+      updateRoutineAndTell(String(id), {
         prompt: typeof patch?.prompt === 'string' ? patch.prompt : undefined,
-        intervalMs:
-          typeof patch?.intervalMinutes === 'number' ? patch.intervalMinutes * 60_000 : undefined
+        intervalMinutes: typeof patch?.intervalMinutes === 'number' ? patch.intervalMinutes : undefined
       })
-      broadcast()
-      return ok ? listRoutines() : null
-    }
+        ? listRoutines()
+        : null
   )
   ipcMain.handle('routines:setEnabled', (_e, id: string, enabled: boolean) => {
     setRoutineEnabled(id, enabled)

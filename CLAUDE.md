@@ -132,8 +132,17 @@ app_open_view gained today / routines / archived and a Settings `section`.
   window offers none of these for them). `SEALED_SETTINGS` (computer use, accounts, Auto-allow, self-answer, logins,
   phone, connections) are refused with where the person changes them. No tool for the Terminal pane.
 - Projects are found in EVERY workspace (`allProjects` in dot-projects.ts) for tools that do not change the screen
-  (these, and app_board*/rename/icon); app_open_project / app_new_chat still use the workspace on screen.
-- Real data: `e2e/app-tools-more-real.spec.ts` (COVE_PERF_DATA a clone, TOOLS_SHOTS, TOOLS_PROJECT; quiet run).
+  (these, and app_board*/rename/icon).
+- **Batch 2** (`main/app-tools-manage.ts`): app_group (list / create / rename / color / collapse / move / file a project /
+  delete asks), app_add_project (asks; `refusedProjectFolder` refuses `/`, home, system and Library folders),
+  app_delete_project (asks; `chat-actions.ts removeProject` stops the agents, drops the browser panes, the folder on disk is
+  untouched), app_routine_edit (`updateRoutineAndTell`), app_split (`app:split` to the window's `openBeside`), app_mark_chat
+  (`chat:mark`), app_clean_disk. app_set_setting gained accent, links_open_in, keep_clis_updated (the window writes them:
+  `app:set-accent` / `app:set-pref`, an allowlist in App.tsx). `agent_browser`, `lid_awake`, `beta_updates` are sealed too.
+  app_open_project / app_new_chat / app_open_view find projects in every workspace and switch to it (`revealSpaceOf`).
+  Shared with the window now: store's `createGroupFirst`, `moveWorkspaceToGroup`, `moveGroupTo`.
+- Real data: `e2e/app-tools-more-real.spec.ts` (COVE_PERF_DATA a clone, TOOLS_SHOTS, TOOLS_PROJECT; quiet run). It does NOT run
+  app_clean_disk: on a copy it would still sweep this Mac's real build folders.
   `e2e/app-tools.spec.ts` fails 10 tests in a quiet run on origin/main too (they need a visible window).
 
 ## The dot

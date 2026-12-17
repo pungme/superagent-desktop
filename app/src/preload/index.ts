@@ -1695,6 +1695,12 @@ export interface CoveApi {
   onAppGoBack: (cb: () => void) => () => void
   /** An agent asked for one of the app's own screens (main/app-tools.ts). */
   onAppOpenView: (cb: (p: { view: AppView; section?: string }) => void) => () => void
+  /** An agent changed the accent colour (app_set_setting accent). */
+  onAppSetAccent: (cb: (p: { accent: string }) => void) => () => void
+  /** An agent changed one of the window's own preferences (app_set_setting): only the keys App allows. */
+  onAppSetPref: (cb: (p: { key: string; value: string }) => void) => () => void
+  /** An agent asked for a conversation beside the one on screen (app_split). */
+  onAppSplit: (cb: (p: { workspaceId: string; chatId: string }) => void) => () => void
   /** An agent changed the appearance (app_set_setting theme): applied as the Settings picker does. */
   onAppSetTheme: (cb: (p: { theme: 'light' | 'dark' | 'system' }) => void) => () => void
   /** Keep working with the lid closed: whether it is on, and turning it on or off. */
@@ -2877,6 +2883,10 @@ const cove: CoveApi = {
     subscribe('app:open-view', (p) => cb(p as { view: AppView; section?: string })),
   onAppSetTheme: (cb) =>
     subscribe('app:set-theme', (p) => cb(p as { theme: 'light' | 'dark' | 'system' })),
+  onAppSetAccent: (cb) => subscribe('app:set-accent', (p) => cb(p as { accent: string })),
+  onAppSetPref: (cb) => subscribe('app:set-pref', (p) => cb(p as { key: string; value: string })),
+  onAppSplit: (cb) =>
+    subscribe('app:split', (p) => cb(p as { workspaceId: string; chatId: string })),
   pendingOpen: () => ipcRenderer.invoke('app:pending-open'),
   openDelivered: () => ipcRenderer.send('app:open-delivered'),
   onDotOpenChat: (cb) =>
