@@ -2027,7 +2027,10 @@ html:not(.platform-win):not(.platform-linux)
   box-sizing: border-box;
   min-height: 38px;
   margin-top: -38px;
-  padding: 0 12px 0 112px;
+  /* Start where the strip ends: the toolbar is a window-drag region, and a drag region laid over
+     the show-sidebar arrow swallows its click (the arrow did nothing). */
+  margin-left: 112px;
+  padding: 0 12px 0 0;
 }
 
 .sidebar-show {
