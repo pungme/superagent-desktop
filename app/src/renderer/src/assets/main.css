@@ -10645,36 +10645,83 @@ html:not(.platform-win):not(.platform-linux)
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px 8px 0;
+  padding: 5px 8px;
   overflow-x: auto;
   scrollbar-width: none;
   border-left: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  /* A quiet tray, like Safari's tab bar: the raised tab sits on it. */
+  background: var(--hover);
 }
 .cbt-strip::-webkit-scrollbar {
   height: 0;
 }
+/* Tabs share the row evenly up to a Safari-ish maximum, so + always sits
+   right after the last one. Crowded, they shrink to just their icon (as in
+   Chrome) while the selected one keeps room for its title and ×. */
 .cbt-tab {
   position: relative;
-  flex: 0 1 170px;
-  min-width: 78px;
+  flex: 1 1 0;
+  min-width: 36px;
+  max-width: 220px;
+  container-type: inline-size;
+  height: 28px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: 8px 8px 0 0;
+  gap: 7px;
+  padding: 0 8px 0 10px;
+  border-radius: 7px;
+  overflow: hidden;
   color: var(--text-secondary);
   font-size: 12px;
   cursor: default;
-  transition: padding-right 0.12s ease;
+  user-select: none;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
-.cbt-tab:hover {
+.cbt-tab.sep::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: var(--border-strong);
+}
+.cbt-tab:hover:not(.on) {
   background: var(--hover);
-  padding-right: 26px;
+  color: var(--text-primary);
+}
+.cbt-tab:hover::before,
+.cbt-tab:hover + .cbt-tab::before {
+  opacity: 0;
 }
 .cbt-tab.on {
+  min-width: 112px;
   background: var(--bg-content);
   color: var(--text-primary);
-  padding-right: 26px;
+  font-weight: 500;
+  box-shadow:
+    0 0 0 0.5px var(--border-strong),
+    0 1px 3px var(--shadow);
+}
+.cbt-tab.on + .cbt-tab::before {
+  display: none;
+}
+.cbt-tab-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+.cbt-tab-icon.globe {
+  color: var(--text-tertiary);
+}
+.cbt-tab.on .cbt-tab-icon.globe {
+  color: var(--text-secondary);
 }
 .cbt-tab-label {
   flex: 1;
@@ -10683,19 +10730,24 @@ html:not(.platform-win):not(.platform-linux)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.cbt-tab-hint {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
 .cbt-tab-x {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
   width: 16px;
   height: 16px;
+  margin-right: -2px;
+  padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: 4px;
   background: none;
   color: var(--text-tertiary);
-  font-size: 10px;
-  line-height: 1;
+  /* Hidden but still holding its place, so the title never jumps on hover. */
   opacity: 0;
   transition: opacity 0.12s ease;
 }
@@ -10704,18 +10756,30 @@ html:not(.platform-win):not(.platform-linux)
   opacity: 1;
 }
 .cbt-tab-x:hover {
-  color: #f97583;
+  background: var(--hover);
+  color: var(--text-primary);
+}
+@container (max-width: 64px) {
+  .cbt-tab-label,
+  .cbt-tab-x {
+    display: none;
+  }
+  .cbt-tab-icon {
+    margin: 0 auto;
+  }
 }
 .cbt-new {
   flex: 0 0 auto;
+  display: grid;
+  place-items: center;
   width: 26px;
   height: 26px;
+  margin-left: 2px;
+  padding: 0;
   border: none;
   border-radius: 7px;
   background: none;
-  color: var(--text-tertiary);
-  font-size: 15px;
-  line-height: 1;
+  color: var(--text-secondary);
 }
 .cbt-new:hover {
   background: var(--hover);

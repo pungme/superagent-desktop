@@ -14,6 +14,11 @@ interface Tab {
   initialUrl?: string
 }
 
+/** What each tab's page last said about itself (title, favicon), kept for the
+ *  session so a chat switch (which remounts this strip) doesn't drop every
+ *  tab back to a bare hostname until its page next navigates. */
+const pageLook = new Map<string, { title?: string; favicon?: string }>()
+
 const newTabId = (basePaneId: string): string =>
   `${basePaneId}::t${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
 
@@ -80,6 +85,28 @@ export function BrowserTabs({
     [pageUrls, pageUrlKey]
   )
 
+  // Each tab's page title and favicon, straight from its pane's own state
+  // events (the same ones BrowserPane's toolbar listens to).
+  const [, bumpLook] = useState(0)
+  const tabIds = tabs.map((t) => t.id).join('|')
+  useEffect(() => {
+    const offs = tabIds.split('|').map((id) =>
+      window.cove.onBrowserState(id, (s) => {
+        const prev = pageLook.get(id)
+        const next = s.url
+          ? {
+              title: s.title || undefined,
+              favicon: s.favicon ?? (s.loading ? prev?.favicon : undefined)
+            }
+          : {}
+        if (prev?.title === next.title && prev?.favicon === next.favicon) return
+        pageLook.set(id, next)
+        bumpLook((n) => n + 1)
+      })
+    )
+    return () => offs.forEach((off) => off())
+  }, [tabIds])
+
   // A chat switch (this component keys by basePaneId, but WorkspaceView keeps
   // one mounted per chat and only shows the active one) can hand us a brand
   // new basePaneId — reload that chat's own saved tabs rather than keep
@@ -105,7 +132,7 @@ export function BrowserTabs({
     const list = tabs.map((t) => ({
       id: t.id,
       url: urlOf(t),
-      title: urlOf(t),
+      title: pageLook.get(t.id)?.title || urlOf(t),
       active: t.id === activeId
     }))
     const key = JSON.stringify(list)
@@ -116,6 +143,14 @@ export function BrowserTabs({
   useEffect(() => {
     return () => window.cove.browserTabsReport(basePaneId, [])
   }, [basePaneId])
+
+  // So many tabs that even icon-only they overflow: keep the selected one in view.
+  const stripRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    stripRef.current
+      ?.querySelector('.cbt-tab.on')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [activeId, tabs.length])
 
   const openTab = (url?: string): void => {
     const t: Tab = { id: newTabId(basePaneId), initialUrl: url }
@@ -156,31 +191,68 @@ export function BrowserTabs({
 
   return (
     <div className={`chat-browser-tabs${mini ? ' mini' : ''}`}>
-      <div className="cbt-strip">
-        {tabs.map((t) => (
-          <div
-            key={t.id}
-            className={`cbt-tab ${t.id === activeId ? 'on' : ''}`}
-            onClick={() => setChosenId(t.id)}
-            title={urlOf(t) || 'New tab'}
-          >
-            <span className="cbt-tab-label">{labelFor(urlOf(t))}</span>
-            {tabs.length > 1 && (
-              <button
-                className="cbt-tab-x"
-                title="Close tab"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  closeTab(t.id)
-                }}
-              >
-                ✕
-              </button>
-            )}
-          </div>
-        ))}
-        <button className="cbt-new" title="New tab" onClick={() => openTab()}>
-          +
+      <div className="cbt-strip" role="tablist" ref={stripRef}>
+        {tabs.map((t, i) => {
+          const url = urlOf(t)
+          const look = url ? pageLook.get(t.id) : undefined
+          const on = t.id === activeId
+          const label = tabLabel(url, look?.title)
+          return (
+            <div
+              key={t.id}
+              role="tab"
+              aria-selected={on}
+              className={`cbt-tab${on ? ' on' : ''}${
+                // Safari's hairline between two quiet tabs; never beside the raised one.
+                i > 0 && !on && tabs[i - 1].id !== activeId ? ' sep' : ''
+              }`}
+              onClick={() => setChosenId(t.id)}
+              onAuxClick={(e) => {
+                if (e.button === 1 && tabs.length > 1) closeTab(t.id)
+              }}
+              title={url ? `${label}\n${url}` : 'New tab'}
+            >
+              {look?.favicon ? (
+                <img className="cbt-tab-icon" src={look.favicon} alt="" draggable={false} />
+              ) : (
+                <GlobeIcon />
+              )}
+              <span className="cbt-tab-label">
+                {label}
+                {!url && <span className="cbt-tab-hint">Type an address</span>}
+              </span>
+              {tabs.length > 1 && (
+                <button
+                  className="cbt-tab-x"
+                  title="Close tab"
+                  aria-label="Close tab"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    closeTab(t.id)
+                  }}
+                >
+                  <svg viewBox="0 0 10 10" width="8" height="8" aria-hidden>
+                    <path
+                      d="M1.5 1.5l7 7M8.5 1.5l-7 7"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )
+        })}
+        <button className="cbt-new" title="New tab" aria-label="New tab" onClick={() => openTab()}>
+          <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden>
+            <path
+              d="M6 1.5v9M1.5 6h9"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
         </button>
       </div>
       <div className="cbt-panes">
@@ -215,6 +287,27 @@ export function BrowserTabs({
       </div>
     </div>
   )
+}
+
+function GlobeIcon(): React.JSX.Element {
+  return (
+    <svg className="cbt-tab-icon globe" viewBox="0 0 16 16" aria-hidden>
+      <g fill="none" stroke="currentColor" strokeWidth="1.2">
+        <circle cx="8" cy="8" r="6.2" />
+        <ellipse cx="8" cy="8" rx="2.6" ry="6.2" />
+        <path d="M2 8h12M3 4.8h10M3 11.2h10" />
+      </g>
+    </svg>
+  )
+}
+
+/** The page's own title when it has one, else its hostname, else "New tab". */
+export function tabLabel(url: string, title?: string): string {
+  if (!url) return 'New tab'
+  const t = title?.trim()
+  // A title that is just the URL (a page with no <title>) reads worse than the host.
+  if (t && t !== url && t !== url.replace(/^https?:\/\//, '')) return t
+  return labelFor(url)
 }
 
 /** Bare hostname, which is what a tab is actually called. Same rule as the
