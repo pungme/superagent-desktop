@@ -2572,7 +2572,7 @@ export function Settings({
                       title="Check it works"
                       desc={
                         !computerCheck
-                          ? 'Takes one screenshot and asks macOS whether Superagent may act. Nothing is clicked or typed.'
+                          ? 'One screenshot, and a question to macOS. Nothing is clicked or typed.'
                           : computerCheck.see && computerCheck.act
                             ? `It can see the screen (${computerCheck.size}) and use the mouse and keyboard.`
                             : computerCheck.error ||
@@ -2590,14 +2590,14 @@ export function Settings({
                   )}
                   <Row
                     title="Show Superagent Control in the menu bar"
-                    desc="Superagent's icon in the top bar of your Mac. Click it to ask something or hand it a job; press and hold it to talk, let go to send. It shows when it is listening, working or needs you."
+                    desc="Superagent's icon in your menu bar. Click to ask or hand over a job; hold to talk."
                   >
                     <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
                   </Row>
                   {dotOn && (
                     <Row
                       title="Also float on screen"
-                      desc="A small tile in the corner of your screen, over every app, as Superagent Control used to float. Off: the menu bar is the only place it lives."
+                      desc="A small tile in a screen corner, over every app."
                     >
                       <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
                     </Row>
@@ -2605,7 +2605,7 @@ export function Settings({
                   {dotOn && (
                     <Row
                       title="Speak answers aloud"
-                      desc="When you spoke the request, Superagent Control reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
+                      desc="When you spoke the request, the answer is read aloud. Typed requests get silent answers."
                     >
                       <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
                     </Row>
@@ -2665,7 +2665,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Show where it is about to act"
-                      desc="A ring appears where an agent is about to click, drag or scroll, a moment before it does. It takes no clicks and is not in the agent's own screenshots."
+                      desc="A ring shows where an agent is about to click, a moment before it does."
                     >
                       <Toggle
                         checked={computer.ring !== false}
@@ -2674,10 +2674,7 @@ export function Settings({
                     </Row>
                   )}
                   {computer.enabled && (
-                    <Row
-                      title="Cursor speed"
-                      desc="Slow lets you follow the pointer and the ring before it acts; fast hurries both."
-                    >
+                    <Row title="Cursor speed" desc="How fast the pointer moves.">
                       <select
                         className="settings-select"
                         aria-label="Cursor speed"
@@ -2697,7 +2694,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Colour of what it draws on your screen"
-                      desc="Circles, boxes, arrows and notes the agent draws to show you something. Always tagged Superagent, and they never take a click."
+                      desc="Circles, arrows and notes an agent draws to show you something."
                     >
                       <select
                         className="settings-select"
@@ -2717,7 +2714,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Let Superagent Control see the screen when you ask"
-                      desc="A question typed in the menu-bar panel carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
+                      desc="A question typed in the panel carries one picture of your screen as you asked. Looking only."
                     >
                       <Toggle
                         checked={computer.glance !== false}
@@ -2728,7 +2725,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Ask before the first time in each app"
-                      desc="Each app is put to you the first time a conversation works in it, with Always allow for the ones you trust. Off, it may work in any app straight away. Password managers, the lock screen and the apps you list below stay out either way."
+                      desc="Asks the first time a conversation works in an app. Password managers and the lock screen stay out either way."
                     >
                       <Toggle
                         checked={computer.askApps !== false}
@@ -2739,7 +2736,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Pause before it sends"
-                      desc="Before a Send, Post or Submit button, ⌘↩ in a mail or chat app, or quitting an app, a countdown shows what is about to happen. Cancel stops it; it goes ahead when the time is up. Deleting for good, emptying the Trash, payments, logins and logging out always wait for your yes."
+                      desc="A countdown before Send, Post, Submit or quitting an app. Deleting, payments and logins always wait for your yes."
                     >
                       <select
                         className="settings-select"
@@ -2765,10 +2762,10 @@ export function Settings({
                       title="Take over by moving the mouse, pressing a key, or Esc twice"
                       desc={
                         computer.keyWatch === 'on'
-                          ? 'On. While an agent is acting, moving the mouse or pressing a key halts it and nothing more is done until it has looked again; pressing Esc twice stops computer use. Only the fact of a key or a move is noticed, never which key or what you type.'
+                          ? 'On. Moving the mouse or pressing a key halts the agent; Esc twice stops computer use. Which key you press is never read.'
                           : computer.keyWatch === 'missing'
-                            ? 'Not available in this build. The Stop button and ⌥Esc still stop it.'
-                            : 'Needs Input Monitoring to notice your keys and mouse. Without it, only the Stop button, ⌥Esc and moving the mouse before a click stop it.'
+                            ? 'Not available in this build. Stop and ⌥Esc still work.'
+                            : 'Needs Input Monitoring. Without it, only Stop and ⌥Esc halt it.'
                       }
                     >
                       {computer.keyWatch !== 'on' && computer.keyWatch !== 'missing' && (
@@ -2784,7 +2781,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Always ask before it sends"
-                      desc="Instead of a countdown, a Send, Post, Submit or quit waits until you say yes."
+                      desc="Send, Post, Submit and quit wait for your yes instead of a countdown."
                     >
                       <Toggle
                         checked={computer.pauseAlwaysAsk === true}
@@ -2797,7 +2794,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Ask before each step"
-                      desc="Every click, keystroke and piece of typing is put to you first, in words, and happens only if you allow it. Slower, and nothing happens that you did not see coming. Looking, scrolling and moving the pointer are not asked about."
+                      desc="Every click and keystroke is put to you first. Slower, nothing unseen."
                     >
                       <Toggle
                         checked={computer.steps === true}
@@ -2808,7 +2805,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Show it only the apps you allowed"
-                      desc="In an agent's screenshots, every other app's window, notifications and the desktop are covered in grey. It sees an app once you have allowed it there. Off: it sees the whole screen, apart from the apps on the list below."
+                      desc="Everything but allowed apps is greyed out in an agent's screenshots."
                     >
                       <Toggle
                         checked={computer.focused === true}
@@ -2819,7 +2816,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Apps it stays out of"
-                      desc={`Never ${(computer.builtInDenied ?? []).slice(0, 3).join(', ') || 'password managers'}, other password managers, a password prompt or the lock screen. Add any app you want left alone. In every other app it asks you the first time.`}
+                      desc={`Never ${(computer.builtInDenied ?? []).slice(0, 3).join(', ') || 'password managers'}, other password managers, password prompts or the lock screen. Add any app to leave alone.`}
                     >
                       <div className="settings-keepout">
                         {(computer.denied ?? []).map((a) => (
@@ -2848,7 +2845,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="Apps with a standing answer"
-                      desc="Always: it works there without asking each conversation. Look only: it may see the app and read its controls, but never click or type in it. Click a name to switch between the two."
+                      desc="Always: works there without asking. Look only: sees the app, never clicks or types. Click a name to switch."
                     >
                       <div className="settings-keepout">
                         {(computer.rules ?? []).map((a) => (
@@ -2901,7 +2898,7 @@ export function Settings({
                   {computer.enabled && (
                     <Row
                       title="What it has done"
-                      desc="Every look and every action an agent took on this Mac, with when and in which conversation. What it typed is not kept, only that it typed."
+                      desc="Every look and action on this Mac, with when and which conversation. What it typed is not kept."
                     >
                       <button className="settings-agent-btn ghost" onClick={toggleComputerLog}>
                         {computerLog ? 'Hide' : 'Show'}
@@ -2941,7 +2938,7 @@ export function Settings({
                   <GroupLabel>Power</GroupLabel>
                   <Row
                     title="Keep working with the lid closed"
-                    desc="Agents carry on when you close your MacBook. macOS asks for your password once; the Mac stays awake while Superagent is open."
+                    desc="Agents carry on with the lid closed. macOS asks for your password once."
                   >
                     <Toggle checked={lidAwake} onChange={(v) => void toggleLidAwake(v)} />
                   </Row>

@@ -22839,3 +22839,14 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .oa-todos-n { font-weight: 600; color: var(--text-primary); white-space: nowrap; }
 .oa-todos-now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oa-todos-chev { margin-left: auto; color: var(--text-tertiary); }
+
+/* Colour swatches and other wide controls drop under their label when the page is narrow, so the
+   label keeps its line length instead of wrapping into a tall column (2026-12-17). */
+@container settings-content (max-width: 660px) {
+  .settings-row:has(> .accent-swatches),
+  .settings-row:has(> div > .accent-swatches) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+}
