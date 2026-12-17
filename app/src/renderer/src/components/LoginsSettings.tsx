@@ -131,9 +131,8 @@ export function LoginsSettings({
   return (
     <div className="logins" data-testid="logins-settings">
       <p className="settings-group-note logins-intro">
-        When an agent needs to sign in, Superagent fills the page itself and the agent only hears
-        whether it worked. Kept in your Mac’s Keychain, never in chats, logs or your phone. The
-        first time an agent uses one in a project, you’re asked.
+        Superagent fills the page itself; the agent only hears whether it worked. Kept in your
+        Keychain, never in chats, logs or your phone. The first use in a project asks you.
       </p>
 
       {ready && guard.rolledBackAt !== null && (
@@ -319,7 +318,7 @@ export function LoginsSettings({
           <div className="settings-label">
             <strong>No saved logins yet</strong>
             <span>
-              Add one here, or sign in by hand in a chat’s browser and Superagent offers to save it.
+              Add one here, or sign in by hand in a chat’s browser and accept the offer to save it.
             </span>
           </div>
         </div>
@@ -435,9 +434,9 @@ export function LoginsSettings({
 
       <div className="settings-group-label">What stays yours</div>
       <p className="settings-group-note">
-        Passkeys, captchas, codes sent by text or email, and payment details are never filled by
-        Superagent: the agent hands those to you. A login is never filled on another site, a page
-        without https, or a form inside a frame from somewhere else.
+        Passkeys, captchas, texted or emailed codes and payment details are never filled: the agent
+        hands those to you. A login is never filled on another site, without https, or in a frame
+        from elsewhere.
       </p>
     </div>
   )

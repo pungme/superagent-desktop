@@ -146,8 +146,7 @@ export function PhoneSettings(): React.JSX.Element {
       <div className="phone-intro">
         <strong>Your iPhone, anywhere.</strong>
         <span>
-          Pair the Superagent app on your phone once. From then on it follows this Mac from any
-          network — no accounts, no router settings.
+          Pair the app once; it then follows this Mac from any network.
         </span>
         <span>
           Don&rsquo;t have the app yet?{' '}
@@ -281,7 +280,7 @@ export function PhoneSettings(): React.JSX.Element {
                         : 'Never connected'}
                     {d.pushToken
                       ? ' · notifications on'
-                      : ' · no notifications yet — open the app on the phone and allow them'}
+                      : ' · no notifications yet: open the app on the phone and allow them'}
                   </span>
                 </div>
                 <div className="phone-device-actions">
@@ -351,11 +350,8 @@ export function PhoneSettings(): React.JSX.Element {
           <div className="settings-label">
             <strong>Keep this Mac awake so your phone can reach it</strong>
             <span>
-              On, because a sleeping Mac cannot answer. Turn it off and this Mac stays awake only
-              while a phone is connected or an agent is working — so it will fall asleep a few
-              minutes after you put your phone down, and your phone will say it cannot find it until
-              you wake the Mac yourself. Closing the lid still sleeps it either way (macOS rule)
-              unless it&apos;s on power with a display attached.
+              A sleeping Mac cannot answer. Off: it stays awake only while a phone is connected or an
+              agent works. Closing the lid still sleeps it (a macOS rule).
             </span>
           </div>
           <label className="phone-switch">
@@ -379,8 +375,8 @@ export function PhoneSettings(): React.JSX.Element {
           <div className="settings-label">
             <strong>Relay</strong>
             <span>
-              The meeting point both devices dial out to. It only ever sees encrypted data. Running
-              your own? Put its address here.
+              Where both devices meet. It only sees encrypted data. Running your own? Put its address
+              here.
             </span>
           </div>
           <div className="phone-relay-edit">
@@ -407,7 +403,7 @@ export function PhoneSettings(): React.JSX.Element {
         <div className="phone-muted phone-machine">
           {state.machineId
             ? `Machine id ${state.machineId.slice(0, 12)}…`
-            : 'This Mac gets its id the first time you pair a phone — nothing is created, and the keychain is not touched, before that.'}
+            : 'Gets its id when you first pair a phone.'}
         </div>
       </div>
     </section>

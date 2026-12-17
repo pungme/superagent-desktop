@@ -22,6 +22,14 @@ type Busy = 'check' | 'install' | 'sign-in' | 'sign-out' | 'switch' | null
  */
 export function CloudConnections(): React.JSX.Element {
   const [states, setStates] = useState<CloudState[] | null>(null)
+  const [slow, setSlow] = useState(false)
+  // A slow probe must not leave "Checking…" on every row: after 6 s it reads "Not checked yet"
+  // and the answer still fills in when it comes.
+  useEffect(() => {
+    if (states) return
+    const t = setTimeout(() => setSlow(true), 6_000)
+    return () => clearTimeout(t)
+  }, [states])
   const refresh = useCallback(async (): Promise<void> => {
     try {
       setStates(await window.cove.cloudStatus())
@@ -48,9 +56,8 @@ export function CloudConnections(): React.JSX.Element {
         </button>
       </div>
       <p className="cloud-note">
-        Your agents can use the cloud tools you are signed in to. They see which account and project
-        are active, never the keys, and ask you before deleting, creating paid resources, changing
-        access or deploying.
+        Agents can use the cloud tools you are signed in to. They see the active account and
+        project, never the keys, and ask before deleting, paid resources, access changes or deploys.
       </p>
       {CLOUD_PROVIDERS.map((p) => (
         <CloudRow
@@ -58,6 +65,7 @@ export function CloudConnections(): React.JSX.Element {
           provider={p}
           state={states?.find((s) => s.provider === p) ?? null}
           onChanged={refresh}
+          slow={slow}
         />
       ))}
     </div>
@@ -67,11 +75,13 @@ export function CloudConnections(): React.JSX.Element {
 function CloudRow({
   provider,
   state,
-  onChanged
+  onChanged,
+  slow
 }: {
   provider: CloudProvider
   state: CloudState | null
   onChanged: () => Promise<void>
+  slow?: boolean
 }): React.JSX.Element {
   const [busy, setBusy] = useState<Busy>(null)
   const [error, setError] = useState('')
@@ -102,7 +112,9 @@ function CloudRow({
   const name = CLOUD_NAME[provider]
   const label = CLOUD_SCOPE_LABEL[provider]
   const status = !state
-    ? 'Checking…'
+    ? slow
+      ? 'Not checked yet'
+      : 'Checking…'
     : !state.installed
       ? 'Not installed'
       : state.issue && !state.signedIn

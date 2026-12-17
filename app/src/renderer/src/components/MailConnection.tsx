@@ -59,19 +59,17 @@ export function MailConnection(): React.JSX.Element {
         </button>
       </div>
       <p>
-        Let your agent search and read messages from the accounts in Mail, write drafts, and send
-        email with attachments.
+        Lets an agent search and read your mail, write drafts, and send email.
       </p>
       <p className="mail-connection-note">
-        Messages are read only when the agent calls a Mail tool. Requested content is shared with
-        the agent you use. Nothing is sent without you: each email is shown to you, with its
-        recipients and attachments, and goes only when you approve it.
+        Mail is read only when the agent asks for it, and shared with that agent. Nothing is sent
+        without you: each email is shown with its recipients and attachments and goes only when you
+        approve it.
       </p>
       {status && !status.supported && <p>Apple Mail requires macOS.</p>}
       {status?.connected && (
         <p className="mail-connection-note">
-          Start a new chat to give your agent the Mail tools. Disconnecting blocks further calls in
-          every chat.
+          New chats get the Mail tools. Disconnecting blocks them in every chat.
         </p>
       )}
       {error && (

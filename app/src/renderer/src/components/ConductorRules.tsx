@@ -108,33 +108,17 @@ export function ConductorRules({
       )}
 
       <div className={`cset-layout${sel ? '' : ' solo'}`}>
-        {rail.length > 0 && (
-          <nav className="cset-rail" data-testid="conductor-projects" aria-label="Conductors">
-            <span className="cset-rail-label">Conductors</span>
-            <div className="cprj">
-              {rail.map((r) => (
-                <button
-                  key={r.id}
-                  className={`cprj-row${r.id === sel?.id ? ' active' : ''}`}
-                  data-ws={r.id}
-                  aria-current={r.id === sel?.id}
-                  onClick={() => setPicked(r.id)}
-                >
-                  <Tile p={projects.find((p) => p.id === r.id)} className="cprj-tile" />
-                  <span className="cprj-name">{r.name}</span>
-                  <span className="cprj-count">{r.total === null ? '–' : r.total}</span>
-                </button>
-              ))}
-            </div>
-          </nav>
-        )}
-
         <div className="cset-main">
           {sel && (
             <div className="crules-proj-head">
               <Tile p={projects.find((p) => p.id === sel.id)} className="crules-proj-tile" />
               <div className="crules-head-text">
-                <span className="crules-proj-name">{sel.name}</span>
+                <ConductorPicker
+                  rail={rail}
+                  selId={sel.id}
+                  projects={projects}
+                  onPick={setPicked}
+                />
                 <span className="crules-group-note">
                   {sel.total === null
                     ? 'No Conductor yet. These rules wait until it has one.'
@@ -548,5 +532,95 @@ function RuleMenu({ items }: { items: MenuItem[] }): React.JSX.Element {
         </div>
       )}
     </span>
+  )
+}
+
+type RailRow = { id: string; name: string; total: number | null }
+
+/**
+ * The Conductor being edited, chosen in the header: its name with a chevron opens a short list of
+ * every Conductor (2026-12-17, "why pill at the top here? its ugly"). One Conductor: just the name.
+ */
+function ConductorPicker({
+  rail,
+  selId,
+  projects,
+  onPick
+}: {
+  rail: RailRow[]
+  selId: string
+  projects: { id: string; name: string; path: string; kind: string }[]
+  onPick: (id: string) => void
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent): void => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', away)
+    document.addEventListener('keydown', esc, true)
+    return () => {
+      document.removeEventListener('mousedown', away)
+      document.removeEventListener('keydown', esc, true)
+    }
+  }, [open])
+  const sel = rail.find((r) => r.id === selId)
+  if (rail.length < 2) return <span className="crules-proj-name">{sel?.name}</span>
+  return (
+    <div className="cprj-pick" ref={ref}>
+      <button
+        className="crules-proj-name cprj-pick-btn"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        data-testid="conductor-picker"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {sel?.name}
+        <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden>
+          <path
+            d="M3 4.5 6 7.5 9 4.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {open && (
+        <div
+          className="cprj"
+          role="listbox"
+          aria-label="Conductors"
+          data-testid="conductor-projects"
+        >
+          {rail.map((r) => (
+            <button
+              key={r.id}
+              role="option"
+              aria-selected={r.id === selId}
+              className={`cprj-row${r.id === selId ? ' active' : ''}`}
+              data-ws={r.id}
+              onClick={() => {
+                onPick(r.id)
+                setOpen(false)
+              }}
+            >
+              <Tile p={projects.find((p) => p.id === r.id)} className="cprj-tile" />
+              <span className="cprj-name">{r.name}</span>
+              <span className="cprj-count">{r.total === null ? '–' : r.total}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

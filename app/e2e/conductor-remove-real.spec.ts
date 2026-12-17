@@ -328,6 +328,7 @@ test('real data: remove a Conductor with running agents, then undo', async () =>
         new CustomEvent('cove:open-settings', { detail: { section: 'conductor' } })
       )
     )
+    await page.getByTestId('conductor-picker').click()
     await expect(page.getByTestId('conductor-projects')).toBeVisible()
     await expect(page.locator('.cprj-row')).toHaveCount(before.length)
     await expect(page.getByTestId('conductor-projects-more')).toHaveCount(1)

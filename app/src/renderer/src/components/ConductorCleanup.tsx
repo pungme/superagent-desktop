@@ -330,7 +330,7 @@ export function FolderSelect({
   )
 }
 
-function useFoldersView(): ConductorFoldersView | null {
+export function useFoldersView(): ConductorFoldersView | null {
   const [view, setView] = useState<ConductorFoldersView | null>(null)
   useEffect(() => {
     let live = true

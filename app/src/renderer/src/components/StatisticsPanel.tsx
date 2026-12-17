@@ -421,7 +421,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
           <div className="settings-stats-empty">Reading your plans…</div>
         ) : metered.length === 0 ? (
           <div className="settings-stats-empty">
-            No plan limits to show. They appear here once an agent has run on a signed-in plan.
+            No plan limits yet. They appear once an agent has run on a signed-in plan.
           </div>
         ) : (
           metered.map(({ provider, account }) => (
@@ -502,8 +502,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
                 tone="dash-bar-alt"
               />
               <div className="dash-since">
-                An ask block or a permission you answered. A wait runs to your next message or
-                answer.
+                Questions and permissions you answered. A wait runs to your next reply.
               </div>
             </div>
           </div>
@@ -549,9 +548,8 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
                 tone="dash-bar-site"
               />
               <div className="dash-since">
-                Time from a message to the end of its turn, in every chat; agents run side by side,
-                so it can exceed a day. To Done runs from the agent&rsquo;s last message to its
-                finish.
+                Message to end of turn, in every chat. Agents run side by side, so it can exceed a
+                day.
               </div>
             </div>
           </div>
@@ -571,24 +569,7 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             )}
           </div>
         </div>
-        <div className="stats-block">
-          <div className="settings-group-label">
-            <StatHead icon="bubble">Turns by project · all time</StatHead>
-          </div>
-          <div className="settings-stats-card">
-            {dash.attentionAll.length === 0 ? (
-              <div className="settings-stats-empty">No activity recorded yet.</div>
-            ) : (
-              <Bars
-                items={dash.attentionAll.map((a) => ({ id: a.id, name: a.name, n: a.turns }))}
-                tone="dash-bar-alt"
-              />
-            )}
-          </div>
-        </div>
-      </div>
 
-      <div className="stats-row">
         {dash.conductor && dash.conductor.perFinished.n > 0 && (
           <div className="stats-block">
             <div className="settings-group-label">
@@ -630,7 +611,9 @@ export function StatisticsPanel({ onOpenAgents }: { onOpenAgents: () => void }):
             </div>
           </div>
         )}
+      </div>
 
+      <div className="stats-row">
         <div className="stats-block">
           <div className="settings-group-label">
             <StatHead icon="pulse">Rhythm</StatHead>

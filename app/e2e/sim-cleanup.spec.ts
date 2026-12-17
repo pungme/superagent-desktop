@@ -136,7 +136,7 @@ test('the simulator list shows size and why one is kept, and deletes what is pic
     // The explanation says what the switch does now.
     await expect(
       page.locator('.settings-row', { hasText: 'Clear out unused simulators' })
-    ).toContainText('nobody has used for 3 days')
+    ).toContainText('nobody used for 3 days')
 
     // Marking one Keep takes it out of what the clean-up would delete.
     await expect(

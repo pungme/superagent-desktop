@@ -30,7 +30,6 @@ import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
 import { LoginsSettings } from './LoginsSettings'
 import {
-  APP_SHORTCUTS,
   DEFAULT_SIDEBAR_KEY,
   acceleratorFromEvent,
   acceleratorLabel,
@@ -46,7 +45,13 @@ import { useStore, ACCENTS, ICON_COLOURS, applyAccent, iconFill } from '../state
 import { IconEditor } from './IconEditor'
 import type { IconPlace } from '../app-icon'
 import { PhoneSettings } from './PhoneSettings'
-import { CleanupPreview, DaysSelect, FolderSelect, FoldersLine } from './ConductorCleanup'
+import {
+  CleanupPreview,
+  DaysSelect,
+  FolderSelect,
+  FoldersPreview,
+  useFoldersView
+} from './ConductorCleanup'
 import { ConductorRules } from './ConductorRules'
 import type { FolderChoice } from '../../../shared/conductor-cleanup'
 import { REPLAY_TOUR_EVENT } from '../tour/tour-keys'
@@ -99,7 +104,8 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
   {
     id: 'general',
     label: 'General',
-    blurb: 'How Superagent looks, where links open, when it tells you things, and Superagent Control in the menu bar.',
+    blurb:
+      'How Superagent looks, where links open, when it tells you things, and Superagent Control in the menu bar.',
     keywords:
       'appearance theme dark light accent colour color icon notifications lid awake battery browser links open brave chrome edge favorites favourites star sidebar dot menu bar computer use screen mouse'
   },
@@ -645,13 +651,16 @@ function AgentsPanel({
         const status = env?.[p]
         const pending = envChecking && !env
         const connected = !!status?.installed && !!status?.loggedIn
+        const unknown = !status && !pending
         const state = pending
           ? 'checking'
-          : connected
-            ? 'connected'
-            : status?.installed
-              ? 'signed-out'
-              : 'missing'
+          : unknown
+            ? 'checking'
+            : connected
+              ? 'connected'
+              : status?.installed
+                ? 'signed-out'
+                : 'missing'
         const copy = AGENT_COPY[p]
         return (
           <div key={p} className={`settings-agent settings-accounts-provider ${state}`}>
@@ -664,14 +673,16 @@ function AgentsPanel({
               <span className="settings-agent-state">
                 {pending
                   ? 'Checking…'
-                  : connected
-                    ? 'Connected'
-                    : status?.installed
-                      ? 'Not signed in'
-                      : 'Not installed'}
+                  : unknown
+                    ? 'Not checked yet'
+                    : connected
+                      ? 'Connected'
+                      : status?.installed
+                        ? 'Not signed in'
+                        : 'Not installed'}
               </span>
             </div>
-            {!pending && !status?.installed && (
+            {!pending && !unknown && !status?.installed && (
               <>
                 <div className="settings-agent-detail">
                   Not installed. Superagent installs it for you, then signs you in.
@@ -723,14 +734,14 @@ function AgentsPanel({
                 being asked whether it is installed — that answer takes seconds,
                 and the list does not depend on it. Gone only when there turns
                 out to be no agent to run them. */}
-            {(pending || status?.installed) && (list?.[p]?.length ?? 0) > 1 && (
+            {(pending || unknown || status?.installed) && (list?.[p]?.length ?? 0) > 1 && (
               <div className="settings-accounts-order">
                 {(list?.order ?? 'smart') === 'smart'
-                  ? 'Smart order: new chats start on the account about to reset that still has plenty left, else the one with most room; when it runs out the next one takes over. The numbers are your own order, used for ties and in Manual.'
-                  : 'Used in this order, top first. New chats start on the first account with room left; when it runs out the next one takes over.'}
+                  ? 'The numbers are your own order, used for ties and in Manual.'
+                  : 'Used in this order, top first.'}
               </div>
             )}
-            {(pending || status?.installed) && (
+            {(pending || unknown || status?.installed) && (
               <ul className="settings-accounts-list">
                 {(list?.[p] ?? []).map((a, idx, all) => {
                   const many = all.length > 1
@@ -791,7 +802,9 @@ function AgentsPanel({
                         </span>
                         <AccountMenu label={`More for ${a.name}`} items={items} />
                       </div>
-                      {(a.detail || a.needsAuth || a.blockedReason) && (
+                      {((a.detail && !/^checking/i.test(a.detail)) ||
+                        a.needsAuth ||
+                        a.blockedReason) && (
                         <span className="settings-account-detail" title={a.detail ?? undefined}>
                           {a.needsAuth
                             ? a.provider === 'antigravity'
@@ -829,7 +842,7 @@ function AgentsPanel({
             )}
             {/* Antigravity keeps its sign-in in the keychain, one per machine:
                 there is no second home or token to add an account with. */}
-            {(pending || status?.installed) && adding !== p && p !== 'antigravity' && (
+            {(pending || unknown || status?.installed) && adding !== p && p !== 'antigravity' && (
               <button className="settings-account-add" onClick={() => startAdd(p)}>
                 Add account…
               </button>
@@ -911,14 +924,14 @@ function AgentsPanel({
           {envChecking || checking ? 'Checking…' : 'Re-check'}
         </button>
         <span className="settings-agent-hint settings-agents-foot-note">
-          Superagent ships no AI of its own — it runs on whichever of these you already pay for. One
-          is enough. A second account lets a chat carry on when the first hits its limit.
+          Superagent has no AI of its own: it runs on the agents you already pay for. One is enough;
+          a second account takes over when the first hits its limit.
         </span>
       </div>
-      <GroupLabel>Which account is used</GroupLabel>
+      <GroupLabel>Accounts and limits</GroupLabel>
       <Row
         title="Account order"
-        desc="Smart uses first the account whose allowance resets soonest, while it still has plenty left, so quota about to expire is not wasted. If none is near its reset, the one with most left goes first. Manual keeps your own order and default. An account that is out is never picked."
+        desc="Smart: the account that resets soonest goes first. Manual: your own order."
       >
         <div className="mode-switch" data-testid="account-order">
           {(['smart', 'manual'] as const).map((o) => (
@@ -932,10 +945,9 @@ function AgentsPanel({
           ))}
         </div>
       </Row>
-      <GroupLabel>When an account hits its limit</GroupLabel>
       <span className="settings-group-note" data-testid="limit-auto-hint">
-        The chat moves to the account with the most room and carries on where it stopped, with a
-        one-line note. When every account is out, it carries on by itself at the first reset.
+        When one runs out, the chat moves to the next account in line, whichever agent it belongs
+        to, and carries on where it stopped.
       </span>
       <AccountPriority />
     </div>
@@ -970,12 +982,9 @@ function AccountPriority(): React.JSX.Element | null {
   }
   return (
     <>
-      <GroupLabel>Order across agents</GroupLabel>
-      <span className="settings-group-note">
-        When an account runs out, the chat moves to the next one here that has allowance, whichever
-        agent it is, and the new agent gets the conversation so far.
-        {state.custom ? '' : ' Right now: each agent’s accounts in turn.'}
-      </span>
+      {!state.custom && (
+        <span className="settings-group-note">Now: each agent’s accounts in turn.</span>
+      )}
       <ul className="settings-accounts-list settings-priority-list">
         {state.list.map((a, idx) => (
           <li
@@ -1077,7 +1086,7 @@ function KeyboardSettings({
         title="Toggle sidebar"
         desc={
           note ??
-          "Click, then press the keys you want. ⌘\\ keeps working as well. Another app's system-wide shortcut (1Password's, say) cannot be detected: if the key does nothing here, pick another."
+          'Click, then press the keys you want. ⌘\\ keeps working. If the key does nothing, another app (1Password, say) owns it: pick another.'
         }
       >
         <div className="kbd-row">
@@ -1109,7 +1118,7 @@ function KeyboardSettings({
         title="Bring Superagent forward"
         desc={
           appKey.ok
-            ? 'From any app: brings this window to the front. Press it again to put it away and go back to where you were.'
+            ? 'From any app: brings this window forward; press again to go back.'
             : `${appHotkeyLabel(appKey.hotkey)} is already used by another app, so it does nothing here. Pick another.`
         }
       >
@@ -1129,19 +1138,15 @@ function KeyboardSettings({
       </Row>
       <DictationSettings />
       <GroupLabel>All shortcuts</GroupLabel>
-      <button
-        className="settings-agent-btn ghost kbd-all"
-        data-testid="settings-all-shortcuts"
-        onClick={() => window.dispatchEvent(new CustomEvent('cove:show-shortcuts'))}
-      >
-        Show all shortcuts (⌘/)
-      </button>
-      {APP_SHORTCUTS.filter((s) => s.id !== 'sidebar').map((s) => (
-        <div key={s.id} className="kbd-line">
-          <span>{s.label}</span>
-          <kbd>{acceleratorLabel(s.accelerator)}</kbd>
-        </div>
-      ))}
+      <Row title="Every shortcut" desc="One list of all of them, any time.">
+        <button
+          className="settings-agent-btn ghost"
+          data-testid="settings-all-shortcuts"
+          onClick={() => window.dispatchEvent(new CustomEvent('cove:show-shortcuts'))}
+        >
+          Show (⌘/)
+        </button>
+      </Row>
     </section>
   )
 }
@@ -1201,7 +1206,7 @@ function BrowserSettings(): React.JSX.Element {
       <GroupLabel>Browser</GroupLabel>
       <Row
         title="Open links in"
-        desc="Links in chats, reports and questions. ⌘-click a link to open it in your default browser instead."
+        desc="Links in chats and reports. ⌘-click opens one in your default browser."
       >
         <div className="mode-switch" role="radiogroup" aria-label="Open links in">
           {(
@@ -1227,7 +1232,7 @@ function BrowserSettings(): React.JSX.Element {
         title="Agents use"
         desc={
           agents === 'builtin'
-            ? 'New chats browse in the pane beside the chat. An agent that needs your own logins asks you before it moves to your browser.'
+            ? "New chats browse in Superagent's pane. An agent moves to your browser itself when a site needs your sign-in."
             : 'New chats browse in your own Brave, Chrome or Edge, with a Superagent profile of its own.'
         }
       >
@@ -1318,7 +1323,7 @@ function FavoritesSettings(): React.JSX.Element {
       <GroupLabel>Favorites</GroupLabel>
       <Row
         title="Add the chats you work in"
-        desc="Each morning, the chats you wrote in the day before are added to Favorites in the sidebar. They stay in their project too. Star a chat to add it yourself; one you take out is not added again."
+        desc="Each morning, chats you wrote in the day before are added to Favorites."
       >
         <Toggle
           checked={auto}
@@ -1334,8 +1339,8 @@ function FavoritesSettings(): React.JSX.Element {
         title="Remove added chats"
         desc={
           keep === 0
-            ? 'Added chats stay until you take them out. Chats you starred always stay.'
-            : `An added chat you have not written in for ${keep} days leaves Favorites. Chats you starred stay until you take them out.`
+            ? 'Added chats stay until you take them out.'
+            : `An added chat you have not used for ${keep} days leaves Favorites. Starred chats stay.`
         }
       >
         <select
@@ -1373,7 +1378,7 @@ function AgentSleep(): React.JSX.Element {
   }
   return (
     <>
-      <GroupLabel>Agents' memory</GroupLabel>
+      <GroupLabel>Agent memory</GroupLabel>
       <Row
         title="Put idle agents to sleep"
         desc={
@@ -1524,6 +1529,7 @@ function ConductorCleanupSetting(): React.JSX.Element {
   const [folders, setFolders] = useState<FolderChoice | null>(null)
   const [open, setOpen] = useState(false)
   const daysRef = useRef<HTMLDivElement>(null)
+  const fview = useFoldersView()
   const ready = days !== null && folders !== null
   // "Change" on top of the agents list's Closed lands here.
   useEffect(() => {
@@ -1544,9 +1550,12 @@ function ConductorCleanupSetting(): React.JSX.Element {
       <Row
         title="Closed agents' folders"
         desc={
-          folders === 'off'
+          (folders === 'off'
             ? "Off. A finished agent's folder stays on disk (often about 1 GB with its node_modules) until the agent is cleaned up."
-            : 'When an agent is closed, its folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder so a follow-up starts warm.'
+            : 'When an agent is closed, its folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder so a follow-up starts warm.') +
+          (fview
+            ? ` Now: ${fview.count} agent folder${fview.count === 1 ? '' : 's'}${fview.count && fview.bytes ? `, ${fmtBytes(fview.bytes)}` : ''}.`
+            : '')
         }
       >
         <FolderSelect
@@ -1557,7 +1566,6 @@ function ConductorCleanupSetting(): React.JSX.Element {
           }}
         />
       </Row>
-      <FoldersLine />
       <div ref={daysRef} />
       <Row
         title="Clean up old closed agents"
@@ -1567,21 +1575,24 @@ function ConductorCleanupSetting(): React.JSX.Element {
             : `Closed agents older than ${days} days lose their folder and record, only when nothing in them is unmerged or uncommitted. The Conductor keeps one line of history. Applies to every project.`
         }
       >
-        <button
-          className="settings-cli-check"
-          data-testid="cleanup-now"
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? 'Hide' : 'Clean up now…'}
-        </button>
-        <DaysSelect
-          value={days}
-          onChange={(d) => {
-            setDays(d)
-            void window.cove.conductorCleanupSetDays(d)
-          }}
-        />
+        <div className="aa-set-ctl">
+          <button
+            className="settings-cli-check"
+            data-testid="cleanup-now"
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? 'Hide' : 'Clean up now…'}
+          </button>
+          <DaysSelect
+            value={days}
+            onChange={(d) => {
+              setDays(d)
+              void window.cove.conductorCleanupSetDays(d)
+            }}
+          />
+        </div>
       </Row>
+      {open && <FoldersPreview onClose={() => setOpen(false)} />}
       {open && <CleanupPreview days={days || 30} onClose={() => setOpen(false)} />}
     </>
   )
@@ -1787,6 +1798,9 @@ function fmtBytes(b: number): string {
   if (b >= 1024) return `${Math.round(b / 1024)} KB`
   return `${b} B`
 }
+
+/** The last agent check, kept while Settings is closed so reopening it shows agents at once. */
+let lastEnv: EnvStatus | null = null
 
 /** Sections that are data to look at, not settings to read: they grow with the window (to
  *  ~1160px) and lay their sections side by side (2026-12-08, "we waste a lot of space"). */
@@ -2231,16 +2245,26 @@ export function Settings({
   // Agents section is opened rather than on mount: the sign-in probe costs a
   // real (tiny) call on Claude's side, and Settings usually opens for something
   // else entirely.
-  const [env, setEnv] = useState<EnvStatus | null>(null)
+  const [env, setEnv] = useState<EnvStatus | null>(lastEnv)
   const [envChecking, setEnvChecking] = useState(false)
   const provider = useStore((s) => s.provider)
   const setProvider = useStore((s) => s.setProvider)
   const checkAgents = (): void => {
     setEnvChecking(true)
+    // A slow probe (a sign-in check can take half a minute) must not leave "Checking…" on every
+    // agent: after 6 s the label gives way to "Not checked yet" with Re-check, and the answer
+    // still fills in when it arrives. The last answer is kept, so reopening shows it at once.
+    const slow = setTimeout(() => setEnvChecking(false), 6_000)
     window.cove
       .envDetect()
-      .then((e) => setEnv(e as EnvStatus))
-      .finally(() => setEnvChecking(false))
+      .then((e) => {
+        lastEnv = e as EnvStatus
+        setEnv(e as EnvStatus)
+      })
+      .finally(() => {
+        clearTimeout(slow)
+        setEnvChecking(false)
+      })
   }
   const [version, setVersion] = useState<string | null>(null)
   const [betaUpdates, setBetaUpdates] = useState(false)
@@ -2917,7 +2941,7 @@ export function Settings({
                   <GroupLabel>Power</GroupLabel>
                   <Row
                     title="Keep working with the lid closed"
-                    desc="Agents carry on when you close your MacBook. macOS asks for your password once. While Superagent is open your Mac will not sleep, so it stays awake, and warm, in a bag."
+                    desc="Agents carry on when you close your MacBook. macOS asks for your password once; the Mac stays awake while Superagent is open."
                   >
                     <Toggle checked={lidAwake} onChange={(v) => void toggleLidAwake(v)} />
                   </Row>
@@ -2929,7 +2953,7 @@ export function Settings({
                   {lidAwake && (
                     <Row
                       title="Let it sleep when the battery is low"
-                      desc="On battery, under this level a closed Mac is let go to sleep and you are told. Plugged in, or charged back past it, it keeps working with the lid closed again."
+                      desc="On battery, under this level a closed Mac sleeps and you are told."
                     >
                       <select
                         className="settings-select"
@@ -3175,7 +3199,6 @@ export function Settings({
                   <option value="none">No limit</option>
                 </select>
               </Row>
-              <GroupLabel>Storage</GroupLabel>
               <Row
                 stacked
                 title="Storage"
@@ -3372,16 +3395,10 @@ export function Settings({
                   )}
                 </div>
               </div>
-              <Row
-                title="Beta updates"
-                desc="Get pre-release builds early to try new things and help catch problems. They can be rough; turn this off to stay on stable releases only."
-              >
+              <Row title="Beta updates" desc="Get pre-release builds early. They can be rough.">
                 <Toggle checked={betaUpdates} onChange={toggleBeta} />
               </Row>
-              <Row
-                title="How it works"
-                desc="What Superagent does and the keys worth knowing, a page at a time."
-              >
+              <Row title="How it works" desc="A short tour of what Superagent does.">
                 <button
                   className="settings-update-check"
                   onClick={() => {

@@ -80,9 +80,25 @@ test('every Settings page, real data', async () => {
       for (const id of SECTIONS) {
         if (!(await page.locator('.settings-page').count()))
           await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:open-settings')))
-        await page.locator('.settings-nav-item', { hasText: new RegExp(`^${id}$`, 'i') }).first()
+        await page
+          .locator('.settings-nav-item', { hasText: new RegExp(`^${id}$`, 'i') })
+          .first()
           .click()
-        await page.waitForTimeout(id === 'agents' || id === 'advanced' ? 3500 : 1800)
+        await page.waitForTimeout(
+          id === 'agents' || id === 'advanced' || id === 'connections' ? 3500 : 1800
+        )
+        if (id === 'connections') await page.waitForTimeout(6500)
+        if (id === 'agents') {
+          // The agent check may take long on a real Mac; the page must not sit on "Checking…" past 15 s.
+          const t0 = Date.now()
+          await page
+            .waitForFunction(() => !document.body.innerText.includes('Checking…'), null, {
+              timeout: 20_000
+            })
+            .catch(() => {})
+          console.log('agents: "Checking…" gone after', Date.now() - t0, 'ms (+3.5 s)')
+          await page.waitForTimeout(500)
+        }
         await shoot(page, `${id}-${label}`)
         if (label === 'wide')
           words[id] = await page.evaluate(() => ({
