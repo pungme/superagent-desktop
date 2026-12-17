@@ -21,6 +21,7 @@ import { askFromDot, stopFromDot } from './companion/rpc'
 import { resolveGate } from './hooks'
 import { dotProjects } from './dot-projects'
 import { computerUseEnabled, glanceForDot } from './computer-use'
+import { dotAvailableFor } from '../shared/dot-gate'
 import { dotBounds, DOT_H as H, DOT_W as W, pointOnDot } from './dot-bounds'
 import { QUIET, showInactiveForReal } from './quiet'
 import { healthLog } from './health'
@@ -202,7 +203,12 @@ function appInFront(front: boolean): void {
  * every app is not something to find on your screen unasked. (A test that is
  * about the dot has it on from the start.)
  */
+export function dotAvailable(): boolean {
+  return dotAvailableFor(app.getVersion(), process.env.COVE_E2E_DOT)
+}
+
 export function dotEnabled(): boolean {
+  if (!dotAvailable()) return false
   const v = kvGet(ENABLED_KEY)
   if (v === '1') return true
   return v !== '0' && process.env.COVE_E2E_DOT === '1'
@@ -666,8 +672,10 @@ export function registerDot(): void {
     (globalThis as { dotOwn?: (id: string) => void }).dotOwn = (id) => {
       watched.add(id)
     }
-  if (process.env.COVE_E2E_DOT === '1') (globalThis as { dotNumbers?: () => number[] }).dotNumbers = dotWindowNumbers
+  if (process.env.COVE_E2E_DOT === '1')
+    (globalThis as { dotNumbers?: () => number[] }).dotNumbers = dotWindowNumbers
   ipcMain.handle('dot:enabled', () => dotEnabled())
+  ipcMain.handle('dot:available', () => dotAvailable())
   ipcMain.handle('dot:set-enabled', (e, on: boolean) =>
     setDotEnabled(!!on, `window ${e.sender.id} ${e.sender.getURL().split('/').pop() ?? ''}`)
   )

@@ -31,7 +31,8 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     title: 'Superagent in your menu bar.',
     text: 'Superagent now lives in your Mac’s menu bar. Click its icon to ask something or hand off a job. Press and hold to talk, let go to send.',
     scene: 'dot',
-    action: 'try-dot'
+    action: 'try-dot',
+    betaOnly: true
   }
 ]
 

@@ -1,4 +1,5 @@
 import { axSelfArgs, keysRefusal, noteOwnKeys, ownKeyEnd, pointRefusal, readScene, type SelfScene } from './self-guard'
+import { dotAvailableFor } from '../shared/dot-gate'
 import { SELF_PERSON_TYPING, personIsTyping } from '../shared/self-guard'
 import { execFile, type ChildProcess } from 'child_process'
 import {
@@ -139,6 +140,8 @@ export function setComputerUseOn(on: boolean): void {
 }
 
 export function computerUseEnabled(): boolean {
+  // Beta channel only, with the Dot (shared/dot-gate.ts).
+  if (!dotAvailableFor(app.getVersion(), process.env.COVE_E2E_DOT)) return false
   if (enabledNow === null) {
     const v = settingGet(KEY)
     if (v === undefined) return false

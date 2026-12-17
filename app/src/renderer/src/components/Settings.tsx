@@ -107,7 +107,8 @@ const SECTIONS: { id: SectionId; label: string; blurb: string; keywords: string 
     id: 'agents',
     label: 'Agents',
     blurb: 'The coding agents on this Mac, their accounts, and how new chats start.',
-    keywords: 'claude codex antigravity accounts sign in login token permissions provider limits update'
+    keywords:
+      'claude codex antigravity accounts sign in login token permissions provider limits update'
   },
   {
     id: 'statistics',
@@ -1104,28 +1105,28 @@ function KeyboardSettings({
           )}
         </div>
       </Row>
-        <Row
-          title="Bring Superagent forward"
-          desc={
-            appKey.ok
-              ? 'From any app: brings this window to the front. Press it again to put it away and go back to where you were.'
-              : `${appHotkeyLabel(appKey.hotkey)} is already used by another app, so it does nothing here. Pick another.`
-          }
+      <Row
+        title="Bring Superagent forward"
+        desc={
+          appKey.ok
+            ? 'From any app: brings this window to the front. Press it again to put it away and go back to where you were.'
+            : `${appHotkeyLabel(appKey.hotkey)} is already used by another app, so it does nothing here. Pick another.`
+        }
+      >
+        <select
+          className={`settings-select ${appKey.ok ? '' : 'warn'}`}
+          aria-label="Shortcut that brings Superagent forward"
+          value={appKey.hotkey}
+          onChange={(e) => void window.cove.setAppHotkey(e.target.value).then(onAppKey)}
         >
-          <select
-            className={`settings-select ${appKey.ok ? '' : 'warn'}`}
-            aria-label="Shortcut that brings Superagent forward"
-            value={appKey.hotkey}
-            onChange={(e) => void window.cove.setAppHotkey(e.target.value).then(onAppKey)}
-          >
-            {APP_HOTKEYS.map((h) => (
-              <option key={h.accelerator} value={h.accelerator}>
-                {h.label}
-              </option>
-            ))}
-            <option value={NO_APP_HOTKEY}>None</option>
-          </select>
-        </Row>
+          {APP_HOTKEYS.map((h) => (
+            <option key={h.accelerator} value={h.accelerator}>
+              {h.label}
+            </option>
+          ))}
+          <option value={NO_APP_HOTKEY}>None</option>
+        </select>
+      </Row>
       <DictationSettings />
       <GroupLabel>All shortcuts</GroupLabel>
       <button
@@ -1425,10 +1426,7 @@ function DictationSettings(): React.JSX.Element {
           }}
         />
       </Row>
-      <Row
-        title="Dictation sounds"
-        desc="A soft tone when listening starts and stops."
-      >
+      <Row title="Dictation sounds" desc="A soft tone when listening starts and stops.">
         <Toggle
           checked={sounds}
           onChange={(v) => {
@@ -1482,8 +1480,8 @@ function ConductorAutoAllowSettings(): React.JSX.Element {
       <GroupLabel>Auto-allow permission requests</GroupLabel>
       <p className="settings-group-note">
         One switch per Conductor: its agents' permission requests are allowed at once, each with a
-        line in its chat. Computer use, saved logins and the phone remote still ask. A switch
-        turns itself off when Superagent restarts, unless you tick Keep.
+        line in its chat. Computer use, saved logins and the phone remote still ask. A switch turns
+        itself off when Superagent restarts, unless you tick Keep.
       </p>
       {list.map((c) => (
         <ConductorAutoAllowSetting key={c.workspaceId} workspaceId={c.workspaceId} name={c.name} />
@@ -1506,7 +1504,11 @@ function ConductorAutoAllowSetting({
       <div className="aa-set-ctl">
         {st.on && (
           <label className="aa-keep-inline">
-            <input type="checkbox" checked={st.keep} onChange={(e) => set(true, e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={st.keep}
+              onChange={(e) => set(true, e.target.checked)}
+            />
             Keep after restart
           </label>
         )}
@@ -1544,7 +1546,7 @@ function ConductorCleanupSetting(): React.JSX.Element {
         desc={
           folders === 'off'
             ? "Off. A finished agent's folder stays on disk (often about 1 GB with its node_modules) until the agent is cleaned up."
-            : "When an agent is closed, its folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder so a follow-up starts warm."
+            : 'When an agent is closed, its folder and branch are removed once nothing in them is unsaved, unmerged or in use. A Done agent keeps its folder so a follow-up starts warm.'
         }
       >
         <FolderSelect
@@ -1883,6 +1885,11 @@ export function Settings({
   // Keep working with the lid closed: off unless turned on; the main process
   // owns it, since it is a system setting that needs an administrator.
   // The floating dot (main/dot.ts): on unless turned off.
+  // The Dot and computer use are beta-only: a stable build shows none of this group.
+  const [dotAvail, setDotAvail] = useState(false)
+  useEffect(() => {
+    void window.cove.dotAvailable?.().then((on) => setDotAvail(!!on))
+  }, [])
   const [dotOn, setDotOn] = useState(true)
   useEffect(() => {
     void window.cove.dotEnabled?.().then((on) => setDotOn(!!on))
@@ -2379,10 +2386,7 @@ export function Settings({
                   ))}
                 </div>
               </Row>
-              <Row
-                title="App icon"
-                desc="Recolour the Dock icon, or use your own picture."
-              >
+              <Row title="App icon" desc="Recolour the Dock icon, or use your own picture.">
                 <div className="accent-swatches">
                   {ACCENTS.map((a) => (
                     <button
@@ -2485,415 +2489,429 @@ export function Settings({
               >
                 <Toggle checked={notifyNeedsYou} onChange={toggleNotifyNeedsYou} />
               </Row>
-              <GroupLabel>The Dot</GroupLabel>
-              <div id="settings-dot-group" ref={dotGroupRef} />
-              {/* An agent never flips what widens its own powers: the whole group is fenced. */}
-              <AgentFence />
-              {!isMac ? (
-                <Row
-                  title="Let agents use this computer"
-                  desc="Mac only for now. On Windows an agent works through its tools, files and the browser, but cannot see the screen or use the mouse and keyboard."
-                >
-                  <span className="settings-granted">Mac only</span>
-                </Row>
-              ) : (
-                <Row
-                  title="Let the Dot use this Mac"
-                  desc={
-                    computer.stopKeyRefused
-                      ? 'The Dot, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the Dot’s menu or panel.'
-                      : "The Dot, and any agent, can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere. Turning it on takes you through Screen Recording, Accessibility and a check, here."
-                  }
-                >
-                  <Toggle checked={computer.enabled} onChange={(v) => void toggleDotMac(v)} />
-                </Row>
-              )}
-              {isMac &&
-                computer.enabled &&
-                (
-                  [
-                    ['screen', 'Screen Recording', 'So it can see the screen.'],
-                    ['accessibility', 'Accessibility', 'So it can move the pointer and type.']
-                  ] as const
-                ).map(([which, name, why]) => (
-                  <Row
-                    key={which}
-                    title={name}
-                    desc={
-                      computer[which]
-                        ? `${why} Granted.`
-                        : `${why} Not granted yet: allow Superagent in System Settings, then come back. macOS may ask you to restart Superagent.`
-                    }
-                  >
-                    {computer[which] ? (
-                      <span className="settings-granted">Granted</span>
-                    ) : (
+              {dotAvail && (
+                <>
+                  <GroupLabel>The Dot</GroupLabel>
+                  <div id="settings-dot-group" ref={dotGroupRef} />
+                  {/* An agent never flips what widens its own powers: the whole group is fenced. */}
+                  <AgentFence />
+                  {!isMac ? (
+                    <Row
+                      title="Let agents use this computer"
+                      desc="Mac only for now. On Windows an agent works through its tools, files and the browser, but cannot see the screen or use the mouse and keyboard."
+                    >
+                      <span className="settings-granted">Mac only</span>
+                    </Row>
+                  ) : (
+                    <Row
+                      title="Let the Dot use this Mac"
+                      desc={
+                        computer.stopKeyRefused
+                          ? 'The Dot, and any agent, can see your screen and work the mouse and keyboard in any app. Each conversation asks you first. Another app has ⌥Esc, so it will NOT stop it here: use Stop in the Dot’s menu or panel.'
+                          : "The Dot, and any agent, can see your screen and work the mouse and keyboard in any app, for what only an app's own window can do. Each conversation asks you first, and ⌥Esc stops it from anywhere. Turning it on takes you through Screen Recording, Accessibility and a check, here."
+                      }
+                    >
+                      <Toggle checked={computer.enabled} onChange={(v) => void toggleDotMac(v)} />
+                    </Row>
+                  )}
+                  {isMac &&
+                    computer.enabled &&
+                    (
+                      [
+                        ['screen', 'Screen Recording', 'So it can see the screen.'],
+                        ['accessibility', 'Accessibility', 'So it can move the pointer and type.']
+                      ] as const
+                    ).map(([which, name, why]) => (
+                      <Row
+                        key={which}
+                        title={name}
+                        desc={
+                          computer[which]
+                            ? `${why} Granted.`
+                            : `${why} Not granted yet: allow Superagent in System Settings, then come back. macOS may ask you to restart Superagent.`
+                        }
+                      >
+                        {computer[which] ? (
+                          <span className="settings-granted">Granted</span>
+                        ) : (
+                          <button
+                            className="settings-agent-btn"
+                            onClick={() => void grantComputer(which)}
+                          >
+                            Grant…
+                          </button>
+                        )}
+                      </Row>
+                    ))}
+                  {computer.enabled && (
+                    <Row
+                      title="Check it works"
+                      desc={
+                        !computerCheck
+                          ? 'Takes one screenshot and asks macOS whether Superagent may act. Nothing is clicked or typed.'
+                          : computerCheck.see && computerCheck.act
+                            ? `It can see the screen (${computerCheck.size}) and use the mouse and keyboard.`
+                            : computerCheck.error ||
+                              'It is not ready yet. Grant the permissions above, then restart Superagent.'
+                      }
+                    >
                       <button
                         className="settings-agent-btn"
-                        onClick={() => void grantComputer(which)}
+                        disabled={computerChecking}
+                        onClick={() => void checkComputer()}
                       >
-                        Grant…
+                        {computerChecking ? 'Checking…' : 'Check'}
                       </button>
-                    )}
+                    </Row>
+                  )}
+                  <Row
+                    title="The Dot in the menu bar"
+                    desc="Superagent's icon in the top bar of your Mac. Click it to ask something or hand it a job; press and hold it to talk, let go to send. It shows when it is listening, working or needs you."
+                  >
+                    <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
                   </Row>
-                ))}
-              {computer.enabled && (
-                <Row
-                  title="Check it works"
-                  desc={
-                    !computerCheck
-                      ? 'Takes one screenshot and asks macOS whether Superagent may act. Nothing is clicked or typed.'
-                      : computerCheck.see && computerCheck.act
-                        ? `It can see the screen (${computerCheck.size}) and use the mouse and keyboard.`
-                        : computerCheck.error ||
-                          'It is not ready yet. Grant the permissions above, then restart Superagent.'
-                  }
-                >
-                  <button
-                    className="settings-agent-btn"
-                    disabled={computerChecking}
-                    onClick={() => void checkComputer()}
-                  >
-                    {computerChecking ? 'Checking…' : 'Check'}
-                  </button>
-                </Row>
-              )}
-              <Row
-                title="The Dot in the menu bar"
-                desc="Superagent's icon in the top bar of your Mac. Click it to ask something or hand it a job; press and hold it to talk, let go to send. It shows when it is listening, working or needs you."
-              >
-                <Toggle checked={dotOn} onChange={(v) => void toggleDot(v)} />
-              </Row>
-              {dotOn && (
-                <Row
-                  title="Also float on screen"
-                  desc="A small tile in the corner of your screen, over every app, as the Dot used to be. Off: the menu bar is the only place it lives."
-                >
-                  <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
-                </Row>
-              )}
-              {dotOn && (
-                <Row
-                  title="Speak answers aloud"
-                  desc="When you spoke the request, the Dot reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
-                >
-                  <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
-                </Row>
-              )}
-              {dotOn && (
-                <Row
-                  title="Open the Dot"
-                  desc={
-                    dotKey.ok
-                      ? 'From any app: opens the Dot, and closes it again.'
-                      : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
-                  }
-                >
-                  <select
-                    className={`settings-select ${dotKey.ok ? '' : 'warn'}`}
-                    aria-label="Shortcut for the dot"
-                    value={dotKey.hotkey}
-                    onChange={(e) => void window.cove.setDotHotkey(e.target.value).then(setDotKey)}
-                  >
-                    {DOT_HOTKEYS.map((h) => (
-                      <option key={h.accelerator} value={h.accelerator}>
-                        {h.label}
-                      </option>
-                    ))}
-                    <option value={NO_DOT_HOTKEY}>None</option>
-                  </select>
-                </Row>
-              )}
-              {dotOn && (
-                <Row
-                  title="Talk to the Dot"
-                  desc={
-                    talkKey.ok
-                      ? 'From any app: press once and speak, press again to send.'
-                      : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
-                  }
-                >
-                  <select
-                    className={`settings-select ${talkKey.ok ? '' : 'warn'}`}
-                    aria-label="Shortcut for talking to the dot"
-                    value={talkKey.hotkey}
-                    onChange={(e) =>
-                      void window.cove.setTalkHotkey(e.target.value).then(setTalkKey)
-                    }
-                  >
-                    {TALK_HOTKEYS.map((h) => (
-                      <option key={h.accelerator} value={h.accelerator}>
-                        {h.label}
-                      </option>
-                    ))}
-                    <option value={NO_DOT_HOTKEY}>None</option>
-                  </select>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Show where it is about to act"
-                  desc="A ring appears where an agent is about to click, drag or scroll, a moment before it does. It takes no clicks and is not in the agent's own screenshots."
-                >
-                  <Toggle
-                    checked={computer.ring !== false}
-                    onChange={(v) => void window.cove.setComputerRing(v).then(setComputer)}
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Cursor speed"
-                  desc="Slow lets you follow the pointer and the ring before it acts; fast hurries both."
-                >
-                  <select
-                    className="settings-select"
-                    aria-label="Cursor speed"
-                    value={computer.cursorSpeed ?? 'normal'}
-                    onChange={(e) =>
-                      void window.cove
-                        .setComputerSpeed(e.target.value as 'slow' | 'normal' | 'fast')
-                        .then(setComputer)
-                    }
-                  >
-                    <option value="slow">Slow</option>
-                    <option value="normal">Normal</option>
-                    <option value="fast">Fast</option>
-                  </select>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Colour of what it draws on your screen"
-                  desc="Circles, boxes, arrows and notes the agent draws to show you something. Always tagged Superagent, and they never take a click."
-                >
-                  <select
-                    className="settings-select"
-                    aria-label="Overlay colour"
-                    value={computer.overlayColor ?? 'blue'}
-                    onChange={(e) =>
-                      void window.cove.setComputerOverlayColor(e.target.value).then(setComputer)
-                    }
-                  >
-                    <option value="blue">Blue</option>
-                    <option value="green">Green</option>
-                    <option value="orange">Orange</option>
-                    <option value="pink">Pink</option>
-                  </select>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Let the dot see the screen when you ask"
-                  desc="A question typed at the dot carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
-                >
-                  <Toggle
-                    checked={computer.glance !== false}
-                    onChange={(v) => void window.cove.setComputerGlance(v).then(setComputer)}
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Ask before the first time in each app"
-                  desc="Each app is put to you the first time a conversation works in it, with Always allow for the ones you trust. Off, it may work in any app straight away. Password managers, the lock screen and the apps you list below stay out either way."
-                >
-                  <Toggle
-                    checked={computer.askApps !== false}
-                    onChange={(v) => void window.cove.setComputerAskApps(v).then(setComputer)}
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Pause before it sends"
-                  desc="Before a Send, Post or Submit button, ⌘↩ in a mail or chat app, or quitting an app, a countdown shows what is about to happen. Cancel stops it; it goes ahead when the time is up. Deleting for good, emptying the Trash, payments, logins and logging out always wait for your yes."
-                >
-                  <select
-                    className="settings-select"
-                    aria-label="Review pause length"
-                    value={String(computer.pauseSecs ?? 4)}
-                    disabled={computer.pauseAlwaysAsk === true}
-                    onChange={(e) =>
-                      void window.cove
-                        .setComputerPause({ secs: Number(e.target.value) })
-                        .then(setComputer)
-                    }
-                  >
-                    {[2, 4, 6, 10].map((n) => (
-                      <option key={n} value={n}>
-                        {n} seconds
-                      </option>
-                    ))}
-                  </select>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Take over by moving the mouse, pressing a key, or Esc twice"
-                  desc={
-                    computer.keyWatch === 'on'
-                      ? 'On. While an agent is acting, moving the mouse or pressing a key halts it and nothing more is done until it has looked again; pressing Esc twice stops computer use. Only the fact of a key or a move is noticed, never which key or what you type.'
-                      : computer.keyWatch === 'missing'
-                        ? 'Not available in this build. The Stop button and ⌥Esc still stop it.'
-                        : 'Needs Input Monitoring to notice your keys and mouse. Without it, only the Stop button, ⌥Esc and moving the mouse before a click stop it.'
-                  }
-                >
-                  {computer.keyWatch !== 'on' && computer.keyWatch !== 'missing' && (
-                    <button
-                      className="settings-agent-btn"
-                      onClick={() => void window.cove.requestKeyWatch().then(setComputer)}
+                  {dotOn && (
+                    <Row
+                      title="Also float on screen"
+                      desc="A small tile in the corner of your screen, over every app, as the Dot used to be. Off: the menu bar is the only place it lives."
                     >
-                      Allow…
-                    </button>
+                      <Toggle checked={dotFloat} onChange={(v) => void toggleFloat(v)} />
+                    </Row>
                   )}
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Always ask before it sends"
-                  desc="Instead of a countdown, a Send, Post, Submit or quit waits until you say yes."
-                >
-                  <Toggle
-                    checked={computer.pauseAlwaysAsk === true}
-                    onChange={(v) =>
-                      void window.cove.setComputerPause({ alwaysAsk: v }).then(setComputer)
-                    }
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Ask before each step"
-                  desc="Every click, keystroke and piece of typing is put to you first, in words, and happens only if you allow it. Slower, and nothing happens that you did not see coming. Looking, scrolling and moving the pointer are not asked about."
-                >
-                  <Toggle
-                    checked={computer.steps === true}
-                    onChange={(v) => void window.cove.setComputerSteps(v).then(setComputer)}
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Show it only the apps you allowed"
-                  desc="In an agent's screenshots, every other app's window, notifications and the desktop are covered in grey. It sees an app once you have allowed it there. Off: it sees the whole screen, apart from the apps on the list below."
-                >
-                  <Toggle
-                    checked={computer.focused === true}
-                    onChange={(v) => void window.cove.setComputerFocused(v).then(setComputer)}
-                  />
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Apps it stays out of"
-                  desc={`Never ${(computer.builtInDenied ?? []).slice(0, 3).join(', ') || 'password managers'}, other password managers, a password prompt or the lock screen. Add any app you want left alone. In every other app it asks you the first time.`}
-                >
-                  <div className="settings-keepout">
-                    {(computer.denied ?? []).map((a) => (
-                      <span key={a.id} className="settings-keepout-app">
-                        {a.name}
-                        <button
-                          aria-label={`Let computer use work in ${a.name} again`}
-                          title="Remove"
-                          onClick={() => void window.cove.computerUndeny(a.id).then(setComputer)}
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                    <button
-                      className="settings-agent-btn"
-                      onClick={() => void window.cove.computerDenyPick().then(setComputer)}
+                  {dotOn && (
+                    <Row
+                      title="Speak answers aloud"
+                      desc="When you spoke the request, the Dot reads its final answer with your Mac's voice and keeps the microphone off meanwhile. A typed request gets a silent answer. Stop, or a click on the icon, cuts it off."
                     >
-                      Add app…
-                    </button>
-                  </div>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="Apps with a standing answer"
-                  desc="Always: it works there without asking each conversation. Look only: it may see the app and read its controls, but never click or type in it. Click a name to switch between the two."
-                >
-                  <div className="settings-keepout">
-                    {(computer.rules ?? []).map((a) => (
-                      <span key={a.id} className={`settings-keepout-app rule-${a.level}`}>
+                      <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
+                    </Row>
+                  )}
+                  {dotOn && (
+                    <Row
+                      title="Open the Dot"
+                      desc={
+                        dotKey.ok
+                          ? 'From any app: opens the Dot, and closes it again.'
+                          : `${dotHotkeyLabel(dotKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or click the dot.`
+                      }
+                    >
+                      <select
+                        className={`settings-select ${dotKey.ok ? '' : 'warn'}`}
+                        aria-label="Shortcut for the dot"
+                        value={dotKey.hotkey}
+                        onChange={(e) =>
+                          void window.cove.setDotHotkey(e.target.value).then(setDotKey)
+                        }
+                      >
+                        {DOT_HOTKEYS.map((h) => (
+                          <option key={h.accelerator} value={h.accelerator}>
+                            {h.label}
+                          </option>
+                        ))}
+                        <option value={NO_DOT_HOTKEY}>None</option>
+                      </select>
+                    </Row>
+                  )}
+                  {dotOn && (
+                    <Row
+                      title="Talk to the Dot"
+                      desc={
+                        talkKey.ok
+                          ? 'From any app: press once and speak, press again to send.'
+                          : `${talkHotkeyLabel(talkKey.hotkey)} is already used by another app, so it does nothing here. Pick another, or use the microphone button on the dot.`
+                      }
+                    >
+                      <select
+                        className={`settings-select ${talkKey.ok ? '' : 'warn'}`}
+                        aria-label="Shortcut for talking to the dot"
+                        value={talkKey.hotkey}
+                        onChange={(e) =>
+                          void window.cove.setTalkHotkey(e.target.value).then(setTalkKey)
+                        }
+                      >
+                        {TALK_HOTKEYS.map((h) => (
+                          <option key={h.accelerator} value={h.accelerator}>
+                            {h.label}
+                          </option>
+                        ))}
+                        <option value={NO_DOT_HOTKEY}>None</option>
+                      </select>
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Show where it is about to act"
+                      desc="A ring appears where an agent is about to click, drag or scroll, a moment before it does. It takes no clicks and is not in the agent's own screenshots."
+                    >
+                      <Toggle
+                        checked={computer.ring !== false}
+                        onChange={(v) => void window.cove.setComputerRing(v).then(setComputer)}
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Cursor speed"
+                      desc="Slow lets you follow the pointer and the ring before it acts; fast hurries both."
+                    >
+                      <select
+                        className="settings-select"
+                        aria-label="Cursor speed"
+                        value={computer.cursorSpeed ?? 'normal'}
+                        onChange={(e) =>
+                          void window.cove
+                            .setComputerSpeed(e.target.value as 'slow' | 'normal' | 'fast')
+                            .then(setComputer)
+                        }
+                      >
+                        <option value="slow">Slow</option>
+                        <option value="normal">Normal</option>
+                        <option value="fast">Fast</option>
+                      </select>
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Colour of what it draws on your screen"
+                      desc="Circles, boxes, arrows and notes the agent draws to show you something. Always tagged Superagent, and they never take a click."
+                    >
+                      <select
+                        className="settings-select"
+                        aria-label="Overlay colour"
+                        value={computer.overlayColor ?? 'blue'}
+                        onChange={(e) =>
+                          void window.cove.setComputerOverlayColor(e.target.value).then(setComputer)
+                        }
+                      >
+                        <option value="blue">Blue</option>
+                        <option value="green">Green</option>
+                        <option value="orange">Orange</option>
+                        <option value="pink">Pink</option>
+                      </select>
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Let the dot see the screen when you ask"
+                      desc="A question typed at the dot carries one picture of the screen as it was the moment you asked, so “what is this error?” is about what you were actually looking at. One picture per question, never between them, and it is looking only — pressing and typing in an app is still asked about."
+                    >
+                      <Toggle
+                        checked={computer.glance !== false}
+                        onChange={(v) => void window.cove.setComputerGlance(v).then(setComputer)}
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Ask before the first time in each app"
+                      desc="Each app is put to you the first time a conversation works in it, with Always allow for the ones you trust. Off, it may work in any app straight away. Password managers, the lock screen and the apps you list below stay out either way."
+                    >
+                      <Toggle
+                        checked={computer.askApps !== false}
+                        onChange={(v) => void window.cove.setComputerAskApps(v).then(setComputer)}
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Pause before it sends"
+                      desc="Before a Send, Post or Submit button, ⌘↩ in a mail or chat app, or quitting an app, a countdown shows what is about to happen. Cancel stops it; it goes ahead when the time is up. Deleting for good, emptying the Trash, payments, logins and logging out always wait for your yes."
+                    >
+                      <select
+                        className="settings-select"
+                        aria-label="Review pause length"
+                        value={String(computer.pauseSecs ?? 4)}
+                        disabled={computer.pauseAlwaysAsk === true}
+                        onChange={(e) =>
+                          void window.cove
+                            .setComputerPause({ secs: Number(e.target.value) })
+                            .then(setComputer)
+                        }
+                      >
+                        {[2, 4, 6, 10].map((n) => (
+                          <option key={n} value={n}>
+                            {n} seconds
+                          </option>
+                        ))}
+                      </select>
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Take over by moving the mouse, pressing a key, or Esc twice"
+                      desc={
+                        computer.keyWatch === 'on'
+                          ? 'On. While an agent is acting, moving the mouse or pressing a key halts it and nothing more is done until it has looked again; pressing Esc twice stops computer use. Only the fact of a key or a move is noticed, never which key or what you type.'
+                          : computer.keyWatch === 'missing'
+                            ? 'Not available in this build. The Stop button and ⌥Esc still stop it.'
+                            : 'Needs Input Monitoring to notice your keys and mouse. Without it, only the Stop button, ⌥Esc and moving the mouse before a click stop it.'
+                      }
+                    >
+                      {computer.keyWatch !== 'on' && computer.keyWatch !== 'missing' && (
                         <button
-                          className="settings-rule-level"
-                          title={
-                            a.level === 'allow'
-                              ? 'Always allowed. Click for look only.'
-                              : 'Look only. Click for always allowed.'
-                          }
+                          className="settings-agent-btn"
+                          onClick={() => void window.cove.requestKeyWatch().then(setComputer)}
+                        >
+                          Allow…
+                        </button>
+                      )}
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Always ask before it sends"
+                      desc="Instead of a countdown, a Send, Post, Submit or quit waits until you say yes."
+                    >
+                      <Toggle
+                        checked={computer.pauseAlwaysAsk === true}
+                        onChange={(v) =>
+                          void window.cove.setComputerPause({ alwaysAsk: v }).then(setComputer)
+                        }
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Ask before each step"
+                      desc="Every click, keystroke and piece of typing is put to you first, in words, and happens only if you allow it. Slower, and nothing happens that you did not see coming. Looking, scrolling and moving the pointer are not asked about."
+                    >
+                      <Toggle
+                        checked={computer.steps === true}
+                        onChange={(v) => void window.cove.setComputerSteps(v).then(setComputer)}
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Show it only the apps you allowed"
+                      desc="In an agent's screenshots, every other app's window, notifications and the desktop are covered in grey. It sees an app once you have allowed it there. Off: it sees the whole screen, apart from the apps on the list below."
+                    >
+                      <Toggle
+                        checked={computer.focused === true}
+                        onChange={(v) => void window.cove.setComputerFocused(v).then(setComputer)}
+                      />
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Apps it stays out of"
+                      desc={`Never ${(computer.builtInDenied ?? []).slice(0, 3).join(', ') || 'password managers'}, other password managers, a password prompt or the lock screen. Add any app you want left alone. In every other app it asks you the first time.`}
+                    >
+                      <div className="settings-keepout">
+                        {(computer.denied ?? []).map((a) => (
+                          <span key={a.id} className="settings-keepout-app">
+                            {a.name}
+                            <button
+                              aria-label={`Let computer use work in ${a.name} again`}
+                              title="Remove"
+                              onClick={() =>
+                                void window.cove.computerUndeny(a.id).then(setComputer)
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                        <button
+                          className="settings-agent-btn"
+                          onClick={() => void window.cove.computerDenyPick().then(setComputer)}
+                        >
+                          Add app…
+                        </button>
+                      </div>
+                    </Row>
+                  )}
+                  {computer.enabled && (
+                    <Row
+                      title="Apps with a standing answer"
+                      desc="Always: it works there without asking each conversation. Look only: it may see the app and read its controls, but never click or type in it. Click a name to switch between the two."
+                    >
+                      <div className="settings-keepout">
+                        {(computer.rules ?? []).map((a) => (
+                          <span key={a.id} className={`settings-keepout-app rule-${a.level}`}>
+                            <button
+                              className="settings-rule-level"
+                              title={
+                                a.level === 'allow'
+                                  ? 'Always allowed. Click for look only.'
+                                  : 'Look only. Click for always allowed.'
+                              }
+                              onClick={() =>
+                                void window.cove
+                                  .computerRule(a, a.level === 'allow' ? 'look' : 'allow')
+                                  .then(setComputer)
+                              }
+                            >
+                              {a.name} · {a.level === 'allow' ? 'always' : 'look only'}
+                            </button>
+                            <button
+                              aria-label={`Ask about ${a.name} again`}
+                              title="Remove"
+                              onClick={() =>
+                                void window.cove.computerRule(a, null).then(setComputer)
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                        <button
+                          className="settings-agent-btn"
                           onClick={() =>
-                            void window.cove
-                              .computerRule(a, a.level === 'allow' ? 'look' : 'allow')
-                              .then(setComputer)
+                            void window.cove.computerRulePick('allow').then(setComputer)
                           }
                         >
-                          {a.name} · {a.level === 'allow' ? 'always' : 'look only'}
+                          Always allow…
                         </button>
                         <button
-                          aria-label={`Ask about ${a.name} again`}
-                          title="Remove"
-                          onClick={() => void window.cove.computerRule(a, null).then(setComputer)}
+                          className="settings-agent-btn ghost"
+                          onClick={() =>
+                            void window.cove.computerRulePick('look').then(setComputer)
+                          }
                         >
-                          ×
+                          Look only…
                         </button>
-                      </span>
-                    ))}
-                    <button
-                      className="settings-agent-btn"
-                      onClick={() => void window.cove.computerRulePick('allow').then(setComputer)}
-                    >
-                      Always allow…
-                    </button>
-                    <button
-                      className="settings-agent-btn ghost"
-                      onClick={() => void window.cove.computerRulePick('look').then(setComputer)}
-                    >
-                      Look only…
-                    </button>
-                  </div>
-                </Row>
-              )}
-              {computer.enabled && (
-                <Row
-                  title="What it has done"
-                  desc="Every look and every action an agent took on this Mac, with when and in which conversation. What it typed is not kept, only that it typed."
-                >
-                  <button className="settings-agent-btn ghost" onClick={toggleComputerLog}>
-                    {computerLog ? 'Hide' : 'Show'}
-                  </button>
-                </Row>
-              )}
-              {computer.enabled && computerLog && (
-                <div
-                  className="settings-computer-log"
-                  role="log"
-                  aria-label="What computer use has done"
-                >
-                  {computerLog.length === 0 && (
-                    <div className="settings-computer-log-empty">Nothing yet.</div>
+                      </div>
+                    </Row>
                   )}
-                  {computerLog.map((e, i) => (
-                    <div key={i} className={`settings-computer-log-row ${e.kind ?? 'did'}`}>
-                      <time>
-                        {new Date(e.at).toLocaleString(undefined, {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit'
-                        })}
-                      </time>
-                      <span className="what">{e.what}</span>
-                      <span className="chat">{e.chat}</span>
+                  {computer.enabled && (
+                    <Row
+                      title="What it has done"
+                      desc="Every look and every action an agent took on this Mac, with when and in which conversation. What it typed is not kept, only that it typed."
+                    >
+                      <button className="settings-agent-btn ghost" onClick={toggleComputerLog}>
+                        {computerLog ? 'Hide' : 'Show'}
+                      </button>
+                    </Row>
+                  )}
+                  {computer.enabled && computerLog && (
+                    <div
+                      className="settings-computer-log"
+                      role="log"
+                      aria-label="What computer use has done"
+                    >
+                      {computerLog.length === 0 && (
+                        <div className="settings-computer-log-empty">Nothing yet.</div>
+                      )}
+                      {computerLog.map((e, i) => (
+                        <div key={i} className={`settings-computer-log-row ${e.kind ?? 'did'}`}>
+                          <time>
+                            {new Date(e.at).toLocaleString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </time>
+                          <span className="what">{e.what}</span>
+                          <span className="chat">{e.chat}</span>
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  )}
+                  <AgentFence end />
+                </>
               )}
-              <AgentFence end />
               {hasLid && (
                 <>
                   <GroupLabel>Power</GroupLabel>

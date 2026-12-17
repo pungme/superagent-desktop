@@ -1553,6 +1553,7 @@ export interface CoveApi {
   onSidebarKey: (cb: (accelerator: string) => void) => () => void
   // --- The dot: Superagent as a floating tile (main/dot.ts) ---------------
   dotEnabled: () => Promise<boolean>
+  dotAvailable: () => Promise<boolean>
   setDotEnabled: (on: boolean) => Promise<boolean>
   /** The shortcut that summons it, and whether the system let us have it. */
   dotHotkey: () => Promise<{ hotkey: string; ok: boolean }>
@@ -2783,6 +2784,7 @@ const cove: CoveApi = {
   onComputerActive: (cb) => subscribe('computer:active', (on) => cb(!!on)),
   onComputerStopped: (cb) => subscribe('computer:stopped', () => cb()),
   dotEnabled: () => ipcRenderer.invoke('dot:enabled'),
+  dotAvailable: () => ipcRenderer.invoke('dot:available'),
   setDotEnabled: (on) => ipcRenderer.invoke('dot:set-enabled', on),
   appHotkey: () => ipcRenderer.invoke('app:hotkey'),
   setAppHotkey: (accelerator) => ipcRenderer.invoke('app:set-hotkey', accelerator),

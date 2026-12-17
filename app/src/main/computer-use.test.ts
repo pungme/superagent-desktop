@@ -3,7 +3,7 @@ import { join } from 'path'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({
-  app: { isPackaged: false, on: vi.fn() },
+  app: { isPackaged: false, on: vi.fn(), getVersion: () => '2.1.23-beta.1' },
   clipboard: { readText: () => '', writeText: vi.fn() },
   desktopCapturer: {},
   globalShortcut: { register: vi.fn(() => true), unregister: vi.fn() },
