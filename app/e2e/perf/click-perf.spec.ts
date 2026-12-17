@@ -643,6 +643,7 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
         await settle()
         await add('sidebar → Conductor', await measure(() => sidebarRow.click(), { sel: panel }))
         await settle()
+        if (process.env.PERF_SIDEBAR_ONLY) continue
         // 2. Conductor → an agent (a different one each run, the longest transcripts first).
         const a = agents[i % agents.length]
         if (!(await cardOpen(a.id).count())) continue
