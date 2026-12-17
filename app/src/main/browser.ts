@@ -1,4 +1,5 @@
 import { raiseOverlays } from './overlay-stack'
+import { createPaneFocusKeeper } from './pane-focus-keeper'
 import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
   isGoogleSignIn,
@@ -1058,6 +1059,26 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
   }
+  // A page finishing its load takes the keyboard from the app's own window, so typing in a message
+  // box stops mid-sentence. Give it back unless the person touched the page (pane-focus-keeper.ts).
+  const keeper = createPaneFocusKeeper({
+    shellHasKeyboard: () =>
+      !window.isDestroyed() && window.isFocused() && window.webContents.isFocused(),
+    giveBack: () => {
+      if (!window.isDestroyed() && window.isFocused()) window.webContents.focus()
+    }
+  })
+  wc.on('did-start-loading', () => keeper.begin())
+  const settleKeyboard = (): void => {
+    // The page asks for the keyboard a moment after it finishes; look after that.
+    setTimeout(() => keeper.settle(), 60)
+  }
+  wc.on('did-stop-loading', settleKeyboard)
+  wc.on('did-finish-load', settleKeyboard)
+  wc.on('before-input-event', () => keeper.userTouchedPane())
+  ;(wc as unknown as NodeJS.EventEmitter).on('input-event', (_e: unknown, ev: { type?: string }) => {
+    if (ev?.type === 'mouseDown' || ev?.type === 'keyDown') keeper.userTouchedPane()
+  })
   wc.on('did-navigate', sendState)
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
