@@ -113,6 +113,11 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
     await expect(card.locator('.cr-chip', { hasText: '3 of 7 done' })).toBeVisible({ timeout: 15_000 })
     await expect(card.getByTestId('agent-progress')).toBeVisible()
     mkdirSync(OUT!, { recursive: true })
+    // TODOS_DUMP=<file>: the project's agents as the phone gets them, for the iOS harness (CONDUCTOR_STATES).
+    if (process.env.TODOS_DUMP) {
+      const sessions = (await page.evaluate((ws) => window.cove.conductorGet(ws), info.ws))!.sessions
+      writeFileSync(process.env.TODOS_DUMP, JSON.stringify({ 'w-site': sessions }))
+    }
     const theme = (dark: boolean): Promise<void> =>
       page.evaluate((d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'), dark)
     const shoot = async (name: string): Promise<void> => {
