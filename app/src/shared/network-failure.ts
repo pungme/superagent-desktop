@@ -23,7 +23,7 @@ export const NETWORK_WINDOW_MS = 12 * 3_600_000
 
 export const NO_INTERNET_NOTE = "No internet. I'll retry when you're back online."
 export const SIGN_IN_TROUBLE_NOTE =
-  'Signing in to your account did not work. Superagent is sorting it out; try sending again in a moment.'
+  "Your sign-in didn't go through. I'm sorting it out and will carry on."
 
 /**
  * What a person reads in place of a CLI's raw error line: the offline line for a network

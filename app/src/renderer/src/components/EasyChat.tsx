@@ -1250,6 +1250,18 @@ function msgAt(msg: { id: string; at?: number }): number | null {
  * not the node warnings and stack frames around it. Kept in sync with the
  * main-process meaningfulStderr(); used to show the real reason a turn failed.
  */
+/** Offline: send "continue" by itself once the Mac is back on the network (once per call). */
+function retryWhenOnline(submitRef: {
+  current?: ((t: string, images: never[], opts: Record<string, unknown>) => void) | null
+}): void {
+  const retry = (): void => {
+    window.removeEventListener('online', retry)
+    submitRef.current?.('continue', [], { files: [], reply: null, keepComposer: true })
+  }
+  if (navigator.onLine) window.setTimeout(retry, 15_000)
+  else window.addEventListener('online', retry, { once: true })
+}
+
 function meaningfulStderr(raw: string): string | null {
   const noise =
     /^\s*(at\s|node:|\(node:|Debugger|Warning:|\[dotenv|npm warn|npm notice|\{|\}|".*":)/i
@@ -4769,6 +4781,8 @@ export const EasyChat = memo(function EasyChat({
           if (wholeText) {
             streamedThisTurnRef.current = true
             const isApiError = msg?.isApiErrorMessage === true
+            const friendlyApi = isApiError ? friendlyFailure(wholeText) : null
+            if (friendlyApi === NO_INTERNET_NOTE) retryWhenOnline(submitRef)
             if (!isApiError && wholeText.trim()) {
               // First non-empty line of the reply — the "what finished" for the
               // done notification.
@@ -4787,7 +4801,7 @@ export const EasyChat = memo(function EasyChat({
                   id: `a-${Date.now()}-${Math.random()}`,
                   at: Date.now(),
                   role: 'assistant',
-                  text: isApiError ? `⚠ ${wholeText}` : wholeText,
+                  text: isApiError ? `⚠ ${friendlyApi ?? wholeText}` : wholeText,
                   system: isApiError
                 }
               }
@@ -5379,14 +5393,7 @@ export const EasyChat = memo(function EasyChat({
               : ''
           const noteText = `⚠ ${note}${detail}`
           // Offline: try again by itself as soon as the Mac is back on the network.
-          if (friendly === NO_INTERNET_NOTE) {
-            const retry = (): void => {
-              window.removeEventListener('online', retry)
-              submitRef.current?.('continue', [], { files: [], reply: null, keepComposer: true })
-            }
-            if (navigator.onLine) window.setTimeout(retry, 15_000)
-            else window.addEventListener('online', retry, { once: true })
-          }
+          if (friendly === NO_INTERNET_NOTE) retryWhenOnline(submitRef)
           setItems((prev) => {
             // Don't stack the same notice twice in a row. A flaky session can end
             // several turns the same empty way; one bubble reads as a state, a

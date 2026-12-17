@@ -1,4 +1,5 @@
 import type { DiffHunk, WireEventData, TaskInfo } from '../shared/companion-protocol'
+import { friendlyFailure } from '../shared/network-failure'
 import { isStatusTool, parseStatusCall, withoutProtocol } from '../shared/agent-status'
 import { withoutAgentNudge } from '../shared/agent-nudge'
 
@@ -130,7 +131,7 @@ export class TranscriptProjector {
         if (!text.trim() || this.emitted.has(key)) return
         this.emitted.add(key)
         out.push(
-          isApiError ? { kind: 'notice', text } : { kind: 'assistant', id: `${msgId}-${i}`, text }
+          isApiError ? { kind: 'notice', text: friendlyFailure(text) ?? text } : { kind: 'assistant', id: `${msgId}-${i}`, text }
         )
       } else if (block.type === 'thinking') {
         const text = typeof block.thinking === 'string' ? block.thinking : ''
