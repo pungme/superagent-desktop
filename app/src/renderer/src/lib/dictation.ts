@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { POLISH_DEADLINE_MS, withDeadline } from './dictation-deadline'
 import { cue } from './dictation-sounds'
 
 /**
@@ -405,7 +406,11 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
       const skipped = new Promise<{ text: string; cleaned: boolean }>((resolve) => {
         skipRef.current = () => resolve({ text: raw, cleaned: false })
       })
-      const result = await Promise.race([cleaning, skipped])
+      // A cleanup that never answers must not keep the shimmer up for ever.
+      const result = await Promise.race([
+        withDeadline(cleaning, POLISH_DEADLINE_MS, { text: raw, cleaned: false }),
+        skipped
+      ])
       skipRef.current = null
       const text = result.cleaned && result.text ? result.text : raw
       if (text !== raw) lastRef.current = { raw, text }
