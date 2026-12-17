@@ -516,8 +516,8 @@ test('a request that cannot be sent says why, and keeps what was typed', async (
 test('the shortcut can be changed, and Settings says when another app has it', async () => {
   await main.click('.sidebar-settings[title="Settings"]')
   // The row with the choice in it (the switch's own description mentions a shortcut too).
-  const row = main.locator('.settings-row', { has: main.getByLabel('Shortcut for the dot') })
-  const pick = row.getByLabel('Shortcut for the dot')
+  const row = main.locator('.settings-row', { has: main.getByLabel('Shortcut for the menu-bar panel') })
+  const pick = row.getByLabel('Shortcut for the menu-bar panel')
   await expect(pick).toHaveValue('Alt+Space')
   const registered = (acc: string): Promise<boolean> =>
     app.evaluate(({ globalShortcut }, a) => globalShortcut.isRegistered(a), acc)
@@ -559,7 +559,7 @@ test('the shortcut can be changed, and Settings says when another app has it', a
 test('the talk shortcut can be chosen, and a press opens the dot ready to listen', async () => {
   if ((await main.locator('.settings-row').count()) === 0)
     await main.click('.sidebar-settings[title="Settings"]')
-  const pick = main.getByLabel('Shortcut for talking to the dot')
+  const pick = main.getByLabel('Shortcut for talking to Superagent Control')
   await expect(pick).toHaveValue('Control+Alt+V')
   const registered = (acc: string): Promise<boolean> =>
     app.evaluate(({ globalShortcut }, a) => globalShortcut.isRegistered(a), acc)
@@ -987,7 +987,7 @@ test('asked from the dot to switch project, the dot switches and the window stay
   // What the agent does with "switch to the computer": the tool, from that chat.
   const said = await toolFrom(ws, 'chat-1', 'app_open_project', { name: 'Computer' })
   expect(said.isError).toBe(false)
-  expect(said.text).toBe('Superagent Control's panel is now on Computer: the next request goes there.')
+  expect(said.text).toBe("Superagent Control's panel is now on Computer: the next request goes there.")
   await expect(panel.locator('.dot-chip-name')).toHaveText('Computer')
   // The window was not touched: still on Settings.
   await dot.waitForTimeout(400)

@@ -281,7 +281,7 @@ test('while it speaks the microphone is off, and Stop or Esc cuts the voice off'
   await expect(bar.locator('.dot-speaking')).toHaveCount(0)
 })
 
-test('right-click menu: the Dot's use-this-Mac switch, mute, Stop, Settings', async () => {
+test("right-click menu: the use-this-Mac switch, mute, Stop, Settings", async () => {
   const items = await app.evaluate(() =>
     (
       globalThis as unknown as { trayTest: { menu: () => { label?: string }[] } }
