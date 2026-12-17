@@ -1,4 +1,5 @@
 import { NO_SELF_ANSWER } from './awaits-person'
+import type { PrWatchCond } from './pr-autofix'
 /**
  * Watches: what the Conductor waits for, checked by Superagent itself (no LLM) so Main is woken
  * the moment it comes true instead of when the person asks "status?". Pure rules shared by main
@@ -19,6 +20,8 @@ export type WatchCond =
   | { kind: 'all-idle'; tickets: number[] }
   /** A moment in time (ms). */
   | { kind: 'time'; at: number }
+  /** A GitHub PR whose CI is fixed by an agent (shared/pr-autofix.ts); decided by the tick itself, not by `evaluate`. */
+  | PrWatchCond
 
 export interface Watch {
   id: string
@@ -75,6 +78,9 @@ export function evaluate(cond: WatchCond, f: WatchFacts): boolean {
       const a = f.agent(cond.ticket)
       return !!a && !!a.branch && a.unmerged === 0 && !a.working
     }
+    case 'pr-needs-fix':
+      // Decided by the tick (main/conductor-watches.ts, prStep): it needs a gh call.
+      return false
     case 'all-idle': {
       if (!cond.tickets.length) return false
       return cond.tickets.every((t) => {
@@ -104,6 +110,8 @@ export function describeCond(cond: WatchCond): string {
       return `${cond.tickets.map((t) => `#${t}`).join(', ')} idle or done`
     case 'time':
       return clock(cond.at)
+    case 'pr-needs-fix':
+      return `PR #${cond.pr}`
   }
 }
 
@@ -190,6 +198,8 @@ function factsLine(cond: WatchCond, f: WatchFacts): string {
       return `#${cond.ticket}'s commits are on main`
     case 'all-idle':
       return `${cond.tickets.map((t) => `#${t}`).join(', ')} are all idle or done`
+    case 'pr-needs-fix':
+      return `PR #${cond.pr} needs a fix`
   }
 }
 

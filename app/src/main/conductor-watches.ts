@@ -20,6 +20,14 @@ import {
   type WatchCond,
   type WatchFacts
 } from '../shared/conductor-watch'
+import {
+  afterFix,
+  fixerBrief,
+  prNotice,
+  prStep,
+  tailLog,
+  type PrFacts
+} from '../shared/pr-autofix'
 import { isNetworkFailure } from '../shared/network-failure'
 import {
   GAPS_KEPT,
@@ -101,6 +109,13 @@ export interface WatchDeps {
    * Left out: not looked for (tests that jump the clock).
    */
   wakeGapMs?: number
+  /**
+   * The GitHub facts of a watched PR (main/pr-autofix.ts: gh, cached). Null when gh is missing,
+   * signed out or the call failed: the watch just waits.
+   */
+  pr?: (cwd: string, pr: number) => Promise<PrFacts | null>
+  /** The redacted tail of a failed run's log (main/pr-autofix.ts), for the fixer's brief. */
+  prLog?: (cwd: string, f: PrFacts) => Promise<string | undefined>
 }
 
 function ensure(db: Db): void {
@@ -360,6 +375,42 @@ export function createWatcher(deps: WatchDeps): Watcher {
         }
       } else if (r.changed) {
         for (const w of r.keep) saveWatch(db, c.workspaceId, w)
+      }
+    }
+
+    // 1b. PR auto-fix (shared/pr-autofix.ts): CI failed on a new head sha → Main spawns ONE fixer.
+    // Rounds, the same-failure stop and the wall clock are counted here, in code.
+    if (deps.pr && !mainBusy && !deps.typing(c.chatId)) {
+      for (const w of listWatches(db, c.workspaceId)) {
+        if (w.cond.kind !== 'pr-needs-fix') continue
+        const cond = w.cond
+        let f: PrFacts | null = null
+        try {
+          f = await deps.pr(cond.cwd, cond.pr)
+        } catch {
+          f = null
+        }
+        if (!f) continue
+        const action = prStep(cond, f, now)
+        if (action.kind === 'wait') continue
+        let brief: string | undefined
+        if (action.kind === 'fix') {
+          const log = await deps.prLog?.(cond.cwd, f).catch(() => undefined)
+          const withLog = { ...f, logTail: log ? tailLog(log) : f.logTail }
+          brief = fixerBrief(withLog, action.round)
+          f = withLog
+        }
+        const text = prNotice(action, f, brief)
+        if (!text) continue
+        const sent = await deps.send(c.chatId, text).catch(() => ({ ok: false }))
+        if (!sent.ok) continue
+        // A fix keeps the watch (re-armed on the next head sha); stop / green / ended close it.
+        if (action.kind === 'fix') saveWatch(db, c.workspaceId, { ...w, cond: afterFix(cond, f) })
+        else dropWatch(db, c.workspaceId, w.id)
+        deps.log?.(c.workspaceId, `pr watch #${cond.pr}: ${action.kind}`)
+        bump(c.chatId)
+        deps.changed(c.workspaceId)
+        break
       }
     }
 

@@ -1,3 +1,5 @@
+import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
+import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
 import { randomUUID } from 'node:crypto'
 import { authWaitBus, authWaitOf, type AuthWait } from './auth-waits'
 import { SIGN_IN_LABEL, authMainNotice, signInExpiredText } from '../shared/auth-expired'
@@ -2176,6 +2178,8 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
     load: () => loadSample().load1,
     // The gate caps e2e and Xcode builds itself; an agent sent on waits there if it must.
     slotOpen: () => !isBusy(loadSample()),
+    pr: (cwd, n) => prFacts(cwd, n),
+    prLog: (cwd, f) => failedLog(cwd, f),
     slotMax: () => {
       const n = macLoad().slots
       return n == null ? 8 : Math.max(1, n)
@@ -5431,6 +5435,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const spawnName = agentName({ title: getChat(chatId)?.title ?? '', ticket, key: agentKey(getChat(chatId)?.title ?? '', task) })
       if (icon) setSessionIcon(getDb(), chatId, icon)
       recordSession(chatId, { task })
+      // A PR auto-fix brief arms the push guard for this agent (never merge, never force, only its PR branch).
+      registerFixerFromBrief(chatId, rawTask0, project.path)
       refresh()
       // A busy Mac: the agent exists (its card says "Queued: Mac busy"), its brief waits for the load.
       const sample = loadSample()
@@ -6218,6 +6224,61 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!w) return said('No such watch. The open ones are listed in the Conductor state.', true)
       changed(ws)
       return said(`Stopped watching: ${describeCond(w.cond)}.`)
+    }
+  )
+
+  server.registerTool(
+    'conductor_pr_watch',
+    {
+      description:
+        "PR Auto-Fix (first slice: failing CI only). Watch ONE open, non-draft GitHub PR from this project's own repository; when its checks fail on a new commit Superagent wakes you with the brief for ONE fixer agent (role builder) that fixes the PR's own branch. Safety is enforced in code: the fixer may push only to the PR branch, never merges, never force pushes; after 3 rounds, the same error twice or 2 h Superagent stops and you ask the person. Only on the person's word for that PR. Needs the gh CLI signed in; if not, the answer says so: tell the person in one line. Pass cancel: true to stop watching. Never merge the PR yourself.",
+      inputSchema: {
+        pr: z.number().int().positive().describe('The pull request number'),
+        repo: z.string().max(200).optional().describe("The repository folder's name when the project holds several"),
+        cancel: z.boolean().optional()
+      }
+    },
+    async ({ pr, repo, cancel }) => {
+      const key = `PR #${pr} needs a fix`
+      if (cancel) {
+        const w = cancelWatch(getDb(), ws, key)
+        if (!w) return said(`Not watching PR #${pr}.`, true)
+        changed(ws)
+        return said(`Stopped watching PR #${pr}.`)
+      }
+      const project = getWorkspace(ws)
+      const repos = projectRepos(project?.path ?? null)
+      const cwd = repo ? repos.find((r) => r.split('/').pop() === repo) : repos.length === 1 ? repos[0] : undefined
+      if (!cwd)
+        return said(
+          repos.length
+            ? `Which repository? Pass repo: one of ${repos.map((r) => r.split('/').pop()).join(', ')}.`
+            : 'This project has no git repository to watch a PR in.',
+          true
+        )
+      const ready = await ghReady(cwd)
+      if (!ready.ok)
+        return said(
+          `Not watching: ${ready.say} Tell the person in one line, with an ask block: "I installed / signed in" (then call this again) or "Not now".`,
+          true
+        )
+      const open = listWatches(getDb(), ws).filter((w) => w.cond.kind === 'pr-needs-fix')
+      if (!open.some((w) => w.id === `watch: ${key}`) && open.length >= MAX_PR_WATCHES)
+        return said(`Already watching ${MAX_PR_WATCHES} PRs (the most at once). Cancel one first.`, true)
+      const f = (forgetPr(cwd, pr), await prFacts(cwd, pr))
+      if (!f) return said(`Could not read PR #${pr} with gh (is the number right, and is it in ${cwd.split('/').pop()}?).`, true)
+      const refused = refuseWatch(f, await defaultBranch(cwd))
+      if (refused) return said(`Not watching: ${refused}`, true)
+      addWatch(
+        getDb(),
+        ws,
+        { kind: 'pr-needs-fix', cwd, pr, rounds: 0, handled: [], startedAt: Date.now() },
+        `spawn one fixer for PR #${pr} with the brief Superagent gives you`
+      )
+      changed(ws)
+      return said(
+        `Watching PR #${pr} (${f.headRef}, checks ${f.checks}). Superagent checks every 30 s and wakes you when CI fails on a new commit: then spawn the fixer with the brief it sends. Max 3 rounds. You never merge.`
+      )
     }
   )
 

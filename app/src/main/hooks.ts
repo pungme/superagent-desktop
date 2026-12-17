@@ -1,5 +1,6 @@
 import { isDirectory, realish } from './real-path'
 import { riskAfterRead } from '../shared/injection-risk'
+import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
 import { gate, heavyBeforeTool } from './governor'
 import { app, BrowserWindow, Notification, ipcMain } from 'electron'
@@ -483,6 +484,11 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
         : null
     if (shared) return DENY_JSON(shared)
   }
+  // A PR auto-fix agent stays on its PR branch: no merge, no force push, no push elsewhere (pr-autofix.ts).
+  const fixing =
+    fixerBeforeShell(toolName, body.tool_input, chatId) ??
+    fixerBeforeWrite(toolName, body.tool_input, chatId)
+  if (fixing) return DENY_JSON(fixing)
   // A watcher too many: the agent is told to stop one first.
   const crowded = backgroundCapBeforeTool(toolName, body.tool_input, chatId)
   if (crowded) return DENY_JSON(crowded)

@@ -440,3 +440,69 @@ describe('the heartbeat says it again when nothing changes (it fired once and ne
     expect(sent.find((s) => s.text.includes('Nothing changed in this list'))).toBeTruthy()
   })
 })
+
+describe('PR auto-fix watch', () => {
+  const base = { number: 7, state: 'open', isDraft: false, isFork: false, headRef: 'fix', baseRef: 'main', pr: 7 } as const
+  const failing = (head: string, tail = 'boom'): import('../shared/pr-autofix').PrFacts => ({
+    ...base, head, checks: 'fail', failed: [{ name: 'build', link: '', runId: '1' }], logTail: tail
+  })
+  const arm = (): void => {
+    addWatch(db, WS, { kind: 'pr-needs-fix', cwd: '/r', pr: 7, rounds: 0, handled: [], startedAt: now }, 'spawn a fixer', { now })
+  }
+
+  it('wakes Main once per failing sha with the brief, counts rounds, stops at 3', async () => {
+    let facts = failing('a1')
+    const w = make({ pr: async () => facts, prLog: async () => 'Error: x' })
+    arm()
+    await w.tick()
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).toMatch(/^\[Superagent\] Watch "PR #7" fired: CI failed on fix/)
+    expect(sent[0].text).toContain('git push origin HEAD:fix')
+    await w.tick()
+    expect(sent).toHaveLength(1) // same sha: the fixer is working
+    for (const [i, sha] of ['b2', 'c3'].entries()) {
+      facts = failing(sha, `different ${i}`)
+      await w.tick()
+    }
+    expect(sent).toHaveLength(3)
+    facts = failing('d4', 'yet another')
+    await w.tick()
+    expect(sent).toHaveLength(4)
+    expect(sent[3].text).toMatch(/auto-fix stops: 3 fix rounds/)
+    expect(listWatches(db, WS)).toEqual([])
+  })
+
+  it('green and merged close it; a draft never fixes; gh failing just waits', async () => {
+    let facts: import('../shared/pr-autofix').PrFacts | null = null
+    const w = make({ pr: async () => facts })
+    arm()
+    await w.tick()
+    expect(sent).toHaveLength(0)
+    expect(listWatches(db, WS)).toHaveLength(1)
+    facts = { ...failing('a'), isDraft: true }
+    await w.tick()
+    expect(sent[0].text).toMatch(/draft/)
+    expect(listWatches(db, WS)).toEqual([])
+    arm()
+    facts = { ...failing('a'), checks: 'pass', failed: [] }
+    await w.tick()
+    expect(sent[1].text).toMatch(/is green/)
+    expect(sent[1].text).toMatch(/do not merge/)
+    arm()
+    facts = { ...failing('a'), state: 'merged' }
+    await w.tick()
+    expect(sent[2].text).toMatch(/merged/)
+    expect(listWatches(db, WS)).toEqual([])
+  })
+
+  it('waits while Main is busy', async () => {
+    const w = make({ pr: async () => failing('a') })
+    arm()
+    generating.add(MAIN)
+    await w.tick()
+    expect(sent).toHaveLength(0)
+    generating.clear()
+    await w.tick()
+    expect(sent).toHaveLength(1)
+  })
+})
