@@ -72,6 +72,8 @@ export interface WatchDeps {
   conductors: () => { workspaceId: string; chatId: string }[]
   /** Its open agents as the watches need them; `withGit` when an "on main" watch needs commits. */
   agents: (workspaceId: string, withGit: boolean) => WatchAgent[]
+  /** Agents the watchdog revived or gave up on (the heartbeat lists them). */
+  revivals?: (workspaceId: string) => { ticket: number | null; title: string; note: string; gaveUp: boolean }[]
   isGenerating: (chatId: string) => boolean
   /** The person is typing to this chat (a draft written in the last two minutes). */
   typing: (chatId: string) => boolean
@@ -465,6 +467,7 @@ export function createWatcher(deps: WatchDeps): Watcher {
       promises: deps.promises(c.workspaceId),
       waiting,
       ready,
+      revived: deps.revivals?.(c.workspaceId) ?? [],
       load1,
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),

@@ -241,6 +241,7 @@ import { setConductorProbe } from './prompts'
 import { addPersonWaitApprovalProbe, answeredItself, waitsOnPerson } from './person-wait'
 import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
+import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
@@ -2187,6 +2188,7 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         )
         .all() as { workspaceId: string; chatId: string }[],
     agents: watchAgentsOf,
+    revivals: revivalsOf,
     isGenerating: (id) => isGenerating(id),
     typing: (id) => typingProbe(id),
     promises: (ws) => openPromises(ws).map((p) => p.what),
@@ -2331,6 +2333,72 @@ void Promise.all([import('./agent'), import('./accounts')])
   .catch(() => undefined)
 
 /** What the stall sweep needs to know about a worker now (null: not a worker of a Conductor). */
+/**
+ * The watchdog's ledger (what the Conductor's heartbeat lists): agents Superagent carried on by
+ * itself, and agents it gave up on. In memory: a restart starts the count again with the run.
+ */
+interface Revival {
+  n: number
+  at: number
+  note: string
+  gaveUp: string | null
+  /** The heartbeat already named it in this state. */
+  told: boolean
+}
+const revivals = new Map<string, Revival>()
+
+/** Agents revived (or given up on) in the last 6 h of one project, for its heartbeat. */
+export function revivalsOf(workspaceId: string): { ticket: number | null; title: string; note: string; gaveUp: boolean }[] {
+  const out: { ticket: number | null; title: string; note: string; gaveUp: boolean }[] = []
+  for (const [chatId, r] of revivals) {
+    if (Date.now() - r.at > 6 * 3_600_000) {
+      revivals.delete(chatId)
+      continue
+    }
+    try {
+      const info = conductorOfWorker(getDb(), chatId)
+      if (!info || info.workspaceId !== workspaceId) continue
+      const row = listSessions(getDb(), workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+      if (!row || row.closedAt != null) continue
+      out.push({ ticket: row.ticket ?? null, title: row.title, note: r.gaveUp ?? r.note, gaveUp: !!r.gaveUp })
+    } catch {
+      // the store is gone (quitting)
+    }
+  }
+  return out
+}
+
+/** Why the watchdog looks at an agent: stopped with its work cut short, nobody's wait. */
+const REVIVE_WHYS = new Set(['stopped on an error', 'usage limit', 'not finished', 'no report', 'no report yet'])
+
+/** One sweep of every project's agents: the stall watcher judges those it holds no turn for. */
+function reviveSweep(): void {
+  const st = stall
+  if (!st) return
+  try {
+    const ws = getDb()
+      .prepare('SELECT id FROM workspaces WHERE conductorChatId IS NOT NULL')
+      .all() as { id: string }[]
+    for (const w of ws) {
+      const ids = watchAgentsOf(w.id, false)
+        .filter(
+          (a) =>
+            !a.closed &&
+            !a.working &&
+            (a.state === 'idle' || a.state === 'waiting') &&
+            REVIVE_WHYS.has((a.stateWhy ?? '').toLowerCase()) &&
+            !a.handMarked &&
+            !a.needsPerson &&
+            !a.stopped
+        )
+        .map((a) => a.chatId)
+      if (ids.length) st.sweep(ids)
+    }
+  } catch {
+    // no store in this run
+  }
+}
+
 function stallFacts(chatId: string): import('./conductor-stall').LiveFacts | null {
   const db = getDb()
   const info = conductorOfWorker(db, chatId)
@@ -2747,8 +2815,33 @@ export function watchConductor(
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) => isLimitReply(text),
     online: apiReachable,
-    resumed: (chatId) => {
+    lastTurn: (chatId) => {
+      const why = stallFacts(chatId)?.why
+      if (lastTurnEnd.get(chatId) === 'stopped') return null
+      return {
+        ok: lastTurnEnd.get(chatId) ? lastTurnEnd.get(chatId) === 'ok' : why !== 'stopped on an error',
+        reply: afterLastReply(tailChatEvents(chatId, 120)).reply ?? '',
+        tools: 0
+      }
+    },
+    escalate: (chatId, note, lastWords) => {
       try {
+        const info = conductorOfWorker(getDb(), chatId)
+        if (!info) return
+        const row = listSessions(getDb(), info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+        const name = `${row?.ticket != null ? ticketLabel(row.ticket) + ' ' : ''}${row?.title || 'Untitled'}`
+        const r = revivals.get(chatId)
+        revivals.set(chatId, { n: r?.n ?? 0, at: Date.now(), note: r?.note ?? '', gaveUp: `Given up: ${note}`, told: false })
+        void send(info.chatId, giveUpMessage(name, note, lastWords)).catch(() => undefined)
+      } catch {
+        // the store is gone (quitting)
+      }
+    },
+    resumed: (chatId, _why, info) => {
+      try {
+        const note = revivalNote(_why, info.limit, info.network, info.n)
+        revivals.set(chatId, { n: info.n, at: Date.now(), note, gaveUp: null, told: false })
+        setKeepNote(getDb(), chatId, note)
         bumpNudges(getDb(), chatId)
         const c = conductorOfWorker(getDb(), chatId)
         if (c) broadcastToWindows('conductor:changed', { workspaceId: c.workspaceId })
@@ -2859,11 +2952,14 @@ export function watchConductor(
   if (finishSweepTimer) clearInterval(finishSweepTimer)
   finishSweepTimer = setInterval(() => {
     sweeper?.sweep()
+    reviveSweep()
     // The store may be gone (quitting).
     void autoCloseSweep().catch(() => undefined)
   }, 30_000)
   finishSweepTimer.unref?.()
   setTimeout(() => sweeper?.sweep(), 10_000).unref?.()
+  // After a start, agents stopped on an error while the app was closed are looked at once the rest settled.
+  setTimeout(() => reviveSweep(), Number(process.env.COVE_E2E_REVIVE_MS) || 45_000).unref?.()
   // On start too: clear what finished while the app was closed (no LLM, no waiting for a heartbeat).
   setTimeout(() => void autoCloseSweep().catch(() => undefined), 20_000).unref?.()
   keeperOnly = (id) => keeper.pending(id)

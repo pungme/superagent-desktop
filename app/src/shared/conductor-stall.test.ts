@@ -8,6 +8,9 @@ import {
   freshStallRun,
   LIMIT_GRACE_MS,
   MAX_STALL_RESUMES,
+  giveUpMessage,
+  revivalNote,
+  stallBackoffMs,
   noteResumed,
   STALL_AFTER_MS,
   STALL_WINDOW_MS,
@@ -244,5 +247,34 @@ describe('how a resume reads in the chat', () => {
       kind: 'keep-going',
       label: 'resumed it after it stalled'
     })
+  })
+})
+
+
+describe('the watchdog wording and the hourly cap', () => {
+  it('names the revival on the card in plain words', () => {
+    expect(revivalNote('your last turn ended before it finished', false, false, 1)).toBe('Carried on after an error')
+    expect(revivalNote('your last turn ended before it finished', false, false, 2)).toBe('Carried on after an error, 2nd try')
+    expect(revivalNote('x', true, false, 3)).toBe('Carried on after a usage limit, 3rd try')
+    expect(revivalNote('x', false, true, 1)).toBe('Carried on after a network outage')
+  })
+
+  it('tells Main the reason and the last words', () => {
+    const m = giveUpMessage('#505 Fix it', 'it was resumed 3 times and stopped again', 'API Error: 500')
+    expect(m).toContain('#505 Fix it')
+    expect(m).toContain('API Error: 500')
+    expect(m).toContain('resumed 3 times')
+  })
+
+  it('waits when six revivals went in the last hour', () => {
+    const run = freshStallRun()
+    const now = Date.now()
+    run.stamps = Array.from({ length: 6 }, (_, i) => now - 50 * 60_000 + i * 1000)
+    const d = stallDecision(facts({ now, endedAt: now - 120_000 }), run)
+    expect(d).toEqual({ act: 'wait', at: run.stamps[0] + 3_600_000 })
+  })
+
+  it('backoff grows 1, 2, 4, 8 minutes and stays there', () => {
+    expect([0, 1, 2, 3, 9].map(stallBackoffMs)).toEqual([60_000, 120_000, 240_000, 480_000, 480_000])
   })
 })

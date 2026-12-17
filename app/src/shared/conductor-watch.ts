@@ -235,13 +235,16 @@ export interface HeartbeatInput {
   /** When the last heartbeat was sent, and how many times that same signature was repeated since. */
   lastSentAt?: number | null
   repeats?: number
+  /** Agents the watchdog carried on by itself, or gave up on, in the last hours (listed in the heartbeat). */
+  revived?: { ticket: number | null; title: string; note: string; gaveUp: boolean }[]
   /** What Superagent tidied by itself just before (finished reviewers closed…), said in one line. */
   tidied?: string
 }
 
 /** What the heartbeat is about; one is sent again only when this changed. Load is left out on purpose. */
-export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting' | 'ready'>): string {
+export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting' | 'ready' | 'revived'>): string {
   return JSON.stringify([
+    (i.revived ?? []).map((w) => `${w.ticket ?? w.title}:${w.gaveUp ? 'gave up' : 'revived'}`).sort(),
     [...i.promises].sort(),
     i.waiting.map((w) => `${w.ticket ?? w.title}:${w.why}`).sort(),
     (i.ready ?? []).map((w) => `${w.ticket ?? w.title}`).sort()
@@ -270,7 +273,8 @@ export const PICK_UP_RULE =
 export function heartbeatDecision(
   i: HeartbeatInput
 ): { send: false } | { send: true; sig: string; text: string; repeat: boolean } {
-  if (!i.promises.length && !i.waiting.length && !(i.ready ?? []).length) return { send: false }
+  if (!i.promises.length && !i.waiting.length && !(i.ready ?? []).length && !(i.revived ?? []).some((r) => r.gaveUp))
+    return { send: false }
   if (i.mainBusy || i.typing) return { send: false }
   if (i.now - i.lastActivity < HEARTBEAT_AFTER_MS) return { send: false }
   const sig = heartbeatSig(i)
@@ -292,6 +296,15 @@ export function heartbeatDecision(
         )
         .join('; ')}.`
     : ''
+  const revived = (i.revived ?? []).length
+    ? ` Superagent's watchdog carried on by itself: ${(i.revived ?? [])
+        .slice(0, 12)
+        .map(
+          (r) =>
+            `${r.ticket != null ? `#${r.ticket} ` : ''}"${r.title}": ${r.note.replace(/\s+/g, ' ').slice(0, 140)}${r.gaveUp ? ' (it gave up: yours to settle)' : ''}`
+        )
+        .join('; ')}.`
+    : ''
   const promises = i.promises.length
     ? ` Open promises: ${i.promises.map((p) => `"${p}"`).join('; ')}.`
     : ''
@@ -300,7 +313,7 @@ export function heartbeatDecision(
     sig,
     repeat: same,
     text:
-      `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${ready}${promises} ` +
+      `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${ready}${revived}${promises} ` +
       (same
         ? 'Nothing changed in this list since the last heartbeat and quiet is not the same as fine: check by evidence (the log, the process, the page behind the work), not by what the agents last said. '
         : '') +

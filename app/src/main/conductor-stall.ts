@@ -2,6 +2,7 @@ import {
   afterTurn,
   freshStallRun,
   noteResumed,
+  stallBackoffMs,
   stallDecision,
   type StallDecision,
   type StallFacts,
@@ -35,7 +36,14 @@ export interface StallDeps {
   /** The reply is the CLI's usage-limit line. */
   isLimitText: (text: string) => boolean
   /** It was sent on: count it on its card. */
-  resumed?: (chatId: string, why: string) => void
+  resumed?: (chatId: string, why: string, info: { n: number; limit: boolean; network: boolean }) => void
+  /** The watchdog gave up after its tries: Main is told with a plain reason and the last words. */
+  escalate?: (chatId: string, note: string, lastWords: string) => void
+  /**
+   * How the agent's last turn ended, for the sweep (an agent whose turn ended before this run of the
+   * app, or whose event was missed). Null: no sign it was cut.
+   */
+  lastTurn?: (chatId: string) => { ok: boolean; reply: string; tools: number } | null
   /** It stopped being resumed: a quiet note on its card (never a message to Main). */
   gaveUp?: (chatId: string, note: string) => void
   /** Log a decision (agent-log). */
@@ -85,6 +93,11 @@ export interface StallWatcher {
   noteResume: (chatId: string, total: number) => void
   /** The Mac woke or the network came back: look again now at every agent that stopped on the network. */
   recheckNetwork: () => void
+  /**
+   * The watchdog's sweep: agents this watcher holds no turn for (a missed event, a restart, an old
+   * give-up window) are looked at from their stored last turn, with the same rules and back-off.
+   */
+  sweep: (chatIds: string[]) => void
   stop: () => void
 }
 
@@ -156,27 +169,42 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         return null
       }
     }
+    // The pause grows with each revival (1, 2, 4, 8 min), counted from the last one that went.
+    if (d.act === 'resume') {
+      const lastStamp = run.stamps[run.stamps.length - 1]
+      const at = lastStamp === undefined ? 0 : lastStamp + stallBackoffMs(run.resumes)
+      if (deps.now() < at) {
+        schedule(chatId, at)
+        return { act: 'wait', at }
+      }
+    }
     roomWaits.delete(chatId)
     if (d.act === 'wait') schedule(chatId, d.at)
     else if (d.act === 'resume') {
       sending.set(chatId, deps.now())
-      noteResumed(run)
+      noteResumed(run, deps.now())
       const r = await deps.send(chatId, d.text).catch(() => ({ ok: false }))
       if (!r.ok) {
         sending.delete(chatId)
         run.resumes = Math.max(0, run.resumes - 1)
+        run.stamps.pop()
         run.awaiting = false
         deps.log?.(chatId, `resume not delivered (${d.why})`)
         return d
       }
       // Done with this turn; the next one is judged afresh.
       last.delete(chatId)
-      deps.resumed?.(chatId, d.why)
+      deps.resumed?.(chatId, d.why, {
+        n: run.resumes,
+        limit: turn.endedOnLimit,
+        network: turn.endedOnNetwork
+      })
       deps.log?.(chatId, `resumed: ${d.why}`)
     } else if (d.act === 'stop') {
       run.gaveUp = true
       last.delete(chatId)
       deps.gaveUp?.(chatId, `Stopped: ${d.note}`)
+      deps.escalate?.(chatId, d.note, turn.reply)
       deps.log?.(chatId, `gave up: ${d.note}`)
     }
     return d
@@ -258,6 +286,31 @@ export function createStallWatcher(deps: StallDeps): StallWatcher {
         const run = runs.get(chatId)
         if (run) run.netTries = 0
         schedule(chatId, deps.now() + 5_000)
+      }
+    },
+    sweep(chatIds) {
+      for (const chatId of chatIds) {
+        if (last.has(chatId) || timers.has(chatId) || sending.has(chatId)) continue
+        const run = runOf(chatId)
+        if (run.gaveUp) continue
+        const lastStamp = run.stamps[run.stamps.length - 1]
+        if (lastStamp !== undefined && deps.now() < lastStamp + stallBackoffMs(run.resumes)) continue
+        const lt = deps.lastTurn?.(chatId)
+        if (!lt) continue
+        const reply = lt.reply
+        const endedOnLimit = !!reply && deps.isLimitText(reply)
+        // Seeded as if its turn ended just long enough ago for the decision to look (the back-off
+        // after earlier revivals is the decision's own).
+        last.set(chatId, {
+          endedAt: deps.now() - stallBackoffMs(run.resumes),
+          ok: lt.ok,
+          reply,
+          tools: lt.tools,
+          stoppedByPerson: deps.stopped(chatId),
+          endedOnLimit,
+          endedOnNetwork: !endedOnLimit && isNetworkFailure(reply)
+        })
+        schedule(chatId, deps.now())
       }
     },
     stop() {

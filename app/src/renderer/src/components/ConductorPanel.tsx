@@ -2011,7 +2011,7 @@ export function ConductorPanel({
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
-          <span className="cd-kept warn" data-testid="conductor-kept" title={s.keepNote}>
+          <span className={`cd-kept${/^carried on/i.test(s.keepNote) ? '' : ' warn'}`} data-testid="conductor-kept" title={s.keepNote}>
             {s.keepNote}
           </span>
         )}

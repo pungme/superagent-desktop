@@ -32,6 +32,34 @@ export const STALL_WINDOW_MS = 30 * 60_000
 export const MAX_STALL_RESUMES = 3
 /** Resumed turns in a row that did nothing (no tool, or the same words) before it stops. */
 export const MAX_STALL_STRIKES = 2
+/** Revivals per agent in any rolling hour, whatever the run (the watchdog never hammers an agent). */
+export const MAX_REVIVALS_PER_HOUR = 6
+/** The pause before the next revival grows: 1 min, 2, 4, 8 (then stays at 8). */
+export const stallBackoffMs = (resumes: number): number =>
+  STALL_AFTER_MS * 2 ** Math.min(Math.max(0, resumes), 3)
+
+/** Said on the card: "Carried on after an error, 2nd try" (1st try says no number). */
+export function revivalNote(why: string, limit: boolean, network: boolean, n: number): string {
+  const kind = limit
+    ? 'a usage limit'
+    : network
+      ? 'a network outage'
+      : /ended before it finished|without a report/.test(why)
+        ? 'an error'
+        : 'stopping early'
+  const ord = n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`
+  return `Carried on after ${kind}${n > 1 ? `, ${ord} try` : ''}`
+}
+
+/** What Main is told when the watchdog gives up on an agent: a plain reason and its last words. */
+export function giveUpMessage(name: string, note: string, lastWords: string): string {
+  const last = plain(lastWords).slice(-240)
+  return (
+    `[Superagent] The agent "${name}" stopped and Superagent could not get it going: ${note}. ` +
+    (last ? `Its last words: "${last}". ` : '') +
+    'Read its last lines (conductor_inspect_session) and decide: send it on with a concrete fact or step, move it to another account if it hit a limit, restart it, or tell the person in one line if it is theirs. Superagent will not push it again until someone writes to it.'
+  )
+}
 
 /** Waits that are someone else's, or outside the Mac: never pushed. */
 export const NOT_OURS = new Set([
@@ -107,6 +135,8 @@ export interface StallRun {
   gaveUp: boolean
   /** Tries in a row that met the network being down (backoff step; the caps never count them). */
   netTries: number
+  /** When each revival went (the hourly cap). */
+  stamps: number[]
 }
 
 export const freshStallRun = (): StallRun => ({
@@ -115,7 +145,8 @@ export const freshStallRun = (): StallRun => ({
   lastPrint: '',
   awaiting: false,
   gaveUp: false,
-  netTries: 0
+  netTries: 0,
+  stamps: []
 })
 
 export type StallDecision =
@@ -261,6 +292,8 @@ export function stallDecision(f: StallFacts, run: StallRun): StallDecision {
   if (!why) return { act: 'none', why: 'reads as a finished answer' }
   if (!f.endedOnLimit && f.now - f.endedAt < STALL_AFTER_MS)
     return { act: 'wait', at: f.endedAt + STALL_AFTER_MS }
+  const recent = run.stamps.filter((t) => f.now - t < 3_600_000)
+  if (recent.length >= MAX_REVIVALS_PER_HOUR) return { act: 'wait', at: recent[0] + 3_600_000 }
 
   if (run.strikes >= MAX_STALL_STRIKES)
     return { act: 'stop', note: 'it kept stopping without getting anywhere after being resumed' }
@@ -290,7 +323,8 @@ export function afterTurn(run: StallRun, turn: { tools: number; reply: string })
   run.awaiting = false
 }
 
-export function noteResumed(run: StallRun): void {
+export function noteResumed(run: StallRun, now = Date.now()): void {
+  run.stamps = [...run.stamps.filter((t) => now - t < 3_600_000), now]
   run.resumes += 1
   run.awaiting = true
 }

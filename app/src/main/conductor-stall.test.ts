@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createStallWatcher, type LiveFacts } from './conductor-stall'
+import { createStallWatcher, type LiveFacts, type StallDeps } from './conductor-stall'
 
 const LIMIT = "You've hit your 5-hour limit · resets 12pm (Europe/Berlin) · out of usage credits"
 
@@ -103,7 +103,7 @@ describe('the stall watcher', () => {
     const { w, sent, gaveUp, turn } = setup()
     for (let i = 0; i < 4; i++) {
       turn(`Step ${i}. Checking the next file.`)
-      await vi.advanceTimersByTimeAsync(61_000)
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
       // Our own resume comes back as a user event marked as Superagent's.
       if (sent.length > i)
         w.onEvent('wk', { kind: 'user', text: sent[i].text, source: 'superagent' })
@@ -220,11 +220,102 @@ describe('a network outage is not a stall (2026-12-11, #243)', () => {
     const s = setup({ state: 'waiting', why: 'not finished' })
     for (let i = 0; i < 3; i++) {
       s.turn('Now running the tests.', true, 3 + i)
-      await vi.advanceTimersByTimeAsync(61_000)
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
     }
     s.turn('Now running the tests.', true, 9)
-    await vi.advanceTimersByTimeAsync(61_000)
+    await vi.advanceTimersByTimeAsync(9 * 60_000)
     expect(s.sent).toHaveLength(3)
     expect(s.gaveUp).toHaveLength(1)
+  })
+})
+
+
+describe('the watchdog (2026-12-17: agents sat in Stopped for hours)', () => {
+  const mk = (live: Partial<LiveFacts> = {}, deps: Partial<StallDeps> = {}) => {
+    const sent: { chatId: string; text: string }[] = []
+    const notes: string[] = []
+    const escalated: { id: string; note: string; last: string }[] = []
+    const base: LiveFacts = {
+      working: false, closed: false, state: 'idle', why: 'stopped on an error', needsPerson: false,
+      background: 0, keeperPending: false, keepOff: false, handMarked: false, held: false,
+      openTasks: null, limitScheduled: false, limitAsk: false
+    }
+    // 17 agents, several stopped on different errors; ids a0..a16
+    const facts = new Map<string, LiveFacts>()
+    const turns = new Map<string, { ok: boolean; reply: string; tools: number }>()
+    for (let i = 0; i < 17; i++) facts.set(`a${i}`, { ...base, ...live })
+    const w = createStallWatcher({
+      now: () => Date.now(),
+      facts: (id) => facts.get(id) ?? null,
+      lastTurn: (id) => turns.get(id) ?? null,
+      send: async (chatId, text) => {
+        sent.push({ chatId, text })
+        return { ok: true }
+      },
+      stopped: () => false,
+      isLimitText: (t) => t.startsWith("You've hit your"),
+      resumed: (id, _w, i) => notes.push(`${id}:${i.n}`),
+      escalate: (id, note, last) => escalated.push({ id, note, last }),
+      ...deps
+    })
+    return { w, sent, notes, escalated, facts, turns }
+  }
+
+  it('sweeps agents stopped hours ago on different errors, once each, and never those it must not touch', async () => {
+    const { w, sent, facts, turns } = mk()
+    turns.set('a0', { ok: false, reply: 'API Error: 500 internal server error', tools: 0 })
+    turns.set('a1', { ok: false, reply: "You've hit your 5-hour limit · resets 12pm", tools: 0 })
+    turns.set('a2', { ok: false, reply: 'API Error: Connection error. fetch failed', tools: 0 })
+    turns.set('a3', { ok: true, reply: 'Now running the tests.', tools: 4 })
+    turns.set('a4', { ok: true, reply: 'Done. Everything is merged.\n\nDONE', tools: 4 })
+    facts.set('a5', { ...facts.get('a5')!, needsPerson: true })
+    turns.set('a5', { ok: false, reply: 'API Error: 500', tools: 0 })
+    facts.set('a6', { ...facts.get('a6')!, handMarked: true })
+    turns.set('a6', { ok: false, reply: 'API Error: 500', tools: 0 })
+    facts.set('a7', { ...facts.get('a7')!, keepOff: true })
+    turns.set('a7', { ok: false, reply: 'API Error: 500', tools: 0 })
+    facts.set('a8', { ...facts.get('a8')!, working: true })
+    turns.set('a8', { ok: false, reply: 'API Error: 500', tools: 0 })
+    w.sweep([...facts.keys()])
+    await vi.advanceTimersByTimeAsync(5_000)
+    // the network outage waits on its own back-off (shared/network-failure.ts), not the 1-minute one
+    expect(sent.map((s) => s.chatId).sort()).toEqual(['a0', 'a1', 'a3'])
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(sent.map((s) => s.chatId)).toContain('a2')
+    sent.splice(0, sent.length, ...sent.slice(0, 3))
+    // a second sweep while they work again does nothing; the cooldown is the back-off
+    w.sweep([...facts.keys()])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sent.length).toBe(3)
+  })
+
+  it('backs off 1, 2, 4 min, gives up after 3 failed revivals and tells Main once with the last error', async () => {
+    const { w, sent, notes, escalated, turns } = mk()
+    turns.set('a0', { ok: false, reply: 'API Error: 500 internal server error', tools: 0 })
+    const times: number[] = []
+    const t0 = Date.now()
+    for (let i = 0; i < 12; i++) {
+      w.sweep(['a0'])
+      await vi.advanceTimersByTimeAsync(30_000)
+      if (sent.length > times.length) {
+        times.push(Date.now() - t0)
+        w.onEvent('a0', { kind: 'user', text: sent[sent.length - 1].text, source: 'superagent' })
+        w.onEvent('a0', { kind: 'tool' })
+        w.onEvent('a0', { kind: 'tool' })
+        w.onEvent('a0', { kind: 'assistant', text: `Retry ${i}: API Error: 500 internal server error` })
+        w.onEvent('a0', { kind: 'turn_end', ok: false })
+      }
+      await vi.advanceTimersByTimeAsync(60_000)
+    }
+    expect(sent).toHaveLength(3)
+    expect(notes).toEqual(['a0:1', 'a0:2', 'a0:3'])
+    expect(times[1] - times[0]).toBeGreaterThanOrEqual(90_000)
+    expect(times[2] - times[1]).toBeGreaterThanOrEqual(3 * 60_000)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    w.sweep(['a0'])
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(escalated).toHaveLength(1)
+    expect(escalated[0].last).toContain('API Error: 500')
+    expect(sent).toHaveLength(3)
   })
 })
