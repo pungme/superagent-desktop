@@ -20061,6 +20061,9 @@ button.easy-run-agent {
   width: 22px;
   height: 3px;
 }
+.cr-when .cr-todo-meter {
+  margin-right: 8px;
+}
 .cr-todo-meter.all {
   color: #2faa73;
 }

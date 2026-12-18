@@ -1845,22 +1845,22 @@ export function ConductorPanel({
                       {cleanupWord(s)}
                     </span>
                   )}
-                  {/* To-do progress: a thin bar and "2/5" in the summary line, not a pill of its own. */}
-                  {!slim && listItems.length > 0 && s.status !== 'closed' && (
-                    <span
-                      className={`cr-todo-meter${doneN === listItems.length ? ' all' : ''}`}
-                      data-testid="card-todos"
-                      title={`${doneN} of ${listItems.length} to-dos done`}
-                    >
-                      <span className="cr-bar" data-testid="card-todos-chip">
-                        <i style={{ width: `${(doneN / listItems.length) * 100}%` }} />
-                      </span>
-                      {doneN}/{listItems.length}
-                    </span>
-                  )}
                   {/* Whole parts only: one that does not fit drops out (agent-cards.css), it is
                       never cut inside "#157". */}
                   <span className="cr-when" title={meta.join(' · ')}>
+                    {/* To-do progress: a thin bar and "2/5" at the start of the meta, not a pill of its own. */}
+                    {!slim && listItems.length > 0 && s.status !== 'closed' && (
+                      <span
+                        className={`cr-todo-meter${doneN === listItems.length ? ' all' : ''}`}
+                        data-testid="card-todos"
+                        title={`${doneN} of ${listItems.length} to-dos done`}
+                      >
+                        <span className="cr-bar" data-testid="card-todos-chip">
+                          <i style={{ width: `${(doneN / listItems.length) * 100}%` }} />
+                        </span>
+                        {doneN}/{listItems.length}
+                      </span>
+                    )}
                     {meta.map((m, i) => (
                       <span key={i} className="cr-m">
                         {i ? ` · ${m}` : m}
