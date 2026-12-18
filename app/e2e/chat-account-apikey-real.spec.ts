@@ -21,7 +21,7 @@ const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.APIKEY_SHOTS
 const PROJECT = process.env.APIKEY_PROJECT ?? 'wepush'
 const REAL = process.env.ACCOUNTS_JSON
-const ADD_ROW = process.env.APIKEY_ADD_ROW === '1'
+const ADD_ROW = process.env.APIKEY_ADD_ROW !== '0'
 
 test.skip(!DATA, 'set COVE_PERF_DATA')
 

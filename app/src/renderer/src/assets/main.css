@@ -22856,3 +22856,72 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
     gap: 10px;
   }
 }
+
+/* The Account menu's "Add API key…" row and its in-place form (AccountKeyForm.tsx). */
+.easy-account-add {
+  border-top: 1px solid var(--border);
+  border-radius: 0 0 6px 6px;
+  margin-top: 2px;
+}
+.easy-account-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 9px 6px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+}
+.easy-account-key-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.easy-account-key-hint {
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+}
+.easy-account-key-input {
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-content);
+  color: var(--text-primary);
+  outline: none;
+  font-family: inherit;
+}
+.easy-account-key-input[name='key'] {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.easy-account-key-input:focus {
+  border-color: var(--accent);
+}
+.easy-account-key-error {
+  font-size: 11px;
+  color: var(--danger, #d9534f);
+  white-space: normal;
+}
+.easy-account-key-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.easy-account-key-btn {
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 6px;
+  border: none;
+  background: var(--text-primary);
+  color: var(--bg-content);
+  font-weight: 600;
+}
+.easy-account-key-btn:disabled {
+  opacity: 0.5;
+}
+.easy-account-key-btn.ghost {
+  background: none;
+  color: var(--text-secondary);
+}
+.easy-account-key-btn.ghost:hover {
+  background: var(--hover);
+}

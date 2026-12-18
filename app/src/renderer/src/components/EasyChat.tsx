@@ -4,6 +4,7 @@ import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
+import { AccountKeyForm } from './AccountKeyForm'
 import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus } from '../lib/composer-autofocus'
@@ -7404,6 +7405,12 @@ export const EasyChat = memo(function EasyChat({
   const [agentUsage, setAgentUsage] = useState<Partial<Record<AgentProvider, string>>>({})
   /** Read the accounts again: the Account menu does it as it opens, so it is never a stale list. */
   const reloadAccountsRef = useRef<() => void>(() => {})
+  /** The Account menu's own "Add API key…" form is open. */
+  const [keyFormOpen, setKeyFormOpen] = useState(false)
+  // Opened again, the menu starts on its list.
+  useEffect(() => {
+    if (controlMenu !== 'account') setKeyFormOpen(false)
+  }, [controlMenu])
   useEffect(() => {
     let alive = true
     const load = (): void => {
@@ -9335,7 +9342,7 @@ export const EasyChat = memo(function EasyChat({
             </div>
           )}
         </div>
-        {accounts.all.length > 1 && accounts.current && (
+        {(accounts.all.length > 1 || provider === 'claude') && accounts.current && (
           <div className="easy-control">
             <button
               className={`easy-control-btn ${controlMenu === 'account' ? 'open' : ''}`}
@@ -9424,6 +9431,28 @@ export const EasyChat = memo(function EasyChat({
                     </span>
                   </button>
                 ))}
+                {provider === 'claude' &&
+                  (keyFormOpen ? (
+                    <AccountKeyForm
+                      onCancel={() => setKeyFormOpen(false)}
+                      onAdded={(id) => {
+                        setKeyFormOpen(false)
+                        pickAccount(id)
+                      }}
+                    />
+                  ) : (
+                    <button
+                      className="easy-control-item easy-account-add"
+                      onClick={() => setKeyFormOpen(true)}
+                    >
+                      <span className="easy-control-item-text">
+                        <span className="easy-control-item-label">Add API key…</span>
+                        <span className="easy-control-item-hint">
+                          Run this chat on an Anthropic API key (Console credits)
+                        </span>
+                      </span>
+                    </button>
+                  ))}
               </div>
             )}
           </div>
