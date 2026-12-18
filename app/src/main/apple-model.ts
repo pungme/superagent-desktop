@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { execFileSync, spawn, type ChildProcess } from 'child_process'
 import { existsSync } from 'fs'
 import { join } from 'path'
 import { app } from 'electron'
@@ -39,7 +39,50 @@ let idleTimer: NodeJS.Timeout | null = null
 const STATUS_TTL = 10 * 60_000
 const IDLE_MS = 10 * 60_000
 
+const PCC_TEAM = 'TNNFV3EQZN'
+const PCC_ID = 'dev.superagent.app.fm'
+let localPcc: { path: string | null } | null = null
+
+/**
+ * A PCC-entitled helper installed on THIS Mac by native/install-pcc-helper.py (signed with the team's
+ * development profile, which lists the Mac): `<userData>/pcc/SuperagentFM.app`. The shipped Developer ID
+ * build has no PCC (Apple's profile for it carries none), so this is how a Mac registered on the team gets
+ * Apple's servers. Used only when its signature is valid and names our team, our identifier and the PCC
+ * entitlement: a binary dropped there by anything else is never started (it would run as Superagent's
+ * child). Checked once per run.
+ */
+function localPccHelper(): string | null {
+  if (localPcc) return localPcc.path
+  localPcc = { path: null }
+  try {
+    const bundle = join(app.getPath('userData'), 'pcc', 'SuperagentFM.app')
+    const bin = join(bundle, 'Contents', 'MacOS', 'fm')
+    if (!existsSync(bin)) return null
+    execFileSync('codesign', ['--verify', '--strict', bundle], { stdio: 'ignore', timeout: 10_000 })
+    // codesign -d writes its report to stderr.
+    const report = execFileSync('sh', ['-c', 'codesign -dv --verbose=2 "$1" 2>&1', 'sh', bundle], {
+      encoding: 'utf8',
+      timeout: 10_000
+    })
+    const ents = execFileSync('codesign', ['-d', '--entitlements', ':-', bundle], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 10_000
+    })
+    const ok =
+      report.includes(`Identifier=${PCC_ID}`) &&
+      report.includes(`TeamIdentifier=${PCC_TEAM}`) &&
+      /com\.apple\.developer\.private-cloud-compute<\/key>\s*<true\/>/.test(ents)
+    if (ok) localPcc = { path: bin }
+  } catch {
+    /* not signed as it must be: the bundled helper it is */
+  }
+  return localPcc.path
+}
+
 function helperPath(): string | null {
+  const local = localPccHelper()
+  if (local) return local
   const candidates = app.isPackaged
     ? [join(process.resourcesPath, 'fm')]
     : [join(__dirname, '../../native/fm'), join(process.cwd(), 'native/fm')]

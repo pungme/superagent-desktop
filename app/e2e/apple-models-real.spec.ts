@@ -1,6 +1,6 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 
@@ -16,6 +16,9 @@ import { tmpdir } from 'os'
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.APPLE_SHOTS
 const PROJECT = process.env.APPLE_PROJECT
+// APPLE_PCC_HELPER=<SuperagentFM.app> (native/install-pcc-helper.py's output): put into the copy's userData,
+// so the PCC row is live and the chat is answered by Apple's servers; agents.log must say model=pcc.
+const PCC_HELPER = process.env.APPLE_PCC_HELPER
 
 const FAKE = `#!${process.execPath}
 const [cmd, sub] = process.argv.slice(2)
@@ -45,6 +48,11 @@ test('real data: Apple Intelligence and Private Cloud Compute in the model menu'
   for (const f of ['cove.db', 'transcripts.sqlite'])
     execFileSync('cp', ['-c', join(DATA!, f), join(data, f)])
   if (OUT) mkdirSync(OUT, { recursive: true })
+  if (PCC_HELPER) {
+    mkdirSync(join(data, 'pcc'), { recursive: true })
+    execFileSync('ditto', [PCC_HELPER, join(data, 'pcc', 'SuperagentFM.app')])
+  }
+  const tag = PCC_HELPER ? 'pcc-' : ''
   const app = await electron.launch({
     args: [quietEntry()],
     env: {
@@ -118,7 +126,7 @@ test('real data: Apple Intelligence and Private Cloud Compute in the model menu'
       if (rows[1].available) await expect(pcc).toHaveAttribute('aria-disabled', 'false')
       else await expect(pcc).toHaveAttribute('aria-disabled', 'true')
       await page.waitForTimeout(250)
-      await shoot(`1-menu-${dark ? 'dark' : 'light'}`)
+      await shoot(`${tag}1-menu-${dark ? 'dark' : 'light'}`)
       // A click on the greyed row picks nothing.
       if (!rows[1].available) {
         await pcc.click({ force: true })
@@ -144,10 +152,10 @@ test('real data: Apple Intelligence and Private Cloud Compute in the model menu'
       .toBe(true)
     report.push(`answer visible after ${firstMs} ms: ${(await answer.innerText()).slice(0, 300).replace(/\s+/g, ' ')}`)
     await page.waitForTimeout(400)
-    await shoot('2-answer-light')
+    await shoot(`${tag}2-answer-light`)
     await theme(true)
     await page.waitForTimeout(300)
-    await shoot('2-answer-dark')
+    await shoot(`${tag}2-answer-dark`)
 
     // It remembers the conversation.
     await box.fill('Say that again in five words.')
@@ -159,7 +167,36 @@ test('real data: Apple Intelligence and Private Cloud Compute in the model menu'
       .poll(async () => (await page.locator('button.easy-stop').filter({ visible: true }).count()) === 0, { timeout: 60_000 })
       .toBe(true)
     report.push(`follow-up: ${(await page.locator('.easy-msg-assistant, .easy-assistant, [data-role="assistant"]').filter({ visible: true }).last().innerText()).slice(0, 200).replace(/\s+/g, ' ')}`)
-    await shoot('3-follow-up-dark')
+    await shoot(`${tag}3-follow-up-dark`)
+
+    if (PCC_HELPER) {
+      expect(rows[1].available, 'PCC row live with the signed helper').toBe(true)
+      await theme(false)
+      await pill.click()
+      await page.getByTestId('model-apple:pcc').click()
+      await expect(pill.locator('.easy-control-val')).toHaveText('Apple Private Cloud', { timeout: 15_000 })
+      const before = await page.locator('.easy-assistant').filter({ visible: true }).count()
+      await box.fill('Name three uses of a git worktree, one line each.')
+      const t1 = Date.now()
+      await box.press('Enter')
+      await expect
+        .poll(async () => page.locator('.easy-assistant').filter({ visible: true }).count(), { timeout: 90_000 })
+        .toBeGreaterThan(before)
+      const pccMs = Date.now() - t1
+      await expect
+        .poll(async () => (await page.locator('button.easy-stop').filter({ visible: true }).count()) === 0, { timeout: 90_000 })
+        .toBe(true)
+      const log = readFileSync(join(data, 'agents.log'), 'utf8')
+      const lines = log.split('\n').filter((l) => l.includes('apple-answer'))
+      report.push(`apple-answer lines:\n${lines.join('\n')}`)
+      expect(lines.at(-1)).toMatch(/asked=pcc model=pcc/)
+      report.push(`pcc answer visible after ${pccMs} ms: ${(await page.locator('.easy-assistant').filter({ visible: true }).last().innerText()).slice(0, 300).replace(/\s+/g, ' ')}`)
+      await page.waitForTimeout(400)
+      await shoot('pcc-4-answer-light')
+      await theme(true)
+      await page.waitForTimeout(300)
+      await shoot('pcc-4-answer-dark')
+    }
   } finally {
     if (OUT) writeFileSync(join(OUT, 'report.txt'), report.join('\n') + '\n')
     console.log(report.join('\n'))

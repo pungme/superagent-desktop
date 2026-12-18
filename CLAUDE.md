@@ -218,7 +218,13 @@ without touching PCC, so the app always asks for PCC's state now (`COVE_APPLE_PC
 that fell back to this Mac says so in the reply. Tests `shared/apple-chat.test.ts`, `main/apple/session.test.ts`;
 real data + real model `e2e/apple-models-real.spec.ts` (COVE_PERF_DATA, APPLE_SHOTS, APPLE_PROJECT). Shipped
 builds have no PCC: the Developer ID profile Apple issues for `dev.superagent.app.fm` carries no PCC entitlement
-(checked 2026-12-18), so it waits on Apple (`native/PCC.md`).
+(checked 2026-12-18), so it waits on Apple (`native/PCC.md`). **On a Mac registered on the team it works today**:
+`python3 native/install-pcc-helper.py <development .provisionprofile>` builds fm with PCC, signs it with the profile's
+Apple Development certificate and puts `SuperagentFM.app` in `<userData>/pcc/`; `localPccHelper` in apple-model.ts
+uses it instead of the bundled `fm` only when `codesign` verifies it with team TNNFV3EQZN, identifier
+`dev.superagent.app.fm` and the PCC entitlement (anything else there is never started). Then the PCC row is live.
+Checked 2026-12-18 in the app on real data: `asked=pcc model=pcc firstMs=717` in agents.log (`apple-answer` lines;
+APPLE_PCC_HELPER=<that .app> in the e2e).
 
 ## Split view (2.1)
 

@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto'
 import { appleAsk } from '../apple-model'
+import { agentLog } from '../agent-log'
 import {
   APPLE_LABEL,
   appleChatInstructions,
@@ -91,6 +92,11 @@ export function startAppleSession(opts: AgentStartOptions, host: SessionHost): v
       })
       return
     }
+    agentLog(
+      'apple-answer',
+      sessionId,
+      `asked=${kind} model=${answer.model} firstMs=${Math.round(answer.firstMs)} ms=${Math.round(answer.ms)}${answer.fallback ? ` fallback=${answer.fallback}` : ''}`
+    )
     let reply = answer.text.trim()
     if (images.length) reply += "\n\n_Apple's model in this chat reads text only: the picture was not seen._"
     if (kind === 'pcc' && answer.model === 'on-device')
