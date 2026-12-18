@@ -30,6 +30,9 @@ vi.mock('./agent-signin', () => ({ signInAgent: vi.fn() }))
 import {
   _resetAccountsForTests,
   accountEnv,
+  accountForChat,
+  keyAuthFor,
+  pickChatAccount,
   addClaudeToken,
   limitFromEvent,
   listAccounts,
@@ -151,5 +154,33 @@ describe('API-key accounts', () => {
   it('a setup-token stays a token; anything else is refused', () => {
     expect(addClaudeToken('t', TOKEN).kind).toBe('token')
     expect(() => addClaudeToken('x', 'sk-ant-nope')).toThrow(/API key/)
+  })
+  it('takes newer key kinds (sk-ant-usr-…) and runs a bearer key on ANTHROPIC_AUTH_TOKEN', async () => {
+    const usr = 'sk-ant-usr-' + 'c'.repeat(60)
+    const answers = (x: number, b: number) => async (h: Record<string, string>) => ({
+      status: h['x-api-key'] ? x : b,
+      text: '{"error":{"message":"invalid x-api-key"}}'
+    })
+    expect(await keyAuthFor(usr, answers(200, 401))).toBe('x-api-key')
+    expect(await keyAuthFor(usr, answers(401, 200))).toBe('bearer')
+    await expect(keyAuthFor(usr, answers(401, 401))).rejects.toThrow(/invalid x-api-key/)
+    const a = addClaudeToken('songpush', usr, 'bearer')
+    expect(a.kind).toBe('apikey')
+    expect(accountEnv(a.id)).toEqual({ ANTHROPIC_AUTH_TOKEN: usr })
+    const env = withAccountEnv({ ANTHROPIC_API_KEY: 'old', CLAUDE_CODE_OAUTH_TOKEN: 'x' }, accountEnv(a.id))
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
+  })
+})
+
+describe('a pick by hand', () => {
+  it('stays on a full account even when another has room on credits', () => {
+    const admin = addClaudeToken('admin@', TOKEN)
+    const spare = addClaudeToken('spare', TOKEN)
+    recordUsage(admin.id, { windows: [full], at: Date.now() })
+    recordUsage(spare.id, { windows: [full], at: Date.now(), credits: true })
+    expect(accountForChat('claude', 'chat-1').id).not.toBe(admin.id)
+    pickChatAccount('chat-1', admin.id)
+    expect(accountForChat('claude', 'chat-1').id).toBe(admin.id)
   })
 })

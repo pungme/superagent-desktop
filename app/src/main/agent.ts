@@ -47,6 +47,8 @@ import {
   recordUsage,
   reportLimit,
   listAccounts,
+  pickedByHand,
+  limitMarked,
   credentialsWorkAgain,
   moveAfterAuthFailure,
   onAuthRestored,
@@ -996,12 +998,19 @@ function canResume(chatId: string | undefined): boolean {
 /** The account a session runs on, when it is known to be out of allowance now. */
 function limitedAccountOf(
   s: AgentSession
-): { id: string; name: string; limitedUntil: number; refused: boolean } | null {
+): { id: string; name: string; limitedUntil: number; refused: boolean; marked: boolean } | null {
   if (!s.accountId || !s.provider || !s.chatId) return null
   try {
     const a = listAccounts(s.provider).find((x) => x.id === s.accountId)
     return a?.limitedUntil
-      ? { id: a.id, name: a.name, limitedUntil: a.limitedUntil, refused: !!a.blockedReason }
+      ? {
+          id: a.id,
+          name: a.name,
+          limitedUntil: a.limitedUntil,
+          refused: !!a.blockedReason,
+          // The CLI itself said it is out (not only the usage numbers).
+          marked: limitMarked(a.id)
+        }
       : null
   } catch {
     return null
@@ -1483,10 +1492,13 @@ export function sendToAgent(
   // usual limit, and a turn that runs on credits clears the hold. Superagent's own carry-ons and
   // nudges still wait for the reset, so nothing loops.
   const personTyped = !origin.source && !origin.via && !origin.silent
-  const blocked =
-    outAcct && personTyped && !outAcct.refused && !otherAccountCanTake(session, outAcct.id)
-      ? null
-      : outAcct
+  // An account picked by hand is tried too: the pick is the person's say-so.
+  const tryIt =
+    !!outAcct &&
+    !outAcct.refused &&
+    ((!!session.chatId && pickedByHand(session.chatId) && !outAcct.marked) ||
+      (personTyped && !otherAccountCanTake(session, outAcct.id)))
+  const blocked = tryIt ? null : outAcct
   if (outAcct && !blocked)
     agentLog('limit-try-anyway', id, `chat=${session.chatId} account=${outAcct.name}`)
   // Read before this message marks the turn as running.

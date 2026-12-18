@@ -121,6 +121,11 @@ interface StoredAccount {
   addedAt?: number
   /** base64 of the safeStorage-encrypted token or API key (Claude). */
   token?: string
+  /**
+   * How an 'apikey' account's key is sent: 'x-api-key' (ANTHROPIC_API_KEY, the Console's
+   * sk-ant-api03-…) or 'bearer' (ANTHROPIC_AUTH_TOKEN), as Anthropic accepted it when added.
+   */
+  keyAuth?: 'x-api-key' | 'bearer'
   /** CODEX_HOME folder (Codex). */
   home?: string
   /** CLAUDE_CONFIG_DIR folder (Claude, signed in fully). */
@@ -544,7 +549,17 @@ export function accountForChat(
   // it has allowance, until Main itself moves (announceMainMoved drops the pick). It beats
   // following Main: otherwise Main's move of an agent was undone at its next start whenever
   // Main's own account still had room.
-  if (pinned && chatId && f.picked[chatId] && !pinned.limitedUntil) return pinned
+  // A pick by hand wins over the usage numbers (2026-12-18: with one account on credits, every
+  // pick of a full one snapped back to it); only the CLI's own refusal since the pick (a mark;
+  // picking clears it) makes it give way.
+  if (
+    pinned &&
+    chatId &&
+    f.picked[chatId] &&
+    !pinned.needsAuth &&
+    !((f.limits[pinned.id] ?? 0) > Date.now())
+  )
+    return pinned
   const followed = chatId ? followedAccount(provider, chatId) : null
   if (followed) return followed
   // Moved there because the account before ran out: it stays while it has room. The
@@ -635,6 +650,16 @@ export function pinChatAccount(chatId: string, accountId: string): void {
   if (was !== accountId) announceMainMoved(chatId, accountId)
 }
 
+/** Whether the CLI itself reported this account out (a mark that has not passed). */
+export function limitMarked(accountId: string): boolean {
+  return (load().limits[accountId] ?? 0) > Date.now()
+}
+
+/** Whether this chat's account was picked by hand (or by conductor_set_account) and not moved since. */
+export function pickedByHand(chatId: string): boolean {
+  return !!load().picked[chatId]
+}
+
 /** The user picked this chat's account: it stays there until they pick another or it runs out. */
 export function pickChatAccount(chatId: string, accountId: string): void {
   const f = load()
@@ -658,7 +683,8 @@ export function accountEnv(accountId: string): Record<string, string> {
   }
   if (stored.kind === 'apikey' && stored.token) {
     const k = decrypt(stored.token)
-    return k ? { ANTHROPIC_API_KEY: k } : {}
+    if (!k) return {}
+    return stored.keyAuth === 'bearer' ? { ANTHROPIC_AUTH_TOKEN: k } : { ANTHROPIC_API_KEY: k }
   }
   if (stored.kind === 'home' && stored.home) {
     linkCodexHome(stored.home)
@@ -689,6 +715,10 @@ export function withAccountEnv(
   // taken first (ANTHROPIC_AUTH_TOKEN) or muddle which account pays.
   if (extra.ANTHROPIC_API_KEY) {
     delete env.ANTHROPIC_AUTH_TOKEN
+    delete env.CLAUDE_CODE_OAUTH_TOKEN
+  }
+  if (extra.ANTHROPIC_AUTH_TOKEN) {
+    delete env.ANTHROPIC_API_KEY
     delete env.CLAUDE_CODE_OAUTH_TOKEN
   }
   return env
@@ -1400,16 +1430,23 @@ export function epochMs(value: unknown): number | null {
 // --- adding accounts ------------------------------------------------------------
 
 export const CLAUDE_TOKEN_RE = /^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/
-/** An Anthropic Console API key. */
-export const CLAUDE_API_KEY_RE = /^sk-ant-api\d{2}-[A-Za-z0-9_-]{20,}$/
+/**
+ * An Anthropic key that is not a setup-token: the Console's sk-ant-api03-…, and newer kinds
+ * (sk-ant-usr-…, 2026-12-18: refused by the first version of this, "still not working").
+ */
+export const CLAUDE_API_KEY_RE = /^sk-ant-(?!oat)[a-z]+\d*-[A-Za-z0-9_-]{20,}$/
 
 /** A `claude setup-token` token, or an Anthropic API key (billed to its Console credits). */
-export function addClaudeToken(name: string, token: string): Account {
+export function addClaudeToken(
+  name: string,
+  token: string,
+  keyAuth: 'x-api-key' | 'bearer' = 'x-api-key'
+): Account {
   const clean = token.trim()
   const apiKey = CLAUDE_API_KEY_RE.test(clean)
   if (!apiKey && !CLAUDE_TOKEN_RE.test(clean))
     throw new Error(
-      'That does not look like a token from `claude setup-token` (sk-ant-oat01-…) or an API key (sk-ant-api03-…).'
+      'That does not look like a Claude key: an API key starts with sk-ant- (sk-ant-api03-…, sk-ant-usr-…), a `claude setup-token` token with sk-ant-oat01-.'
     )
   const id = `claude:${randomUUID()}`
   const addedAt = Date.now()
@@ -1419,10 +1456,45 @@ export function addClaudeToken(name: string, token: string): Account {
     name: name.trim() || (apiKey ? 'API key' : 'Claude account'),
     kind: apiKey ? 'apikey' : 'token',
     addedAt,
-    token: encrypt(clean)
+    token: encrypt(clean),
+    ...(apiKey ? { keyAuth } : {})
   })
   save()
   return listAccounts('claude').find((a) => a.id === id)!
+}
+
+/**
+ * How Anthropic takes this key, asked once with a call that runs no model (GET /v1/models):
+ * as x-api-key, else as a bearer token. Refused both ways: the key is not added, with Anthropic's
+ * words. No answer at all (offline): x-api-key, the Console's way.
+ */
+export async function keyAuthFor(
+  key: string,
+  get: (headers: Record<string, string>) => Promise<{ status: number; text: string }> = async (
+    headers
+  ) => {
+    const res = await fetch('https://api.anthropic.com/v1/models?limit=1', {
+      headers: { 'anthropic-version': '2023-06-01', ...headers },
+      signal: AbortSignal.timeout(10_000)
+    })
+    return { status: res.status, text: await res.text().catch(() => '') }
+  }
+): Promise<'x-api-key' | 'bearer'> {
+  let said = ''
+  for (const [how, headers] of [
+    ['x-api-key', { 'x-api-key': key }],
+    ['bearer', { Authorization: `Bearer ${key}` }]
+  ] as const) {
+    try {
+      const r = await get(headers)
+      if (r.status < 400 || r.status === 429) return how
+      if (r.status !== 401 && r.status !== 403) return how
+      said ||= (/"message"\s*:\s*"([^"]+)"/.exec(r.text)?.[1] ?? `HTTP ${r.status}`)
+    } catch {
+      return 'x-api-key'
+    }
+  }
+  throw new Error(`Anthropic refused this key: ${said}`)
 }
 
 function codexHomeRoot(): string {
@@ -2371,9 +2443,11 @@ export function registerAccountsIpc(): void {
   })
   // Settings opening: read the allowances, then the list says what they are.
   ipcMain.handle('accounts:refresh-usage', (_e, force?: boolean) => refreshUsage(force === true))
-  ipcMain.handle('accounts:add-claude', (_e, name: string, token: string) =>
-    addClaudeToken(name, token)
-  )
+  ipcMain.handle('accounts:add-claude', async (_e, name: string, token: string) => {
+    const clean = (token ?? '').trim()
+    if (!CLAUDE_API_KEY_RE.test(clean)) return addClaudeToken(name, clean)
+    return addClaudeToken(name, clean, await keyAuthFor(clean))
+  })
   ipcMain.handle('accounts:add-codex', (_e, name: string) => addCodexAccount(name))
   // Another Claude account, signed in fully in Superagent's sign-in window; or
   // a token account of the same person signed in fully (`replaces`).

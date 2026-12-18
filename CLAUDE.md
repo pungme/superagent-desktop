@@ -881,7 +881,11 @@ words in `shared/project-look.ts`, Electron wiring in `main/project-look-ipc.ts`
   (never a `blocked` one). The person's own message (no `source`, `via` or `silent`) to an account held as out, with no
   other account to move to, is sent anyway (`limit-try-anyway` in agents.log); a refusal comes back as the usual limit.
   An `sk-ant-api…` key pasted where a setup-token goes is kind `apikey` (`ANTHROPIC_API_KEY`; `withAccountEnv` drops
-  `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` for it). Tests `main/accounts-credits.test.ts`.
+  `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` for it). Any non-oat `sk-ant-…` key is accepted (`sk-ant-usr-…` was
+  refused in 2.1.27); `keyAuthFor` asks GET /v1/models once at add time, x-api-key then bearer (`keyAuth: 'bearer'` runs on
+  ANTHROPIC_AUTH_TOKEN). **A hand pick beats the usage numbers** (`accountForChat`: only a CLI mark since the pick makes it
+  give way; 2.1.27 snapped every pick back to the one account on credits), and the pre-send hold tries a hand-picked
+  account (`pickedByHand`, `limitMarked` in agent.ts). Tests `main/accounts-credits.test.ts`.
 - **A sign-in that expired** (2026-12-03: "Failed to authenticate: this login reached its time limit
   and cannot be renewed…", then "ended the turn without a response", then silence). `shared/auth-expired.ts`
   is the detector (`authFailureIn`, behind `authFailureFrom`: failed to authenticate, time limit / cannot be

@@ -890,7 +890,7 @@ function AgentsPanel({
                 {p === 'claude' && byToken && (
                   <input
                     className="settings-accounts-input"
-                    placeholder="sk-ant-api03-… or sk-ant-oat01-…"
+                    placeholder="sk-ant-… key or sk-ant-oat01-… token"
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
                     spellCheck={false}
