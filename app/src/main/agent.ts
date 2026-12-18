@@ -74,7 +74,12 @@ import {
   cachedAgyModelIds,
   noteAgyDefaultModel
 } from './antigravity/exec'
-import { agyFallback, agyQuotaPool, MAX_AGY_FALLBACK_HOPS } from '../shared/agy-fallback'
+import {
+  agyFallback,
+  agyQuotaPool,
+  earliestAgyPoolReset,
+  MAX_AGY_FALLBACK_HOPS
+} from '../shared/agy-fallback'
 import { recapFrom, type RecapItem } from '../shared/recap'
 import type {
   AgentBackend,
@@ -146,6 +151,8 @@ interface AgentSession {
   /** The account this run is on (its CLAUDE_CONFIG_DIR / token / CODEX_HOME). */
   accountId?: string
   provider?: AgentProvider
+  /** The model this process is actually running (updated from `system/init`). */
+  runningModel?: string
 }
 
 const sessions = new Map<string, AgentSession>()
@@ -513,7 +520,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         workspaceId: opts.workspaceId,
         opts,
         accountId: account.id,
-        provider
+        provider,
+        ...(runningModel ? { runningModel } : {})
       })
       agentBus.emit('started', meta)
       agentLog(
@@ -586,6 +594,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // Which model this session really runs (Default resolves to one here).
       if (event?.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') {
         runningModel = event.model
+        if (session) session.runningModel = event.model
         if (provider === 'antigravity' && !opts.model && !event.model_fallback)
           noteAgyDefaultModel(event.model)
       }
@@ -663,6 +672,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             const until = agyUntil ?? markModelLimited(`agy:${agyQuotaPool(agyFrom)}`, out.until)
             const fromLabel = agyModelLabel(agyFrom)
             const toLabel = agyModelLabel(agyTo)
+            const cutCarry = limitCarryOn(sessions.get(id)?.lastSend, canResume(opts.chatId))
             broadcastToWindows('accounts:model-limit', {
               chatId: opts.chatId,
               model: agyFrom,
@@ -670,7 +680,8 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
               until,
               modelLabel: fromLabel,
               fallbackLabel: toLabel,
-              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {})
+              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {}),
+              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet } : null
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -684,12 +695,14 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             // (runModelFor starts chats on the next one down meanwhile) and
             // have the window restart this one on it and send again.
             const until = markModelLimited(out.model, out.until)
+            const cutCarry = limitCarryOn(sessions.get(id)?.lastSend, canResume(opts.chatId))
             broadcastToWindows('accounts:model-limit', {
               chatId: opts.chatId,
               model: out.model,
               fallback,
               until,
-              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {})
+              ...(sessions.get(id)?.lastSend?.text ? { again: sessions.get(id)!.lastSend!.text } : {}),
+              carryOn: cutCarry ? { text: cutCarry.text, quiet: cutCarry.quiet } : null
             })
             agentBus.emit('model-fallback', {
               ...meta,
@@ -700,13 +713,28 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             carryOnAfterLimit(id, opts.chatId, null)
           } else {
             agyFallbackTried.delete(opts.chatId)
+            const agyAllOutUntil =
+              provider === 'antigravity' && agyFrom
+                ? earliestAgyPoolReset(
+                    new Set([agyQuotaPool(agyFrom), ...cachedAgyModelIds().map(agyQuotaPool)]),
+                    agyPoolLimitedUntil
+                  )
+                : null
             carryOnAfterLimit(
               id,
               opts.chatId,
-              reportLimit(opts.chatId, provider, account.id, out.until, out.window, sessions.get(id)?.lastSend?.text, {
-                again: sessions.get(id)?.lastSend,
-                resumable: canResume(opts.chatId)
-              })
+              reportLimit(
+                opts.chatId,
+                provider,
+                account.id,
+                agyAllOutUntil ?? out.until,
+                out.window,
+                sessions.get(id)?.lastSend?.text,
+                {
+                  again: sessions.get(id)?.lastSend,
+                  resumable: canResume(opts.chatId)
+                }
+              )
             )
           }
         }
@@ -1420,12 +1448,26 @@ export function sendToAgent(
   const blocked = limitedAccountOf(session)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn
+  // An idle Antigravity session whose current model's quota pool is already
+  // known to be exhausted (from another chat or live `/usage`) routes to an
+  // available pool before sending, avoiding a doomed roundtrip.
+  const agyPreLimit =
+    !blocked && !turnRunning && session.provider === 'antigravity' && session.chatId
+      ? (() => {
+          const cur = session.runningModel ?? agyDefaultModel() ?? cachedAgyModelIds()[0] ?? null
+          if (!cur) return null
+          const pool = agyQuotaPool(cur)
+          const until = agyPoolLimitedUntil(pool)
+          return until ? { cur, pool, until } : null
+        })()
+      : null
+  const skipWrite = !!blocked || !!agyPreLimit
   const held = heldSends.get(id)
   // A routine agent-event notice to a Conductor's Main folds with the ones next to it.
   const foldNotice =
     origin.source === 'superagent' && !origin.standalone && isFoldableNotice(text) && isMainChat(session.chatId)
   const heldWins = windowsFor(!!held && held.notices)
-  const action = blocked
+  const action = skipWrite
     ? 'write-now'
     : decideFold({
         // A choice answer, a Conductor notice and a bare /compact each stand alone.
@@ -1445,7 +1487,7 @@ export function sendToAgent(
           midTurn: prior.midTurn
         }
       : { text, images, midTurn: turnRunning }
-  if (!blocked) session.inTurn = true
+  if (!skipWrite) session.inTurn = true
   const origText = text
   // One id for the durable event, its saved thumbnails, and the live renderer
   // notification. Previously the live path had no id at all, so an image sent
@@ -1485,6 +1527,59 @@ export function sendToAgent(
     })
     carryOnAfterLimit(id, session.chatId, notice, true)
     // Held until a reset: nothing is running, so nothing should look busy.
+    if (!notice.switchedTo && !notice.switchedToAgent)
+      agentBus.emit('held', { chatId: session.chatId, workspaceId: session.workspaceId })
+    return true
+  }
+  if (agyPreLimit && session.chatId) {
+    const lineUp = cachedAgyModelIds()
+    const agyTo = agyFallback(
+      agyPreLimit.cur,
+      lineUp,
+      (pool) => pool === agyPreLimit.pool || !!agyPoolLimitedUntil(pool)
+    )
+    if (agyTo) {
+      const fromLabel = agyModelLabel(agyPreLimit.cur)
+      const toLabel = agyModelLabel(agyTo)
+      agentLog(
+        'limit-before-send',
+        id,
+        `chat=${session.chatId} provider=antigravity model=${agyPreLimit.cur} fallback=${agyTo}`
+      )
+      broadcastToWindows('accounts:model-limit', {
+        chatId: session.chatId,
+        model: agyPreLimit.cur,
+        fallback: agyTo,
+        until: agyPreLimit.until,
+        modelLabel: fromLabel,
+        fallbackLabel: toLabel,
+        again: text,
+        carryOn: null
+      })
+      agentBus.emit('model-fallback', {
+        id,
+        chatId: session.chatId,
+        workspaceId: session.workspaceId,
+        original: agyPreLimit.cur,
+        fallback: agyTo,
+        trigger: 'usage_limit'
+      })
+      carryOnAfterLimit(id, session.chatId, null, true, { from: fromLabel, to: toLabel })
+      return true
+    }
+    const allPools = new Set([agyPreLimit.pool, ...lineUp.map(agyQuotaPool)])
+    const until = earliestAgyPoolReset(allPools, agyPoolLimitedUntil) ?? agyPreLimit.until
+    agentLog('limit-before-send', id, `chat=${session.chatId} provider=antigravity pools=all-out`)
+    const notice = reportLimit(
+      session.chatId,
+      'antigravity',
+      session.accountId!,
+      until,
+      null,
+      text,
+      { again: { text, images }, resumable: false }
+    )
+    carryOnAfterLimit(id, session.chatId, notice, true)
     if (!notice.switchedTo && !notice.switchedToAgent)
       agentBus.emit('held', { chatId: session.chatId, workspaceId: session.workspaceId })
     return true

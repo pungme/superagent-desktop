@@ -4,8 +4,12 @@ import {
   agyQuotaPool,
   agyFallback,
   agyRunModel,
-  agyModelShift
+  agyModelShift,
+  earliestAgyPoolReset,
+  modelLimitResend,
+  resultErrorHandling
 } from './agy-fallback'
+import { formatReset, LIMIT_CARRY_ON } from './account-limits'
 
 // Real line-up returned by `agy models`: Gemini + Orchestrator share the `gemini`
 // quota pool; Claude + GPT share the `3p` quota pool.
@@ -107,5 +111,129 @@ describe('Antigravity model fallback', () => {
       picked: 'Default',
       running: 'Claude Opus 5.5 (High)'
     })
+  })
+
+  it('picks the earliest reset across exhausted Antigravity pools', () => {
+    const now = Date.now()
+    const resets = new Map<string, number>([
+      ['gemini', now + 3_600_000],
+      ['3p', now + 5 * 86_400_000]
+    ])
+    expect(earliestAgyPoolReset(['3p', 'gemini', '3p'], (p) => resets.get(p) ?? null)).toBe(
+      now + 3_600_000
+    )
+    expect(earliestAgyPoolReset(['gemini', '3p'], () => null)).toBeNull()
+  })
+
+  it('continues mid-turn quota cuts with LIMIT_CARRY_ON instead of replaying completed tool work', () => {
+    const initialPrompt = {
+      text: 'Refactor auth.ts, run tests, and commit',
+      images: [{ mediaType: 'image/png', data: 'abc' }],
+      replyTo: undefined
+    }
+    // Mid-turn (tools/text already ran) on a resumable chat -> sends quiet carry-on, NOT full prompt.
+    expect(
+      modelLimitResend({
+        midTurn: true,
+        resumable: true,
+        awaitsPerson: false,
+        inFlight: initialPrompt,
+        carryOn: { text: LIMIT_CARRY_ON, quiet: true },
+        again: initialPrompt.text
+      })
+    ).toEqual({ text: LIMIT_CARRY_ON, images: [], replyTo: undefined })
+
+    // Mid-turn while awaiting the person's answer -> never auto-answers its own question.
+    expect(
+      modelLimitResend({
+        midTurn: true,
+        resumable: true,
+        awaitsPerson: true,
+        inFlight: initialPrompt,
+        carryOn: { text: LIMIT_CARRY_ON, quiet: true },
+        again: initialPrompt.text
+      })
+    ).toBeNull()
+
+    // Fresh turn (nothing ran yet) or pre-send switch -> preserves exact initial message + attachments.
+    expect(
+      modelLimitResend({
+        midTurn: false,
+        resumable: true,
+        awaitsPerson: false,
+        inFlight: initialPrompt,
+        carryOn: null,
+        again: initialPrompt.text
+      })
+    ).toEqual(initialPrompt)
+
+    // Message from phone / Conductor (no window inFlight) -> falls back to carryOn or again.
+    expect(
+      modelLimitResend({
+        midTurn: false,
+        resumable: true,
+        awaitsPerson: false,
+        inFlight: null,
+        carryOn: { text: LIMIT_CARRY_ON, quiet: true },
+        again: 'from phone'
+      })
+    ).toEqual({ text: LIMIT_CARRY_ON, images: [], replyTo: undefined })
+    expect(
+      modelLimitResend({
+        midTurn: false,
+        resumable: true,
+        awaitsPerson: false,
+        inFlight: null,
+        carryOn: null,
+        again: 'from phone pre-send'
+      })
+    ).toEqual({ text: 'from phone pre-send', images: [], replyTo: undefined })
+  })
+
+  it('suppresses quota/auth error_during_execution results before auto-retrying "continue"', () => {
+    // Antigravity emits quota limits with subtype error_during_execution: must NOT send "continue".
+    expect(
+      resultErrorHandling({
+        limitPending: true,
+        authPending: false,
+        emptyTurn: false,
+        sub: 'error_during_execution',
+        retriedEmptyTurn: false,
+        hasInFlight: true,
+        hasAgent: true
+      })
+    ).toBe('suppress-limit')
+
+    expect(
+      resultErrorHandling({
+        limitPending: false,
+        authPending: true,
+        emptyTurn: false,
+        sub: 'error_during_execution',
+        retriedEmptyTurn: false,
+        hasInFlight: true,
+        hasAgent: true
+      })
+    ).toBe('suppress-auth')
+
+    // Ordinary transient error_during_execution without pending limit/auth still auto-retries.
+    expect(
+      resultErrorHandling({
+        limitPending: false,
+        authPending: false,
+        emptyTurn: false,
+        sub: 'error_during_execution',
+        retriedEmptyTurn: false,
+        hasInFlight: true,
+        hasAgent: true
+      })
+    ).toBe('retry-continue')
+  })
+
+  it('formats multi-day Antigravity resets with both date and time', () => {
+    const now = Date.UTC(2026, 11, 18, 6, 0, 0)
+    const sixDaysLater = now + 141 * 3_600_000
+    const formatted = formatReset(sixDaysLater, now, 'UTC')
+    expect(formatted).toMatch(/^Dec 24,/)
   })
 })

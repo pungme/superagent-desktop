@@ -140,6 +140,7 @@ vi.mock('../accounts', () => ({
 
 const { startAntigravitySession, buildAgyArgs, withBriefing, agyStartupReason } =
   await import('./session')
+const { _resetAgyModelsForTests } = await import('./exec')
 const { noteHookCall } = await import('./approvals')
 import type { AgentBackend, AgentStartOptions } from '../agent-backend'
 
@@ -576,6 +577,30 @@ describe('a failed start', () => {
       expect(valueAfter(args, '--conversation')).toBe('conv-keep-context')
       run.backend.kill()
       await until('fallback exit', () => !!run.exited)
+    } finally {
+      limitedPools.delete('gemini')
+    }
+  })
+
+  it('on cold start with an empty model cache and a persisted limited pool, waits for agy models and spawns directly on the fallback pool', async () => {
+    _resetAgyModelsForTests()
+    writeFileSync(argvLog, '')
+    limitedPools.add('gemini')
+    try {
+      const run = start({ resumeSessionId: 'conv-cold-start' })
+      // A message sent while waiting briefly on `agy models` is queued and delivered once spawned.
+      run.backend.send('cold-start-hello', [], [])
+      await until('cold-start reply', () => results(run).length > 0, 7000)
+      const [init] = inits(run)
+      expect(init.model).toBe('claude-opus-5-5-high')
+      expect(init.model_fallback).toBe(true)
+      const allLaunches = launches()
+      expect(allLaunches).toHaveLength(1)
+      expect(valueAfter(allLaunches[0], '--model')).toBe('claude-opus-5-5-high')
+      expect(valueAfter(allLaunches[0], '--conversation')).toBe('conv-cold-start')
+      expect(JSON.stringify(run.events)).toContain('cold-start-hello')
+      run.backend.kill()
+      await until('cold-start exit', () => !!run.exited)
     } finally {
       limitedPools.delete('gemini')
     }

@@ -17,7 +17,7 @@ import { findAgy } from '../claude-cli'
 import { clearTurn } from '../guardrail'
 import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
 import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
-import { agyRunModel } from '../../shared/agy-fallback'
+import { agyQuotaPool, agyRunModel } from '../../shared/agy-fallback'
 import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
 import { modelBelongsTo } from '../../shared/agent-provider'
 import {
@@ -247,6 +247,9 @@ export function startAntigravitySession(
   let interrupting = false
   /** Messages that arrived while the process was being interrupted. */
   let afterInterrupt: string[] = []
+  /** Cold start waiting briefly on `agy models` so a persisted limited pool spawns on its fallback. */
+  let pendingSpawn = false
+  let beforeSpawn: string[] = []
   /** The fall-back from a lost conversation to a fresh one happens at most once. */
   let triedFresh = false
   let exited = false
@@ -273,6 +276,42 @@ export function startAntigravitySession(
 
   /** Start a process on `resume`, or on a new conversation when there is none. */
   const spawnProc = (resume: string | null): void => {
+    // Asked alongside the process's own start-up, so it is usually in by init.
+    const modelsReady = agyModels().catch(() => [])
+    const picked = opts.model && modelBelongsTo(opts.model, 'antigravity') ? opts.model : undefined
+    const knownDefault = agyDefaultModel()
+    // Cold start with a persisted limited pool before `agy models` has populated
+    // the cache: wait briefly for the line-up so the first spawn launches on the
+    // fallback pool instead of burning a doomed turn on the exhausted one.
+    const coldLimited =
+      cachedAgyModelIds().length === 0 &&
+      (picked
+        ? !!agyPoolLimitedUntil(agyQuotaPool(picked))
+        : knownDefault
+          ? !!agyPoolLimitedUntil(agyQuotaPool(knownDefault))
+          : !!(agyPoolLimitedUntil('gemini') || agyPoolLimitedUntil('3p')))
+    if (coldLimited) {
+      pendingSpawn = true
+      void Promise.race([
+        modelsReady,
+        new Promise<never[]>((r) => setTimeout(() => r([]), MODELS_GRACE_MS))
+      ]).then(() => {
+        pendingSpawn = false
+        if (ended) {
+          beforeSpawn = []
+          return
+        }
+        launchProc(resume, modelsReady)
+        const queued = beforeSpawn
+        beforeSpawn = []
+        for (const text of queued) deliver(text)
+      })
+      return
+    }
+    launchProc(resume, modelsReady)
+  }
+
+  const launchProc = (resume: string | null, modelsReady: Promise<{ id: string; label: string; hint: string }[]>): void => {
     let sidecar: string | undefined
     try {
       mkdirSync(pastedImagesDir(), { recursive: true })
@@ -289,9 +328,6 @@ export function startAntigravitySession(
       // No tools is a worse chat, not a dead one.
       console.error('[antigravity] could not write the session folder:', (err as Error).message)
     }
-
-    // Asked alongside the process's own start-up, so it is usually in by init.
-    const modelsReady = agyModels().catch(() => [])
 
     const hooked = !!sidecar && !!getHookUrl()
     // A model whose quota pool is out starts on the next pool that is not (agy-fallback.ts).
@@ -615,8 +651,9 @@ export function startAntigravitySession(
     send(text) {
       if (ended) return false
       if (!text) return true
-      // The process is on its way out; this goes to the one that replaces it.
+      // The process is on its way out (or waiting briefly on the model list); queue for it.
       if (interrupting) afterInterrupt.push(text)
+      else if (pendingSpawn) beforeSpawn.push(text)
       else deliver(text)
       return true
     },

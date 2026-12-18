@@ -1495,6 +1495,8 @@ export interface CoveApi {
       fallbackLabel?: string
       /** What the turn was given, when it did not come from this window's composer. */
       again?: string
+      /** Quiet carry-on for a resumed conversation cut off mid-turn, or null when undelivered. */
+      carryOn?: { text: string; quiet: boolean } | null
     }) => void
   ) => () => void
   onBrowsersSigningIn: (

@@ -27,7 +27,7 @@ import {
 } from '../../../shared/subagent-activity'
 import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
-import { allOutText, switchNote } from '../../../shared/account-limits'
+import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
@@ -76,7 +76,7 @@ import {
   modelShift,
   prettyModel
 } from '../../../shared/model-fallback'
-import { agyModelShift } from '../../../shared/agy-fallback'
+import { agyModelShift, modelLimitResend, resultErrorHandling } from '../../../shared/agy-fallback'
 import { ProviderLogo } from './ProviderLogo'
 import { withoutAgentNudge } from '../../../shared/agent-nudge'
 import { TasksPanel } from './TasksPanel'
@@ -5343,11 +5343,30 @@ export const EasyChat = memo(function EasyChat({
         }
         const sub = event.subtype as string | undefined
         const agentId = agentIdRef.current
-        // Nothing at all came back — no text, no tools, no error detail. Send the
-        // message again once rather than making the user do it; only when the turn
-        // was completely empty, so a partially-completed turn is never repeated.
+        // Pending limit/auth handoffs MUST be checked before any auto-retry so a
+        // quota-limited turn (which Antigravity reports as error_during_execution)
+        // never sends a spurious "continue" onto the dying exhausted process.
         const emptyTurn = !streamedThisTurnRef.current && !event.is_error
-        if (emptyTurn && !retriedEmptyTurnRef.current && inFlightSendRef.current && agentId) {
+        const action = resultErrorHandling({
+          limitPending: limitPendingRef.current,
+          authPending: authPendingRef.current,
+          emptyTurn,
+          sub,
+          retriedEmptyTurn: retriedEmptyTurnRef.current,
+          hasInFlight: !!inFlightSendRef.current,
+          hasAgent: !!agentId
+        })
+        if (action === 'suppress-limit') {
+          limitPendingRef.current = false
+          streamedThisTurnRef.current = false
+          return
+        }
+        if (action === 'suppress-auth') {
+          authPendingRef.current = false
+          streamedThisTurnRef.current = false
+          return
+        }
+        if (action === 'retry-empty' && inFlightSendRef.current && agentId) {
           const again = inFlightSendRef.current
           retriedEmptyTurnRef.current = true
           window.cove.agentSend(agentId, again.text, again.images, again.replyTo)
@@ -5355,30 +5374,11 @@ export const EasyChat = memo(function EasyChat({
           setThinking(true)
           return
         }
-        // A turn that errored mid-tool (stop_reason=tool_use, no result) is a
-        // transient CLI hiccup — it shows up more when two sessions in one folder
-        // run at once. "continue" recovers it, so do that once automatically
-        // instead of dropping a jargon-filled error on the user; if it happens
-        // again this turn, fall through and actually say something.
-        if (sub === 'error_during_execution' && !retriedEmptyTurnRef.current && agentId) {
+        if (action === 'retry-continue' && agentId) {
           retriedEmptyTurnRef.current = true
           window.cove.agentSend(agentId, 'continue', [])
           setGenerating(true)
           setThinking(true)
-          return
-        }
-        // Out of allowance: the limit card says so and offers the switch; the
-        // generic ⚠ note would only repeat it.
-        if (limitPendingRef.current) {
-          limitPendingRef.current = false
-          streamedThisTurnRef.current = false
-          return
-        }
-        // The account's sign-in was refused: main moves the chat, sends it again or puts the
-        // Sign in card up. The CLI's raw "Failed to authenticate…" is never the answer.
-        if (authPendingRef.current) {
-          authPendingRef.current = false
-          streamedThisTurnRef.current = false
           return
         }
         if (isError || !streamedThisTurnRef.current) {
@@ -7528,7 +7528,11 @@ export const EasyChat = memo(function EasyChat({
     return window.cove.onModelLimit?.((n) => {
       if (n.chatId !== chatId) return
       limitPendingRef.current = true
-      const at = new Date(n.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      // Capture synchronously before the failed `result` event clears it: when
+      // tools or text already ran, the resumed fallback session gets a carry-on
+      // instead of replaying the full initial prompt.
+      const midTurn = streamedThisTurnRef.current
+      const at = formatReset(n.until)
       setItems((prev) => [
         ...prev,
         {
@@ -7546,9 +7550,14 @@ export const EasyChat = memo(function EasyChat({
       // switch of account, minus the pin.
       setTimeout(() => {
         limitPendingRef.current = false
-        const again =
-          inFlightSendRef.current ??
-          (n.again ? { text: n.again, images: [], replyTo: undefined } : null)
+        const again = modelLimitResend({
+          midTurn,
+          resumable: !!resumeIdRef.current,
+          awaitsPerson: awaitsPersonNow(),
+          inFlight: inFlightSendRef.current,
+          carryOn: n.carryOn,
+          again: n.again
+        })
         if (again) {
           pendingSendsRef.current.push({
             text: again.text,

@@ -219,6 +219,13 @@ export function agyDefaultModel(): string | undefined {
 }
 let inflight: Promise<AgyModel[]> | null = null
 
+/** Clear the cached model list and default model between unit tests. */
+export function _resetAgyModelsForTests(): void {
+  cachedModels = null
+  defaultModel = undefined
+  inflight = null
+}
+
 /**
  * The model line-up of the signed-in account, asked of the CLI and cached for
  * the app's life. Empty on any failure — the picker then offers Default alone.

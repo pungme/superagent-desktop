@@ -105,3 +105,85 @@ export function agyModelShift(
   }
   return null
 }
+
+/**
+ * Earliest known reset across a set of exhausted Antigravity quota pools, or
+ * null if none reports a reset time. When every pool is out, the account as a
+ * whole opens up again as soon as the first pool resets.
+ */
+export function earliestAgyPoolReset(
+  pools: Iterable<string>,
+  poolResetOf: (pool: string) => number | null
+): number | null {
+  let soonest: number | null = null
+  const seen = new Set<string>()
+  for (const pool of pools) {
+    if (!pool || seen.has(pool)) continue
+    seen.add(pool)
+    const at = poolResetOf(pool)
+    if (at !== null && (soonest === null || at < soonest)) soonest = at
+  }
+  return soonest
+}
+
+export interface ResendPayload {
+  text: string
+  images: { mediaType: string; data: string }[]
+  replyTo?: { role: 'user' | 'assistant'; text: string }
+}
+
+/**
+ * What a chat sends on the fallback model after `accounts:model-limit`:
+ *
+ * - Mid-turn cut (`midTurn`, after tools or text already ran) on a resumable
+ *   conversation: send main's quiet carry-on (`LIMIT_CARRY_ON`) so the agent
+ *   continues from where it stopped instead of replaying the full initial
+ *   prompt and redoing completed tool work (unless it is waiting on the person).
+ * - Fresh turn (nothing ran yet, or pre-send switch before delivery): resend
+ *   the exact in-flight message (keeping images and quote); if it did not come
+ *   from this window's composer, fall back to `carryOn` or `again`.
+ */
+export function modelLimitResend(opts: {
+  midTurn: boolean
+  resumable: boolean
+  awaitsPerson: boolean
+  inFlight: ResendPayload | null
+  carryOn?: { text: string; quiet: boolean } | null
+  again?: string
+}): ResendPayload | null {
+  if (opts.midTurn) {
+    if (opts.carryOn?.quiet && opts.awaitsPerson) return null
+    if (opts.carryOn?.quiet && opts.resumable)
+      return { text: opts.carryOn.text, images: [], replyTo: undefined }
+  }
+  if (opts.inFlight) return opts.inFlight
+  if (opts.carryOn?.quiet && opts.awaitsPerson) return null
+  if (opts.carryOn?.quiet && opts.resumable)
+    return { text: opts.carryOn.text, images: [], replyTo: undefined }
+  if (opts.again) return { text: opts.again, images: [], replyTo: undefined }
+  return null
+}
+
+/**
+ * What the renderer's `result` handler should do on an error/empty turn.
+ * Pending limit/auth handoffs MUST win before `emptyTurn` or
+ * `error_during_execution` auto-retry so a quota-limited turn never fires a
+ * spurious `"continue"` onto the dying exhausted process.
+ */
+export function resultErrorHandling(opts: {
+  limitPending: boolean
+  authPending: boolean
+  emptyTurn: boolean
+  sub: string | undefined
+  retriedEmptyTurn: boolean
+  hasInFlight: boolean
+  hasAgent: boolean
+}): 'suppress-limit' | 'suppress-auth' | 'retry-empty' | 'retry-continue' | 'surface' {
+  if (opts.limitPending) return 'suppress-limit'
+  if (opts.authPending) return 'suppress-auth'
+  if (opts.emptyTurn && !opts.retriedEmptyTurn && opts.hasInFlight && opts.hasAgent)
+    return 'retry-empty'
+  if (opts.sub === 'error_during_execution' && !opts.retriedEmptyTurn && opts.hasAgent)
+    return 'retry-continue'
+  return 'surface'
+}

@@ -3,9 +3,19 @@ import type { AgentBackend, SessionHost } from './agent-backend'
 
 const state = vi.hoisted(() => ({
   broadcasts: [] as { ch: string; payload: Record<string, unknown> }[],
-  agyStarts: [] as { opts: Record<string, unknown>; host: SessionHost; killed: boolean }[],
+  agyStarts: [] as {
+    opts: Record<string, unknown>
+    host: SessionHost
+    killed: boolean
+    sent: string[]
+  }[],
   limitedModels: new Map<string, number>(),
-  reportLimitCalls: [] as { chatId: string; provider: string; accountId: string }[],
+  reportLimitCalls: [] as {
+    chatId: string
+    provider: string
+    accountId: string
+    until: number | null
+  }[],
   lineUp: [
     { id: 'gemini-4-neon-high', label: 'Gemini 4 Neon', hint: 'High' },
     { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon', hint: 'High' },
@@ -62,10 +72,14 @@ vi.mock('./claude/session', () => ({
 }))
 vi.mock('./codex/session', () => ({
   startCodexSession: (opts: Record<string, unknown>, _ctx: unknown, host: SessionHost) => {
-    state.agyStarts.push({ opts, host, killed: false })
+    const rec = { opts, host, killed: false, sent: [] as string[] }
+    state.agyStarts.push(rec)
     host.ready({
       writable: true,
-      send: () => true,
+      send: (text) => {
+        rec.sent.push(text)
+        return true
+      },
       interrupt: () => undefined,
       hardInterrupt: async () => true,
       kill: () => undefined
@@ -102,13 +116,13 @@ vi.mock('./accounts', async () => {
     },
     agyPoolLimitedUntil: (pool: string) => state.limitedModels.get(`agy:${pool}`) ?? null,
     recordUsage: () => undefined,
-    reportLimit: (chatId: string, provider: string, accountId: string) => {
-      state.reportLimitCalls.push({ chatId, provider, accountId })
+    reportLimit: (chatId: string, provider: string, accountId: string, until: number | null) => {
+      state.reportLimitCalls.push({ chatId, provider, accountId, until })
       return {
         chatId,
         provider,
         account: { id: accountId, name: 'Your Antigravity login' },
-        until: Date.now() + 3_600_000,
+        until: until ?? Date.now() + 3_600_000,
         alternatives: [],
         switchedTo: null,
         mode: 'auto',
@@ -124,11 +138,14 @@ vi.mock('./accounts', async () => {
 })
 vi.mock('./antigravity/session', () => ({
   startAntigravitySession: (opts: Record<string, unknown>, _ctx: unknown, host: SessionHost) => {
-    const rec = { opts, host, killed: false }
+    const rec = { opts, host, killed: false, sent: [] as string[] }
     state.agyStarts.push(rec)
     const backend: AgentBackend = {
       writable: true,
-      send: () => true,
+      send: (text) => {
+        rec.sent.push(text)
+        return true
+      },
       interrupt: () => undefined,
       hardInterrupt: async () => true,
       kill: () => {
@@ -141,6 +158,7 @@ vi.mock('./antigravity/session', () => ({
 }))
 
 const { startAgent, sendToAgent, killAllAgents } = await import('./agent')
+const { LIMIT_CARRY_ON } = await import('../shared/account-limits')
 
 function fakeOwner() {
   return {
@@ -213,7 +231,8 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
       fallback: 'claude-opus-5-5-high',
       modelLabel: 'Gemini 4 Neon (High)',
       fallbackLabel: 'Claude Opus 5.5 (High)',
-      again: 'fix the bug'
+      again: 'fix the bug',
+      carryOn: { text: LIMIT_CARRY_ON, quiet: true }
     })
 
     // 2) Respawned session runs Claude Opus 5.5 and ALSO exhausts the `3p` pool ->
@@ -244,7 +263,7 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
     // Still only 1 model-limit notice (no cycling!) and NOW cross-provider reportLimit runs.
     expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(1)
     expect(state.reportLimitCalls).toHaveLength(1)
-    expect(state.reportLimitCalls[0]).toEqual({
+    expect(state.reportLimitCalls[0]).toMatchObject({
       chatId: 'c1',
       provider: 'antigravity',
       accountId: 'antigravity:login'
@@ -312,5 +331,106 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
     expect(state.limitedModels.size).toBe(0)
     expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
     expect(state.reportLimitCalls).toHaveLength(0)
+  })
+
+  it('passes the earliest exhausted-pool reset to reportLimit when all Antigravity pools are out', () => {
+    const now = Date.now()
+    const geminiReset = now + 3_600_000 // 1h
+    const threePReset = now + 5 * 86_400_000 // 5d
+    state.limitedModels.set('agy:gemini', geminiReset)
+
+    const id = startAgent(fakeOwner(), {
+      chatId: 'c-earliest',
+      cwd: '/tmp',
+      provider: 'antigravity',
+      resumeSessionId: 'conv-1'
+    })
+    const s = state.agyStarts[0]
+    s.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'claude-opus-5-5-high',
+      model_fallback: true
+    })
+    sendToAgent(id, 'continue task', [])
+    s.host.limit({ until: threePReset })
+    s.host.event({
+      type: 'result',
+      is_error: true,
+      result: 'Individual quota reached. Resets in 120h.'
+    })
+
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+    expect(state.reportLimitCalls).toHaveLength(1)
+    expect(state.reportLimitCalls[0].until).toBe(geminiReset)
+  })
+
+  it('pre-routes an idle Antigravity session away from a known-exhausted pool without sending to the exhausted process', () => {
+    const resetAt = Date.now() + 2 * 3_600_000
+    const id = startAgent(fakeOwner(), {
+      chatId: 'c-presend',
+      cwd: '/tmp',
+      provider: 'antigravity',
+      resumeSessionId: 'conv-1'
+    })
+    const s = state.agyStarts[0]
+    s.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'gemini-4-neon-high'
+    })
+    // Another chat or /usage exhausted Gemini while this chat sat idle.
+    state.limitedModels.set('agy:gemini', resetAt)
+
+    sendToAgent(id, 'run the migration', [])
+
+    // Never wrote to the exhausted Gemini backend!
+    expect(s.sent).toHaveLength(0)
+    expect(state.reportLimitCalls).toHaveLength(0)
+    const modelLimits = state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')
+    expect(modelLimits).toHaveLength(1)
+    expect(modelLimits[0].payload).toMatchObject({
+      chatId: 'c-presend',
+      model: 'gemini-4-neon-high',
+      fallback: 'claude-opus-5-5-high',
+      until: resetAt,
+      again: 'run the migration',
+      carryOn: null
+    })
+  })
+
+  it('pre-routes an idle Antigravity session to reportLimit with the earliest reset when every pool is already exhausted', () => {
+    const now = Date.now()
+    const geminiReset = now + 45 * 60_000
+    const threePReset = now + 3 * 86_400_000
+    const id = startAgent(fakeOwner(), {
+      chatId: 'c-presend-allout',
+      cwd: '/tmp',
+      provider: 'antigravity',
+      resumeSessionId: 'conv-1'
+    })
+    const s = state.agyStarts[0]
+    s.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'claude-opus-5-5-high'
+    })
+    state.limitedModels.set('agy:gemini', geminiReset)
+    state.limitedModels.set('agy:3p', threePReset)
+
+    sendToAgent(id, 'deploy now', [])
+
+    expect(s.sent).toHaveLength(0)
+    expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+    expect(state.reportLimitCalls).toHaveLength(1)
+    expect(state.reportLimitCalls[0]).toMatchObject({
+      chatId: 'c-presend-allout',
+      provider: 'antigravity',
+      accountId: 'antigravity:login',
+      until: geminiReset
+    })
   })
 })
