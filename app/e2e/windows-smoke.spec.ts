@@ -174,11 +174,17 @@ test('Settings, with the Mac-only parts saying so', async () => {
   }
   if (process.platform !== 'darwin') {
     // Computer use (General) and Apple Mail (Connections) say so: never a broken switch.
+    // Computer use lives in the Superagent Control group, which only beta builds show
+    // (shared/dot-gate.ts); a stable build has no group at all.
     await open('General')
-    await expect(page.locator('.settings-section').filter({ hasText: 'Computer use' }).first()).toContainText(
-      'Mac only',
-      { timeout: 5_000 }
-    )
+    const control = page.locator('.settings-row').filter({ hasText: 'Let agents use this computer' })
+    const beta = await page.evaluate(() => window.cove.dotAvailable?.() ?? false)
+    if (beta) {
+      await expect(control.first()).toContainText('Mac only', { timeout: 5_000 })
+    } else {
+      await expect(page.locator('.settings-group-label').filter({ hasText: 'Superagent Control' })).toHaveCount(0)
+      await expect(control).toHaveCount(0)
+    }
     await open('Connections')
     await expect(page.locator('body')).toContainText('requires macOS', { timeout: 5_000 })
   }
