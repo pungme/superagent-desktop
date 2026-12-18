@@ -433,4 +433,79 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
       until: geminiReset
     })
   })
+
+  it('does NOT trigger pre-send fallback or respawn loop when sendToAgent runs before system/init on a newly spawned session', () => {
+    vi.useFakeTimers()
+    try {
+      const resetAt = Date.now() + 2 * 3_600_000
+      state.limitedModels.set('agy:gemini', resetAt)
+
+      // 1) Default chat (no explicit opts.model): flush before system/init arrives.
+      const idDefault = startAgent(fakeOwner(), {
+        chatId: 'c-preinit-default',
+        cwd: '/tmp',
+        provider: 'antigravity',
+        resumeSessionId: 'conv-1'
+      })
+      const sDefault = state.agyStarts[0]
+      sendToAgent(idDefault, 'first message on fallback default', [])
+      vi.advanceTimersByTime(2000)
+      expect(sDefault.sent).toHaveLength(1)
+      expect(sDefault.sent[0]).toContain('first message on fallback default')
+      expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+      expect(state.reportLimitCalls).toHaveLength(0)
+
+      // 2) Explicit opts.model still set to the exhausted Gemini model while the
+      // newly respawned backend is launching on Claude Opus 5.5 (before system/init).
+      const idExplicit = startAgent(fakeOwner(), {
+        chatId: 'c-preinit-explicit',
+        cwd: '/tmp',
+        provider: 'antigravity',
+        model: 'gemini-4-neon-high',
+        resumeSessionId: 'conv-1'
+      })
+      const sExplicit = state.agyStarts[1]
+      sendToAgent(idExplicit, 'resend after fallback respawn', [])
+      vi.advanceTimersByTime(2000)
+      expect(sExplicit.sent).toHaveLength(1)
+      expect(sExplicit.sent[0]).toContain('resend after fallback respawn')
+      expect(state.broadcasts.filter((b) => b.ch === 'accounts:model-limit')).toHaveLength(0)
+      expect(state.reportLimitCalls).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still picks the earliest known pool reset even when cachedAgyModelIds is empty', () => {
+    const now = Date.now()
+    const geminiReset = now + 1_800_000 // 30m
+    const threePReset = now + 5 * 86_400_000 // 5d
+    state.lineUp = []
+    state.limitedModels.set('agy:gemini', geminiReset)
+
+    const id = startAgent(fakeOwner(), {
+      chatId: 'c-empty-lineup-earliest',
+      cwd: '/tmp',
+      provider: 'antigravity',
+      resumeSessionId: 'conv-1'
+    })
+    const s = state.agyStarts[0]
+    s.host.event({
+      type: 'system',
+      subtype: 'init',
+      session_id: 'conv-1',
+      model: 'claude-opus-5-5-high',
+      model_fallback: true
+    })
+    sendToAgent(id, 'keep going', [])
+    s.host.limit({ until: threePReset })
+    s.host.event({
+      type: 'result',
+      is_error: true,
+      result: 'Individual quota reached. Resets in 120h.'
+    })
+
+    expect(state.reportLimitCalls).toHaveLength(1)
+    expect(state.reportLimitCalls[0].until).toBe(geminiReset)
+  })
 })

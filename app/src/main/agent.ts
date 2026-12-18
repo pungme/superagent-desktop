@@ -716,7 +716,12 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             const agyAllOutUntil =
               provider === 'antigravity' && agyFrom
                 ? earliestAgyPoolReset(
-                    new Set([agyQuotaPool(agyFrom), ...cachedAgyModelIds().map(agyQuotaPool)]),
+                    new Set([
+                      'gemini',
+                      '3p',
+                      agyQuotaPool(agyFrom),
+                      ...cachedAgyModelIds().map(agyQuotaPool)
+                    ]),
                     agyPoolLimitedUntil
                   )
                 : null
@@ -1448,11 +1453,18 @@ export function sendToAgent(
   const blocked = limitedAccountOf(session)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn
-  // An idle Antigravity session whose current model's quota pool is already
-  // known to be exhausted (from another chat or live `/usage`) routes to an
-  // available pool before sending, avoiding a doomed roundtrip.
+  // An already-initialized, idle Antigravity session whose running model's
+  // quota pool is already known to be exhausted (from another chat or live
+  // `/usage`) routes to an available pool before sending, avoiding a doomed
+  // roundtrip. Never runs before `system/init`: a newly spawned fallback
+  // session hasn't reported its launched model yet and must receive its first
+  // turn directly instead of triggering another respawn.
   const agyPreLimit =
-    !blocked && !turnRunning && session.provider === 'antigravity' && session.chatId
+    !blocked &&
+    !turnRunning &&
+    session.provider === 'antigravity' &&
+    session.chatId &&
+    !!session.lastInit
       ? (() => {
           const cur = session.runningModel ?? agyDefaultModel() ?? cachedAgyModelIds()[0] ?? null
           if (!cur) return null
@@ -1567,7 +1579,7 @@ export function sendToAgent(
       carryOnAfterLimit(id, session.chatId, null, true, { from: fromLabel, to: toLabel })
       return true
     }
-    const allPools = new Set([agyPreLimit.pool, ...lineUp.map(agyQuotaPool)])
+    const allPools = new Set(['gemini', '3p', agyPreLimit.pool, ...lineUp.map(agyQuotaPool)])
     const until = earliestAgyPoolReset(allPools, agyPoolLimitedUntil) ?? agyPreLimit.until
     agentLog('limit-before-send', id, `chat=${session.chatId} provider=antigravity pools=all-out`)
     const notice = reportLimit(

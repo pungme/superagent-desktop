@@ -605,4 +605,38 @@ describe('a failed start', () => {
       limitedPools.delete('gemini')
     }
   })
+
+  it('does not drop turns or double-spawn when deliver() respawns after exit with an empty model cache and a limited pool', async () => {
+    const run = start({})
+    await until('first init', () => inits(run).length > 0)
+    // Trigger an error turn so the first agy process exits while the session stays alive.
+    run.backend.send('BOOM', [], [])
+    await until('boom result', () => results(run).length >= 1)
+    // Give close handler a moment so proc becomes null before the next deliver().
+    await new Promise((r) => setTimeout(r, 150))
+
+    // Now simulate an empty model cache while gemini is limited when deliver() respawns.
+    _resetAgyModelsForTests()
+    writeFileSync(argvLog, '')
+    limitedPools.add('gemini')
+    try {
+      run.backend.send('post-exit-one', [], [])
+      run.backend.send('post-exit-two', [], [])
+      await until(
+        'both post-exit turns answered',
+        () =>
+          JSON.stringify(run.events).includes('post-exit-one') &&
+          JSON.stringify(run.events).includes('post-exit-two'),
+        7000
+      )
+      // Must spawn exactly ONE fallback process (never double-spawn) and deliver both turns.
+      const respawned = launches()
+      expect(respawned).toHaveLength(1)
+      expect(valueAfter(respawned[0], '--model')).toBe('claude-opus-5-5-high')
+      run.backend.kill()
+      await until('post-exit kill', () => !!run.exited)
+    } finally {
+      limitedPools.delete('gemini')
+    }
+  })
 })

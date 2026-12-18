@@ -276,6 +276,7 @@ export function startAntigravitySession(
 
   /** Start a process on `resume`, or on a new conversation when there is none. */
   const spawnProc = (resume: string | null): void => {
+    if (pendingSpawn) return
     // Asked alongside the process's own start-up, so it is usually in by init.
     const modelsReady = agyModels().catch(() => [])
     const picked = opts.model && modelBelongsTo(opts.model, 'antigravity') ? opts.model : undefined
@@ -616,14 +617,22 @@ export function startAntigravitySession(
 
   /** Write one turn, starting a process for it if there is none. */
   const deliver = (text: string): void => {
-    let body = text
-    if (!briefed) {
-      body = withBriefing(text, agyBriefing(opts))
-      briefed = true
+    if (pendingSpawn) {
+      beforeSpawn.push(text)
+      return
     }
     if (!proc || !proc.stdin.writable) {
       if (proc) killProcessTree(proc)
       spawnProc(conversationId || null)
+      if (pendingSpawn) {
+        beforeSpawn.push(text)
+        return
+      }
+    }
+    let body = text
+    if (!briefed) {
+      body = withBriefing(text, agyBriefing(opts))
+      briefed = true
     }
     unanswered.push(body)
     // A new turn clears whatever the last one read off the web.

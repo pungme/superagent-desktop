@@ -7671,9 +7671,7 @@ export const EasyChat = memo(function EasyChat({
       const agent = n.switchedToAgent
       if (agent) {
         // Every account of this agent is out: another agent takes the chat on.
-        const when = n.until
-          ? ` until ${new Date(n.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-          : ''
+        const when = n.until ? ` until ${formatReset(n.until)}` : ''
         setItems((prev) => [
           ...prev,
           {
