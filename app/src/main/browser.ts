@@ -1,5 +1,5 @@
 import { raiseOverlays } from './overlay-stack'
-import { createPaneFocusKeeper } from './pane-focus-keeper'
+import { createPaneKeyGuard, replayKey, type PaneKeyGuard } from './pane-key-guard'
 import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
   isGoogleSignIn,
@@ -1014,6 +1014,52 @@ function agentLoadedRecently(paneId: string): boolean {
   return !!at && Date.now() - at < 3000
 }
 
+/**
+ * One guard per app window: keys typed in its own page say the person is typing there (see
+ * pane-key-guard.ts).
+ */
+const keyGuards = new WeakMap<BrowserWindow, PaneKeyGuard>()
+function keyGuardFor(window: BrowserWindow): PaneKeyGuard {
+  let g = keyGuards.get(window)
+  if (!g) {
+    const guard = createPaneKeyGuard()
+    g = guard
+    keyGuards.set(window, guard)
+    window.webContents.on('before-input-event', (_e, input) => {
+      if (input.type === 'keyDown' || input.type === 'rawKeyDown') guard.shellKey()
+    })
+  }
+  return g
+}
+
+/**
+ * A page taking the keyboard while the person types in a message box gives it straight back, and
+ * any key that reached the page meanwhile is replayed in the app instead of being lost.
+ */
+function guardPaneKeys(wc: Electron.WebContents, window: BrowserWindow): void {
+  const guard = keyGuardFor(window)
+  const giveBack = (): void => {
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.focus()
+  }
+  wc.on('focus', () => {
+    if (guard.paneFocused()) {
+      paneLog('key-guard', 'window', 'focus handed back')
+      giveBack()
+    }
+  })
+  wc.on('input-event', (_e, ev) => {
+    if (ev.type === 'mouseDown') guard.paneMouseDown()
+  })
+  wc.on('before-input-event', (e, input) => {
+    if (!guard.paneKey()) return
+    const out = replayKey(input)
+    e.preventDefault()
+    giveBack()
+    if (window.isDestroyed() || window.webContents.isDestroyed()) return
+    for (const ev of out) window.webContents.sendInputEvent(ev)
+  })
+}
+
 function attachPaneView(pane: BrowserPane): void {
   if (pane.window.isDestroyed()) return
   pane.window.contentView.addChildView(pane.view)
@@ -1059,26 +1105,7 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
     if (window.isDestroyed()) return
     emitPaneState(id, wc, window)
   }
-  // A page finishing its load takes the keyboard from the app's own window, so typing in a message
-  // box stops mid-sentence. Give it back unless the person touched the page (pane-focus-keeper.ts).
-  const keeper = createPaneFocusKeeper({
-    shellHasKeyboard: () =>
-      !window.isDestroyed() && window.isFocused() && window.webContents.isFocused(),
-    giveBack: () => {
-      if (!window.isDestroyed() && window.isFocused()) window.webContents.focus()
-    }
-  })
-  wc.on('did-start-loading', () => keeper.begin())
-  const settleKeyboard = (): void => {
-    // The page asks for the keyboard a moment after it finishes; look after that.
-    setTimeout(() => keeper.settle(), 60)
-  }
-  wc.on('did-stop-loading', settleKeyboard)
-  wc.on('did-finish-load', settleKeyboard)
-  wc.on('before-input-event', () => keeper.userTouchedPane())
-  ;(wc as unknown as NodeJS.EventEmitter).on('input-event', (_e: unknown, ev: { type?: string }) => {
-    if (ev?.type === 'mouseDown' || ev?.type === 'keyDown') keeper.userTouchedPane()
-  })
+  guardPaneKeys(wc, window)
   wc.on('did-navigate', sendState)
   wc.on('did-navigate-in-page', sendState)
   // Google turned the sign-in away because the agent's debugger is attached:
