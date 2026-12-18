@@ -75,6 +75,7 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.e2e', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()
@@ -141,15 +142,38 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
     await page.mouse.move(5, 5)
     await shoot('card-expanded')
     await card.getByLabel('Hide details').click({ force: true })
-    await card.locator('.cr-open').click({ force: true })
+    // The card re-renders under the running stand-in, so a locator click lands on a detached button:
+    // click the live one in the page.
+    await page.evaluate((id) => (document.querySelector(`.cr[data-chat="${id}"] .cr-open`) as HTMLElement).click(), running)
     const insp = page.locator(`[data-testid=conductor-inspector][data-chat="${running}"]`)
     await expect(insp).toBeVisible()
     await page.waitForTimeout(1200)
     await expect(insp.getByTestId('open-todos')).toContainText(`${D} of ${T} done`)
     await shoot('open')
-    await insp.getByTestId('open-todos').locator('button').click()
-    await expect(insp.getByTestId('open-todos-list').locator('li')).toHaveCount(T)
-    await shoot('open-list')
+    // The list shows once: the chat's Tasks panel when it has it, else unfolded from the header.
+    const panelN = await page.locator('.easy-tasks-count').count()
+    console.log('TODOS tasks panel', panelN)
+    if (panelN) await expect(insp.getByTestId('open-todos-list')).toHaveCount(0)
+    else {
+      await insp.getByTestId('open-todos').locator('button').click()
+      await expect(insp.getByTestId('open-todos-list').locator('li')).toHaveCount(T)
+      await shoot('open-list')
+    }
+    // With the list in the chat (as a live agent_todos puts it, which the stand-in's whole-message
+    // output does not), the Tasks panel has it and the header keeps only its one line.
+    await page.evaluate(
+      ([id, t, d]) => {
+        const st = (window as unknown as { __store: { getState(): { setTodos(c: string, l: unknown[]): void } } }).__store
+        const names = ['Read the card code', 'Add the agent_todos tool', 'Feed the progress estimate', 'Draw the chip and list', 'Test on a real-data copy', 'Light and dark pictures', 'Push to main']
+        st.getState().setTodos(id as string, Array.from({ length: t as number }, (_, i) => ({ content: names[i % 7], status: i < (d as number) ? 'completed' : i === d ? 'in_progress' : 'pending' })))
+      },
+      [running, T, D] as const
+    )
+    await expect(page.locator('.easy-tasks-count')).toContainText(`${D}/${T}`, { timeout: 30_000 })
+    await expect(insp.getByTestId('open-todos-list')).toHaveCount(0)
+    await expect(insp.getByTestId('open-todos').locator('button')).toHaveCount(0)
+    await page.waitForTimeout(800)
+    await shoot('open-panel')
     console.log('TODOS open panel', await page.locator('.easy-tasks-count').allInnerTexts())
   } finally {
     await app.close()

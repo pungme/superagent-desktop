@@ -145,31 +145,52 @@ export function AgentHeaderCard({
             </span>
             <MacBusyLine load={load} chip />
           </div>
-          {session.status !== 'closed' && <OpenTodos items={session.progress?.items} />}
+          {session.status !== 'closed' && <OpenTodos chatId={session.chatId} items={session.progress?.items} />}
         </div>
       </header>
     </>
   )
 }
 
-/** The opened agent's own to-do list (agent_todos): "3 of 7 done · now …", the whole list on a click. */
-function OpenTodos({ items }: { items?: { text: string; status: string }[] }): React.JSX.Element | null {
+/** The opened agent's to-do progress (agent_todos): one quiet line, "▬ 3 of 7 done · now …". The list
+ *  is shown once: the chat's Tasks panel below has it whenever the chat holds the list (it was doubled
+ *  here); only when the panel is empty (the list came before the chat was opened) does a click here
+ *  unfold it. */
+function OpenTodos({
+  chatId,
+  items
+}: {
+  chatId: string
+  items?: { text: string; status: string }[]
+}): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
+  const panelHasIt = useStore((st) => (st.todos[chatId]?.length ?? 0) > 0)
   if (!items?.length) return null
   const done = items.filter((t) => t.status === 'completed').length
   const now = items.find((t) => t.status === 'in_progress')
-  return (
-    <div className="oa-todos" data-testid="open-todos">
-      <button
-        type="button"
-        className="oa-todos-head"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-      >
+  const line = (
+    <>
+      <span className={`cr-todo-meter${done === items.length ? ' all' : ''}`}>
+        <span className="cr-bar">
+          <i style={{ width: `${(done / items.length) * 100}%` }} />
+        </span>
         <span className="oa-todos-n">
           {done} of {items.length} done
         </span>
-        {now && !open && <span className="oa-todos-now">· now: {now.text}</span>}
+      </span>
+      {now && !(open && !panelHasIt) && <span className="oa-todos-now">· now: {now.text}</span>}
+    </>
+  )
+  if (panelHasIt)
+    return (
+      <div className="oa-todos" data-testid="open-todos" title={`${done} of ${items.length} to-dos done`}>
+        {line}
+      </div>
+    )
+  return (
+    <div className="oa-todos" data-testid="open-todos">
+      <button type="button" className="oa-todos-head" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {line}
         <span className="oa-todos-chev" aria-hidden>
           {open ? '▴' : '▾'}
         </span>
