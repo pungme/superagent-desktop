@@ -246,7 +246,7 @@
     .nav-inner > a:not(.brand):not(.pill) { color: var(--ink); opacity: 0.88; }
     .nav-inner > a:not(.brand):not(.pill):hover { color: var(--link); opacity: 1; }
 
-    .pill { display: inline-flex; align-items: center; gap: 6px; background: var(--blue); color: #fff; border-radius: 980px; font-size: 17px; line-height: 1.17648; letter-spacing: -0.022em; padding: 11px 21px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; background: var(--blue); color: #fff; border-radius: 980px; font-size: 17px; line-height: 1.17648; letter-spacing: -0.022em; padding: 11px 18px; }
     .pill:hover { background: var(--blue-hover); }
     .pill.alt { background: transparent; color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
     .pill.alt:hover { background: var(--blue); color: #fff; }
@@ -294,7 +294,7 @@
     /* Hero: centred eyebrow, headline, one line of intro, the pill */
     .hero { padding-top: 72px; text-align: center; }
     .hero .intro { max-width: 640px; margin: 20px auto 0; color: var(--ink); }
-    .ctas { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px 32px; margin-top: 32px; font-size: 17px; }
+    .ctas { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 12px 12px; margin-top: 32px; font-size: 17px; }
     .hero .fine { margin-top: 12px; }
     .fine .gh { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
     .fine .gh:hover { color: var(--blue); }
@@ -3580,6 +3580,114 @@
     @media (max-height: 560px) { .rail { gap: 6px; } }
     /* phones: no margin to put it in */
     @media (max-width: 734px) { .rail { display: none; } }
+    /* 2026-12 visual pass: real screenshots in device frames, image-led benefit cards */
+    .hero.lead { position: relative; overflow: hidden; isolation: isolate; }
+    .hero.lead::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 100%; z-index: -1; pointer-events: none;
+      background: radial-gradient(60% 50% at 18% 72%, rgba(120, 140, 255, 0.20), transparent 70%), radial-gradient(50% 45% at 85% 62%, rgba(255, 150, 190, 0.20), transparent 70%), radial-gradient(45% 40% at 55% 95%, rgba(90, 210, 220, 0.20), transparent 70%); }
+    .mock { position: relative; width: min(1140px, 87.5%); margin: 64px auto 0; padding-bottom: 72px; }
+    .mock-glow { position: absolute; inset: 8% 6% 14%; border-radius: 40px; background: linear-gradient(120deg, #c7d2fe, #fbcfe8 55%, #a5f3fc); filter: blur(60px); opacity: 0.75; z-index: 0; }
+    .mock-mac { position: relative; z-index: 1; width: 100%; border-radius: 14px; box-shadow: 0 50px 100px -30px rgba(30, 30, 60, 0.45), 0 18px 40px -20px rgba(30, 30, 60, 0.30); }
+    .mock-phone { position: absolute; z-index: 2; right: -3%; bottom: 0; width: 23%; max-width: 260px; filter: drop-shadow(0 30px 40px rgba(20, 20, 40, 0.35)); }
+    .mock-toggle { position: absolute; z-index: 3; left: 50%; bottom: 8px; transform: translateX(-50%); display: inline-flex; padding: 3px; border-radius: 980px; background: rgba(255, 255, 255, 0.8); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+    .mock-toggle button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink-2); padding: 5px 14px; border-radius: 980px; cursor: pointer; }
+    .mock-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+    .mock[data-theme="dark"] .mock-glow { background: linear-gradient(120deg, #312e81, #701a75 55%, #0e7490); }
+
+    main > section.why { padding-top: 120px; padding-bottom: 40px; }
+    .why h2 { margin-top: 10px; font-size: 56px; }
+    .why .eyebrow .jp { margin-left: 12px; font-size: 14px; letter-spacing: 0.1em; color: var(--ink-2); font-weight: 400; }
+    .why-grid { width: var(--wide); max-width: 87.5%; margin: 56px auto 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+    .wc { position: relative; overflow: hidden; border-radius: 28px; background: #f5f5f7; display: flex; flex-direction: column; min-height: 440px; }
+    .wc-t { padding: 36px 36px 0; position: relative; z-index: 1; }
+    .wc h3 { font-family: var(--display); font-size: 28px; line-height: 1.14286; font-weight: 600; letter-spacing: 0.007em; }
+    .wc p { margin-top: 10px; color: var(--ink-2); max-width: 440px; }
+    .wc .link { display: inline-block; margin-top: 12px; }
+    .wc > img { margin-top: auto; }
+    .wc-team { grid-column: span 3; flex-direction: row; align-items: center; min-height: 0; background: linear-gradient(135deg, #eef2ff, #fdf2f8 60%, #ecfeff); }
+    .wc-team .wc-t { flex: 0 0 34%; padding: 48px 0 48px 48px; }
+    .wc-team h3 { font-size: 40px; line-height: 1.1; }
+    .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
+    .wc-team > img { flex: 1; min-width: 0; margin: 40px -4% 40px 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
+    .wc-auto { grid-column: span 2; }
+    .wc-auto > img { width: calc(100% - 36px); margin: 32px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 40px -24px rgba(0, 0, 0, 0.25); }
+    .wc-states > img { width: calc(100% - 36px); margin: 28px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
+    .wc-phone { background: #1d1d1f; color: #f5f5f7; flex-direction: row; grid-column: span 1; }
+    .wc-phone .wc-t { flex: 1; padding-right: 0; }
+    .wc-phone p { color: #a1a1a6; }
+    .wc-phone .link { color: #2997ff; }
+    .wc-phone > img { width: 44%; align-self: flex-end; margin: 0 -6% -22% 0; }
+    .wc-limits { grid-column: span 2; }
+    .acc { margin: 28px 36px 36px; display: grid; gap: 10px; }
+    .acc-row { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 12px; background: #fff; border-radius: 14px; padding: 14px 18px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.05); font-size: 15px; }
+    .acc-row svg { width: 20px; height: 20px; }
+    .acc-row b { font-weight: 600; }
+    .acc-row em { font-style: normal; font-size: 13px; color: var(--ink-2); }
+    .acc-row.out { opacity: 0.55; }
+    .acc-row.out em { color: #c2410c; }
+    .acc-row.on { box-shadow: 0 0 0 2px #34c759; }
+    .acc-row.on em { color: #1a7f37; font-weight: 600; }
+    .tint { background: linear-gradient(180deg, #f5f5f7, #eef2ff 70%, #f5f5f7); }
+    .shot-frame { width: min(1140px, 87.5%); margin: 80px auto 0; }
+    .shot-frame img { width: 100%; border-radius: 14px; box-shadow: 0 40px 80px -30px rgba(30, 30, 60, 0.40), 0 0 0 1px rgba(0, 0, 0, 0.06); }
+    @media (max-width: 1068px) {
+      .why-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .wc-team, .wc-auto, .wc-limits { grid-column: span 2; }
+      .wc-states, .wc-phone { grid-column: span 1; }
+      .wc-team { flex-direction: column; align-items: stretch; }
+      .wc-team .wc-t { padding: 40px 40px 0; }
+      .wc-team > img { margin: 32px 0 0 40px; width: calc(100% - 40px); border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
+      .why h2 { font-size: 48px; }
+    }
+    @media (max-width: 734px) {
+      .mock { margin-top: 40px; padding-bottom: 56px; width: 94%; }
+      .mock-mac { border-radius: 8px; }
+      .mock-phone { width: 30%; right: -2%; }
+      main > section.why { padding-top: 80px; }
+      .why h2 { font-size: 32px; }
+      .why-grid { grid-template-columns: 1fr; gap: 12px; margin-top: 32px; width: 94%; max-width: 94%; }
+      .wc-team, .wc-auto, .wc-limits, .wc-states, .wc-phone { grid-column: span 1; }
+      .wc { min-height: 0; border-radius: 22px; }
+      .wc-t, .wc-team .wc-t { padding: 28px 26px 0; }
+      .wc h3, .wc-team h3 { font-size: 24px; }
+      .wc-team p { font-size: 17px; }
+      .wc-team > img, .wc-auto > img, .wc-states > img { margin: 24px 0 0 26px; width: calc(100% - 26px); }
+      .wc-phone { min-height: 360px; }
+      .wc-phone > img { width: 42%; margin-bottom: -30%; }
+      .acc { margin: 22px 18px 22px; }
+      .acc-row { padding: 12px 14px; font-size: 14px; }
+      .shot-frame { margin-top: 40px; width: 94%; }
+      .shot-frame img { border-radius: 8px; }
+    }
+    /* Bento polish (2026-12-18): icon tiles get a chip so they match the drawn tiles; One window shows the real window;
+       phones get two columns with scaled drawings instead of 42 full-width tiles */
+    .det { position: relative; overflow: hidden; }
+    .det .glyph { width: 30px; height: 30px; padding: 17px; margin-top: auto; box-sizing: content-box; background: #fff; border-radius: 16px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 20px -10px rgba(0, 0, 0, 0.18); stroke-width: 2; order: 3; }
+    .det:has(.glyph) span { margin-bottom: 28px; }
+    .det.big .glyph { width: 36px; height: 36px; padding: 20px; }
+    .det.has-shot { display: flex; flex-direction: column; }
+    .det.has-shot span { max-width: 460px; }
+    .det-shot { display: block; width: 100%; height: auto; margin-top: 24px; border-radius: 12px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 18px 36px -22px rgba(0, 0, 0, 0.35); }
+    @media (max-width: 1068px) {
+    }
+    @media (max-width: 734px) {
+      .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .det.w2, .det.w3 { grid-column: span 1; }
+      .det.w4, .det.big { grid-column: span 2; }
+      .det { padding: 18px 16px 18px; border-radius: 20px; }
+      .det b { font-size: 17px; line-height: 1.2; }
+      .det span { font-size: 13px; line-height: 1.38; margin-top: 6px; }
+      .det .bt { font-size: 9px; padding: 1px 5px; margin-left: 4px; }
+      .det .art { zoom: 0.6; padding-top: 24px; }
+      .det.big .art { zoom: 0.8; }
+      .det .glyph, .det.big .glyph { width: 22px; height: 22px; padding: 11px; border-radius: 12px; }
+      .det:has(.glyph) span { margin-bottom: 18px; }
+      .det.big b { font-size: 26px; }
+      .det.big span { font-size: 15px; }
+      .det.has-shot span { max-width: none; }
+      .det-shot { margin-top: 16px; border-radius: 8px; }
+      .keycaps { gap: 6px; padding-top: 18px; }
+      .keycaps kbd { font-size: 17px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 9px; }
+    }
   </style>
 </head>
 <body>
@@ -3617,7 +3725,7 @@
       <div class="content">
         <p class="eyebrow">Superagent<span class="jp" lang="ja">エージェントの帰る場所</span></p>
         <h1>One chat. A whole team of agents.</h1>
-        <p class="intro">Talk to Main. It starts agents in parallel, each on its own branch, tells you only when it needs you, and lands their work.</p>
+        <p class="intro">Tell one chat what you want. A team of AI agents does the work side by side, checks it, and only asks you when it matters.</p>
         <div class="ctas">
           <a class="pill" href="https://github.com/pungme/superagent-desktop/releases/latest/download/SuperAgent.dmg"><span class="apple" aria-hidden="true">&#63743;</span>Download for Mac</a>
           <a class="pill win-dl" href="https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe"><svg class="ph" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.5l7.5-1v6.7H3zM11.6 4.4L21 3v8.2h-9.4zM3 12.3h7.5V19L3 18zM11.6 12.3H21V21l-9.4-1.3z"/></svg>Download for Windows (beta)</a>
@@ -3631,8 +3739,46 @@
         </ul>
         <p class="fine">Free and <a class="gh" href="https://github.com/pungme/superagent-desktop" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>open source on GitHub</a>. Uses the AI plan you already have.</p>
       </div>
-      <div class="media lead-media d"><div class="gfx" data-g="lead" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main three requests in a row and each starts its own agent; then you send a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:1200/680"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
-      <div class="media lead-media m"><div class="gfx" data-g="lead-m" role="img" aria-label="Animated drawing of the Conductor on a real morning: you send Main three requests in a row and each starts its own agent; then you send a phone screenshot of a list that stops scrolling; Main gives it to the agent that already owns that screen instead of starting a new one, and starts an independent reviewer on a finished share-links feature. The bug agent asks one question, whether to pull the version in App Store review, and you answer from your iPhone. The reviewer finds that a revoked share link still opens, so that work goes back to its agent and is still being fixed, while the scroll fix finishes with before and after screenshots from an iPhone and an iPad." style="aspect-ratio:400/850"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="mock" data-theme="light">
+        <div class="mock-glow" aria-hidden="true"></div>
+        <img class="mock-mac" src="shots/conductor-light-2400.webp" srcset="shots/conductor-light-1200.webp 1200w, shots/conductor-light-2400.webp 2400w" sizes="(max-width: 734px) 94vw, 1140px" width="2400" height="1500" fetchpriority="high" data-light="conductor-light" data-dark="conductor-dark" alt="Superagent on a Mac: the Conductor chat on the left, and on the right its agents sorted into Needs you, Ready to check, Working and Waiting, each saying what it is doing." />
+        <img class="mock-phone" src="shots/phone-conductor-light-600.webp" srcset="shots/phone-conductor-light-300.webp 300w, shots/phone-conductor-light-600.webp 600w" sizes="(max-width: 734px) 30vw, 260px" width="600" height="1227" fetchpriority="high" data-light="phone-conductor-light" data-dark="phone-conductor-dark" alt="The same Conductor on an iPhone: three agents started from one message, and a question about the annual plan with Yes and No buttons." />
+        <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
+      </div>
+    </section>
+
+    <section class="why" id="why">
+      <div class="content">
+        <p class="eyebrow">What it does for you<span class="jp" lang="ja">あなたのために</span></p>
+        <h2>Less waiting. Less babysitting.</h2>
+      </div>
+      <div class="why-grid">
+        <article class="wc wc-team">
+          <div class="wc-t"><h3>A whole team, one conversation.</h3><p>Say what you want in plain words. The Conductor splits it into jobs, gives each one its own agent, and keeps you posted.</p></div>
+          <img src="shots/agent-light-900.webp" srcset="shots/agent-light-900.webp 900w, shots/agent-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="An agent opened from the Conductor: its report says what it fixed, how it checked it on iPhone and iPad, and what is left before it can be merged." />
+        </article>
+        <article class="wc wc-auto">
+          <div class="wc-t"><h3>It does the clicking.</h3><p>Bookings, forms, dashboards: it works the sites you&rsquo;re signed in to and tells you what it did.</p></div>
+          <img src="shots/automation-light-900.webp" width="900" height="562" loading="lazy" decoding="async" alt="A chat books a table for four at a restaurant: the booking page is open beside it, filled in, with the confirmation showing." />
+        </article>
+        <article class="wc wc-states">
+          <div class="wc-t"><h3>Honest about where things stand.</h3><p>Ready to check, waiting, still working. Nothing says &ldquo;done&rdquo; until it is.</p></div>
+          <img src="shots/card-states.webp" width="900" height="892" loading="lazy" decoding="async" alt="Agents sorted into Ready to check and Waiting, each with a one-line reason." />
+        </article>
+        <article class="wc wc-phone">
+          <div class="wc-t"><h3>Answer from your phone.</h3><p>A question comes up while you&rsquo;re out. Tap an answer on your iPhone and the work carries on.</p><a class="link" href="https://apps.apple.com/de/app/superagent-companion-app/id6806598776?l=en-GB" target="_blank" rel="noopener">Get the iPhone app</a></div>
+          <img src="shots/phone-answer-light-600.webp" srcset="shots/phone-answer-light-300.webp 300w, shots/phone-answer-light-600.webp 600w" sizes="240px" width="600" height="1227" loading="lazy" decoding="async" alt="The iPhone app: an agent asks whether the annual plan should show the monthly price, with Yes and No buttons." />
+        </article>
+        <article class="wc wc-limits">
+          <div class="wc-t"><h3>Never stuck on a limit.</h3><p>When one account runs out, the chat carries on with your next one, or moves to Codex or Gemini. Same conversation.</p></div>
+          <div class="acc" aria-hidden="true">
+            <div class="acc-row out"><svg><use href="#mk-claude"/></svg><b>Claude &middot; Personal</b><em>Limit reached</em></div>
+            <div class="acc-row on"><svg><use href="#mk-claude"/></svg><b>Claude &middot; Work</b><em>Carrying on here</em></div>
+            <div class="acc-row"><svg><use href="#mk-codex"/></svg><b>Codex &middot; ChatGPT</b><em>Next in line</em></div>
+            <div class="acc-row"><svg><use href="#mk-antigravity"/></svg><b>Antigravity &middot; Gemini</b><em>Next in line</em></div>
+          </div>
+        </article>
+      </div>
     </section>
 
     <section class="statement" id="about">
@@ -3651,13 +3797,25 @@
         <div class="head">
           <p class="eyebrow">Conductor<span class="jp" lang="ja">指揮者</span></p>
           <h2>One chat runs the whole project.</h2>
-          <p class="intro">Keep writing to Main. It starts a session for each piece of work, each on its own branch, sends your follow-ups to the right one, asks when it is not sure, and merges when you say so.</p>
+          <p class="intro">Keep talking to one chat. It hands each job to its own agent, sends your follow-ups to the right one, asks when it isn&rsquo;t sure, and brings the finished work together when you say so.</p>
         </div>
       </div>
       <div class="media clip"><div class="gfx" data-g="conductor" role="img" aria-label="Animated drawing of the Conductor: you ask Main to fix the header and add a dark mode; Main starts two sessions, each wired to it, one finishes and Main saves what it did to its memory" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
       <div class="content">
         <p class="note">Main remembers: decisions, data structures and what every session did are saved, so it answers from facts after a restart, not from a model's recollection. Works from the iPhone too.</p>
       </div>
+    </section>
+
+    <section id="automation-feature" class="feature tint">
+      <div class="content">
+        <div class="head">
+          <p class="eyebrow">Web automation<span class="jp" lang="ja">ウェブ自動化</span></p>
+          <h2>It does the clicking.</h2>
+          <p class="intro">Hand it the busywork in your browser. On sites you&rsquo;re already signed in to, it reads, fills in forms, and clicks through, then shows you what it did.</p>
+          <p class="more"><a class="link" href="docs/#browser">Learn more</a></p>
+        </div>
+      </div>
+      <div class="shot-frame"><img src="shots/automation-light-1800.webp" srcset="shots/automation-light-900.webp 900w, shots/automation-light-1800.webp 1800w" sizes="(max-width: 734px) 94vw, 1140px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked to book a table for four on Friday, the agent opens the restaurant&rsquo;s booking page beside the chat, fills in the date, time, guests and name, books it and reports the confirmation." /></div>
     </section>
 
     <section id="worktrees" class="feature alt">
@@ -3863,7 +4021,7 @@
           <h2>And so much more.</h2>
         </div>
         <div class="bento">
-          <div class="det w4 big" id="window"><b>One window</b><span>The chat, a real browser, an iOS Simulator and your iPhone, together in one Mac window.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="8" width="40" height="32" rx="5"/><path d="M4 16h40M17 16v24"/></svg></div>
+          <div class="det w4 big has-shot" id="window"><b>One window</b><span>The chat, a real browser, an iOS Simulator and your iPhone, together in one Mac window.</span><img class="det-shot" src="shots/automation-light-900.webp" width="900" height="562" loading="lazy" decoding="async" alt="" /></div>
           <div class="det w2" id="split"><b>Split view <small class="bt">Beta</small></b><span>Up to eight chats from any project, side by side.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><rect x="4" y="10" width="40" height="28" rx="5"/><path d="M17.3 10v28M30.7 10v28"/></svg></div>
           <div class="det w2" id="automation"><b>It does the clicking</b><span>On sites you&rsquo;re signed in to, it reads, fills in forms and does the busywork.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><path d="M14 7l21 14-9.5 2.6 5.6 10.2-4.2 2.3-5.6-10.2L14 32z"/></svg></div>
           <div class="det w2" id="routines"><b>Runs on your schedule</b><span>Say &ldquo;every morning&rdquo; and it runs then, right on your Mac.</span><svg class="glyph" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="17"/><path d="M24 14v10l7 4"/></svg></div>
@@ -4870,6 +5028,22 @@
       var n = document.getElementById("nav-dl");
       if (n) n.href = "https://github.com/pungme/superagent-desktop/releases/download/windows-beta/SuperAgent-Setup.exe";
     })();
+  </script>
+  <script>
+    (() => {
+      const m = document.querySelector('.mock'); if (!m) return
+      const set = (t) => {
+        m.dataset.theme = t
+        for (const im of m.querySelectorAll('img[data-light]')) {
+          const n = im.dataset[t]
+          im.srcset = im.srcset.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/g, (_, _t, w) => `shots/${n}-${w}.webp`)
+          im.src = im.src.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/, (_, _t, w) => `shots/${n}-${w}.webp`)
+        }
+        for (const b of m.querySelectorAll('.mock-toggle button')) b.setAttribute('aria-pressed', String(b.dataset.t === t))
+      }
+      m.querySelector('.mock-toggle').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) set(b.dataset.t) })
+      if (matchMedia('(prefers-color-scheme: dark)').matches) set('dark')
+    })()
   </script>
 </body>
 </html>
