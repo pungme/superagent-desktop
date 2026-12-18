@@ -227,6 +227,32 @@ describe('usageFromAntigravity', () => {
       ],
       at: NOW
     })
+    // agy lists the group's models: the label names them (Sonnet shares Opus's bucket).
+    const named = (description: string): string | undefined =>
+      usageFromAntigravity(
+        {
+          command: {
+            data: {
+              groups: [
+                {
+                  name: 'Claude and GPT models',
+                  description,
+                  buckets: [{ window: 'weekly', remaining_fraction: 0 }]
+                }
+              ]
+            }
+          }
+        },
+        NOW
+      )?.windows[0]?.label
+    expect(named('Models within this group: Claude Opus 5.5, Claude Sonnet 5.5')).toBe(
+      'Claude Opus & Sonnet weekly'
+    )
+    expect(named('Models within this group: Claude Opus 5.5, Claude Sonnet 5.5, GPT-5')).toBe(
+      'Claude Opus & Sonnet / GPT weekly'
+    )
+    expect(named('Models within this group: Claude Sonnet 5.5')).toBe('Claude Sonnet weekly')
+    expect(named('')).toBe('Claude/GPT weekly')
     expect(usageFromAntigravity({ status: 'SUCCESS', response: 'hi' }, NOW)).toBeNull()
     expect(usageFromAntigravity(null, NOW)).toBeNull()
   })

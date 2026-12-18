@@ -94,10 +94,7 @@ const clampPercent = (n: number): number => Math.max(0, Math.min(100, Math.round
  * or nothing. Real lines: `"overageStatus":"rejected","overageDisabledReason":"out_of_credits",
  * "isUsingOverage":false`.
  */
-export function creditsFrom(
-  overageStatus: unknown,
-  inUse: unknown
-): boolean | undefined {
+export function creditsFrom(overageStatus: unknown, inUse: unknown): boolean | undefined {
   if (inUse === true || inUse === 'true') return true
   if (overageStatus === 'allowed' || overageStatus === 'allowed_warning') return true
   if (overageStatus === 'rejected') return false
@@ -174,9 +171,7 @@ export function usageFromClaudeApi(body: unknown, now = Date.now()): Usage | nul
   // `extra_usage: { is_enabled, monthly_limit, used_credits, utilization }`: on, and not at
   // its monthly cap, means a full window is paid from the credits.
   const extra = (body as { extra_usage?: unknown }).extra_usage as
-    | { is_enabled?: boolean; utilization?: number | null }
-    | null
-    | undefined
+    { is_enabled?: boolean; utilization?: number | null } | null | undefined
   const credits =
     extra && typeof extra.is_enabled === 'boolean'
       ? extra.is_enabled && !(typeof extra.utilization === 'number' && extra.utilization >= 100)
@@ -265,6 +260,29 @@ export function usageFromCodex(rateLimits: unknown, now = Date.now()): Usage | n
 }
 
 /**
+ * What the Claude/GPT group's limit covers, from the models agy lists in it
+ * ("Models within this group: Claude Opus 5.5, Claude Sonnet 5.5" →
+ * "Claude Opus & Sonnet"). Sonnet and Opus share one bucket; naming them
+ * says so. "Claude/GPT" when agy lists nothing readable.
+ */
+function thirdPartyLabel(description: string | undefined): string {
+  const list = /models within this group:\s*(.+)/i.exec(description ?? '')?.[1] ?? ''
+  const kinds: string[] = []
+  for (const m of list.matchAll(/claude\s+([a-z]+)/gi)) {
+    const k = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase()
+    if (!kinds.includes(k)) kinds.push(k)
+  }
+  const gpt = /\bgpt/i.test(list)
+  if (!kinds.length) return /claude/i.test(list) && !gpt ? 'Claude' : 'Claude/GPT'
+  const claude =
+    'Claude ' +
+    (kinds.length === 1
+      ? kinds[0]
+      : `${kinds.slice(0, -1).join(', ')} & ${kinds[kinds.length - 1]}`)
+  return gpt ? `${claude} / GPT` : claude
+}
+
+/**
  * Antigravity's `agy -p /usage --output-format json`: groups of models that
  * share a limit (Gemini; Claude and GPT), each with buckets that say how much
  * is left and when it refreshes. Answered from Google's quota service with no
@@ -275,7 +293,7 @@ export function usageFromAntigravity(out: unknown, now = Date.now()): Usage | nu
     ?.groups
   if (!Array.isArray(groups)) return null
   const windows: UsageWindow[] = []
-  for (const g of groups as { name?: string; buckets?: unknown }[]) {
+  for (const g of groups as { name?: string; description?: string; buckets?: unknown }[]) {
     if (!Array.isArray(g.buckets)) continue
     for (const b of g.buckets as {
       window?: string
@@ -285,7 +303,7 @@ export function usageFromAntigravity(out: unknown, now = Date.now()): Usage | nu
       if (typeof b.remaining_fraction !== 'number') continue
       const isGemini = /gemini/i.test(g.name ?? '')
       const is3p = /claude|gpt/i.test(g.name ?? '')
-      const who = isGemini ? 'Gemini' : is3p ? 'Claude/GPT' : (g.name ?? 'Models')
+      const who = isGemini ? 'Gemini' : is3p ? thirdPartyLabel(g.description) : (g.name ?? 'Models')
       const pool = isGemini
         ? 'gemini'
         : is3p
