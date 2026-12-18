@@ -239,7 +239,18 @@ import type { PaletteAgent, PaletteConductor } from '../shared/palette-conductor
 import { parseBefore } from '../shared/conductor-bulk-delete'
 import { clipTail, forConductor, pendingAsk, type ChoiceSpec } from '../shared/ask-block'
 import { askSig, askThread, withAskRef } from '../shared/ask-link'
-import { askImagesIn, imagesInTexts, type AskImage } from '../shared/agent-images'
+import { askImagesIn, imagesInText, imagesInTexts, type AskImage } from '../shared/agent-images'
+import {
+  passOutcome,
+  pickReadyBatch,
+  readyCheckText,
+  readyPlan,
+  failedCheckText,
+  SELF_VERIFY_RULE,
+  type ReadyCandidate,
+  type ReadyItem,
+  type SentCheck
+} from '../shared/ready-check'
 import { describeApproval } from '../shared/approval-words'
 import { resolve } from 'path'
 import { setConductorProbe } from './prompts'
@@ -952,6 +963,146 @@ export function promoteReadyDone(workspaceId: string): string[] {
     moved.push(r.chatId)
   }
   return moved
+}
+
+// --- Ready to check is the Conductor's queue, not the person's (shared/ready-check.ts) -----------
+
+const READY_SENT_KEY = 'conductor.readyChecks:'
+interface ReadySent {
+  sent: Record<string, SentCheck>
+  lastBatchAt: number | null
+}
+function readReadySent(workspaceId: string): ReadySent {
+  try {
+    const v = JSON.parse(kvGet(READY_SENT_KEY + workspaceId) || '{}') as Partial<ReadySent>
+    return { sent: v.sent ?? {}, lastBatchAt: v.lastBatchAt ?? null }
+  } catch {
+    return { sent: {}, lastBatchAt: null }
+  }
+}
+function writeReadySent(workspaceId: string, v: ReadySent): void {
+  kvSet(READY_SENT_KEY + workspaceId, JSON.stringify(v))
+}
+
+/**
+ * The Ready to check agents of a project, sorted out (2026-12-18, "conductor should default to be the one
+ * who is checking it"): a gap only a person can close (a real device, a sign-in, a payment) becomes ONE line
+ * on its card ("Waiting · Your part: …", a Conductor mark); everything else is handed to Main to check
+ * itself, a few at a time (`pickReadyBatch`), with `conductor_check_result` to record pass or fail.
+ * Returns the batch message and a `sent` to call once Main got it, or null. No LLM; git only through the
+ * cached ship facts.
+ */
+export function readyCheckSweep(
+  workspaceId: string,
+  now = Date.now()
+): { text: string; chatIds: string[]; sent: () => void } | null {
+  const db = getDb()
+  const kept = readReadySent(workspaceId)
+  const cands: (ReadyCandidate & { r: SessionRow; why: string; reply: string })[] = []
+  const live = new Set<string>()
+  for (const r of listSessions(db, workspaceId)) {
+    if (r.closedAt != null || r.saved?.state !== 'ready' || r.saved.by !== 'agent') continue
+    if (isReviewerRow(r) || activeNow(r.chatId)) continue
+    if (statusOfRow(r).state !== 'ready') continue
+    const last = afterLastReply(tailChatEvents(r.chatId, 120))
+    if (last.after !== 'nothing' || !last.reply) continue
+    const why = r.saved.why ?? ''
+    const plan = readyPlan({ why, reply: last.reply })
+    if (plan.act === 'person') {
+      // One clear line of what the person must do; the agent's own words as the card's note.
+      setHandState(r.chatId, 'waiting', 'conductor', why.replace(/\s+/g, ' ').slice(0, 140), plan.part.line)
+      broadcastToWindows('conductor:changed', { workspaceId })
+      continue
+    }
+    live.add(r.chatId)
+    cands.push({
+      chatId: r.chatId,
+      sig: finishSig(r.chatId, last.reply),
+      endedAt: lastWordsTs(r.chatId) ?? r.updatedAt ?? now,
+      r,
+      why,
+      reply: last.reply
+    })
+  }
+  // Forget old sends; a settled one is kept a while, so the same report (an agent sent back that never
+  // answered) is not handed over again at once.
+  for (const [id, v] of Object.entries(kept.sent)) if (now - v.at > 24 * 3_600_000 && !live.has(id)) delete kept.sent[id]
+  const pick = pickReadyBatch(cands, new Map(Object.entries(kept.sent)), now, {
+    lastBatchAt: kept.lastBatchAt,
+    // Test instances only (harden.ts strips COVE_* test variables from a packaged build).
+    ...(process.env.COVE_USER_DATA && Number(process.env.COVE_E2E_READY_EVERY_MS) > 0
+      ? { everyMs: Number(process.env.COVE_E2E_READY_EVERY_MS) }
+      : {})
+  })
+  writeReadySent(workspaceId, kept)
+  if (!pick.length) return null
+  const items: ReadyItem[] = pick.map((id) => {
+    const c = cands.find((x) => x.chatId === id)!
+    refreshShipOf(id)
+    const ship = shipOf(id)
+    return {
+      ticket: c.r.ticket,
+      title: c.r.title ?? '',
+      why: c.why,
+      images: imagesInText(c.reply).slice(0, 3),
+      git: ship
+        ? ship.unmerged > 0
+          ? `${ship.unmerged} commit${ship.unmerged === 1 ? '' : 's'} off main`
+          : ship.words || 'on main'
+        : undefined
+    }
+  })
+  return {
+    text: readyCheckText(items, cands.length - pick.length),
+    chatIds: pick,
+    sent: () => {
+      const v = readReadySent(workspaceId)
+      for (const id of pick) v.sent[id] = { sig: cands.find((x) => x.chatId === id)!.sig, at: now }
+      v.lastBatchAt = now
+      writeReadySent(workspaceId, v)
+    }
+  }
+}
+
+/**
+ * What Main found when it checked a Ready to check agent (conductor_check_result). Pass: Done (on main,
+ * nothing of the person's left: it then closes like any Done agent) or one line with what is truly the
+ * person's (the go to land it, a device). Fail: back to the agent with what failed.
+ */
+export function recordCheckResult(
+  chatId: string,
+  r: { passed: boolean; checked: string; failed?: string }
+): { state: string; why: string } {
+  const db = getDb()
+  const row = conductorOfWorker(db, chatId)
+  const session = row ? listSessions(db, row.workspaceId).find((s) => s.chatId === chatId) : undefined
+  const reply = afterLastReply(tailChatEvents(chatId, 120)).reply ?? ''
+  if (row) {
+    // This report is settled: the sweep neither counts it in flight nor hands it over again.
+    const v = readReadySent(row.workspaceId)
+    v.sent[chatId] = { sig: finishSig(chatId, reply), at: Date.now(), settled: true }
+    writeReadySent(row.workspaceId, v)
+  }
+  if (!r.passed) {
+    // Its card reads Waiting · Conductor's check failed until the agent's next turn (the send starts it).
+    setHandState(chatId, 'waiting', 'conductor', r.failed?.slice(0, 140), 'sent back: the check failed')
+    return { state: 'waiting', why: 'sent back: the check failed' }
+  }
+  refreshShipOf(chatId, true)
+  const ship = shipOf(chatId)
+  const out = passOutcome({
+    unmerged: ship?.unmerged ?? 0,
+    shipKnown: !!ship,
+    branch: session ? cachedGit(getChat(chatId)?.cwd ?? null, 60_000)?.branch : undefined,
+    why: session?.saved?.why ?? '',
+    reply
+  })
+  if (out.state === 'done')
+    // As the agent's own judgement (like promoteReadyDone), so the sweep closes it once it is on main.
+    setState(db, chatId, { state: 'done', why: out.why, by: 'agent', version: STATE_RULES_VERSION })
+  else setHandState(chatId, 'waiting', 'conductor', `Checked: ${r.checked.replace(/\s+/g, ' ').slice(0, 120)}`, out.why)
+  if (row) broadcastToWindows('conductor:changed', { workspaceId: row.workspaceId })
+  return out
 }
 
 // --- Nothing automatic closes an agent with unsaved work (shared/close-guard.ts) -----------------
@@ -2296,6 +2447,7 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         .catch(() => undefined)
     },
     tidy: async (workspaceId) => (await tidyProject(workspaceId, { personAsked: false })).line,
+    readyChecks: (workspaceId) => readyCheckSweep(workspaceId),
     send,
     // A pause this long between two ticks (they run every 30 s) means the Mac slept.
     wakeGapMs: 3 * 60_000,
@@ -4741,6 +4893,7 @@ export function workerProtocol(): string {
     STATUS_TOOL_RULE,
     STATUS_LINE_RULE,
     DO_IT_YOURSELF_RULE,
+    SELF_VERIFY_RULE,
     ASK_RULE,
     PROGRESS_BRIEF,
     LIGHT_CHECKS_BRIEF
@@ -5789,6 +5942,40 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (!cwd || !existsSync(cwd)) return said('That repository folder does not exist.', true)
       if (kind === 'on_main') return said(ref ? await onMain(cwd, ref) : 'Give the commit or branch in `ref`.', !ref)
       return said(await releaseState(cwd))
+    }
+  )
+
+  server.registerTool(
+    'conductor_check_result',
+    {
+      description:
+        "Record what YOU found when you checked an agent's work (every Ready to check agent is yours to check, never the person's). passed true: say in `checked` what you looked at (its screenshots, light and dark, the done check, git, the live URL, a reviewer's verdict); it becomes Done and closes once on main, or, with commits still off main or a real device / sign-in / payment left, its card shows that ONE thing for the person. passed false: say in `failed` exactly what is wrong; the agent is sent it to fix and verify itself. Call it after a reviewer's verdict too, not before.",
+      inputSchema: {
+        ...sessionRef,
+        passed: z.boolean(),
+        checked: z.string().min(3).max(600).describe('What you checked, with the evidence'),
+        failed: z.string().max(1200).optional().describe('passed false: exactly what failed, for the agent')
+      }
+    },
+    async ({ ticket, key, chatId, passed, checked, failed }) => {
+      const s = find({ ticket, key, chatId })
+      if (!s) return notFound()
+      if (!passed && !failed?.trim()) return said('Say in `failed` what is wrong, so the agent can fix it.', true)
+      if (activeNow(s.chatId)) return said(`${nameOf(s) || ''} "${s.title}" is working again: check its next report instead.`, true, s.chatId)
+      const out = recordCheckResult(s.chatId, { passed, checked, failed })
+      refresh()
+      if (!passed) {
+        const sent = await sendRouted(s, failedCheckText(failed!, checked), undefined, undefined)
+        const words = sent.content[0]?.text ?? ''
+        return said(`Check failed, sent back to ${(nameOf(s) || '')} "${s.title}": ${words}`, !!sent.isError)
+      }
+      return said(
+        out.state === 'done'
+          ? `Checked and Done: ${(nameOf(s) || '')} "${s.title}" (it closes by itself once it is on main).`
+          : `Checked: ${(nameOf(s) || '')} "${s.title}" now shows the person's one step: ${out.why}.`,
+        false,
+        s.chatId
+      )
     }
   )
 

@@ -101,6 +101,11 @@ export interface WatchDeps {
    * landed or was replaced. Returns one line on what it did, or null.
    */
   tidy?: (workspaceId: string) => string | null | Promise<string | null>
+  /**
+   * Ready to check is the Conductor's to check (shared/ready-check.ts): the next few Ready agents for Main,
+   * with `sent` to call once the message went. Null when there is none to hand over now.
+   */
+  readyChecks?: (workspaceId: string) => { text: string; chatIds: string[]; sent: () => void } | null
   /** Log what was closed and why (agent-log). */
   log?: (workspaceId: string, what: string) => void
   /**
@@ -532,13 +537,36 @@ export function createWatcher(deps: WatchDeps): Watcher {
     } catch {
       // the store is gone (quitting)
     }
+
+    // 2d. Ready to check is checked by the Conductor, not the person (2026-12-18): a few at a time, the
+    // backlog too (an old project's pile is cleared without the person asking), never while Main works
+    // or the person types to it.
+    let readyHanded: Set<string> | null = null
+    if (deps.readyChecks && !deps.isGenerating(c.chatId) && !deps.typing(c.chatId)) {
+      let batch: { text: string; chatIds: string[]; sent: () => void } | null = null
+      try {
+        batch = deps.readyChecks(c.workspaceId)
+      } catch {
+        batch = null
+      }
+      if (batch) {
+        const r = await deps.send(c.chatId, batch.text).catch(() => ({ ok: false }))
+        if (r.ok) {
+          batch.sent()
+          readyHanded = new Set(batch.chatIds)
+          deps.log?.(c.workspaceId, `ready to check handed to Main: ${batch.chatIds.length}`)
+          bump(c.chatId)
+          deps.changed(c.workspaceId)
+        }
+      }
+    }
     // Waiting means a real wait: an agent that only stopped (Stopped) is not listed.
     const waiting = agents
       .filter((a) => !a.closed && !a.working && a.state === 'waiting')
       .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'not finished' }))
     // What agents left for the person: the Conductor picks up whatever an agent can do (PICK_UP_RULE).
     const ready = agents
-      .filter((a) => !a.closed && !a.working && a.state === 'ready')
+      .filter((a) => !a.closed && !a.working && a.state === 'ready' && !readyHanded?.has(a.chatId))
       .map((a) => ({ ticket: a.ticket, title: a.title, why: a.stateWhy || 'ready to check' }))
     // Only a project that has been at work since launch: a dormant one is never woken.
     const last = activity.get(c.chatId)

@@ -288,6 +288,7 @@ export const PICK_UP_RULE =
   '(finished work not committed or pushed, a review not started, a check you can run yourself: git, the live URL, the release feed, screenshots; a follow-up the agent suggested; ' +
   'a "ready to check" whose only gap is such a thing). If so, start or send that work yourself (send the agent on, call conductor_review, spawn an agent) and do not list it for the person. ' +
   'Sweep ALL agents now: every Ready to check or Done agent whose work is on main with nothing open is marked done and closed by you (conductor_close_session), including one whose only gap is a real-device check (that stays a to-do for the person). Never close one with commits off main, an open ask or running work. ' +
+  'Every Ready to check agent is YOURS to check, never the person\'s queue: look at its screenshots, run the done check and git, the live URL, or start a reviewer, then record it with conductor_check_result (pass = Done or the one thing left for the person; fail = back to the agent). ' +
   'Only a real device, a release / merge / deploy go, credentials or payments stay with the person: tell them those in one line. '
 
 export function heartbeatDecision(
@@ -306,7 +307,7 @@ export function heartbeatDecision(
         .join('; ')
     : 'no agent is waiting'
   const ready = (i.ready ?? []).length
-    ? ` Left for the person (Ready to check): ${(i.ready ?? [])
+    ? ` Ready to check (yours to check, not the person's): ${(i.ready ?? [])
         .slice(0, 12)
         .map(
           (r) =>
