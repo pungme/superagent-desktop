@@ -54,6 +54,7 @@ import {
   onAuthRestored,
   type LimitNotice
 } from './accounts'
+import { forgetKeyProcess, recordKeyTurn } from './key-spend'
 import { isBareCompact } from '../shared/conductor-slash'
 import { accountWho, authRefreshedNote, authSwitchNote, signInExpiredText } from '../shared/auth-expired'
 import {
@@ -600,6 +601,9 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         if (provider === 'antigravity' && !opts.model && !event.model_fallback)
           noteAgyDefaultModel(event.model)
       }
+      // An API key has no allowance windows: what its turns cost is counted instead.
+      if (account.kind === 'apikey' && event?.type === 'result')
+        recordKeyTurn(account.id, id, event as Record<string, unknown>)
       // Every Claude turn says how much of this account's allowance is used.
       const usage = usageFromClaudeEvent(event)
       if (usage) recordUsage(account.id, usage)
@@ -799,6 +803,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         id,
         `chat=${meta.chatId ?? '-'} code=${code} reason=${reason ?? '-'} asked=${stoppedOnPurpose.has(id) || !!session?.killed}`
       )
+      forgetKeyProcess(id)
       if (session?.killed) return
       // Refused before any result came (the CLI gave up at start): the same recovery.
       if (authSaid && !authActed && opts.chatId && session) {

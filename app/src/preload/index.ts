@@ -73,6 +73,12 @@ export interface Account {
   } | null
   /** New chats of this agent start on it. */
   isDefault: boolean
+  /** An API key: what Superagent's own turns on it cost (shared/key-spend.ts). */
+  spend?: {
+    today: { tokens: number; costUsd: number; turns: number }
+    month: { tokens: number; costUsd: number; turns: number }
+    since: string | null
+  }
 }
 
 /** A claude.ai connector of a Claude account (main/connectors.ts). */

@@ -25,7 +25,7 @@ import {
 import { APP_HOTKEYS, NO_APP_HOTKEY, appHotkeyLabel } from '../../../shared/app-hotkey'
 import { resetLabel } from '../../../shared/usage-reset'
 import { DICTATE_ANYWHERE_LABEL } from '../../../shared/dictate-anywhere'
-import { AccountUsage } from './AccountUsage'
+import { AccountUsage, KeySpend } from './AccountUsage'
 import { StatisticsPanel } from './StatisticsPanel'
 import { MailConnection } from './MailConnection'
 import { CloudConnections } from './CloudConnections'
@@ -830,6 +830,7 @@ function AgentsPanel({
                         </span>
                       )}
                       {!a.needsAuth && a.usage && <AccountUsage key={a.usage.at} usage={a.usage} />}
+                      {a.spend && <KeySpend spend={a.spend} />}
                       {a.needsAuth && a.provider !== 'antigravity' && (
                         <AccountSignInButton accountId={a.id} />
                       )}

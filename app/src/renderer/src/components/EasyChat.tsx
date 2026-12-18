@@ -5,6 +5,7 @@ import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
 import { SignInCard } from './SignInCard'
 import { AccountKeyForm } from './AccountKeyForm'
+import { spendLine } from '../../../shared/key-spend'
 import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus } from '../lib/composer-autofocus'
@@ -9426,7 +9427,10 @@ export const EasyChat = memo(function EasyChat({
                                     </span>
                                   )
                                 })
-                              : a.detail || 'Usage not read yet'}
+                              : a.spend
+                                ? // An API key: what it cost, not a plan's windows.
+                                  `API key · ${spendLine(a.spend)}`
+                                : a.detail || 'Usage not read yet'}
                       </span>
                     </span>
                   </button>

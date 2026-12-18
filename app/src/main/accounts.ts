@@ -20,6 +20,8 @@ import { agentEnv, findAgy, findClaude, findCodex } from './claude-cli'
 import { seedAgyModels } from './antigravity/exec'
 import { CodexClient } from './codex/client'
 import { broadcastToWindows } from './util'
+import { dropKeySpend, keySpendOf, setupKeySpend } from './key-spend'
+import type { SpendSummary } from '../shared/key-spend'
 import { antigravityWho, codexWho } from '../shared/login-who'
 import { agentsToTry } from '../shared/agent-fallback'
 import {
@@ -107,6 +109,8 @@ export interface Account {
   usage: Usage | null
   /** The account new chats of this agent start on (the login unless one was chosen). */
   isDefault: boolean
+  /** An API key: what Superagent's own turns on it cost today and this month (main/key-spend.ts). */
+  spend?: SpendSummary
 }
 
 /** 'apikey': a Claude account run on an Anthropic API key (Console credits), billed per token. */
@@ -406,7 +410,8 @@ export function listAccounts(provider: AgentProvider): Account[] {
         needsAuth: f.auth[a.id] ?? null,
         blockedReason: blockedReasonOf(a.id),
         usage: f.usage[a.id] ?? null,
-        isDefault: chosen === a.id
+        isDefault: chosen === a.id,
+        ...(a.kind === 'apikey' ? { spend: keySpendOf(a.id) } : {})
       }))
   ]
   const order = f.order?.[provider]
@@ -1950,6 +1955,7 @@ export function removeAccount(id: string): void {
       .remove(claudeCredentialService(stored.configDir), keychainAccount())
       .catch(() => {})
   if (stored.partition) clearJar(stored.partition)
+  if (stored.kind === 'apikey') dropKeySpend(id)
   save()
   broadcastToWindows('accounts:changed')
 }
@@ -2421,6 +2427,9 @@ export function refreshUsage(force = false): Promise<void> {
 }
 
 export function registerAccountsIpc(): void {
+  setupKeySpend(process.env.COVE_USER_DATA || app.getPath('userData'), () =>
+    broadcastToWindows('accounts:changed')
+  )
   // Limits end at a time, not on an event: look once a minute for chats that can go back.
   setInterval(() => {
     announceSwitchBacks()
