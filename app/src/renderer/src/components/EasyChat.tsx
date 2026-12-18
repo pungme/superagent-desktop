@@ -31,6 +31,7 @@ import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
+import { APPLE_LABEL, appleKindOf, type AppleModelRow } from '../../../shared/apple-chat'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
 import { AUTO_MAX_ROUNDS, AUTO_PROMPT, autoNext, saidDone } from '../../../shared/auto-mode'
@@ -2909,6 +2910,9 @@ export const EasyChat = memo(function EasyChat({
     }, FOLD_OUT_MS)
   }
   const [olderOpen, setOlderOpen] = useState(false)
+  // Apple's models in the model menu (shared/apple-chat.ts): asked again each time the menu opens,
+  // so a Mac that just turned Apple Intelligence on, or ran out of PCC allowance, says so.
+  const [appleRows, setAppleRows] = useState<AppleModelRow[] | null>(null)
   // Fold the older models back away each time the menu opens.
   useEffect(() => {
     if (controlMenu !== 'model') setOlderOpen(false)
@@ -3474,7 +3478,9 @@ export const EasyChat = memo(function EasyChat({
     }
   }, [chatId, provider])
   /** What to call the agent in this chat's copy — "Claude", "Codex". */
-  const agentName = PROVIDER_LABEL[provider]
+  // A chat on Apple's model (shared/apple-chat.ts) is spoken of as that model, not the agent CLI.
+  const appleChat = appleKindOf(effectiveModel)
+  const agentName = appleChat ? APPLE_LABEL[appleChat] : PROVIDER_LABEL[provider]
   /** The model the running session reports (from the agent's init event). */
   const [activeModel, setActiveModel] = useState<string | null>(null)
   /** The context window the running session reports, when it says (Codex does). */
@@ -7943,14 +7949,17 @@ export const EasyChat = memo(function EasyChat({
   const showOlder = olderOpen || olderModels.some((m) => m.value === effectiveModel)
   // A chat pinned to a model the line-up no longer lists (an old "sonnet[1m]")
   // still runs on it — name it rather than claiming Default.
-  const modelLabel =
-    modelPillLabel(modelOptions, effectiveModel) ??
-    (effectiveModel ? shortModel(effectiveModel) : 'Default')
+  const appleKind = appleKindOf(effectiveModel)
+  const modelLabel = appleKind
+    ? APPLE_LABEL[appleKind]
+    : (modelPillLabel(modelOptions, effectiveModel) ??
+      (effectiveModel ? shortModel(effectiveModel) : 'Default'))
   // The pick is not always what runs: when a model's allowance is used up, or it is
   // overloaded, a lower one carries the chat until it is back. The pill says what is
   // running, and what was asked for, instead of quietly showing the pick.
-  const shift =
-    provider === 'antigravity'
+  const shift = appleKind
+    ? null
+    : provider === 'antigravity'
       ? agyModelShift(
           effectiveModel,
           activeModel,
@@ -8937,7 +8946,7 @@ export const EasyChat = memo(function EasyChat({
             readOnly={!!dictation.partial}
             placeholder={
               ready || suspended || restarting
-                ? narrowComposer
+                ? narrowComposer || appleChat
                   ? `Message ${agentName}…`
                   : `Message ${agentName}…  (/ commands · @ files · paste an image)`
                 : 'Starting…'
@@ -9465,7 +9474,11 @@ export const EasyChat = memo(function EasyChat({
         <div className="easy-control">
           <button
             className={`easy-control-btn ${controlMenu === 'model' ? 'open' : ''}`}
-            onClick={() => setControlMenu((m) => (m === 'model' ? null : 'model'))}
+            onClick={() => {
+              if (controlMenu !== 'model')
+                void window.cove.appleModels?.(true).then(setAppleRows, () => setAppleRows(null))
+              setControlMenu((m) => (m === 'model' ? null : 'model'))
+            }}
             title="Model"
           >
             <span className="easy-control-key">Model</span>
@@ -9543,6 +9556,28 @@ export const EasyChat = memo(function EasyChat({
                     {olderModels.map((m) => m.label).join(', ')}
                   </span>
                 </button>
+              )}
+              {appleRows && appleRows.length > 0 && (
+                <>
+                  <div className="easy-model-section" data-testid="apple-models">
+                    Apple
+                  </div>
+                  {appleRows.map((row) => (
+                    <button
+                      key={row.value}
+                      data-testid={`model-${row.value}`}
+                      className={`easy-control-item easy-apple-model ${row.value === effectiveModel ? 'on' : ''} ${row.available ? '' : 'unavailable'} ${row.fix ? 'fixable' : ''}`}
+                      aria-disabled={!row.available}
+                      onClick={() => {
+                        if (row.available) return pickModel(row.value)
+                        if (row.fix === 'apple-intelligence-settings') window.cove.appleOpenSettings?.()
+                      }}
+                    >
+                      <span className="easy-control-item-label">{row.label}</span>
+                      <span className="easy-control-item-hint">{row.hint}</span>
+                    </button>
+                  ))}
+                </>
               )}
             </div>
           )}

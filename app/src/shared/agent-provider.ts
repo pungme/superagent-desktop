@@ -72,6 +72,8 @@ export function startModel(
 export function modelBelongsTo(model: string | undefined, provider: AgentProvider): boolean {
   if (!model) return true
   const id = model.trim()
+  // Apple's models (shared/apple-chat.ts) run beside any agent: the chat talks to native/fm.
+  if (id === 'apple:on-device' || id === 'apple:pcc') return true
   if (provider === 'antigravity') return ANTIGRAVITY_MODELS.test(id)
   if (provider === 'claude') return CLAUDE_MODELS.test(id)
   return !CLAUDE_MODELS.test(id) && !ANTIGRAVITY_MODELS.test(id)

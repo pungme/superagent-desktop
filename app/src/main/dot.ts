@@ -1,8 +1,9 @@
-import { appleQuick, prewarmAppleModel, stopAppleModel } from './apple-model'
+import { appleModelAllowed, appleQuick, appleStatus, appleWhyOff, prewarmAppleModel, stopAppleModel } from './apple-model'
+import { appleModelRows } from '../shared/apple-chat'
 import { askToOpen } from './open-request'
 import { linkDot } from './dot-link'
 import { bringAppForward } from './app-hotkey'
-import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron'
 import { EventEmitter } from 'events'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -763,6 +764,17 @@ export function registerDot(): void {
    */
   ipcMain.handle('dot:quick', (_e, text: string) => appleQuick(String(text ?? '').trim()))
   ipcMain.on('dot:prewarm', () => void prewarmAppleModel())
+  /**
+   * Apple's two models for a chat's model menu (shared/apple-chat.ts), each with whether this Mac
+   * can use it now and the honest line why not. `fresh` asks the helper again (the menu opening).
+   */
+  ipcMain.handle('apple:models', async (_e, fresh?: boolean) => {
+    const s = appleModelAllowed() ? await appleStatus(!!fresh) : null
+    return appleModelRows(s, s ? undefined : appleWhyOff())
+  })
+  ipcMain.on('apple:open-settings', () => {
+    void shell.openExternal('x-apple.systempreferences:com.apple.Siri-Settings.extension')
+  })
   /** A request: a new chat in the chosen project, sent like a phone sends one. */
   ipcMain.handle('dot:ask', async (_e, workspaceId: string, text: string, into?: string) => {
     const said = String(text ?? '').trim()

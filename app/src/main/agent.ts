@@ -31,6 +31,8 @@ import {
 import type { LegacyItem } from './transcript'
 import { runModelFor, startClaudeSession, suggestTitleWithClaude } from './claude/session'
 import { startRemoteSession } from './remote/remote-session'
+import { startAppleSession } from './apple/session'
+import { isAppleModel } from '../shared/apple-chat'
 import { remoteEnvs, sshBinary } from './remote/remote-ipc'
 import { appleTitle } from './apple-model'
 import {
@@ -924,7 +926,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     provider === 'claude' && opts.chatId
       ? remoteEnvs.envForChat(opts.chatId, !conductorOfMain(getStoreDb(), opts.chatId))
       : null
-  if (remoteEnv && opts.chatId) {
+  // Apple's model picked in the menu (shared/apple-chat.ts): a plain chat on this Mac or Apple's
+  // Private Cloud Compute, whichever agent the chat is on, never a CLI.
+  if (isAppleModel(opts.model)) startAppleSession(opts, host)
+  else if (remoteEnv && opts.chatId) {
     const chatId = opts.chatId
     startRemoteSession(
       {

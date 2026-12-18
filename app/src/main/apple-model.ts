@@ -50,10 +50,23 @@ function helperPath(): string | null {
 /**
  * Private Cloud Compute needs Apple's managed entitlement, which this Developer ID build does not
  * carry (measured 2026-12-17: every request fails, ModelManagerError 1046; iOS even ends the app).
- * The helper has the path; the app uses it only with COVE_APPLE_PCC=1 (for when Apple says yes).
+ * The helper checks its own signature for the entitlement before it touches PCC (`pccEntitled` in
+ * fm.swift) and answers `notEntitled` without it, so asking is safe and the menu can say so.
+ * COVE_APPLE_PCC=0 never asks at all.
  */
 function pccSwitchedOn(): boolean {
-  return process.env.COVE_APPLE_PCC === '1'
+  return process.env.COVE_APPLE_PCC !== '0'
+}
+
+/** Why Apple's models are not offered here, for the menu's words: switched off, or the platform. */
+export function appleWhyOff(): 'off' | 'platform' {
+  if (process.env.COVE_APPLE_MODEL === '0') return 'off'
+  try {
+    if (kvGet('apple.model') === '0') return 'off'
+  } catch {
+    /* store not open yet */
+  }
+  return 'platform'
 }
 
 /** Off where it cannot work or must not run; the person can turn it off with kv `apple.model` = '0'. */
@@ -188,6 +201,10 @@ export interface AppleAskOptions {
   temperature?: number
   timeoutMs?: number
   onText?: (soFar: string) => void
+  /** Stops the request (the helper cancels it); the answer is then null. */
+  signal?: AbortSignal
+  /** Why there is no answer, when the helper said (code: unavailable, guardrail, context, quota…). */
+  onError?: (code: string, message: string) => void
 }
 
 /** One answer from Apple's model, or null (unavailable, refused, too slow). Never throws. */
@@ -196,7 +213,7 @@ export async function appleAsk(
   opts: AppleAskOptions = {}
 ): Promise<AppleAnswer | null> {
   const s = await appleStatus()
-  if (!s || s.onDevice !== 'available') return null
+  if (!s) return null
   if (!(await ensure())) return null
   const id = ++nextId
   const wantPcc =
@@ -205,22 +222,48 @@ export async function appleAsk(
     !pccRefused &&
     s.pcc === 'available' &&
     s.quota !== 'reached'
+  if (!wantPcc && s.onDevice !== 'available') {
+    opts.onError?.('unavailable', `on-device ${s.onDevice}`)
+    return null
+  }
+  if (opts.signal?.aborted) return null
+  const requestedFallback =
+    opts.model !== 'pcc' || wantPcc
+      ? undefined
+      : !pccSwitchedOn()
+        ? 'pcc disabled'
+        : pccRefused
+          ? 'pcc refused for this run'
+          : s.pcc !== 'available'
+            ? `pcc ${s.pcc}`
+            : 'pcc quota reached'
   return new Promise<AppleAnswer | null>((resolve) => {
     const timer = setTimeout(() => {
       waiting.delete(id)
       streams.delete(id)
       write({ t: 'cancel', id })
+      opts.onError?.('timeout', 'no answer in time')
       resolve(null)
     }, opts.timeoutMs ?? 8000)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      waiting.delete(id)
+      streams.delete(id)
+      write({ t: 'cancel', id })
+      resolve(null)
+    }
+    opts.signal?.addEventListener('abort', onAbort, { once: true })
     waiting.set(id, (ev) => {
       clearTimeout(timer)
+      opts.signal?.removeEventListener('abort', onAbort)
       if (ev.t !== 'done') {
         if (ev.code === 'unavailable') status = null
+        opts.onError?.(String(ev.code ?? 'other'), String(ev.message ?? ''))
         return resolve(null)
       }
-      const fallback = typeof ev.fallback === 'string' ? ev.fallback : undefined
-      // A refusal that is not about load (no entitlement): stop asking PCC for this run.
-      if (fallback && /^pcc (?:other|unavailable|deviceNotEligible|osTooOld)/.test(fallback))
+      const fallback = typeof ev.fallback === 'string' ? ev.fallback : requestedFallback
+      // Only permanent eligibility failures disable PCC for this run; service failures can recover.
+      if (fallback && /^pcc (?:notEntitled|deviceNotEligible|osTooOld)/.test(fallback))
         pccRefused = true
       if (fallback && /^pcc quota/.test(fallback)) status = null
       resolve({

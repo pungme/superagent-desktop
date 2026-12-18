@@ -1675,6 +1675,10 @@ export interface CoveApi {
   dotSpeak: (answer: string) => Promise<boolean>
   /** The Dot's first words from Apple's on-device model (null when it cannot answer). */
   dotQuick: (text: string) => Promise<{ kind: 'answer' | 'doing'; text: string; ms: number } | null>
+  /** Apple's models for the model menu, with whether this Mac can use each now (shared/apple-chat.ts). */
+  appleModels: (fresh?: boolean) => Promise<import('../shared/apple-chat').AppleModelRow[]>
+  /** System Settings → Apple Intelligence & Siri. */
+  appleOpenSettings: () => void
   /** Load Apple's model ahead of a request (the Dot opened). */
   dotPrewarm: () => void
   dotSpeaking: () => Promise<boolean>
@@ -2872,6 +2876,8 @@ const cove: CoveApi = {
   dotState: (f) => ipcRenderer.send('dot:state', f),
   dotSpeak: (answer) => ipcRenderer.invoke('dot:speak', answer),
   dotQuick: (text) => ipcRenderer.invoke('dot:quick', text),
+  appleModels: (fresh) => ipcRenderer.invoke('apple:models', !!fresh),
+  appleOpenSettings: () => ipcRenderer.send('apple:open-settings'),
   dotPrewarm: () => ipcRenderer.send('dot:prewarm'),
   dotSpeaking: () => ipcRenderer.invoke('dot:speaking'),
   dotSpeakStop: () => ipcRenderer.send('dot:speak-stop'),

@@ -8050,6 +8050,36 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-secondary);
 }
 
+/* Apple's models at the bottom of the model menu (shared/apple-chat.ts): a quiet heading, and a row
+   this Mac cannot use now stays visible with its reason, greyed, not clickable unless the person
+   can fix it in System Settings. */
+.easy-model-section {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding: 7px 9px 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.easy-control-item.easy-apple-model.unavailable {
+  cursor: default;
+}
+.easy-control-item.easy-apple-model.unavailable:hover {
+  background: none;
+}
+.easy-control-item.easy-apple-model.unavailable.fixable {
+  cursor: pointer;
+}
+.easy-control-item.easy-apple-model.unavailable.fixable:hover {
+  background: var(--hover);
+}
+.easy-control-item.easy-apple-model.unavailable .easy-control-item-label {
+  color: var(--text-tertiary);
+}
+
 /**
  * The label/hint menus (model, mode, the dev-server one) put a short label
  * beside a hint that wraps, and the row was flex with align-items: center. Two
