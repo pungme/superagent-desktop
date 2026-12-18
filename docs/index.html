@@ -3741,9 +3741,27 @@
       </div>
       <div class="mock" data-theme="light">
         <div class="mock-glow" aria-hidden="true"></div>
-        <img class="mock-mac" src="shots/conductor-light-2400.webp" srcset="shots/conductor-light-1200.webp 1200w, shots/conductor-light-2400.webp 2400w" sizes="(max-width: 734px) 94vw, 1140px" width="2400" height="1500" fetchpriority="high" data-light="conductor-light" data-dark="conductor-dark" alt="Superagent on a Mac: the Conductor chat on the left, and on the right its agents sorted into Needs you, Ready to check, Working and Waiting, each saying what it is doing." />
-        <img class="mock-phone" src="shots/phone-conductor-light-600.webp" srcset="shots/phone-conductor-light-300.webp 300w, shots/phone-conductor-light-600.webp 600w" sizes="(max-width: 734px) 30vw, 260px" width="600" height="1227" fetchpriority="high" data-light="phone-conductor-light" data-dark="phone-conductor-dark" alt="The same Conductor on an iPhone: three agents started from one message, and a question about the annual plan with Yes and No buttons." />
+        <img class="mock-mac" src="shots/conductor-light-2400.webp" srcset="shots/conductor-light-1200.webp 1200w, shots/conductor-light-2400.webp 2400w" sizes="(max-width: 734px) 94vw, 1140px" width="2400" height="1500" loading="lazy" decoding="async" data-light="conductor-light" data-dark="conductor-dark" alt="Superagent on a Mac: the Conductor chat on the left, and on the right its agents sorted into Needs you, Ready to check, Working and Waiting, each saying what it is doing." />
+        <img class="mock-phone" src="shots/phone-conductor-light-600.webp" srcset="shots/phone-conductor-light-300.webp 300w, shots/phone-conductor-light-600.webp 600w" sizes="(max-width: 734px) 30vw, 260px" width="600" height="1227" loading="lazy" decoding="async" data-light="phone-conductor-light" data-dark="phone-conductor-dark" alt="The same Conductor on an iPhone: three agents started from one message, and a question about the annual plan with Yes and No buttons." />
         <div class="mock-toggle" role="group" aria-label="Screenshot appearance"><button type="button" data-t="light" aria-pressed="true">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button></div>
+        <script>
+          /* The live hero (hero-live.js) replaces these two pictures when motion is allowed, so they are not fetched
+             then; they come back for reduced motion, or if the live hero has not started 4 s later. */
+          (function () {
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+            var ims = document.querySelectorAll('.mock img[data-light]')
+            ims.forEach(function (im) { im.dataset.src = im.getAttribute('src'); im.dataset.srcset = im.getAttribute('srcset'); im.removeAttribute('srcset'); im.removeAttribute('src') })
+            window.__heroStatic = function () {
+              var t = document.querySelector('.mock').dataset.theme || 'light'
+              ims.forEach(function (im) {
+                if (im.getAttribute('src')) return
+                var sw = function (u) { return u.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/g, function (_, _t, w) { return 'shots/' + im.dataset[t] + '-' + w + '.webp' }) }
+                im.setAttribute('srcset', sw(im.dataset.srcset)); im.setAttribute('src', sw(im.dataset.src))
+              })
+            }
+            setTimeout(function () { if (!document.querySelector('.mock.live')) window.__heroStatic() }, 4000)
+          })()
+        </script>
       </div>
     </section>
 
@@ -5036,6 +5054,7 @@
         m.dataset.theme = t
         for (const im of m.querySelectorAll('img[data-light]')) {
           const n = im.dataset[t]
+          if (!im.getAttribute('src')) continue
           im.srcset = im.srcset.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/g, (_, _t, w) => `shots/${n}-${w}.webp`)
           im.src = im.src.replace(/shots\/[a-z-]+-(light|dark)-(\d+)\.webp/, (_, _t, w) => `shots/${n}-${w}.webp`)
         }
@@ -5045,5 +5064,6 @@
       if (matchMedia('(prefers-color-scheme: dark)').matches) set('dark')
     })()
   </script>
+  <script src="hero-live.js" defer></script>
 </body>
 </html>
