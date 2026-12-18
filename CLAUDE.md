@@ -931,7 +931,7 @@ words in `shared/project-look.ts`, Electron wiring in `main/project-look-ipc.ts`
 ## Token savings without a quality cost (2026-12-18, "is there a way to optimise this? … without a performance trade off")
 
 The audit is `.superagent/token-audit/REPORT.md` (section 3); the measurements are in `.superagent/token-savings/`. Built: items
-1, 2, 4, 7. Not built (they carry a quality or latency risk): 3 (cold-wake batching), 5 (earlier compaction), 6 (Main on Sonnet).
+1, 2, 4, 7, and 8 from round 2. Not built (they carry a quality or latency risk): 3 (cold-wake batching), 5 (earlier compaction), 6 (Main on Sonnet).
 
 - **1. One model per warm cache** (`shared/model-fallback.ts`, `agent.ts`). A model switch re-writes the whole conversation into
   the other model's cache: real data, the first turn after a 5–60 min pause costs $0.18 on the same model and $1.09 on another.
@@ -960,7 +960,18 @@ The audit is `.superagent/token-audit/REPORT.md` (section 3); the measurements a
   `costUsd`) is not sent on: the card reads "Paused at $212 this run (over $200): continue at this cost?" and Main is told once
   per run to ask the person with an ask block (Continue / Stop here); Main's send starts a new run. Real data: the Go migration
   chat would have been asked on 16 Dec at 14:15 and 16:28 (after which it spent $62 and $835 more).
-- Tests: `shared/model-fallback.test.ts`, `main/agent-model-hold.test.ts`, `shared/conductor-watch.test.ts`,
+- **8. One-hour prompt cache for every agent process** (round 2, "can we optimise token usage even more?";
+  `.superagent/token-savings/round2/`; `shared/cache-ttl.ts` `cacheTtlEnv`, added to the agent's env in `claude/session.ts`).
+  Claude Code gives the main conversation the 1-hour cache only on a subscription within plan; an API key or usage credits
+  get 5 minutes, sub-agents always 5 minutes. Agents pause longer than that all the time, and every pause re-wrote the
+  whole conversation (18 Dec, mostly on the API key: 83% of cache writes were 5-minute ones). Now every agent process gets
+  `CLAUDE_CODE_PROMPT_CACHE_TTL=1h` and `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=1h`, unless the person set them or
+  `FORCE_PROMPT_CACHING_5M`. Not for one-shot `claude -p` runs (titles, side questions, routines): one request, cheaper on
+  5m. Remote (SSH) agents keep the server's own setup. Real week replayed (`ttl2.py`, higher write price included): Mains
+  −$340, workers −$387 against 5m, sub-agents −$239: ~$967 a week (13%) at the API-key mix, $281 (4%) at last week's.
+  Checked on CLI 2.1.352 (`ephemeral_1h_input_tokens` for both). Cache writes are the biggest cost line ($3.5k of $7.3k a
+  week), so look at misses first: `misses.py` / `warm.py` say why each one happened.
+- Tests: `shared/cache-ttl.test.ts`, `shared/model-fallback.test.ts`, `main/agent-model-hold.test.ts`, `shared/conductor-watch.test.ts`,
   `main/conductor-watches.test.ts`, `shared/spawn-model.test.ts`, `shared/keep-until-done.test.ts`, `main/keep-until-done.test.ts`.
 
 ## Claude Code updates

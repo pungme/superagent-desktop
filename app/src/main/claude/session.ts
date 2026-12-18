@@ -17,6 +17,7 @@ import { killProcessTree, killProcessTreeForSure, DETACH_FOR_TREE_KILL } from '.
 import { cachedClaudeModels } from './models'
 import { limitFromEvent, modelLimitedUntil, withAccountEnv } from '../accounts'
 import { fallbackModelFor, modelFamily } from '../../shared/model-fallback'
+import { cacheTtlEnv } from '../../shared/cache-ttl'
 
 /**
  * The model to start a chat on: its pick, unless that model's allowance is
@@ -232,10 +233,13 @@ export function startClaudeSession(
     if (resume && opts.cwd) carryTranscript(resume, opts.cwd)
     const args = promptAsFile(buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath }))
 
+    const accountEnv = withAccountEnv(process.env, ctx.env ?? {})
     const proc = spawn(findClaude(), args, {
       cwd: opts.cwd || os.homedir(),
       env: {
-        ...withAccountEnv(process.env, ctx.env ?? {}),
+        ...accountEnv,
+        // The one-hour prompt cache, also on an API key, usage credits and for sub-agents (shared/cache-ttl.ts).
+        ...cacheTtlEnv(accountEnv),
         COVE_HOOK_URL: getHookUrl(),
         COVE_MCP_URL: getMcpUrl(),
         // How to get real data without opening the live stores (shared/live-data-guard.ts).
