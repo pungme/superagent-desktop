@@ -2643,20 +2643,20 @@ export function Settings({
                       <Toggle checked={!dotMuted} onChange={(v) => void toggleMuted(!v)} />
                     </Row>
                   )}
-                  {dotOn && (
-                    <Row
-                      title="Dictate anywhere"
-                      desc={
-                        !dictAny.helper
-                          ? 'Not in this build.'
-                          : dictAny.on && !dictAny.registered
-                            ? `${DICTATE_ANYWHERE_LABEL} is already used by another app, so it does nothing here.`
-                            : `Press ${DICTATE_ANYWHERE_LABEL} in any app, speak, press it again. Your words are shaped for where you are writing (an email, a text message, a note) and typed there. Runs on this Mac; nothing is sent out. Beta.`
-                      }
-                    >
-                      <Toggle checked={dictAny.on} onChange={(v) => void toggleDictAny(v)} />
-                    </Row>
-                  )}
+                  {/* Not tied to the menu-bar icon being on: it listens through its own hidden page
+                      (main/dot.ts barPageForDictation), so it stays reachable with it off. */}
+                  <Row
+                    title="Dictate anywhere"
+                    desc={
+                      !dictAny.helper
+                        ? 'Not in this build.'
+                        : dictAny.on && !dictAny.registered
+                          ? `${DICTATE_ANYWHERE_LABEL} is already used by another app, so it does nothing here.`
+                          : `Press ${DICTATE_ANYWHERE_LABEL} in any app, speak, press it again. Your words are shaped for where you are writing (an email, a text message, a note) and typed there. Runs on this Mac; nothing is sent out. Beta.`
+                    }
+                  >
+                    <Toggle checked={dictAny.on} onChange={(v) => void toggleDictAny(v)} />
+                  </Row>
                   {dotOn && (
                     <Row
                       title="Open the menu-bar panel"

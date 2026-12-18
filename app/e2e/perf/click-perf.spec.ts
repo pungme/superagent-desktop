@@ -700,6 +700,12 @@ test('click latency on a real store: Conductor, agents, chats, panes', async () 
       ] as const) {
         const btn = toolbar(label)
         if (!(await btn.count())) continue
+        // A real store can have the pane saved open (the person left it up): start from closed.
+        if (await btn.first().evaluate((b) => b.classList.contains('on'))) {
+          await btn.first().click()
+          await expect(page.locator(`${sel}:visible`)).toHaveCount(0)
+          await settle()
+        }
         await add(
           `${label} open`,
           await measure(() => btn.first().click(), { sel: `${sel}, .cd-compact-col` })

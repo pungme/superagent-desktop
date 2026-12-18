@@ -122,6 +122,7 @@ import { registerDesktopIpc } from './desktop'
 import { registerChatBrowserTabsIpc } from './chat-browser-tabs'
 import { registerDeskIpc } from './desk'
 import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hooks'
+import { setFixerStore } from './pr-autofix'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
 import { registerRemoteIpc } from './remote/remote-ipc'
@@ -638,6 +639,8 @@ app.whenReady().then(async () => {
   startCompanionLog()
   // Heavy jobs (builds, test suites, installs) share a few slots; results give them back.
   startGovernor(agentBus, { get: kvGet, set: kvSet })
+  // PR auto-fix chats armed before a restart keep their push guard (main/pr-autofix.ts).
+  setFixerStore({ get: kvGet, set: kvSet })
   // Heavy work an agent runs without a slot (a script's xcodebuild, a render) counts against the limits.
   setAgentRootsProbe(() => {
     const m = new Map<string, number[]>()

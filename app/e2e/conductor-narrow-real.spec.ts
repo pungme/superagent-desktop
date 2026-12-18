@@ -159,6 +159,17 @@ test('real data: every Conductor surface holds at 800–1440px, light and dark',
       await sizeWindow(app, page, 1440)
     }
     const open = async (name: string): Promise<void> => {
+      // The project may sit in another space of the copy: switch to its space first.
+      await page.evaluate(async (n) => {
+        const has = (t: Awaited<ReturnType<typeof window.cove.storeTree>>): boolean =>
+          t.flatMap((g) => g.workspaces).some((x) => x.name === n)
+        if (has(await window.cove.storeTree())) return
+        const st = (await window.cove.spacesList()) as { spaces: { id: string }[] }
+        for (const sp of st.spaces) {
+          await window.cove.spacesSwitch(sp.id)
+          if (has(await window.cove.storeTree())) return
+        }
+      }, name)
       await page
         .getByTestId('sidebar-conductor-row')
         .filter({ hasText: name })

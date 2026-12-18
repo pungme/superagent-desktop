@@ -54,12 +54,21 @@ function belongsToPane(el: Element, host: HTMLElement): boolean {
 
 function offenders(root: Element, hosts: HTMLElement[]): HTMLElement[] {
   const found: HTMLElement[] = []
-  const candidates = [root, ...root.querySelectorAll('*')]
-  for (const el of candidates) {
-    if (!(el instanceof HTMLElement) || !el.isConnected) continue
+  if (!root.isConnected) return found
+  // Depth first, and a subtree under `display: none` is skipped whole: nothing in it can show (a
+  // Conductor keeps its other agents list mounted and hidden, thousands of elements).
+  const stack: Element[] = [root]
+  while (stack.length) {
+    const el = stack.pop()!
+    if (!(el instanceof HTMLElement)) {
+      for (let c = el.lastElementChild; c; c = c.previousElementSibling) stack.push(c)
+      continue
+    }
     const style = getComputedStyle(el)
+    if (style.display === 'none') continue
+    for (let c = el.lastElementChild; c; c = c.previousElementSibling) stack.push(c)
     if (style.position !== 'fixed' && style.position !== 'absolute') continue
-    if (style.visibility === 'hidden' || style.display === 'none') continue
+    if (style.visibility === 'hidden') continue
     // Invisible and staying so is no overlay; one fading in (a toast's entrance) is on its way and
     // must be noted now: nothing would look at it again once it is opaque (the Undo toast sat
     // half under the page, 2026-11-30).
@@ -74,6 +83,19 @@ function offenders(root: Element, hosts: HTMLElement[]): HTMLElement[] {
     if (hit) found.push(el)
   }
   return found
+}
+
+/** The roots of one batch of changes, each once and none inside another: a pane opening flips
+ *  classes on the desk and on many elements inside it, and each used to be walked again. */
+export function outermost(roots: Element[]): Element[] {
+  const set = new Set(roots)
+  const out: Element[] = []
+  for (const r of set) {
+    let p = r.parentElement
+    while (p && !set.has(p)) p = p.parentElement
+    if (!p) out.push(r)
+  }
+  return out
 }
 
 function describe(el: HTMLElement): string {
@@ -267,11 +289,14 @@ export function startAutoOverlayLock(enter: () => void, exit: () => void): () =>
     // dialog kept in the tree is shown): the only places a new overlay can be.
     // The panes once per batch (a streamed token is many records), and nothing more without one.
     const hosts = paneHosts()
-    if (hosts.length > 0)
+    if (hosts.length > 0) {
+      const roots: Element[] = []
       for (const r of records) {
-        if (r.type === 'attributes' && r.target instanceof Element) noteStacked(r.target, hosts)
-        for (const node of r.addedNodes) if (node instanceof Element) noteStacked(node, hosts)
+        if (r.type === 'attributes' && r.target instanceof Element) roots.push(r.target)
+        for (const node of r.addedNodes) if (node instanceof Element) roots.push(node)
       }
+      for (const root of outermost(roots)) noteStacked(root, hosts)
+    }
     if (hosts.length > 0 || held || stacked.size > 0) schedule()
   })
   observer.observe(document.body, {

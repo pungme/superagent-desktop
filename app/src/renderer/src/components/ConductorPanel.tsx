@@ -1,6 +1,6 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
-import { pickOf, useLiveStore, useLiveStoreShallow } from '../lib/use-live-store'
+import { pickOf, useLiveStoreShallow } from '../lib/use-live-store'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
 import './card-motion.css'
@@ -357,7 +357,10 @@ export function ConductorPanel({
   )
   const busy = useLiveStoreShallow((s) => pickOf(s.busy, mineIds), live)
   const todos = useLiveStoreShallow((s) => pickOf(s.todos, mineIds), live)
-  const browserOpen = useLiveStore((s) => s.browserOpen, live)
+  // Only the agents' own pages (a card's "Browser open" chip): Main's is the desk's toolbar, and
+  // reading the whole record re-drew every card each time Main's browser opened or closed.
+  const agentIds = useMemo(() => mineIds.slice(1), [mineIds])
+  const browserOpen = useLiveStoreShallow((s) => pickOf(s.browserOpen, agentIds), live)
   const [picked, setPicked] = useState<string | null>(null)
   // Questions folded "for now" on their cards (lib/ask-collapse.ts), remembered across restarts.
   const folds = useAskFolds()

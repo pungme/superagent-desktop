@@ -1,7 +1,7 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
-import { memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { Activity, memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
 import { StartAsk } from './StartScreen'
@@ -319,15 +319,28 @@ export const ChatDesk = memo(function ChatDesk({
   ) : null
   // One panel either way, only its wrapper changes: two trees remounted the panel whenever a
   // window crossed the slim width, and an agent opened in it closed by itself.
+  // The full agents list stays mounted (hidden) while a page, To-dos or Files take the desk, and the
+  // compact column stays mounted (hidden) while the full list shows: switching between them only shows
+  // and hides. Building one of them from scratch on every pane open and close was ~100 ms of a
+  // 30-agent list (React's <Activity>: a hidden list keeps its cards, runs no effects, and takes no
+  // live updates through `live`, so it costs nothing while hidden).
+  const slimCls = slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : ''
+  // The same element while nothing it shows changed, so a pane opening or closing does not re-run
+  // the list (hidden or shown).
+  const cdPanel = useMemo(
+    () =>
+      isMain && !agentsHidden ? (
+        <div
+          className={slimAgents ? slimCls : 'cd-full-pane'}
+          data-testid={slimAgents ? 'conductor-slim-pane' : 'conductor-full-pane'}
+        >
+          <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
+        </div>
+      ) : null,
+    [isMain, agentsHidden, slimAgents, slimCls, ws.id, visible]
+  )
   const surface = conductorView ? (
-    <div
-      className={
-        slimAgents ? `cd-compact-col in-desk${compactSlim(agentsW) ? ' slim' : ''}` : 'cd-full-pane'
-      }
-      data-testid={slimAgents ? 'conductor-slim-pane' : 'conductor-full-pane'}
-    >
-      <ConductorPanel workspaceId={ws.id} mini={slimAgents} live={visible} />
-    </div>
+    cdPanel
   ) : termOpen && !bigPage ? (
     <TerminalPane
       deskKey={deskKey}
@@ -378,6 +391,8 @@ export const ChatDesk = memo(function ChatDesk({
   const paneOpen = dock
     ? bigPage
     : conductorView || browserOpen || !!openFilePath || simOpen || boardOpen || termOpen
+  // Main's desk with nothing on it (only the file tree open): kept, hidden, for its agents list.
+  const deskKept = !dock && !!cdPanel && !paneOpen
   // A window of a split too narrow for the pane beside the chat: the page or
   // simulator becomes a mini inside this window instead (MiniPane), the page
   // scaled from desktop width. ⤢ makes the window full size, where it docks.
@@ -1469,7 +1484,9 @@ export const ChatDesk = memo(function ChatDesk({
           {/* A hidden desk (a busy or recent chat kept alive) shows no panes:
               its page stays in main, and its simulator is found again when it
               comes back on screen. */}
-          {paneOpen && !hidden && !mini && !(conductorView && agentsAside) && (
+          {/* Main with nothing on its desk but the file tree: the desk stays, hidden, so the agents
+              list kept in it is not built again when the tree closes (`deskKept`). */}
+          {(paneOpen || deskKept) && !hidden && !mini && !(conductorView && agentsAside) && (
             <>
               {/* The desk. One card is the working surface — the page you're on or
                 the file you opened — and the simulator is a second card beside
@@ -1479,34 +1496,36 @@ export const ChatDesk = memo(function ChatDesk({
                 className="split-side desk"
                 ref={deskSideRef}
                 style={
-                  bigPage
-                    ? // The page takes what the chat beside it leaves (dock-big.css).
-                      { flexBasis: 0, flexGrow: 1, minWidth: 0 }
-                    : floating
-                      ? {
-                          flexBasis: '100%',
-                          paddingRight: floatInset,
-                          transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
-                        }
-                      : {
-                          flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
-                          // Beside the Conductor chat a page or To-dos keep a usable width too.
-                          ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
-                          // The agents take what the chat leaves, never less than their minimum.
-                          ...(conductorView
-                            ? {
-                                flexGrow: 1,
-                                // 360, but in a window too small for both columns the agents give way
-                                // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
-                                // An opened agent is a chat of its own: its pane keeps a chat's room
-                                // (`openPaneMin`), and Main beside it keeps CHAT_MIN or steps aside.
-                                minWidth:
-                                  agentOpen && conductorView
-                                    ? `min(100%, ${openPaneMin(openChrome ?? undefined)}px)`
-                                    : `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
-                              }
-                            : {})
-                        }
+                  deskKept
+                    ? { display: 'none' }
+                    : bigPage
+                      ? // The page takes what the chat beside it leaves (dock-big.css).
+                        { flexBasis: 0, flexGrow: 1, minWidth: 0 }
+                      : floating
+                        ? {
+                            flexBasis: '100%',
+                            paddingRight: floatInset,
+                            transition: 'padding-right 0.45s cubic-bezier(0.32, 0.72, 0, 1)'
+                          }
+                        : {
+                            flexBasis: conductorView ? 0 : `${(1 - ratio) * 100}%`,
+                            // Beside the Conductor chat a page or To-dos keep a usable width too.
+                            ...(cdCompact ? { minWidth: `min(${VIEW_MIN}px, 100%)` } : {}),
+                            // The agents take what the chat leaves, never less than their minimum.
+                            ...(conductorView
+                              ? {
+                                  flexGrow: 1,
+                                  // 360, but in a window too small for both columns the agents give way
+                                  // down to AGENTS_FLOOR, where they show the compact cards (slimAgents).
+                                  // An opened agent is a chat of its own: its pane keeps a chat's room
+                                  // (`openPaneMin`), and Main beside it keeps CHAT_MIN or steps aside.
+                                  minWidth:
+                                    agentOpen && conductorView
+                                      ? `min(100%, ${openPaneMin(openChrome ?? undefined)}px)`
+                                      : `max(${AGENTS_FLOOR}px, min(${AGENTS_MIN}px, calc(100% - ${CHAT_MIN}px)))`
+                                }
+                              : {})
+                          }
                 }
               >
                 {conductorView && !floating && !mainAside && (
@@ -1516,7 +1535,7 @@ export const ChatDesk = memo(function ChatDesk({
                     onChange={setChatPx}
                   />
                 )}
-                {surface && (
+                {(surface || deskKept) && (
                   <div
                     className="desk-card"
                     style={{
@@ -1526,7 +1545,10 @@ export const ChatDesk = memo(function ChatDesk({
                           : '100%'
                     }}
                   >
-                    {surface}
+                    {cdPanel && (
+                      <Activity mode={conductorView ? 'visible' : 'hidden'}>{cdPanel}</Activity>
+                    )}
+                    {!conductorView && surface}
                   </div>
                 )}
                 {surface && simOpen && !boardOpen && !conductorView && !bigPage && (
@@ -1575,7 +1597,7 @@ export const ChatDesk = memo(function ChatDesk({
                   </div>
                 )}
               </div>
-              {!floating && !big && (
+              {!floating && !big && !deskKept && (
                 <div
                   className={`split-divider ${layout === 'bottom' ? 'horiz' : ''} ${dragging ? 'dragging' : ''}`}
                   onPointerDown={onDividerDown}
@@ -1722,8 +1744,10 @@ export const ChatDesk = memo(function ChatDesk({
         </div>
         {/* Stepping aside keeps the column mounted (no width): taking it out made every Files open and close
             mount or unmount the whole agent list (53 agents: Files close 190 → 480 ms). */}
-        {cdCompact && !hidden && !dock && (
-          <ConductorCompactColumn workspaceId={ws.id} aside={agentsAside} />
+        {isMain && !agentsHidden && !hidden && !dock && (
+          <Activity mode={cdCompact ? 'visible' : 'hidden'}>
+            <ConductorCompactColumn workspaceId={ws.id} aside={agentsAside} live={visible} />
+          </Activity>
         )}
       </div>
       {!!activeChatId &&

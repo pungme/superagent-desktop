@@ -555,3 +555,20 @@ export function prNotice(action: PrAction, f: PrFacts, brief?: string): string |
 export function describePr(cond: PrWatchCond): string {
   return `PR #${cond.pr}`
 }
+
+/**
+ * A shell command that may change the CI config (`.github/workflows/`): a redirect, an in-place
+ * edit, a copy, move or delete, a git command that rewrites files, or an interpreter (which could do
+ * anything) on a command that names the folder. The Edit/Write tools are refused for these paths
+ * already (main's `fixerBeforeWrite`); this closes the shell way round. Reading them stays allowed.
+ */
+export function workflowShellWrite(cmd: string): boolean {
+  if (!/\.github\/workflows/.test(cmd)) return false
+  return (
+    /(^|[^<>&0-9])>>?/.test(cmd) ||
+    /\b(sed|perl)\b[^|;&]*\s-[a-zA-Z]*i/.test(cmd) ||
+    /(^|[\s;&|(])(tee|cp|mv|rm|rmdir|truncate|install|patch|ln|chmod|touch|dd|rsync|ed|ex|vi|vim|nano)(\s|$)/.test(cmd) ||
+    /\bgit\s+(apply|checkout|restore|rm|mv|am|cherry-pick|reset|stash|revert|merge|rebase|pull)\b/.test(cmd) ||
+    /(^|[\s;&|(])(python3?|node|ruby|bash|sh|zsh|awk|xargs|eval|osascript|swift)(\s|$)/.test(cmd)
+  )
+}

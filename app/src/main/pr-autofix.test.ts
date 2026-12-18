@@ -43,7 +43,14 @@ describe('gh runner', () => {
   })
 })
 
-import { fixerBeforeShell, fixerBeforeWrite, forgetFixer, registerFixerFromBrief } from './pr-autofix'
+import {
+  fixerBeforeShell,
+  fixerBeforeWrite,
+  forgetFixer,
+  isFixerChat,
+  registerFixerFromBrief,
+  setFixerStore
+} from './pr-autofix'
 import { fixerBrief } from '../shared/pr-autofix'
 
 describe('fixer chats', () => {
@@ -60,5 +67,31 @@ describe('fixer chats', () => {
     expect(fixerBeforeWrite('Edit', { file_path: '/r/src/a.ts' }, 'c1')).toBeNull()
     forgetFixer('c1')
     expect(bash('gh pr merge 7', 'c1')).toBeNull()
+  })
+  it('refuses a shell write to the CI config', () => {
+    const brief = fixerBrief({ pr: 8, headRef: 'fix2', head: 'abcdef0', failed: [] } as never, 1)
+    registerFixerFromBrief('c3', brief)
+    const bash = (c: string): string | null => fixerBeforeShell('Bash', { command: c }, 'c3')
+    expect(bash('sed -i "" s/a/b/ .github/workflows/ci.yml')).toMatch(/CI config/)
+    expect(bash('cat .github/workflows/ci.yml')).toBeNull()
+    forgetFixer('c3')
+  })
+  it('keeps the armed fixers across a restart', () => {
+    const kv = new Map<string, string>()
+    const store = { get: (k: string) => kv.get(k) ?? null, set: (k: string, v: string) => void kv.set(k, v) }
+    setFixerStore(store)
+    const brief = fixerBrief({ pr: 9, headRef: 'fix9', head: 'abcdef0', failed: [] } as never, 1)
+    registerFixerFromBrief('c9', brief)
+    expect(JSON.parse(kv.get('prAutofix.fixers')!)).toHaveProperty('c9')
+    // A restart: memory is gone, the record is read back.
+    forgetFixer('c9')
+    kv.set('prAutofix.fixers', JSON.stringify({ c9: { pr: 9, head: 'fix9' } }))
+    expect(isFixerChat('c9')).toBe(false)
+    setFixerStore(store)
+    expect(isFixerChat('c9')).toBe(true)
+    expect(fixerBeforeShell('Bash', { command: 'gh pr merge 9' }, 'c9')).toMatch(/Blocked/)
+    kv.set('prAutofix.fixers', 'not json')
+    expect(() => setFixerStore(store)).not.toThrow()
+    forgetFixer('c9')
   })
 })

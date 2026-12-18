@@ -8,6 +8,8 @@
  * on. Main is the only writer of these; the mirror never reads or writes them.
  */
 const OWNED = [
+  // The PR auto-fix chats whose push guard is armed (main/pr-autofix.ts), kept across restarts.
+  'prAutofix.',
   'dot.enabled',
   'dot.hotkey',
   'dot.talkHotkey',
