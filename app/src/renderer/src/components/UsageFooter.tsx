@@ -41,6 +41,48 @@ const shortWindow = (label: string): string =>
 const level = (pct: number | null): string =>
   pct === null ? '' : pct >= 90 ? 'high' : pct >= 75 ? 'warn' : ''
 
+/** "Claude" for the CLI's own login, else the account's name. */
+const accountLabel = (a: Account): string => a.name.replace(/^Your (.*) login$/, '$1')
+
+/** The foot's tooltip: who and how full, so the compact meter loses nothing on hover. */
+function footerTitle(a: Account, which: { label: string; percent: number } | null): string {
+  if (a.needsAuth) return `${accountLabel(a)}: needs sign-in`
+  if (!which) return `${accountLabel(a)}: usage not read yet`
+  return `${accountLabel(a)}: ${which.percent}% of the ${which.label.toLowerCase()} allowance used`
+}
+
+/**
+ * The compact meter: the provider's logo inside a thin ring that fills clockwise
+ * to the fullest window. With nothing read yet there is no ring at all (an empty
+ * one would read as 0%), only the logo.
+ */
+function UsageRing({
+  provider,
+  pct
+}: {
+  provider: AgentProvider
+  pct: number | null
+}): React.JSX.Element {
+  return (
+    <span className={`usage-ring ${level(pct)}`} aria-hidden>
+      {pct !== null && (
+        <svg className="usage-ring-arc" viewBox="0 0 20 20" width="20" height="20">
+          <circle className="usage-ring-track" cx="10" cy="10" r="8.6" />
+          <circle
+            className="usage-ring-fill"
+            cx="10"
+            cy="10"
+            r="8.6"
+            pathLength={100}
+            strokeDasharray={`${Math.max(pct, pct > 0 ? 3 : 0)} 100`}
+          />
+        </svg>
+      )}
+      <ProviderLogo provider={provider} size={11} />
+    </span>
+  )
+}
+
 /**
  * How much of the allowance is used, at the foot of the sidebar: the account
  * the chat on screen is on (or, with none, the one a new chat would start on),
@@ -87,6 +129,7 @@ export function UsageFooter(): React.JSX.Element | null {
   }, [])
 
   if (!current) return null
+  const name = accountLabel(current)
   const pct = fullest(current)
   const which = fullestWindow(current)
   const show = (): void => {
@@ -109,12 +152,17 @@ export function UsageFooter(): React.JSX.Element | null {
   return (
     <div className="usage-footer" onMouseEnter={show} onMouseLeave={hide}>
       <button
-        className={`usage-footer-btn ${open ? 'open' : ''}`}
+        className={`usage-footer-btn ${open ? 'open' : ''} ${pct === null ? 'unread' : ''}`}
         onClick={() => (open ? setOpen(false) : show())}
-        title="How much of your allowance is used"
+        title={footerTitle(current, which)}
+        aria-label={footerTitle(current, which)}
       >
-        <ProviderLogo provider={current.provider} size={12} />
-        <span className="usage-footer-name">{current.name.replace(/^Your (.*) login$/, '$1')}</span>
+        {/* Narrow sidebar: the logo inside a ring that fills to the number (CSS picks). */}
+        <UsageRing provider={current.provider} pct={pct} />
+        <span className="usage-footer-logo">
+          <ProviderLogo provider={current.provider} size={12} />
+        </span>
+        <span className="usage-footer-name">{name}</span>
         <span className={`usage-footer-bar ${level(pct)}`} aria-hidden>
           <i style={{ width: `${pct ?? 0}%` }} />
         </span>

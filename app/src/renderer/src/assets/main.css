@@ -1634,6 +1634,73 @@ button {
 .usage-footer-pct.high {
   color: var(--danger, #d64545);
 }
+.usage-footer-logo {
+  display: inline-flex;
+  flex: none;
+}
+/* The compact meter (narrow sidebar): logo in a ring, then the number. Hidden
+   in the wide layout, which keeps its name and bar. */
+.usage-ring {
+  display: none;
+  position: relative;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  justify-content: center;
+}
+.usage-ring > .usage-ring-arc {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.usage-ring-arc circle {
+  fill: none;
+  stroke-width: 2;
+}
+.usage-ring-track {
+  stroke: var(--border);
+}
+.usage-ring-fill {
+  stroke: var(--text-secondary);
+  stroke-linecap: round;
+}
+.usage-ring.warn .usage-ring-fill {
+  stroke: var(--warning, #c98a1b);
+}
+.usage-ring.high .usage-ring-fill {
+  stroke: var(--danger, #d64545);
+}
+.sidebar-footer {
+  container-type: inline-size;
+  container-name: sidebar-foot;
+}
+/* Under ~280px of sidebar the name was cut to "claud…" beside an empty bar and
+   a dash. Here: ring + "42%" + "5h"; nothing read yet = the logo alone. */
+@container sidebar-foot (max-width: 259px) {
+  .usage-footer-btn {
+    gap: 6px;
+    padding: 5px 8px 5px 6px;
+    width: auto;
+    max-width: 100%;
+  }
+  .usage-footer-name,
+  .usage-footer-bar,
+  .usage-footer-logo,
+  .usage-footer-btn.unread .usage-footer-pct {
+    display: none;
+  }
+  .usage-ring {
+    display: inline-flex;
+  }
+  .usage-footer-pct {
+    font-size: 12px;
+  }
+  .usage-footer-pct,
+  .usage-footer-which {
+    white-space: nowrap;
+  }
+}
 .usage-popover {
   position: absolute;
   left: 0;
