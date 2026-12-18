@@ -20048,6 +20048,22 @@ button.easy-run-agent {
   font-size: 10.5px;
   line-height: 16px;
 }
+.cr-todo-meter {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+.cr-todo-meter .cr-bar {
+  width: 22px;
+  height: 3px;
+}
+.cr-todo-meter.all {
+  color: #2faa73;
+}
 .cr-bar {
   width: 34px;
   height: 4px;

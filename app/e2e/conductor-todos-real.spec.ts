@@ -36,12 +36,12 @@ out({ type: 'system', subtype: 'init', session_id: 's-t', model: 'claude-opus-5-
 let n = 0
 process.stdin.on('data', () => {
   n++
-  const st = ['done', 'done', 'done', 'doing', 'pending', 'pending', 'pending']
-  const items = ['Read the card code', 'Add the agent_todos tool', 'Feed the progress estimate', 'Draw the chip and list', 'Test on a real-data copy', 'Light and dark pictures', 'Push to main'].map((text, i) => ({ text, status: st[i] }))
+  const total = Number(process.env.TODOS_TOTAL || 7), nd = Number(process.env.TODOS_DONE || 3)
+  const items = Array.from({ length: total }, (_, i) => ({ text: ['Read the card code', 'Add the agent_todos tool', 'Feed the progress estimate', 'Draw the chip and list', 'Test on a real-data copy', 'Light and dark pictures', 'Push to main'][i % 7], status: i < nd ? 'done' : i === nd ? 'doing' : 'pending' }))
   out({ type: 'assistant', session_id: 's-t', message: { id: 'm' + n, role: 'assistant', model: 'claude-opus-5-5',
     content: [{ type: 'tool_use', id: 'tu' + n, name: 'mcp__cove-browser__agent_todos', input: { items } }] } })
   out({ type: 'user', session_id: 's-t', message: { role: 'user',
-    content: [{ type: 'tool_result', tool_use_id: 'tu' + n, content: 'Recorded: 3 of 7 done.' }] } })
+    content: [{ type: 'tool_result', tool_use_id: 'tu' + n, content: 'Recorded.' }] } })
 })
 setInterval(() => {}, 1000)
 `
@@ -110,7 +110,8 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
     await page.waitForTimeout(6000)
     console.log('TODOS state', JSON.stringify(await page.evaluate(async (a) => { const st = await window.cove.conductorGet(a.ws); const s = st!.sessions.find((x) => x.chatId === a.id); return { status: s?.status, progress: s?.progress } }, { ws: info.ws, id: running })))
     console.log('TODOS card', (await card.innerText()).replace(/\n/g, ' | '))
-    await expect(card.locator('.cr-chip', { hasText: '3 of 7 done' })).toBeVisible({ timeout: 15_000 })
+    const T = Number(process.env.TODOS_TOTAL || 7), D = Number(process.env.TODOS_DONE || 3)
+    await expect(card.getByTestId('card-todos')).toContainText(`${D}/${T}`, { timeout: 15_000 })
     await expect(card.getByTestId('agent-progress')).toBeVisible()
     mkdirSync(OUT!, { recursive: true })
     // TODOS_DUMP=<file>: the project's agents as the phone gets them, for the iOS harness (CONDUCTOR_STATES).
@@ -125,13 +126,17 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
         await theme(dark)
         await page.waitForTimeout(400)
         await page.screenshot({ path: join(OUT!, `todos-${name}-${dark ? 'dark' : 'light'}.png`) })
+        if (name === 'cards') {
+          await card.scrollIntoViewIfNeeded()
+          await card.screenshot({ path: join(OUT!, `card-only-${dark ? 'dark' : 'light'}.png`) }).catch(() => {})
+        }
       }
       await theme(false)
     }
     await shoot('cards')
     await card.hover()
     await card.getByLabel('Show details').click()
-    await expect(card.getByTestId('card-todos-list').locator('li')).toHaveCount(7)
+    await expect(card.getByTestId('card-todos-list').locator('li')).toHaveCount(T)
     await card.scrollIntoViewIfNeeded()
     await page.mouse.move(5, 5)
     await shoot('card-expanded')
@@ -140,10 +145,10 @@ test('real data: a worker that calls agent_todos shows "3/7" on its card and the
     const insp = page.locator(`[data-testid=conductor-inspector][data-chat="${running}"]`)
     await expect(insp).toBeVisible()
     await page.waitForTimeout(1200)
-    await expect(insp.getByTestId('open-todos')).toContainText('3 of 7 done')
+    await expect(insp.getByTestId('open-todos')).toContainText(`${D} of ${T} done`)
     await shoot('open')
     await insp.getByTestId('open-todos').locator('button').click()
-    await expect(insp.getByTestId('open-todos-list').locator('li')).toHaveCount(7)
+    await expect(insp.getByTestId('open-todos-list').locator('li')).toHaveCount(T)
     await shoot('open-list')
     console.log('TODOS open panel', await page.locator('.easy-tasks-count').allInnerTexts())
   } finally {
