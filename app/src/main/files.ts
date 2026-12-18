@@ -789,8 +789,26 @@ const FILLER = new Set([
   'very',
   'really'
 ])
+/**
+ * The words a branch is named from: the message without what Superagent puts in front of a
+ * Conductor brief (its bracketed notes, a priority line, the person's verbatim words, a role
+ * line). Every agent's branch was "person-s-own-words-N" (2026-12-18).
+ */
+export function branchHintText(text: string): string {
+  let t = text
+  for (let prev = ''; prev !== t; ) {
+    prev = t
+    t = t
+      .replace(/^\s*\[(?:Superagent|Conductor)\b[^\]]*\]\s*/i, '')
+      .replace(/^\s*PRIORITY CHANGE from the person:[^\n]*(?:\n|$)\s*/, '')
+      .replace(/^\s*The person's own words \(verbatim\)[^\n]*(?:\n[ \t]*>[^\n]*)*\s*/, '')
+      .replace(/^\s*ROLE:\s*[\w-]+\.\s*/i, '')
+  }
+  return t.trim() ? t : text
+}
+
 export function branchSlugFromMessage(text: string, maxWords = 4): string {
-  const words = text
+  const words = branchHintText(text)
     .toLowerCase()
     .replace(/[^a-z0-9\s-]+/g, ' ')
     .split(/[\s-]+/)

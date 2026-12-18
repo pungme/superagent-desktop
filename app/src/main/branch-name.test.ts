@@ -12,6 +12,22 @@ import { branchSlug, branchSlugFromMessage } from './files'
 // sentences. "can u fix this please and deploy" became a branch called exactly
 // that, which is what these guard against.
 describe('branchSlugFromMessage', () => {
+  it("names a Conductor agent's branch from its brief, not from what Superagent puts in front", () => {
+    const brief =
+      "The person's own words (verbatim). If this brief and their words differ, their words win:\n> Get Lumen 2.0 ready for launch.\n> and the widget\n\nSync conflict fix: two people editing the same note offline must not lose a paragraph."
+    expect(branchSlugFromMessage(brief)).toBe('sync-conflict-fix-two')
+    expect(
+      branchSlugFromMessage(
+        `[Superagent, for you only (the person does not see this): check it.]\n\nPRIORITY CHANGE from the person: "now". Do this first.\n\n${brief}`
+      )
+    ).toBe('sync-conflict-fix-two')
+    expect(branchSlugFromMessage('ROLE: builder. Fix the header wrap on phones')).toBe(
+      'fix-header-wrap-phones'
+    )
+    // Nothing left after the preamble: the old words rather than no branch.
+    expect(branchSlugFromMessage("The person's own words (verbatim):\n> hi")).not.toBe('')
+  })
+
   it('drops politeness and filler', () => {
     expect(branchSlugFromMessage('can u fix this please and deploy')).toBe('fix-deploy')
     expect(branchSlugFromMessage('hey could you please update the readme')).toBe('update-readme')
