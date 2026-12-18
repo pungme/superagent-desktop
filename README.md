@@ -250,6 +250,10 @@ source — see [its README](https://github.com/pungme/superagent-ios).
   you asked for. *Keep* folds its work back in as one change; *Throw away*
   deletes it. The project row keeps a conversation that works in the folder
   itself, for when that is what you want.
+- **Cloud environments: chats on your own server.** Add an SSH host in
+  Settings → Cloud and a chat runs there in tmux instead of on your Mac. It
+  picks up again after the Mac sleeps or the connection drops. There is no
+  hosted Superagent cloud: it is your Mac or your own server.
 - **A board the agent keeps.** Backlog, next, doing, done — per project, and
   Claude moves the cards as it works. Watch them move while you talk to it.
 - **A plan you can steer.** When the agent writes itself a to-do list, it shows
