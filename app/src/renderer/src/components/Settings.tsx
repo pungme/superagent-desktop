@@ -535,6 +535,8 @@ function AgentsPanel({
       ? 'Use Sign in on the agent above.'
       : a.kind === 'token'
         ? 'Choose Sign in fully below, or make a new token with `claude setup-token` and add it again.'
+        : a.kind === 'apikey'
+          ? 'Make a new key at console.anthropic.com, remove this account and add the new key.'
         : 'Remove it and add it again to sign in afresh.'
   /** Install or sign in, here, with progress in place and a Retry on failure. */
   const [working, setWorking] = useState<{ provider: AgentProvider; line: string } | null>(null)
@@ -865,8 +867,9 @@ function AgentsPanel({
               <div className="settings-accounts-add">
                 {p === 'claude' && byToken ? (
                   <p className="settings-agent-hint">
-                    In Terminal, run <code>claude setup-token</code>, sign in with the other
-                    account, and paste the token it prints here.
+                    Paste an API key from console.anthropic.com (billed to its credits), or run{' '}
+                    <code>claude setup-token</code> in Terminal, sign in with the other account,
+                    and paste the token it prints.
                   </p>
                 ) : p === 'claude' ? (
                   <p className="settings-agent-hint">
@@ -887,7 +890,7 @@ function AgentsPanel({
                 {p === 'claude' && byToken && (
                   <input
                     className="settings-accounts-input"
-                    placeholder="sk-ant-oat01-…"
+                    placeholder="sk-ant-api03-… or sk-ant-oat01-…"
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
                     spellCheck={false}
@@ -904,7 +907,7 @@ function AgentsPanel({
                       }}
                       disabled={!!busy}
                     >
-                      {byToken ? 'Sign in instead' : 'Use a token instead'}
+                      {byToken ? 'Sign in instead' : 'Use an API key or token'}
                     </button>
                   )}
                   <button

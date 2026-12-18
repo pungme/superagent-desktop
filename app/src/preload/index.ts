@@ -58,7 +58,7 @@ export interface Account {
   provider: 'claude' | 'codex' | 'antigravity'
   name: string
   /** 'config': a Claude account signed in fully, in a config folder of its own. */
-  kind: 'login' | 'token' | 'home' | 'config'
+  kind: 'login' | 'token' | 'home' | 'config' | 'apikey'
   limitedUntil: number | null
   detail: string
   needsAuth: string | null
@@ -68,6 +68,8 @@ export interface Account {
   usage: {
     windows: { label: string; percent: number; resetsAt: number | null; model?: string }[]
     at: number
+    /** Claude's extra usage is on with credit left: a full window does not stop the account. */
+    credits?: boolean
   } | null
   /** New chats of this agent start on it. */
   isDefault: boolean

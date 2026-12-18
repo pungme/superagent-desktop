@@ -69,7 +69,8 @@ describe('usageFromClaudeApi', () => {
         { label: '5-hour', percent: 48, resetsAt: Date.parse('2026-10-02T16:00:00.148Z') },
         { label: 'Weekly', percent: 86, resetsAt: Date.parse('2026-10-05T20:00:00.148Z') }
       ],
-      at: NOW
+      at: NOW,
+      credits: false
     })
     expect(usageFromClaudeApi({ error: 'nope' }, NOW)).toBeNull()
     expect(usageFromClaudeApi(null, NOW)).toBeNull()

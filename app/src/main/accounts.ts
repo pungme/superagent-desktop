@@ -46,6 +46,7 @@ import {
   usageFromClaudeApi,
   usageFromClaudeHeaders,
   usageFromCodex,
+  creditsFrom,
   type Usage
 } from './usage'
 import type { AgentProvider } from '../shared/agent-provider'
@@ -108,16 +109,17 @@ export interface Account {
   isDefault: boolean
 }
 
-export type AccountKind = 'login' | 'token' | 'home' | 'config'
+/** 'apikey': a Claude account run on an Anthropic API key (Console credits), billed per token. */
+export type AccountKind = 'login' | 'token' | 'home' | 'config' | 'apikey'
 
 /** Extra accounts, as written to disk. Tokens are stored encrypted. */
 interface StoredAccount {
   id: string
   provider: AgentProvider
   name: string
-  kind: 'token' | 'home' | 'config'
+  kind: 'token' | 'home' | 'config' | 'apikey'
   addedAt?: number
-  /** base64 of the safeStorage-encrypted token (Claude). */
+  /** base64 of the safeStorage-encrypted token or API key (Claude). */
   token?: string
   /** CODEX_HOME folder (Codex). */
   home?: string
@@ -394,7 +396,7 @@ export function listAccounts(provider: AgentProvider): Account[] {
             ? a.who
             : a.kind === 'home' && codexHomeWho(a.home)
               ? codexHomeWho(a.home)
-              : (a.kind === 'token' ? 'Token' : 'Signed in') +
+              : (a.kind === 'token' ? 'Token' : a.kind === 'apikey' ? 'API key' : 'Signed in') +
                 (a.addedAt ? ` · added ${new Date(a.addedAt).toLocaleDateString()}` : ''),
         needsAuth: f.auth[a.id] ?? null,
         blockedReason: blockedReasonOf(a.id),
@@ -654,6 +656,10 @@ export function accountEnv(accountId: string): Record<string, string> {
     // recovery takes over) rather than garbage in the Authorization header.
     return t ? { CLAUDE_CODE_OAUTH_TOKEN: t } : {}
   }
+  if (stored.kind === 'apikey' && stored.token) {
+    const k = decrypt(stored.token)
+    return k ? { ANTHROPIC_API_KEY: k } : {}
+  }
   if (stored.kind === 'home' && stored.home) {
     linkCodexHome(stored.home)
     return { CODEX_HOME: stored.home }
@@ -679,6 +685,12 @@ export function withAccountEnv(
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base, ...extra }
   if (extra.CLAUDE_CONFIG_DIR) delete env.CLAUDE_CODE_OAUTH_TOKEN
+  // An API-key account runs on that key alone: a bearer token in the environment would be
+  // taken first (ANTHROPIC_AUTH_TOKEN) or muddle which account pays.
+  if (extra.ANTHROPIC_API_KEY) {
+    delete env.ANTHROPIC_AUTH_TOKEN
+    delete env.CLAUDE_CODE_OAUTH_TOKEN
+  }
   return env
 }
 
@@ -876,6 +888,12 @@ export async function signInAccount(
       markAuth(added.id, null)
       return { ok: true }
     }
+    if (stored.kind === 'apikey')
+      return {
+        ok: false,
+        error:
+          'Anthropic refused this API key. Make a new one at console.anthropic.com, remove this account and add the new key.'
+      }
     if (stored.kind === 'home' && stored.home) {
       const r = await signInAgent('codex', parent, { env: { CODEX_HOME: stored.home } })
       if (!r.ok) return r
@@ -1172,8 +1190,17 @@ const MODEL_LIMIT_TYPES: Record<string, string> = {
 export function limitFromEvent(event: Record<string, unknown>): Limit | null {
   if (event.type === 'rate_limit_event') {
     const info = event.rate_limit_info as
-      { status?: string; resetsAt?: number; rateLimitType?: string } | undefined
+      | {
+          status?: string
+          resetsAt?: number
+          rateLimitType?: string
+          overageStatus?: string
+          isUsingOverage?: boolean
+        }
+      | undefined
     if (info?.status !== 'rejected') return null
+    // The plan's window is full but extra usage (credits) carries the turn on: not a limit.
+    if (creditsFrom(info.overageStatus, info.isUsingOverage)) return null
     const model = MODEL_LIMIT_TYPES[info.rateLimitType ?? '']
     const window = RATE_LIMIT_WINDOWS[info.rateLimitType ?? '']
     return {
@@ -1373,18 +1400,24 @@ export function epochMs(value: unknown): number | null {
 // --- adding accounts ------------------------------------------------------------
 
 export const CLAUDE_TOKEN_RE = /^sk-ant-oat01-[A-Za-z0-9_-]{20,}$/
+/** An Anthropic Console API key. */
+export const CLAUDE_API_KEY_RE = /^sk-ant-api\d{2}-[A-Za-z0-9_-]{20,}$/
 
+/** A `claude setup-token` token, or an Anthropic API key (billed to its Console credits). */
 export function addClaudeToken(name: string, token: string): Account {
   const clean = token.trim()
-  if (!CLAUDE_TOKEN_RE.test(clean))
-    throw new Error('That does not look like a token from `claude setup-token`.')
+  const apiKey = CLAUDE_API_KEY_RE.test(clean)
+  if (!apiKey && !CLAUDE_TOKEN_RE.test(clean))
+    throw new Error(
+      'That does not look like a token from `claude setup-token` (sk-ant-oat01-…) or an API key (sk-ant-api03-…).'
+    )
   const id = `claude:${randomUUID()}`
   const addedAt = Date.now()
   load().accounts.push({
     id,
     provider: 'claude',
-    name: name.trim() || 'Claude account',
-    kind: 'token',
+    name: name.trim() || (apiKey ? 'API key' : 'Claude account'),
+    kind: apiKey ? 'apikey' : 'token',
     addedAt,
     token: encrypt(clean)
   })
@@ -2048,7 +2081,18 @@ export function recordUsage(accountId: string, usage: Usage): void {
       !usage.windows.some((n) => n.label === w.label)
   )
   if (kept.length) usage = { ...usage, windows: [...usage.windows, ...kept] }
+  // Whether extra usage is on is said now and then (a rate-limit event, the usage endpoint):
+  // a report that says nothing keeps what was said last.
+  const saidCredits = usage.credits
+  if (saidCredits === undefined && before?.credits !== undefined)
+    usage = { ...usage, credits: before.credits }
   f.usage[accountId] = usage
+  // Extra usage on, said just now: a mark from a full window is stale, the credits pay for the
+  // turns. A refusal of the account as a whole (blocked) stays.
+  if (saidCredits === true && f.limits[accountId] && !f.blocked[accountId]) {
+    delete f.limits[accountId]
+    broadcastToWindows('accounts:changed')
+  }
   // Fresh numbers with every allowance below its limit: whatever mark says the
   // account is out is stale. A mark that outlived its reason (set to the
   // weekly reset when only the 5-hour window had run out) kept the account
@@ -2083,7 +2127,8 @@ export function recordUsage(accountId: string, usage: Usage): void {
   save()
   const shown = (u: Usage | undefined): string =>
     JSON.stringify(u?.windows.map((w) => [w.label, w.percent, w.resetsAt]) ?? null)
-  if (shown(before) !== shown(usage)) broadcastToWindows('accounts:changed')
+  if (shown(before) !== shown(usage) || before?.credits !== usage.credits)
+    broadcastToWindows('accounts:changed')
 }
 
 const run = (cmd: string, args: string[]): Promise<string> =>

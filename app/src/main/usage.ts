@@ -45,6 +45,14 @@ export interface Usage {
   /** Both Codex windows were explicitly reported, including removed (null) windows. */
   complete?: boolean
   windows: UsageWindow[]
+  /**
+   * Claude's extra usage (credits bought on claude.ai): true when it is on and has credit left,
+   * so a full window does not stop the account, the turns are paid from the credits; false when
+   * Anthropic said it is off or used up; absent when nothing was said (2026-12-18, the person:
+   * "the app should be able to use the model when using credit"; a chat on admin@ at 100% with
+   * credits was held until the weekly reset without being tried).
+   */
+  credits?: boolean
   /** Epoch ms the numbers were read. */
   at: number
 }
@@ -80,6 +88,25 @@ function resetTime(value: unknown): number | null {
 
 const clampPercent = (n: number): number => Math.max(0, Math.min(100, Math.round(n)))
 
+/**
+ * What a `rate_limit_info` (or the same words as headers) says about extra usage: on and paying
+ * (`isUsingOverage`, or an `overageStatus` of allowed / allowed_warning), off or out (`rejected`),
+ * or nothing. Real lines: `"overageStatus":"rejected","overageDisabledReason":"out_of_credits",
+ * "isUsingOverage":false`.
+ */
+export function creditsFrom(
+  overageStatus: unknown,
+  inUse: unknown
+): boolean | undefined {
+  if (inUse === true || inUse === 'true') return true
+  if (overageStatus === 'allowed' || overageStatus === 'allowed_warning') return true
+  if (overageStatus === 'rejected') return false
+  return undefined
+}
+
+const withCredits = (u: Usage, credits: boolean | undefined): Usage =>
+  credits === undefined ? u : { ...u, credits }
+
 /** The windows of a Claude `rate_limit_event`, or null for any other event. */
 export function usageFromClaudeEvent(
   event: Record<string, unknown>,
@@ -92,9 +119,12 @@ export function usageFromClaudeEvent(
         utilization?: number
         resetsAt?: number
         rateLimitType?: string
+        overageStatus?: string
+        isUsingOverage?: boolean
       }
     | undefined
   if (!info) return null
+  const credits = creditsFrom(info.overageStatus, info.isUsingOverage)
   const windows: UsageWindow[] = []
   for (const [key, label, model] of CLAUDE_WINDOWS) {
     const w = info.unifiedWindows?.[key]
@@ -109,7 +139,8 @@ export function usageFromClaudeEvent(
         claudeWindow(known[1], known[2], info.utilization * 100, resetTime(info.resetsAt))
       )
   }
-  return windows.length ? { windows, at: now } : null
+  if (!windows.length && credits === undefined) return null
+  return withCredits({ windows, at: now }, credits)
 }
 
 /** The answer of Claude's `/api/oauth/usage`. */
@@ -140,7 +171,18 @@ export function usageFromClaudeApi(body: unknown, now = Date.now()): Usage | nul
       if (windows.some((w) => w.label === label)) continue
       windows.push(claudeWindow(label, name.toLowerCase(), l.percent, resetTime(l.resets_at)))
     }
-  return windows.length ? { windows, at: now } : null
+  // `extra_usage: { is_enabled, monthly_limit, used_credits, utilization }`: on, and not at
+  // its monthly cap, means a full window is paid from the credits.
+  const extra = (body as { extra_usage?: unknown }).extra_usage as
+    | { is_enabled?: boolean; utilization?: number | null }
+    | null
+    | undefined
+  const credits =
+    extra && typeof extra.is_enabled === 'boolean'
+      ? extra.is_enabled && !(typeof extra.utilization === 'number' && extra.utilization >= 100)
+      : undefined
+  if (!windows.length && credits === undefined) return null
+  return withCredits({ windows, at: now }, credits)
 }
 
 /**
@@ -173,7 +215,12 @@ export function usageFromClaudeHeaders(
       )
     )
   }
-  return windows.length ? { windows, at: now } : null
+  const credits = creditsFrom(
+    header('anthropic-ratelimit-unified-overage-status'),
+    header('anthropic-ratelimit-unified-overage-in-use')
+  )
+  if (!windows.length && credits === undefined) return null
+  return withCredits({ windows, at: now }, credits)
 }
 
 /** "5-hour" for 300 minutes, "Weekly" for 10080, "2-day" for 2880. */

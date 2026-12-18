@@ -7437,6 +7437,8 @@ export const EasyChat = memo(function EasyChat({
     return live.length ? live.reduce((a, b) => (b.percent > a.percent ? b : a)) : null
   })()
   const limitPct = limitWindow ? Math.round(limitWindow.percent) : null
+  /** Full, but extra usage pays for the turns: say so instead of a red 100%. */
+  const onCredits = !!accounts.current?.usage?.credits && limitPct !== null && limitPct >= 100
   const applyRespawnRef = useRef<() => void>(() => {})
   const applyRespawn = (): void => {
     setControlMenu(null)
@@ -9347,10 +9349,15 @@ export const EasyChat = memo(function EasyChat({
               {limitPct !== null && (
                 <span
                   className={`easy-account-used ${
-                    limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
+                    onCredits ? '' : limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
                   }`}
+                  title={
+                    onCredits
+                      ? 'The plan allowance is used up; extra usage credits pay for the turns'
+                      : undefined
+                  }
                 >
-                  {limitPct}%
+                  {onCredits ? 'Credits' : `${limitPct}%`}
                 </span>
               )}
               <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">

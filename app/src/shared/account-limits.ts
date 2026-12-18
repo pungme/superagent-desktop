@@ -21,6 +21,8 @@ export interface LimitWindowLike {
 export interface UsageLike {
   windows: LimitWindowLike[]
   at: number
+  /** Claude's extra usage is on with credit left: a full window is paid from it (main/usage.ts). */
+  credits?: boolean
 }
 
 /**
@@ -55,6 +57,8 @@ export function exhaustedUntil(
   now = Date.now()
 ): number | null {
   if (!usage) return null
+  // Extra usage pays for the turns past a full window: the account is not out.
+  if (usage.credits) return null
   let until: number | null = null
   const pools = new Set<string>()
   for (const w of usage.windows) {

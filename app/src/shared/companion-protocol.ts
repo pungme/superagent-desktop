@@ -1025,7 +1025,7 @@ export interface WireAccount {
   provider: 'claude' | 'codex' | 'antigravity'
   name: string
   /** 'config' is a Claude account signed in fully in a config folder of its own. */
-  kind: 'login' | 'token' | 'home' | 'config'
+  kind: 'login' | 'token' | 'home' | 'config' | 'apikey'
   detail: string
   /** Epoch ms the account is out until, if it is. */
   limitedUntil: number | null

@@ -204,6 +204,11 @@
 .settings-account-usage[data-count='3'] {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.settings-usage-credits {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--text-secondary, #6b6b6b);
+}
 @container (max-width: 480px) {
   .settings-account-usage[data-count='3'] {
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -872,6 +872,16 @@ words in `shared/project-look.ts`, Electron wiring in `main/project-look-ipc.ts`
   worker ends on the line (`checkMovedOffLimit`) moves it if the switch missed it and counts as a
   keep-going nudge.
   e2e: `limit-switch.spec.ts` (stand-in claude per account: weekly / 5h / full / ok).
+- **Extra usage (credits) and API keys** (2026-12-18, "the app should be able to use the model when in using credit and
+  also should support api key"). `Usage.credits` (main/usage.ts `creditsFrom`): true when Claude says extra usage is on
+  with credit left (`rate_limit_info.isUsingOverage` / `overageStatus` allowed(_warning), header
+  `anthropic-ratelimit-unified-overage-status` / `-overage-in-use`, `/api/oauth/usage` `extra_usage.is_enabled` below its
+  cap), false when rejected / off, kept from the last report when a report says nothing. With credits on `exhaustedUntil`
+  ignores full windows, `limitFromEvent` ignores a rejection the credits carry on, and `recordUsage` drops a stale mark
+  (never a `blocked` one). The person's own message (no `source`, `via` or `silent`) to an account held as out, with no
+  other account to move to, is sent anyway (`limit-try-anyway` in agents.log); a refusal comes back as the usual limit.
+  An `sk-ant-api…` key pasted where a setup-token goes is kind `apikey` (`ANTHROPIC_API_KEY`; `withAccountEnv` drops
+  `ANTHROPIC_AUTH_TOKEN` / `CLAUDE_CODE_OAUTH_TOKEN` for it). Tests `main/accounts-credits.test.ts`.
 - **A sign-in that expired** (2026-12-03: "Failed to authenticate: this login reached its time limit
   and cannot be renewed…", then "ended the turn without a response", then silence). `shared/auth-expired.ts`
   is the detector (`authFailureIn`, behind `authFailureFrom`: failed to authenticate, time limit / cannot be

@@ -994,13 +994,27 @@ function canResume(chatId: string | undefined): boolean {
 }
 
 /** The account a session runs on, when it is known to be out of allowance now. */
-function limitedAccountOf(s: AgentSession): { id: string; name: string; limitedUntil: number } | null {
+function limitedAccountOf(
+  s: AgentSession
+): { id: string; name: string; limitedUntil: number; refused: boolean } | null {
   if (!s.accountId || !s.provider || !s.chatId) return null
   try {
     const a = listAccounts(s.provider).find((x) => x.id === s.accountId)
-    return a?.limitedUntil ? { id: a.id, name: a.name, limitedUntil: a.limitedUntil } : null
+    return a?.limitedUntil
+      ? { id: a.id, name: a.name, limitedUntil: a.limitedUntil, refused: !!a.blockedReason }
+      : null
   } catch {
     return null
+  }
+}
+
+/** Another account of this agent that could take the chat now. */
+function otherAccountCanTake(s: AgentSession, current: string): boolean {
+  if (!s.provider) return false
+  try {
+    return listAccounts(s.provider).some((a) => a.id !== current && !a.limitedUntil && !a.needsAuth)
+  } catch {
+    return false
   }
 }
 
@@ -1461,7 +1475,20 @@ export function sendToAgent(
     const ws = getChat(session.chatId)?.workspaceId
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
-  const blocked = limitedAccountOf(session)
+  const outAcct = limitedAccountOf(session)
+  // The person's own message to an account Superagent holds as out, with no other account to
+  // move to: send it anyway (2026-12-18, "the app should be able to use the model when in using
+  // credit"). What Superagent knows can be stale: credits bought or extra usage turned on since,
+  // a window that started over early. Asking costs nothing; a refusal comes straight back as the
+  // usual limit, and a turn that runs on credits clears the hold. Superagent's own carry-ons and
+  // nudges still wait for the reset, so nothing loops.
+  const personTyped = !origin.source && !origin.via && !origin.silent
+  const blocked =
+    outAcct && personTyped && !outAcct.refused && !otherAccountCanTake(session, outAcct.id)
+      ? null
+      : outAcct
+  if (outAcct && !blocked)
+    agentLog('limit-try-anyway', id, `chat=${session.chatId} account=${outAcct.name}`)
   // Read before this message marks the turn as running.
   const turnRunning = !!session.inTurn
   // An already-initialized, idle Antigravity session whose running model's

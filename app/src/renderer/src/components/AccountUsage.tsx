@@ -29,6 +29,11 @@ export function AccountUsage({
       data-count={usage.windows.length}
       title={`Updated ${ago(usage.at, now)}`}
     >
+      {usage.credits && (
+        <span className="settings-usage-credits" data-testid="usage-credits">
+          Extra usage on: past a limit, turns are paid from your credits
+        </span>
+      )}
       {usage.windows.map((w) => {
         const over = w.resetsAt !== null && w.resetsAt <= now
         const pct = over ? 0 : w.percent
