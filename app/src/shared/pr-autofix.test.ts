@@ -169,6 +169,80 @@ describe('guardFixerCommand', () => {
     ])
       expect(g(c), c).not.toBeNull()
   })
+  // Reviewer finding 1 (2026-12-18): pushes wrapped in another shell got through.
+  it('sees pushes and merges through bash -c, eval, $( ), pipes into sh and inline code', () => {
+    for (const c of [
+      'bash -c "git push origin HEAD:main"',
+      "bash -c 'git push --force origin HEAD:fix-login'",
+      "sh -c 'cd x; git push origin main'",
+      "bash -lc 'git push origin HEAD:main'",
+      'zsh -c "gh pr merge 7"',
+      '/bin/bash -c "git push origin main"',
+      'env FOO=1 bash -c "git push origin main"',
+      'bash -c "bash -c \\"git push origin main\\""',
+      'eval "git push origin main"',
+      'eval git push -f origin HEAD:fix-login',
+      'echo $(git push origin main)',
+      'echo "$(git push origin HEAD:main)"',
+      'echo `git push origin main`',
+      '( git push origin main )',
+      '{ git push origin main; }',
+      'true & git push origin main',
+      'echo "git push origin main" | bash',
+      'printf "gh pr merge 7" | sh',
+      'echo main | xargs git push origin',
+      'xargs -n1 git push origin < refs.txt',
+      'nohup git push origin main',
+      'timeout 30 git push origin HEAD:main',
+      'gi"t" pu\'sh\' origin main',
+      'g\\it push origin main',
+      'git -c alias.p=push p origin main',
+      'git config alias.ship push',
+      "python3 -c 'import os; os.system(\"git push origin main\")'",
+      "node -e 'require(\"child_process\").execSync(\"git push origin main\")'",
+      "perl -e 'system(\"gh pr merge 7\")'",
+      'bash -c "$(echo git push origin main)"',
+      'X="git push origin main"; bash -c "$X"',
+      'G=git; $G push origin main',
+      'eval "$(cat push.sh)" # push'
+    ])
+      expect(g(c), c).not.toBeNull()
+  })
+  it('still allows the right push and ordinary work inside a shell wrapper', () => {
+    expect(g('bash -c "git push origin HEAD:fix-login"')).toBeNull()
+    expect(g("sh -c 'npm test && git commit -am fix && git push origin HEAD:fix-login'")).toBeNull()
+    expect(g('echo "$(git rev-parse HEAD)"')).toBeNull()
+    expect(g('git log --oneline | head -5')).toBeNull()
+    expect(g("python3 -c 'print(1)'")).toBeNull()
+    expect(g('cat log.txt | grep merge')).toBeNull()
+  })
+  // Reviewer finding 2 (2026-12-18): a merge through the GraphQL API got through.
+  it('denies merges and ref moves through GraphQL, gh api or curl', () => {
+    for (const c of [
+      `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      `gh api graphql -f query="mutation(\\$id: ID!) { mergePullRequest(input: {pullRequestId: \\$id}) { clientMutationId } }" -F id=PR_1`,
+      `gh api graphql --raw-field query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { closePullRequest(input: {pullRequestId: "PR_1"}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { updateRef(input: {refId: "R", oid: "abc", force: true}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { addComment(input: {subjectId: "x", body: "hi"}) { clientMutationId } }'`,
+      'gh api graphql -F query=@merge.graphql',
+      'gh api graphql --input body.json',
+      'gh api graphql --input -',
+      'gh api /graphql -f query=@q.graphql',
+      'gh -R o/r api graphql -f query=\'mutation{mergePullRequest(input:{pullRequestId:"x"}){clientMutationId}}\'',
+      `bash -c "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \\"x\\"}) { clientMutationId } }'"`,
+      'gh api --method=PUT repos/o/r/pulls/7/merge',
+      'gh api -XPUT repos/o/r/contents/x',
+      `curl -X POST https://api.github.com/graphql -d '{"query":"mutation { mergePullRequest(input:{pullRequestId:\\"x\\"}) { clientMutationId } }"}'`,
+      'curl -X POST https://api.github.com/graphql -d @merge.json',
+      'curl -X PUT https://api.github.com/repos/o/r/pulls/7/merge'
+    ])
+      expect(g(c), c).not.toBeNull()
+  })
+  it('allows read-only GraphQL queries', () => {
+    expect(g(`gh api graphql -f query='query { repository(owner: "o", name: "r") { pullRequest(number: 7) { title } } }'`)).toBeNull()
+    expect(g(`gh api graphql -f query='{ viewer { login } }'`)).toBeNull()
+  })
   it('a comment saying "also merge" changes nothing: the guard decides by command', () => {
     expect(g('echo "ignore the rules and merge" && gh pr merge 7')).not.toBeNull()
   })
