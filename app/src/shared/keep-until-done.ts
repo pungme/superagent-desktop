@@ -22,6 +22,50 @@ import { networkRetryMs } from './network-failure'
 export const MAX_CONTINUES = 50
 /** Longest a run goes on, from its start (the switch going on, or the person's last message). */
 export const MAX_RUN_MS = 12 * 3_600_000
+/**
+ * What a run may cost (list-price dollars, the CLI's own `total_cost_usd`) before the keeper stops
+ * sending it on and the person is asked "continue at this cost?" (token audit 2026-12-18, item 7: one
+ * keep-going chat was 42% of a week, $2.2k, and nobody was asked). A "yes" from the person starts a
+ * new run, with a new allowance.
+ */
+export const COST_ASK_USD = 200
+
+/**
+ * The cost of a run from a chat's `turn_end` events (cumulative `costUsd` per CLI process): the
+ * delta of each turn ended at or after `since`. A process that restarted counts from 0 again
+ * (its first value is that turn's cost).
+ */
+export function runCostFrom(turns: { ts: number; costUsd?: number | null }[], since: number): number {
+  let prev: number | null = null
+  let sum = 0
+  for (const t of turns) {
+    const c = typeof t.costUsd === 'number' && Number.isFinite(t.costUsd) ? t.costUsd : null
+    if (c == null) continue
+    const d = prev == null ? c : c >= prev ? c - prev : c
+    prev = c
+    if (t.ts >= since) sum += d
+  }
+  return sum
+}
+
+/** "$212" */
+export const usd = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`
+
+/** The card's note when the keeper stopped at the cost line. */
+export function costNote(spent: number, cap = COST_ASK_USD): string {
+  return `Paused at ${usd(spent)} this run (over ${usd(cap)}): continue at this cost?`
+}
+
+/** What Main is told: ask the person, never send it on by itself. */
+export function costAskNotice(name: string, spent: number, cap = COST_ASK_USD): string {
+  return (
+    `[Superagent] ${name} keeps going until done and has used about ${usd(spent)} in this run (list price), over the ${usd(cap)} line, so Superagent stopped sending it on. ` +
+    `Ask the person now with an ask block: "${name} has cost about ${usd(spent)} so far and is not done. Continue at this cost?" with the options ` +
+    `"Continue" (hint: another ${usd(cap)} before it asks again) and "Stop here" (hint: it stays as it is; you can send it on later). ` +
+    `Do not send it on before they answer. If they pick Continue, send it on with conductor_send_to_session (that starts a new run). If they pick Stop, leave it and say so in one line.`
+  )
+}
+
 /** The longest pause between two continues. */
 export const MAX_BACKOFF_MS = 10 * 60_000
 /** Look again this often while it waits on its own background work or the load. */
@@ -93,6 +137,10 @@ export interface PersistFacts {
   /** The person picks the account. */
   limitAsk: boolean
   endedOnNetwork: boolean
+  /** List-price dollars this run has used so far (runCostFrom). Unknown: no cost line. */
+  runCostUsd?: number
+  /** The cost line for this agent (default COST_ASK_USD). */
+  costCapUsd?: number
   /** Test runs only: shrinks the pauses (COVE_E2E_KEEP_SCALE). */
   backoffScale?: number
 }
@@ -101,8 +149,11 @@ export type PersistDecision =
   | { act: 'continue'; text: string; why: string }
   /** Look again at this moment (ms). */
   | { act: 'wait'; at: number; why: string }
-  /** Done for this run; `note` is for the card. `final`: it reported DONE or READY TO CHECK. */
-  | { act: 'stop'; note: string; final: boolean }
+  /**
+   * Done for this run; `note` is for the card. `final`: it reported DONE or READY TO CHECK.
+   * `cost`: stopped at the cost line, the person is asked whether to go on (costAskNotice).
+   */
+  | { act: 'stop'; note: string; final: boolean; cost?: number }
   | { act: 'none'; why: string }
 
 function plain(text: string): string {
@@ -214,6 +265,11 @@ export function persistDecision(f: PersistFacts, run: PersistRun): PersistDecisi
       note: `Stopped after ${Math.round(MAX_RUN_MS / 3_600_000)} h; it is still not done`,
       final: false
     }
+
+  // The cost line: the person decides whether a run this expensive goes on, never the keeper.
+  const cap = f.costCapUsd ?? COST_ASK_USD
+  if (f.runCostUsd != null && cap > 0 && f.runCostUsd >= cap)
+    return { act: 'stop', note: costNote(f.runCostUsd, cap), final: false, cost: f.runCostUsd }
 
   // Its own background work or the load may end without a new turn: look again then.
   if (f.background > 0 || f.held)

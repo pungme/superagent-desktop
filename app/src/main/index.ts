@@ -130,6 +130,7 @@ import {
   killAllAgents,
   agentBus,
   findSessionByChat,
+  setLiveModel,
   stopAgent,
   setTurnPrefixProbe,
   agentPidsOf,
@@ -160,6 +161,7 @@ import {
   hasOpenApprovalFor,
   agentWaitsOnLoad,
   setLiveAgentProbe,
+  setLiveModelProbe,
   setStoppedProbe,
   setTypingProbe,
   watchConductor,
@@ -733,6 +735,7 @@ app.whenReady().then(async () => {
       : {})
   })
   setLiveAgentProbe((id) => findSessionByChat(id) !== undefined)
+  setLiveModelProbe((id, model) => setLiveModel(id, model))
   watchConductor(logBus, hookBus)
   // A sleeping Mac runs no timers: on wake the Conductor's watcher catches up at once, and agents
   // that stopped on the network are tried again (2026-12-11: a send died overnight, nobody looked).

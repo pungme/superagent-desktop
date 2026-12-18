@@ -4,6 +4,7 @@ import {
   describeCond,
   evaluate,
   heartbeatDecision,
+  steadyWhy,
   HEARTBEAT_AFTER_MS,
   parseTime,
   stepSlotQueue,
@@ -177,6 +178,23 @@ describe('heartbeat', () => {
         waiting: [...base.waiting, { ticket: 138, title: 'Icons', why: 'CI' }]
       }).send
     ).toBe(true)
+  })
+
+  it('never again for the same list, however long it stays the same (no re-sends)', () => {
+    const first = heartbeatDecision(base)
+    if (!first.send) throw new Error('expected a heartbeat')
+    for (const later of [30 * 60_000, 4 * 3_600_000, 48 * 3_600_000])
+      expect(heartbeatDecision({ ...base, now: T0 + later, lastSig: first.sig }).send).toBe(false)
+  })
+
+  it('a countdown or clock time in a wait is not a change; other words are', () => {
+    expect(steadyWhy('the retry (agent: this chat, wakes in ~29 min)')).toBe(
+      steadyWhy('the retry (agent: this chat, wakes in ~3 min)')
+    )
+    expect(steadyWhy('time: 07:00Z, it is 23:43Z now')).toBe(steadyWhy('time: 07:00Z, it is 01:46Z now'))
+    expect(steadyWhy('silent for 13 min')).toBe(steadyWhy('silent for 2 h'))
+    expect(steadyWhy('Release desktop 2.1.7-beta.2')).not.toBe(steadyWhy('Release desktop 2.1.7-beta.3'))
+    expect(steadyWhy('build 245 for TestFlight')).not.toBe(steadyWhy('build 246 for TestFlight'))
   })
 
   it('not before 10 minutes, not with nothing waiting, not mid-turn, not while the person types', () => {

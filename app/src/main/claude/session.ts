@@ -177,6 +177,14 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
         request: { subtype: 'mcp_reconnect', serverName }
       })
     },
+    // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
+    setModel(model) {
+      return write({
+        type: 'control_request',
+        request_id: randomUUID(),
+        request: { subtype: 'set_model', ...(model && model !== 'default' ? { model } : {}) }
+      })
+    },
     /**
      * The stdin control_request above is the polite route, but the CLI only reads
      * stdin between steps — inside a long Bash call (a 15-minute deploy) nothing

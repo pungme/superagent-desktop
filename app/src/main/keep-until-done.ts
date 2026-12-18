@@ -53,6 +53,10 @@ export interface PersistDeps {
   online?: () => Promise<boolean>
   /** The person stopped it: the switch goes off. */
   turnOff?: (chatId: string, why: string) => void
+  /** List-price dollars the chat used since `since` (its turn_end costs, runCostFrom). */
+  runCost?: (chatId: string, since: number) => number | null
+  /** Stopped at the cost line: have Main ask the person "continue at this cost?". */
+  costAsk?: (chatId: string, spent: number) => void
   /** Something on its card changed. */
   changed?: (chatId: string) => void
   log?: (chatId: string, what: string) => void
@@ -123,6 +127,15 @@ export function createPersister(deps: PersistDeps): Persister {
     deps.log?.(chatId, what)
   }
 
+  function costOf(chatId: string, since: number): { runCostUsd?: number } {
+    try {
+      const c = deps.runCost?.(chatId, since)
+      return c == null ? {} : { runCostUsd: c }
+    } catch {
+      return {}
+    }
+  }
+
   async function check(chatId: string): Promise<PersistDecision | null> {
     const turn = last.get(chatId)
     if (!turn) return null
@@ -143,6 +156,7 @@ export function createPersister(deps: PersistDeps): Persister {
         stoppedByPerson: turn.stoppedByPerson,
         endedOnLimit: turn.endedOnLimit,
         endedOnNetwork: turn.endedOnNetwork,
+        ...costOf(chatId, run.startedAt),
         backoffScale: Number(process.env.COVE_E2E_KEEP_SCALE) > 0 && process.env.COVE_USER_DATA ? Number(process.env.COVE_E2E_KEEP_SCALE) : undefined
       },
       run
@@ -164,6 +178,7 @@ export function createPersister(deps: PersistDeps): Persister {
       deps.runStore.note(chatId, d.note)
       deps.changed?.(chatId)
       logOnce(chatId, `stopped: ${d.note}`)
+      if (d.cost != null) deps.costAsk?.(chatId, d.cost)
       return d
     }
     // A continue: only with room, and (after a network failure) with the network back.

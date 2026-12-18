@@ -214,3 +214,41 @@ describe('after a restart', () => {
     expect(restartVerdict({ chatId: 'a' }, { ...f, persist: true, handMarked: true }).resume).toBe(false)
   })
 })
+
+describe('the cost line for keep-going agents (token audit 2026-12-18, item 7)', () => {
+  it('sums a run from cumulative per-process costs, counting a restarted process from 0', async () => {
+    const { runCostFrom } = await import('./keep-until-done')
+    const turns = [
+      { ts: 10, costUsd: 5 },
+      { ts: 20, costUsd: 12 }, // before the run: not counted
+      { ts: 30, costUsd: 40 }, // +28
+      { ts: 40, costUsd: null }, // a turn with no cost (Codex)
+      { ts: 50, costUsd: 3 }, // new process: +3
+      { ts: 60, costUsd: 10 } // +7
+    ]
+    expect(runCostFrom(turns, 25)).toBe(38)
+    expect(runCostFrom([], 0)).toBe(0)
+  })
+
+  it('stops sending it on at $200 and asks the person instead of continuing silently', async () => {
+    const { COST_ASK_USD, costNote, costAskNotice } = await import('./keep-until-done')
+    expect(COST_ASK_USD).toBe(200)
+    const reply = 'Ported 40 of 90 handlers; next I will do the rest.'
+    expect(kind({ reply, runCostUsd: 150 })).toBe('continue')
+    const d = persistDecision(facts({ reply, runCostUsd: 212.4 }), run(3))
+    expect(d).toEqual({ act: 'stop', note: costNote(212.4), final: false, cost: 212.4 })
+    expect(costNote(212.4)).toBe('Paused at $212 this run (over $200): continue at this cost?')
+    const notice = costAskNotice('#412 "Go migration"', 2210)
+    expect(notice).toMatch(/^\[Superagent\] #412 "Go migration" keeps going until done and has used about \$2,210/)
+    expect(notice).toContain('Ask the person now with an ask block')
+    expect(notice).toContain('Do not send it on before they answer')
+  })
+
+  it('never in the way of an honest end or of what the person must give', () => {
+    expect(persistDecision(facts({ reply: 'All ported.\n\nDONE', runCostUsd: 900 }), run()).act).toBe('stop')
+    expect((persistDecision(facts({ reply: 'All ported.\n\nDONE', runCostUsd: 900 }), run()) as { cost?: number }).cost).toBeUndefined()
+    expect(kind({ reply: 'x', needsPerson: true, runCostUsd: 900 })).toBe('none')
+    // Unknown cost (no turn_end cost yet): no line.
+    expect(kind({ reply: 'next I will do the rest' })).toBe('continue')
+  })
+})

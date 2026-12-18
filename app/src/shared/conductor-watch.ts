@@ -240,11 +240,8 @@ export interface HeartbeatInput {
   mainBusy: boolean
   /** The person is typing to Main. */
   typing: boolean
-  /** The signature of the last heartbeat sent, if any. */
+  /** The signature of the last heartbeat sent, if any (kept across sleeps and restarts). */
   lastSig: string | null
-  /** When the last heartbeat was sent, and how many times that same signature was repeated since. */
-  lastSentAt?: number | null
-  repeats?: number
   /** Agents the watchdog carried on by itself, or gave up on, in the last hours (listed in the heartbeat). */
   revived?: { ticket: number | null; title: string; note: string; gaveUp: boolean }[]
   /** Test builds only: quiet time before a heartbeat (default HEARTBEAT_AFTER_MS). */
@@ -253,23 +250,34 @@ export interface HeartbeatInput {
   tidied?: string
 }
 
-/** What the heartbeat is about; one is sent again only when this changed. Load is left out on purpose. */
+/**
+ * A wait's words without the parts that only say how late it is ("wakes in ~29 min", "it is 23:43Z
+ * now", "silent for 13 min"): a countdown is not a change, and made the same list look new.
+ */
+export function steadyWhy(why: string): string {
+  return why
+    .replace(/\bit is \d{1,2}:\d{2}Z? now\b/gi, '')
+    .replace(/\b(in|for|after) ~?\d+(\.\d+)?\s*(s|sec|seconds?|m|min|mins|minutes?|h|hrs?|hours?)\b/gi, '$1 N')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * What the heartbeat is about: the waits, what is left for the person, the promises and the
+ * watchdog's revivals. Load and quiet time are left out on purpose. A heartbeat goes only when this
+ * changed since the last one sent: an identical list wakes Main for nothing (token audit 2026-12-18:
+ * 308 of 1,218 heartbeats in 7 days repeated the one before word for word, 171 of them answered with
+ * silence). A list that does not change but whose agent died is supervision's to report
+ * (shared/supervision.ts, #243), not the heartbeat's.
+ */
 export function heartbeatSig(i: Pick<HeartbeatInput, 'promises' | 'waiting' | 'ready' | 'revived'>): string {
   return JSON.stringify([
     (i.revived ?? []).map((w) => `${w.ticket ?? w.title}:${w.gaveUp ? 'gave up' : 'revived'}`).sort(),
     [...i.promises].sort(),
-    i.waiting.map((w) => `${w.ticket ?? w.title}:${w.why}`).sort(),
+    i.waiting.map((w) => `${w.ticket ?? w.title}:${steadyWhy(w.why)}`).sort(),
     (i.ready ?? []).map((w) => `${w.ticket ?? w.title}`).sort()
   ])
 }
-
-/**
- * An unchanged list is told again after these pauses (30 min, 1 h, 2 h, then every 4 h): a heartbeat
- * that fired once and never again left #243's dead send unnoticed for six hours (2026-12-11).
- */
-export const HEARTBEAT_REPEAT_MS = [30 * 60_000, 60 * 60_000, 2 * 3_600_000, 4 * 3_600_000]
-export const heartbeatRepeatAfter = (repeats: number): number =>
-  HEARTBEAT_REPEAT_MS[Math.min(Math.max(0, repeats), HEARTBEAT_REPEAT_MS.length - 1)]
 
 /**
  * 2026-12-13 ("like the conductor should pick up stuff for the user"): whatever an agent left for the person
@@ -284,15 +292,13 @@ export const PICK_UP_RULE =
 
 export function heartbeatDecision(
   i: HeartbeatInput
-): { send: false } | { send: true; sig: string; text: string; repeat: boolean } {
+): { send: false } | { send: true; sig: string; text: string } {
   if (!i.promises.length && !i.waiting.length && !(i.ready ?? []).length && !(i.revived ?? []).some((r) => r.gaveUp))
     return { send: false }
   if (i.mainBusy || i.typing) return { send: false }
   if (i.now - i.lastActivity < (i.afterMs ?? HEARTBEAT_AFTER_MS)) return { send: false }
   const sig = heartbeatSig(i)
-  const same = sig === i.lastSig
-  if (same && (i.lastSentAt == null || i.now - i.lastSentAt < heartbeatRepeatAfter(i.repeats ?? 0)))
-    return { send: false }
+  if (sig === i.lastSig) return { send: false }
   const quiet = Math.round((i.now - i.lastActivity) / 60_000)
   const agents = i.waiting.length
     ? i.waiting
@@ -323,12 +329,8 @@ export function heartbeatDecision(
   return {
     send: true,
     sig,
-    repeat: same,
     text:
       `[Superagent] heartbeat: nothing happened for ${quiet} min. ${agents}. The load is ${i.load1.toFixed(1)}.${ready}${revived}${promises} ` +
-      (same
-        ? 'Nothing changed in this list since the last heartbeat and quiet is not the same as fine: check by evidence (the log, the process, the page behind the work), not by what the agents last said. '
-        : '') +
       (i.tidied ? `Superagent already tidied: ${i.tidied} ` : '') +
       PICK_UP_RULE +
       'Waiting means a real wait; an agent that only stopped sits in Stopped, and if the person asks about clutter you call conductor_tidy and act, never just explain. ' +

@@ -69,6 +69,12 @@ export interface AgentBackend {
    * connected), so the running session can use it. Claude only.
    */
   reconnectMcp?(serverName: string): boolean
+  /**
+   * Switch the running session's model without a restart (the CLI's `set_model`;
+   * null = its default). Claude only. Used to hold a session on the model it fell
+   * back to (shared/model-fallback.ts `pinAfterFallback`).
+   */
+  setModel?(model: string | null): boolean
   readonly writable: boolean
   /**
    * The agent's own process, for the stuck-step watch (stuck-step.ts): what a

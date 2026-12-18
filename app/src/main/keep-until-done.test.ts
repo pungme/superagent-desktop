@@ -159,3 +159,42 @@ describe('keep going until done (runtime)', () => {
     expect(sent.length).toBe(0)
   })
 })
+
+describe('the cost line (token audit 2026-12-18, item 7)', () => {
+  it('asks Main once instead of sending the agent on past $200', async () => {
+    const asked: number[] = []
+    let spent = 150
+    p.stop()
+    p = createPersister({
+      now: () => Date.now(),
+      facts: () => live,
+      runStore: {
+        get: () => ({ count: store.count, startedAt: store.startedAt }),
+        bump: () => void store.count++,
+        restart: () => undefined,
+        note: (_id, note) => void (store.note = note)
+      },
+      send: async (_id, text) => {
+        sent.push(text)
+        p.onEvent('a', { kind: 'user', text })
+        return { ok: true }
+      },
+      stopped: () => false,
+      isLimitText: () => false,
+      lastReply: () => '',
+      switchedOn: () => ['a'],
+      room: () => true,
+      runCost: () => spent,
+      costAsk: (_id, usd) => void asked.push(usd)
+    })
+    await turn('Ported 40 of 90 handlers; next I will do the rest.')
+    await wait(5_000)
+    expect(sent).toHaveLength(1)
+    spent = 230
+    await turn('Ported 60 of 90 handlers; next I will do the rest.')
+    await wait(60_000)
+    expect(sent).toHaveLength(1)
+    expect(asked).toEqual([230])
+    expect(store.note).toMatch(/^Paused at \$230 this run/)
+  })
+})

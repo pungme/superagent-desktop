@@ -73,6 +73,7 @@ import { CARD_MIME } from './BoardPanel'
 import { useChatBrowser } from '../hooks/useChatBrowser'
 import type { Account, BrowserChoice } from '../../../preload'
 import {
+  FALLBACK_PIN_MS,
   fallbackNotice,
   modelFallbackFrom,
   modelShift,
@@ -4544,8 +4545,8 @@ export const EasyChat = memo(function EasyChat({
       // background agent's tool result only says "launched", so these are what
       // keep its pill up until it's actually done.
       // The model's allowance ran out (or it is overloaded) and the CLI carried
-      // the turn on with the next one down. Said once: it tries the first
-      // choice again every turn, and would repeat this on each.
+      // the turn on with the next one down. Main holds the session there for
+      // FALLBACK_PIN_MS (agent.ts, `set_model`), so it is said once.
       const fellBack = modelFallbackFrom(event)
       if (fellBack) {
         const key = `${fellBack.original}>${fellBack.fallback}`
@@ -4559,7 +4560,7 @@ export const EasyChat = memo(function EasyChat({
                 id: `sys-fallback-${Date.now()}`,
                 at: Date.now(),
                 role: 'assistant',
-                text: fallbackNotice(fellBack),
+                text: fallbackNotice(fellBack, FALLBACK_PIN_MS),
                 system: true
               }
             }

@@ -15,6 +15,7 @@ import {
 } from '../shared/agent-groups'
 import { noteConductorSend } from './browser-ask'
 import { spawnCopyPlan } from '../shared/copy-plan'
+import { CHECK_LIFTED_KEY, liftCheckModel, spawnModelFor } from '../shared/spawn-model'
 import { type RunningItem } from '../shared/running-mini'
 import { type Poll } from '../shared/bg-poll'
 import {
@@ -144,6 +145,8 @@ import {
   createChat,
   getChat,
   getChatProvider,
+  getChatModel,
+  setChatModel,
   getDb,
   getWorkspace,
   firstUserText,
@@ -245,6 +248,7 @@ import { createKeeper } from './conductor-keepgoing'
 import { createStallWatcher, type StallWatcher } from './conductor-stall'
 import { giveUpMessage, revivalNote } from '../shared/conductor-stall'
 import { createPersister, type Persister, type PersistLive } from './keep-until-done'
+import { costAskNotice, runCostFrom } from '../shared/keep-until-done'
 import { restartPending } from './restart-resume'
 import { createFinishReporter, type FinishReporter } from './conductor-finish'
 import { finishKind, finishSig, reportableNow, type FinishItem } from '../shared/conductor-finish'
@@ -504,6 +508,12 @@ let liveAgent: (chatId: string) => boolean = () => true
 /** Whether a chat has a live agent process (agent.ts `findSessionByChat`), handed in by index.ts. */
 export function setLiveAgentProbe(fn: (chatId: string) => boolean): void {
   liveAgent = fn
+}
+
+/** Switch a chat's running agent to a model without a restart (agent.ts `setLiveModel`), handed in by index.ts. */
+let setLiveModel: (chatId: string, model: string | null) => void = () => undefined
+export function setLiveModelProbe(fn: (chatId: string, model: string | null) => void): void {
+  setLiveModel = fn
 }
 
 export function agentWaitsOnLoad(chatId: string): boolean {
@@ -1260,6 +1270,38 @@ export async function closeIfSafe(
   return s
 }
 
+/** List-price dollars a keep-going agent used since its run started (its turn_end costs). */
+function keepRunCost(chatId: string, since: number): number | null {
+  const rows = getDb()
+    .prepare(
+      "SELECT ts, json_extract(data, '$.costUsd') AS costUsd FROM chat_events WHERE chatId = ? AND kind = 'turn_end' ORDER BY seq"
+    )
+    .all(chatId) as { ts: number; costUsd: number | null }[]
+  if (!rows.some((r) => typeof r.costUsd === 'number')) return null
+  return runCostFrom(rows, since)
+}
+
+/** A keep-going agent passed the cost line: Main asks the person, once per run. */
+async function askKeepCost(chatId: string, spent: number): Promise<void> {
+  const db = getDb()
+  const info = conductorOfWorker(db, chatId)
+  const main = info ? getConductor(db, info.workspaceId)?.chatId : undefined
+  if (!info || !main) return
+  const run = keepRunOf(db, chatId)
+  const key = `keep.costAsked:${chatId}`
+  const stamp = String(run?.startedAt ?? 0)
+  if (kvGet(key) === stamp) return
+  kvSet(key, stamp)
+  const r = listSessions(db, info.workspaceId, { includeClosed: true }).find((x) => x.chatId === chatId)
+  const name = r ? `${nameOf(r)} "${r.title || 'Untitled'}"`.trim() : 'An agent'
+  try {
+    const { askFromDot } = await import('./companion/rpc')
+    await askFromDot(main, costAskNotice(name, spent), [], 'superagent')
+  } catch {
+    // no agent process in this run
+  }
+}
+
 /** Main relays one plain yes/no for an agent that could not be settled; once per agent and reason. */
 async function askAboutUnsaved(chatId: string, workspaceId: string, s: CloseSettle): Promise<void> {
   const main = getConductor(getDb(), workspaceId)?.chatId
@@ -1921,6 +1963,7 @@ export async function startReview(
   const ticket = connectChat(db, r.workspaceId, chatId)
   setReviewOf(db, chatId, author ? author.chatId : 'main')
   setChatCwd(chatId, wt.path)
+  pickSpawnModel(chatId, { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' })
   const holder = author ? author.chatId : chatId
   const what = reviewPromise(
     author
@@ -1979,6 +2022,55 @@ export async function startReview(
     ok: true,
     chatId,
     text: `Review ${round} of ${title} started: reviewer ${ticket != null ? ticketLabel(ticket) : ''} (its own worktree on ${base}). It is recorded as a promise; its verdict comes back to you as a [Superagent] message. Never propose landing before it passes.`
+  }
+}
+
+/** kv: this agent was started on the check model (shared/spawn-model.ts) and may be lifted back. */
+const CHECK_MODEL_KEY = 'conductor.checkModel:'
+
+/**
+ * A read-only check / monitor / review / audit agent starts on Sonnet; anything that edits,
+ * merges or releases keeps the usual model (shared/spawn-model.ts). Set before its first start,
+ * so the window and a headless start both read it.
+ */
+function pickSpawnModel(
+  chatId: string,
+  i: { role?: string | null; reviewer?: boolean; title?: string | null; brief: string }
+): string | null {
+  try {
+    const model = spawnModelFor({
+      ...i,
+      provider: getChatProvider(chatId),
+      appModel: getChatModel(chatId) ?? kvGet('cove.model') ?? ''
+    })
+    if (!model) return null
+    setChatModel(chatId, model)
+    kvSet(CHECK_MODEL_KEY + chatId, model)
+    return model
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A message to an agent started on the check model asks for a change now: back to the usual model
+ * first (the stored pick, and the running session through `set_model`, no restart).
+ */
+function liftCheckModelFor(chatId: string, message: string): boolean {
+  try {
+    const was = kvGet(CHECK_MODEL_KEY + chatId)
+    if (!was || !liftCheckModel(message)) return false
+    if (getChatModel(chatId) !== was) {
+      kvDel(CHECK_MODEL_KEY + chatId)
+      return false // the person picked another model meanwhile: theirs
+    }
+    kvDel(CHECK_MODEL_KEY + chatId)
+    kvSet(CHECK_LIFTED_KEY + chatId, was)
+    setChatModel(chatId, null)
+    setLiveModel(chatId, kvGet('cove.model') || null)
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -2890,6 +2982,8 @@ export function watchConductor(
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     stopped: (id) => stoppedProbe(id),
     isLimitText: (text) => isLimitReply(text),
+    runCost: (id, since) => keepRunCost(id, since),
+    costAsk: (id, spent) => void askKeepCost(id, spent),
     lastReply: (id) => afterLastReply(tailChatEvents(id, 120)).reply ?? '',
     switchedOn: () => keepUntilDoneChats(getDb()),
     room: (chatId) => roomFor(chatId) && !macIsLoaded(),
@@ -5428,6 +5522,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       setChatTitle(chatId, spawnTitle(title, task, project.name))
       retitler().markBy(chatId, 'conductor')
+      pickSpawnModel(chatId, { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 })
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
       queueHidden(chatId, guarded.hidden)
@@ -5645,6 +5740,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       if (keep_going_until_done !== undefined) setKeepGoingUntilDone(s.chatId, keep_going_until_done)
+      // A check agent started on Sonnet that is now asked for a change goes back to the usual model.
+      liftCheckModelFor(s.chatId, rawText)
       return sendRouted(s, rawText, images, sendNow)
     }
   )

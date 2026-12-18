@@ -24,10 +24,12 @@ import {
   isChatArchived,
   archiveChats,
   isProjectArchived,
-  archiveProject
+  archiveProject,
+  kvGet,
+  getChatModel
 } from './store'
 import type { LegacyItem } from './transcript'
-import { startClaudeSession, suggestTitleWithClaude } from './claude/session'
+import { runModelFor, startClaudeSession, suggestTitleWithClaude } from './claude/session'
 import { startRemoteSession } from './remote/remote-session'
 import { remoteEnvs, sshBinary } from './remote/remote-ipc'
 import { appleTitle } from './apple-model'
@@ -68,7 +70,19 @@ import {
 import { allOutText, limitCarryOn, switchNote, type CarryOn } from '../shared/account-limits'
 import { usageFromClaudeEvent } from './usage'
 import { connectorsAskedFor, knownConnectors } from './connectors'
-import { fallbackModelFor, modelFallbackFrom, modelFamily } from '../shared/model-fallback'
+import {
+  FALLBACK_PIN_MS,
+  fallbackModelFor,
+  modelFallbackFrom,
+  modelFamily,
+  pinAfterFallback,
+  pinOver,
+  heldModel,
+  holdAfterInit,
+  type FallbackPin,
+  type ModelHold
+} from '../shared/model-fallback'
+import { CHECK_LIFTED_KEY } from '../shared/spawn-model'
 import { startCodexSession, suggestTitleWithCodex } from './codex/session'
 import { startAntigravitySession, suggestTitleWithAntigravity } from './antigravity/session'
 import {
@@ -156,9 +170,14 @@ interface AgentSession {
   provider?: AgentProvider
   /** The model this process is actually running (updated from `system/init`). */
   runningModel?: string
+  /** Held on the model the CLI fell back to, until `until` (shared/model-fallback.ts). */
+  fallbackPin?: FallbackPin
 }
 
 const sessions = new Map<string, AgentSession>()
+
+/** Per chat on Default: the model its last run used, while that cache is warm (shared/model-fallback.ts). */
+const modelHolds = new Map<string, ModelHold>()
 
 /**
  * Antigravity quota pools already exhausted & tried for a chat during the
@@ -195,6 +214,23 @@ export function findSessionByChat(chatId: string): AgentSessionInfo | undefined 
       return { id: s.id, chatId: s.chatId, workspaceId: s.workspaceId, owned: !!s.owner }
   }
   return undefined
+}
+
+/**
+ * Switch a chat's running Claude session to another model without a restart (the CLI's `set_model`;
+ * null = the CLI's default). Used when a check agent that started on Sonnet is asked for a change
+ * (shared/spawn-model.ts). Nothing running: the next start reads the chat's stored pick.
+ */
+export function setLiveModel(chatId: string, model: string | null): boolean {
+  modelHolds.delete(chatId)
+  for (const s of sessions.values()) {
+    if (s.chatId !== chatId || s.provider !== 'claude' || !s.backend.setModel) continue
+    s.fallbackPin = undefined
+    s.opts = { ...s.opts, model: model ?? undefined }
+    agentLog('model-lift', s.id, `chat=${chatId} -> ${model ?? 'default'}`)
+    return s.backend.setModel(runModelFor(model ?? undefined))
+  }
+  return false
 }
 
 /** What a session was started with — to tell whether a requested change needs a restart. */
@@ -438,6 +474,16 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     for (const [running, s] of [...sessions])
       if (s.chatId === opts.chatId) stopAgent(running, 'replaced by a new agent for the same chat')
   }
+  // A check agent lifted back to the usual model (shared/spawn-model.ts): a window that still holds
+  // the old Sonnet pick in its state must not start it on Sonnet again.
+  if (opts.chatId && opts.model && modelFamily(opts.model) === 'sonnet') {
+    try {
+      if (kvGet(CHECK_LIFTED_KEY + opts.chatId) && !getChatModel(opts.chatId))
+        opts = { ...opts, model: kvGet('cove.model') || undefined }
+    } catch {
+      // a store that cannot be read starts it as asked
+    }
+  }
   const mcpConfig =
     opts.mcpConfigPath ||
     (opts.workspaceId ? writeWorkspaceMcpConfig(opts.workspaceId, opts.chatId) : undefined)
@@ -498,6 +544,20 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
   /** Connectors this run has already offered to connect: once each. */
   const offered = new Set<string>()
   const limits = new LimitGate()
+  // A chat on Default starts on the model its last run used while that cache is warm
+  // (shared/model-fallback.ts `heldModel`); a picked model ends the hold.
+  const onDefault = !opts.model || opts.model === 'default'
+  let runOpts = opts
+  if (provider === 'claude' && opts.chatId) {
+    if (!onDefault) modelHolds.delete(opts.chatId)
+    else {
+      const held = heldModel(modelHolds.get(opts.chatId), Date.now())
+      if (held) {
+        runOpts = { ...opts, model: held }
+        agentLog('model-hold', id, `chat=${opts.chatId} starts on ${held} (its last run's, cache warm)`)
+      }
+    }
+  }
   let runningModel: string | null = opts.model ?? null
 
   const host: SessionHost = {
@@ -598,6 +658,10 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       if (event?.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') {
         runningModel = event.model
         if (session) session.runningModel = event.model
+        if (provider === 'claude' && opts.chatId && onDefault) {
+          const h = holdAfterInit(modelHolds.get(opts.chatId), event.model, Date.now())
+          if (h) modelHolds.set(opts.chatId, h)
+        }
         if (provider === 'antigravity' && !opts.model && !event.model_fallback)
           noteAgyDefaultModel(event.model)
       }
@@ -621,11 +685,26 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       const fellBack = modelFallbackFrom(event)
       if (fellBack) {
         limits.fellBack()
-        agentBus.emit('model-fallback', { ...meta, ...fellBack })
+        // Hold the session there instead of letting the CLI try the first choice
+        // again next turn: every switch re-writes the conversation into the other
+        // model's cache. Back after FALLBACK_PIN_MS, a restart or the person's pick.
+        const held = sessions.get(id)
+        let pinnedMs: number | undefined
+        if (provider === 'claude' && held?.backend.setModel) {
+          const pin = pinAfterFallback(held.fallbackPin, fellBack, runModelFor(runOpts.model), Date.now())
+          if (pin && held.backend.setModel(pin.model)) {
+            held.fallbackPin = pin
+            pinnedMs = FALLBACK_PIN_MS
+            agentLog('model-pin', id, `chat=${opts.chatId ?? '-'} ${fellBack.original || '?'} -> ${pin.model} for ${FALLBACK_PIN_MS / 60_000}m`)
+          } else if (held.fallbackPin) pinnedMs = Math.max(0, held.fallbackPin.until - Date.now())
+        }
+        agentBus.emit('model-fallback', { ...meta, ...fellBack, ...(pinnedMs ? { pinnedMs } : {}) })
       }
       if (event?.type === 'result') {
         const ended = sessions.get(id)
         if (ended) ended.inTurn = false
+        const hold = opts.chatId ? modelHolds.get(opts.chatId) : undefined
+        if (hold && onDefault) hold.lastTurn = Date.now()
         const out = limits.result(event)
         // A clean turn clears any in-flight same-provider fallback chain for this chat.
         if (!out && !event.is_error && opts.chatId) agyFallbackTried.delete(opts.chatId)
@@ -868,7 +947,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     )
   } else if (provider === 'codex') startCodexSession(opts, ctx, host)
   else if (provider === 'antigravity') startAntigravitySession(opts, ctx, host)
-  else startClaudeSession(opts, ctx, host)
+  else startClaudeSession(runOpts, ctx, host)
   return id
 }
 
@@ -1555,6 +1634,8 @@ export function sendToAgent(
           midTurn: prior.midTurn
         }
       : { text, images, midTurn: turnRunning }
+  // The fallback pin ran out: back to the first choice before this message, between turns only.
+  if (!skipWrite && !turnRunning) unpinIfOver(session)
   if (!skipWrite) session.inTurn = true
   const origText = text
   // One id for the durable event, its saved thumbnails, and the live renderer
@@ -1743,6 +1824,15 @@ function flushHeld(id: string): void {
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
+}
+
+/** The fallback pin ran out: back to the first choice before this message, between turns only. */
+function unpinIfOver(session: AgentSession): void {
+  const pin = session.fallbackPin
+  if (!pin || !pinOver(pin, Date.now(), false)) return
+  session.fallbackPin = undefined
+  session.backend.setModel?.(pin.original)
+  agentLog('model-unpin', session.id, `chat=${session.chatId ?? '-'} back to ${pin.original}`)
 }
 
 /** Forget what is held without sending — the session is going away. */

@@ -467,12 +467,18 @@ export function startCompanionLog(): void {
   const saidFallback = new Map<string, number>()
   agentBus.on(
     'model-fallback',
-    (f: { chatId?: string; original: string; fallback: string; trigger: string }) => {
+    (f: {
+      chatId?: string
+      original: string
+      fallback: string
+      trigger: string
+      pinnedMs?: number
+    }) => {
       if (!f.chatId) return
       const key = `${f.chatId}:${f.original}>${f.fallback}`
       if (Date.now() - (saidFallback.get(key) ?? 0) < 30 * 60_000) return
       saidFallback.set(key, Date.now())
-      record(f.chatId, { kind: 'notice', text: fallbackNotice(f) })
+      record(f.chatId, { kind: 'notice', text: fallbackNotice(f, f.pinnedMs) })
     }
   )
 

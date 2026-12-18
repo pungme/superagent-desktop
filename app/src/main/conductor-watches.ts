@@ -118,6 +118,38 @@ export interface WatchDeps {
   prLog?: (cwd: string, f: PrFacts) => Promise<string | undefined>
 }
 
+function ensureBeats(db: Db): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS conductor_beats (
+    chatId TEXT PRIMARY KEY,
+    sig TEXT NOT NULL,
+    at INTEGER NOT NULL
+  )`)
+}
+
+/** The signature of the last heartbeat this Main got, kept across restarts. */
+export function readBeat(db: Db, chatId: string): string | null {
+  try {
+    ensureBeats(db)
+    const row = db.prepare('SELECT sig FROM conductor_beats WHERE chatId = ?').get(chatId) as
+      | { sig: string }
+      | undefined
+    return row?.sig ?? null
+  } catch {
+    return null
+  }
+}
+
+function writeBeat(db: Db, chatId: string, sig: string, at: number): void {
+  try {
+    ensureBeats(db)
+    db.prepare(
+      'INSERT INTO conductor_beats (chatId, sig, at) VALUES (?, ?, ?) ON CONFLICT(chatId) DO UPDATE SET sig = excluded.sig, at = excluded.at'
+    ).run(chatId, sig, at)
+  } catch {
+    // a store that cannot be written only means the next heartbeat may repeat
+  }
+}
+
 function ensure(db: Db): void {
   db.exec(`CREATE TABLE IF NOT EXISTS conductor_watches (
     workspaceId TEXT NOT NULL,
@@ -291,9 +323,8 @@ export function createWatcher(deps: WatchDeps): Watcher {
   const lastTurnEnd = new Map<string, number>()
   /** Last activity per Main chat id. */
   const activity = new Map<string, number>()
+  /** The last heartbeat each Main got (its signature), also kept in the db across restarts. */
   const lastBeat = new Map<string, string>()
-  const beatAt = new Map<string, number>()
-  const beatRepeats = new Map<string, number>()
   /** Per agent: the gaps between its turn ends, how its last turn ended, and the level Main was told. */
   const gaps = new Map<string, number[]>()
   const lastEnd = new Map<string, { failed: boolean; network: boolean }>()
@@ -525,27 +556,24 @@ export function createWatcher(deps: WatchDeps): Watcher {
       load1,
       mainBusy: deps.isGenerating(c.chatId),
       typing: deps.typing(c.chatId),
-      lastSig: lastBeat.get(c.chatId) ?? null,
-      lastSentAt: beatAt.get(c.chatId) ?? null,
-      repeats: beatRepeats.get(c.chatId) ?? 0,
+      lastSig: lastBeat.get(c.chatId) ?? readBeat(db, c.chatId),
       ...(tidied ? { tidied } : {})
     })
     if (beat.send) {
-      lastBeat.set(c.chatId, beat.sig)
-      beatAt.set(c.chatId, now)
-      beatRepeats.set(c.chatId, beat.repeat ? (beatRepeats.get(c.chatId) ?? 0) + 1 : 0)
-      await deps.send(c.chatId, beat.text)
+      const r = await deps.send(c.chatId, beat.text).catch(() => ({ ok: false }))
+      // Only a heartbeat that reached Main counts as told (a failed send is tried again).
+      if (r.ok) {
+        lastBeat.set(c.chatId, beat.sig)
+        writeBeat(db, c.chatId, beat.sig, now)
+      }
       bump(c.chatId)
     }
   }
 
   function woke(): void {
     wokeAt = deps.now()
-    // After a sleep the old heartbeat is stale: the next one may go at once (quiet time counted from
-    // activity, which did not move while the Mac slept).
-    lastBeat.clear()
-    beatAt.clear()
-    beatRepeats.clear()
+    // The last heartbeat's list is kept: after a sleep (or a tick slowed past wakeGapMs on a busy
+    // Mac, which this also catches) an identical list is still nothing new for Main.
   }
 
   async function tick(): Promise<void> {

@@ -907,6 +907,41 @@ words in `shared/project-look.ts`, Electron wiring in `main/project-look-ipc.ts`
   (`accounts-signin.spec.ts`) runs a stand-in `claude` through
   `COVE_E2E_CLAUDE_BIN` with its own HOME.
 
+## Token savings without a quality cost (2026-12-18, "is there a way to optimise this? … without a performance trade off")
+
+The audit is `.superagent/token-audit/REPORT.md` (section 3); the measurements are in `.superagent/token-savings/`. Built: items
+1, 2, 4, 7. Not built (they carry a quality or latency risk): 3 (cold-wake batching), 5 (earlier compaction), 6 (Main on Sonnet).
+
+- **1. One model per warm cache** (`shared/model-fallback.ts`, `agent.ts`). A model switch re-writes the whole conversation into
+  the other model's cache: real data, the first turn after a 5–60 min pause costs $0.18 on the same model and $1.09 on another.
+  The Mains' 306 weekly switches came from restarts on another account, where Default is Opus on one and Sonnet on the other.
+  (a) A chat on Default starts on the model its last run used while that cache is warm (`heldModel`: next start within
+  `MODEL_HOLD_IDLE_MS` 60 min of its last turn, at most `MODEL_HOLD_MAX_MS` 3 h; replay 306 → 77). A picked model, or an app
+  restart, ends it. (b) The CLI's own per-turn fallback (`system/model_fallback`) is held with the CLI's `set_model` control
+  request (`AgentBackend.setModel`, checked on CLI 2.1.352: answered by a fresh `system/init`) for `FALLBACK_PIN_MS` 1 h, then
+  set back between turns (`pinOver`, in `sendToAgent`). agents.log: `model-hold`, `model-pin`, `model-unpin`.
+- **2. No heartbeat for an identical list** (`shared/conductor-watch.ts` `heartbeatSig` / `steadyWhy`, `conductor-watches.ts`).
+  The 30 min / 1 h / 2 h / 4 h re-sends of an unchanged list are gone (a dead agent behind an unchanged list is supervision's,
+  `shared/supervision.ts`, #243). The last heartbeat is kept in table `conductor_beats`, so neither a sleep (`woke()`, also a tick
+  slowed past `wakeGapMs` on a busy Mac) nor a restart repeats it; a countdown ("wakes in ~29 min") is not a change; a heartbeat
+  that did not reach Main is tried again. Real data: 308 of 1,218 heartbeats in a week repeated the one before word for word.
+- **4. Read-only check agents on Sonnet** (`shared/spawn-model.ts` `spawnModelFor`, `pickSpawnModel` in conductor-tools). Reviewers
+  (conductor_review, role reviewer, a brief that opens "You are an independent reviewer") and checks whose title or first line
+  says check / verify / monitor / review / audit / close-out with NO change word anywhere (`CHANGE`: fix, commit, push, merge,
+  release, deploy, update the…). Builders, release hands and researchers keep the usual model; only Claude, only down from
+  Default / Fable / Opus. Stored as the chat's model before its first start (kv `conductor.checkModel:`); a later
+  `conductor_send_to_session` with a change word lifts it back (`liftCheckModelFor`: stored pick cleared, `setLiveModel` on the
+  running session, kv `conductor.checkLifted:` so a window's stale pick cannot start it on Sonnet again). Replay on 431 agents:
+  153 to Sonnet, 2 of them ever committed (both reviewers); saves ~$13 a week on that data (`spawn-model-real.test.ts`,
+  SPAWN_ROWS / SPAWN_OUT). Most "check" agents on Opus edited or committed (18 of 71, $2.5k): they stay.
+- **7. "Continue at this cost?"** (`shared/keep-until-done.ts` `COST_ASK_USD` 200, `runCostFrom`, `costAskNotice`). A
+  keep-going-until-done run (from the switch or the person's last message) that has used $200 (list price, from its `turn_end`
+  `costUsd`) is not sent on: the card reads "Paused at $212 this run (over $200): continue at this cost?" and Main is told once
+  per run to ask the person with an ask block (Continue / Stop here); Main's send starts a new run. Real data: the Go migration
+  chat would have been asked on 16 Dec at 14:15 and 16:28 (after which it spent $62 and $835 more).
+- Tests: `shared/model-fallback.test.ts`, `main/agent-model-hold.test.ts`, `shared/conductor-watch.test.ts`,
+  `main/conductor-watches.test.ts`, `shared/spawn-model.test.ts`, `shared/keep-until-done.test.ts`, `main/keep-until-done.test.ts`.
+
 ## Claude Code updates
 
 `src/main/cli-updater.ts` (+ `shared/cli-update.ts`) runs the CLI's own
