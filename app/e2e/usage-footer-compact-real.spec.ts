@@ -1,14 +1,15 @@
 import { test, expect, _electron as electron } from '@playwright/test'
 import { join } from 'path'
 import { execFileSync } from 'child_process'
-import { mkdirSync, mkdtempSync, writeFileSync, chmodSync } from 'fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'fs'
 import { tmpdir } from 'os'
 
 /**
  * The usage meter at the foot of the sidebar, on a COPY of real stores (COVE_PERF_DATA), at several
  * sidebar widths, light and dark, with usage at 42%, 99% and not read yet. Narrow sidebars get the
  * compact meter (logo in a ring + %), never a truncated name or an empty bar.
- * Opt-in: USAGE_SHOTS=<folder>.
+ * Opt-in: USAGE_SHOTS=<folder>. USAGE_ACCOUNTS=<a copy of the real accounts.json> adds a "real" case:
+ * the person's own accounts and usage (an API key has no allowance: its foot must still say whose it is).
  */
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.USAGE_SHOTS
@@ -21,11 +22,13 @@ process.exit(0)
 `
 test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and USAGE_SHOTS')
 
-const WIDTHS = [200, 240, 280, 340]
-const CASES: { name: string; five: number | null; week: number | null }[] = [
+const REAL_ACCOUNTS = process.env.USAGE_ACCOUNTS
+const WIDTHS = [200, 220, 240, 260, 280, 340]
+const CASES: { name: string; five: number | null; week: number | null; real?: boolean }[] = [
   { name: '42', five: 42, week: 18 },
   { name: '99', five: 99, week: 71 },
-  { name: 'none', five: null, week: null }
+  { name: 'none', five: null, week: null },
+  ...(REAL_ACCOUNTS ? [{ name: 'real', five: null, week: null, real: true }] : [])
 ]
 
 for (const c of CASES) {
@@ -34,24 +37,26 @@ for (const c of CASES) {
     const data = mkdtempSync(join(tmpdir(), 'cove-usage-data-'))
     execFileSync('cp', ['-cR', `${DATA}/.`, data])
     const soon = Date.now() + 2 * 3_600_000
-    writeFileSync(
-      join(data, 'accounts.json'),
-      JSON.stringify({
-        accounts: [],
-        usage:
-          c.five === null
-            ? {}
-            : {
-                'claude:login': {
-                  windows: [
-                    { label: '5-hour', percent: c.five, resetsAt: soon },
-                    { label: 'Weekly', percent: c.week, resetsAt: soon + 3 * 86_400_000 }
-                  ],
-                  at: Date.now()
+    if (c.real) copyFileSync(REAL_ACCOUNTS!, join(data, 'accounts.json'))
+    else
+      writeFileSync(
+        join(data, 'accounts.json'),
+        JSON.stringify({
+          accounts: [],
+          usage:
+            c.five === null
+              ? {}
+              : {
+                  'claude:login': {
+                    windows: [
+                      { label: '5-hour', percent: c.five, resetsAt: soon },
+                      { label: 'Weekly', percent: c.week, resetsAt: soon + 3 * 86_400_000 }
+                    ],
+                    at: Date.now()
+                  }
                 }
-              }
-      })
-    )
+        })
+      )
     const fake = mkdtempSync(join(tmpdir(), 'cove-usage-fake-'))
     writeFileSync(join(fake, 'claude'), FAKE)
     chmodSync(join(fake, 'claude'), 0o755)
@@ -81,6 +86,10 @@ for (const c of CASES) {
         await page.waitForTimeout(1200)
         const btn = page.locator('.usage-footer-btn')
         if (c.five !== null) await expect(btn).toContainText(`${c.five}%`)
+        // Never a lone logo: a number, or the agent's name beside it.
+        // USAGE_EXPECT=0 records an older build (COVE_APP_OUT) without failing on it.
+        if (process.env.USAGE_EXPECT !== '0')
+          expect((await btn.innerText()).trim().length).toBeGreaterThan(1)
         // Nothing in the foot spills past the sidebar, and the gear and collapse stay whole.
         const side = (await page.locator('.sidebar').boundingBox())!
         for (const b of await page.locator('.sidebar-footer > *').all()) {
@@ -134,6 +143,7 @@ for (const c of CASES) {
       }
     } finally {
       await app.close()
+      rmSync(data, { recursive: true, force: true })
     }
   })
 }

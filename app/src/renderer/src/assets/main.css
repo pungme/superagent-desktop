@@ -1677,6 +1677,20 @@ button {
 }
 /* Under ~280px of sidebar the name was cut to "claud…" beside an empty bar and
    a dash. Here: ring + "42%" + "5h"; nothing read yet = the logo alone. */
+/* No number to show (an API key, not read yet): no empty bar or dash beside
+   the name, so the name gets the room instead of "claude api (song…". */
+.usage-footer-btn.unread .usage-footer-bar,
+.usage-footer-btn.unread .usage-footer-pct {
+  display: none;
+}
+.usage-footer-short {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
 @container sidebar-foot (max-width: 259px) {
   .usage-footer-btn {
     gap: 6px;
@@ -1693,12 +1707,26 @@ button {
   .usage-ring {
     display: inline-flex;
   }
+  /* Nothing to measure (an API key, not read yet): never a lone logo, the
+     agent's name beside it says whose foot this is. */
+  .usage-footer-btn.unread .usage-footer-short {
+    display: block;
+  }
   .usage-footer-pct {
     font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
   }
   .usage-footer-pct,
   .usage-footer-which {
+    flex: none;
     white-space: nowrap;
+  }
+}
+/* Room for a word as well: "Claude 42% 5h". */
+@container sidebar-foot (min-width: 215px) and (max-width: 259px) {
+  .usage-footer-short {
+    display: block;
   }
 }
 .usage-popover {

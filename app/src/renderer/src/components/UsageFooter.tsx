@@ -44,10 +44,21 @@ const level = (pct: number | null): string =>
 /** "Claude" for the CLI's own login, else the account's name. */
 const accountLabel = (a: Account): string => a.name.replace(/^Your (.*) login$/, '$1')
 
+/**
+ * What the narrow foot calls the account: the agent's name, never an email or a
+ * long account name that would be cut to "claud…". An API key has no allowance
+ * to show, so its label says that is what it is.
+ */
+const shortLabel = (a: Pick<Account, 'provider' | 'kind'>): string =>
+  a.kind === 'apikey' ? `${PROVIDER_LABEL[a.provider]} API` : PROVIDER_LABEL[a.provider]
+
 /** The foot's tooltip: who and how full, so the compact meter loses nothing on hover. */
 function footerTitle(a: Account, which: { label: string; percent: number } | null): string {
   if (a.needsAuth) return `${accountLabel(a)}: needs sign-in`
-  if (!which) return `${accountLabel(a)}: usage not read yet`
+  if (!which)
+    return a.kind === 'apikey'
+      ? `${accountLabel(a)}: API key, billed per use (no allowance to show)`
+      : `${accountLabel(a)}: usage not read yet`
   return `${accountLabel(a)}: ${which.percent}% of the ${which.label.toLowerCase()} allowance used`
 }
 
@@ -159,6 +170,7 @@ export function UsageFooter(): React.JSX.Element | null {
       >
         {/* Narrow sidebar: the logo inside a ring that fills to the number (CSS picks). */}
         <UsageRing provider={current.provider} pct={pct} />
+        <span className="usage-footer-short">{shortLabel(current)}</span>
         <span className="usage-footer-logo">
           <ProviderLogo provider={current.provider} size={12} />
         </span>
