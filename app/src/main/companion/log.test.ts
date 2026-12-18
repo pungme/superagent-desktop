@@ -177,6 +177,24 @@ describe('companion log', () => {
     expect(eventsAfter('c1', 0).events[0].data).toMatchObject({ id: 'L1', from: 'ios' })
   })
 
+  it('marks a chat generating on silent resend without recording a second user bubble', () => {
+    mem.owned.set('s3', false)
+    fakeBus.emit('user', {
+      id: 's3',
+      chatId: 'c1',
+      text: 'Cloud env? For what?',
+      images: [],
+      from: 'ios',
+      localId: 'L1'
+    })
+    fakeBus.emit('held', { chatId: 'c1', workspaceId: 'w1' })
+    expect(isGenerating('c1')).toBe(false)
+    fakeBus.emit('resend', { id: 's4', chatId: 'c1', workspaceId: 'w1' })
+    expect(isGenerating('c1')).toBe(true)
+    const userEvents = eventsAfter('c1', 0).events.filter((e) => e.data.kind === 'user')
+    expect(userEvents).toHaveLength(1)
+  })
+
   it('tells phones when a chat is cleared, and serves the new log from 1', () => {
     const resets: string[] = []
     logBus.on('reset', ({ chatId }) => resets.push(chatId))

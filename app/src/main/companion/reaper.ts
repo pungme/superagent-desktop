@@ -227,6 +227,7 @@ export function startReaper(): void {
   agentBus.on('started', touch)
   agentBus.on('event', touch)
   agentBus.on('user', touch)
+  agentBus.on('resend', touch)
   agentBus.on('exit', ({ id }: { id: string }) => {
     lastActivity.delete(id)
     sleptIds.delete(id)

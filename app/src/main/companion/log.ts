@@ -456,6 +456,12 @@ export function startCompanionLog(): void {
     }
   )
 
+  // An automatic resend (after an account/model/provider switch, reset, or retry): the
+  // person's bubble is already in the log, so only mark the turn active again.
+  agentBus.on('resend', ({ chatId, workspaceId }: { chatId?: string; workspaceId?: string }) => {
+    if (chatId) setGenerating(chatId, workspaceId, true)
+  })
+
   // The CLI tries the first-choice model again every turn, so this would
   // otherwise repeat on each one until the allowance is back.
   const saidFallback = new Map<string, number>()

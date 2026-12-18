@@ -3408,6 +3408,7 @@ export const EasyChat = memo(function EasyChat({
       text: string
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
+      silent?: boolean
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -5369,14 +5370,14 @@ export const EasyChat = memo(function EasyChat({
         if (action === 'retry-empty' && inFlightSendRef.current && agentId) {
           const again = inFlightSendRef.current
           retriedEmptyTurnRef.current = true
-          window.cove.agentSend(agentId, again.text, again.images, again.replyTo)
+          window.cove.agentSend(agentId, again.text, again.images, again.replyTo, false, true)
           setGenerating(true)
           setThinking(true)
           return
         }
         if (action === 'retry-continue' && agentId) {
           retriedEmptyTurnRef.current = true
-          window.cove.agentSend(agentId, 'continue', [])
+          window.cove.agentSend(agentId, 'continue', [], undefined, false, true)
           setGenerating(true)
           setThinking(true)
           return
@@ -5467,12 +5468,13 @@ export const EasyChat = memo(function EasyChat({
     text: string,
     images: { mediaType: string; data: string }[],
     replyTo?: { role: 'user' | 'assistant'; text: string },
-    standalone?: boolean
+    standalone?: boolean,
+    silent?: boolean
   ): void => {
     // A new turn: forget any stderr reason from a previous failed one, so a
     // fresh error is described by fresh diagnostics, not a stale line.
     lastStderrRef.current = null
-    window.cove.agentSend(id, text, images, replyTo, standalone)
+    window.cove.agentSend(id, text, images, replyTo, standalone, silent)
   }
 
   // The agent's lifecycle must not be tied to this callback's identity: the effect
@@ -5553,7 +5555,7 @@ export const EasyChat = memo(function EasyChat({
           // Anything sent while there was no process goes out now (the first of
           // them carries the recap if this session came up without its memory).
           for (const q of pendingSendsRef.current.splice(0))
-            sendToAgent(id, q.text, q.images, q.replyTo)
+            sendToAgent(id, q.text, q.images, q.replyTo, false, q.silent)
           offEvent = window.cove.onAgentEvent(id, (e) => handleEventRef.current(e))
           // A prompt typed on the paired phone: show it here too, and treat the
           // turn as ours to render (generating/thinking, exactly like a local send).
@@ -7377,7 +7379,7 @@ export const EasyChat = memo(function EasyChat({
       }
     ])
     if (carryOn) {
-      pendingSendsRef.current.push({ text: CARRY_ON_NUDGE, images: [] })
+      pendingSendsRef.current.push({ text: CARRY_ON_NUDGE, images: [], silent: true })
       setGenerating(true)
       setThinking(true)
     }
@@ -7510,7 +7512,8 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: again.text,
         images: again.images,
-        replyTo: again.replyTo
+        replyTo: again.replyTo,
+        silent: true
       })
       setGenerating(true)
       setThinking(true)
@@ -7562,7 +7565,8 @@ export const EasyChat = memo(function EasyChat({
           pendingSendsRef.current.push({
             text: again.text,
             images: again.images,
-            replyTo: again.replyTo
+            replyTo: again.replyTo,
+            silent: true
           })
           setGenerating(true)
           setThinking(true)
@@ -7750,7 +7754,8 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: again.text,
         images: again.images,
-        replyTo: again.replyTo
+        replyTo: again.replyTo,
+        silent: true
       })
       setGenerating(true)
       setThinking(true)
@@ -7835,7 +7840,8 @@ export const EasyChat = memo(function EasyChat({
       pendingSendsRef.current.push({
         text: again.text,
         images: again.images,
-        replyTo: again.replyTo
+        replyTo: again.replyTo,
+        silent: true
       })
       setGenerating(true)
       setThinking(true)

@@ -2141,7 +2141,9 @@ export interface CoveApi {
     images?: { mediaType: string; data: string }[],
     replyTo?: { role: 'user' | 'assistant'; text: string },
     /** Answers a question the agent asked: sent on its own, never folded into a burst. */
-    standalone?: boolean
+    standalone?: boolean,
+    /** Re-delivering an already-logged prompt (limit switch, retry): no duplicate user event. */
+    silent?: boolean
   ) => void
   /** Thumbnail for one picture on one message, for messages whose bytes are not local. */
   chatImage: (
@@ -3074,8 +3076,8 @@ const cove: CoveApi = {
   agentStopStep: (id, stepSince) => ipcRenderer.invoke('agent:stop-step', id, stepSince),
   agentSuggestTitle: (cwd, excerpt, provider) =>
     ipcRenderer.invoke('agent:suggestTitle', cwd, excerpt, provider),
-  agentSend: (id, text, images, replyTo, standalone) =>
-    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone),
+  agentSend: (id, text, images, replyTo, standalone, silent) =>
+    ipcRenderer.send('agent:send', id, text, images, replyTo, standalone, silent),
   chatImage: (messageId, index) => ipcRenderer.invoke('chat:image', messageId, index),
   agentInterrupt: (id) => ipcRenderer.send('agent:interrupt', id),
   agentStop: (id, why) => ipcRenderer.send('agent:stop', id, why),

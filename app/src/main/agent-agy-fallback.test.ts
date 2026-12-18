@@ -157,7 +157,7 @@ vi.mock('./antigravity/session', () => ({
   suggestTitleWithAntigravity: async () => null
 }))
 
-const { startAgent, sendToAgent, killAllAgents } = await import('./agent')
+const { startAgent, sendToAgent, killAllAgents, agentBus, setResendWithoutWindow } = await import('./agent')
 const { LIMIT_CARRY_ON } = await import('../shared/account-limits')
 
 function fakeOwner() {
@@ -507,5 +507,95 @@ describe('Antigravity same-provider model fallback routing in agent.ts', () => {
 
     expect(state.reportLimitCalls).toHaveLength(1)
     expect(state.reportLimitCalls[0].until).toBe(geminiReset)
+  })
+
+  it('headless limit carry-on resends silently so iOS never gets a duplicate user bubble', () => {
+    vi.useFakeTimers()
+    const users: { chatId?: string; text: string }[] = []
+    const resends: { chatId?: string }[] = []
+    const onUser = (u: { chatId?: string; text: string }): void => {
+      users.push(u)
+    }
+    const onResend = (r: { chatId?: string }): void => {
+      resends.push(r)
+    }
+    agentBus.on('user', onUser)
+    agentBus.on('resend', onResend)
+    try {
+      const resendCalls: { chatId: string; text: string; source?: string; silent?: boolean }[] = []
+      setResendWithoutWindow(async (chatId, text, _images, source, silent) => {
+        resendCalls.push({ chatId, text, source, silent })
+        const nextId = startAgent(null, { chatId, cwd: '/tmp', provider: 'codex' })
+        return sendToAgent(nextId, text, [], { from: 'ios', source, silent })
+      })
+
+      const id = startAgent(null, {
+        chatId: 'c-ios-double',
+        cwd: '/tmp',
+        provider: 'antigravity',
+        resumeSessionId: 'conv-1'
+      })
+      const s = state.agyStarts[0]
+      s.host.event({
+        type: 'system',
+        subtype: 'init',
+        session_id: 'conv-1',
+        model: 'claude-opus-5-5-high'
+      })
+      // Every Antigravity pool is out -> pre-send switches to codex and resends.
+      state.limitedModels.set('agy:gemini', Date.now() + 60_000)
+      state.limitedModels.set('agy:3p', Date.now() + 60_000)
+
+      sendToAgent(id, 'Cloud env? For what?', [], { from: 'ios', localId: 'ios-1' })
+      vi.advanceTimersByTime(400)
+
+      expect(resendCalls).toHaveLength(1)
+      expect(resendCalls[0]).toMatchObject({
+        chatId: 'c-ios-double',
+        text: 'Cloud env? For what?',
+        silent: true
+      })
+      // Delivered to the replacement Codex session...
+      expect(state.agyStarts[1].sent).toHaveLength(1)
+      expect(state.agyStarts[1].sent[0]).toContain('Cloud env? For what?')
+      // ...with only ONE user event emitted (never a duplicate bubble on iOS) and one resend.
+      expect(users.filter((u) => u.chatId === 'c-ios-double')).toHaveLength(1)
+      expect(resends.filter((r) => r.chatId === 'c-ios-double')).toHaveLength(1)
+    } finally {
+      agentBus.off('user', onUser)
+      agentBus.off('resend', onResend)
+      setResendWithoutWindow(async () => false)
+      vi.useRealTimers()
+    }
+  })
+
+  it('desktop silent resend delivers to the backend without logging a second user event', () => {
+    const users: { chatId?: string }[] = []
+    const resends: { chatId?: string }[] = []
+    const ownerMsgs: unknown[] = []
+    const onUser = (u: { chatId?: string }): void => {
+      users.push(u)
+    }
+    const onResend = (r: { chatId?: string }): void => {
+      resends.push(r)
+    }
+    agentBus.on('user', onUser)
+    agentBus.on('resend', onResend)
+    try {
+      const owner = {
+        isDestroyed: () => false,
+        send: (...args: unknown[]) => ownerMsgs.push(args),
+        on: () => undefined
+      } as unknown as Electron.WebContents
+      const id = startAgent(owner, { chatId: 'c-desk-silent', cwd: '/tmp', provider: 'codex' })
+      sendToAgent(id, 'same prompt', [], { from: 'desktop', silent: true })
+      expect(state.agyStarts[0].sent).toEqual(['same prompt'])
+      expect(users.filter((u) => u.chatId === 'c-desk-silent')).toHaveLength(0)
+      expect(resends.filter((r) => r.chatId === 'c-desk-silent')).toHaveLength(1)
+      expect(ownerMsgs).toHaveLength(0)
+    } finally {
+      agentBus.off('user', onUser)
+      agentBus.off('resend', onResend)
+    }
   })
 })

@@ -1915,13 +1915,13 @@ function noteSent(localId: string): void {
 }
 
 async function sendToChat(
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
   const chat = getChat(p.chatId)
   if (!chat) return fail('not-found', 'no such chat')
   // A slash command typed into a Conductor's box from the phone: /compact goes on bare (agent.ts);
   // the other built-ins are answered here and never reach the model (shared/conductor-slash.ts).
-  if (!p.source) {
+  if (!p.source && !p.silent) {
     const slash = parseConductorSlash(p.text)
     if (slash?.kind === 'local' && conductorOfMain(getDb(), chat.id)) {
       record(chat.id, { kind: 'notice', text: slash.reply })
@@ -1974,7 +1974,7 @@ function inLog(chatId: string, localId: string): boolean {
 
 async function sendToChatOnce(
   chat: NonNullable<ReturnType<typeof getChat>>,
-  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor' }
+  p: ChatSendParams & { source?: 'superagent'; via?: 'conductor'; silent?: boolean }
 ): Promise<Awaited<RpcResult>> {
   // Superagent's own "go on" (keep-going, stall / restart / slot-free resumes, limit carry-ons)
   // never reaches an agent that waits on the person: an open ask block, a NEEDS YOU line, an open
@@ -2096,7 +2096,8 @@ async function sendToChatOnce(
     standalone: !!p.replyTo || pickOfOpenAsk(chat.id, p.text),
     glance: p.glance,
     ...(p.source ? { source: p.source } : {}),
-    ...(p.via ? { via: p.via } : {})
+    ...(p.via ? { via: p.via } : {}),
+    ...(p.silent ? { silent: true } : {})
   })
   // Only a message that actually reached the agent counts as seen — recording a
   // failed send would make the legitimate retry look like a duplicate and eat it.
@@ -2117,13 +2118,14 @@ setUnattendedSend(async (chatId, text) => (await sendToChat({ chatId, text })).o
  */
 export function registerResendWithoutWindow(): void {
   setResendWithoutWindow(
-    async (chatId, text, images, source) =>
+    async (chatId, text, images, source, silent) =>
       (
         await sendToChat({
           chatId,
           text,
           ...(images.length ? { images } : {}),
-          ...(source ? { source } : {})
+          ...(source ? { source } : {}),
+          ...(silent ? { silent: true } : {})
         })
       ).ok
   )

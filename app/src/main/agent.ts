@@ -960,19 +960,24 @@ type Resend = (
   chatId: string,
   text: string,
   images: AgentImage[],
-  source?: 'superagent'
+  source?: 'superagent',
+  silent?: boolean
 ) => Promise<boolean>
 let resendWithoutWindow: Resend | null = null
 export function setResendWithoutWindow(fn: Resend): void {
   resendWithoutWindow = fn
 }
 
-/** Send what a limit cut off, in a chat no window drives: Superagent's own words show quietly. */
+/** Send what a limit cut off, in a chat no window drives: silent so no second user bubble is logged. */
 function resendCarryOn(chatId: string, carry: CarryOn | null): void {
   if (!carry || !resendWithoutWindow) return
-  void resendWithoutWindow(chatId, carry.text, carry.images, carry.quiet ? 'superagent' : undefined).catch(
-    () => false
-  )
+  void resendWithoutWindow(
+    chatId,
+    carry.text,
+    carry.images,
+    carry.quiet ? 'superagent' : undefined,
+    true
+  ).catch(() => false)
 }
 
 /**
@@ -1433,20 +1438,26 @@ export function sendToAgent(
     via?: 'conductor'
     /** Answers a question the agent asked (a choice, a card): never folded into a burst. */
     standalone?: boolean
+    /**
+     * Re-delivering a prompt that is already in the transcript (after an account/model/provider
+     * switch, reset resume, or empty-turn retry): deliver it and mark the turn active without
+     * recording a second user bubble or re-triggering user-spoke listeners.
+     */
+    silent?: boolean
   } = { from: 'desktop' }
 ): boolean {
   const session = sessions.get(id)
   if (!session || !session.backend.writable) return false
   // The person wrote something new to a chat waiting on a sign-in: that is what goes next, not
   // the message that was refused (a success would otherwise send both).
-  if (session.chatId && origin.source !== 'superagent' && authWaitOf(session.chatId))
+  if (session.chatId && origin.source !== 'superagent' && !origin.silent && authWaitOf(session.chatId))
     clearAuthWait(session.chatId)
   // A message to an archived chat brings it back into the lists (from this Mac, the phone or the
   // Conductor): work going on in it should never be out of sight.
-  if (session.chatId && isChatArchived(session.chatId)) archiveChats([session.chatId], false)
+  if (session.chatId && !origin.silent && isChatArchived(session.chatId)) archiveChats([session.chatId], false)
   // …and the person writing in a chat of an archived project (from the phone) brings the project
   // back. Superagent's own notices do not: a project put away stays put away.
-  if (session.chatId && origin.source !== 'superagent') {
+  if (session.chatId && origin.source !== 'superagent' && !origin.silent) {
     const ws = getChat(session.chatId)?.workspaceId
     if (ws && isProjectArchived(ws)) archiveProject(ws, false)
   }
@@ -1482,8 +1493,9 @@ export function sendToAgent(
   const action = skipWrite
     ? 'write-now'
     : decideFold({
-        // A choice answer, a Conductor notice and a bare /compact each stand alone.
-        standalone: !!origin.standalone || (origin.source === 'superagent' && !foldNotice) || isBareCompact(text),
+        // A choice answer, a silent resend, a Conductor notice and a bare /compact each stand alone.
+        standalone:
+          !!origin.standalone || !!origin.silent || (origin.source === 'superagent' && !foldNotice) || isBareCompact(text),
         turnRunning,
         held: !!held,
         heldForMs: held ? Date.now() - held.firstAt : 0,
@@ -1505,27 +1517,37 @@ export function sendToAgent(
   // notification. Previously the live path had no id at all, so an image sent
   // from the iOS share sheet could not ask main for its thumbnail.
   const messageId = origin.localId ?? `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  // Announce before writing, so the log has the prompt ahead of any reply.
-  agentBus.emit('user', {
-    id,
-    chatId: session.chatId,
-    workspaceId: session.workspaceId,
-    text,
-    images: images.map((im) => ({ mediaType: im.mediaType, size: im.data.length })),
-    // The bytes ride along to the listener only so it can keep a thumbnail
-    // under the id it is about to mint. They do not go into the log.
-    raw: images,
-    from: origin.from,
-    localId: messageId,
-    replyTo: origin.replyTo,
-    ...(origin.source ? { source: origin.source } : {}),
-    ...(origin.via ? { via: origin.via } : {})
-  })
-  // A prompt from the phone also has to reach the window showing this chat.
-  if (origin.from !== 'desktop' || origin.notifyOwner) {
-    const o = session.owner
-    if (o && !o.isDestroyed())
-      o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source, origin.via))
+  if (origin.silent) {
+    // Re-delivering a prompt that is already in the transcript: mark the turn active
+    // without logging a duplicate user bubble or echoing it back to any device.
+    agentBus.emit('resend', {
+      id,
+      chatId: session.chatId,
+      workspaceId: session.workspaceId
+    })
+  } else {
+    // Announce before writing, so the log has the prompt ahead of any reply.
+    agentBus.emit('user', {
+      id,
+      chatId: session.chatId,
+      workspaceId: session.workspaceId,
+      text,
+      images: images.map((im) => ({ mediaType: im.mediaType, size: im.data.length })),
+      // The bytes ride along to the listener only so it can keep a thumbnail
+      // under the id it is about to mint. They do not go into the log.
+      raw: images,
+      from: origin.from,
+      localId: messageId,
+      replyTo: origin.replyTo,
+      ...(origin.source ? { source: origin.source } : {}),
+      ...(origin.via ? { via: origin.via } : {})
+    })
+    // A prompt from the phone also has to reach the window showing this chat.
+    if (origin.from !== 'desktop' || origin.notifyOwner) {
+      const o = session.owner
+      if (o && !o.isDestroyed())
+        o.send(`agent:user:${id}`, remoteUserMessage(messageId, text, images.length, origin.source, origin.via))
+    }
   }
   // The account this session runs on is out (a "continue" typed after the limit, a
   // nudge, a message from the phone): move first and send it there, rather than
@@ -1844,8 +1866,9 @@ export function registerAgentIpc(): void {
       text: string,
       images?: AgentImage[],
       replyTo?: { role: 'user' | 'assistant'; text: string },
-      standalone?: boolean
-    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone })
+      standalone?: boolean,
+      silent?: boolean
+    ) => sendToAgent(id, text, images ?? [], { from: 'desktop', replyTo, standalone, silent })
   )
   ipcMain.on('agent:interrupt', (_e, id: string) => interruptAgent(id))
   // A claude.ai connector was just connected from the chat's card: the agent
