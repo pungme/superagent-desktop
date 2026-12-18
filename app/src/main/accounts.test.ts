@@ -340,6 +340,19 @@ describe('accounts', () => {
     expect(() => addClaudeToken('Bad', 'sk-ant-api03-nope')).toThrow(/setup-token/)
   })
 
+  // 2026-12-18 "ive already added api key but its not there": a key added in Settings
+  // never reached the Account menu of a chat already open, which keeps its own list.
+  it('tells every open chat when a key is added or removed', () => {
+    h.broadcasts.length = 0
+    const key = addClaudeToken('claude api (songpush)', 'sk-ant-api03-' + 'k'.repeat(40))
+    expect(key.kind).toBe('apikey')
+    expect(h.broadcasts.map((b) => b.ch)).toEqual(['accounts:changed'])
+    expect(listAccounts('claude').map((a) => a.id)).toContain(key.id)
+    h.broadcasts.length = 0
+    removeAccount(key.id)
+    expect(h.broadcasts.map((b) => b.ch)).toEqual(['accounts:changed'])
+  })
+
   it('a chat runs on its own pick until that one is out, then the next with allowance', () => {
     const work = addClaudeToken('Work', TOKEN)
     pickChatAccount('c1', work.id)

@@ -1460,6 +1460,9 @@ export function addClaudeToken(
     ...(apiKey ? { keyAuth } : {})
   })
   save()
+  // Every open chat's Account menu reloads its list: without this a key added in
+  // Settings stayed out of the menu of a chat opened before it (2026-12-18).
+  broadcastToWindows('accounts:changed')
   return listAccounts('claude').find((a) => a.id === id)!
 }
 
@@ -1574,6 +1577,7 @@ export function addCodexAccount(name: string): Promise<Account> {
       }
       load().accounts.push(account)
       save()
+      broadcastToWindows('accounts:changed')
       resolve(listAccounts('codex').find((a) => a.id === id)!)
     })
   })
@@ -1947,6 +1951,7 @@ export function removeAccount(id: string): void {
       .catch(() => {})
   if (stored.partition) clearJar(stored.partition)
   save()
+  broadcastToWindows('accounts:changed')
 }
 
 /** Sign an account's sign-in window out of everything: its cookies go with it. */

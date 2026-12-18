@@ -7402,6 +7402,8 @@ export const EasyChat = memo(function EasyChat({
   })
   /** One line of usage per agent, for the agent menu: what switching would land on. */
   const [agentUsage, setAgentUsage] = useState<Partial<Record<AgentProvider, string>>>({})
+  /** Read the accounts again: the Account menu does it as it opens, so it is never a stale list. */
+  const reloadAccountsRef = useRef<() => void>(() => {})
   useEffect(() => {
     let alive = true
     const load = (): void => {
@@ -7422,6 +7424,7 @@ export const EasyChat = memo(function EasyChat({
       })
     }
     load()
+    reloadAccountsRef.current = load
     const off = window.cove.onAccountsChanged?.(load)
     return () => {
       alive = false
@@ -9338,7 +9341,10 @@ export const EasyChat = memo(function EasyChat({
               className={`easy-control-btn ${controlMenu === 'account' ? 'open' : ''}`}
               onClick={() => {
                 // The numbers are asked for again as the menu opens.
-                if (controlMenu !== 'account') void window.cove.accountsRefreshUsage()
+                if (controlMenu !== 'account') {
+                  void window.cove.accountsRefreshUsage()
+                  reloadAccountsRef.current()
+                }
                 setControlMenu((m) => (m === 'account' ? null : 'account'))
               }}
               title="Which account this chat runs on"
