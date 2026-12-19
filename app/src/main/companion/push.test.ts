@@ -35,7 +35,7 @@ describe('push', () => {
     expect(aps.category).toBe('DONE')
   })
 
-  it('a saved login\'s ask says to answer it on the Mac, with nothing to press', () => {
+  it("a saved login's ask says to answer it on the Mac, with nothing to press", () => {
     const { payload } = composePush({
       kind: 'approval',
       workspaceId: 'w1',
@@ -67,7 +67,8 @@ describe('push', () => {
     })
     expect(aps.category).toBe('APPROVAL')
     expect(aps['interruption-level']).toBe('time-sensitive')
-    expect(aps['thread-id']).toBe('c1')
+    // One thread per project, so iOS stacks a project's pushes together.
+    expect(aps['thread-id']).toBe('w1')
     expect(payload.sa).toEqual({
       kind: 'approval',
       chatId: 'c1',
@@ -116,7 +117,7 @@ describe('push', () => {
       subtitle: 'Studio Mac · rowfill',
       body: 'rm -rf build',
       category: 'APPROVAL',
-      threadId: 'chat-1',
+      threadId: 'w1',
       interruption: 'time-sensitive',
       kind: 'approval',
       chatId: 'chat-1',
@@ -125,6 +126,28 @@ describe('push', () => {
     })
     // A wrong key opens nothing.
     expect(openPush(Buffer.alloc(32, 4), mid, (payload.sa as { e: string }).e)).toBeNull()
+  })
+
+  it('a project push carries its own words, its project thread and one collapse id per project', () => {
+    const { payload, collapseId } = composePush({
+      kind: 'needs-you',
+      workspaceId: 'w1',
+      chatId: 'c2',
+      machineName: 'Mac',
+      digest: { title: 'Needs you · 2 questions', body: 'Release 2.1.36 as a beta?\nWhich header?' }
+    })
+    const aps = payload.aps as Record<string, unknown>
+    expect(aps.alert).toEqual({
+      title: 'Needs you · 2 questions',
+      subtitle: 'Mac · rowfill',
+      body: 'Release 2.1.36 as a beta?\nWhich header?'
+    })
+    expect(aps['thread-id']).toBe('w1')
+    expect(collapseId).toBe('project:w1')
+    // A tap opens the chat that asked.
+    expect((payload.sa as { chatId: string }).chatId).toBe('c2')
+    const done = composePush({ kind: 'done', machineName: 'Mac' })
+    expect((done.payload.aps as { alert: { body: string } }).alert.body).not.toMatch(/Tap to see/)
   })
 
   it('composes done and needs-you with sensible defaults', () => {

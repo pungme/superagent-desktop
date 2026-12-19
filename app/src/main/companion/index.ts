@@ -21,6 +21,8 @@ import {
   getChatProvider,
   getWorkspace,
   setChatTitle,
+  tailChatEvents,
+  getDb,
   watchKv
 } from '../store'
 import { DEFAULT_PROVIDER, PROVIDER_LABEL, type AgentProvider } from '../../shared/agent-provider'
@@ -56,6 +58,11 @@ import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
 import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
 import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
+import { isSystemNotice } from '../../shared/system-notice'
+import { turnMoment, type ChatRole } from '../../shared/push-digest'
+import { afterLastReply } from '../../shared/conductor-state'
+import { createPushDigest } from './push-digest'
+import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 
 /**
  * Wires the companion together: one relay connection, one ClientConn per
@@ -184,11 +191,25 @@ export function startCompanion(): void {
   // Once a megabyte, so this is not a busy event.
   relay.on('usage', broadcastState)
 
+  /** Who started each chat's running turn (shared/push-digest.ts `turnMoment`). */
+  const turnStarter = new Map<string, 'mac' | 'phone' | 'superagent'>()
   /** Whether each chat's running turn was started by a Superagent wake-up (heartbeat, watch). */
   const wakeTurn = new Map<string, boolean>()
   // Fan-out: every phone subscribed to a chat hears its events.
   logBus.on('event', ({ event }: { event: WireEvent }) => {
-    if (event.data.kind === 'user') wakeTurn.set(event.chatId, isWakeNotice(event.data))
+    if (event.data.kind === 'user') {
+      wakeTurn.set(event.chatId, isWakeNotice(event.data))
+      turnStarter.set(
+        event.chatId,
+        isSystemNotice(event.data)
+          ? 'superagent'
+          : (event.data as { from?: string }).from === 'desktop'
+            ? 'mac'
+            : 'phone'
+      )
+      // The person wrote here: what this chat asked or said is answered.
+      if (!isSystemNotice(event.data)) pushDigest.answered(event.chatId)
+    }
     for (const c of conns.values())
       if (c.authenticated && c.subs.has(event.chatId) && !c.replaying(event.chatId))
         c.send({ t: 'event', event })
@@ -254,14 +275,16 @@ export function startCompanion(): void {
         if (c.authenticated) c.send({ t: 'status', workspaceId: e.workspaceId, status: e.status })
       updateKeepAwake()
       const chatId = e.sessionId ? chatForSession(e.sessionId) : undefined
-      // A heartbeat / watch answered with nothing for the person is not a notification either.
-      if (
-        e.event === 'Stop' &&
-        !quietReply(e.detail ?? '', !!chatId && wakeTurn.get(chatId) === true)
-      )
-        notifyPhones('done', { workspaceId: e.workspaceId, chatId, detail: e.detail })
-      if (e.event === 'Notification')
-        notifyPhones('needs-you', { workspaceId: e.workspaceId, chatId, detail: e.detail })
+      // A turn end is a push only when it is worth the person's attention, and a project's burst
+      // is one push (shared/push-digest.ts). The Notification hook no longer pushes: it only ever
+      // announced a permission prompt, which pushes as its own approval with Approve / Deny.
+      if (e.event === 'Stop' && chatId) {
+        const quiet = quietReply(e.detail ?? '', wakeTurn.get(chatId) === true)
+        const ws = e.workspaceId
+        // A beat later, so the turn's last reply and its agent_status call are in the log.
+        const startedBy = turnStarter.get(chatId)
+        setTimeout(() => noteTurnEnd(ws, chatId, quiet, startedBy), 1_500)
+      }
     }
   )
   // Approvals become log events, so a phone sees them live or on catch-up.
@@ -582,6 +605,56 @@ function safeProvider(chatId: string): AgentProvider {
   }
 }
 
+/** Who a chat is to its project: the Conductor, one of its agents, or a chat on its own. */
+function chatRole(chatId: string): ChatRole {
+  try {
+    const db = getDb()
+    if (conductorOfMain(db, chatId)) return 'conductor'
+    if (conductorOfWorker(db, chatId)) return 'worker'
+  } catch {
+    // a chat row that has gone reads as one on its own
+  }
+  return 'solo'
+}
+
+/** One project's push from everything the person has not seen yet (shared/push-digest.ts). */
+const pushDigest = createPushDigest({
+  send: (workspaceId, p) =>
+    notifyPhones(p.kind, {
+      workspaceId,
+      chatId: p.chatId,
+      digest: { title: p.title, body: p.body }
+    })
+})
+
+/** The phone is open: it saw what happened live. */
+export function notePhoneSeen(): void {
+  pushDigest.seen()
+}
+
+/** A chat's turn ended: note it for the project's next push when it is worth one. */
+function noteTurnEnd(
+  workspaceId: string,
+  chatId: string,
+  quiet: boolean,
+  startedBy?: 'mac' | 'phone' | 'superagent'
+): void {
+  try {
+    const role = chatRole(chatId)
+    if (role === 'worker') return
+    const { reply, after } = afterLastReply(tailChatEvents(chatId, 80))
+    if (after === 'a new message') return
+    const m = turnMoment({ role, reply, quiet, startedBy })
+    if (!m) return
+    // A phone open right now saw the report live; only a question stays until it is answered.
+    if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
+    const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
+    pushDigest.note(workspaceId, { ...m, chatId, about: title || undefined, at: Date.now() })
+  } catch {
+    // a push is a nudge: a chat that cannot be read sends none
+  }
+}
+
 function notifyPhones(
   kind: PushKind,
   e: {
@@ -591,6 +664,7 @@ function notifyPhones(
     detail?: string
     macOnly?: boolean
     login?: boolean
+    digest?: { title: string; body: string }
   }
 ): void {
   const active = new Set(

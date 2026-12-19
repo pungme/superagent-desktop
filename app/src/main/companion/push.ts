@@ -38,6 +38,11 @@ export interface PushEvent {
   macOnly?: boolean
   /** A saved login's ask: answered at the Mac only, yes or no. */
   login?: boolean
+  /**
+   * A project's push (shared/push-digest.ts): its own title and sentence, one per project, the
+   * newest replacing the one before it on the lock screen.
+   */
+  digest?: { title: string; body: string }
 }
 
 /**
@@ -93,8 +98,8 @@ export function composePush(e: PushEvent): {
       category = 'APPROVAL'
       break
     case 'done':
-      title = `${agent} is done`
-      body = e.detail ? e.detail.slice(0, 140) : 'Tap to see what it did.'
+      title = e.digest?.title ?? `${agent} is done`
+      body = e.digest?.body ?? (e.detail ? e.detail.slice(0, 140) : `${agent} finished.`)
       category = 'DONE'
       break
     case 'test':
@@ -103,8 +108,10 @@ export function composePush(e: PushEvent): {
       category = 'DONE'
       break
     default:
-      title = `${agent} needs you`
-      body = e.detail ? e.detail.slice(0, 140) : 'The agent is waiting for your input.'
+      title = e.digest?.title ?? `${agent} needs you`
+      body =
+        e.digest?.body ??
+        (e.detail ? e.detail.slice(0, 140) : 'The agent is waiting for your input.')
       category = 'DONE'
   }
   return {
@@ -113,7 +120,9 @@ export function composePush(e: PushEvent): {
         alert: { title, subtitle: where, body },
         sound: 'default',
         category,
-        'thread-id': e.chatId ?? e.workspaceId ?? 'superagent',
+        // One thread per project: iOS stacks a project's pushes together (and the phone's
+        // communication intent keys the project's picture on it).
+        'thread-id': e.workspaceId ?? e.chatId ?? 'superagent',
         'interruption-level': e.kind === 'approval' ? 'time-sensitive' : 'active'
       },
       sa: {
@@ -123,7 +132,10 @@ export function composePush(e: PushEvent): {
         approvalId: e.approvalId ?? null
       }
     },
-    collapseId: e.approvalId ?? e.chatId ?? 'superagent'
+    // A project's push replaces its previous one; an approval stays its own (it has buttons).
+    collapseId:
+      e.approvalId ??
+      (e.digest && e.workspaceId ? `project:${e.workspaceId}` : (e.chatId ?? 'superagent'))
   }
 }
 

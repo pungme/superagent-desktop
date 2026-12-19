@@ -28,7 +28,7 @@ import { savePhoneDiagnostic } from './phone-diagnostics'
 import { connLog } from './conn-log'
 import { handleRpc, listTree, listChats } from './rpc'
 import { openPanes } from '../browser'
-import { wireBrowser } from './index'
+import { wireBrowser, notePhoneSeen } from './index'
 import { noteBattery, readWireBattery } from './battery'
 import { openSimulators, deviceLabel } from '../simulator'
 import {
@@ -449,6 +449,8 @@ export class ClientConn {
           const p = frame.params as
             { active?: boolean; pushToken?: string; pushEnv?: 'production' | 'sandbox' } | undefined
           this.presenceActive = p?.active === true
+          // Open on screen: it sees everything live, so the pushes waiting for it are seen.
+          if (this.presenceActive) notePhoneSeen()
           if (this.deviceId && typeof p?.pushToken === 'string')
             setPushToken(this.deviceId, p.pushToken, p.pushEnv ?? 'production')
           this.send({ t: 'res', id: frame.id, ok: true })

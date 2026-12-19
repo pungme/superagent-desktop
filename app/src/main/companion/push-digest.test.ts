@@ -1,0 +1,109 @@
+import { describe, it, expect } from 'vitest'
+import { createPushDigest } from './push-digest'
+import type { DigestPush, Moment } from '../../shared/push-digest'
+
+function harness() {
+  let t = 0
+  const timers: { at: number; fn: () => void; id: number }[] = []
+  let n = 0
+  const sent: { ws: string; push: DigestPush }[] = []
+  const d = createPushDigest({
+    send: (ws, push) => sent.push({ ws, push }),
+    now: () => t,
+    setTimer: (fn, ms) => {
+      const id = ++n
+      timers.push({ at: t + ms, fn, id })
+      return id
+    },
+    clearTimer: (id) => {
+      const i = timers.findIndex((x) => x.id === id)
+      if (i >= 0) timers.splice(i, 1)
+    },
+    gatherMs: 6_000,
+    minGapMs: 45_000
+  })
+  const advance = (ms: number): void => {
+    t += ms
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at)
+      const next = timers[0]
+      if (!next || next.at > t) break
+      timers.shift()
+      next.fn()
+    }
+  }
+  const mo = (o: Partial<Moment> & Pick<Moment, 'kind' | 'line' | 'chatId'>): Moment => ({
+    at: t,
+    ...o
+  })
+  return { d, sent, advance, mo }
+}
+
+describe('createPushDigest', () => {
+  it('three finishes in one project within seconds are ONE push (the 2026-12-19 lock screen)', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('wepush', mo({ kind: 'report', line: 'Shipped A.', chatId: 'a' }))
+    advance(1_000)
+    d.note('wepush', mo({ kind: 'ask', line: 'Release it?', chatId: 'b' }))
+    advance(1_000)
+    d.note('wepush', mo({ kind: 'report', line: 'Shipped C.', chatId: 'c' }))
+    expect(sent).toHaveLength(0)
+    advance(6_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].push.title).toBe('Needs you')
+    expect(sent[0].push.body).toBe('Release it?\nAlso 2 updates.')
+  })
+
+  it('projects push separately', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('wepush', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
+    d.note(
+      'opencrew',
+      mo({ kind: 'report', line: 'The SEO change failed its review.', chatId: 'b' })
+    )
+    advance(6_000)
+    expect(sent.map((s) => s.ws).sort()).toEqual(['opencrew', 'wepush'])
+  })
+
+  it('a second moment soon after waits out the gap, and the next push says both', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('w', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
+    advance(6_000)
+    expect(sent).toHaveLength(1)
+    advance(4_000)
+    d.note('w', mo({ kind: 'ask', line: 'Q2?', chatId: 'b' }))
+    advance(10_000)
+    expect(sent).toHaveLength(1)
+    advance(35_000)
+    expect(sent).toHaveLength(2)
+    expect(sent[1].push.title).toBe('Needs you · 2 questions')
+    expect(sent[1].push.body).toBe('Q1?\nQ2?')
+  })
+
+  it('an answered question leaves; the phone opening clears reports but keeps open questions', () => {
+    const { d, advance, mo } = harness()
+    d.note('w', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
+    d.note('w', mo({ kind: 'report', line: 'R.', chatId: 'b' }))
+    d.seen()
+    expect(d.pending('w').map((m) => m.chatId)).toEqual(['a'])
+    d.answered('a')
+    expect(d.pending('w')).toEqual([])
+    advance(60_000)
+  })
+
+  it('nothing left by the time the window ends: nothing is sent', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('w', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
+    d.answered('a')
+    advance(60_000)
+    expect(sent).toHaveLength(0)
+  })
+
+  it('the same chat finishing again replaces its own line, not adds one', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('w', mo({ kind: 'report', line: 'Old.', chatId: 'a' }))
+    d.note('w', mo({ kind: 'report', line: 'New.', chatId: 'a' }))
+    advance(6_000)
+    expect(sent[0].push.body).toBe('New.')
+  })
+})
