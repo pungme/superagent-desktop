@@ -1793,6 +1793,26 @@ export function registerBrowserIpc(): void {
     return buf
   })
 
+  /**
+   * Photograph the pane WITHOUT taking it down (2026-12-19, "why when click this, the browser
+   * flashes"). A small menu over the page (the browser picker, the address suggestions) can wait a
+   * frame or two to show: the renderer puts this still in place and only then asks
+   * `browser:freeze` to detach, so the page never blinks out between the live view and its picture.
+   */
+  ipcMain.handle('browser:still', async (_e, id: string) => {
+    const pane = panes.get(id)
+    if (!pane || pane.window.isDestroyed() || !pane.visible) return null
+    try {
+      const img = await Promise.race([
+        pane.view.webContents.capturePage(),
+        new Promise<null>((r) => setTimeout(() => r(null), 600))
+      ])
+      return img && !img.isEmpty() ? img.toJPEG(88) : null
+    } catch {
+      return null
+    }
+  })
+
   ipcMain.handle('browser:sample-corners', async (_e, id: string) => {
     const pane = panes.get(id)
     if (!pane || !pane.visible || pane.window.isDestroyed()) return null

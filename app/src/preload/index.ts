@@ -708,6 +708,8 @@ export interface CoveApi {
   >
   /** Photograph the pane and detach it in one step; returns the JPEG bytes. */
   browserFreeze: (id: string) => Promise<Uint8Array | null>
+  /** Photograph the pane but leave it up (a still to stand in before `browserFreeze`). */
+  browserStill: (id: string) => Promise<Uint8Array | null>
   checkPort: (port: number) => Promise<boolean>
   /** Kill whatever dev server is listening on this local port. */
   killPort: (port: number) => Promise<boolean>
@@ -2400,6 +2402,7 @@ const cove: CoveApi = {
   worktreeMerge: (projectPath, wtPath, message) =>
     ipcRenderer.invoke('worktree:merge', projectPath, wtPath, message),
   browserFreeze: (id) => ipcRenderer.invoke('browser:freeze', id),
+  browserStill: (id) => ipcRenderer.invoke('browser:still', id),
   checkPort: (port) => ipcRenderer.invoke('net:checkPort', port),
   killPort: (port) => ipcRenderer.invoke('net:killPort', port),
   onBrowserZoom: (id, cb) => subscribe(`browser:zoom:${id}`, (f) => cb(f as number)),

@@ -12,12 +12,19 @@ import type { BrowserChoice } from '../../../preload'
 export function BrowserSourceMenu({
   paneId,
   url,
-  live
+  live,
+  onOpenChange
 }: {
   paneId: string
   /** The page on show now, carried over to the built-in browser when leaving a real one. */
   url?: string
   live: boolean
+  /**
+   * The built-in pane covers its own page for this menu (a still goes up before the page comes
+   * down, so it does not flash). Without it (the person's own browser's pane) the menu takes the
+   * window's overlay lock like any other overlay.
+   */
+  onOpenChange?: (open: boolean) => void
 }): React.JSX.Element {
   const scope = paneId.split('::').slice(0, 2).join('::')
   const [workspaceId, chatId] = scope.split('::')
@@ -28,7 +35,12 @@ export function BrowserSourceMenu({
   const ref = useRef<HTMLSpanElement>(null)
   // The page is a native view above all HTML: without the lock it paints over
   // this menu and the list shows as a blank white box.
-  useOverlayLock(open)
+  useOverlayLock(open && !onOpenChange)
+  useEffect(() => {
+    onOpenChange?.(open)
+  }, [open, onOpenChange])
+  // Closed when the bar goes away with the menu open.
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange])
   useEffect(() => {
     void window.cove.browsersList?.().then(setOptions)
   }, [])

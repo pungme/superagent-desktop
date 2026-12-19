@@ -6539,22 +6539,35 @@ html:not(.platform-win):not(.platform-linux)
 /* ---------- "Claude is browsing" indicator ---------- */
 
 .browsing-indicator {
+  /* Inside the address field's right end (the toolbar is HTML the page never covers). */
   position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  z-index: 2;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
+  gap: 6px;
+  height: 20px;
+  padding: 0 2px 0 8px;
   border-radius: 999px;
-  background: rgba(30, 31, 36, 0.92);
+  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   color: var(--text-primary);
-  font-size: 12px;
-  box-shadow: 0 6px 20px var(--shadow);
-  backdrop-filter: blur(8px);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.browser-address.with-browsing {
+  padding-right: 168px;
+}
+
+.browser-toolbar.narrow .browsing-label {
+  display: none;
+}
+
+.browser-toolbar.narrow .browser-address.with-browsing {
+  padding-right: 66px;
 }
 
 .browsing-pulse {
@@ -6569,7 +6582,7 @@ html:not(.platform-win):not(.platform-linux)
   border: none;
   background: rgba(249, 117, 131, 0.2);
   color: #f97583;
-  padding: 3px 10px;
+  padding: 1px 8px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
