@@ -15,6 +15,9 @@
   <a href="https://superagent.computer/">Website</a>
 </p>
 
+<p align="center">Or from a terminal: <code>brew install --cask pungme/tap/superagent</code> (Mac) ·
+  <code>scoop bucket add pungme https://github.com/pungme/scoop-bucket; scoop install pungme/superagent</code> (Windows)</p>
+
 <p align="center">
   <a href="https://github.com/pungme/superagent-desktop/releases/latest"><img src="https://img.shields.io/github/v/release/pungme/superagent-desktop?label=release&color=1c1d1a" alt="Latest release"></a>
   <a href="https://github.com/pungme/superagent-desktop/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpungme%2Fsuperagent-desktop%2Fbadges%2Fdownloads.json" alt="Downloads"></a>
