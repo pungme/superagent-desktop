@@ -3312,7 +3312,10 @@ export function watchConductor(
       // A brief that opens with another ticket key: the agent's work moved (its title may follow).
       if ((data as { source?: string }).source !== 'superagent')
         try {
-          if (conductorOfWorker(getDb(), chatId)) retitler().onMessage(chatId, data.text)
+          if (conductorOfWorker(getDb(), chatId)) {
+            retitler().onMessage(chatId, data.text)
+            rememberFollowUp(chatId, data.text ?? '')
+          }
         } catch {
           // the store is gone (quitting)
         }
@@ -4942,6 +4945,26 @@ export function attachmentLines(workspaceId: string): string[] {
  * session list as it is now, the project's git state and open to-dos, and the index of what it
  * has saved. So Main never works from a stale picture, and its own memory survives compaction.
  */
+/** Later messages to an agent that are not its brief (oldest first), kept for stale-title checks. */
+function followUpsOf(chatId: string): string[] {
+  try {
+    const v = JSON.parse(kvGet(`${TASK_FOLLOWUPS_KEY}${chatId}`) ?? '[]') as unknown
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/** Keep a message the agent was sent after its brief, when it carries a job (the last 5, cut short). */
+function rememberFollowUp(chatId: string, text: string): void {
+  const t = (text ?? '').trim()
+  if (!t || jobFollowUps([t]).length === 0) return
+  const brief = briefOf(chatId)
+  if (!brief || brief.trim() === t) return
+  const list = [...followUpsOf(chatId), t.slice(0, 1200)].slice(-5)
+  kvSet(`${TASK_FOLLOWUPS_KEY}${chatId}`, JSON.stringify(list))
+}
+
 /** Open agents whose title no longer fits their work (shared/stale-title.ts), for Main's state block. */
 function staleTitlesOf(sessions: ConductorSession[]): string[] | undefined {
   try {
@@ -4951,7 +4974,11 @@ function staleTitlesOf(sessions: ConductorSession[]): string[] | undefined {
         title: s.title,
         open: s.status !== 'closed',
         byPerson: kvGet(`${TITLE_BY_KEY}${s.chatId}`) === 'person',
-        recent: [s.summary, s.latest ?? '', s.preview ?? '']
+        byConductor: ['conductor', 'auto', 'agent'].includes(kvGet(`${TITLE_BY_KEY}${s.chatId}`) ?? ''),
+        // The task, never what it is doing now (that is the line under the title).
+        task: briefOf(s.chatId),
+        followUps: followUpsOf(s.chatId),
+        ackedTask: kvGet(`${TITLE_ACK_KEY}${s.chatId}`)
       }))
     )
     return lines.length ? lines : undefined
@@ -6728,7 +6755,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_rename_session',
     {
       description:
-        'Give a session a better title. Do it on your own, without asking, whenever its title no longer fits: the work grew or changed, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
+        'Give a session a better title. A title names the TASK the agent was given, never what it is doing right now (that is the line under the title). Do it on your own, without asking, whenever its title no longer names its task: a follow-up changed or grew the job, or the title is vague, a raw first message, or redundant. 3 to 6 words, a noun phrase for the work, a tracker id first when known, no "Conductor" or project-name prefix (Superagent strips those). Say in one short line that you renamed it.',
       inputSchema: { ...sessionRef, title: z.string().min(1).max(80) }
     },
     async ({ ticket, key, chatId, title }) => {
@@ -6737,6 +6764,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       const next = cleanTitle(title.trim(), getWorkspace(ws)?.name ?? '')
       setChatTitle(s.chatId, next)
       retitler().markBy(s.chatId, 'conductor')
+      // This title answers the task as it is now: no STALE TITLES flag until the task changes.
+      kvSet(`${TITLE_ACK_KEY}${s.chatId}`, taskKey(briefOf(s.chatId), followUpsOf(s.chatId)))
       recordSession(s.chatId)
       refresh()
       return said(
@@ -7124,7 +7153,7 @@ import {
   releaseOrderIn,
   releaseOrderNote
 } from '../shared/act-now'
-import { staleTitleLines } from '../shared/stale-title'
+import { jobFollowUps, staleTitleLines, taskKey, TASK_FOLLOWUPS_KEY, TITLE_ACK_KEY } from '../shared/stale-title'
 import { TITLE_BY_KEY } from '../shared/agent-title'
 import { onMain, releaseState, urlState } from './conductor-checks'
 import { ROLES, ROLE_HELP, withRole } from '../shared/conductor-roles'
