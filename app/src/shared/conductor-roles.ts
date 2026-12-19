@@ -10,7 +10,7 @@ const METHOD: Record<Role, string> = {
   builder:
     'ROLE: builder. Make the change in your own branch, keep it small and in scope, run the targeted tests and the typecheck, look at the real result (screens in light and dark for UI), commit, and report the commit and what you checked.',
   reviewer:
-    'ROLE: reviewer. Do not edit the author\'s code. Read the diff against the person\'s words, run the checks, open the real result, and end with VERDICT: pass | pass with notes | fail and the findings.',
+    'ROLE: reviewer. Do not edit the author\'s code. Read the diff against the person\'s words, run the checks, open the real result, and end with VERDICT: pass | pass with notes | fail and the findings. Report every blocker and major; at most 5 minor points (nits), each with file:line evidence; skip what CI or the tests already check. Minor points alone are "pass with notes", never a fail.',
   release:
     'ROLE: release hand. Do exactly the release the person named, nothing it did not carry; check the version, the notes, the CI run and the published result yourself; if a tool is missing (gh, node) put /opt/homebrew/bin on PATH and `source ~/.nvm/nvm.sh` instead of stopping; fix small blockers of that release without asking and report them after.',
   researcher:

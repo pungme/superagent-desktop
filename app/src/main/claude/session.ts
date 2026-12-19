@@ -6,7 +6,8 @@ import { spawn, ChildProcessWithoutNullStreams } from 'child_process'
 import { randomUUID } from 'crypto'
 import { StringDecoder } from 'node:string_decoder'
 import os from 'os'
-import { getHookUrl } from '../hooks'
+import { finishHookPath, getHookUrl } from '../hooks'
+import { finishHookSettings } from '../finish-check'
 import { getMcpUrl } from '../mcp'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
@@ -56,7 +57,7 @@ import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } fro
  */
 export function buildAgentArgs(
   opts: AgentStartOptions,
-  ctx: { resume?: string | null; mcpConfig?: string } = {}
+  ctx: { resume?: string | null; mcpConfig?: string; finishHook?: string | null } = {}
 ): string[] {
   const args = [
     '-p',
@@ -114,7 +115,13 @@ export function buildAgentArgs(
   // An agent in a copy of a folder of repos keeps the PROJECT's memory, not
   // one filed under the copy and deleted with it. See projectMemoryDir.
   const memoryDir = projectMemoryDir(opts.cwd)
-  if (memoryDir) args.push('--settings', JSON.stringify({ autoMemoryDirectory: memoryDir }))
+  // The finish check (main/finish-check.ts): a Stop hook that may send the agent back once it reports
+  // the work finished. Claude Code adds these hooks to the person's own; Superagent decides per call.
+  const settings: Record<string, unknown> = {
+    ...(memoryDir ? { autoMemoryDirectory: memoryDir } : {}),
+    ...(ctx.finishHook ? { hooks: finishHookSettings(ctx.finishHook) } : {})
+  }
+  if (Object.keys(settings).length) args.push('--settings', JSON.stringify(settings))
   // Hard stops: Cron* and ScheduleWakeup both work by asking whatever runs the
   // CLI to relaunch the process later — real for an interactive terminal, not
   // for a process Superagent spawned itself, so a wakeup would just never
@@ -231,7 +238,9 @@ export function startClaudeSession(
     // The chat's folder may have changed since its last run (a copy cut on its first write, a fresh
     // copy after a cleanup): put its transcript where this run's --resume looks (transcript-carry.ts).
     if (resume && opts.cwd) carryTranscript(resume, opts.cwd)
-    const args = promptAsFile(buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath }))
+    const args = promptAsFile(
+      buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath, finishHook: finishHookPath() })
+    )
 
     const accountEnv = withAccountEnv(process.env, ctx.env ?? {})
     const proc = spawn(findClaude(), args, {

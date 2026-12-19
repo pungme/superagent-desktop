@@ -13,6 +13,9 @@ import { homedir } from 'os'
 import { broadcastToWindows, readJsonBody } from './util'
 import {
   getChat,
+  getDb,
+  kvGet,
+  kvSet,
   getWorkspaceName,
   getChatTitleBySession,
   getChatIdBySession,
@@ -23,6 +26,17 @@ import {
 } from './store'
 import { doneLine } from '../shared/done-line'
 import { copyBeforeWrite } from './copy-on-write'
+import {
+  answerBody,
+  createFinishChecker,
+  ensureFinishHook,
+  findCheckScript,
+  readTail,
+  runCheck,
+  type FinishChecker
+} from './finish-check'
+import { judgedFile } from './judged-tests'
+import { judgedEditRefusal } from '../shared/judged-tests'
 import { ASK_TIMEOUT_MS } from './browser-ask'
 import { simulatorBeforeShell } from './sim-guard'
 import { computerBeforeShell, computerBeforeWrite } from './computer-guard'
@@ -495,6 +509,9 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   const live = liveDataBeforeShell(toolName, body.tool_input)
   if (live) return DENY_JSON(live)
   const chatId = getChatIdBySession(sessionId)
+  // A test this agent is judged by is never edited by it (shared/judged-tests.ts).
+  const judged = chatId ? judgedEditBefore(chatId, toolName, body.tool_input) : null
+  if (judged) return DENY_JSON(judgedEditRefusal(judged))
   const held = await copyBeforeWrite(
     toolName,
     body.tool_input,
@@ -809,6 +826,17 @@ export function startHookServer(): Promise<string> {
       }
       return
     }
+    // The finish check (Stop hook, finish-check.ts): may this agent stop? First line the exit code.
+    if (event === 'FinishCheck') {
+      let a
+      try {
+        a = await finishChecker().answer(body)
+      } catch {
+        a = { code: 0 as const, tries: 0 }
+      }
+      res.writeHead(200, { 'content-type': 'text/plain' }).end(answerBody(a))
+      return
+    }
     if (event === 'PermissionRequest') {
       const verdict = await decidePermission(workspaceId, body)
       res.writeHead(200, { 'content-type': 'application/json' }).end(verdict)
@@ -833,6 +861,7 @@ export function startHookServer(): Promise<string> {
     if (event === 'UserPromptSubmit') {
       const sid = typeof body.session_id === 'string' ? body.session_id : ''
       if (sid) clearTurn(sid)
+      if (sid) finishChecker().newTurn(sid)
     }
 
     reportAgentLifecycle(event, workspaceId, body)
@@ -990,6 +1019,66 @@ export function removeCoveHooks(settings: HookSettings): HookSettings {
     if (kept.length > 0) hooks[event] = kept
   }
   return { ...settings, hooks: hooks as HookSettings['hooks'] }
+}
+
+// ---- the finish check and judged tests --------------------------------------------------------
+
+const kvStore = { get: (k: string) => kvGet(k), set: (k: string, v: string) => kvSet(k, v) }
+
+/** The Stop hook script's path (written on first use), for claude/session.ts; null on Windows. */
+export function finishHookPath(): string | null {
+  try {
+    return ensureFinishHook(app.getPath('userData'))
+  } catch {
+    return null
+  }
+}
+
+let checker: FinishChecker | null = null
+function finishChecker(): FinishChecker {
+  if (checker) return checker
+  checker = createFinishChecker({
+    chatOf: (sid) => getChatIdBySession(sid) ?? null,
+    cwdOf: (chatId) => getChat(chatId)?.cwd ?? null,
+    checkGated: (chatId) => {
+      try {
+        const row = getDb()
+          .prepare('SELECT keepUntilDone, conductorParentId FROM chats WHERE id = ?')
+          .get(chatId) as { keepUntilDone: number | null; conductorParentId: string | null } | undefined
+        if (!row) return false
+        return row.keepUntilDone === 1 || (!!row.conductorParentId && kvGet('finishCheck.allWorkers') === '1')
+      } catch {
+        return false
+      }
+    },
+    kv: kvStore,
+    run: (cwd, script) => runCheck(cwd, script),
+    findScript: findCheckScript,
+    tail: (p) => readTail(p),
+    notice: (chatId, line) => {
+      broadcastToWindows('chat:notice', { chatId, text: line })
+      void import('./companion/log')
+        .then(({ record }) => record(chatId, { kind: 'notice', text: line }))
+        .catch(() => undefined)
+    },
+    log: (line) => void import('./agent-log').then(({ agentLog }) => agentLog('finish-check', '', line)).catch(() => undefined)
+  })
+  return checker
+}
+
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+
+/** The judged file an edit tool is about to change, or null. */
+function judgedEditBefore(chatId: string, toolName: string, input: unknown): string | null {
+  if (!EDIT_TOOLS.has(toolName)) return null
+  const i = (input ?? {}) as { file_path?: unknown; notebook_path?: unknown }
+  const file = typeof i.file_path === 'string' ? i.file_path : typeof i.notebook_path === 'string' ? i.notebook_path : ''
+  if (!file) return null
+  try {
+    return judgedFile(kvStore, chatId, getChat(chatId)?.cwd, file)
+  } catch {
+    return null
+  }
 }
 
 function hookScriptPath(): string {

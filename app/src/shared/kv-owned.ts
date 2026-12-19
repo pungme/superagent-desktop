@@ -45,6 +45,10 @@ const OWNED = [
   // What each Conductor agent waits on (main/conductor-waits.ts). The window's copy was written
   // back at every start, so WD-374 kept a 3 Dec wait "already happened" (2026-12-14).
   'conductor.wait:',
+  // The tests each agent is judged by, with their hashes (main/judged-tests.ts), and the finish
+  // check's switch for every Conductor agent (main/finish-check.ts).
+  'judged.tests:',
+  'finishCheck.allWorkers',
   // The workspace (Space) on screen, remembered across restarts (main/store.ts).
   'space.active'
 ]

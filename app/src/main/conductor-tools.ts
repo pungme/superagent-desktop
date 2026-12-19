@@ -194,6 +194,9 @@ import {
   kvGet,
   kvSet
 } from './store'
+import { JUDGED_TESTS_RULE, judgedForReviewer } from '../shared/judged-tests'
+import { FINISH_CHECK_RULE } from '../shared/finish-check'
+import { judgedChanges, readJudged, setJudged } from './judged-tests'
 import {
   agentJobs,
   createSpawnQueue,
@@ -2101,6 +2104,20 @@ export interface ReviewRequest {
  * around the Conductor's, and the review state on the work's row. The rules (caps, trivial changes,
  * no reviewer of a reviewer) are shared/conductor-review.ts. Returns what the Conductor is told.
  */
+const judgedKv = { get: (k: string) => kvGet(k), set: (k: string, v: string) => kvSet(k, v) }
+
+/** Name the tests an agent is judged by, hashed in its folder now (its project's when it has none yet). */
+function nameJudged(chatId: string, paths: string[]): void {
+  const chat = getChat(chatId)
+  const root = chat?.cwd || (chat?.workspaceId ? getWorkspace(chat.workspaceId)?.path : undefined)
+  if (root) setJudged(judgedKv, chatId, root, paths)
+}
+
+function judgedReviewNote(chatId: string, cwd: string | null | undefined): string {
+  const rec = readJudged(judgedKv, chatId)
+  return rec ? judgedForReviewer(rec.entries, judgedChanges(judgedKv, chatId, cwd)) : ''
+}
+
 export async function startReview(
   r: ReviewRequest
 ): Promise<{ ok: boolean; text: string; chatId?: string }> {
@@ -2182,11 +2199,13 @@ export async function startReview(
   )
   recordSession(chatId, { task: `Review: ${title}` })
   const { askFromDot } = await import('./companion/rpc')
+  // The tests the author is judged by, and whether it changed them (shared/judged-tests.ts).
+  const judgedNote = author ? judgedReviewNote(author.chatId, authorCwd) : ''
   const brief = reviewerBrief({
     asked: r.asked,
     claims: r.claims,
     criteria: r.criteria,
-    how: r.how,
+    how: [r.how?.trim(), judgedNote].filter(Boolean).join('\n') || undefined,
     target,
     branch: git.branch,
     ui,
@@ -4938,7 +4957,9 @@ export function workerProtocol(): string {
     SELF_VERIFY_RULE,
     ASK_RULE,
     PROGRESS_BRIEF,
-    LIGHT_CHECKS_BRIEF
+    LIGHT_CHECKS_BRIEF,
+    JUDGED_TESTS_RULE,
+    FINISH_CHECK_RULE
   ].join('\n\n')
 }
 
@@ -5694,6 +5715,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .enum(ROLES)
           .optional()
           .describe(`The kind of agent this job needs, picked by you without asking: ${ROLE_HELP}. Different jobs run as their own agent in parallel.`),
+        judged_tests: z
+          .array(z.string().max(400))
+          .max(40)
+          .optional()
+          .describe(
+            'Test files (or folders ending in "/") the agent is judged by: acceptance tests, or tests a reviewer or you named. Paths relative to the project. From now on the agent may not change them: Superagent refuses edits to them and sends it back at its finish if they changed. Give them whenever you send work checked against given tests.'
+          ),
         keep_going_until_done: z
           .boolean()
           .optional()
@@ -5709,7 +5737,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, keep_going_until_done }) => {
+    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, keep_going_until_done, judged_tests }) => {
       const c = now()
       const rawTask = withRole(role, rawTask0)
       const guarded = guardDelegation(c.chatId, rawTask)
@@ -5754,6 +5782,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       pickSpawnModel(chatId, { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 })
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
+      if (judged_tests?.length) nameJudged(chatId, judged_tests)
       queueHidden(chatId, guarded.hidden)
       // What the person will see it as: its ticket key from the title or the brief, else #N.
       const spawnName = agentName({ title: getChat(chatId)?.title ?? '', ticket, key: agentKey(getChat(chatId)?.title ?? '', task) })
@@ -5957,6 +5986,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .boolean()
           .optional()
           .describe('Send even though the Mac is busy or the most agents are working (only when the person wants it now)'),
+        judged_tests: z
+          .array(z.string().max(400))
+          .max(40)
+          .optional()
+          .describe(
+            'Test files (or folders ending in "/") the agent is judged by: acceptance tests, or tests a reviewer or you named. Paths relative to the project. From now on the agent may not change them: Superagent refuses edits to them and sends it back at its finish if they changed. Give them whenever you send work checked against given tests.'
+          ),
         keep_going_until_done: z
           .boolean()
           .optional()
@@ -5965,12 +6001,13 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ ticket, key, chatId, text: rawText, now: sendNow, images, keep_going_until_done }) => {
+    async ({ ticket, key, chatId, text: rawText, now: sendNow, images, keep_going_until_done, judged_tests }) => {
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       if (keep_going_until_done !== undefined) setKeepGoingUntilDone(s.chatId, keep_going_until_done)
       // A check agent started on Sonnet that is now asked for a change goes back to the usual model.
       liftCheckModelFor(s.chatId, rawText)
+      if (judged_tests?.length) nameJudged(s.chatId, judged_tests)
       return sendRouted(s, rawText, images, sendNow)
     }
   )

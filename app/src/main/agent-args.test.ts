@@ -76,6 +76,12 @@ describe('buildAgentArgs', () => {
       // A project folder, or a worktree of one repo, is left to Claude Code.
       expect(buildAgentArgs({ cwd: root })).not.toContain('--settings')
       expect(buildAgentArgs({ cwd: join(copy, 'api') })).not.toContain('--settings')
+      // The finish check's Stop hook rides in the same --settings, next to the memory folder.
+      const both = JSON.parse(valueAfter(buildAgentArgs({ cwd: copy }, { finishHook: '/u/s.sh' }), '--settings')!)
+      expect(both.autoMemoryDirectory).toBeTruthy()
+      expect(both.hooks.Stop[0].hooks[0]).toMatchObject({ type: 'command', command: "sh '/u/s.sh'", timeout: 600 })
+      const only = JSON.parse(valueAfter(buildAgentArgs({ cwd: root }, { finishHook: '/u/s.sh' }), '--settings')!)
+      expect(Object.keys(only)).toEqual(['hooks'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

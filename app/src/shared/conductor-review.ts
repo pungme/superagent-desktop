@@ -189,6 +189,7 @@ export function reviewerBrief(b: BriefInput): string {
       '5. Read the diff against main for the risky parts (data loss, security, shared files, migrations, removed behaviour).\n' +
       '6. Check conflicts and interactions with what other agents pushed to main recently (git fetch, git log origin/main, then merge-tree or a trial merge in your worktree).' +
       (b.how ? `\nAlso: ${b.how.trim()}` : ''),
+    REVIEW_SCOPE_RULE,
     'RULES. You never edit the author’s code and never push: you report. ' +
       REVIEWER_CLEAN_RULE +
       ' ' +
@@ -196,8 +197,63 @@ export function reviewerBrief(b: BriefInput): string {
     'END with exactly this, and nothing after it:\n' +
       'VERDICT: pass | pass with notes | fail\n' +
       'SUMMARY: two sentences.\n' +
-      'FINDINGS: one per line as `[blocker|major|minor] what is wrong — evidence (screenshot path, command output, file:line) — suggested fix`. Write `none` when there are none.'
+      `FINDINGS: one per line as \`[blocker|major|minor] path/file.ts:123 what is wrong — evidence (the line, command output, screenshot path) — suggested fix\`; at most ${NIT_CAP} [minor] lines. Write \`none\` when there are none.`
   ].join('\n\n')
+}
+
+/**
+ * Review limits (2026-12-19, after "Rethinking Claude Code best practices": without a cap one PR went
+ * through 50+ rounds of review and fixes overnight, because every nit gets fixed and every fix gets
+ * reviewed). At most NIT_CAP minor points, each with file:line evidence; nothing CI or the tests
+ * already check; minor points never fail a review. Blockers and majors are never capped.
+ */
+export const NIT_CAP = 5
+
+export const REVIEW_SCOPE_RULE =
+  `WHAT TO REPORT. Blockers and majors (wrong behaviour, data loss, security, broken flows, a change to tests the author is judged by): report every one. ` +
+  `Minor points (style, naming, wording, small polish): at most ${NIT_CAP}, the ones that matter most; leave the rest out, an author fixes every nit and each fix costs another review round. ` +
+  'Every finding needs evidence: a file and line (path/file.ts:123), plus the output or screenshot that shows it; a claim without it is left out. ' +
+  'Skip what CI, the typecheck, the linter or the tests already check, lockfiles and generated code. ' +
+  'Minor points alone never make a fail: they are "pass with notes".'
+
+const MINOR_LINE = /^[\s>*_`-]*\[(minor|nit|nitpick)\]/i
+const SEVERE_LINE = /^[\s>*_`-]*\[(blocker|major)\]/i
+/** file:line (or file#L12) somewhere on the line. */
+const FILE_LINE = /[\w./-]+\.[a-z0-9]{1,8}(?::|#L)\d+/i
+
+/**
+ * Hold a reviewer's findings to the limits before they reach Main: minor points without file:line
+ * evidence are dropped, at most NIT_CAP minor points are kept, severe ones pass untouched. A line
+ * says what was left out.
+ */
+export function capFindings(summary: string): string {
+  const lines = summary.split('\n')
+  let minors = 0
+  let noEvidence = 0
+  let overCap = 0
+  const out: string[] = []
+  for (const l of lines) {
+    if (SEVERE_LINE.test(l) || !MINOR_LINE.test(l)) {
+      out.push(l)
+      continue
+    }
+    if (!FILE_LINE.test(l)) {
+      noEvidence++
+      continue
+    }
+    if (minors >= NIT_CAP) {
+      overCap++
+      continue
+    }
+    minors++
+    out.push(l)
+  }
+  const left = [
+    overCap ? `${overCap} more minor point${overCap === 1 ? '' : 's'} (over the cap of ${NIT_CAP})` : '',
+    noEvidence ? `${noEvidence} minor point${noEvidence === 1 ? '' : 's'} without file:line evidence` : ''
+  ].filter(Boolean)
+  if (left.length) out.push(`(Superagent left out ${left.join(' and ')}: not worth another round.)`)
+  return out.join('\n')
 }
 
 // ---- the verdict ----------------------------------------------------------------------------------
@@ -238,7 +294,7 @@ export function parseVerdict(text: string): ParsedVerdict | null {
     .slice(m.index! + m[0].length)
     .replace(/^[\s*_`]*/, '')
     .trim()
-  return { verdict, summary: rest.slice(0, 3000) }
+  return { verdict, summary: capFindings(rest).slice(0, 3000) }
 }
 
 export const stateOfVerdict = (v: ReviewVerdict): ReviewState =>
