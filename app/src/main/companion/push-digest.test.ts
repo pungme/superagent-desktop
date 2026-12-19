@@ -77,18 +77,20 @@ describe('createPushDigest', () => {
     advance(35_000)
     expect(sent).toHaveLength(2)
     expect(sent[1].push.title).toBe('Needs you · 2 questions')
-    expect(sent[1].push.body).toBe('Q1?\nQ2?')
+    // The earlier question is counted, not repeated.
+    expect(sent[1].push.body).toBe('Q2?\n1 earlier question is still open.')
   })
 
-  it('an answered question leaves; the phone opening clears reports but keeps open questions', () => {
-    const { d, advance, mo } = harness()
+  it('an answered question leaves; opening the phone clears what waited', () => {
+    const { d, sent, advance, mo } = harness()
     d.note('w', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
     d.note('w', mo({ kind: 'report', line: 'R.', chatId: 'b' }))
-    d.seen()
-    expect(d.pending('w').map((m) => m.chatId)).toEqual(['a'])
     d.answered('a')
+    expect(d.pending('w').map((m) => m.chatId)).toEqual(['b'])
+    d.seen()
     expect(d.pending('w')).toEqual([])
     advance(60_000)
+    expect(sent).toHaveLength(0)
   })
 
   it('nothing left by the time the window ends: nothing is sent', () => {

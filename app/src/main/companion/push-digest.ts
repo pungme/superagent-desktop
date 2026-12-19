@@ -4,8 +4,7 @@ import { digestPush, digestSig, type DigestPush, type Moment } from '../../share
  * The per-project ledger behind the phone's pushes (rules in shared/push-digest.ts).
  *
  * Each project keeps what the person has not seen yet: one moment per chat (its newest), until the
- * person answers in that chat or opens the phone (which clears the reports; open questions stay
- * until answered). A moment waits GATHER_MS so a burst of finishes is one push, and a project is
+ * person answers in that chat or opens the phone. A moment waits GATHER_MS so a burst of finishes is one push, and a project is
  * not pushed again within MIN_GAP_MS of its last push (the next one says everything so far and
  * replaces it on the lock screen: one collapse id per project).
  */
@@ -21,7 +20,7 @@ export interface PushDigest {
   note(workspaceId: string, m: Moment): void
   /** The person wrote in this chat: what it asked or said is answered. */
   answered(chatId: string): void
-  /** The phone is open: it sees everything live, so reports are seen. */
+  /** The phone is open: it sees everything live, so what waited is seen. */
   seen(): void
   /** For tests and diagnostics. */
   pending(workspaceId: string): Moment[]
@@ -44,6 +43,8 @@ export function createPushDigest(deps: {
   const timers = new Map<string, unknown>()
   const lastAt = new Map<string, number>()
   const lastSig = new Map<string, string>()
+  /** Moments a push already said: later pushes only count the open questions among them. */
+  const pushed = new WeakSet<Moment>()
 
   const live = (ws: string): Moment[] => {
     const l = ledgers.get(ws)
@@ -55,8 +56,12 @@ export function createPushDigest(deps: {
 
   const flush = (ws: string): void => {
     timers.delete(ws)
-    const push = digestPush(live(ws))
+    const all = live(ws)
+    const fresh = all.filter((m) => !pushed.has(m))
+    const earlier = all.filter((m) => pushed.has(m) && m.kind === 'ask').length
+    const push = digestPush(fresh, earlier)
     if (!push) return
+    for (const m of fresh) pushed.add(m)
     const sig = digestSig(push)
     if (sig === lastSig.get(ws)) return
     lastSig.set(ws, sig)
@@ -91,10 +96,13 @@ export function createPushDigest(deps: {
       }
     },
     seen() {
+      // Everything: open questions wait on the phone's own lists, and a question repeated at the
+      // top of every later push buried what was new (2026-12-19 replay: one opencrew question led
+      // every push for hours).
       for (const [ws, l] of ledgers) {
-        for (const [id, m] of l) if (m.kind === 'report') l.delete(id)
+        l.clear()
         lastSig.delete(ws)
-        if (!l.size) cancel(ws)
+        cancel(ws)
       }
     },
     pending(ws) {

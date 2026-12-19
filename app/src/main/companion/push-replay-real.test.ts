@@ -24,6 +24,7 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
       chats: Record<string, { ws: string; title: string | null; parent: string | null }>
       events: Record<string, Row[]>
     }
+    const answers: { at: number; chatId: string }[] = []
     const ends: {
       at: number
       chatId: string
@@ -40,6 +41,7 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
             const u = JSON.parse(r.data)
             wake = isWakeNotice(u)
             by = isSystemNotice(u) ? 'superagent' : u.from === 'desktop' ? 'mac' : 'phone'
+            if (by !== 'superagent' && r.ts >= j.since) answers.push({ at: r.ts, chatId })
           } catch {
             wake = false
           }
@@ -70,7 +72,13 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
     }
     let before = 0
     const roles: Record<ChatRole, number> = { conductor: 0, worker: 0, solo: 0 }
+    answers.sort((a, b) => a.at - b.at)
+    let ai = 0
     for (const e of ends) {
+      while (ai < answers.length && answers[ai].at <= e.at) {
+        runTo(answers[ai].at)
+        d.answered(answers[ai++].chatId)
+      }
       runTo(e.at)
       const folded = foldStatusRows(e.rows)
       const line = doneLine(folded) ?? ''

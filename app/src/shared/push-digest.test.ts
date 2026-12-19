@@ -127,3 +127,13 @@ describe('turnMoment: who started the turn', () => {
     )
   })
 })
+
+describe('digestPush: earlier questions', () => {
+  it('counts questions pushed before instead of repeating them', () => {
+    expect(digestPush([m({ kind: 'report', line: 'The sites are live.' })], 2)).toMatchObject({
+      kind: 'done',
+      title: 'Update',
+      body: 'The sites are live.\n2 earlier questions are still open.'
+    })
+  })
+})

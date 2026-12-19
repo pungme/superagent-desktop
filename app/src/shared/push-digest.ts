@@ -128,7 +128,11 @@ export function turnMoment(i: {
   return { kind: f.kind === 'needs-you' ? 'ask' : 'report', line }
 }
 
-/** What a project's push says, from every moment the person has not seen yet. */
+/**
+ * What a project's push says: the moments not pushed before, and how many questions pushed
+ * earlier are still open (said as a count, never repeated: one unanswered question at the top of
+ * every push buried what was new, 2026-12-19 replay).
+ */
 export interface DigestPush {
   kind: 'needs-you' | 'done'
   title: string
@@ -146,14 +150,21 @@ function said(m: Moment): string {
  * the title says what kind of thing it is and the body is the sentence itself. Never "Tap to see
  * what it did.": a moment without words is never kept.
  */
-export function digestPush(moments: Moment[]): DigestPush | null {
+export function digestPush(moments: Moment[], earlierAsks = 0): DigestPush | null {
   if (!moments.length) return null
+  const still =
+    earlierAsks > 0
+      ? earlierAsks === 1
+        ? '1 earlier question is still open.'
+        : `${earlierAsks} earlier questions are still open.`
+      : ''
   const asks = moments.filter((m) => m.kind === 'ask').sort((a, b) => a.at - b.at)
   const reports = moments.filter((m) => m.kind === 'report').sort((a, b) => b.at - a.at)
   const parts: string[] = []
   let title: string
   if (asks.length) {
-    title = asks.length === 1 ? 'Needs you' : `Needs you · ${asks.length} questions`
+    const open = asks.length + earlierAsks
+    title = open === 1 ? 'Needs you' : `Needs you · ${open} questions`
     parts.push(...asks.slice(0, 3).map(said))
     if (asks.length > 3) parts.push(`and ${asks.length - 3} more`)
     if (reports.length)
@@ -176,10 +187,11 @@ export function digestPush(moments: Moment[]): DigestPush | null {
             .concat(reports.length > 3 ? [`and ${reports.length - 3} more`] : []))
     )
   }
+  if (still) parts.push(still)
   return {
     kind: asks.length ? 'needs-you' : 'done',
     title,
-    body: cut(parts.join(asks.length + reports.length > 1 ? '\n' : ' '), 400),
+    body: cut(parts.join(parts.length > 1 ? '\n' : ' '), 400),
     chatId: (asks[0] ?? reports[0]).chatId
   }
 }
