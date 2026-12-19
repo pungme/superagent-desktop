@@ -69,6 +69,7 @@ test('real data: ⌘K finds Conductors and agents and draws them as themselves',
     await page.waitForLoadState('domcontentloaded')
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.setItem('cove.connectionsOffered', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
@@ -178,6 +179,31 @@ test('real data: ⌘K finds Conductors and agents and draws them as themselves',
     await expect(page.getByTestId('cmdk-act-conductor')).toBeVisible()
     await expect(page.getByTestId('cmdk-act-beside')).toBeVisible()
     await shoot('palette-search')
+
+    // 2b. A Conductor named in the query leads (2026-12-19, "crew" listed eight agents above the
+    // opencrew Conductor: "maybe here still show conductor first"), and ↩ is one press away.
+    const LEAD = process.env.PAL_LEAD_QUERY ?? 'crew'
+    await page.locator('.cmdk-input').fill(LEAD)
+    await page.waitForTimeout(300)
+    const lead = await rows(page)
+    console.log(
+      'lead',
+      JSON.stringify(
+        lead.map((r) => `${r.section} · ${r.kind} · ${r.text}`),
+        null,
+        1
+      )
+    )
+    if (lead.some((r) => r.section === 'Conductors')) {
+      expect(lead[0].section).toBe('Conductors')
+      expect(lead[0].kind).toBe('conductor')
+      await expect(page.locator('.cmdk-item[data-idx="0"]')).toHaveAttribute(
+        'data-kind',
+        'conductor'
+      )
+      await expect(page.locator('.cmdk-item.active')).toHaveAttribute('data-idx', '0')
+    }
+    await shoot('palette-conductor-first')
 
     // 3. Typing speed on the real data: each keystroke re-ranks every agent.
     const typing = await page.evaluate(async (q) => {

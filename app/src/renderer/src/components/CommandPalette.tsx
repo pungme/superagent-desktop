@@ -13,6 +13,7 @@ import {
   agentScore,
   conductorLine,
   conductorScore,
+  conductorSectionScore,
   needsYouAgents,
   searchAgents,
   type AgentHit,
@@ -888,12 +889,15 @@ export function CommandPalette({
       MAX_RESULTS
     )
     // The three main sections go in the order of their best match, so "settings" still leads
-    // with Settings and "discve" with the agent.
+    // with Settings and "discve" with the agent; a Conductor named in the query comes first.
     const best = (s: number | undefined): number => s ?? -Infinity
     const ranked = [
       {
         g: { title: 'Conductors', items: conductors.map((x) => conductorItem(x.c, 'conductors')) },
-        s: best(conductors[0]?.s)
+        // A Conductor whose name holds the query leads (conductorSectionScore).
+        s: best(
+          conductors[0] ? (conductorSectionScore(conductors[0].c, q) ?? undefined) : undefined
+        )
       },
       {
         g: { title: 'Agents', items: agents.map((h) => agentItem(h, 'agents')) },
