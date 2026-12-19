@@ -6857,6 +6857,84 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
   )
 
   server.registerTool(
+    'conductor_set_model',
+    {
+      description:
+        "Switch agents to another model, exactly as the person picking it in the agent's header model picker: the same setting, the picker shows it, the agent restarts on the same conversation (now when idle; when its running turn ends otherwise, never cut off). Use it whenever the person asks to put an agent (or several, or all) on a model, and never answer that you have no way to. model is loose: \"fable\", \"opus\", \"sonnet 5.5\", \"haiku\", \"opus 4.8\", \"default\"; for a model listed once per effort (Antigravity) add the effort (\"gemini neon high\"). A model the agent's CLI does not offer is refused with the list it does offer. Name agents with agents ([\"#142\", \"WD-299\"]) or the single-agent ticket/key/chatId, or all: true for every open agent. scope \"app_default\" sets the app's default model instead (what every chat that never picked one runs on, new agents included), as the window's own default; it changes no agent that already picked one.",
+      inputSchema: {
+        ...sessionRef,
+        model: z.string().min(1).max(80),
+        agents: z.array(z.string().max(40)).max(60).optional().describe('Agents by number or key: ["#142", "WD-299"]'),
+        all: z.boolean().optional().describe("Every open agent of this project (not Main)"),
+        scope: z.enum(['agents', 'app_default']).optional()
+      }
+    },
+    async ({ ticket, key, chatId, model, agents, all, scope }) => {
+      const { setAgentModel, resolveDefaultModel, modelSetLine } = await import('./model-set')
+      const modelsFor = async (p: 'claude' | 'codex' | 'antigravity') => {
+        if (p === 'claude') {
+          const { getClaudeModels } = await import('./claude/models')
+          const { CLAUDE_FALLBACK } = await import('./model-set')
+          return (await getClaudeModels().catch(() => null)) ?? CLAUDE_FALLBACK
+        }
+        if (p === 'antigravity') {
+          const { agyModels } = await import('./antigravity/exec')
+          const list = await agyModels().catch(() => [])
+          return list.length ? [{ id: '', label: 'Default', hint: '' }, ...list] : null
+        }
+        const { cachedCodexModels } = await import('./codex/model-cache')
+        const list = cachedCodexModels()
+        return list ? [{ id: '', label: 'Default', hint: '' }, ...list] : null
+      }
+      if (scope === 'app_default') {
+        const r = await resolveDefaultModel(model, modelsFor)
+        if (!r.ok) return said(r.error, true)
+        kvSet('cove.model', r.id)
+        broadcastToWindows('model:default-changed', r.id)
+        return said(
+          `The app's default model is ${r.label} now: every chat that never picked a model (new agents included) runs on it from its next start. Agents that picked one keep theirs.`
+        )
+      }
+      const targets: { chatId: string; name: string }[] = []
+      if (all) {
+        for (const r of listSessions(getDb(), ws)) {
+          const x = find({ chatId: r.chatId })
+          targets.push({ chatId: r.chatId, name: x ? nameOf(x) || x.title : r.chatId })
+        }
+        if (!targets.length) return said('This project has no open agents.', true)
+      } else if (agents?.length) {
+        for (const a of agents) {
+          const x = find({ key: a })
+          if (!x) return said(`No agent "${a}" in this project. conductor_list_sessions shows them.`, true)
+          targets.push({ chatId: x.chatId, name: nameOf(x) || x.title })
+        }
+      } else {
+        const x = find({ ticket, key, chatId })
+        if (!x) return notFound()
+        targets.push({ chatId: x.chatId, name: nameOf(x) || x.title })
+      }
+      const { applyModelChange } = await import('./agent')
+      const deps = {
+        providerOf: (id: string) => getChatProvider(id),
+        modelsFor,
+        getChatModel,
+        setChatModel,
+        busy: (id: string) => isGenerating(id),
+        apply: applyModelChange
+      }
+      const lines: string[] = []
+      let failed = 0
+      for (const t of targets) {
+        const r = await setAgentModel(t.chatId, model, deps)
+        if (!r.ok) failed++
+        lines.push(modelSetLine(t.name, r))
+      }
+      refresh()
+      return said(lines.join('\n'), failed === targets.length, targets.length === 1 ? targets[0].chatId : undefined)
+    }
+  )
+
+  server.registerTool(
     'conductor_group',
     {
       description:

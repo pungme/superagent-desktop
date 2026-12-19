@@ -7,6 +7,7 @@ import os from 'os'
 import { CodexClient, type CodexServerRequest, type CodexThreadOptions } from './client'
 import { CodexTranslator, unwrapShellCommand } from './translate'
 import { codexExec } from './exec'
+import { rememberCodexModels } from './model-cache'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
@@ -331,6 +332,7 @@ export function startCodexSession(
       listSkills(client, threadOptions.cwd),
       client.modelList()
     ])
+    rememberCodexModels(models)
     host.event({
       type: 'system',
       subtype: 'init',

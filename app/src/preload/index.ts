@@ -1476,6 +1476,12 @@ export interface CoveApi {
   ) => () => void
   /** The phone moved a chat to another account. */
   onAccountsPicked: (cb: (p: { chatId: string; accountId: string }) => void) => () => void
+  /** The chat's model was set from outside its picker (the Conductor); model null = unchanged, only restart. */
+  onChatModelChanged: (
+    cb: (p: { chatId: string; model: string | null; restart: boolean }) => void
+  ) => () => void
+  /** The app's default model for new chats was set from outside (the Conductor). */
+  onDefaultModelChanged: (cb: (model: string) => void) => () => void
   /** An account this chat was moved off has allowance again: go back to it. */
   onAccountsSwitchBack: (
     cb: (n: {
@@ -2796,6 +2802,11 @@ const cove: CoveApi = {
   accountsSignIn: (accountId) => ipcRenderer.invoke('accounts:sign-in', accountId),
   onAccountsResume: (cb) =>
     subscribe('accounts:resume', (n) => cb(n as { chatId: string; text: string })),
+  onChatModelChanged: (cb) =>
+    subscribe('chat:model-changed', (p) =>
+      cb(p as { chatId: string; model: string | null; restart: boolean })
+    ),
+  onDefaultModelChanged: (cb) => subscribe('model:default-changed', (m) => cb(String(m ?? ''))),
   onAccountsPicked: (cb) =>
     subscribe('accounts:picked', (p) => cb(p as { chatId: string; accountId: string })),
   onAccountsSwitchBack: (cb) =>

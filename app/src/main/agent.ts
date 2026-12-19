@@ -161,6 +161,8 @@ interface AgentSession {
    * turn finishes where it started and the agent restarts on this account right after.
    */
   moveAfterTurn?: string
+  /** Its model was changed while a turn ran (conductor_set_model): restart on it after the turn. */
+  modelAfterTurn?: boolean
   /**
    * Its window let go of it mid-turn (the chat's view went away: a workspace switch, a project
    * closed, any UI change). The turn runs on, owned by main like a phone-run chat, and the process
@@ -713,6 +715,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         // Moved mid-run and the turn ended well: restart on the new account now. (A turn
         // that ended on a limit is carried on below by carryOnAfterLimit instead.)
         if (ended?.moveAfterTurn && !out) moveAtTurnEnd(id, ended.moveAfterTurn)
+        if (ended?.modelAfterTurn) modelAtTurnEnd(id)
         if (out)
           agentLog(
             'limit-acted',
@@ -1315,6 +1318,51 @@ export function applyAccountMove(
     return 'restarted'
   }
   return s ? 'restarted' : 'next-turn'
+}
+
+/**
+ * A chat's model changed from outside its window (the Conductor's `conductor_set_model`), after
+ * `chats.model` was written: exactly what a pick in the header does. Every window hears the new
+ * model (the picker shows it); the agent restarts on it, resuming the same conversation: now when
+ * idle, after its turn when one is running (never cut off). Nothing running: the next start reads it.
+ */
+export function applyModelChange(
+  chatId: string,
+  model: string,
+  busy: boolean
+): 'restarted' | 'after-turn' | 'next-start' {
+  const s = sessionOfChat(chatId)
+  const owned = !!s?.owner && !s.owner.isDestroyed()
+  const restartNow = !!s && !busy
+  agentLog('model-change', (s?.id ?? chatId).slice(0, 8), `chat=${chatId} model=${model || 'default'} busy=${busy}`)
+  // The window restarts its own agent (`restart`), as pickModel does; it re-reads the model either way.
+  broadcastToWindows('chat:model-changed', { chatId, model, restart: owned && restartNow })
+  if (!s) return 'next-start'
+  if (busy) {
+    s.modelAfterTurn = true
+    return 'after-turn'
+  }
+  if (!owned) stopAgent(s.id, 'model changed')
+  return 'restarted'
+}
+
+/** The restart a mid-run model change waited for. */
+function modelAtTurnEnd(id: string): void {
+  const s = sessions.get(id)
+  if (!s) return
+  s.modelAfterTurn = undefined
+  setTimeout(() => {
+    const now = sessions.get(id)
+    if (!now || now.killed) return
+    if (now.inTurn) {
+      now.modelAfterTurn = true
+      return
+    }
+    agentLog('model-change', id, `chat=${now.chatId ?? '-'} at=turn-end`)
+    if (now.owner && !now.owner.isDestroyed())
+      broadcastToWindows('chat:model-changed', { chatId: now.chatId, model: null, restart: true })
+    else stopAgent(id, 'model changed at the end of its turn')
+  }, 600)
 }
 
 /** When each chat last tried its own account again after a refusal: once in ten minutes. */

@@ -7790,6 +7790,18 @@ export const EasyChat = memo(function EasyChat({
     }
     applyRespawn()
   }
+  // The Conductor set this chat's model (conductor_set_model): the same as a pick here.
+  // Main says when to restart: now when idle, after the turn when one was running.
+  useEffect(() => {
+    return window.cove.onChatModelChanged?.((p) => {
+      if (p.chatId !== chatId) return
+      if (p.model !== null) {
+        chatModelRef.current = p.model
+        setChatModel(p.model)
+      }
+      if (p.restart) applyRespawnRef.current()
+    })
+  }, [chatId])
   const pickMode = (value: PermissionMode): void => {
     if (value !== permissionMode) setPermissionMode(value)
     applyRespawn()
