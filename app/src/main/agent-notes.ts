@@ -25,7 +25,7 @@ import {
 } from '../shared/agent-notes'
 
 export interface LeanDeps {
-  kvGet: (k: string) => string | null
+  kvGet: (k: string) => string | null | undefined
   kvSet: (k: string, v: string) => void
   /** Says the notice to the project's Main; resolves false when it did not reach it. */
   tellMain: (workspaceId: string, text: string) => Promise<boolean>
@@ -34,7 +34,7 @@ export interface LeanDeps {
   sharedProbe?: (file: string) => boolean
 }
 
-export function leanNotesOn(kvGet: (k: string) => string | null): boolean {
+export function leanNotesOn(kvGet: (k: string) => string | null | undefined): boolean {
   try {
     return kvGet(LEAN_NOTES_KEY) !== '0'
   } catch {
