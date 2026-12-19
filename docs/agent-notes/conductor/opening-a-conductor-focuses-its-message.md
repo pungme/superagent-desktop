@@ -1,0 +1,3 @@
+# Conductor (experimental, 2.1.3-beta.47): Opening a Conductor focuses its message box
+
+- **Opening a Conductor focuses its message box** (2026-12-01): EasyChat focuses Main's composer when Main becomes the chat on screen with no agent open over it (sidebar click, switching projects' Conductors, back from an opened agent, closing Settings) and on `cove:conductor-opened` from `openConductor` (already on screen). Never on a re-render or a notice, and never from a field in use, an open dialog or menu (`mayTakeFocus` in `lib/composer-autofocus.ts`). e2e `conductor-focus.spec.ts`; real data `conductor-focus-real.spec.ts` (COVE_PERF_DATA, FOCUS_SHOTS).

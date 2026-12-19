@@ -163,6 +163,7 @@ import {
 import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from './util'
 import { createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
+import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
 import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
 import {
@@ -1432,6 +1433,38 @@ function keepRunCost(chatId: string, since: number): number | null {
   return runCostFrom(rows, since)
 }
 
+/** Per project: when the instruction files were last looked at (shared/agent-notes.ts). */
+const leanLooked = new Map<string, number>()
+const LEAN_EVERY_MS = 10 * 60_000
+
+/** Keeps the project's CLAUDE.md / AGENTS.md lean: at most one look per project every 10 minutes. */
+async function leanNotesPass(workspaceId: string): Promise<void> {
+  const now = Date.now()
+  if (now - (leanLooked.get(workspaceId) ?? 0) < LEAN_EVERY_MS) return
+  leanLooked.set(workspaceId, now)
+  const root = getWorkspace(workspaceId)?.path
+  if (!root) return
+  try {
+    const { checkLeanNotes } = await import('./agent-notes')
+    const did = await checkLeanNotes(workspaceId, root, {
+      kvGet,
+      kvSet,
+      tellMain: async (ws, text) => {
+        const main = getConductor(getDb(), ws)?.chatId
+        if (!main) return false
+        const { askFromDot } = await import('./companion/rpc')
+        return (await askFromDot(main, text, [], 'superagent')).ok
+      }
+    })
+    if (did) {
+      const { agentLog } = await import('./agent-log')
+      agentLog('lean-notes', workspaceId.slice(0, 8), did)
+    }
+  } catch {
+    // a help, never a blocker
+  }
+}
+
 /** A keep-going agent passed the cost line: Main asks the person, once per run. */
 async function askKeepCost(chatId: string, spent: number): Promise<void> {
   const db = getDb()
@@ -2446,7 +2479,10 @@ function startWatcher(send: (chatId: string, text: string) => Promise<{ ok: bool
         .then(({ agentLog }) => agentLog('conductor-stale', ws.slice(0, 8), what))
         .catch(() => undefined)
     },
-    tidy: async (workspaceId) => (await tidyProject(workspaceId, { personAsked: false })).line,
+    tidy: async (workspaceId) => {
+      void leanNotesPass(workspaceId)
+      return (await tidyProject(workspaceId, { personAsked: false })).line
+    },
     readyChecks: (workspaceId) => readyCheckSweep(workspaceId),
     send,
     // A pause this long between two ticks (they run every 30 s) means the Mac slept.
@@ -7849,6 +7885,11 @@ export function registerConductorIpc(): void {
   ipcMain.handle('conductor:auto-allow-set', (_e, ws: unknown, on: unknown, keep: unknown) =>
     setAutoAllow(String(ws), on === true, typeof keep === 'boolean' ? keep : undefined)
   )
+  ipcMain.handle('conductor:lean-notes-get', () => kvGet(LEAN_NOTES_KEY) !== '0')
+  ipcMain.handle('conductor:lean-notes-set', (_e, on: unknown) => {
+    kvSet(LEAN_NOTES_KEY, on === false ? '0' : '1')
+    return kvGet(LEAN_NOTES_KEY) !== '0'
+  })
   ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
   ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
     kvSet(SELF_ANSWER_KEY, on === false ? '0' : '1')

@@ -37,6 +37,9 @@ const OWNED = [
   'agentTitle.',
   // Whether the Conductor may answer low-risk asks itself (main/self-answer-setting.ts).
   'conductor.selfAnswer',
+  // Whether the Conductor keeps CLAUDE.md / AGENTS.md lean, and which files it handed over (shared/agent-notes.ts).
+  'conductor.leanNotes',
+  'agentNotes.',
   // Which Conductors keep Auto-allow on across a restart (main/auto-allow.ts).
   'conductor.autoAllowKeep',
   // What each Conductor agent waits on (main/conductor-waits.ts). The window's copy was written

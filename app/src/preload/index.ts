@@ -1847,6 +1847,8 @@ export interface CoveApi {
   ) => Promise<import('../shared/conductor-rules').ConductorRule[]>
   /** Settings → Conductor: may it answer low-risk asks from the person's saved decisions (default on). */
   conductorSelfAnswerGet: () => Promise<boolean>
+  conductorLeanNotesGet: () => Promise<boolean>
+  conductorLeanNotesSet: (on: boolean) => Promise<boolean>
   /** Auto-allow agents' permission prompts for one Conductor (shared/auto-allow.ts). */
   conductorAutoAllowGet: (workspaceId: string) => Promise<{ on: boolean; keep: boolean }>
   conductorAutoAllowSet: (
@@ -2987,6 +2989,8 @@ const cove: CoveApi = {
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
   conductorSelfAnswerGet: () => ipcRenderer.invoke('conductor:self-answer-get'),
+  conductorLeanNotesGet: () => ipcRenderer.invoke('conductor:lean-notes-get'),
+  conductorLeanNotesSet: (on) => ipcRenderer.invoke('conductor:lean-notes-set', on),
   conductorAutoAllowGet: (ws) => ipcRenderer.invoke('conductor:auto-allow-get', ws),
   conductorAutoAllowSet: (ws, on, keep) =>
     ipcRenderer.invoke('conductor:auto-allow-set', ws, on, keep),

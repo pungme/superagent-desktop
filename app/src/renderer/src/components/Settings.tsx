@@ -1489,6 +1489,32 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
   )
 }
 
+/** The Conductor splits a project's CLAUDE.md / AGENTS.md when it grows past ~40 KB (shared/agent-notes.ts). */
+function ConductorLeanNotesSetting(): React.JSX.Element {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    void window.cove.conductorLeanNotesGet?.().then(setOn)
+  }, [])
+  if (on === null) return <></>
+  return (
+    <>
+      <GroupLabel>Tokens</GroupLabel>
+      <Row
+        title="Keep instruction files lean"
+        desc="When a project's CLAUDE.md or AGENTS.md grows past 40 KB, the Conductor has an agent split it into a short index plus topic files, word for word. Agents send that file with every request, so this saves tokens on every step. Files your colleagues also edit are asked about first."
+      >
+        <Toggle
+          checked={on}
+          onChange={(v) => {
+            setOn(v)
+            void window.cove.conductorLeanNotesSet(v)
+          }}
+        />
+      </Row>
+    </>
+  )
+}
+
 /** Auto-allow agents' permission requests, one switch per Conductor (AutoAllow.tsx). */
 function ConductorAutoAllowSettings(): React.JSX.Element {
   const [list, setList] = useState<{ workspaceId: string; name: string }[] | null>(null)
@@ -3089,6 +3115,7 @@ export function Settings({
               <ConductorRules activeWorkspaceId={skillsProject?.id} onOpen={onClose} />
               <div className="cset-bottom">
                 <ConductorSelfAnswerSetting />
+                <ConductorLeanNotesSetting />
                 <AgentFence />
                 <ConductorAutoAllowSettings />
                 <AgentFence end />
