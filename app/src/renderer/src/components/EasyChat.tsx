@@ -4829,16 +4829,6 @@ export const EasyChat = memo(function EasyChat({
             const isApiError = msg?.isApiErrorMessage === true
             const friendlyApi = isApiError ? friendlyFailure(wholeText) : null
             if (friendlyApi === NO_INTERNET_NOTE) retryWhenOnline(submitRef)
-            if (!isApiError && wholeText.trim()) {
-              // First non-empty line of the reply — the "what finished" for the
-              // done notification.
-              const line =
-                wholeText
-                  .trim()
-                  .split('\n')
-                  .find((l) => l.trim()) ?? ''
-              window.cove.chatLastReply(workspaceId, line.replace(/[#*_`>]/g, '').trim())
-            }
             setItems((prev) => [
               ...prev,
               {
@@ -5116,16 +5106,6 @@ export const EasyChat = memo(function EasyChat({
                 : it
             )
           )
-          // Capture the streamed reply for the done notification. This was ONLY
-          // done in the non-streaming branch above, so a normal (streamed) reply
-          // never updated it — the notification then quoted whatever last came
-          // through un-streamed (often an API/limit error), never the real reply.
-          const isApiError = (msg?.isApiErrorMessage as boolean) === true
-          const text = streamTextRef.current.trim()
-          if (text && !isApiError) {
-            const line = text.split('\n').find((l) => l.trim()) ?? ''
-            if (line) window.cove.chatLastReply(workspaceId, line.replace(/[#*_`>]/g, '').trim())
-          }
         }
         return
       }

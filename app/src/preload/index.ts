@@ -551,7 +551,6 @@ export interface CoveApi {
   /** Copy dropped files/folders into a project directory; returns created paths. */
   filesImport: (destDir: string, sources: string[]) => Promise<string[]>
   /** Tail of the latest assistant reply, for the done-notification body. */
-  chatLastReply: (workspaceId: string, excerpt: string) => void
   /** Append to the activity log (dashboard). */
   eventsRecord: (kind: string, workspaceId?: string, n?: number) => void
   /** Durable localStorage mirror (SQLite) — see kv handlers in store.ts. */
@@ -2371,8 +2370,6 @@ const cove: CoveApi = {
     subscribe('desk:menu-action', (p) => cb(p as { action: string; paths: string[] })),
   setNotifyPrefs: (prefs) => ipcRenderer.send('notify:prefs', prefs),
   filesImport: (destDir, sources) => ipcRenderer.invoke('files:import', destDir, sources),
-  chatLastReply: (workspaceId, excerpt) =>
-    ipcRenderer.send('chat:last-reply', workspaceId, excerpt),
   eventsRecord: (kind, workspaceId, n) => ipcRenderer.send('events:record', kind, workspaceId, n),
   kvAll: () => ipcRenderer.invoke('kv:all'),
   kvSet: (key, value) => ipcRenderer.send('kv:set', key, value),

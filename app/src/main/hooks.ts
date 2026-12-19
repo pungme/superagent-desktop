@@ -18,8 +18,10 @@ import {
   getChatIdBySession,
   getChatProvider,
   inActiveSpace,
-  recordEvent
+  recordEvent,
+  tailChatEvents
 } from './store'
+import { doneLine } from '../shared/done-line'
 import { copyBeforeWrite } from './copy-on-write'
 import { ASK_TIMEOUT_MS } from './browser-ask'
 import { simulatorBeforeShell } from './sim-guard'
@@ -64,10 +66,6 @@ export type WorkspaceStatus = 'idle' | 'working' | 'needs-you'
 // here on startup and on change — banners pop over whatever the user is doing,
 // so "the agent is done" must be optional; "needs you" defaults on but can go too.
 export const notifyPrefs = { done: true, needsYou: true }
-
-// The tail of each chat's last assistant reply, per workspace — pushed by the
-// renderer so the "done" banner can say WHAT finished, not just where.
-const lastReplies = new Map<string, string>()
 
 const EVENT_STATUS: Record<string, WorkspaceStatus> = {
   UserPromptSubmit: 'working',
@@ -655,6 +653,21 @@ function agentNameFor(sessionId: string | undefined): string {
 }
 
 /**
+ * The line a "done" notification shows, from the finishing chat's own log
+ * (shared/done-line.ts). Never another chat's: the old per-project line came
+ * from whichever chat was open on the Mac, so background agents sent it too.
+ */
+function stopLine(sessionId: string | undefined): string | undefined {
+  if (!sessionId) return undefined
+  try {
+    const chatId = getChatIdBySession(sessionId) ?? (getChat(sessionId) ? sessionId : undefined)
+    return chatId ? doneLine(tailChatEvents(chatId, 60)) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * Report one agent lifecycle beat: the workspace's status badge, the companion's
  * event feed, and the desktop notifications for "needs you" and "is done".
  *
@@ -682,7 +695,7 @@ export function reportAgentLifecycle(
       event === 'Notification' && typeof body.message === 'string'
         ? body.message
         : event === 'Stop'
-          ? lastReplies.get(workspaceId)
+          ? stopLine(sessionId)
           : undefined
   })
 
@@ -725,7 +738,7 @@ export function reportAgentLifecycle(
       // Chats name themselves after what they turned out to be about, so the
       // title is the closest thing we have to "what was it about".
       const about = sessionId ? getChatTitleBySession(sessionId) : undefined
-      const reply = lastReplies.get(workspaceId)
+      const reply = stopLine(sessionId)
       const agent = agentNameFor(sessionId)
       const n = new Notification({
         title: name ? `${agent} is done — ${name}` : `Superagent — ${agent} is done`,
@@ -1078,11 +1091,6 @@ export function uninstallHooks(): void {
 export function registerHookIpc(): void {
   // Module scope must stay Electron-free (tests import this file): IPC wiring
   // belongs here, at registration time.
-  ipcMain.on('chat:last-reply', (_e, workspaceId: string, excerpt: string) => {
-    if (typeof workspaceId === 'string' && typeof excerpt === 'string') {
-      lastReplies.set(workspaceId, excerpt.slice(0, 180))
-    }
-  })
   ipcMain.on('notify:prefs', (_e, prefs: { done?: boolean; needsYou?: boolean }) => {
     if (typeof prefs.done === 'boolean') notifyPrefs.done = prefs.done
     if (typeof prefs.needsYou === 'boolean') notifyPrefs.needsYou = prefs.needsYou
