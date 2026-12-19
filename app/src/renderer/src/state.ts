@@ -2424,6 +2424,6 @@ useStore.subscribe((st, prev) => {
 
 // The Conductor set the app's default model (conductor_set_model, scope app): the default every
 // chat that never picked one runs on, kept where the window keeps it.
-window.cove?.onDefaultModelChanged?.((m) => {
+if (typeof window !== "undefined") window.cove?.onDefaultModelChanged?.((m) => {
   if (useStore.getState().model !== m) useStore.getState().setModel(m)
 })
