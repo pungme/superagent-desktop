@@ -993,6 +993,11 @@ The audit is `.superagent/token-audit/REPORT.md` (section 3); the measurements a
   −$340, workers −$387 against 5m, sub-agents −$239: ~$967 a week (13%) at the API-key mix, $281 (4%) at last week's.
   Checked on CLI 2.1.352 (`ephemeral_1h_input_tokens` for both). Cache writes are the biggest cost line ($3.5k of $7.3k a
   week), so look at misses first: `misses.py` / `warm.py` say why each one happened.
+- **Round 3** (2026-12-18, "keep finding more area to save"; `.superagent/token-savings/round3/MEASUREMENTS.md`): measured, nothing
+  built, since no candidate left is free of a quality question. Biggest: oversized CLAUDE.md files in agents' context (~$200/week:
+  wepush-backend $112, this file $71; the CLI already shows agents only its first ~1,166 lines), the agents list in the state block
+  (~$57 if unchanged lines were shortened on every message; $13 if only on notices; kept whole on purpose), quiet heartbeats (~$110,
+  mostly before 2.1.32). Re-measure misses and heartbeats after a week on 2.1.33 before trying more.
 - Tests: `shared/cache-ttl.test.ts`, `shared/model-fallback.test.ts`, `main/agent-model-hold.test.ts`, `shared/conductor-watch.test.ts`,
   `main/conductor-watches.test.ts`, `shared/spawn-model.test.ts`, `shared/keep-until-done.test.ts`, `main/keep-until-done.test.ts`.
 
