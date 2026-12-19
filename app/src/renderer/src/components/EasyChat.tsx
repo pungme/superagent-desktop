@@ -134,6 +134,7 @@ import {
 } from '../../../shared/agent-provider'
 import { bgLabel } from '../lib/bg-label'
 import { routedImages, withoutImagePaths } from '../../../shared/routed-images'
+import { parseHandover } from '../../../shared/project-handover'
 import {
   AgentName,
   ReceiptPictures,
@@ -1135,6 +1136,9 @@ function toolLabel(name: string): { icon: string; verb: string } {
     Task: { icon: '🤖', verb: 'Sub-agent' },
     ToolSearch: { icon: '🧰', verb: 'Finding tools' }
   }
+  // One Conductor handing the person's message to another project's (shared/project-handover.ts).
+  if (/^mcp__[a-z0-9-]+__conductor_hand_to_project$/.test(name))
+    return { icon: '↪', verb: 'Handed to another project' }
   // The Conductor's rules (shared/conductor-rules.ts): what it did, in words.
   const rule = name.match(/^mcp__[a-z0-9-]+__conductor_rules_(list|add|update|remove)$/)
   if (rule)
@@ -2390,6 +2394,8 @@ const MessageRow = memo(function MessageRow({
     [isAssistant, msg.text]
   )
   const at = msg.streaming ? null : msgAt(msg)
+  // The person's message another project's Conductor handed here (shared/project-handover.ts).
+  const handover = !isAssistant && msg.role === 'user' ? parseHandover(msg.text) : null
   // Whether anything hangs under the bubble (see .easy-msg-meta) that the gap
   // to the next row has to make room for.
   const hasMeta = (at !== null && showTime) || (isAssistant && !msg.streaming && !!msg.tokens)
@@ -2427,6 +2433,18 @@ const MessageRow = memo(function MessageRow({
             {msg.replyTo.text.replace(/\s+/g, ' ').trim().slice(0, 120)}
           </span>
         </div>
+      )}
+      {handover && (
+        <span
+          className="easy-from-conductor-label easy-handover-label"
+          title={`Your message, handed over from the ${handover.from} Conductor`}
+          data-testid="handover-label"
+        >
+          <span className="easy-from-conductor-mark" aria-hidden="true">
+            ↪
+          </span>
+          From the {handover.from} Conductor
+        </span>
       )}
       {msg.via === 'conductor' && !isAssistant && (
         <span className="easy-from-conductor-label" title="The Conductor sent this to the agent; you did not type it">
@@ -2508,7 +2526,7 @@ const MessageRow = memo(function MessageRow({
             </span>
           ) : (
             msg.role === 'user' ? (
-              <UserText text={loopSplit?.main ?? msg.text} workspaceId={workspaceId ?? ''} />
+              <UserText text={handover?.body ?? loopSplit?.main ?? msg.text} workspaceId={workspaceId ?? ''} />
             ) : (
               <PastedText text={loopSplit?.main ?? msg.text} />
             )

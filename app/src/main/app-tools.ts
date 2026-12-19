@@ -7,7 +7,7 @@ import { allProjects } from './dot-projects'
 import { broadcastToWindows } from './util'
 import { findProject } from '../shared/find-project'
 import { rankChats, searchWords, type FindableChat } from '../shared/find-chat'
-import { requestApproval } from './hooks'
+import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   addCalendarEvent,
   addCard,
@@ -209,7 +209,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
     'app_new_chat',
     {
       description:
-        'Start a new conversation in a project (or in "Computer" for one that belongs to no project) and show it. With `message`, that is sent as its first message, so its own agent starts on it: use this to hand a job to a project ("start a chat in wepush to run the e2e tests"). Sending a message asks the user first.',
+        'Start a new conversation in a project (or in "Computer" for one that belongs to no project) and show it. With `message`, that is sent as its first message, so its own agent starts on it: use this to hand a job to a project ("start a chat in wepush to run the e2e tests"). Sending a message asks the user first. A Conductor passing the person\'s message on to another project uses conductor_hand_to_project instead (that project\'s Conductor, no card).',
       inputSchema: {
         project: z.string().min(1).max(200),
         message: z.string().max(8000).optional()
@@ -226,8 +226,10 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
         )
       if (revealSpaceOf(match.id)) spacesChanged()
       const text = message?.trim()
-      if (text && !(await mayMessage(`a new chat in ${match.name}`, text)))
-        return said('The user did not allow that message. Do not send it another way.', true)
+      if (text) {
+        const o = await mayMessage(`a new chat in ${match.name}`, text)
+        if (o !== 'yes') return notAllowed(o, `new chat in ${match.name}`)
+      }
       const wsId =
         match.id === DESKTOP_WORKSPACE_ID ? ensureDesktopWorkspace().workspaceId : match.id
       if (!getWorkspace(wsId)) return said('That project is gone.', true)
@@ -248,14 +250,22 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
   )
 
   /** A message to another conversation's agent is the user speaking: they are asked. */
-  const mayMessage = (where: string, text: string): Promise<boolean> =>
-    requestApproval(
+  const mayMessage = (where: string, text: string): Promise<'yes' | 'no' | 'expired'> =>
+    requestApprovalOutcome(
       ctx.workspaceId,
       ctx.sessionId,
       'mcp__cove-browser__app_send_message',
       `Send to ${where}:\n${text.slice(0, 600)}`,
       'permission'
     )
+  /** What the tool says when the card was not a yes. */
+  const notAllowed = (o: 'no' | 'expired', kind: string): Result =>
+    o === 'expired'
+      ? said(
+          `Nobody answered the card in 4 minutes, so nothing was sent and the card is gone. Tell the person in one line that the ${kind} waits for their OK, and try again once they say yes. A message about another project's work goes to its Conductor with conductor_hand_to_project instead, which needs no card.`,
+          true
+        )
+      : said('The user did not allow that message. Do not send it another way.', true)
 
   server.registerTool(
     'app_send_message',
@@ -268,8 +278,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       const chat = getChat(chatId)
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId) return said('That is this conversation: just answer here.', true)
-      if (!(await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim())))
-        return said('The user did not allow that message. Do not send it another way.', true)
+      const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim())
+      if (o !== 'yes') return notAllowed(o, `message to "${chat.title ?? 'New chat'}"`)
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, text.trim())
       return sent.ok

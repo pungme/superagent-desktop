@@ -225,6 +225,37 @@ export function requestApproval(
   onLoginRest?: (rest: boolean) => void,
   cli = false
 ): Promise<boolean> {
+  return requestApprovalOutcome(workspaceId, sessionId, toolName, preview, kind, onLoginRest, cli).then(
+    (o) => o === 'yes'
+  )
+}
+
+/**
+ * How long a card raised INSIDE one of our own tool calls may wait. Claude Code aborts a tool call
+ * that sends nothing for 300 s ("sent no response or progress for 300s"), and sends no progress
+ * token to keep it alive: a 580 s wait there was a silent hang that ended in a timeout the agent
+ * could only guess at (2026-12-19, app_new_chat from a Conductor). The card goes before that, and
+ * the tool says nobody answered (`requestApprovalOutcome` 'expired').
+ */
+export const TOOL_WAIT_MS = 240_000
+
+/** Whether a card is raised from inside one of Superagent's own MCP tool calls. */
+export function insideToolCall(toolName: string, kind: ApprovalKind, cli: boolean): boolean {
+  if (cli) return false // Claude Code's own permission prompt: the hook waits, not a tool call
+  if (kind === 'handoff' || kind === 'login') return true
+  return kind === 'permission' && toolName.startsWith('mcp__cove-browser__')
+}
+
+/** The card's answer: yes, no, or nobody answered in time ('expired'). */
+export function requestApprovalOutcome(
+  workspaceId: string,
+  sessionId: string,
+  toolName: string,
+  preview: string,
+  kind: ApprovalKind = 'guardrail',
+  onLoginRest?: (rest: boolean) => void,
+  cli = false
+): Promise<'yes' | 'no' | 'expired'> {
   // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
   // has Auto-allow on: yes at once, no card, one quiet line in Main's chat (shared/auto-allow.ts).
   if (
@@ -239,7 +270,7 @@ export function requestApproval(
       login: false
     })
   )
-    return Promise.resolve(true)
+    return Promise.resolve('yes')
   // A card is about to be shown: keep one line of why, so "it still asks me" can be counted
   // (agents.log, event approval-card; the Auto-allow gaps log their own, auto-allow-held).
   if (kind === 'guardrail' || kind === 'permission')
@@ -252,23 +283,25 @@ export function requestApproval(
         )
       )
       .catch(() => undefined)
-  return new Promise((resolve) => {
+  return new Promise<'yes' | 'no' | 'expired'>((settle) => {
+    const resolve = (yes: boolean): void => settle(yes ? 'yes' : 'no')
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
     const requestId = `gate-${++gateSeq}`
     // A person asked to act (answer a prompt, solve a check) gets the long wait.
     // Moving to the user's browser is a convenience: unanswered, it stays put.
-    const timeoutMs =
+    const base =
       kind === 'guardrail'
         ? GATE_TIMEOUT_MS
         : kind === 'browser'
           ? ASK_TIMEOUT_MS
           : PERMISSION_TIMEOUT_MS
+    const timeoutMs = insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base
     const timer = setTimeout(() => {
       pendingGates.delete(requestId)
       broadcastToWindows('guardrail:resolved', { requestId })
       hookBus.emit('approval-end', { requestId, outcome: 'expired', by: 'desktop' })
-      resolve(false)
+      settle('expired')
     }, timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
     pendingGates.set(requestId, {

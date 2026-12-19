@@ -125,3 +125,31 @@ it("a saved login's ask is answered at the Mac only: the phone can neither allow
   expect(resolveGate(id, true, false, 'desktop')).toBe(true)
   expect(await pending).toBe('once')
 })
+
+it('a card raised inside one of our tool calls gives up before the CLI aborts the call (300 s) and says it expired', async () => {
+  vi.useFakeTimers()
+  try {
+    const { requestApprovalOutcome, TOOL_WAIT_MS, insideToolCall } = await import('./hooks')
+    expect(TOOL_WAIT_MS).toBeLessThan(300_000)
+    expect(insideToolCall('mcp__cove-browser__app_send_message', 'permission', false)).toBe(true)
+    expect(insideToolCall('browser', 'handoff', false)).toBe(true)
+    // Claude Code's own permission prompt and other agents' asks keep the long wait.
+    expect(insideToolCall('Bash', 'permission', true)).toBe(false)
+    expect(insideToolCall('shell', 'permission', false)).toBe(false)
+    const pending = requestApprovalOutcome('ws', 'chat-1', 'mcp__cove-browser__app_send_message', 'Send', 'permission')
+    await vi.advanceTimersByTimeAsync(TOOL_WAIT_MS - 1000)
+    let done: string | null = null
+    void pending.then((o) => (done = o))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBeNull()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(await pending).toBe('expired')
+    // A plain no stays a no.
+    const no = requestApprovalOutcome('ws', 'chat-1', 'mcp__cove-browser__app_send_message', 'Send', 'permission')
+    const [, payload] = vi.mocked(broadcastToWindows).mock.calls.at(-1)!
+    resolveGate((payload as { requestId: string }).requestId, false, false, 'desktop')
+    expect(await no).toBe('no')
+  } finally {
+    vi.useRealTimers()
+  }
+})

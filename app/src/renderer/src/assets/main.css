@@ -2968,6 +2968,19 @@ html:not(.platform-win):not(.platform-linux)
   font-size: 9px;
   line-height: 1;
 }
+/* The person's own message, handed over from another project's Conductor: their bubble, a quiet
+   line on top in the bubble's own colour (shared/project-handover.ts). */
+.easy-user .easy-handover-label {
+  color: inherit;
+  opacity: 0.62;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 11px;
+}
+.easy-handover-label .easy-from-conductor-mark {
+  font-size: 11px;
+}
 
 .easy-assistant {
   align-self: flex-start;

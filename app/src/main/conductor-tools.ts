@@ -376,6 +376,9 @@ import { describeCond, parseTime, promiseReminderDue, waitsOnLoad, type WatchCon
 import { sleepingHint } from '../shared/agent-sleep'
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { loadRouted } from './routed-images'
+import { allProjects } from './dot-projects'
+import { findProject } from '../shared/find-project'
+import { handoverAllowed, handoverText } from '../shared/project-handover'
 import { screenText } from './screen-text'
 import { isPastedImagePath, routedImages } from '../shared/routed-images'
 import { leakLines, type Held, type LeftoverKind } from '../shared/agent-leftovers'
@@ -5132,8 +5135,18 @@ export function conductorTurnPrefix(chatId: string, message = ''): string {
   } catch {
     // groups are a help, never a blocker
   }
+  let otherConductors: string[] = []
+  try {
+    otherConductors = allProjects()
+      .filter((p) => p.id !== info.workspaceId && getConductor(getDb(), p.id))
+      .map((p) => p.name)
+      .slice(0, 30)
+  } catch {
+    // a help, never a blocker
+  }
   const { text, sent } = buildStateBlock({
     manifest,
+    otherConductors,
     groups: groupLines,
     load,
     git,
@@ -5959,6 +5972,77 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       // A check agent started on Sonnet that is now asked for a change goes back to the usual model.
       liftCheckModelFor(s.chatId, rawText)
       return sendRouted(s, rawText, images, sendNow)
+    }
+  )
+
+  server.registerTool(
+    'conductor_hand_to_project',
+    {
+      description:
+        "Hand the person's message to ANOTHER project's Conductor, when what they wrote is about that project (its site, its app, its code) and not this one. It lands in that project's Main chat as the person's own words, marked as handed over from this Conductor, with their pictures attached, and that Conductor takes it from there. Returns at once; no card is shown to the person. Then tell the person in one line, e.g. \"Sent to opencrew's Conductor.\", and do nothing more with it here. Only for the person's own recent message: pass their words as they wrote them (you may add one short line of context you found); never your own task.",
+      inputSchema: {
+        project: z.string().min(1).max(200).describe('The other project, as named (part of a name is enough)'),
+        text: z.string().min(1).max(8000).describe("The person's message, in their words"),
+        images: z
+          .array(z.string().max(1000))
+          .max(6)
+          .optional()
+          .describe(
+            "Absolute paths of the person's pictures from their message (the paths in its [The user attached …] note). They arrive as real pictures; do not also write the paths in the text."
+          )
+      }
+    },
+    async ({ project, text, images }) => {
+      const projects = allProjects()
+      const { match, candidates } = findProject(projects, project)
+      if (!match)
+        return said(
+          candidates.length
+            ? `More than one project fits "${project}": ${candidates.map((p) => p.name).join(', ')}. Ask the person which (one ask block).`
+            : `No project is called "${project}". The projects are: ${projects.map((p) => p.name).join(', ') || 'none'}.`,
+          true
+        )
+      if (match.id === ws) return said('That is this project: work on it here.', true)
+      const target = getConductor(getDb(), match.id)
+      if (!target)
+        return said(
+          `${match.name} has no Conductor, so there is nobody there to hand it to. Tell the person in one line, and offer to start a chat in ${match.name} with app_new_chat.`,
+          true
+        )
+      const gate = handoverAllowed(personMessages(ctx.chatId!))
+      if (!gate.ok) return said(gate.why, true)
+      const asked = images ?? []
+      // Only the person's own pictures (the paste / phone upload folder) travel without a card.
+      const theirs = asked.filter((p) => isPastedImagePath(p.trim()))
+      const refused = asked.filter((p) => !isPastedImagePath(p.trim()))
+      const load = await loadRouted(text, theirs)
+      const fromName = getWorkspace(ws)?.name ?? 'other'
+      const body = handoverText(fromName, load.text)
+      const { askFromDot, sendFromCard } = await import('./companion/rpc')
+      const sending = load.images.length
+        ? sendFromCard(target.chatId, body, load.images)
+        : askFromDot(target.chatId, body)
+      // Starting a sleeping Main can take a while; the person hears back at once either way.
+      const r = await Promise.race([
+        sending,
+        new Promise<'slow'>((res) => setTimeout(() => res('slow'), 15_000).unref?.())
+      ])
+      if (r !== 'slow' && !r.ok) return said(`Not handed over: ${r.error}`, true)
+      void import('./agent-log')
+        .then(({ agentLog }) =>
+          agentLog('handover', ctx.chatId!.slice(0, 8), `to=${match.name} images=${load.images.length}`)
+        )
+        .catch(() => undefined)
+      broadcastToWindows('conductor:changed', { workspaceId: match.id })
+      const pics = load.images.length
+        ? ` with ${load.images.length === 1 ? 'the picture' : `${load.images.length} pictures`}`
+        : ''
+      const notAttached = [...load.missing, ...refused]
+      return said(
+        `Handed to ${match.name}'s Conductor${pics}${r === 'slow' ? ' (it is starting up)' : ''}.` +
+          (notAttached.length ? ` Not attached: ${notAttached.join(', ')}.` : '') +
+          ` Tell the person in one line: "Sent to ${match.name}'s Conductor." Do not work on it here.`
+      )
     }
   )
 

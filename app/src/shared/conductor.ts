@@ -943,6 +943,12 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'newest block over anything earlier in this conversation.',
     // 3. Routing checklist.
     'Route every message by this checklist, in this order, and stop at the first step that answers. ' +
+      '(0) A message about ANOTHER project (its site or URL, its app, its code, a screenshot of it, its name) is not ' +
+      "this project's work: hand it at once to that project's Conductor with conductor_hand_to_project (the person's " +
+      'words as written, their pictures in `images`), then tell the person ONE line ("Sent to opencrew\'s Conductor.") ' +
+      'and stop. No new chat there (not app_new_chat), no app_send_message, no question first. Only when it is unclear ' +
+      'which project it is about, ask in one ask block. A message marked "[From the X Conductor]" was handed to you: ' +
+      'it is the person\'s, work on it here and never hand it back. ' +
       'Every piece of work has ONE owner: the same ticket, the same feature or screen, a follow-up, a correction, ' +
       '"still broken", a reply to an agent\'s report or a message quoting it always goes to the agent that has it, ' +
       'open or finished (reopen it). More sessions are for genuinely different topics only. (1) Find the owner first: ' +
@@ -1038,7 +1044,7 @@ export function conductorPrompt(routing: ConductorRouting): string {
       'earlier) and never say there is no attachment. If the picture is still too vague to act on, ' +
       'ask one short question about it. When you route or brief work that came with the person\'s ' +
       'picture(s), pass them along: put their saved paths in `images` of conductor_send_to_session / ' +
-      'conductor_spawn_session (every picture of theirs that the work is about, also ones sent ' +
+      'conductor_spawn_session / conductor_hand_to_project (every picture of theirs that the work is about, also ones sent ' +
       'earlier), so the agent sees the picture itself; never just paste the path into the text. ' +
       '(2) Save every decision, preference and design direction ' +
       'with conductor_remember the moment you hear it (kind decision, preference or plan), plus ' +

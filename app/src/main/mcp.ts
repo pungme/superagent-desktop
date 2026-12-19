@@ -91,7 +91,7 @@ import { gitBranch } from './files'
 import { cutRepo } from './chat-copy'
 import { isRepoSet, linkedRepos, setMembers } from './repo-set'
 import { pushOpenFile } from './companion'
-import { requestApproval } from './hooks'
+import { requestApproval, requestApprovalOutcome } from './hooks'
 import {
   decideBrowserUse,
   lastUserMessage,
@@ -1192,7 +1192,7 @@ function buildServer(
       const external = externalBrowserForPane(pane)
       // Their real browser: bring it forward so the thing to solve is right there.
       if (external) void showBrowserWindow(external, pane)
-      const done = await requestApproval(
+      const done = await requestApprovalOutcome(
         workspaceIdFromPane(PANE_ID),
         CHAT_ID ?? PANE_ID,
         external ? browserName(external) : 'browser',
@@ -1203,9 +1203,12 @@ function buildServer(
         content: [
           {
             type: 'text',
-            text: done
-              ? 'The user says it’s done. Take a screenshot to confirm, then continue.'
-              : 'The user skipped it. Don’t retry the same step; tell them what you couldn’t finish.'
+            text:
+              done === 'yes'
+                ? 'The user says it’s done. Take a screenshot to confirm, then continue.'
+                : done === 'expired'
+                  ? 'Nobody answered in 4 minutes. Tell the user in one line what is waiting for them in the browser; call browser_ask_user again when they say they are there.'
+                  : 'The user skipped it. Don’t retry the same step; tell them what you couldn’t finish.'
           }
         ]
       }
