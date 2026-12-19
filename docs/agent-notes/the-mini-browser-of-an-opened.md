@@ -17,6 +17,13 @@ only when docked (`inDock`).
   focused (an attached view can bring the app forward); out of front only the address and title.
   `COVE_E2E_PEEK=1` (unpackaged only) takes pictures in a quiet run. Every 1.5 s while the agent touched
   the page in the last 8 s, 5 s otherwise, nothing while folded or the window is hidden.
+- **Never detach a pane's debugger in the middle of a picture** (2026-12-19, "sometimes this happens": the big
+  browser showed Google's sign-in as a 248px thumbnail in its top-left corner, the rest white). The clipped capture
+  works by emulating the thumbnail on the live page for a moment; a debugger detach in that moment leaves it on until
+  the page reloads (a resize does not heal it; a capture without a clip or a navigation is safe). Every detach of ours
+  (Stop browsing, the Google sign-in hand-off) goes through `main/capture-guard.ts` `detachWhenCaptured`, and the peek
+  runs inside `trackCapture`. Tests `main/capture-guard.test.ts`; real app `e2e/peek-detach.spec.ts` (PEEK_SHOTS,
+  COVE_APP_OUT: the build before the fix leaves the page 248x159).
 - The chat keeps room under its newest message (`--mb-room`, the mini's measured height); under 480px of
   chat the mini is 184px wide. The – folds it to a pill, kept per agent (localStorage
   `cove.miniBrowser.folded`).

@@ -1,5 +1,6 @@
 import { raiseOverlays } from './overlay-stack'
 import { createPaneKeyGuard, replayKey, type PaneKeyGuard } from './pane-key-guard'
+import { detachWhenCaptured } from './capture-guard'
 import { clampToContent, paneIsStale, parkedBounds } from './pane-guard'
 import {
   isGoogleSignIn,
@@ -1124,8 +1125,12 @@ export function createBrowserPane(window: BrowserWindow, id: string, partition: 
       // First refusal: Google also turns away a browser being driven. Take
       // the agent's hands off and try the sign-in once more.
       setHandsOff(id, true)
-      if (wc.debugger.isAttached()) wc.debugger.detach()
-      void wc.loadURL(signInRetryUrl(url)).catch(() => {})
+      // Let a mini-browser picture under way finish first: a detach in the middle of one leaves
+      // the page a thumbnail in the pane's corner (capture-guard.ts).
+      void detachWhenCaptured(wc.id, wc.debugger).then((clean) => {
+        if (!clean) paneLog('detach-cut-capture', id, 'google-sign-in')
+        if (!wc.isDestroyed()) void wc.loadURL(signInRetryUrl(url)).catch(() => {})
+      })
     } else if (isHandsOff(id) && !isGoogleSignIn(url)) {
       setHandsOff(id, false)
     }

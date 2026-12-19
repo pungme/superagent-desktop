@@ -1,4 +1,5 @@
 import { sealedPanes } from './sign-in-seal'
+import { detachPending, detachWhenCaptured, trackCapture } from './capture-guard'
 import {
   HANDS_OFF_MESSAGE,
   SIGN_IN_REFUSED_MESSAGE,
@@ -83,16 +84,18 @@ export function signalActivity(paneId: string): void {
 /** User pressed Stop: detach the debugger and reject the next tool call for a short cooldown. */
 export function stopAutomation(paneId: string): void {
   stopped.add(paneId)
+  const cooled = new Promise((r) => setTimeout(r, 2000))
   const contents = getPaneWebContents(paneId)
+  let detached: Promise<unknown> = Promise.resolve()
   if (contents && attached.has(paneId)) {
-    try {
-      contents.debugger.detach()
-    } catch {
-      // already detached
-    }
     attached.delete(paneId)
+    // After a mini-browser picture under way, never in the middle of one (capture-guard.ts).
+    detached = detachWhenCaptured(contents.id, contents.debugger).then((clean) => {
+      if (!clean) paneLog('detach-cut-capture', paneId, 'stop')
+    })
   }
-  setTimeout(() => stopped.delete(paneId), 2000)
+  // The next tool call re-attaches, so it waits for the detach too.
+  void Promise.all([cooled, detached]).then(() => stopped.delete(paneId))
 }
 
 function assertNotStopped(paneId: string): void {
@@ -199,14 +202,19 @@ export async function peek(
   if (!contents) return null
   const out: PagePeek = { url: contents.getURL(), title: contents.getTitle() }
   // Mid sign-in the page is the person's: no debugger, no picture.
-  if (!picture || isHandsOff(paneId) || stopped.has(paneId)) return out
+  if (!picture || isHandsOff(paneId) || stopped.has(paneId) || detachPending(contents.id))
+    return out
   try {
     // A page nothing shows paints no frames: park it under the app's view for a moment
     // (no-op for a page on screen). The hold is extended by every picture and lets go
     // PEEK_HOLD_MS after the last one.
     holdCompositing(paneId, PEEK_HOLD_MS)
     const dbg = ensureDebugger(paneId, { quiet: true }).debugger
-    out.jpeg = await snap({ sendCommand: (m, p) => dbg.sendCommand(m, p) as Promise<never> }, w)
+    // Known to any detach meanwhile (capture-guard.ts): a detach mid-capture leaves the live
+    // page a thumbnail in its pane's corner.
+    out.jpeg = await trackCapture(contents.id, () =>
+      snap({ sendCommand: (m, p) => dbg.sendCommand(m, p) as Promise<never> }, w)
+    )
   } catch {
     // No picture this time; the address and title still go.
   }
