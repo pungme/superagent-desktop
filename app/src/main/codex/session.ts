@@ -8,7 +8,7 @@ import { CodexClient, type CodexServerRequest, type CodexThreadOptions } from '.
 import { CodexTranslator, unwrapShellCommand } from './translate'
 import { codexExec } from './exec'
 import { rememberCodexModels } from './model-cache'
-import { modelBelongsTo } from '../../shared/agent-provider'
+import { resolveProviderModel } from '../../shared/agent-provider'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
@@ -310,7 +310,7 @@ export function startCodexSession(
     }
     if (method === 'turn/completed') {
       const result = events.find((e) => e.type === 'result')
-      if (result) lifecycle(result.is_error ? 'TurnFailed' : 'Stop')
+      if (result && !ended) lifecycle(result.is_error ? 'TurnFailed' : 'Stop')
     }
   })
 
@@ -332,15 +332,7 @@ export function startCodexSession(
     // saved model, including a Claude alias left by a previous provider switch.
     // Compaction then fails before Codex can answer any pending user message.
     const models = await client.modelList()
-    const requested = threadOptions.model
-    const usable = models.filter((m) => modelBelongsTo(m.id, 'codex') && !m.id.startsWith('apple:'))
-    const explicit =
-      requested && usable.some((m) => m.id === requested)
-    threadOptions.model = explicit ? requested : (usable.find((m) => m.isDefault) ?? usable[0])?.id
-    if (!threadOptions.model)
-      throw new Error(
-        'Could not select an available Codex model. Choose a Codex model and retry; your conversation is preserved.'
-      )
+    threadOptions.model = resolveProviderModel('codex', threadOptions.model, models)
     const resume = opts.resumeSessionId
     if (resume) {
       try {

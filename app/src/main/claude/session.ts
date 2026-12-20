@@ -18,6 +18,8 @@ import { killProcessTree, killProcessTreeForSure, DETACH_FOR_TREE_KILL } from '.
 import { cachedClaudeModels } from './models'
 import { limitFromEvent, modelLimitedUntil, withAccountEnv } from '../accounts'
 import { fallbackModelFor, modelFamily } from '../../shared/model-fallback'
+import { isModelFailure } from '../../shared/model-failure'
+import { resolveProviderModel } from '../../shared/agent-provider'
 import { cacheTtlEnv } from '../../shared/cache-ttl'
 
 /**
@@ -26,8 +28,10 @@ import { cacheTtlEnv } from '../../shared/cache-ttl'
  * to Opus on the CLI's side, which is what its own fallback already is.
  */
 export function runModelFor(picked: string | undefined): string {
-  const model = picked || 'default'
-  if (modelLimitedUntil(modelFamily(model))) return fallbackModelFor(model) ?? model
+  const catalog = cachedClaudeModels() ?? []
+  const model = resolveProviderModel('claude', picked, catalog)
+  if (modelLimitedUntil(modelFamily(model)))
+    return resolveProviderModel('claude', fallbackModelFor(model), catalog)
   return model
 }
 import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } from '../agent-backend'
@@ -187,10 +191,11 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
     },
     // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
     setModel(model) {
+      const safe = runModelFor(model ?? undefined)
       return write({
         type: 'control_request',
         request_id: randomUUID(),
-        request: { subtype: 'set_model', ...(model && model !== 'default' ? { model } : {}) }
+        request: { subtype: 'set_model', ...(safe !== 'default' ? { model: safe } : {}) }
       })
     },
     /**
@@ -317,19 +322,14 @@ export function startClaudeSession(
     // not 'exit'; without this handler that's an unhandled error on the child.
     proc.on('error', (err) => {
       console.error('[claude] spawn error:', err.message)
-      if (!ended && resume && !sawInit) {
-        host.resumeLost()
-        spawnProc(null)
-        return
-      }
-      host.exit(1)
+      host.exit(1, err.message)
     })
 
     proc.on('exit', (code) => {
       if (code && code !== 0 && stderr) console.error('[claude] exited', code, stderr.slice(0, 300))
-      if (!ended && resume && !sawInit) {
-        // The resume target was unavailable (claude exited before emitting
-        // anything) — retry once with a fresh session.
+      if (!ended && resume && !sawInit && /(?:session|conversation).{0,120}(?:not found|does not exist)|no conversation found/i.test(stderr) && !isModelFailure(stderr)) {
+        // Only a confirmed missing conversation permits fresh history. A
+        // network/model/auth failure must resume this same saved session.
         host.resumeLost()
         spawnProc(null)
         return

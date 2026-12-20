@@ -14,6 +14,13 @@ const { fakeClaude } = vi.hoisted(() => {
     `#!/usr/bin/env node
 const fs = require('fs')
 fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(process.argv.slice(2)) + '\\n')
+if (process.env.FAKE_CLAUDE_INPUT) {
+  process.stdin.on('data', (data) => fs.appendFileSync(process.env.FAKE_CLAUDE_INPUT, data))
+}
+if (process.env.FAKE_CLAUDE_MODEL_ERROR) {
+  process.stderr.write(process.env.FAKE_CLAUDE_MODEL_ERROR === 'network' ? 'ECONNRESET' : 'invalid model selection')
+  process.exit(1)
+}
 process.on('SIGTERM', () => process.exit(143))
 setInterval(() => {}, 1000)
 `
@@ -45,7 +52,7 @@ vi.mock('../accounts', () => ({
 vi.mock('../transcript-carry', () => ({ carryTranscript: () => undefined }))
 vi.mock('./models', () => ({ cachedClaudeModels: () => null }))
 
-import { startClaudeSession } from './session'
+import { startClaudeSession, runModelFor } from './session'
 import type { AgentBackend } from '../agent-backend'
 
 describe('startClaudeSession deliberate stop before init', () => {
@@ -91,5 +98,64 @@ describe('startClaudeSession deliberate stop before init', () => {
     expect(backends).toHaveLength(1)
     const spawns = readFileSync(spawnLog, 'utf8').trim().split('\n').filter(Boolean)
     expect(spawns).toHaveLength(1)
+  })
+})
+
+
+describe('Claude provider-safe model selection', () => {
+  it.each(['gpt-6-astra', 'gemini-3.8-flash-high', 'unlisted-model'])(
+    'replaces %s before resume or compaction', (model) => {
+      expect(runModelFor(model)).toBe('default')
+    }
+  )
+})
+
+
+describe('Claude resume and compact boundary', () => {
+  it('pins its own default for resume and rejects a foreign runtime change before compact', async () => {
+    writeFileSync(spawnLog, '')
+    const inputs = join(root, 'compact-input.log')
+    writeFileSync(inputs, '')
+    let backend!: AgentBackend
+    let exited = false
+    startClaudeSession(
+      { cwd: root, resumeSessionId: 'original-claude', model: 'gpt-6-astra' },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_INPUT: inputs } },
+      { ready: (b) => { backend = b }, event: () => {}, stderr: () => {},
+        exit: () => { exited = true }, resumeLost: () => {}, limit: () => {} }
+    )
+    try {
+      backend.setModel?.('gemini-3.8-flash-high')
+      backend.send('/compact', [], [])
+      const deadline = Date.now() + 4000
+      while (!readFileSync(inputs, 'utf8').includes('/compact') && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 15))
+      const args = JSON.parse(readFileSync(spawnLog, 'utf8').trim().split('\n')[0])
+      expect(args[args.indexOf('--model') + 1]).toBe('default')
+      expect(args[args.indexOf('--resume') + 1]).toBe('original-claude')
+      const sent = readFileSync(inputs, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      expect(sent[0].request).toEqual({ subtype: 'set_model' })
+      expect(sent[1].message.content).toContainEqual({ type: 'text', text: '/compact' })
+    } finally {
+      backend.kill()
+      const deadline = Date.now() + 4000
+      while (!exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 15))
+    }
+  })
+  it.each(['1', 'network'])('does not replace resumed history after failure %s', async (failure) => {
+    writeFileSync(spawnLog, '')
+    let exited = false
+    const lost = vi.fn()
+    startClaudeSession(
+      { cwd: root, resumeSessionId: 'original-claude', model: 'default' },
+      { env: { FAKE_CLAUDE_LOG: spawnLog, FAKE_CLAUDE_MODEL_ERROR: failure } },
+      { ready: () => {}, event: () => {}, stderr: () => {},
+        exit: () => { exited = true }, resumeLost: lost, limit: () => {} }
+    )
+    const deadline = Date.now() + 4000
+    while (!exited && Date.now() < deadline) await new Promise((r) => setTimeout(r, 15))
+    expect(exited).toBe(true)
+    expect(lost).not.toHaveBeenCalled()
+    expect(readFileSync(spawnLog, 'utf8').trim().split('\n')).toHaveLength(1)
   })
 })

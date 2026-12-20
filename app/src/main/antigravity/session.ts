@@ -19,7 +19,7 @@ import { forgetHookCalls, hookSawStep, needsHook } from './approvals'
 import { agyPoolLimitedUntil, limitFromEvent } from '../accounts'
 import { agyQuotaPool, agyRunModel } from '../../shared/agy-fallback'
 import { killProcessTree, DETACH_FOR_TREE_KILL } from '../kill-tree'
-import { modelBelongsTo } from '../../shared/agent-provider'
+import { modelBelongsTo, resolveProviderModel } from '../../shared/agent-provider'
 import {
   AntigravityTranslator,
   encodeUserTurn,
@@ -278,7 +278,7 @@ export function startAntigravitySession(
   const spawnProc = (resume: string | null): void => {
     if (pendingSpawn) return
     // Asked alongside the process's own start-up, so it is usually in by init.
-    const modelsReady = agyModels().catch(() => [])
+    const modelsReady = agyModels(15_000, opts.model === 'default').catch(() => [])
     const picked = opts.model && modelBelongsTo(opts.model, 'antigravity') ? opts.model : undefined
     const knownDefault = agyDefaultModel()
     // Cold start with a persisted limited pool before `agy models` has populated
@@ -291,7 +291,7 @@ export function startAntigravitySession(
         : knownDefault
           ? !!agyPoolLimitedUntil(agyQuotaPool(knownDefault))
           : !!(agyPoolLimitedUntil('gemini') || agyPoolLimitedUntil('3p')))
-    if (coldLimited) {
+    if (coldLimited || cachedAgyModelIds().length === 0) {
       pendingSpawn = true
       void Promise.race([
         modelsReady,
@@ -332,18 +332,33 @@ export function startAntigravitySession(
 
     const hooked = !!sidecar && !!getHookUrl()
     // A model whose quota pool is out starts on the next pool that is not (agy-fallback.ts).
-    const picked = opts.model && modelBelongsTo(opts.model, 'antigravity') ? opts.model : undefined
+    const catalog = cachedAgyModelIds().filter((id) => modelBelongsTo(id, 'antigravity'))
+    const picked = opts.model && catalog.includes(opts.model) ? opts.model : undefined
+    const savedDefault = agyDefaultModel()
+    let safeDefault: string
+    try {
+      safeDefault = resolveProviderModel('antigravity', undefined, catalog.map((id) => ({ id })), savedDefault)
+    } catch (error) {
+      ended = true
+      finish(1, (error as Error).message)
+      return
+    }
     const runModel = agyRunModel(
       picked,
-      agyDefaultModel(),
-      cachedAgyModelIds(),
+      safeDefault,
+      catalog,
       (pool) => !!agyPoolLimitedUntil(pool)
-    )
+    ) ?? picked ?? safeDefault
+    if (!runModel) {
+      ended = true
+      finish(1, 'Could not select an available Antigravity model. Refresh the model list and retry; your conversation is preserved.')
+      return
+    }
     const runOpts = {
       ...opts,
       model: runModel
     }
-    const isFallbackRun = !!runModel && runModel !== picked
+    const isFallbackRun = !!runModel && runModel !== (picked ?? safeDefault)
     const p = spawn(
       findAgy(),
       buildAgyArgs(runOpts, {
@@ -479,7 +494,7 @@ export function startAntigravitySession(
         const last = events[events.length - 1]
         const more = unanswered.length > 0 && last?.type === 'result' && last.subtype === 'success'
         forward(more ? events.slice(0, -1) : events)
-        if (!more) lifecycle('Stop')
+        if (!more && !ended) lifecycle('Stop')
         return
       }
       if (line.event === 'step_update' && ungated(line.step_update)) {
@@ -547,6 +562,7 @@ export function startAntigravitySession(
             resume &&
             !triedFresh &&
             !spawnError &&
+            /(?:conversation|session).{0,120}(?:not found|does not exist)|no conversation found/i.test(detail) &&
             !isSignInFailure(detail) &&
             !isAccountVerification(detail)
           ) {

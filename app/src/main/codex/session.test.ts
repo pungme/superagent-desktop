@@ -162,7 +162,7 @@ describe('Codex recovery after a provider/model switch', () => {
     expect(client.threadStart).not.toHaveBeenCalled()
     expect(host.exit).toHaveBeenCalledWith(
       1,
-      expect.stringContaining('Choose a Codex model and retry')
+      expect.stringContaining('Waiting for the provider model list')
     )
   })
 

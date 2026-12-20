@@ -3,6 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 vi.mock('./mail', () => ({ mailConnected: () => false }))
+// The CLI boundary now validates against the installed provider's catalog.
+vi.mock('./claude/models', () => ({ cachedClaudeModels: () => [
+  { id: 'opus' }, { id: 'sonnet' }, { id: 'haiku' }, { id: 'claude-fable-5-1' }
+] }))
 
 import { buildAgentArgs } from './claude/session'
 import { promptAsFile } from './claude/prompt-file'

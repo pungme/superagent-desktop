@@ -134,6 +134,7 @@ import {
   PROVIDER_PRODUCT,
   type AgentProvider
 } from '../../../shared/agent-provider'
+import { isModelFailure } from '../../../shared/model-failure'
 import { bgLabel } from '../lib/bg-label'
 import { routedImages, withoutImagePaths } from '../../../shared/routed-images'
 import { parseHandover } from '../../../shared/project-handover'
@@ -4658,6 +4659,14 @@ export const EasyChat = memo(function EasyChat({
         return
       }
 
+      if (type === 'system' && event.subtype === 'model_recovery') {
+        setItems((prev) => [...prev, { kind: 'msg', msg: {
+          id: `sys-model-recovery-${Date.now()}`, at: Date.now(), role: 'assistant',
+          text: String(event.message), system: true
+        } }])
+        return
+      }
+
       if (type === 'system' && (event.subtype as string) === 'init') {
         setReady(true)
         // The agent is genuinely up: signed in, session valid. Not the moment
@@ -5352,6 +5361,18 @@ export const EasyChat = memo(function EasyChat({
           return
         }
         const sub = event.subtype as string | undefined
+        const modelReason = [event.result, ...(Array.isArray(event.errors) ? event.errors : []), lastStderrRef.current]
+          .filter((r): r is string => typeof r === 'string').find(isModelFailure)
+        if (isError && modelReason) {
+          // One visible failure, with an explicit repair action. Do not retry a
+          // rejected model or treat it as an empty response worth resending.
+          setAgentFailed(true)
+          setAgentFailReason(modelReason)
+          setRestarting(false)
+          restartingRef.current = false
+          streamedThisTurnRef.current = false
+          return
+        }
         const agentId = agentIdRef.current
         // Pending limit/auth handoffs MUST be checked before any auto-retry so a
         // quota-limited turn (which Antigravity reports as error_during_execution)
@@ -5626,7 +5647,7 @@ export const EasyChat = memo(function EasyChat({
             // Unless only the person can fix it (Google's account check can fail
             // seconds after a start that looked fine): a restart hits the same wall.
             const personMustAct =
-              !!reason && /verify your account|not signed in|not installed/i.test(reason)
+              !!reason && (/verify your account|not signed in|not installed/i.test(reason) || isModelFailure(reason))
             if (
               reason !== 'missing-cwd' &&
               !personMustAct &&
@@ -5641,7 +5662,7 @@ export const EasyChat = memo(function EasyChat({
             // If a message was in flight when the agent failed to start (for instance
             // right after switching to Antigravity), say why in the transcript so it is
             // never left silently unanswered.
-            if (wasWorking && reason && reason !== 'missing-cwd') {
+            if (wasWorking && reason && reason !== 'missing-cwd' && !isModelFailure(reason)) {
               setItems((prev) => [
                 ...prev,
                 {
@@ -8160,7 +8181,21 @@ export const EasyChat = memo(function EasyChat({
               </>
             )}
           </span>
-          <button onClick={retry}>Retry</button>
+          <button onClick={() => {
+            if (!isModelFailure(agentFailReason)) return retry()
+            // Explicit provider Default bypasses the app-wide model, preserves
+            // the resume id, and resends only after the person requests it.
+            chatModelRef.current = 'default'
+            setChatModel('default')
+            void window.cove.chatSetModel?.(chatId, 'default')
+            if (!pendingSendsRef.current.length)
+              pendingSendsRef.current.push(inFlightSendRef.current
+                ? { ...inFlightSendRef.current, silent: true }
+                : { text: CARRY_ON_NUDGE, images: [], silent: true })
+            setAgentFailed(false)
+            setAgentFailReason(null)
+            applyRespawnRef.current()
+          }}>{isModelFailure(agentFailReason) ? 'Use provider default and retry' : 'Retry'}</button>
         </div>
       )}
       {/* The tasks/dev-server strip stays in normal flow — floating the pills

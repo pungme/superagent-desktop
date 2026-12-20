@@ -35,7 +35,10 @@ const fail = (error, code) => {
   process.exitCode = code
 }
 const resume = args.includes('--conversation') ? args[args.indexOf('--conversation') + 1] : ''
-if (process.env.FAKE_AGY_SIGNED_OUT) {
+if (process.env.FAKE_AGY_MODEL_ERROR) {
+  process.stderr.write('invalid model selection')
+  process.exit(1)
+} else if (process.env.FAKE_AGY_SIGNED_OUT) {
   process.stderr.write("Error: authentication required. Run 'agy' to log in, then retry.\\n")
   fail('authentication failed or timed out', 1)
 } else if (process.env.FAKE_AGY_VERIFY) {
@@ -639,4 +642,39 @@ describe('a failed start', () => {
       limitedPools.delete('gemini')
     }
   })
+})
+
+
+describe('Antigravity provider-safe resume and compaction', () => {
+  it('pins its own catalog model before resuming and compacting a wrong-provider model', async () => {
+    writeFileSync(argvLog, '')
+    const run = start({ resumeSessionId: 'original-conversation', model: 'opus[1m]' })
+    try {
+      await until('init', () => run.events.some((e) => e.type === 'system' && e.subtype === 'init'))
+      run.backend.send('/compact', [], [])
+      await until('compact result', () => results(run).length === 1)
+      const args = JSON.parse(readFileSync(argvLog, 'utf8').trim().split('\n')[0])
+      expect(valueAfter(args, '--model')).toBe('gemini-3.8-flash-high')
+      expect(valueAfter(args, '--conversation')).toBe('original-conversation')
+      expect(results(run)[0]).toMatchObject({ is_error: false })
+      expect(run.resumeLost).toBe(0)
+    } finally { run.backend.kill() }
+  })
+})
+
+
+it('preserves Antigravity history on a rejected model instead of trying a fresh conversation', async () => {
+  writeFileSync(argvLog, '')
+  const run = start({ resumeSessionId: 'original-conversation', model: 'gemini-3.8-flash-high' }, { FAKE_AGY_MODEL_ERROR: '1' })
+  await until('model error exit', () => !!run.exited)
+  expect(run.resumeLost).toBe(0)
+  expect(run.exited?.reason).toContain('invalid model selection')
+  expect(readFileSync(argvLog, 'utf8').trim().split('\n')).toHaveLength(1)
+})
+
+it('refreshes a stale Antigravity catalog during model repair', async () => {
+  const { seedAgyModels, agyModels } = await import('./exec')
+  seedAgyModels('gemini-retired-high\tRetired model (High)')
+  expect((await agyModels())[0].id).toBe('gemini-retired-high')
+  expect((await agyModels(4000, true))[0].id).toBe('gemini-3.8-flash-high')
 })

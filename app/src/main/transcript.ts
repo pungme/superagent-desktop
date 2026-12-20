@@ -40,6 +40,8 @@ export class TranscriptProjector {
 
   project(raw: Record<string, unknown>): Projection {
     const type = raw.type as string
+    if (type === 'system' && raw.subtype === 'model_recovery' && typeof raw.message === 'string')
+      return { persist: [{ kind: 'notice', text: raw.message }] }
     if (type === 'system' && raw.subtype === 'init') {
       const sid = raw.session_id as string | undefined
       if (!sid) return NO_OUTPUT

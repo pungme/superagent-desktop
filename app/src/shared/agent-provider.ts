@@ -64,6 +64,9 @@ export function startModel(
   chatModel: string | undefined,
   appDefault: string | undefined
 ): string | undefined {
+  // Explicit Default is provider-local; it must not fall through to a global pick.
+  if (asked === 'default' || (!asked && chatModel === 'default'))
+    return provider === 'claude' ? 'default' : undefined
   if (asked) return modelBelongsTo(asked, provider) ? asked : undefined
   for (const m of [chatModel, appDefault]) if (m && modelBelongsTo(m, provider)) return m
   return undefined
@@ -76,7 +79,8 @@ export function modelBelongsTo(model: string | undefined, provider: AgentProvide
   if (id === 'apple:on-device' || id === 'apple:pcc') return true
   if (provider === 'antigravity') return ANTIGRAVITY_MODELS.test(id)
   if (provider === 'claude') return CLAUDE_MODELS.test(id)
-  return !CLAUDE_MODELS.test(id) && !ANTIGRAVITY_MODELS.test(id)
+  if (provider === 'codex') return !CLAUDE_MODELS.test(id) && !ANTIGRAVITY_MODELS.test(id)
+  return false // A new backend must define its model policy before accepting a model.
 }
 
 /** Every backend exposes these product-level modes. Codex translates each one
@@ -92,4 +96,26 @@ export function modeBelongsTo(mode: string | undefined, _provider: AgentProvider
 /** Narrow an unknown (IPC payload, localStorage string, sqlite column) to a provider. */
 export function toProvider(value: unknown): AgentProvider {
   return value === 'codex' || value === 'antigravity' ? value : 'claude'
+}
+
+
+/** Final CLI boundary: resolve only against this provider's own model catalog.
+ * Claude's reserved `default` is supported even before its catalog is cached.
+ * Other backends must obtain a catalog before they can resume or compact.
+ */
+export function resolveProviderModel(
+  provider: AgentProvider,
+  requested: string | null | undefined,
+  models: readonly { id: string; isDefault?: boolean }[],
+  preferredDefault?: string
+): string {
+  const available = models.filter((m) => !m.id.startsWith('apple:'))
+    .map((m) => ({ ...m, id: m.id || (provider === 'claude' ? 'default' : '') }))
+    .filter((m) => !!m.id)
+  const explicit = requested && requested !== 'default' && available.find((m) => m.id === requested)
+  if (explicit) return explicit.id
+  if (provider === 'claude') return 'default'
+  const fallback = available.find((m) => m.id === preferredDefault) ?? available.find((m) => m.isDefault) ?? available[0]
+  if (fallback) return fallback.id
+  throw new Error(`Could not select an available ${PROVIDER_LABEL[provider]} model. Waiting for the provider model list; your conversation is preserved.`)
 }

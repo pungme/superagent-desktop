@@ -1,3 +1,4 @@
+import { startWithModelRecovery, type SessionStarter } from './model-recovery'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -953,9 +954,13 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       },
       host
     )
-  } else if (provider === 'codex') startCodexSession(opts, ctx, host)
-  else if (provider === 'antigravity') startAntigravitySession(opts, ctx, host)
-  else startClaudeSession(runOpts, ctx, host)
+  } else {
+    // Every future provider must supply a starter here and uses the same repair boundary.
+    const starters: Record<AgentProvider, SessionStarter> = {
+      claude: startClaudeSession, codex: startCodexSession, antigravity: startAntigravitySession
+    }
+    startWithModelRecovery(starters[provider], provider === 'claude' ? runOpts : opts, ctx, host)
+  }
   return id
 }
 
