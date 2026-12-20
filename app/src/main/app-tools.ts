@@ -215,7 +215,7 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
         message: z.string().max(8000).optional()
       }
     },
-    async ({ project, message }) => {
+    async ({ project, message }, extra) => {
       const { match, candidates } = findProject(allProjects(), project)
       if (!match)
         return said(
@@ -227,7 +227,8 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
       if (revealSpaceOf(match.id)) spacesChanged()
       const text = message?.trim()
       if (text) {
-        const o = await mayMessage(`a new chat in ${match.name}`, text)
+        const o = await mayMessage(`a new chat in ${match.name}`, text, extra.signal)
+        if (extra.signal.aborted) return said('The new-chat request was cancelled. Nothing was sent; no permission is pending.', true)
         if (o !== 'yes') return notAllowed(o, `new chat in ${match.name}`)
       }
       const wsId =
@@ -250,13 +251,18 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
   )
 
   /** A message to another conversation's agent is the user speaking: they are asked. */
-  const mayMessage = (where: string, text: string): Promise<'yes' | 'no' | 'expired'> =>
+  const mayMessage = (
+    where: string, text: string, signal?: AbortSignal
+  ): Promise<'yes' | 'no' | 'expired'> =>
     requestApprovalOutcome(
       ctx.workspaceId,
       ctx.sessionId,
       'mcp__cove-browser__app_send_message',
       `Send to ${where}:\n${text.slice(0, 600)}`,
-      'permission'
+      'permission',
+      undefined,
+      false,
+      signal
     )
   /** What the tool says when the card was not a yes. */
   const notAllowed = (o: 'no' | 'expired', kind: string): Result =>
@@ -274,11 +280,12 @@ export function registerAppTools(server: McpServer, ctx: AppToolsContext): void 
         'Send a message into another conversation, as the user would type it there, so that conversation\'s agent acts on it ("tell the wepush chat to rerun the tests"). The user is asked to allow each one. Not for this conversation itself.',
       inputSchema: { chatId: z.string().min(1).max(100), text: z.string().min(1).max(8000) }
     },
-    async ({ chatId, text }) => {
+    async ({ chatId, text }, extra) => {
       const chat = getChat(chatId)
       if (!chat) return said(`There is no conversation with the id "${chatId}".`, true)
       if (chatId === ctx.chatId) return said('That is this conversation: just answer here.', true)
-      const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim())
+      const o = await mayMessage(`"${chat.title ?? 'New chat'}"`, text.trim(), extra.signal)
+      if (extra.signal.aborted) return said('The message request was cancelled. Nothing was sent; no permission is pending.', true)
       if (o !== 'yes') return notAllowed(o, `message to "${chat.title ?? 'New chat'}"`)
       const { askFromDot } = await import('./companion/rpc')
       const sent = await askFromDot(chatId, text.trim())

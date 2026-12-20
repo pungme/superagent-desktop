@@ -3198,12 +3198,14 @@ export function watchConductor(
   const persistNow = persist
   // Every finish with a result or a question for the person wakes that project's Main.
   finisher?.stop()
+  const failedMainTurns = new Set<string>()
   finisher = createFinishReporter({
     now: () => Date.now(),
     mainOf: (id) => {
       const c = conductorOfWorker(getDb(), id)
       return c ? { workspaceId: c.workspaceId, mainChatId: c.chatId } : null
     },
+    mainFailed: (id) => failedMainTurns.has(id),
     isGenerating: (id) => isGenerating(id),
     typing: (id) => typingProbe(id),
     mainSaidSince: (mainChatId, at, opts) => mainSaidSince(mainChatId, at, opts),
@@ -3425,6 +3427,8 @@ export function watchConductor(
       }
     }
     if (data.kind === 'turn_end') {
+      if (data.ok === false) failedMainTurns.add(chatId)
+      else failedMainTurns.delete(chatId)
       // A permission prompt cannot outlive its turn: a lost approval-end must not leave the card
       // amber with nothing to answer.
       approvals.turnEnded(chatId)

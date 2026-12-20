@@ -116,6 +116,8 @@ export function startCodexSession(
 
   let threadId = ''
   let activeTurn: string | null = null
+  let turnRevision = 0
+  let delivery = Promise.resolve()
   let ended = false
   /** Messages that arrived before the thread was open. Flushed once it is. */
   const queued: { text: string; imagePaths: string[] }[] = []
@@ -123,6 +125,7 @@ export function startCodexSession(
   const finish = (code: number, reason?: string): void => {
     if (ended) return
     ended = true
+    client.stop()
     host.exit(code, reason)
   }
 
@@ -210,21 +213,29 @@ export function startCodexSession(
   const deliver = (text: string, imagePaths: string[]): void => {
     const input = encode(text, imagePaths)
     if (!input.length) return
-    // Mid-turn: steer rather than queue, so a correction lands on the work in
-    // progress instead of waiting for it to finish being wrong.
-    const turn = activeTurn
-    if (turn) {
-      client
-        .turnSteer(threadId, turn, input)
-        .catch(() => client.turnStart(threadId, input).then((t) => (activeTurn = t)))
-      return
-    }
-    client
-      .turnStart(threadId, input)
-      .then((t) => {
-        activeTurn = t
-      })
-      .catch((err: Error) => finish(1, err.message))
+    // Serialize the short RPC acknowledgements, not the model's turn. A second
+    // phone send during thread/resume must steer the first turn, not race it
+    // with another turn/start (which Codex rejects as already running).
+    delivery = delivery.then(async () => {
+      if (ended) return
+      const start = async (): Promise<void> => {
+        const revision = turnRevision
+        const id = await client.turnStart(threadId, input)
+        // A very fast failure can complete before the start response arrives.
+        // Never resurrect that finished turn and steer the next message at it.
+        if (revision === turnRevision) activeTurn = id
+      }
+      if (activeTurn) {
+        try {
+          await client.turnSteer(threadId, activeTurn, input)
+        } catch (err) {
+          // Only a turn that ended while we were sending needs a new turn.
+          // Auth/network failures are real failures, not permission to resend.
+          if (activeTurn) throw err
+          await start()
+        }
+      } else await start()
+    }).catch((err: Error) => finish(1, err.message))
   }
 
   const backend: AgentBackend = {
@@ -235,7 +246,7 @@ export function startCodexSession(
       return !ended && client.alive
     },
     send(text, _images, imagePaths) {
-      if (!client.alive) return false
+      if (ended || !client.alive) return false
       if (!threadId) {
         queued.push({ text, imagePaths })
         return true
@@ -274,25 +285,33 @@ export function startCodexSession(
 
   client.on('notification', (method: string, params: Record<string, unknown>) => {
     if (method === 'turn/started') {
+      turnRevision++
       const turn = params.turn as { id?: string } | undefined
       activeTurn = turn?.id ?? activeTurn
       translator.startTurn()
       lifecycle('UserPromptSubmit')
       return
     }
-    if (method === 'turn/completed') activeTurn = null
+    if (method === 'turn/completed') {
+      turnRevision++
+      activeTurn = null
+    }
     if (method === 'account/rateLimits/updated') {
       const limit = limitFromCodexRateLimits(params)
       if (limit) host.limit(limit)
       const usage = usageFromCodex(params.rateLimits)
       if (usage) host.usage?.(usage)
     }
-    for (const event of translator.handle(method, params)) {
+    const events = translator.handle(method, params)
+    for (const event of events) {
       const limit = limitFromEvent(event)
       if (limit) host.limit(limit)
       host.event(event)
     }
-    if (method === 'turn/completed') lifecycle('Stop')
+    if (method === 'turn/completed') {
+      const result = events.find((e) => e.type === 'result')
+      if (result) lifecycle(result.is_error ? 'TurnFailed' : 'Stop')
+    }
   })
 
   client.on('request', onRequest)
@@ -326,7 +345,12 @@ export function startCodexSession(
     if (resume) {
       try {
         threadId = await client.threadResume(resume, threadOptions)
-      } catch {
+      } catch (err) {
+        // A network/auth/model error is not proof that history is gone. Keep
+        // the saved thread and pending input so retry can resume it safely.
+        const reason = err instanceof Error ? err.message : String(err)
+        const missing = /\b(?:thread|session)(?:\s+(?:with id\s+)?[^\s:]+)?\s+(?:not found|does not exist)(?:[:.!]|$)|no rollout found|could not find (?:thread|session)\b/i
+        if (!missing.test(reason)) throw err
         // The recorded thread is gone (cleaned up, or written by another
         // machine). A fresh one beats a dead chat, but the conversation on
         // screen now has an agent that remembers none of it.

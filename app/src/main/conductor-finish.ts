@@ -45,6 +45,8 @@ export interface FinishDeps {
   /** The project and Main chat of a worker; null when it is not a Conductor's agent. */
   mainOf: (chatId: string) => { workspaceId: string; mainChatId: string } | null
   isGenerating: (chatId: string) => boolean
+  /** The latest Main turn failed: report directly rather than prompting the broken provider. */
+  mainFailed?: (chatId: string) => boolean
   /** The person is typing to this chat (a draft written in the last two minutes). */
   typing: (chatId: string) => boolean
   /** What Main said to the person since `at` (its replies), and Superagent's notices about agents. */
@@ -166,6 +168,11 @@ export function createFinishReporter(deps: FinishDeps): FinishReporter {
       batches.delete(ws)
       return
     }
+    if (deps.mainFailed?.(b.mainChatId) && deps.postPlain) {
+      for (const i of items) plain(i, b.mainChatId, 'Main could not answer its last turn')
+      batches.delete(ws)
+      return
+    }
     items.sort((a, c) => a.at - c.at)
     let ok = false
     try {
@@ -244,6 +251,10 @@ export function createFinishReporter(deps: FinishDeps): FinishReporter {
           t.forced += 1
           deps.log?.(it.chatId, `finished with no report: sending it (try ${t.forced})`)
           enqueue(it, main)
+          continue
+        }
+        if (deps.mainFailed?.(main.mainChatId) && deps.postPlain) {
+          plain(item, main.mainChatId, 'Main could not answer its last turn')
           continue
         }
         // Went out: it is reported when Main's own reply names the agent.

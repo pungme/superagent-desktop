@@ -44,6 +44,7 @@ vi.mock('./client', () => ({
   }
 }))
 import { startCodexSession } from './session'
+import { reportAgentLifecycle } from '../hooks'
 
 function run(model?: string) {
   const events: Record<string, unknown>[] = []
@@ -65,7 +66,7 @@ function run(model?: string) {
   )
   // The actual phone send arrives while model/list and thread/resume are pending.
   backend!.send('Why are you not answering? Keep the iOS TestFlight request.', [], ['/image.png'])
-  return { client: state.clients.at(-1), events, host }
+  return { client: state.clients.at(-1), events, host, backend: backend! }
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve))
 
@@ -97,6 +98,51 @@ describe('Codex recovery after a provider/model switch', () => {
       ])
     }
   )
+
+  it('preserves two phone sends while resume is pending without racing two turn starts', async () => {
+    const { client, backend } = run()
+    backend.send('And keep the attachment request too.', [], [])
+    await settle()
+    expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(client.turnSteer).toHaveBeenCalledWith('original-thread', 'turn-1', [
+      { type: 'text', text: 'And keep the attachment request too.', text_elements: [] }
+    ])
+  })
+
+  it('does not replace history when resume fails for a transient provider reason', async () => {
+    state.resumeError = new Error('Service unavailable')
+    const { client, host } = run()
+    await settle()
+    expect(client.threadStart).not.toHaveBeenCalled()
+    expect(host.resumeLost).not.toHaveBeenCalled()
+    expect(host.exit).toHaveBeenCalledWith(1, 'Service unavailable')
+    expect(client.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('still reports lost history when the saved thread really no longer exists', async () => {
+    state.resumeError = new Error('thread original-thread not found')
+    const { client, host } = run()
+    await settle()
+    expect(host.resumeLost).toHaveBeenCalledTimes(1)
+    expect(client.threadStart).toHaveBeenCalledTimes(1)
+    expect(client.turnStart).toHaveBeenCalledWith('new-thread', expect.any(Array))
+  })
+
+  it('does not resurrect a failed turn when turn/completed beats the turn/start response', async () => {
+    const { client, backend } = run()
+    client.turnStart.mockImplementationOnce(async () => {
+      client.emit('notification', 'turn/started', { turn: { id: 'fast' } })
+      client.emit('notification', 'turn/completed', {
+        turn: { id: 'fast', status: 'failed', error: { message: 'failed fast' } }
+      })
+      return 'fast'
+    })
+    await settle()
+    backend.send('Try my original request again.', [], [])
+    await settle()
+    expect(client.turnStart).toHaveBeenCalledTimes(2)
+    expect(client.turnSteer).not.toHaveBeenCalled()
+  })
 
   it('keeps an explicit Codex model', async () => {
     const { client } = run('gpt-custom')
@@ -139,6 +185,9 @@ describe('Codex recovery after a provider/model switch', () => {
       { kind: 'notice', text: expect.stringContaining(error.message) }
     ])
     expect(client.turnStart).toHaveBeenCalledTimes(1)
+    expect(reportAgentLifecycle).toHaveBeenLastCalledWith('TurnFailed', '', {
+      session_id: 'original-thread'
+    })
     client.emit('notification', 'turn/started', { turn: { id: 'turn-2' } })
     client.emit('notification', 'turn/completed', { turn: { id: 'turn-2', status: 'completed' } })
     expect(events.at(-1)).toMatchObject({ type: 'result', is_error: false })

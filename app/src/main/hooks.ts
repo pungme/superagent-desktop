@@ -85,6 +85,7 @@ const EVENT_STATUS: Record<string, WorkspaceStatus> = {
   UserPromptSubmit: 'working',
   Notification: 'needs-you',
   Stop: 'idle',
+  TurnFailed: 'idle', // provider failure: no success notification and no invented person ask
   SessionStart: 'idle',
   SubagentStop: 'working'
 }
@@ -266,8 +267,10 @@ export function requestApprovalOutcome(
   preview: string,
   kind: ApprovalKind = 'guardrail',
   onLoginRest?: (rest: boolean) => void,
-  cli = false
+  cli = false,
+  signal?: AbortSignal
 ): Promise<'yes' | 'no' | 'expired'> {
+  if (signal?.aborted) return Promise.resolve('expired')
   // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
   // has Auto-allow on: yes at once, no card, one quiet line in Main's chat (shared/auto-allow.ts).
   if (
@@ -296,7 +299,11 @@ export function requestApprovalOutcome(
       )
       .catch(() => undefined)
   return new Promise<'yes' | 'no' | 'expired'>((settle) => {
-    const resolve = (yes: boolean): void => settle(yes ? 'yes' : 'no')
+    const finish = (outcome: 'yes' | 'no' | 'expired'): void => {
+      signal?.removeEventListener('abort', expire)
+      settle(outcome)
+    }
+    const resolve = (yes: boolean): void => finish(yes ? 'yes' : 'no')
     // Render under the chat id; keep the provider session id for per-turn trust.
     const displaySessionId = getChatIdBySession(sessionId) ?? sessionId
     const requestId = `gate-${++gateSeq}`
@@ -309,12 +316,14 @@ export function requestApprovalOutcome(
           ? ASK_TIMEOUT_MS
           : PERMISSION_TIMEOUT_MS
     const timeoutMs = insideToolCall(toolName, kind, cli) ? Math.min(base, TOOL_WAIT_MS) : base
-    const timer = setTimeout(() => {
-      pendingGates.delete(requestId)
+    const expire = (): void => {
+      if (!pendingGates.delete(requestId)) return
+      clearTimeout(timer)
       broadcastToWindows('guardrail:resolved', { requestId })
       hookBus.emit('approval-end', { requestId, outcome: 'expired', by: 'desktop' })
-      settle('expired')
-    }, timeoutMs)
+      finish('expired')
+    }
+    const timer = setTimeout(expire, timeoutMs)
     const macOnly = MAC_ONLY_TOOLS.has(toolName)
     pendingGates.set(requestId, {
       sessionId,
@@ -327,6 +336,7 @@ export function requestApprovalOutcome(
       cli: cli && kind === 'permission',
       ...(kind === 'login' ? { login: onLoginRest ?? (() => {}) } : {})
     })
+    signal?.addEventListener('abort', expire, { once: true })
     broadcastToWindows('guardrail:ask', {
       requestId,
       workspaceId,
