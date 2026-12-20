@@ -27,7 +27,8 @@ export interface PushDigest {
 }
 
 export function createPushDigest(deps: {
-  send: (workspaceId: string, push: DigestPush) => void
+  /** Sends the push; `said` are the moments it carries for the first time. True when a phone got it. */
+  send: (workspaceId: string, push: DigestPush, said: Moment[]) => boolean | void
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
@@ -87,7 +88,7 @@ export function createPushDigest(deps: {
     if (sig === lastSig.get(ws)) return
     lastSig.set(ws, sig)
     lastAt.set(ws, now())
-    deps.send(ws, push)
+    deps.send(ws, push, fresh)
   }
 
   const cancel = (ws: string): void => {

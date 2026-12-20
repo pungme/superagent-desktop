@@ -62,7 +62,7 @@ import { isSystemNotice } from '../../shared/system-notice'
 import { turnMoment, type ChatRole } from '../../shared/push-digest'
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest } from './push-digest'
-import { dropNotice, takeNotice } from '../push-intent'
+import { dropNotice, markDelivered, takeNotice } from '../push-intent'
 import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 
 /**
@@ -613,12 +613,16 @@ function chatRole(chatId: string): ChatRole {
 
 /** One project's push from everything the person has not seen yet (shared/push-digest.ts). */
 const pushDigest = createPushDigest({
-  send: (workspaceId, p) =>
-    notifyPhones(p.kind, {
+  send: (workspaceId, p, said) => {
+    const sent = notifyPhones(p.kind, {
       workspaceId,
       chatId: p.chatId,
       digest: { title: p.title, body: p.body }
     })
+    // Only news a phone actually got counts as told (push-intent.ts repeat check).
+    if (sent) for (const m of said) if (m.kind === 'report') markDelivered(m.chatId, m.line)
+    return sent
+  }
 })
 
 /** The phone is open: it saw what happened live. */
@@ -660,17 +664,19 @@ function notifyPhones(
     login?: boolean
     digest?: { title: string; body: string }
   }
-): void {
+): boolean {
   const active = new Set(
     [...conns.values()].filter((c) => c.presenceActive && c.deviceId).map((c) => c.deviceId!)
   )
   const targets = pushTargets(kind, active)
-  if (!targets.length) return
+  if (!targets.length) return false
   // Name the agent the chat actually runs on, so a Codex turn doesn't arrive on
   // the phone announcing Claude.
   const agent = e.chatId ? PROVIDER_LABEL[safeProvider(e.chatId)] : undefined
   const plain = composePush({ kind, machineName: prettyHostname(), agent, ...e })
-  for (const t of targets) sendSealed(t, plain)
+  let sent = false
+  for (const t of targets) if (sendSealed(t, plain)) sent = true
+  return sent
 }
 
 /**

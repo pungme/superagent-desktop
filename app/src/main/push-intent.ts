@@ -17,8 +17,12 @@ import {
  */
 
 const pending = new Map<string, { text: string; at: number }>()
-/** What each chat last sent, so the same news twice is refused. */
-const lastSent = new Map<string, { text: string; at: number }>()
+/**
+ * What each chat's notices last told the person: set only once a push with it went to a phone
+ * (`markDelivered`, from the push digest's send). A notice that was dropped (a new message came
+ * first, the phone was open, nothing could be sent) never blocks the same news later.
+ */
+const delivered = new Map<string, { text: string; at: number }>()
 
 /** The turn's notice, taken once (the turn ended). */
 export function takeNotice(chatId: string): string | null {
@@ -32,15 +36,27 @@ export function dropNotice(chatId: string): void {
   pending.delete(chatId)
 }
 
-/** For tests: a notice as the tool records it. Returns why it was refused, or null. */
+/** A push carrying this chat's notice went to a phone. */
+export function markDelivered(chatId: string, text: string, now = Date.now()): void {
+  delivered.set(chatId, { text, at: now })
+}
+
+/** A notice as the tool records it. Returns why it was refused, or null. */
 export function recordNotice(chatId: string, raw: string, now = Date.now()): string | null {
   const text = notifyText(raw)
   if (!text) return 'Not sent: say what happened in one short sentence.'
-  if (isRepeatNotice(lastSent.get(chatId), text, now))
-    return 'Not sent: you already told the person this. Send only news.'
+  if (isRepeatNotice(delivered.get(chatId), text, now))
+    return 'Not sent: the person already got this. Send only news.'
+  if (isRepeatNotice(pending.get(chatId), text, now)) return 'Already noted for this turn.'
+  // A later call in the same turn replaces the earlier one: one notice per turn.
   pending.set(chatId, { text, at: now })
-  lastSent.set(chatId, { text, at: now })
   return null
+}
+
+/** For tests. */
+export function resetNotices(): void {
+  pending.clear()
+  delivered.clear()
 }
 
 /**

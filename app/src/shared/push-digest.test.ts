@@ -4,6 +4,7 @@ import {
   digestPush,
   isRepeatNotice,
   NOTICE_REPEAT_MS,
+  personOnlyAction,
   notifyText,
   openingSentence,
   turnMoment,
@@ -85,14 +86,38 @@ describe('turnMoment: which turn ends push', () => {
     expect(turnMoment({ role: 'solo', reply: '' })).toBeNull()
   })
 
-  it('READY TO CHECK asks the person', () => {
+  it('a routine READY TO CHECK stays off the phone (the Conductor checks it)', () => {
+    for (const line of [
+      'READY TO CHECK: your check',
+      'READY TO CHECK: look at the screenshots',
+      'READY TO CHECK: review the PR',
+      'READY TO CHECK: the e2e run and the screens'
+    ])
+      expect(
+        turnMoment({ role: 'solo', reply: `The fix is on main and verified.\n\n${line}` })
+      ).toBeNull()
+    // Unless the agent itself chose to say it.
     expect(
       turnMoment({
         role: 'solo',
-        reply:
-          'The fix is on main and verified in the simulator.\n\nREADY TO CHECK: try it on your iPhone'
-      })?.kind
-    ).toBe('ask')
+        reply: 'The fix is on main.\n\nREADY TO CHECK: your check',
+        notice: 'Header fix is on main'
+      })
+    ).toEqual({ kind: 'report', line: 'Header fix is on main' })
+  })
+
+  it('a READY TO CHECK only the person can do still pushes: device, sign-in, payment, approval, a go', () => {
+    for (const line of [
+      'READY TO CHECK: try it on your iPhone',
+      'READY TO CHECK: on a real device, the Duo folded',
+      'READY TO CHECK: sign in to App Store Connect once',
+      'READY TO CHECK: the Firebase credentials',
+      'READY TO CHECK: the payment for the domain',
+      'READY TO CHECK: approve the Apple Developer agreement',
+      'READY TO CHECK: your go to merge into main',
+      'READY TO CHECK: release go for 2.1.36'
+    ])
+      expect(turnMoment({ role: 'solo', reply: `Done on my side.\n\n${line}` })?.kind).toBe('ask')
   })
 })
 
@@ -176,5 +201,13 @@ describe('digestPush: earlier questions', () => {
       title: 'Update',
       body: 'The sites are live.\n2 earlier questions are still open.'
     })
+  })
+})
+
+describe('personOnlyAction', () => {
+  it('is false for checks the Conductor does itself', () => {
+    expect(personOnlyAction('your check')).toBe(false)
+    expect(personOnlyAction('look at the screens in light and dark')).toBe(false)
+    expect(personOnlyAction('')).toBe(false)
   })
 })

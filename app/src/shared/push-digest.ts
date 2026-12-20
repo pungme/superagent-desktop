@@ -13,8 +13,10 @@ import { ASK_RE, parseChoiceSpec } from './ask-block'
  * 2026-12-20, the person: "Did u do the send notification only when needs u or significant? Like
  * agent should decide what or when to send". The first cut still pushed every Conductor reply as
  * news. Now the AGENT decides, and Superagent only adds what is plainly actionable:
- * - a question for the person (an ask block / agent_status needs_you, a NEEDS YOU, a READY TO
- *   CHECK): always, from the Conductor or a chat on its own. That is "needs you";
+ * - a question for the person (an ask block / agent_status needs_you, a NEEDS YOU) from the
+ *   Conductor or a chat on its own, and a READY TO CHECK only when what is left is a step only the
+ *   person can take (`personOnlyAction`: a device, a sign-in, a payment, an approval, a go). That is
+ *   "needs you";
  * - a significant outcome: only when the agent called `notify_person` in that turn, with its own
  *   one-sentence text (released, a review verdict, a failure that changes plans). That is the
  *   agent's judgement, not a guess from the reply's words;
@@ -47,12 +49,16 @@ export type ChatRole = 'conductor' | 'worker' | 'solo'
 const MAX_LINE = 140
 
 function clean(s: string): string {
-  return s
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[#*_`>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  return (
+    s
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      // Heading marks only at a line's start: "#212" keeps its #.
+      .replace(/^\s*#+\s+/gm, '')
+      .replace(/[*_`>]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 function cut(s: string, n = MAX_LINE): string {
@@ -113,14 +119,35 @@ export function turnMoment(i: {
         kind: 'ask',
         line: question ?? (notice || openingSentence(reply) || 'It waits for your answer.')
       }
-    if (j.state === 'ready')
-      return {
-        kind: 'ask',
-        line: notice || openingSentence(reply) || cut(`Ready for you to check: ${j.why}.`)
-      }
+    // READY TO CHECK is mostly the Conductor's queue (it checks screens and tests itself): it
+    // reaches the phone only when what is left is something only the person can do.
+    if (j.state === 'ready' && personOnlyAction(j.why))
+      return { kind: 'ask', line: notice || cut(`Ready for you: ${clean(j.why)}`) }
   }
   // Nothing to answer: only what the agent itself chose to send.
   return notice ? { kind: 'report', line: notice } : null
+}
+
+/**
+ * Whether a READY TO CHECK's "what is left" is a step only the person can take: a real device, a
+ * sign-in or credentials, a payment, an approval, or a release / merge / deploy go. "Your check",
+ * "look at the screens", "review the PR" are the Conductor's to do, not a push.
+ */
+export function personOnlyAction(why: string | undefined): boolean {
+  const w = (why ?? '').toLowerCase()
+  if (!w.trim()) return false
+  return (
+    /\b(?:real|physical|your)\s+(?:iphone|ipad|phone|device|android|mac)\b/.test(w) ||
+    /\bon (?:your|a real|the real|a physical) (?:iphone|ipad|phone|device)\b/.test(w) ||
+    /\b(?:sign[- ]?in|log ?in|credentials?|password|2fa|one[- ]time code|api key|access token)\b/.test(
+      w
+    ) ||
+    /\b(?:payment|pay|card|purchase|billing)\b/.test(w) ||
+    /\b(?:approve|approval|permission)\b/.test(w) ||
+    /\b(?:release|merge|deploy|publish|submit|testflight|app store)\b.{0,20}\bgo\b/.test(w) ||
+    /\bgo\b.{0,20}\b(?:to |for )?(?:release|merge|deploy|publish|submit)/.test(w) ||
+    /\byour go\b/.test(w)
+  )
 }
 
 /** The agent's tool for telling the person something significant (main/push-intent.ts). */

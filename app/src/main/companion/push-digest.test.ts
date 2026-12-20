@@ -7,8 +7,12 @@ function harness() {
   const timers: { at: number; fn: () => void; id: number }[] = []
   let n = 0
   const sent: { ws: string; push: DigestPush }[] = []
+  const saidLog: string[][] = []
   const d = createPushDigest({
-    send: (ws, push) => sent.push({ ws, push }),
+    send: (ws, push, said) => {
+      sent.push({ ws, push })
+      saidLog.push(said.map((m) => m.line))
+    },
     now: () => t,
     setTimer: (fn, ms) => {
       const id = ++n
@@ -36,7 +40,7 @@ function harness() {
     at: t,
     ...o
   })
-  return { d, sent, advance, mo }
+  return { d, sent, saidLog, advance, mo }
 }
 
 describe('createPushDigest', () => {
@@ -139,5 +143,14 @@ describe('createPushDigest', () => {
     d.note('w', mo({ kind: 'ask', line: 'Merge 366 into main?', chatId: 'main' }))
     advance(120_000)
     expect(sent).toHaveLength(3)
+  })
+
+  it('send gets exactly the moments a push carries for the first time (what may be marked delivered)', () => {
+    const { d, saidLog, advance, mo } = harness()
+    d.note('w', mo({ kind: 'ask', line: 'Q1?', chatId: 'a' }))
+    advance(6_000)
+    d.note('w', mo({ kind: 'report', line: 'Shipped.', chatId: 'b' }))
+    advance(60_000)
+    expect(saidLog).toEqual([['Q1?'], ['Shipped.']])
   })
 })
