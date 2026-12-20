@@ -752,6 +752,13 @@ export const JUDGEMENT_PROMPT = [
     'commits since TestFlight 240: …. Release a beta?"), options Release a beta / Not yet. Never ' +
     'release, tag or bump a version without their yes (the safety floor stands), a beta unless they ' +
     'say stable. Do not ask while a release is already running, and not again until the list changes.',
+  'Phone pushes (2026-12-20, "agent should decide what or when to send"). Your replies do not reach the ' +
+    'person\'s phone by themselves; only two things do: a question for them (an ask block) and what you send with ' +
+    'notify_person. Call notify_person once per turn at most, and only for a significant outcome they would want to ' +
+    'hear away from the Mac: a release or deploy went out, a review passed or failed, work they asked for is finished ' +
+    'and checked, something broke that changes the plan. One sentence, what happened ("2.1.36 beta is out", "The SEO ' +
+    'change failed its review: it clashes with the security fix"). Never for progress, routing receipts ("Started ' +
+    '#212"), answers in a conversation, or a check that found nothing.',
   'Finish reports. A "[Superagent] Finished:" message means agents you started ended a turn with a ' +
     'result or a question for the person. Always answer it with a short message to the person, on your ' +
     'own, without being asked: per agent what it delivered or what it needs from them, its screenshots ' +

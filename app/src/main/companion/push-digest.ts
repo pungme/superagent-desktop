@@ -45,6 +45,22 @@ export function createPushDigest(deps: {
   const lastSig = new Map<string, string>()
   /** Moments a push already said: later pushes only count the open questions among them. */
   const pushed = new WeakSet<Moment>()
+  /**
+   * What each project's pushes already said (kind and words), so a Conductor raising the same
+   * question again in a later turn does not buzz again (2026-12-20 replay: one opencrew question
+   * four times). Kept through the person's messages (one Conductor chat holds many questions, so a
+   * message there says nothing about which one was answered); forgotten after MAX_AGE_MS.
+   */
+  const said = new Map<string, Map<string, { at: number; chatId: string }>>()
+  const sayKey = (m: Moment): string =>
+    `${m.kind}|${m.line
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()}`
+  const saidBefore = (ws: string, m: Moment): boolean => {
+    const s = said.get(ws)?.get(sayKey(m))
+    return !!s && now() - s.at <= MAX_AGE_MS
+  }
 
   const live = (ws: string): Moment[] => {
     const l = ledgers.get(ws)
@@ -61,7 +77,12 @@ export function createPushDigest(deps: {
     const earlier = all.filter((m) => pushed.has(m) && m.kind === 'ask').length
     const push = digestPush(fresh, earlier)
     if (!push) return
-    for (const m of fresh) pushed.add(m)
+    for (const m of fresh) {
+      pushed.add(m)
+      let w = said.get(ws)
+      if (!w) said.set(ws, (w = new Map()))
+      w.set(sayKey(m), { at: now(), chatId: m.chatId })
+    }
     const sig = digestSig(push)
     if (sig === lastSig.get(ws)) return
     lastSig.set(ws, sig)
@@ -80,6 +101,11 @@ export function createPushDigest(deps: {
       let l = ledgers.get(ws)
       if (!l) ledgers.set(ws, (l = new Map()))
       l.set(m.chatId, m)
+      // Already said: it stays in the ledger (counted as an open question), but is no news.
+      if (saidBefore(ws, m)) {
+        pushed.add(m)
+        return
+      }
       if (timers.has(ws)) return
       const since = lastAt.get(ws)
       const wait = Math.max(gather, since === undefined ? 0 : since + gap - now())

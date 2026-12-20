@@ -31,15 +31,26 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
       rows: Row[]
       wake: boolean
       by?: 'mac' | 'phone' | 'superagent'
+      notice?: string | null
     }[] = []
     for (const [chatId, rows] of Object.entries(j.events)) {
       let wake = false
       let by: 'mac' | 'phone' | 'superagent' | undefined
+      let notice: string | null = null
       rows.forEach((r, i) => {
+        if (r.kind === 'tool') {
+          try {
+            const t = JSON.parse(r.data) as { name?: string; input?: { text?: string } }
+            if (t.name?.endsWith('notify_person')) notice = t.input?.text ?? null
+          } catch {
+            // skip
+          }
+        }
         if (r.kind === 'user') {
           try {
             const u = JSON.parse(r.data)
             wake = isWakeNotice(u)
+            notice = null
             by = isSystemNotice(u) ? 'superagent' : u.from === 'desktop' ? 'mac' : 'phone'
             if (by !== 'superagent' && r.ts >= j.since) answers.push({ at: r.ts, chatId })
           } catch {
@@ -47,7 +58,14 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
           }
         }
         if (r.kind === 'turn_end' && r.ts >= j.since)
-          ends.push({ at: r.ts, chatId, rows: rows.slice(Math.max(0, i - 80), i + 1), wake, by })
+          ends.push({
+            at: r.ts,
+            chatId,
+            rows: rows.slice(Math.max(0, i - 80), i + 1),
+            wake,
+            by,
+            notice
+          })
       })
     }
     ends.sort((a, b) => a.at - b.at)
@@ -89,7 +107,7 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
         j.ws[c.ws]?.conductor === e.chatId ? 'conductor' : c.parent ? 'worker' : 'solo'
       roles[role]++
       const { reply } = afterLastReply(folded)
-      const m = turnMoment({ role, reply, quiet, startedBy: e.by })
+      const m = turnMoment({ role, reply, quiet, notice: e.notice })
       if (m)
         d.note(c.ws, {
           ...m,

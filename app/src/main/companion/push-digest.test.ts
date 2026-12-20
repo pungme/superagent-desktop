@@ -108,4 +108,36 @@ describe('createPushDigest', () => {
     advance(6_000)
     expect(sent[0].push.body).toBe('New.')
   })
+
+  it('the same news again from the same chat is not pushed twice', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('w', mo({ kind: 'report', line: '2.1.36 beta is out.', chatId: 'a' }))
+    advance(6_000)
+    d.note('w', mo({ kind: 'report', line: '2.1.36 beta is out.', chatId: 'a' }))
+    advance(60_000)
+    expect(sent).toHaveLength(1)
+  })
+
+  it('the Conductor raising the same question again in a later turn does not buzz again', () => {
+    const { d, sent, advance, mo } = harness()
+    d.note('w', mo({ kind: 'ask', line: 'Merge 365 into main?', chatId: 'main' }))
+    advance(6_000)
+    d.note('w', mo({ kind: 'ask', line: 'Deploy the landing?', chatId: 'solo' }))
+    advance(60_000)
+    d.note('w', mo({ kind: 'ask', line: 'Merge 365 into main?', chatId: 'main' }))
+    advance(120_000)
+    expect(sent.map((s) => s.push.body)).toEqual([
+      'Merge 365 into main?',
+      'Deploy the landing?\n1 earlier question is still open.'
+    ])
+    // Not even after the person wrote in that chat (it may have been about something else).
+    d.answered('main')
+    d.note('w', mo({ kind: 'ask', line: 'Merge 365 into main?', chatId: 'main' }))
+    advance(120_000)
+    expect(sent).toHaveLength(2)
+    // A different question from it is news.
+    d.note('w', mo({ kind: 'ask', line: 'Merge 366 into main?', chatId: 'main' }))
+    advance(120_000)
+    expect(sent).toHaveLength(3)
+  })
 })

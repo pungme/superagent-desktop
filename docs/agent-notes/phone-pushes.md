@@ -8,3 +8,11 @@ The person, with a lock screen of three "Claude is done · wepush — Tap to see
 - One push per project: gathered 6 s, at most one per 45 s, each says everything unseen ("Needs you · 2 questions", questions oldest first, "Also: …"). `thread-id` = workspace id (iOS groups per project and keys the project picture on it), collapse id `project:<ws>` (opaque-hashed in `sealPushFor`, so APNs replaces the project's previous push). The phone puts the project name first (iOS `PushAvatar.title`), so desktop titles are only "Needs you", "Update", "2 updates" or a solo chat's title.
 - Encryption untouched: all of it is inside the sealed `PushContent`.
 - Real-data replay: `main/companion/push-replay-real.test.ts` (PUSH_REPLAY=<json dump of a data_copy>, PUSH_REPLAY_OUT). 2026-12-19 day: 1260 turn ends, old rule 1129 pushes, new 328 (before the open-phone filter, which the replay cannot see).
+
+## The agent decides (2026-12-20)
+
+The person: "Did u do the send notification only when needs u or significant? Like agent should decide what or when to send". The first cut still pushed every Conductor reply. Now `turnMoment` pushes only:
+- an actionable question (ask block / needs_you, NEEDS YOU, READY TO CHECK), from the Conductor or a chat on its own;
+- the agent's own `notify_person` call of that turn (`main/push-intent.ts`: kept per chat, taken at Stop, dropped on the next user message; the same words from the same chat within 6 h are refused). The text is the push. Workers and routines do not get the tool. The Conductor's prompt rule "Phone pushes" (shared/conductor.ts) says when.
+Nothing else: answers, progress, routing receipts, quiet checks. The digest also never re-pushes the same question in the same words within 6 h (`said` in push-digest.ts), even across the person's messages.
+Replay 2026-12-20 (data_copy, last 24 h): 1166 turn ends, old rule 987 pushes, 153 now, all questions (no agent had the tool yet).

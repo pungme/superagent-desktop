@@ -1,6 +1,7 @@
 import { registerAppTools } from './app-tools'
 import { noteCreated } from './sim-created'
 import { registerConductorTools, registerWorkerTools } from './conductor-tools'
+import { registerNotifyTool } from './push-intent'
 import {
   addContact,
   ensureField,
@@ -207,6 +208,8 @@ function buildServer(
   if (!paneId.endsWith('::routine')) registerConductorTools(server, { chatId })
   // A Conductor's worker gets agent_status: where it stands at each turn's end, read before its words.
   if (!paneId.endsWith('::routine')) registerWorkerTools(server, { chatId })
+  // The agent's own say on what reaches the person's phone (push-intent.ts); not a worker's.
+  if (!paneId.endsWith('::routine')) registerNotifyTool(server, { chatId })
   /**
    * The desktop chat is not a project — it is the computer's own agent, and the
    * things it drives are the desktop's, not a workspace's.

@@ -1,5 +1,4 @@
 import { judgeReply, waitsOnPerson } from './conductor-state'
-import { finishKind } from './conductor-finish'
 import { ASK_RE, parseChoiceSpec } from './ask-block'
 
 /**
@@ -11,15 +10,17 @@ import { ASK_RE, parseChoiceSpec } from './ask-block'
  * phone, workers under a Conductor included (the Conductor already watches those and tells the
  * person what matters).
  *
- * Now a turn end pushes only when it is worth the person's attention:
- * - a worker under a Conductor: never (its Conductor relays what matters, as the Conductor's turn);
- * - the Conductor itself: when it asks the person (an ask block, a go) or reports something (any
- *   turn with words for the person; its wake-up checks that found nothing are quiet already);
- * - an answer to what the person typed at the Mac: only when it asks them something (they are
- *   reading it there);
- * - a chat on its own (no Conductor over it): when it asks, waits on the person, or finishes with a
- *   real result (`finishKind`: a DONE, a READY TO CHECK, a report of substance), never a progress
- *   note, a WAITING ON a build or a one-line "On it."
+ * 2026-12-20, the person: "Did u do the send notification only when needs u or significant? Like
+ * agent should decide what or when to send". The first cut still pushed every Conductor reply as
+ * news. Now the AGENT decides, and Superagent only adds what is plainly actionable:
+ * - a question for the person (an ask block / agent_status needs_you, a NEEDS YOU, a READY TO
+ *   CHECK): always, from the Conductor or a chat on its own. That is "needs you";
+ * - a significant outcome: only when the agent called `notify_person` in that turn, with its own
+ *   one-sentence text (released, a review verdict, a failure that changes plans). That is the
+ *   agent's judgement, not a guess from the reply's words;
+ * - everything else stays off the phone: progress notes, "On it", routing receipts ("Started #212"),
+ *   answers in a conversation, wake-up checks, and every turn of a worker under a Conductor (its
+ *   Conductor decides what reaches the person; workers do not get the tool).
  * Permission prompts keep their own push (Approve / Deny on it); the agent's Notification hook,
  * which only ever announced that same prompt or "waiting for your input", no longer pushes.
  *
@@ -93,39 +94,61 @@ export function turnMoment(i: {
   role: ChatRole
   reply: string | null | undefined
   quiet?: boolean
-  /**
-   * Who started the turn: the person at the Mac, the person on the phone, or Superagent (a
-   * finished agent, a check). An answer to what the person just typed at the Mac is read there:
-   * only a question in it still reaches the phone.
-   */
-  startedBy?: 'mac' | 'phone' | 'superagent'
+  /** The turn's `notify_person` text: the agent chose to tell the person this. */
+  notice?: string | null
 }): { kind: MomentKind; line: string } | null {
-  if (i.role === 'worker' || i.quiet) return null
+  if (i.role === 'worker') return null
   const reply = i.reply ?? ''
-  if (!reply.trim()) return null
-  const j = judgeReply(reply)
-  const question = askQuestion(reply)
-  if (j.state === 'needs-you')
-    return {
-      kind: 'ask',
-      line: question ?? (openingSentence(reply) || 'It has a question for you.')
-    }
-  if (j.state === 'waiting' && waitsOnPerson(j.why))
-    return {
-      kind: 'ask',
-      line: question ?? (openingSentence(reply) || 'It waits for your answer.')
-    }
-  if (j.state === 'ready')
-    return {
-      kind: 'ask',
-      line: openingSentence(reply) || cut(`Ready for you to check: ${j.why}.`)
-    }
-  const line = openingSentence(reply)
-  if (!line || i.startedBy === 'mac') return null
-  if (i.role === 'conductor') return { kind: 'report', line }
-  const f = finishKind(reply)
-  if (!f.report) return null
-  return { kind: f.kind === 'needs-you' ? 'ask' : 'report', line }
+  const notice = i.notice ? notifyText(i.notice) : ''
+  if (!i.quiet && reply.trim()) {
+    const j = judgeReply(reply)
+    const question = askQuestion(reply)
+    if (j.state === 'needs-you')
+      return {
+        kind: 'ask',
+        line: question ?? (notice || openingSentence(reply) || 'It has a question for you.')
+      }
+    if (j.state === 'waiting' && waitsOnPerson(j.why))
+      return {
+        kind: 'ask',
+        line: question ?? (notice || openingSentence(reply) || 'It waits for your answer.')
+      }
+    if (j.state === 'ready')
+      return {
+        kind: 'ask',
+        line: notice || openingSentence(reply) || cut(`Ready for you to check: ${j.why}.`)
+      }
+  }
+  // Nothing to answer: only what the agent itself chose to send.
+  return notice ? { kind: 'report', line: notice } : null
+}
+
+/** The agent's tool for telling the person something significant (main/push-intent.ts). */
+export const NOTIFY_TOOL = 'notify_person'
+
+export const NOTIFY_TOOL_DESCRIPTION =
+  'Send the person a push to their phone about a SIGNIFICANT outcome they would want to hear now, away from the Mac: a release or deploy went out, a review passed or failed, work they asked for is finished and checked, something broke that changes the plan. Never for progress ("started", "working on it", "sent it to #212"), acknowledgements, answers in a conversation, or a check that found nothing. Do not use it for questions: an ask block (or agent_status needs_you) reaches the phone by itself. At most once per turn; one sentence saying what happened, no greeting.'
+
+/** The notice as the phone shows it: one plain sentence, cut to fit. Empty when there is none. */
+export function notifyText(raw: string): string {
+  return cut(clean(raw ?? ''))
+}
+
+/** The same news from the same chat within this long is a repeat. */
+export const NOTICE_REPEAT_MS = 6 * 60 * 60_000
+
+export function isRepeatNotice(
+  last: { text: string; at: number } | undefined,
+  text: string,
+  now: number
+): boolean {
+  if (!last || now - last.at > NOTICE_REPEAT_MS) return false
+  const norm = (s: string): string =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+  return norm(last.text) === norm(text)
 }
 
 /**

@@ -62,6 +62,7 @@ import { isSystemNotice } from '../../shared/system-notice'
 import { turnMoment, type ChatRole } from '../../shared/push-digest'
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest } from './push-digest'
+import { dropNotice, takeNotice } from '../push-intent'
 import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 
 /**
@@ -191,22 +192,14 @@ export function startCompanion(): void {
   // Once a megabyte, so this is not a busy event.
   relay.on('usage', broadcastState)
 
-  /** Who started each chat's running turn (shared/push-digest.ts `turnMoment`). */
-  const turnStarter = new Map<string, 'mac' | 'phone' | 'superagent'>()
   /** Whether each chat's running turn was started by a Superagent wake-up (heartbeat, watch). */
   const wakeTurn = new Map<string, boolean>()
   // Fan-out: every phone subscribed to a chat hears its events.
   logBus.on('event', ({ event }: { event: WireEvent }) => {
     if (event.data.kind === 'user') {
       wakeTurn.set(event.chatId, isWakeNotice(event.data))
-      turnStarter.set(
-        event.chatId,
-        isSystemNotice(event.data)
-          ? 'superagent'
-          : (event.data as { from?: string }).from === 'desktop'
-            ? 'mac'
-            : 'phone'
-      )
+      // A new turn: a notice of the turn before is no longer news.
+      dropNotice(event.chatId)
       // The person wrote here: what this chat asked or said is answered.
       if (!isSystemNotice(event.data)) pushDigest.answered(event.chatId)
     }
@@ -282,8 +275,9 @@ export function startCompanion(): void {
         const quiet = quietReply(e.detail ?? '', wakeTurn.get(chatId) === true)
         const ws = e.workspaceId
         // A beat later, so the turn's last reply and its agent_status call are in the log.
-        const startedBy = turnStarter.get(chatId)
-        setTimeout(() => noteTurnEnd(ws, chatId, quiet, startedBy), 1_500)
+        // The agent's own notify_person call of this turn, taken now (a new message drops it).
+        const notice = takeNotice(chatId)
+        setTimeout(() => noteTurnEnd(ws, chatId, quiet, notice), 1_500)
       }
     }
   )
@@ -637,14 +631,14 @@ function noteTurnEnd(
   workspaceId: string,
   chatId: string,
   quiet: boolean,
-  startedBy?: 'mac' | 'phone' | 'superagent'
+  notice: string | null
 ): void {
   try {
     const role = chatRole(chatId)
     if (role === 'worker') return
     const { reply, after } = afterLastReply(tailChatEvents(chatId, 80))
     if (after === 'a new message') return
-    const m = turnMoment({ role, reply, quiet, startedBy })
+    const m = turnMoment({ role, reply, quiet, notice })
     if (!m) return
     // A phone open right now saw the report live; only a question stays until it is answered.
     if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return

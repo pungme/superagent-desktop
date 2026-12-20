@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest'
-import { askQuestion, digestPush, openingSentence, turnMoment, type Moment } from './push-digest'
+import {
+  askQuestion,
+  digestPush,
+  isRepeatNotice,
+  NOTICE_REPEAT_MS,
+  notifyText,
+  openingSentence,
+  turnMoment,
+  type Moment
+} from './push-digest'
 
 const ASK =
   'The beta is built and checked.\n\n```ask\n{"question": "Release 2.1.36 as a beta?", "options": [{"label": "Release"}, {"label": "Not yet"}]}\n```\n\nNEEDS YOU: a go for the release'
@@ -18,29 +27,59 @@ describe('turnMoment: which turn ends push', () => {
     expect(turnMoment({ role: 'solo', reply: ASK })?.kind).toBe('ask')
   })
 
-  it('the Conductor reporting pushes its opening sentence', () => {
-    const r = turnMoment({
-      role: 'conductor',
-      reply:
-        'The SEO change failed its review: the branch clashes with the security fix we just shipped. Also, people who switch on "hide me from search" still show up.'
-    })
-    expect(r).toEqual({
+  it('routine Conductor replies do not push: answers, progress, routing receipts', () => {
+    for (const reply of [
+      'The SEO change failed its review: the branch clashes with the security fix we just shipped.',
+      'Not on the Duo.',
+      'Started #212 on the header fix; I will report when it is done.',
+      'Sent it to #188 with your words.',
+      'Every agent now runs on Opus 5.5, and new agents start on it too.'
+    ])
+      expect(turnMoment({ role: 'conductor', reply })).toBeNull()
+  })
+
+  it('a significant outcome pushes only when the agent chose to send it, in its own words', () => {
+    const reply =
+      'Here is the full review. The branch clashes with the security fix, and hidden people still show up in search.\n\nDONE'
+    expect(turnMoment({ role: 'conductor', reply })).toBeNull()
+    expect(
+      turnMoment({
+        role: 'conductor',
+        reply,
+        notice: 'The SEO change failed its review: it clashes with the security fix.'
+      })
+    ).toEqual({
       kind: 'report',
-      line: 'The SEO change failed its review: the branch clashes with the security fix we just shipped.'
+      line: 'The SEO change failed its review: it clashes with the security fix.'
     })
-  })
-
-  it('a quiet wake-up check pushes nothing', () => {
-    expect(turnMoment({ role: 'conductor', reply: 'Nothing new.', quiet: true })).toBeNull()
-  })
-
-  it('a chat on its own: a real result pushes, a progress note or a build wait does not', () => {
+    // A chat on its own: the same.
+    expect(turnMoment({ role: 'solo', reply: 'Fixed the header.\n\nDONE' })).toBeNull()
     expect(
       turnMoment({
         role: 'solo',
-        reply: 'Fixed the header: it no longer collapses below 400px.\n\nDONE'
+        reply: 'Fixed the header.\n\nDONE',
+        notice: '**Header fix** is on main'
       })
-    ).toEqual({ kind: 'report', line: 'Fixed the header: it no longer collapses below 400px.' })
+    ).toEqual({ kind: 'report', line: 'Header fix is on main' })
+  })
+
+  it('a worker cannot push even with a notice; a quiet check with nothing chosen pushes nothing', () => {
+    expect(turnMoment({ role: 'worker', reply: 'x', notice: 'Shipped' })).toBeNull()
+    expect(turnMoment({ role: 'conductor', reply: 'Nothing new.', quiet: true })).toBeNull()
+    expect(
+      turnMoment({
+        role: 'conductor',
+        reply: '[quiet]',
+        quiet: true,
+        notice: 'Build 263 is on TestFlight.'
+      })
+    ).toEqual({
+      kind: 'report',
+      line: 'Build 263 is on TestFlight.'
+    })
+  })
+
+  it('progress, a build wait or "On it" never push from a chat on its own', () => {
     expect(turnMoment({ role: 'solo', reply: 'On it.' })).toBeNull()
     expect(turnMoment({ role: 'solo', reply: 'Build started.\n\nWAITING ON CI' })).toBeNull()
     expect(turnMoment({ role: 'solo', reply: '' })).toBeNull()
@@ -118,13 +157,15 @@ describe('digestPush: one push per project', () => {
   })
 })
 
-describe('turnMoment: who started the turn', () => {
-  it('an answer to what the person typed at the Mac stays on the Mac unless it asks', () => {
-    expect(turnMoment({ role: 'conductor', reply: 'Not on the Duo.', startedBy: 'mac' })).toBeNull()
-    expect(turnMoment({ role: 'conductor', reply: ASK, startedBy: 'mac' })?.kind).toBe('ask')
-    expect(turnMoment({ role: 'conductor', reply: 'Not on the Duo.', startedBy: 'phone' })).toEqual(
-      { kind: 'report', line: 'Not on the Duo.' }
-    )
+describe('notify_person text and repeats', () => {
+  it('cleans the text to one line and refuses the same news twice within hours', () => {
+    expect(notifyText('  ## **2.1.36** beta\n is out ')).toBe('2.1.36 beta is out')
+    expect(notifyText('   ')).toBe('')
+    const last = { text: '2.1.36 beta is out', at: 0 }
+    expect(isRepeatNotice(last, '2.1.36 Beta is out!', 60_000)).toBe(true)
+    expect(isRepeatNotice(last, '2.1.37 beta is out', 60_000)).toBe(false)
+    expect(isRepeatNotice(last, '2.1.36 beta is out', NOTICE_REPEAT_MS + 1)).toBe(false)
+    expect(isRepeatNotice(undefined, 'x', 0)).toBe(false)
   })
 })
 
