@@ -75,6 +75,7 @@ describe.skipIf(!file || !existsSync(file ?? ''))('push replay on real data', ()
     const d = createPushDigest({
       send: (ws, push) => {
         sent.push({ at: t, project: j.ws[ws]?.name ?? ws, push })
+        return true
       },
       now: () => t,
       setTimer: (fn, ms) => timers.push({ at: t + ms, fn }),

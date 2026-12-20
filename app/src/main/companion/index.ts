@@ -61,7 +61,7 @@ import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
 import { isSystemNotice } from '../../shared/system-notice'
 import { turnMoment, type ChatRole } from '../../shared/push-digest'
 import { afterLastReply } from '../../shared/conductor-state'
-import { createPushDigest } from './push-digest'
+import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
 import { conductorOfMain, conductorOfWorker } from '../conductor-store'
 
@@ -613,16 +613,16 @@ function chatRole(chatId: string): ChatRole {
 
 /** One project's push from everything the person has not seen yet (shared/push-digest.ts). */
 const pushDigest = createPushDigest({
-  send: (workspaceId, p, said) => {
-    const sent = notifyPhones(p.kind, {
-      workspaceId,
-      chatId: p.chatId,
-      digest: { title: p.title, body: p.body }
-    })
+  send: digestSender({
+    notify: (workspaceId, p) =>
+      notifyPhones(p.kind, {
+        workspaceId,
+        chatId: p.chatId,
+        digest: { title: p.title, body: p.body }
+      }),
     // Only news a phone actually got counts as told (push-intent.ts repeat check).
-    if (sent) for (const m of said) if (m.kind === 'report') markDelivered(m.chatId, m.line)
-    return sent
-  }
+    delivered: (chatId, text) => markDelivered(chatId, text)
+  })
 })
 
 /** The phone is open: it saw what happened live. */

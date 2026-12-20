@@ -129,25 +129,36 @@ export function turnMoment(i: {
 }
 
 /**
- * Whether a READY TO CHECK's "what is left" is a step only the person can take: a real device, a
- * sign-in or credentials, a payment, an approval, or a release / merge / deploy go. "Your check",
- * "look at the screens", "review the PR" are the Conductor's to do, not a push.
+ * Whether a READY TO CHECK's "what is left" is a step only the person can take, said in concrete
+ * words (each pattern needs the action itself, aimed at the person, not just a topic word):
+ * - a real device: "try it on your iPhone", "on a real device";
+ * - a sign-in or a secret: "sign in to App Store Connect", "your Firebase credentials";
+ * - a payment: "pay for the domain", "your card details";
+ * - an approval: "approve the Apple Developer agreement", "your approval";
+ * - a go: "your go to merge", "release go for 2.1.36".
+ * "Your check", "review the sidebar card screenshots", "the approval card in light and dark" are
+ * the Conductor's to do, and a negated step ("no sign-in needed") is none.
  */
+const PERSON_ACTIONS: RegExp[] = [
+  /\b(?:on|with|using) (?:your|a real|the real|a physical) (?:iphone|ipad|phone|device|android(?: phone)?)\b/,
+  /\b(?:real|physical) (?:iphone|ipad|phone|device)\b/,
+  /\b(?:sign|log)[- ]?in (?:to|on|with|once|again|at)\b/,
+  /\byour (?:\w+ )?(?:credentials|password|api key|access token|login|2fa code|one[- ]time code)\b/,
+  /\b(?:pay for|payment (?:for|of)|your payment|purchase (?:the|a|an)|your (?:credit )?card details|billing details)\b/,
+  /\b(?:approve|accept|sign) (?:the|a|an|this|that) (?!\w+ (?:card|screen|screenshots?|ui|view|row|sheet)\b)/,
+  /\byour (?:approval|sign-?off|permission)\b/,
+  /\byour go\b/,
+  /\b(?:release|merge|deploy|publish|submission|submit|testflight|app store) go\b/,
+  /\bgo (?:to|for) (?:the )?(?:release|merge|deploy|publish|submit)/
+]
+
+const NEGATED =
+  /\b(?:no|not|without|never|nothing)\b\s+(?:\w+\s+){0,2}(?:needed|required|sign-?in|login|payment|device|approval|go|action|credentials|step)\b/
+
 export function personOnlyAction(why: string | undefined): boolean {
-  const w = (why ?? '').toLowerCase()
-  if (!w.trim()) return false
-  return (
-    /\b(?:real|physical|your)\s+(?:iphone|ipad|phone|device|android|mac)\b/.test(w) ||
-    /\bon (?:your|a real|the real|a physical) (?:iphone|ipad|phone|device)\b/.test(w) ||
-    /\b(?:sign[- ]?in|log ?in|credentials?|password|2fa|one[- ]time code|api key|access token)\b/.test(
-      w
-    ) ||
-    /\b(?:payment|pay|card|purchase|billing)\b/.test(w) ||
-    /\b(?:approve|approval|permission)\b/.test(w) ||
-    /\b(?:release|merge|deploy|publish|submit|testflight|app store)\b.{0,20}\bgo\b/.test(w) ||
-    /\bgo\b.{0,20}\b(?:to |for )?(?:release|merge|deploy|publish|submit)/.test(w) ||
-    /\byour go\b/.test(w)
-  )
+  const w = (why ?? '').toLowerCase().replace(/\s+/g, ' ').trim()
+  if (!w || NEGATED.test(w)) return false
+  return PERSON_ACTIONS.some((re) => re.test(w))
 }
 
 /** The agent's tool for telling the person something significant (main/push-intent.ts). */

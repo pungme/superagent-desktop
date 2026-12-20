@@ -111,8 +111,8 @@ describe('turnMoment: which turn ends push', () => {
       'READY TO CHECK: try it on your iPhone',
       'READY TO CHECK: on a real device, the Duo folded',
       'READY TO CHECK: sign in to App Store Connect once',
-      'READY TO CHECK: the Firebase credentials',
-      'READY TO CHECK: the payment for the domain',
+      'READY TO CHECK: your Firebase credentials',
+      'READY TO CHECK: pay for the domain',
       'READY TO CHECK: approve the Apple Developer agreement',
       'READY TO CHECK: your go to merge into main',
       'READY TO CHECK: release go for 2.1.36'
@@ -205,9 +205,37 @@ describe('digestPush: earlier questions', () => {
 })
 
 describe('personOnlyAction', () => {
-  it('is false for checks the Conductor does itself', () => {
-    expect(personOnlyAction('your check')).toBe(false)
-    expect(personOnlyAction('look at the screens in light and dark')).toBe(false)
-    expect(personOnlyAction('')).toBe(false)
+  it('is false for checks the Conductor does itself, topic words alone, and negations', () => {
+    for (const why of [
+      'your check',
+      'look at the screens in light and dark',
+      'review sidebar card screenshots',
+      'the approval card in light and dark',
+      'approve the card screenshots',
+      'check the sign-in screen layout',
+      'the payment page copy',
+      'the release notes wording',
+      'no sign-in needed, just look at the screens',
+      'nothing to approve; screens attached',
+      'not a release go, only a review',
+      ''
+    ])
+      expect(personOnlyAction(why), why).toBe(false)
+  })
+
+  it('is true for a concrete step only the person can take', () => {
+    for (const why of [
+      'try it on your iPhone',
+      'on a real device, the Duo folded',
+      'sign in to App Store Connect once',
+      'your Firebase credentials',
+      'pay for the domain',
+      'approve the Apple Developer agreement',
+      'your approval of the new pricing',
+      'your go to merge into main',
+      'release go for 2.1.36',
+      'go to deploy the landing'
+    ])
+      expect(personOnlyAction(why), why).toBe(true)
   })
 })

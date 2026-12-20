@@ -27,8 +27,12 @@ export interface PushDigest {
 }
 
 export function createPushDigest(deps: {
-  /** Sends the push; `said` are the moments it carries for the first time. True when a phone got it. */
-  send: (workspaceId: string, push: DigestPush, said: Moment[]) => boolean | void
+  /**
+   * Sends the push; `said` are the moments it carries for the first time. Returns true only when a
+   * phone got it (handed to the relay for at least one phone); anything else leaves the ledger as
+   * it was.
+   */
+  send: (workspaceId: string, push: DigestPush, said: Moment[]) => boolean
   now?: () => number
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (t: unknown) => void
@@ -71,6 +75,16 @@ export function createPushDigest(deps: {
     return [...l.values()]
   }
 
+  /** The moments a push said: from now on they are counted, never said again. */
+  const markSaid = (ws: string, moments: Moment[]): void => {
+    for (const m of moments) {
+      pushed.add(m)
+      let w = said.get(ws)
+      if (!w) said.set(ws, (w = new Map()))
+      w.set(sayKey(m), { at: now(), chatId: m.chatId })
+    }
+  }
+
   const flush = (ws: string): void => {
     timers.delete(ws)
     const all = live(ws)
@@ -78,17 +92,18 @@ export function createPushDigest(deps: {
     const earlier = all.filter((m) => pushed.has(m) && m.kind === 'ask').length
     const push = digestPush(fresh, earlier)
     if (!push) return
-    for (const m of fresh) {
-      pushed.add(m)
-      let w = said.get(ws)
-      if (!w) said.set(ws, (w = new Map()))
-      w.set(sayKey(m), { at: now(), chatId: m.chatId })
-    }
     const sig = digestSig(push)
-    if (sig === lastSig.get(ws)) return
+    // Word for word the push a phone already got: a real duplicate, nothing to send.
+    if (sig === lastSig.get(ws)) {
+      markSaid(ws, fresh)
+      return
+    }
+    // Nothing is counted as said until a phone got it: a push that could not go out (no phone to
+    // send to, no key) leaves its moments fresh, so the next push still says them.
+    if (deps.send(ws, push, fresh) !== true) return
+    markSaid(ws, fresh)
     lastSig.set(ws, sig)
     lastAt.set(ws, now())
-    deps.send(ws, push, fresh)
   }
 
   const cancel = (ws: string): void => {
@@ -135,5 +150,20 @@ export function createPushDigest(deps: {
     pending(ws) {
       return live(ws)
     }
+  }
+}
+
+/**
+ * The digest's send, as companion/index.ts wires it: hand the push to the phones, and only when a
+ * phone got it, mark each agent notice it carried as delivered (push-intent.ts repeat check).
+ */
+export function digestSender(deps: {
+  notify: (workspaceId: string, push: DigestPush) => boolean
+  delivered: (chatId: string, text: string) => void
+}): (workspaceId: string, push: DigestPush, said: Moment[]) => boolean {
+  return (workspaceId, push, said) => {
+    const sent = deps.notify(workspaceId, push) === true
+    if (sent) for (const m of said) if (m.kind === 'report') deps.delivered(m.chatId, m.line)
+    return sent
   }
 }

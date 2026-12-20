@@ -8,10 +8,17 @@ function harness() {
   let n = 0
   const sent: { ws: string; push: DigestPush }[] = []
   const saidLog: string[][] = []
+  const failed: { ws: string; push: DigestPush }[] = []
+  const ok = { value: true }
   const d = createPushDigest({
     send: (ws, push, said) => {
+      if (!ok.value) {
+        failed.push({ ws, push })
+        return false
+      }
       sent.push({ ws, push })
       saidLog.push(said.map((m) => m.line))
+      return true
     },
     now: () => t,
     setTimer: (fn, ms) => {
@@ -40,7 +47,7 @@ function harness() {
     at: t,
     ...o
   })
-  return { d, sent, saidLog, advance, mo }
+  return { d, sent, saidLog, failed, ok, advance, mo }
 }
 
 describe('createPushDigest', () => {
@@ -152,5 +159,28 @@ describe('createPushDigest', () => {
     d.note('w', mo({ kind: 'report', line: 'Shipped.', chatId: 'b' }))
     advance(60_000)
     expect(saidLog).toEqual([['Q1?'], ['Shipped.']])
+  })
+
+  it('a push that could not go out counts as nothing: the same news later is sent, then a real repeat is not', () => {
+    const { d, sent, failed, ok, advance, mo } = harness()
+    ok.value = false // no phone to send to (or no key)
+    d.note('w', mo({ kind: 'report', line: 'Build 263 is on TestFlight.', chatId: 'main' }))
+    d.note('w', mo({ kind: 'ask', line: 'Release 2.1.36 as a beta?', chatId: 'solo' }))
+    advance(6_000)
+    expect(failed).toHaveLength(1)
+    expect(sent).toHaveLength(0)
+    ok.value = true
+    // The same notice and question again: still news, because no phone heard them.
+    d.note('w', mo({ kind: 'report', line: 'Build 263 is on TestFlight.', chatId: 'main' }))
+    d.note('w', mo({ kind: 'ask', line: 'Release 2.1.36 as a beta?', chatId: 'solo' }))
+    advance(6_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0].push.title).toBe('Needs you')
+    expect(sent[0].push.body).toBe('Release 2.1.36 as a beta?\nAlso: Build 263 is on TestFlight.')
+    // Now they were heard: the same words again are a real duplicate.
+    d.note('w', mo({ kind: 'report', line: 'Build 263 is on TestFlight.', chatId: 'main' }))
+    d.note('w', mo({ kind: 'ask', line: 'Release 2.1.36 as a beta?', chatId: 'solo' }))
+    advance(120_000)
+    expect(sent).toHaveLength(1)
   })
 })
