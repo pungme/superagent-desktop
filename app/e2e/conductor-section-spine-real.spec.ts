@@ -12,7 +12,7 @@ import { tmpdir } from 'os'
  *   COVE_PERF_DATA=… SPINE_SHOTS=<dir> [SPINE_TAG=after] [SPINE_PROJECT=wepush] [SPINE_MAIN=<out/main/index.js>]
  *   npx playwright test e2e/conductor-section-spine-real.spec.ts
  * Checks (after): every section label sits on the spine's straight run (the spine passes it, no
- * corner), each card's branch starts on the spine, in the full list (Stopped folded and open, a
+ * corner) and starts on the cards' left edge, each card's branch starts on the spine, in the full list (Stopped folded and open, a
  * search, the Closed filter) and the compact column. Pictures in light and dark.
  */
 const DATA = process.env.COVE_PERF_DATA
@@ -38,15 +38,16 @@ test.skip(!DATA || !OUT, 'set COVE_PERF_DATA and SPINE_SHOTS')
 
 type Geo = {
   spine: { x: number; top: number; bottom: number; style: string } | null
-  labels: { text: string; top: number; bottom: number; onSpine: boolean }[]
+  labels: { text: string; top: number; bottom: number; onSpine: boolean; left: number }[]
   branches: { x: number; top: number; bottom: number }[]
+  cardLeft: number | null
   lastDot: number | null
 }
 
 async function geo(page: Page, sel: string): Promise<Geo> {
   return page.evaluate((s) => {
     const tree = document.querySelector(`${s} .cd-tree.cards`) as HTMLElement | null
-    if (!tree) return { spine: null, labels: [], branches: [], lastDot: null }
+    if (!tree) return { spine: null, labels: [], branches: [], lastDot: null, cardLeft: null }
     const sp = tree.querySelector(':scope > .cd-spine') as HTMLElement | null
     const sb = sp?.getBoundingClientRect()
     const spine = sb
@@ -58,6 +59,7 @@ async function geo(page: Page, sel: string): Promise<Geo> {
         text: (l.textContent ?? '').trim(),
         top: b.top,
         bottom: b.bottom,
+        left: b.left,
         onSpine: !!spine && spine.top <= b.top && spine.bottom >= b.bottom
       }
     })
@@ -70,7 +72,8 @@ async function geo(page: Page, sel: string): Promise<Geo> {
     })
     const dots = cards.map((c) => c.querySelector('.cr-dot')?.getBoundingClientRect())
     const last = dots[dots.length - 1]
-    return { spine, labels, branches, lastDot: last ? last.top + last.height / 2 : null }
+    const cardLeft = cards[0] ? cards[0].getBoundingClientRect().left : null
+    return { spine, labels, branches, lastDot: last ? last.top + last.height / 2 : null, cardLeft }
   }, sel)
 }
 
@@ -183,6 +186,9 @@ test('real data: the spine runs straight past every section header', async () =>
       }
       if (after) {
         for (const l of g.labels) expect(l.onSpine, `spine passes ${l.text}`).toBe(true)
+        // 2026-12-20, "why weird indent?": a section label starts on the cards' left edge.
+        for (const l of g.labels)
+          expect(Math.abs(l.left - g.cardLeft!), `${l.text} flush with the cards`).toBeLessThan(0.6)
         for (const b of g.branches) expect(Math.abs(b.x - g.spine!.x)).toBeLessThan(1.01)
       }
     }

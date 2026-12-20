@@ -492,12 +492,14 @@
   }
 }
 
-/* The thin, quiet label where a group starts. */
+/* The thin, quiet label where a group starts. Flush with the cards' left edge (2026-12-20, "why
+   weird indent?": 4px in from the card's border, the label and the card below it read as two
+   different columns beside the wire). */
 .cd-list .cd-tree.cards:not(.compact) .cr-grp-label {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  margin: 12px 0 5px 4px;
+  margin: 12px 0 5px 0;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.06em;
