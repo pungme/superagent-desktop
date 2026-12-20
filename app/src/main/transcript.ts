@@ -94,6 +94,12 @@ export class TranscriptProjector {
       this.streamed = ''
       return {
         persist: [
+          // A phone has no renderer stderr/result handler. Persist the provider's
+          // reason before the terminal event, otherwise it only sees the spinner
+          // stop. This is a notice, never an assistant answer to the user's ask.
+          ...(raw.is_error === true && typeof raw.result === 'string' && raw.result.trim()
+            ? [{ kind: 'notice' as const, text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation. Check the error and retry.` }]
+            : []),
           {
             kind: 'turn_end',
             ok: raw.is_error !== true,

@@ -8,6 +8,7 @@ import { CodexClient, type CodexServerRequest, type CodexThreadOptions } from '.
 import { CodexTranslator, unwrapShellCommand } from './translate'
 import { codexExec } from './exec'
 import { rememberCodexModels } from './model-cache'
+import { modelBelongsTo } from '../../shared/agent-provider'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
 import { describeRepoSet } from '../repo-set'
@@ -308,6 +309,19 @@ export function startCodexSession(
 
   const open = async (): Promise<void> => {
     await client.start(app.getVersion())
+    // Resolve Default BEFORE resuming: leaving model out reuses the thread's
+    // saved model, including a Claude alias left by a previous provider switch.
+    // Compaction then fails before Codex can answer any pending user message.
+    const models = await client.modelList()
+    const requested = threadOptions.model
+    const usable = models.filter((m) => modelBelongsTo(m.id, 'codex') && !m.id.startsWith('apple:'))
+    const explicit =
+      requested && modelBelongsTo(requested, 'codex') && !requested.startsWith('apple:')
+    threadOptions.model = explicit ? requested : (usable.find((m) => m.isDefault) ?? usable[0])?.id
+    if (!threadOptions.model)
+      throw new Error(
+        'Could not select an available Codex model. Choose a Codex model and retry; your conversation is preserved.'
+      )
     const resume = opts.resumeSessionId
     if (resume) {
       try {
@@ -328,10 +342,7 @@ export function startCodexSession(
     // equivalent event, so the session synthesises the one the app expects — and
     // carries along the two things Claude cannot report: the real model list for
     // the picker, and the model's real context window for the gauge.
-    const [skills, models] = await Promise.all([
-      listSkills(client, threadOptions.cwd),
-      client.modelList()
-    ])
+    const skills = await listSkills(client, threadOptions.cwd)
     rememberCodexModels(models)
     host.event({
       type: 'system',

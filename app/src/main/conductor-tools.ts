@@ -1,3 +1,4 @@
+import { pendingFromEvents } from './pending-person-messages'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
 import { randomUUID } from 'node:crypto'
@@ -714,35 +715,7 @@ function personMessages(mainChatId: string): { text: string; ts: number }[] {
  * (shared/route-match.ts `servedMessage`). Superagent's own notices are not the person.
  */
 export function pendingPersonMessages(mainChatId: string): RoutePersonMessage[] {
-  let pending: RoutePersonMessage[] = []
-  let prevMain: { text: string; at: number } | null = null
-  for (const e of tailChatEvents(mainChatId, 400)) {
-    try {
-      const d = JSON.parse(e.data) as {
-        kind?: string
-        text?: string
-        source?: string
-        replyTo?: { text?: string }
-      }
-      if (d.kind === 'turn_end') pending = []
-      else if (d.kind === 'assistant' && d.text?.trim()) prevMain = { text: d.text.slice(0, 4000), at: e.ts }
-      else if (
-        d.kind === 'user' &&
-        (d.text?.trim() || d.replyTo?.text) &&
-        d.source !== 'superagent' &&
-        !/^\s*\[(?:Superagent|Conductor)\]/.test(d.text ?? '')
-      )
-        pending.push({
-          text: (d.text ?? '').slice(0, 4000),
-          replyTo: d.replyTo?.text?.slice(0, 4000) || undefined,
-          at: e.ts,
-          prevMain
-        })
-    } catch {
-      // skip
-    }
-  }
-  return pending
+  return pendingFromEvents(tailChatEvents(mainChatId, 400))
 }
 
 

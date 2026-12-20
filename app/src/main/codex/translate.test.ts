@@ -382,7 +382,11 @@ describe('turn end', () => {
   it('stays quiet about an error Codex is already retrying', () => {
     const t = new CodexTranslator()
     expect(t.handle('error', { willRetry: true, error: { message: 'transient' } })).toEqual([])
-    expect(t.handle('error', { willRetry: false, error: { message: 'fatal' } })).toHaveLength(1)
+    expect(t.handle('error', { willRetry: false, error: { message: 'fatal' } })).toEqual([])
+    expect(t.handle('turn/completed', { turn: { status: 'failed' } })).toEqual([
+      { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'fatal' }
+    ])
+    expect(t.handle('turn/completed', { turn: { status: 'failed' } })).toEqual([])
   })
 })
 
