@@ -2839,11 +2839,12 @@ html:not(.platform-win):not(.platform-linux)
   position: relative;
 }
 
-/* App-generated notice (failed/empty turn) — muted, bordered, not a chat bubble. */
+/* Recovery/failure notices must stay readable while a turn is interrupted. */
 .easy-msg.easy-system {
-  background: transparent;
+  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  animation: none;
   font-size: 12px;
   border-radius: 8px;
   align-self: stretch;
@@ -3047,6 +3048,8 @@ html:not(.platform-win):not(.platform-linux)
    timestamp instead of leaving every message stamped — faded and drawn
    in slightly rather than just vanishing. */
 .easy-msg-time.collapsed {
+  /* Its row can shrink immediately; never paint a fading clock over the next row. */
+  visibility: hidden;
   opacity: 0;
   transform: translateY(-2px) scale(0.92);
 }

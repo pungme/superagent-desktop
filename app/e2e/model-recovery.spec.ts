@@ -142,11 +142,34 @@ test('model rejection has one repair button, preserves input, and retries on pro
       })
     })
     await expect(chat.getByText('Network connection interrupted.', { exact: false })).toHaveCount(1)
-    if (process.env.MODEL_SHOTS) {
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
-        await page.locator(`[data-chat-view="${chatId}"]`).screenshot({ path: join(process.env.MODEL_SHOTS, `automatic-recovery-${theme}.png`) })
-      }
+    const notice = chat.locator('.easy-system').filter({ hasText: 'Reconnecting automatically' })
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme)
+      await expect(notice).toBeVisible()
+      await expect(notice).toHaveCSS('color', theme === 'light' ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.86)')
+      const presentation = await notice.evaluate((el) => {
+        const style = getComputedStyle(el)
+        const rect = el.getBoundingClientRect()
+        const clocks = [...el.closest('[data-chat-view]')!.querySelectorAll('.easy-msg-time')]
+        return {
+          color: style.color,
+          primary: getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim(),
+          opacity: style.opacity,
+          animation: style.animationName,
+          overlappingClocks: clocks.filter((clock) => {
+            const css = getComputedStyle(clock)
+            const box = clock.getBoundingClientRect()
+            return css.visibility !== 'hidden' && Number(css.opacity) > 0 &&
+              box.top < rect.bottom && box.bottom > rect.top
+          }).length
+        }
+      })
+      expect(presentation.color).toBe(presentation.primary)
+      expect(presentation.opacity).toBe('1')
+      expect(presentation.animation).toBe('none')
+      expect(presentation.overlappingClocks).toBe(0)
+      if (process.env.MODEL_SHOTS)
+        await chat.screenshot({ path: join(process.env.MODEL_SHOTS, `automatic-recovery-${theme}.png`) })
     }
 
   } finally {
