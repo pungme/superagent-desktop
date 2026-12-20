@@ -27,7 +27,7 @@ const spawnLog = join(root, 'spawns.log')
 
 vi.mock('electron', () => ({ app: { getPath: () => root, getVersion: () => '0.0.0-test' } }))
 vi.mock('../claude-cli', () => ({ findClaude: () => fakeClaude }))
-vi.mock('../hooks', () => ({ getHookUrl: () => '' }))
+vi.mock('../hooks', () => ({ getHookUrl: () => '', finishHookPath: () => null }))
 vi.mock('../mcp', () => ({ getMcpUrl: () => '' }))
 vi.mock('../prompts', () => ({ buildAppendedPrompt: () => '' }))
 vi.mock('../external-browser', () => ({
