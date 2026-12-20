@@ -9,4 +9,4 @@
 - **Browser:** the big browser shows the page full size again, the browser picker no longer flashes, and the "browsing" pill sits in the address bar.
 - **⌘K finds the Conductor you name.**
 - **Install with Homebrew or Scoop:** one-line `brew` and `scoop` commands on the website and README.
-- **Codex agents answer your messages again:** after switching a chat between Claude and Codex, Codex could resume on a model it does not have and fail silently, so phone messages went unanswered and finish notices repeated. It now picks a Codex model it has, records one ending per failed turn, shows the reason (on the phone too), and keeps your unanswered message to retry.
+- **Codex agents answer your messages again:** a Codex chat never runs on a model Codex does not have: after switching a chat from Claude, it falls back to your Codex default instead of failing with "model not supported", and the model menu only lists that agent's own models. A failed turn shows its reason once (on the phone too), keeps your message for a retry, and the Conductor stops repeating reminders and approvals that already failed.
