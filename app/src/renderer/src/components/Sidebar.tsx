@@ -3590,12 +3590,14 @@ export function Sidebar(): React.JSX.Element {
 
   // The sidebar never sits scrolled sideways. Whatever tries it (a dragged
   // row past the edge, a row scrolled into view), it snaps straight back.
+  // Not the workspace circles: more than fit is a row meant to scroll sideways.
   useEffect(() => {
     const aside = asideRef.current
     if (!aside) return
     const back = (e: Event): void => {
       const el = e.target
-      if (el instanceof HTMLElement && el.scrollLeft !== 0) el.scrollLeft = 0
+      if (el instanceof HTMLElement && el.scrollLeft !== 0 && !el.classList.contains('ws-avatars'))
+        el.scrollLeft = 0
     }
     aside.addEventListener('scroll', back, true)
     return () => aside.removeEventListener('scroll', back, true)

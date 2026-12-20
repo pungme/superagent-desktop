@@ -11,7 +11,8 @@ import { BADGE_COLORS } from './project-look'
 export type SpaceIcon =
   | { kind: 'image'; dataUri: string }
   | { kind: 'letters'; text: string; color: string }
-  | { kind: 'neutral' }
+  /** Default: a plain grey circle; `text` its letters (absent from older Macs: a glyph then). */
+  | { kind: 'neutral'; text?: string }
 
 /** Colours that read well behind white letters; not gray/black, which look like "off". */
 const PALETTE = ['red', 'orange', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink'] as const
@@ -39,16 +40,45 @@ export function spaceLetters(name: string): string {
 }
 
 /**
+ * Letters for every workspace, no two alike, so circles in a row never read the same: "WePush" and
+ * "Work" are "We" and "Wo" (not both "W"); a third clash gets a number. Default takes part too: its
+ * grey circle wears letters as well.
+ */
+export function distinctLetters(spaces: { id: string; name: string }[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const lettered = spaces
+  const base = new Map(lettered.map((s) => [s.id, spaceLetters(s.name)]))
+  const taken = new Set<string>()
+  const clash = (id: string): boolean =>
+    lettered.some((o) => o.id !== id && base.get(o.id) === base.get(id))
+  for (const s of lettered) if (!clash(s.id)) taken.add(base.get(s.id)!)
+  for (const s of lettered) {
+    let text = base.get(s.id)!
+    if (clash(s.id)) {
+      const chars = [...s.name.trim().replace(/[^\p{L}\p{N}]/gu, '')]
+      const two = chars.length > 1 ? chars[0].toUpperCase() + chars[1].toLowerCase() : text
+      text = two
+      for (let n = 2; taken.has(text); n++) text = `${chars[0]?.toUpperCase() ?? '?'}${n}`
+    }
+    taken.add(text)
+    out.set(s.id, text)
+  }
+  return out
+}
+
+/**
  * `pictures` are the projects' own pictures (a custom one, a favicon or an app icon; null when a
  * project only has a plain glyph), in the order the sidebar lists the projects.
  */
 export function pickSpaceIcon(
   space: { id: string; name: string },
   pictures: (string | null)[],
-  override?: string | null
+  override?: string | null,
+  letters?: string
 ): SpaceIcon {
   if (override) return { kind: 'image', dataUri: override }
-  if (space.id === 'default') return { kind: 'neutral' }
+  if (space.id === 'default')
+    return letters ? { kind: 'neutral', text: letters } : { kind: 'neutral' }
   const counts = new Map<string, number>()
   for (const p of pictures) if (p) counts.set(p, (counts.get(p) ?? 0) + 1)
   let top: string | null = null
@@ -65,5 +95,9 @@ export function pickSpaceIcon(
   if (top && topN * 2 > pictured) return { kind: 'image', dataUri: top }
   const first = pictures.find((p): p is string => Boolean(p))
   if (first) return { kind: 'image', dataUri: first }
-  return { kind: 'letters', text: spaceLetters(space.name), color: spaceColor(space.name) }
+  return {
+    kind: 'letters',
+    text: letters ?? spaceLetters(space.name),
+    color: spaceColor(space.name)
+  }
 }

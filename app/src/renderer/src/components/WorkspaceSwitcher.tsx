@@ -3,12 +3,15 @@ import type { SpacesState } from '../../../preload'
 import type { SpaceIcon } from '../../../shared/space-icon'
 import './workspace-switcher.css'
 
-/** The picture of a workspace: its projects' shared logo, else letters on a colour; Default is neutral. */
+/** The round picture of a workspace: its projects' shared logo, else letters on a colour; Default is
+ *  its letters on plain grey. Older Macs send Default without letters: the first letter of its name. */
 function SpaceBadge({
   icon,
+  name,
   size = 16
 }: {
   icon: SpaceIcon | undefined
+  name: string
   size?: number
 }): React.JSX.Element {
   const style = { width: size, height: size }
@@ -23,42 +26,23 @@ function SpaceBadge({
         style={style}
       />
     )
-  if (icon?.kind === 'letters')
-    return (
-      <span
-        className="ws-switch-icon ws-switch-letters"
-        data-testid="space-icon"
-        data-kind="letters"
-        style={{
-          ...style,
-          background: icon.color,
-          fontSize: Math.round(size * (icon.text.length > 1 ? 0.45 : 0.6))
-        }}
-      >
-        {icon.text}
-      </span>
-    )
+  const text =
+    icon?.kind === 'letters' || icon?.kind === 'neutral'
+      ? (icon.text ?? ([...name.trim()][0] ?? '?').toUpperCase())
+      : ([...name.trim()][0] ?? '?').toUpperCase()
+  const letters = icon?.kind === 'letters'
   return (
     <span
-      className="ws-switch-icon ws-switch-neutral"
+      className={`ws-switch-icon ${letters ? 'ws-switch-letters' : 'ws-switch-neutral'}`}
       data-testid="space-icon"
-      data-kind="neutral"
-      style={style}
+      data-kind={letters ? 'letters' : 'neutral'}
+      style={{
+        ...style,
+        ...(letters ? { background: icon.color } : {}),
+        fontSize: Math.round(size * ([...text].length > 1 ? 0.42 : 0.5))
+      }}
     >
-      <svg
-        viewBox="0 0 16 16"
-        width={size * 0.7}
-        height={size * 0.7}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      >
-        <rect x="2" y="2" width="5" height="5" rx="1.2" />
-        <rect x="9" y="2" width="5" height="5" rx="1.2" />
-        <rect x="2" y="9" width="5" height="5" rx="1.2" />
-        <rect x="9" y="9" width="5" height="5" rx="1.2" />
-      </svg>
+      {text}
     </span>
   )
 }
@@ -78,6 +62,7 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
   const [rowMenu, setRowMenu] = useState<string | null>(null)
   const [icons, setIcons] = useState<Record<string, SpaceIcon>>({})
   const root = useRef<HTMLDivElement>(null)
+  const bar = useRef<HTMLDivElement>(null)
 
   const load = useCallback(() => {
     void window.cove.spacesList().then(setSt)
@@ -130,6 +115,36 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
     }
   }, [open])
 
+  // With more workspaces than fit, the row scrolls: keep the current one in view, fade the cut edge.
+  const [edges, setEdges] = useState('')
+  useEffect(() => {
+    const el = bar.current
+    if (!el) return
+    const fit = (): void => {
+      const l = el.scrollLeft > 2
+      const r = el.scrollWidth - el.scrollLeft - el.clientWidth > 2
+      setEdges(l && r ? 'fade-both' : l ? 'fade-l' : r ? 'fade-r' : '')
+    }
+    // Scrolled by hand inside the row only (scrollIntoView would move the sidebar too).
+    const keep = (): void => {
+      const on = el.querySelector<HTMLElement>('.ws-avatar.on')
+      if (!on) return
+      const left = on.offsetLeft - el.offsetLeft
+      if (left < el.scrollLeft) el.scrollLeft = left - 4
+      else if (left + on.offsetWidth > el.scrollLeft + el.clientWidth)
+        el.scrollLeft = left + on.offsetWidth - el.clientWidth + 22
+      fit()
+    }
+    keep()
+    const ro = new ResizeObserver(keep)
+    ro.observe(el)
+    el.addEventListener('scroll', fit, { passive: true })
+    return () => {
+      ro.disconnect()
+      el.removeEventListener('scroll', fit)
+    }
+  }, [st?.active, st?.spaces.length])
+
   function close(): void {
     setOpen(false)
     setEdit(null)
@@ -151,29 +166,72 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
 
   return (
     <div className="ws-switch" ref={root}>
-      <button
-        className="ws-switch-btn"
-        data-testid="workspace-switcher"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title="Switch workspace"
-        onClick={() => setOpen((o) => !o)}
-      >
-        <SpaceBadge icon={current ? icons[current.id] : undefined} />
-        <span className="ws-switch-name">{current?.name ?? 'Workspace'}</span>
-        <svg
-          viewBox="0 0 10 10"
-          width="9"
-          height="9"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
+      <div className="ws-switch-bar">
+        {/* One click to switch: every workspace as a circle, in the same order as the menu. */}
+        <div
+          className={`ws-avatars ${edges}`}
+          role="radiogroup"
+          aria-label="Workspaces"
+          data-testid="workspace-avatars"
+          ref={bar}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+            const all = [
+              ...(bar.current?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])
+            ]
+            const at = all.indexOf(document.activeElement as HTMLButtonElement)
+            const next = all[(at + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]
+            next?.focus()
+            e.preventDefault()
+          }}
         >
-          <path d="M2 3.5 5 6.5 8 3.5" />
-        </svg>
-      </button>
+          {st.spaces.map((s) => {
+            const on = s.id === current?.id
+            return (
+              <button
+                key={s.id}
+                className={`ws-avatar ${on ? 'on' : ''}`}
+                role="radio"
+                aria-checked={on}
+                aria-label={s.name}
+                title={on ? `${s.name} (current workspace)` : `Switch to ${s.name}`}
+                tabIndex={on ? 0 : -1}
+                data-testid="workspace-avatar"
+                data-space={s.id}
+                onClick={async () => {
+                  close()
+                  if (!on) setSt(await window.cove.spacesSwitch(s.id))
+                }}
+              >
+                <SpaceBadge icon={icons[s.id]} name={s.name} size={24} />
+              </button>
+            )
+          })}
+        </div>
+        <button
+          className="ws-switch-btn"
+          data-testid="workspace-switcher"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={`Workspace: ${current?.name ?? 'Workspace'}. Manage workspaces`}
+          title="Workspaces: switch, new, rename, delete"
+          onClick={() => setOpen((o) => !o)}
+        >
+          <span className="ws-switch-name">{current?.name ?? 'Workspace'}</span>
+          <svg
+            viewBox="0 0 10 10"
+            width="9"
+            height="9"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M2 3.5 5 6.5 8 3.5" />
+          </svg>
+        </button>
+      </div>
       {open && (
         <div className="ws-switch-menu" role="menu" data-testid="workspace-menu">
           <div className="ws-switch-label">Workspaces</div>
@@ -210,7 +268,7 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
                   }}
                 >
                   <span className="ws-switch-check">{s.id === st.active ? '✓' : ''}</span>
-                  <SpaceBadge icon={icons[s.id]} size={15} />
+                  <SpaceBadge icon={icons[s.id]} name={s.name} size={16} />
                   <span className="ws-switch-rowname">{s.name}</span>
                 </button>
                 <button

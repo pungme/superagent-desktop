@@ -114,7 +114,7 @@ import {
   kvSet
 } from './store'
 import { detectProjectIcon, iconKvKey, DetectedIcon } from './project-icon'
-import { pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
+import { distinctLetters, pickSpaceIcon, SpaceIcon } from '../shared/space-icon'
 import { imageFileToPng, registerProjectLookIpc, setProjectLook } from './project-look-ipc'
 import { isGenericIcon, okIconPng } from '../shared/project-icon-suggest'
 import { mergeLegacyPartitions, sweepMergedPartitions } from './session-merge'
@@ -1859,7 +1859,9 @@ ipcMain.handle(
 ipcMain.handle('spaces:icons', async () => {
   const out: Record<string, SpaceIcon> = {}
   const tree = getFullTree()
-  for (const sp of listSpaces()) {
+  const spaces = listSpaces()
+  const letters = distinctLetters(spaces)
+  for (const sp of spaces) {
     const pictures: (string | null)[] = []
     for (const g of tree)
       for (const w of g.workspaces) {
@@ -1867,7 +1869,7 @@ ipcMain.handle('spaces:icons', async () => {
         const ic = w.kind === 'app' ? await resolveProjectIcon(w.id, w.path) : null
         pictures.push(ic && ic.source !== 'kind' ? ic.dataUri : null)
       }
-    out[sp.id] = pickSpaceIcon(sp, pictures)
+    out[sp.id] = pickSpaceIcon(sp, pictures, null, letters.get(sp.id))
   }
   return out
 })

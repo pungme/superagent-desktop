@@ -4,11 +4,77 @@
   margin: 0 10px 4px;
   flex-shrink: 0;
 }
+/* One line: the workspaces as circles (one click to switch), then the current one's name, which
+   opens the menu (switch, new, rename, delete). */
+.ws-switch-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.ws-avatars {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* Room for the ring of the first and last circle. */
+  padding: 3px;
+  margin: -3px 0;
+  scrollbar-width: none;
+}
+/* More circles than fit: the row fades at each edge it continues past. */
+.ws-avatars.fade-r {
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
+}
+.ws-avatars.fade-l {
+  mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent);
+}
+.ws-avatars.fade-both {
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+}
+.ws-avatars::-webkit-scrollbar {
+  display: none;
+}
+.ws-avatar {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.72;
+  transition:
+    opacity 0.12s,
+    box-shadow 0.12s;
+}
+.ws-avatar:hover {
+  opacity: 1;
+  box-shadow: 0 0 0 1.5px var(--border-strong);
+}
+/* The workspace on screen: full colour and a ring, like a selected profile. */
+.ws-avatar.on {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--text-primary);
+}
+.ws-avatar:focus-visible {
+  outline: 2px solid var(--accent, #0090ff);
+  outline-offset: 2px;
+}
 .ws-switch-btn {
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  /* The circles take their room first; the name gets what is left, never less than enough to read
+     a short name (the circles give way and scroll before that). */
+  flex: 1 1 0;
+  min-width: 92px;
   border: none;
   background: transparent;
   color: var(--text-primary);
@@ -118,7 +184,7 @@
 
 .ws-switch-icon {
   flex-shrink: 0;
-  border-radius: 4.5px;
+  border-radius: 50%;
   object-fit: cover;
   display: inline-flex;
   align-items: center;
@@ -130,9 +196,12 @@
   line-height: 1;
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.2);
 }
+/* Default (and any workspace without a colour): letters on plain grey. */
 .ws-switch-neutral {
-  background: var(--active);
-  color: var(--text-secondary);
+  background: #80838d;
+  color: #fff;
+  font-weight: 700;
+  line-height: 1;
 }
 .ws-switch-pick .ws-switch-icon {
   margin: 0 2px 0 2px;
@@ -193,4 +262,7 @@
   height: 1px;
   margin: 3px 2px;
   background: var(--border-strong);
+}
+[data-theme='dark'] .ws-switch-neutral {
+  background: #5d6069;
 }

@@ -17,7 +17,7 @@ import {
 } from '../store'
 import { markContextLost } from '../agent'
 import { detectProjectIcon, iconKvKey } from '../project-icon'
-import { pickSpaceIcon } from '../../shared/space-icon'
+import { distinctLetters, pickSpaceIcon } from '../../shared/space-icon'
 import { broadcastToWindows } from '../util'
 import { setFavorite } from '../favorites'
 import type { WireSpace } from '../../shared/companion-protocol'
@@ -48,6 +48,7 @@ function iconsFor(spaces: { id: string; name: string }[]): Map<string, WireSpace
   const key = JSON.stringify([spaces.map((s) => [s.id, s.name]), tree.map((g) => g.workspaces.map((w) => [w.id, w.spaceId, kvGet(iconKvKey(w.id))?.length ?? 0]))])
   if (iconCache && iconCache.key === key && Date.now() - iconCache.at < ICON_TTL_MS) return iconCache.icons
   const icons = new Map<string, WireSpace['icon']>()
+  const letters = distinctLetters(spaces)
   for (const sp of spaces) {
     const pictures: (string | null)[] = []
     for (const g of tree)
@@ -66,7 +67,7 @@ function iconsFor(spaces: { id: string; name: string }[]): Map<string, WireSpace
         }
         pictures.push(uri && uri.length <= MAX_ICON_URI ? uri : null)
       }
-    const icon = pickSpaceIcon(sp, pictures)
+    const icon = pickSpaceIcon(sp, pictures, null, letters.get(sp.id))
     icons.set(sp.id, icon.kind === 'image' && icon.dataUri.length > MAX_ICON_URI ? { kind: 'neutral' } : icon)
   }
   iconCache = { at: Date.now(), key, icons }

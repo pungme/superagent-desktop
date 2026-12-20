@@ -45,13 +45,10 @@ const measure = (page: Page): Promise<Edge[]> =>
       return undefined
     }
     const out: { what: string; icon?: number; label?: number; bare?: number }[] = []
-    const ws = document.querySelector('[data-testid="workspace-switcher"]')
-    if (ws)
-      out.push({
-        what: 'workspace',
-        icon: x(ws.firstElementChild),
-        label: textX(ws.querySelector('.ws-switch-name'))
-      })
+    // The workspaces are a row of circles: the first circle starts on the icon column (the name
+    // follows the circles, so it has no column of its own).
+    const ws = document.querySelector('[data-testid="workspace-avatar"]')
+    if (ws) out.push({ what: 'workspace', icon: x(ws) })
     for (const row of document.querySelectorAll('.sidebar-scroll > .sidebar-dash-row'))
       out.push({
         what: row.textContent!.trim().split(/\s/)[0],
@@ -203,7 +200,12 @@ test('real data: the sidebar keeps one icon column and one label column', async 
             )
           for (const want of ['workspace', 'Today', 'Routines', 'head:Recents', 'head:Conductor'])
             if (
-              !edges.some((e) => e.what === want && e.icon !== undefined && e.label !== undefined)
+              !edges.some(
+                (e) =>
+                  e.what === want &&
+                  e.icon !== undefined &&
+                  (want === 'workspace' || e.label !== undefined)
+              )
             )
               failures.push(`${tag}: ${want} not measured`)
         }

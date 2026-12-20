@@ -212,8 +212,11 @@ export interface WireSpace {
   id: string
   name: string
   position: number
-  /** What it wears in the switcher: the project picture most of its projects share, else letters. */
-  icon: { kind: 'neutral' } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
+  /**
+   * What it wears in the switcher: the project picture most of its projects share, else letters.
+   * Neutral (Default) carries its letters too, unique among the workspaces; absent from older Macs.
+   */
+  icon: { kind: 'neutral'; text?: string } | { kind: 'letters'; text: string; color: string } | { kind: 'image'; dataUri: string }
 }
 
 /** `fs.dirs`: one folder on the Mac, for picking a project. */

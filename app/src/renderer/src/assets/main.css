@@ -22891,7 +22891,13 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 .sidebar .ws-switch {
   margin-inline: 0;
 }
-.sidebar .ws-switch-btn,
+/* The workspace circles: the first one on the icon column (a circle is one slot wide). */
+.sidebar .ws-avatars {
+  padding-left: var(--sb-pad);
+}
+.sidebar .ws-switch-btn {
+  padding-inline: var(--sb-pad);
+}
 .sidebar .sidebar-scroll > .sidebar-dash-row {
   display: grid;
   grid-template-columns: var(--sb-slot) minmax(0, 1fr) auto;
