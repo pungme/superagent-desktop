@@ -320,3 +320,40 @@
 .cd-list .cd-tree.cards .cr-dot.later {
   --ring: var(--agent-later, #8a8fa3);
 }
+
+/* ── No wire: a flat list (2026-12-20, "why weird indent?") ──────────────────────────────────
+   The person read the spine, the branch and the dot as a card nested under something. The cards
+   now sit flush under their section label, full width, like any list; the state is the label
+   above, the card's pill and its coloured line. Source, spine, branches, dots, the working light
+   and the baton's pulses are hidden and the gutter is the list's plain margin. The selectors are
+   doubled up (.cd-list .cd-tree.cards) so they win over every rule above and in main.css. */
+.split-main.conductor .cd-list.cards.cards,
+.cd-list.compact.compact,
+.cd-compact-col.slim .cd-list.compact.compact {
+  --gut: 14px;
+  mask-image: var(--fade-mask);
+  mask-position: 0 0;
+  mask-size: 100% 100%;
+  mask-composite: add;
+}
+@container cdcol (max-width: 460px) {
+  .split-main.conductor .cd-list.cards.cards {
+    --gut: 14px;
+  }
+}
+.cd-list.compact.compact {
+  --gut: 10px;
+}
+.cd-list .cd-tree.cards > .cd-root,
+.cd-list .cd-tree.cards > .cd-spine,
+.cd-list .cd-tree.cards > .cd-pulses,
+.cd-list .cd-tree.cards .cr .cr-dot,
+.cd-list .cd-tree.cards .cr .cr-flow {
+  display: none;
+}
+.cd-list .cd-tree.cards .cr.cr::before {
+  content: none;
+}
+.cd-list .cd-tree.cards {
+  translate: none;
+}
