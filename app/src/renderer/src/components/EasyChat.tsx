@@ -128,6 +128,8 @@ import { isDictationKey, NBSP, withoutStraySpace } from '../lib/dictation-key'
 import { redirectTarget } from '../lib/background'
 import {
   AGENT_PROVIDERS,
+  startModel,
+  modelBelongsTo,
   PROVIDER_LABEL,
   PROVIDER_PRODUCT,
   type AgentProvider
@@ -3475,13 +3477,13 @@ export const EasyChat = memo(function EasyChat({
   useEffect(() => {
     chatModelRef.current = chatModel
   }, [chatModel])
-  const effectiveModel = chatModel ?? model
   const permissionMode = useStore((s) => s.permissionMode)
   const setPermissionMode = useStore((s) => s.setPermissionMode)
   // Which agent runs THIS chat — its own if it has ever run, else the default.
   // Per chat rather than global, because the session id a chat holds belongs to
   // one backend: switching globally would orphan every other open conversation.
   const provider = useStore((s) => s.chatProvider(workspaceId, chatId))
+  const effectiveModel = startModel(provider, undefined, chatModel ?? undefined, model) ?? ''
   const setChatProvider = useStore((s) => s.setChatProvider)
   // Read again whenever the agent changes: a switch moves the pick with it (main
   // keeps each agent's own and restores it), whoever made it — the picker here,
@@ -5535,7 +5537,7 @@ export const EasyChat = memo(function EasyChat({
           browserProject,
           provider,
           permissionMode: useStore.getState().permissionMode,
-          model: chatModelRef.current ?? useStore.getState().model
+          model: startModel(provider, undefined, chatModelRef.current ?? undefined, useStore.getState().model)
         })
         .then((id) => {
           if (disposed) {
@@ -7782,6 +7784,7 @@ export const EasyChat = memo(function EasyChat({
   }, [chatId])
   applyRespawnRef.current = applyRespawn
   const pickModel = (value: string): void => {
+    if (!modelBelongsTo(value, provider)) return
     if (value !== effectiveModel) {
       setChatModel(value)
       void window.cove.chatSetModel?.(chatId, value || null)
@@ -7943,13 +7946,14 @@ export const EasyChat = memo(function EasyChat({
    * its init event; until they do, a Codex chat offers Default alone rather than
    * Claude's line-up, which it cannot run.
    */
-  const modelOptions =
+  const modelOptions = (
     sessionModels ??
     (provider === 'claude'
       ? (claudeModels ?? MODEL_OPTIONS)
       : provider === 'antigravity' && agyList
         ? [{ value: '', label: 'Default', hint: 'Whatever your account uses' }, ...agyList]
         : [MODEL_OPTIONS[0]])
+  ).filter((m) => modelBelongsTo(m.value, provider))
   /**
    * The CLI lists every version still available (Opus 4.6 up to 5.5); the menu
    * shows the current one per family and keeps the rest behind "Older models",

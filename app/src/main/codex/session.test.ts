@@ -77,7 +77,7 @@ beforeEach(() => {
 })
 
 describe('Codex recovery after a provider/model switch', () => {
-  it.each([undefined, 'fable', 'claude-fable-5-1'])(
+  it.each([undefined, 'opus[1m]', 'fable', 'sonnet', 'default', 'claude-fable-5-1', 'unlisted-provider-model'])(
     'pins a Codex model before resuming %s and keeps history and pending input',
     async (model) => {
       const { client, host } = run(model)
@@ -145,6 +145,7 @@ describe('Codex recovery after a provider/model switch', () => {
   })
 
   it('keeps an explicit Codex model', async () => {
+    state.models.push({ id: 'gpt-custom', isDefault: false, label: 'Custom Codex', hint: '' })
     const { client } = run('gpt-custom')
     await settle()
     expect(client.threadResume).toHaveBeenCalledWith(

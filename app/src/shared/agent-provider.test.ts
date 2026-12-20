@@ -62,6 +62,13 @@ describe('a setting belongs to one agent', () => {
 })
 
 describe('startModel', () => {
+  it.each(['opus[1m]', 'fable', 'sonnet', 'default'])(
+    'does not inherit Claude app default %s in Codex',
+    (model) => {
+      expect(startModel('codex', undefined, undefined, model)).toBeUndefined()
+      expect(startModel('codex', undefined, model, model)).toBeUndefined()
+    }
+  )
   it('drops a saved Claude model when the chat has moved to another agent', () => {
     expect(startModel('codex', undefined, 'opus', 'sonnet')).toBeUndefined()
     expect(startModel('antigravity', undefined, 'opus', 'gemini-4-neon-high')).toBe(

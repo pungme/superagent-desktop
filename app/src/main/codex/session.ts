@@ -335,7 +335,7 @@ export function startCodexSession(
     const requested = threadOptions.model
     const usable = models.filter((m) => modelBelongsTo(m.id, 'codex') && !m.id.startsWith('apple:'))
     const explicit =
-      requested && modelBelongsTo(requested, 'codex') && !requested.startsWith('apple:')
+      requested && usable.some((m) => m.id === requested)
     threadOptions.model = explicit ? requested : (usable.find((m) => m.isDefault) ?? usable[0])?.id
     if (!threadOptions.model)
       throw new Error(
