@@ -3,7 +3,7 @@
 "this should be like tabs where when i select it switch between them … (folder, todo, terminal and browser)",
 then "or no its more like its add more to the split view?".
 
-- **Tabs** (54e59d5a, `lib/desk-tabs.ts`, ChatDesk `pickTab` + the settle effect): Files, Todo, Terminal and
+- **Tabs** (54e59d5a, `lib/desk-tabs.ts`, ChatDesk.tsx `pickTab` + the settle effect): Files, Todo, Terminal and
   Browser show one pane at a time. A click shows it and closes the others; a click on the one showing closes it.
   The menu, ⌘K, ⌃`, app_open_view, open_file and links switch the same way. An agent's browsing never takes the
   desk from a tab the person has open (`agentRevealAt`).
