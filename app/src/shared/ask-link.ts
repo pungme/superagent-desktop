@@ -333,6 +333,8 @@ export interface ThreadRow {
   at: number
   /** One of Superagent's own notices (`[Superagent] …`): never the person. */
   notice?: boolean
+  /** Written by the Conductor and routed into the agent's chat (`via: 'conductor'`): not the person. */
+  conductor?: boolean
 }
 
 /** One ask in a chat and what became of it. */
@@ -371,6 +373,22 @@ export function isQuestionBack(text: string): boolean {
 }
 
 /**
+ * The person's words in a message the Conductor routed to an agent, when it carries them: "The
+ * person: \"Update both\"", "Pung: \"…\"", "The person, in answer to your question: \"…\"", a
+ * brief that opens "The person's own words (verbatim)". The quoted words (or the whole message
+ * when nothing is quoted), else null: the Conductor speaking for itself.
+ */
+export function personWordsIn(text: string): string | null {
+  const t = text.trim()
+  if (/^the person'?s own words\b/i.test(t)) return t
+  const m =
+    /^(?:the person|pung|the owner|the user|user)\b[^\n"“]{0,80}?(?:[:,]\s*|\s)["“]([\s\S]*?)["”](?=\s|[.,;:!?)]|$)/i.exec(
+      t
+    )
+  return m ? m[1].trim() || t : null
+}
+
+/**
  * Every ask block in a chat and whether it is still open. A pick, a newer ask, the agent closing
  * it, or ANY message the person wrote in the chat after it closes it (2026-12-11; a question back
  * included: the agent re-asks with a new ask block if it still needs the choice).
@@ -396,9 +414,24 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         open.closedAt = r.at
         open = null
       }
+    } else if (open && r.conductor && !personWordsIn(r.text)) {
+      // The Conductor writing to the agent on its own account (a side task, a correction, a
+      // review) is not the person taking the question up: only a message that PICKS its options
+      // closes it. 2026-12-21, #590: the Conductor's "two things in your shots to fix" closed
+      // "Update them too?" and the person's relayed copy read "No longer open: #590 moved on"
+      // while #590's card still asked it. The Conductor passing on the person's own words
+      // ("The person: \"…\"") is the person, below.
+      const picked = optionPick(r.text, open.spec)
+      if (picked.length) {
+        open.answerText = r.text.trim()
+        open.closed = 'answer'
+        open.closedAt = r.at
+        open = null
+      }
     } else if (open && !r.notice) {
       heard = true
-      const picked = optionPick(r.text, open.spec)
+      const said = r.conductor ? (personWordsIn(r.text) ?? r.text) : r.text
+      const picked = optionPick(said, open.spec)
       if (picked.length) {
         open.answerText = r.text.trim()
         open.closed = 'answer'

@@ -34,7 +34,7 @@ export function threadRows(rows: { ts: number; kind: string; data: string }[]): 
   const out: ThreadRow[] = []
   for (const row of rows) {
     if (row.kind !== 'user' && row.kind !== 'assistant') continue
-    let d: { kind?: string; text?: string; source?: string }
+    let d: { kind?: string; text?: string; source?: string; via?: string }
     try {
       d = JSON.parse(row.data)
     } catch {
@@ -48,7 +48,9 @@ export function threadRows(rows: { ts: number; kind: string; data: string }[]): 
       at: row.ts,
       ...(row.kind === 'user' && (d.source === 'superagent' || /^\s*\[(?:Superagent|Conductor)\]/.test(text))
         ? { notice: true }
-        : {})
+        : row.kind === 'user' && d.via === 'conductor'
+          ? { conductor: true }
+          : {})
     })
   }
   return out

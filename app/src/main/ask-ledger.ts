@@ -207,9 +207,23 @@ export function createAskLedger(deps: LedgerDeps): {
     // The ask this copy relays: the newest one asked before the copy was written. An agent that
     // asks the same thing again later has a NEW question; the old copy keeps the old one.
     const before = copyAt == null ? asks : asks.filter((a) => a.at <= copyAt + RELAY_SLACK_MS)
-    const last = before[before.length - 1]
+    const first = before[before.length - 1]
     const ref: AgentRef = { chatId: agent.chatId, ticket: agent.ticket, title: agent.title }
-    if (!last) return { agent: ref, at: 0, open: false, closed: agent.closed }
+    if (!first) return { agent: ref, at: 0, open: false, closed: agent.closed }
+    // The agent asking the very same question again, with nothing in between (its next ask block
+    // replaced it word for word), is still that question: the copy follows it. 2026-12-21, #590
+    // re-asked "Update them too?" after a side task and the relayed copy read "#590 moved on"
+    // while its card still asked. A question answered and then asked again stays two questions.
+    const all = deps.asksIn(agent.chatId)
+    let i = all.indexOf(first)
+    while (
+      i >= 0 &&
+      all[i].closed === 'superseded' &&
+      i + 1 < all.length &&
+      askSig(all[i + 1].spec) === sig
+    )
+      i++
+    const last = i >= 0 ? all[i] : first
     const newest = last === asks[asks.length - 1]
     const open =
       newest &&
