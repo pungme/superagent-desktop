@@ -5894,7 +5894,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           : ' It sends only the person\'s own answer: every other open question stays theirs to answer on the card.'),
       inputSchema: {
         ...sessionRef,
-        mode: selfOn ? z.enum(['relay', 'self']) : z.enum(['relay']),
+        // Off: the schema offers relay alone (the handler is typed for both, and refuses self).
+        mode: (selfOn ? z.enum(['relay', 'self']) : z.enum(['relay'])) as unknown as z.ZodEnum<{ relay: 'relay'; self: 'self' }>,
         ask: z
           .string()
           .max(40)
@@ -5927,6 +5928,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
     },
     async ({ ticket, key, chatId, mode, ask, quote, free_text, basis }) => {
+      // Off (the default): refused before any agent or decision is looked at.
+      if (mode === 'self' && !selfAnswerOn()) return said(`Not answered: ${SELF_OFF}`, true)
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const agent = { chatId: s.chatId, ticket: s.ticket, name: nameOf(s) || s.title }
@@ -5936,7 +5939,6 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (mode === 'relay') {
         out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
       } else {
-        if (!selfAnswerOn()) return said(`Not answered: ${SELF_OFF}`, true, s.chatId)
         if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
         const spec = pendingAskOf(s.chatId)
         const at = spec ? (asksInChat(s.chatId).filter((a) => askSig(a.spec) === askSig(spec)).pop()?.at ?? 0) : 0

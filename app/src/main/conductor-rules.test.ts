@@ -298,3 +298,32 @@ describe('Settings and the phone', () => {
     expect(tools.conductorRulesFor('w1').map((x) => x.text)).toEqual(['Hi'])
   })
 })
+
+describe('conductor_answer_ask with "answer obvious questions" off (the default, 2026-12-21)', () => {
+  it('offers only relay, never mentions answering for the person, and refuses self mode', async () => {
+    const defs = new Map<string, { description: string; inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    const fns = new Map<string, ToolFn>()
+    const server = {
+      registerTool: (name: string, def: never, fn: ToolFn) => {
+        defs.set(name, def)
+        fns.set(name, fn)
+      },
+      tool: () => undefined
+    }
+    tools.registerConductorTools(server as never, { chatId: 'main' })
+    const def = defs.get('conductor_answer_ask')!
+    expect(def.inputSchema.mode.safeParse('relay').success).toBe(true)
+    expect(def.inputSchema.mode.safeParse('self').success).toBe(false)
+    expect(def.description).not.toMatch(/mode "self"|obvious/)
+    const out = await text(fns.get('conductor_answer_ask'), {
+      ticket: 101,
+      mode: 'self',
+      basis: { kind: 'obvious', ref: 'Leave it', reason: 'nothing to gain' }
+    })
+    expect(out).toMatch(/^Not answered: the person has not let the Conductor answer questions for them/)
+    // Main's own system prompt says nothing about answering for the person.
+    const prompt = h.probe!('main')
+    expect(prompt).not.toMatch(/mode "self"|basis kind "obvious"|answer an obvious/)
+    expect(prompt).toContain("Every open question an agent asks (an ask block) is the person's to answer")
+  })
+})
