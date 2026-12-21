@@ -1,0 +1,20 @@
+# The desk's tabs, and a pane beside (2026-12-21)
+
+"this should be like tabs where when i select it switch between them … (folder, todo, terminal and browser)",
+then "or no its more like its add more to the split view?".
+
+- **Tabs** (54e59d5a, `lib/desk-tabs.ts`, ChatDesk `pickTab` + the settle effect): Files, Todo, Terminal and
+  Browser show one pane at a time. A click shows it and closes the others; a click on the one showing closes it.
+  The menu, ⌘K, ⌃`, app_open_view, open_file and links switch the same way. An agent's browsing never takes the
+  desk from a tab the person has open (`agentRevealAt`).
+- **Beside** (ChatDesk `beside`, `pickBeside`, `tabProps`): ⌥-click a tab, or right-click → "Open beside", opens
+  it NEXT to the tab on screen, in its own `.desk-card-beside`; ⌥-click again (or "Close … beside") closes it.
+  A plain click never stacks: it switches to that one tab alone (picking the one beside makes it the tab).
+  Closing the tab leaves the one beside as the tab. Remembered per conversation (`deskBeside:<desk>`), left out
+  of the settling. Lit with an outline (`.toolbar-btn.on.beside`). Files beside = the tree on the left plus any
+  file it opens. Opening one beside widens the desk to 760px when it can; a desk under 640px (Main's view
+  column) puts it below the tab instead (`.desk.beside-below`).
+- The right-click menu is the app's own (`components/ContextMenu.tsx`); `lib/local-menu.ts` `showLocalMenu`
+  shows one built in the window (no main round trip).
+- Tests: `lib/desk-tabs.test.ts`, `e2e/desk-tabs-real.spec.ts` (COVE_PERF_DATA), `e2e/desk-beside.spec.ts`
+  (fixture; DESK_BESIDE_SHOTS=<dir> for light/dark pictures).

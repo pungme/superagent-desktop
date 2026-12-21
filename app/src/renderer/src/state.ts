@@ -1483,7 +1483,9 @@ export const useStore = create<CoveState>((set, get) => ({
   toggleFiles: (workspaceId, deskId) =>
     set((s) => {
       const key = deskId ?? deskKey(s, workspaceId)
-      const next = !s.filesOpen[key]
+      // The saved state counts while the store has no entry (the desk reads it the same way):
+      // without it the first Files click after a restart with the tree open did nothing.
+      const next = !(s.filesOpen[key] ?? localStorage.getItem(`filesOpen:${key}`) === '1')
       localStorage.setItem(`filesOpen:${key}`, next ? '1' : '0')
       return { filesOpen: { ...s.filesOpen, [key]: next } }
     }),

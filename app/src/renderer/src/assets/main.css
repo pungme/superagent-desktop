@@ -2701,6 +2701,12 @@ html:not(.platform-win):not(.platform-linux)
   background: var(--accent-soft);
   color: var(--accent);
 }
+/* The pane opened beside the tab (⌥-click): lit with an outline instead of a fill, so the tab on
+   screen stays the one that reads as selected. */
+.toolbar-btn.on.beside {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.2px var(--accent-soft);
+}
 
 /* ---------- Mode switch (Easy / Terminal) ---------- */
 
@@ -6088,6 +6094,10 @@ html:not(.platform-win):not(.platform-linux)
   flex-direction: row;
   position: relative;
   gap: 0;
+}
+/* A pane opened beside the tab, in a desk too narrow for two side by side: below it instead. */
+.split-side.desk.beside-below {
+  flex-direction: column;
 }
 .desk-card {
   position: relative;

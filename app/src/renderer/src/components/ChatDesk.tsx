@@ -41,6 +41,14 @@ import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import './dock-big.css'
 import { settleTabs, type DeskTab, type DeskTabsOpen } from '../lib/desk-tabs'
+import { showLocalMenu } from '../lib/local-menu'
+
+const DESK_TABS: readonly DeskTab[] = ['files', 'board', 'term', 'browser']
+/** The pane a conversation has open beside its tab (⌥-click, "Open beside"), if any. */
+function readBeside(key: string): DeskTab | null {
+  const v = localStorage.getItem(`deskBeside:${key}`)
+  return (DESK_TABS as readonly string[]).includes(v ?? '') ? (v as DeskTab) : null
+}
 
 const EXTERNAL_NAMES: Record<string, string> = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge' }
 
@@ -232,6 +240,15 @@ export const ChatDesk = memo(function ChatDesk({
   const [termOpen, setTermOpen] = useState(
     () => localStorage.getItem(`termOpen:${deskKey}`) === '1'
   )
+  // The tabs show one pane at a time; ⌥-click (or "Open beside" on a tab's right-click) opens one
+  // more NEXT to it, for when two are wanted ("or no its more like its add more to the split
+  // view?"). `beside` is which; it plays no part in the tab switching. Per conversation.
+  const [beside, setBesideState] = useState<DeskTab | null>(() => readBeside(deskKey))
+  const setBeside = (t: DeskTab | null): void => {
+    if (t) localStorage.setItem(`deskBeside:${deskKey}`, t)
+    else localStorage.removeItem(`deskBeside:${deskKey}`)
+    setBesideState(t)
+  }
   // In Main the agents list is the right-hand surface. A page, To-dos, a file or the file tree
   // takes the desk like in any chat, and the agents move to a compact column right of the chat:
   // view | Conductor | agents (`cdCompact`). Closing them brings the full layout back.
@@ -266,6 +283,18 @@ export const ChatDesk = memo(function ChatDesk({
     return () => ro.disconnect()
   }, [conductorView])
   const slimAgents = conductorView && agentsSlim(agentsW)
+  // A pane beside the tab, in a desk too narrow for two side by side (Main's view column, a small
+  // window): it goes below the tab instead.
+  const [deskW, setDeskW] = useState(0)
+  const besideWanted = !!beside && !conductorView
+  useEffect(() => {
+    const el = deskSideRef.current
+    if (!besideWanted || !el) return
+    const ro = new ResizeObserver(() => setDeskW(Math.round(el.getBoundingClientRect().width)))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [besideWanted])
+  const besideBelow = deskW > 0 && deskW < VIEW_MIN * 2
   // WorkspaceView stays mounted while you switch chats, so the local surface
   // state (sim/board) has to be re-seeded from the chat you moved to — otherwise
   // it would keep showing the previous conversation's setup. React's "adjust
@@ -293,6 +322,7 @@ export const ChatDesk = memo(function ChatDesk({
     setSimOpen(reseed('simOpen', simOpen))
     setBoardOpen(reseed('boardOpen', boardOpen))
     setTermOpen(reseed('termOpen', termOpen))
+    setBesideState(readBeside(deskKey))
   }
   /**
    * Four columns need about 620px to be worth looking at, and the pane half is
@@ -340,9 +370,7 @@ export const ChatDesk = memo(function ChatDesk({
       ) : null,
     [isMain, agentsHidden, slimAgents, slimCls, ws.id, visible]
   )
-  const surface = conductorView ? (
-    cdPanel
-  ) : termOpen && !bigPage ? (
+  const termEl = (
     <TerminalPane
       deskKey={deskKey}
       cwd={filesRoot}
@@ -352,11 +380,8 @@ export const ChatDesk = memo(function ChatDesk({
         setTermOpen(false)
       }}
     />
-  ) : boardOpen && !bigPage ? (
-    boardEl
-  ) : openFilePath && !bigPage ? (
-    fileEl
-  ) : (browserOpen || bigPage) && external ? (
+  )
+  const browserEl = external ? (
     <ExternalBrowserPane
       paneId={browserPaneId}
       browserName={EXTERNAL_NAMES[projectBrowser] ?? projectBrowser}
@@ -365,7 +390,7 @@ export const ChatDesk = memo(function ChatDesk({
         big ? useStore.getState().setDockBig(null) : toggleBrowser(ws.id, true, chatId)
       }
     />
-  ) : browserOpen || bigPage ? (
+  ) : (
     <BrowserTabs
       basePaneId={browserPaneId}
       workspaceId={ws.id}
@@ -386,7 +411,37 @@ export const ChatDesk = memo(function ChatDesk({
       mini={miniWanted}
       forceFill={bigPage}
     />
-  ) : null
+  )
+  // The pane opened beside the tab is drawn in its own card (below), never as the tab.
+  const besideIs = (t: DeskTab): boolean => !conductorView && !bigPage && beside === t
+  const surface = conductorView
+    ? cdPanel
+    : termOpen && !bigPage && !besideIs('term')
+      ? termEl
+      : boardOpen && !bigPage && !besideIs('board')
+        ? boardEl
+        : openFilePath && !bigPage && !besideIs('files')
+          ? fileEl
+          : (browserOpen && !besideIs('browser')) || bigPage
+            ? browserEl
+            : null
+  // Files beside is the tree on the left plus any file it opens: only a file needs the card.
+  const besideEl =
+    beside && !conductorView && !bigPage
+      ? beside === 'term'
+        ? termOpen
+          ? termEl
+          : null
+        : beside === 'board'
+          ? boardOpen
+            ? boardEl
+            : null
+          : beside === 'files'
+            ? fileEl
+            : browserOpen
+              ? browserEl
+              : null
+      : null
 
   // A docked agent shows no panes, except its page while that shows big.
   const paneOpen = dock
@@ -531,6 +586,13 @@ export const ChatDesk = memo(function ChatDesk({
   }
   /** A tab button or command: show `t` alone, or close it when it is the one showing. */
   const pickTab = (t: DeskTab, opts: { onlyOpen?: boolean } = {}): void => {
+    // The pane beside, picked plainly: it becomes the tab, alone.
+    if (t === beside && tabsOpen[t]) {
+      if (opts.onlyOpen) return
+      setBeside(null)
+      for (const o of DESK_TABS) if (o !== t && tabsOpen[o]) closeTab(o)
+      return
+    }
     const on = t === 'files' ? filesOpen : tabsOpen[t]
     if (on) {
       if (!opts.onlyOpen) {
@@ -542,6 +604,8 @@ export const ChatDesk = memo(function ChatDesk({
     for (const o of ['files', 'board', 'term', 'browser'] as DeskTab[]) {
       if (o !== t && tabsOpen[o]) closeTab(o)
     }
+    // A plain pick never stacks: the pane beside closes with the rest.
+    if (beside) setBeside(null)
     if (t === 'board') {
       localStorage.setItem(`boardOpen:${deskKey}`, '1')
       setBoardOpen(true)
@@ -551,6 +615,60 @@ export const ChatDesk = memo(function ChatDesk({
     } else if (t === 'files') toggleFiles(ws.id, chatId)
     else toggleBrowser(ws.id, false, chatId)
   }
+  /** The tab on screen: open, and not the pane beside. */
+  const frontOpen = (t: DeskTab): boolean => tabsOpen[t] && t !== beside
+  /**
+   * ⌥-click / "Open beside": open `t` next to the tab on screen, replacing what was beside before.
+   * Beside already, it closes. With no tab on screen it is a plain pick.
+   */
+  const pickBeside = (t: DeskTab): void => {
+    if (t === beside && tabsOpen[t]) {
+      setBeside(null)
+      return closeTab(t)
+    }
+    if (frontOpen(t)) return
+    if (!DESK_TABS.some(frontOpen)) return pickTab(t)
+    if (beside && tabsOpen[beside]) closeTab(beside)
+    setBeside(t)
+    if (t === 'board') {
+      localStorage.setItem(`boardOpen:${deskKey}`, '1')
+      setBoardOpen(true)
+    } else if (t === 'term') {
+      localStorage.setItem(`termOpen:${deskKey}`, '1')
+      setTermOpen(true)
+    } else if (t === 'files') {
+      if (!filesOpen) toggleFiles(ws.id, chatId)
+    } else if (!browserOpen) toggleBrowser(ws.id, false, chatId)
+  }
+  /** A tab button's look: lit when its pane shows; the pane beside is lit with an outline. */
+  const tabCls = (t: DeskTab, open: boolean): string =>
+    open ? (t === beside && DESK_TABS.some(frontOpen) ? 'on beside' : 'on') : ''
+  /** A tab button's clicks: plain switches, ⌥ opens beside; right-click offers both. */
+  const tabProps = (
+    t: DeskTab,
+    name: string
+  ): {
+    onClick: (e: React.MouseEvent) => void
+    onContextMenu: (e: React.MouseEvent) => void
+    'data-tab': DeskTab
+  } => ({
+    onClick: (e) => (e.altKey ? pickBeside(t) : pickTab(t)),
+    onContextMenu: (e) => {
+      e.preventDefault()
+      const isBeside = t === beside && tabsOpen[t]
+      const front = DESK_TABS.some(frontOpen)
+      showLocalMenu(e.clientX, e.clientY, [
+        isBeside
+          ? { label: `Close ${name} beside`, run: () => pickBeside(t) }
+          : { label: 'Open beside', enabled: front && !frontOpen(t), run: () => pickBeside(t) },
+        {
+          label: frontOpen(t) ? `Close ${name}` : `Switch to ${name}`,
+          run: () => pickTab(t)
+        }
+      ])
+    },
+    'data-tab': t
+  })
   const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
   const prevTabs = useRef<{ key: string; open: DeskTabsOpen; file: string | null } | null>(null)
   useEffect(() => {
@@ -566,14 +684,36 @@ export const ChatDesk = memo(function ChatDesk({
       // A new file in the viewer is the Files tab coming forward, even with the tree already open.
       if (openFilePath && openFilePath !== p.file && !opened.includes('files')) opened.push('files')
     }
+    // Inside the effect, not during render (the compiler can't tell once setBeside is in here).
+    // eslint-disable-next-line react-hooks/purity
     const agentReveal = opened.includes('browser') && Date.now() - agentRevealAt < 3000
+    // The pane beside plays no part in the switching. Closed (its own ✕, an agent), nothing is
+    // beside any more; left alone on the desk (its tab closed), it becomes the tab.
+    const b = beside && tabsOpen[beside] ? beside : null
+    const settle: DeskTabsOpen = b ? { ...tabsOpen, [b]: false } : tabsOpen
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (beside && (!b || !DESK_TABS.some((t) => settle[t]))) setBeside(null)
     // Settling after the fact is the point: whatever opened a tab (a menu, an agent, a link), the
     // others close here, so the desk never shows one tab while another's button is lit.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    for (const t of settleTabs(tabsOpen, opened, agentReveal).close) closeTab(t)
+    for (const t of settleTabs(
+      settle,
+      opened.filter((t) => t !== b),
+      agentReveal
+    ).close)
+      closeTab(t)
     // closeTab and tabsOpen are rebuilt from exactly these values.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dock, deskKey, filesOpen, openFilePath, boardOpen, termOpen, browserOpen, agentRevealAt])
+  }, [
+    dock,
+    deskKey,
+    filesOpen,
+    openFilePath,
+    boardOpen,
+    termOpen,
+    browserOpen,
+    agentRevealAt,
+    beside
+  ])
   /** The page this project currently has on its pane, whoever opened it. */
   const attachedUrl = useStore((s) => s.pageUrl[ws.id] ?? '')
   // The URL we last asked the pane to load — synchronous, so it's right even
@@ -755,7 +895,12 @@ export const ChatDesk = memo(function ChatDesk({
   const overlayCount = useStore((s) => s.overlayCount)
   // A project that browses in the user's real browser (Brave, Chrome) shows its live tab on the desk too
   // (ExternalBrowserPane): the chat floats over that picture just the same.
-  const pageOnDesk = browserOpen && !openFilePath && !boardOpen
+  // The page is the tab on screen (a page opened beside another tab is not).
+  const pageOnDesk =
+    browserOpen &&
+    beside !== 'browser' &&
+    !(openFilePath && beside !== 'files') &&
+    !(boardOpen && beside !== 'board')
   const projectIcon = useProjectIcon(ws.id, ws.path, ws.kind)
   const [ratio, setRatio] = useState(() => {
     const saved = localStorage.getItem(`split:${ws.id}`)
@@ -765,18 +910,40 @@ export const ChatDesk = memo(function ChatDesk({
     return saved ? Math.min(0.8, Math.max(0.2, Number(saved))) : fallback
   })
 
-  const widenForBoard = useCallback((): void => {
-    const wrap = containerRef.current?.querySelector('.split-main')
-    const total = wrap?.getBoundingClientRect().width ?? 0
-    if (!total) return
-    setRatio((r) => {
-      const paneNow = total * (1 - r)
-      if (paneNow >= 620) return r
-      const next = Math.max(0.2, Math.min(r, 1 - Math.min(620, total * 0.66) / total))
-      localStorage.setItem(`split:${ws.id}`, String(next))
-      return next
-    })
-  }, [ws.id])
+  // `want`: 620 for To-dos' columns; two panes side by side want room for both.
+  const widenForBoard = useCallback(
+    (want = 620): void => {
+      const wrap = containerRef.current?.querySelector('.split-main')
+      const total = wrap?.getBoundingClientRect().width ?? 0
+      if (!total) return
+      setRatio((r) => {
+        const paneNow = total * (1 - r)
+        if (paneNow >= want) return r
+        const next = Math.max(0.2, Math.min(r, 1 - Math.min(want, total * 0.66) / total))
+        localStorage.setItem(`split:${ws.id}`, String(next))
+        return next
+      })
+    },
+    [ws.id]
+  )
+  // To-dos opened, or a pane opened beside the tab, get their room (never on a chat switch).
+  const besideShown =
+    !!beside &&
+    (beside === 'board'
+      ? boardOpen
+      : beside === 'term'
+        ? termOpen
+        : beside === 'browser'
+          ? browserOpen
+          : filesOpen || !!openFilePath)
+  const roomWas = useRef({ key: deskKey, board: boardOpen, beside: besideShown })
+  useEffect(() => {
+    const was = roomWas.current
+    roomWas.current = { key: deskKey, board: boardOpen, beside: besideShown }
+    if (was.key !== deskKey) return
+    if (besideShown && !was.beside) widenForBoard(VIEW_MIN * 2 + 120)
+    else if (boardOpen && !was.board) widenForBoard()
+  }, [boardOpen, besideShown, deskKey, widenForBoard])
   const [dragging, setDragging] = useState(false)
   // Where the chat sits relative to the pane: beside it (default) or below it,
   // for when a wide page matters more than a tall transcript. Per project.
@@ -1138,9 +1305,10 @@ export const ChatDesk = memo(function ChatDesk({
             <span className="toolbar-chat-slot" data-chat-slot={chatId ?? ws.id} />
             {ws.kind !== 'browser' && (
               <button
-                className={`toolbar-btn toolbar-icon ${filesOpen ? 'on' : ''}`}
-                onClick={() => pickTab('files')}
-                title="Files"
+                className={`toolbar-btn toolbar-icon ${tabCls('files', filesOpen)}`}
+                {...tabProps('files', 'Files')}
+                aria-pressed={filesOpen}
+                title="Files · ⌥-click: open beside"
                 aria-label="Files"
               >
                 <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1149,9 +1317,10 @@ export const ChatDesk = memo(function ChatDesk({
               </button>
             )}
             <button
-              className={`toolbar-btn toolbar-icon ${boardOpen ? 'on' : ''}`}
-              onClick={() => pickTab('board')}
-              title="Todo"
+              className={`toolbar-btn toolbar-icon ${tabCls('board', boardOpen)}`}
+              {...tabProps('board', 'Todo')}
+              aria-pressed={boardOpen}
+              title="Todo · ⌥-click: open beside"
               aria-label="Todo"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1160,9 +1329,10 @@ export const ChatDesk = memo(function ChatDesk({
             </button>
             {!plain && (
               <button
-                className={`toolbar-btn toolbar-icon ${termOpen ? 'on' : ''}`}
-                onClick={() => pickTab('term')}
-                title="Terminal (⌃`)"
+                className={`toolbar-btn toolbar-icon ${tabCls('term', termOpen)}`}
+                {...tabProps('term', 'Terminal')}
+                aria-pressed={termOpen}
+                title="Terminal (⌃`) · ⌥-click: open beside"
                 aria-label="Terminal"
               >
                 <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1171,9 +1341,10 @@ export const ChatDesk = memo(function ChatDesk({
               </button>
             )}
             <button
-              className={`toolbar-btn toolbar-icon ${browserOpen ? 'on' : ''}`}
-              onClick={() => pickTab('browser')}
-              title={browserOpen ? 'Hide the browser' : 'Browser'}
+              className={`toolbar-btn toolbar-icon ${tabCls('browser', browserOpen)}`}
+              {...tabProps('browser', 'Browser')}
+              aria-pressed={browserOpen}
+              title={browserOpen ? 'Hide the browser' : 'Browser · ⌥-click: open beside'}
               aria-label="Browser"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1241,9 +1412,10 @@ export const ChatDesk = memo(function ChatDesk({
           {/* Leads the toolbar because the pane it opens is the leftmost column. */}
           {ws.kind !== 'browser' && !plain && (
             <button
-              className={`toolbar-btn toolbar-icon tile-files-btn ${filesOpen ? 'on' : ''}`}
-              onClick={() => pickTab('files')}
-              title="Files"
+              className={`toolbar-btn toolbar-icon tile-files-btn ${tabCls('files', filesOpen)}`}
+              {...tabProps('files', 'Files')}
+              aria-pressed={filesOpen}
+              title="Files · ⌥-click: open beside"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.5H13c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" />
@@ -1255,12 +1427,10 @@ export const ChatDesk = memo(function ChatDesk({
             project, so they read as a pair. */}
           {!plain && (
             <button
-              className={`toolbar-btn toolbar-icon tile-todo-btn ${boardOpen ? 'on' : ''}`}
-              onClick={() => {
-                if (!boardOpen) widenForBoard()
-                pickTab('board')
-              }}
-              title="Todo: what's left, and what the agent finished"
+              className={`toolbar-btn toolbar-icon tile-todo-btn ${tabCls('board', boardOpen)}`}
+              {...tabProps('board', 'Todo')}
+              aria-pressed={boardOpen}
+              title="Todo: what's left, and what the agent finished · ⌥-click: open beside"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M2.2 4.3l1.3 1.3 2.2-2.4M8 4.5h5.8M2.2 10.3l1.3 1.3 2.2-2.4M8 10.5h5.8" />
@@ -1270,9 +1440,10 @@ export const ChatDesk = memo(function ChatDesk({
           )}
           {!plain && (
             <button
-              className={`toolbar-btn toolbar-icon tile-term-btn ${termOpen ? 'on' : ''}`}
-              onClick={() => pickTab('term')}
-              title="Terminal: your own shell in this chat's folder (⌃`)"
+              className={`toolbar-btn toolbar-icon tile-term-btn ${tabCls('term', termOpen)}`}
+              {...tabProps('term', 'Terminal')}
+              aria-pressed={termOpen}
+              title="Terminal: your own shell in this chat's folder (⌃`) · ⌥-click: open beside"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M2.4 3.4h11.2c.6 0 1 .4 1 1v7.2c0 .6-.4 1-1 1H2.4c-.6 0-1-.4-1-1V4.4c0-.6.4-1 1-1zM4.6 6.6l2 1.6-2 1.6M8.2 9.9h3" />
@@ -1284,9 +1455,10 @@ export const ChatDesk = memo(function ChatDesk({
             open a page. A browser project's own toggle is on the right. */}
           {ws.kind !== 'browser' && (
             <button
-              className={`toolbar-btn toolbar-icon ${browserOpen ? 'on' : ''}`}
-              onClick={() => pickTab('browser')}
-              title={browserOpen ? 'Hide the browser' : 'Browser'}
+              className={`toolbar-btn toolbar-icon ${tabCls('browser', browserOpen)}`}
+              {...tabProps('browser', 'Browser')}
+              aria-pressed={browserOpen}
+              title={browserOpen ? 'Hide the browser' : 'Browser · ⌥-click: open beside'}
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
                 <circle cx="8" cy="8" r="6.2" />
@@ -1521,7 +1693,7 @@ export const ChatDesk = memo(function ChatDesk({
                 it rather than something that pushes the first one out. The
                 painting behind them shows wherever a card doesn't reach. */}
               <div
-                className="split-side desk"
+                className={`split-side desk${besideEl && besideBelow ? ' beside-below' : ''}`}
                 ref={deskSideRef}
                 style={
                   deskKept
@@ -1566,17 +1738,31 @@ export const ChatDesk = memo(function ChatDesk({
                 {(surface || deskKept) && (
                   <div
                     className="desk-card"
-                    style={{
-                      flexBasis:
-                        simOpen && !boardOpen && !conductorView && !bigPage
-                          ? `${deskRatio * 100}%`
-                          : '100%'
-                    }}
+                    style={
+                      besideEl
+                        ? { flex: '1 1 0', minWidth: 0 }
+                        : {
+                            flexBasis:
+                              simOpen && !boardOpen && !conductorView && !bigPage
+                                ? `${deskRatio * 100}%`
+                                : '100%'
+                          }
+                    }
                   >
                     {cdPanel && (
                       <Activity mode={conductorView ? 'visible' : 'hidden'}>{cdPanel}</Activity>
                     )}
                     {!conductorView && surface}
+                  </div>
+                )}
+                {/* A second pane, opened beside the tab with ⌥-click or "Open beside". */}
+                {besideEl && (
+                  <div
+                    className="desk-card desk-card-beside"
+                    data-beside={beside ?? undefined}
+                    style={{ flex: '1 1 0', minWidth: 0 }}
+                  >
+                    {besideEl}
                   </div>
                 )}
                 {surface && simOpen && !boardOpen && !conductorView && !bigPage && (
