@@ -125,32 +125,63 @@
 .hl-pstage * { box-sizing: border-box; }
 .hl-ps { height: 54px; display: flex; align-items: center; justify-content: space-between; padding: 8px 34px 0 46px; font-weight: 600; font-size: 17px; }
 .hl-ps span:last-child { display: flex; gap: 6px; align-items: center; }
-.hl-pbar { display: flex; align-items: center; gap: 10px; padding: 6px 14px 10px; border-bottom: 1px solid var(--line); height: 72px; }
-.hl-round { width: 40px; height: 40px; border-radius: 20px; border: 1px solid var(--line); display: grid; place-items: center; flex: none; color: var(--ink2); }
-.hl-chips { display: flex; gap: 8px; overflow: hidden; flex: 1; }
-.hl-chip { flex: none; width: 140px; padding: 6px 10px; border-radius: 12px; background: var(--soft); border-left: 3px solid var(--line); font-size: 13px; line-height: 1.3; transition: background-color .5s, border-color .5s; }
-.hl-chip.amber { background: var(--amberbg); border-left-color: #e29a3a; } .hl-chip.blue { border-left-color: var(--blue); }
-.hl-chip .hl-ref { font-size: 11px; }
-.hl-needs { color: var(--amber); padding: 0 18px; height: 0; overflow: hidden; display: flex; align-items: center; justify-content: space-between; font-size: 14px; border-bottom: 1px solid transparent; transition: height .45s ease, border-color .45s; }
-.hl-needs.on { height: 42px; border-bottom-color: var(--line); }
-.hl-pmsgs { position: absolute; left: 0; right: 0; top: 126px; bottom: 81px; padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; overflow: hidden; transition: top .45s ease; }
-.hl-needs.on + .hl-pmsgs { top: 168px; }
+/* The phone, drawn like the iOS app's Conductor chat (Theme.swift colours, measured on a simulator capture of the
+   app's harness with this same demo): grey header with the agents strip, the needs-you line, 18pt bubbles, the
+   timestamp under the reply, receipts as bordered cards, the + / field / send composer. */
+.hl-phone { --pbg: #fff; --ppanel: #f6f6f8; --pline: rgba(0,0,0,.08); --pline2: rgba(0,0,0,.13); --pbub: rgba(0,0,0,.045); --pt1: rgba(0,0,0,.85); --pt2: rgba(0,0,0,.5); --pt3: rgba(0,0,0,.36); --pbtn: rgba(0,0,0,.06); --pchip: rgba(0,0,0,.06); }
+.mock[data-theme="dark"] .hl-phone { --pbg: #1e1f24; --ppanel: #26272e; --pline: rgba(255,255,255,.08); --pline2: rgba(255,255,255,.14); --pbub: rgba(255,255,255,.07); --pt1: rgba(255,255,255,.86); --pt2: rgba(255,255,255,.5); --pt3: rgba(255,255,255,.32); --pbtn: rgba(255,255,255,.1); --pchip: rgba(255,255,255,.08); }
+.hl-phone .hl-screen, .hl-phone .hl-pstage { background: var(--pbg); color: var(--pt1); }
+.hl-phone .hl-ps { background: var(--ppanel); }
+.hl-pbar { position: relative; display: flex; align-items: center; height: 86px; padding: 0 0 0 8px; background: var(--ppanel); border-bottom: 1px solid var(--pline2); }
+.hl-pic { flex: none; width: 36px; height: 36px; display: grid; place-items: center; color: var(--pt1); }
+.hl-pic svg { width: 22px; height: 22px; }
+.hl-pic.fold { color: var(--pt2); margin-right: 2px; }
+.hl-chips { display: flex; gap: 7px; overflow: hidden; flex: 1; margin-right: 50px; -webkit-mask: linear-gradient(to left, transparent 0, #000 30px); mask: linear-gradient(to left, transparent 0, #000 30px); }
+.hl-more { position: absolute; right: 12px; top: 50%; margin-top: -14px; width: 28px; height: 28px; border-radius: 14px; border: 2px solid var(--pt1); display: grid; place-items: center; }
+.hl-more::before { content: "•••"; font-size: 9px; font-weight: 700; letter-spacing: 1px; margin-left: 1px; color: var(--pt1); }
+.hl-chip { position: relative; flex: none; width: 162px; height: 66px; padding: 8px 10px 0 12px; border-radius: 12px; background: var(--pbg); box-shadow: inset 0 0 0 1px var(--pline); transition: background-color .5s, box-shadow .5s; overflow: hidden; }
+.mock[data-theme="dark"] .hl-chip { background: rgba(255,255,255,.03); }
+.hl-chip.amber { background: #f8f2e6; box-shadow: inset 0 0 0 1px rgba(224,149,46,.18); } .mock[data-theme="dark"] .hl-chip.amber { background: #3a3326; }
+.hl-chip.amber::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: #e0a43a; }
+.hl-chip .top { display: flex; align-items: center; gap: 6px; height: 20px; }
+.hl-chip .dot { margin-left: auto; width: 7px; height: 7px; border-radius: 4px; }
+.hl-chip.amber .dot { background: #e5922c; } .hl-chip.grey .dot { background: var(--pt3); }
+.hl-chip.done .t { color: var(--pt2); }
+.hl-chip .t { margin-top: 8px; font-size: 14.5px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--pt1); }
+.hl-ptile { flex: none; width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; background: var(--pchip); color: var(--pt2); }
+.hl-ptile svg { width: 11px; height: 11px; } .hl-ptile.bug { background: rgba(229,72,77,.14); color: #e5484d; }
+.hl-pref { flex: none; font: 500 12px/17px ui-monospace, "SF Mono", Menlo, monospace; color: var(--pt2); background: var(--pchip); border-radius: 5px; padding: 0 5px; }
+.hl-needs { color: #e0952e; padding: 0 16px 0 14px; height: 0; overflow: hidden; display: flex; align-items: center; gap: 9px; font-size: 15px; transition: height .45s ease; }
+.hl-needs i { width: 8px; height: 8px; border-radius: 4px; background: #e5922c; flex: none; } .hl-needs b { font-weight: 400; flex: 1; }
+.hl-needs svg { width: 9px; height: 14px; }
+.hl-needs.on { height: 52px; }
+.hl-pmsgs { position: absolute; left: 0; right: 0; top: 140px; bottom: 86px; padding: 14px 12px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; transition: top .45s ease; }
+.hl-needs.on + .hl-pmsgs { top: 192px; }
+.hl-pmsgs > :first-child { margin-top: auto; }
 .hl-stamp { align-self: center; color: var(--mut); font-size: 11.5px; }
-.hl-pstamp { align-self: center; color: var(--mut); font-size: 12px; }
-.hl-pb { max-width: 82%; padding: 9px 13px; border-radius: 18px; background: var(--soft); font-size: 15px; }
-.hl-pb.me { align-self: flex-end; background: var(--mine); color: var(--mineink); }
-.hl-rc { border: 1px solid var(--line); border-radius: 12px; padding: 7px 11px; font-size: 14px; max-width: 94%; }
-.hl-rc .k { color: #21a35b; font-weight: 600; margin-right: 4px; } .hl-rc small { display: block; color: var(--mut); font-size: 13px; margin-top: 1px; }
+.hl-pstamp { align-self: flex-start; color: var(--pt3); font-size: 12.5px; margin: -4px 0 0 0; }
+.hl-pb { max-width: 84%; padding: 8px 14px; border-radius: 18px; background: var(--pbub); color: var(--pt1); font-size: 16px; line-height: 19px; align-self: flex-start; }
+.hl-pb.me { align-self: flex-end; background: #18181b; color: #fff; } .mock[data-theme="dark"] .hl-pb.me { background: #ededee; color: #111; }
+.hl-rc { align-self: flex-start; border: 1px solid var(--pline2); border-radius: 12px; padding: 9px 14px 9px 12px; font-size: 14.5px; max-width: 94%; }
+.hl-rc .h { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.hl-rc .k { color: #26a86d; } .mock[data-theme="dark"] .hl-rc .k { color: #3ecf8e; }
+.hl-rc b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.hl-rc .n { flex: none; font-size: 12.5px; color: var(--pt2); background: var(--pchip); border-radius: 9px; padding: 0 7px; line-height: 18px; }
+.hl-rc small { display: block; color: var(--pt3); font-size: 13.5px; margin: 3px 0 0 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hl-pq { display: flex; flex-direction: column; gap: 8px; }
 .hl-pq .q { font-weight: 600; font-size: 15px; margin: 4px 2px 0; }
-.hl-popt { position: relative; overflow: hidden; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--line); background: var(--bg); border-radius: 13px; padding: 9px 14px; font-weight: 600; font-size: 15px; transition: background-color .3s, border-color .3s; }
-.hl-popt small { display: block; color: var(--mut); font-weight: 400; font-size: 12.5px; } .hl-popt::after { content: "→"; color: var(--mut); font-weight: 400; font-size: 18px; }
-.hl-popt.pick { border-color: var(--blue); background: var(--bluebg); }
+.hl-popt { position: relative; overflow: hidden; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--pline2); background: var(--pbg); border-radius: 12px; padding: 9px 14px; font-weight: 600; font-size: 15px; transition: background-color .3s, border-color .3s; }
+.hl-popt small { display: block; color: var(--pt2); font-weight: 400; font-size: 12.5px; } .hl-popt::after { content: "→"; color: var(--mut); font-weight: 400; font-size: 18px; }
+.hl-popt.pick { border-color: var(--pt2); background: var(--pbub); }
 .hl-touch { position: absolute; width: 46px; height: 46px; border-radius: 23px; background: rgba(120,120,128,.35); left: 60%; top: 50%; margin: -23px 0 0 -23px; animation: hl-touch .7s ease-out forwards; pointer-events: none; }
 @keyframes hl-touch { 0% { transform: scale(.4); opacity: 0 } 25% { opacity: 1 } 100% { transform: scale(1.6); opacity: 0 } }
-.hl-psent { font-size: 13px; color: var(--blue); margin: 0 2px; }
-.hl-pcomp { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 14px 30px; display: flex; gap: 8px; align-items: center; background: var(--bg); border-top: 1px solid var(--line); }
-.hl-pfield { flex: 1; height: 40px; border-radius: 20px; border: 1px solid var(--line); display: flex; align-items: center; padding: 0 12px; color: var(--mut); gap: 8px; }
+.hl-psent { font-size: 13px; color: var(--pt2); margin: 0 2px; }
+.hl-pcomp { position: absolute; left: 0; right: 0; bottom: 0; height: 86px; padding: 9px 12px 0; display: flex; gap: 8px; align-items: flex-start; background: var(--pbg); border-top: 1px solid var(--pline2); }
+.hl-pbtn { flex: none; width: 34px; height: 34px; border-radius: 17px; background: var(--pbtn); display: grid; place-items: center; color: var(--pt2); }
+.hl-pbtn svg { width: 15px; height: 15px; }
+.hl-pfield { flex: 1; height: 34px; border-radius: 17px; border: 1px solid var(--pline2); background: var(--ppanel); display: flex; align-items: center; padding: 0 10px 0 3px; color: var(--pt3); gap: 6px; font-size: 16px; }
+.hl-pfield .cl { flex: none; width: 27px; height: 27px; border-radius: 14px; border: 1.5px solid #ef5d5d; display: grid; place-items: center; color: #d97757; font-size: 19px; font-weight: 700; line-height: 1; }
+.hl-pfield .mic { margin-left: auto; width: 13px; height: 17px; color: var(--pt2); }
 .hl-in { animation: hl-in .45s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes hl-in { from { opacity: 0; transform: translateY(8px) scale(.985) } to { opacity: 1; transform: none } }
 @media (max-width: 734px) { .hl-mac { border-radius: 8px; } .hl-phone { width: 30%; right: -2%; } }
@@ -200,10 +231,10 @@
     <div class="hl-ps"><span>9:41</span><span>
       <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg>
       <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2" fill="currentColor"/></svg></span></div>
-    <div class="hl-pbar"><div class="hl-round">‹</div><div class="hl-chips" data-k="chips"></div></div>
-    <div class="hl-needs" data-k="needs"><span>● 1 agent needs you</span><span>›</span></div>
+    <div class="hl-pbar"><span class="hl-pic" style="width:30px"><svg viewBox="0 0 12 22" style="width:12px"><path d="M10 2 2 11l8 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hl-pic fold"><svg viewBox="0 0 24 24"><path d="M2.5 6.5c0-1.1.9-2 2-2h4.6l2 2.2h8.4c1.1 0 2 .9 2 2v9.8c0 1.1-.9 2-2 2h-15c-1.1 0-2-.9-2-2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 9.5h19" stroke="currentColor" stroke-width="1.4"/></svg></span><div class="hl-chips" data-k="chips"></div><span class="hl-more"></span></div>
+    <div class="hl-needs" data-k="needs"><i></i><b>Annual plan pricing needs you</b><svg viewBox="0 0 9 14"><path d="M2 2l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <div class="hl-pmsgs" data-k="pmsgs"></div>
-    <div class="hl-pcomp"><div class="hl-round">+</div><div class="hl-pfield"><span style="color:#d97757">✳</span> Message Claude…</div><div class="hl-round">↑</div></div>
+    <div class="hl-pcomp"><span class="hl-pbtn"><svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><div class="hl-pfield"><span class="cl">✳</span>Message Claude…<svg class="mic" viewBox="0 0 13 17"><rect x="3.5" y="1" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1 8a5.5 5.5 0 0 0 11 0M6.5 13.5V16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><span class="hl-pbtn"><svg viewBox="0 0 16 16"><path d="M8 14V2.5M3 7.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
   </div></div><img src="shots/iphone-frame-600.webp" alt="" width="600" height="1227"></div>`)
 
   const k = (root, name) => root.querySelector(`[data-k="${name}"]`)
@@ -303,8 +334,9 @@
   }
   const bubble = (html, me) => h(`<div class="hl-b${me ? ' me' : ''}">${html}</div>`)
   const pbubble = (html, me) => h(`<div class="hl-pb${me ? ' me' : ''}">${html}</div>`)
-  const receipt = (t, id, sub) => h(`<div class="hl-rc"><span class="k">✦ New agent</span> <b>${t}</b> <span class="hl-ref">#${id}</span><small>${sub}</small></div>`)
-  const chip = (id, t, cls = '') => h(`<div class="hl-chip ${cls}" data-id="${id}"><span class="hl-ref">#${id}</span><div>${t}</div></div>`)
+  const ptile = (bug) => `<span class="hl-ptile${bug ? ' bug' : ''}">${bug ? BUG : SPARK}</span>`
+  const receipt = (t, id, sub, bug) => h(`<div class="hl-rc"><div class="h"><span class="k">✦ New agent</span>${ptile(bug)}<b>${t}</b><span class="n">#${id}</span></div><small>${sub}</small></div>`)
+  const chip = (id, t, cls = '', bug = false) => h(`<div class="hl-chip ${cls}" data-id="${id}"><div class="top">${ptile(bug)}<span class="hl-pref">#${id}</span><i class="dot"></i></div><div class="t">${t}</div></div>`)
 
   let stopped = false, visible = true, gen = 0
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -325,7 +357,7 @@
     msgs.replaceChildren(); pmsgs.replaceChildren(); tree.replaceChildren(); msgs.scrollTop = 0; pmsgs.scrollTop = 0
     field.innerHTML = '<span class="ph">Message Claude…</span>'; send.classList.remove('on')
     needsBar.classList.remove('on')
-    chips.replaceChildren(chip(105, 'Darken the footer'))
+    chips.replaceChildren(chip(105, 'Darken the footer', 'grey'), chip(107, 'Dark mode tokens', 'done'), chip(106, 'Fix the flaky login test', 'done'))
     say(msgs, h('<div class="hl-b me">morning, anything new?</div>'))
     say(msgs, bubble('Two agents finished overnight: <b>#106</b> fixed the flaky login test and <b>#107</b> added the dark mode tokens. <b>#105</b> is waiting for a build slot.'))
     say(msgs, h('<div class="hl-stamp">Today 09:12</div>'))
@@ -369,8 +401,8 @@
     for (const [id, t, sub, sum, bug] of spawn) {
       if (!live()) return
       add(id, t, 'working', { sum, bug, p: 2 }); layout()
-      say(pmsgs, receipt(t, id, sub))
-      chips.prepend(chip(id, t, 'blue'))
+      say(pmsgs, receipt(t, id, sub, bug))
+      chips.prepend(chip(id, t, '', bug))
       await sleep(220)
     }
     const f101 = fill(101, 100, 4300)
@@ -396,7 +428,7 @@
     await sleep(750); if (!live()) return
     pq.replaceChildren(h('<div class="hl-psent">Sent to #104: Yes</div>'))
     needsBar.classList.remove('on')
-    chips.querySelector('[data-id="104"]')?.classList.replace('amber', 'blue')
+    chips.querySelector('[data-id="104"]')?.classList.remove('amber')
     setState(104, 'working', { ask: '', sent: 'Yes', p: 8, sum: 'Showing the monthly price under the yearly one.' }); layout()
     fill(104, 52, 4200)
     await sleep(1500); if (!live()) return
