@@ -190,4 +190,52 @@ describe('a run of Mac-only questions', () => {
     expect(macOnlyPushDue(t, t + MAC_ONLY_PUSH_GAP_MS - 1)).toBe(false)
     expect(macOnlyPushDue(t, t + MAC_ONLY_PUSH_GAP_MS)).toBe(true)
   })
+
+  it('a project push with one question carries its buttons, sealed, under the ASK category', () => {
+    const ask = { question: 'Release 2.1.36 as a beta?', options: ['Release', 'Not yet'], at: 1234 }
+    const plain = composePush({
+      kind: 'needs-you',
+      workspaceId: 'w1',
+      chatId: 'c9',
+      machineName: 'Mac',
+      digest: { title: 'Needs you', body: 'Release 2.1.36 as a beta?', ask }
+    })
+    expect((plain.payload.aps as { category: string }).category).toBe('ASK')
+    const key = Buffer.alloc(32, 7)
+    const mid = 'cd'.repeat(32)
+    const { payload } = sealPushFor(plain, key, mid)
+    // Nothing of the question or its options in the clear.
+    const clear = JSON.stringify({ ...payload, sa: { ...(payload.sa as object), e: '' } })
+    for (const w of ['Release', 'Not yet', 'c9', 'ASK']) expect(clear).not.toContain(w)
+    const opened = openPush(key, mid, (payload.sa as { e: string }).e)!
+    expect(opened.category).toBe('ASK')
+    expect(opened.chatId).toBe('c9')
+    expect(opened.ask).toEqual(ask)
+    // APNs carries 4 KB: a four-option ask with a long question still fits, sealed and in base64.
+    const big = composePush({
+      kind: 'needs-you',
+      workspaceId: 'w1',
+      chatId: 'c9',
+      machineName: 'Mac',
+      digest: {
+        title: 'Needs you · 3 questions',
+        body: 'x'.repeat(400),
+        ask: {
+          question: 'q'.repeat(400),
+          options: ['a'.repeat(60), 'b'.repeat(60), 'c'.repeat(60), 'd'.repeat(60)],
+          at: 1
+        }
+      }
+    })
+    expect(Buffer.byteLength(JSON.stringify(sealPushFor(big, key, mid).payload))).toBeLessThan(4096)
+    // No question, no buttons.
+    const none = composePush({
+      kind: 'needs-you',
+      workspaceId: 'w1',
+      chatId: 'c9',
+      machineName: 'Mac',
+      digest: { title: 'Needs you', body: 'x' }
+    })
+    expect((none.payload.aps as { category: string }).category).toBe('DONE')
+  })
 })

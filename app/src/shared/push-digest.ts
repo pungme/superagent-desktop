@@ -42,6 +42,64 @@ export interface Moment {
   /** The chat's own title, said for a chat on its own ("Fix the header"); none for the Conductor. */
   about?: string
   at: number
+  /** The question with buttons, as asked, when the phone can answer it from the push itself. */
+  ask?: PushAsk
+}
+
+/**
+ * A question the phone can answer from the notification (2026-12-21, "can the option be right away
+ * in the push notification?"). Exactly the words and labels of the ask block: the Mac finds the
+ * question by them (shared/ask-link.ts `askKey`), so an answer from the push is claimed like a tap
+ * in the app (a second answer anywhere finds it taken).
+ */
+export interface PushAsk {
+  question: string
+  options: string[]
+  /** When the message with the question was written (the chat log's time): an answer from the
+   *  push is refused once the person wrote anything in that chat after it. */
+  at?: number
+}
+
+/**
+ * Whether the person wrote in the chat after `at` (Superagent's own notices do not count). A
+ * notification's button answers only a question nobody has said anything to yet: the app's ask
+ * rule keeps a question open through a follow-up ("what are the 27 columns?", #109), but a button
+ * pressed on an old banner must not answer for a conversation that has moved on.
+ */
+export function personWroteAfter(
+  rows: { kind: string; ts: number; data: string }[],
+  at: number,
+  isNotice: (m: { text?: string; source?: string }) => boolean
+): boolean {
+  return rows.some((r) => {
+    if (r.kind !== 'user' || r.ts <= at) return false
+    try {
+      return !isNotice(JSON.parse(r.data) as { text?: string; source?: string })
+    } catch {
+      return true
+    }
+  })
+}
+
+/** Labels longer than this, or more of them, and the push offers "Open" only. */
+export const PUSH_ASK_MAX_OPTIONS = 4
+export const PUSH_ASK_MAX_LABEL = 60
+/** Its JSON above this and it rides without buttons (APNs carries 4 KB, sealed and in base64). */
+export const PUSH_ASK_MAX_BYTES = 1400
+
+/**
+ * The reply's last ask block as a push can carry it, or null: a multiple-choice question (several
+ * picks), more than four options, a long label or a very long question is answered in the app.
+ */
+export function pushAskOf(reply: string): PushAsk | null {
+  const blocks = [...reply.matchAll(ASK_RE)]
+  const spec = blocks.length ? parseChoiceSpec(blocks[blocks.length - 1][1]) : null
+  if (!spec || spec.multiple || !spec.question?.trim()) return null
+  const options = spec.options.map((o) => o.label)
+  if (options.length < 2 || options.length > PUSH_ASK_MAX_OPTIONS) return null
+  if (options.some((l) => !l.trim() || l.length > PUSH_ASK_MAX_LABEL)) return null
+  const ask = { question: spec.question, options }
+  return new TextEncoder().encode(JSON.stringify(ask)).length <= PUSH_ASK_MAX_BYTES ? ask : null
 }
 
 export type ChatRole = 'conductor' | 'worker' | 'solo'
@@ -102,18 +160,21 @@ export function turnMoment(i: {
   quiet?: boolean
   /** The turn's `notify_person` text: the agent chose to tell the person this. */
   notice?: string | null
-}): { kind: MomentKind; line: string } | null {
+}): { kind: MomentKind; line: string; ask?: PushAsk } | null {
   if (i.role === 'worker') return null
   const reply = i.reply ?? ''
   const notice = i.notice ? notifyText(i.notice) : ''
   if (!i.quiet && reply.trim()) {
     const j = judgeReply(reply)
     const question = askQuestion(reply)
-    if (j.state === 'needs-you')
+    if (j.state === 'needs-you') {
+      const ask = pushAskOf(reply)
       return {
         kind: 'ask',
-        line: question ?? (notice || openingSentence(reply) || 'It has a question for you.')
+        line: question ?? (notice || openingSentence(reply) || 'It has a question for you.'),
+        ...(ask ? { ask } : {})
       }
+    }
     if (j.state === 'waiting' && waitsOnPerson(j.why))
       return {
         kind: 'ask',
@@ -200,6 +261,8 @@ export interface DigestPush {
   body: string
   /** The chat a tap opens: the oldest open question, else the newest report. */
   chatId: string
+  /** Buttons: only when this push carries exactly one new question, and it can be answered so. */
+  ask?: PushAsk
 }
 
 function said(m: Moment): string {
@@ -253,11 +316,13 @@ export function digestPush(moments: Moment[], earlierAsks = 0): DigestPush | nul
     kind: asks.length ? 'needs-you' : 'done',
     title,
     body: cut(parts.join(parts.length > 1 ? '\n' : ' '), 400),
-    chatId: (asks[0] ?? reports[0]).chatId
+    chatId: (asks[0] ?? reports[0]).chatId,
+    // Two questions in one push: which one would a button answer? The app, then.
+    ...(asks.length === 1 && asks[0].ask ? { ask: asks[0].ask } : {})
   }
 }
 
 /** The same push again (nothing new to say) is not sent. */
 export function digestSig(p: DigestPush): string {
-  return `${p.kind}|${p.title}|${p.body}`
+  return `${p.kind}|${p.title}|${p.body}${p.ask ? `|${p.chatId}` : ''}`
 }

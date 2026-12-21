@@ -3,6 +3,7 @@ import { notifyPrefs } from '../hooks'
 import { getWorkspaceName } from '../store'
 import { LOGIN_PHONE_LINE } from '../../shared/logins'
 import { encryptedPayload, opaqueCollapseId, sealPush, type PushContent } from './push-crypto'
+import type { PushAsk } from '../../shared/push-digest'
 
 /**
  * What the Mac asks the relay to push, and when.
@@ -42,7 +43,7 @@ export interface PushEvent {
    * A project's push (shared/push-digest.ts): its own title and sentence, one per project, the
    * newest replacing the one before it on the lock screen.
    */
-  digest?: { title: string; body: string }
+  digest?: { title: string; body: string; ask?: PushAsk }
 }
 
 /**
@@ -112,7 +113,8 @@ export function composePush(e: PushEvent): {
       body =
         e.digest?.body ??
         (e.detail ? e.detail.slice(0, 140) : 'The agent is waiting for your input.')
-      category = 'DONE'
+      // ASK: the phone makes the question's own buttons (its notification extension).
+      category = e.digest?.ask && e.chatId ? 'ASK' : 'DONE'
   }
   return {
     payload: {
@@ -129,7 +131,8 @@ export function composePush(e: PushEvent): {
         kind: e.kind,
         chatId: e.chatId ?? null,
         workspaceId: e.workspaceId ?? null,
-        approvalId: e.approvalId ?? null
+        approvalId: e.approvalId ?? null,
+        ...(e.kind === 'needs-you' && e.digest?.ask && e.chatId ? { ask: e.digest.ask } : {})
       }
     },
     // A project's push replaces its previous one; an approval stays its own (it has buttons).
@@ -152,6 +155,7 @@ export function pushContent(payload: Record<string, unknown>): PushContent {
     chatId: string | null
     workspaceId: string | null
     approvalId: string | null
+    ask?: PushAsk
   }
   return {
     title: aps.alert.title,
@@ -163,7 +167,8 @@ export function pushContent(payload: Record<string, unknown>): PushContent {
     kind: sa.kind,
     chatId: sa.chatId,
     workspaceId: sa.workspaceId,
-    approvalId: sa.approvalId
+    approvalId: sa.approvalId,
+    ...(sa.ask ? { ask: sa.ask } : {})
   }
 }
 

@@ -59,7 +59,7 @@ import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
 import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
 import { isSystemNotice } from '../../shared/system-notice'
-import { turnMoment, type ChatRole } from '../../shared/push-digest'
+import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-digest'
 import { afterLastReply } from '../../shared/conductor-state'
 import { createPushDigest, digestSender } from './push-digest'
 import { dropNotice, markDelivered, takeNotice } from '../push-intent'
@@ -618,7 +618,7 @@ const pushDigest = createPushDigest({
       notifyPhones(p.kind, {
         workspaceId,
         chatId: p.chatId,
-        digest: { title: p.title, body: p.body }
+        digest: { title: p.title, body: p.body, ...(p.ask ? { ask: p.ask } : {}) }
       }),
     // Only news a phone actually got counts as told (push-intent.ts repeat check).
     delivered: (chatId, text) => markDelivered(chatId, text)
@@ -640,10 +640,19 @@ function noteTurnEnd(
   try {
     const role = chatRole(chatId)
     if (role === 'worker') return
-    const { reply, after } = afterLastReply(tailChatEvents(chatId, 80))
+    const rows = tailChatEvents(chatId, 80)
+    const { reply, after } = afterLastReply(rows)
     if (after === 'a new message') return
-    const m = turnMoment({ role, reply, quiet, notice })
-    if (!m) return
+    const turn = turnMoment({ role, reply, quiet, notice })
+    if (!turn) return
+    // The question's own time rides with its buttons (the Mac refuses a button once the person
+    // wrote after it): the last reply's row.
+    const askAt = turn.ask ? [...rows].reverse().find((r) => r.kind === 'assistant')?.ts : undefined
+    const m = turn.ask
+      ? askAt !== undefined
+        ? { ...turn, ask: { ...turn.ask, at: askAt } }
+        : { kind: turn.kind, line: turn.line }
+      : turn
     // A phone open right now saw the report live; only a question stays until it is answered.
     if (m.kind === 'report' && [...conns.values()].some((c) => c.presenceActive)) return
     const title = role === 'solo' ? getChat(chatId)?.title?.trim() : undefined
@@ -662,7 +671,7 @@ function notifyPhones(
     detail?: string
     macOnly?: boolean
     login?: boolean
-    digest?: { title: string; body: string }
+    digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {
   const active = new Set(

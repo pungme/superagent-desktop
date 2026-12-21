@@ -251,4 +251,18 @@ describe('#109: follow-ups leave the question open in the ledger too', () => {
     w.setOpen(undefined)
     expect(w.make().viewOf(copy).state).toBe('gone')
   })
+
+  it('a notification button (phone, deliver): the Mac sends it once; a second tap or a stale question sends nothing', async () => {
+    const w = world()
+    const l = w.make()
+    // The push for the agent's own question, answered from its button with no chat open.
+    const push = { chatId: 'w', at: null, spec: OWN }
+    const r = await l.answer(push, 'Not yet', { via: 'phone', deliver: true })
+    expect(r.ok).toBe(true)
+    expect(w.sent).toEqual([{ chatId: 'w', text: 'Not yet' }])
+    // The same button again (a double tap, or a second phone): claimed already, nothing sent.
+    const again = await l.answer(push, 'Yes, merge and deploy', { via: 'phone', deliver: true })
+    expect(again.ok).toBe(false)
+    expect(w.sent).toHaveLength(1)
+  })
 })

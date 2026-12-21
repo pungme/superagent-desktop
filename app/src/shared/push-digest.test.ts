@@ -5,6 +5,8 @@ import {
   isRepeatNotice,
   NOTICE_REPEAT_MS,
   personOnlyAction,
+  personWroteAfter,
+  pushAskOf,
   notifyText,
   openingSentence,
   turnMoment,
@@ -23,7 +25,8 @@ describe('turnMoment: which turn ends push', () => {
   it('a question with choices pushes as an ask, with the question itself', () => {
     expect(turnMoment({ role: 'conductor', reply: ASK })).toEqual({
       kind: 'ask',
-      line: 'Release 2.1.36 as a beta?'
+      line: 'Release 2.1.36 as a beta?',
+      ask: { question: 'Release 2.1.36 as a beta?', options: ['Release', 'Not yet'] }
     })
     expect(turnMoment({ role: 'solo', reply: ASK })?.kind).toBe('ask')
   })
@@ -237,5 +240,73 @@ describe('personOnlyAction', () => {
       'go to deploy the landing'
     ])
       expect(personOnlyAction(why), why).toBe(true)
+  })
+})
+
+describe('a question answered from the push (2026-12-21)', () => {
+  const block = (o: object): string => 'Built.\n\n```ask\n' + JSON.stringify(o) + '\n```'
+
+  it('carries the exact question and labels of a single-choice ask', () => {
+    const reply = block({
+      question: 'Release 2.1.36 as a beta?',
+      options: [{ label: 'Release', hint: 'beta only' }, { label: 'Not yet' }]
+    })
+    expect(pushAskOf(reply)).toEqual({
+      question: 'Release 2.1.36 as a beta?',
+      options: ['Release', 'Not yet']
+    })
+    expect(turnMoment({ role: 'conductor', reply })?.ask).toEqual({
+      question: 'Release 2.1.36 as a beta?',
+      options: ['Release', 'Not yet']
+    })
+  })
+
+  it('no buttons for several picks, more than four options, a long label or no question', () => {
+    const opts = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `Option ${i + 1}` }))
+    expect(pushAskOf(block({ question: 'Which?', multiple: true, options: opts(3) }))).toBeNull()
+    expect(pushAskOf(block({ question: 'Which?', options: opts(5) }))).toBeNull()
+    expect(
+      pushAskOf(
+        block({ question: 'Which?', options: [{ label: 'x'.repeat(61) }, { label: 'No' }] })
+      )
+    ).toBeNull()
+    expect(pushAskOf(block({ options: opts(2) }))).toBeNull()
+    expect(pushAskOf('No block here.')).toBeNull()
+    expect(pushAskOf(block({ question: 'Which?', options: opts(4) }))?.options).toHaveLength(4)
+  })
+
+  it('a push carries buttons only for exactly one new question', () => {
+    const ask = { question: 'Release?', options: ['Release', 'Not yet'], at: 5 }
+    expect(digestPush([m({ kind: 'ask', line: 'Release?', ask })])?.ask).toEqual(ask)
+    expect(
+      digestPush([
+        m({ kind: 'ask', line: 'Release?', ask }),
+        m({ kind: 'report', line: 'Shipped.', chatId: 'c2', at: 2 })
+      ])?.ask
+    ).toEqual(ask)
+    expect(
+      digestPush([
+        m({ kind: 'ask', line: 'Release?', ask }),
+        m({ kind: 'ask', line: 'Which header?', chatId: 'c2', at: 2 })
+      ])?.ask
+    ).toBeUndefined()
+  })
+
+  it('a button is stale once the person wrote in the chat after the question (notices do not count)', () => {
+    const isNotice = (x: { source?: string }) => x.source === 'superagent'
+    const row = (ts: number, data: object, kind = 'user') => ({
+      kind,
+      ts,
+      data: JSON.stringify(data)
+    })
+    const rows = [
+      row(100, { text: 'Q?' }, 'assistant'),
+      row(150, { text: 'heartbeat', source: 'superagent' })
+    ]
+    expect(personWroteAfter(rows, 100, isNotice)).toBe(false)
+    expect(
+      personWroteAfter([...rows, row(160, { text: 'what are the 27 columns?' })], 100, isNotice)
+    ).toBe(true)
+    expect(personWroteAfter([row(90, { text: 'earlier' })], 100, isNotice)).toBe(false)
   })
 })

@@ -386,6 +386,9 @@ export interface WireMachine {
    * `gone` when any copy was answered already (the agent's chat, its card, Main's relayed copy, a
    * phone). A relayed copy in Main's chat is the agent's own question: the Mac sends the answer to that
    * agent (`route: 'agent'`); otherwise the phone sends it into the chat itself (`route: 'self'`).
+   * `deliver: true` (2026-12-21, an answer from a notification's button, no chat open to send in): the
+   * Mac sends the answer to the chat itself after claiming it. Only a Mac that puts `ask` in its pushes
+   * (sealed PushContent, category ASK) is ever asked this, so an older Mac never sees it.
    * Absent from a Mac from before; a phone then asks nothing of the newer methods.
    * 7 = the person's Conductor rules (2026-12-01, shared/conductor-rules.ts): `conductor.rules`
    * {workspaceId, action?: 'add'|'update'|'remove'|'restore', scope?: 'global'|'project', id?, text?,

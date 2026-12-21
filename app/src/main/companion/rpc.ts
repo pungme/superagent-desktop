@@ -8,7 +8,9 @@ import {
 } from '../../shared/conductor-slash'
 import { addPersonWaitApprovalProbe, nudgeBlocked, pickOfOpenAsk } from '../person-wait'
 import { agentLog } from '../agent-log'
-import { listCalendarEvents, openCards, tailChatTexts } from '../store'
+import { listCalendarEvents, openCards, tailChatEvents, tailChatTexts } from '../store'
+import { personWroteAfter } from '../../shared/push-digest'
+import { isSystemNotice } from '../../shared/system-notice'
 import { handCard, todayAsk as todayAsk_ } from '../today'
 import { duplicateChat } from '../chat-duplicate'
 import { discoverSkills } from '../skills'
@@ -787,7 +789,19 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
           return fail('bad-params', 'chatId, spec and text')
         if (await phoneSignIn(req.chatId, text))
           return { ok: true, result: { view: { state: 'open' } } }
-        const a = await ledger.answer(req, text.slice(0, 20_000), { via: 'phone' })
+        // `deliver`: answered from a notification (iOS notification actions), with no chat open to
+        // send it in: the Mac sends it to the agent itself, once the question is claimed.
+        const deliver = (params as { deliver?: unknown })?.deliver === true
+        if (deliver) {
+          // A button on a notification answers only a question nobody has said anything to since:
+          // otherwise the conversation moved on, and the app (where the person sees it) decides.
+          if (
+            typeof req.at !== 'number' ||
+            personWroteAfter(tailChatEvents(req.chatId, 120), req.at, isSystemNotice)
+          )
+            return fail('gone', 'the conversation moved on since this notification')
+        }
+        const a = await ledger.answer(req, text.slice(0, 20_000), { via: 'phone', deliver })
         if (a.ok) return { ok: true, result: { route: a.route, view: a.view } }
         return a.error
           ? fail('unavailable', a.error)
