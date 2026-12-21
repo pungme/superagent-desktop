@@ -462,6 +462,8 @@ export interface CoveApi {
   browserForward: (id: string) => void
   /** Reload the page, bypassing the cache — the pane is always a dev server or a page the agent just edited, so a cached reload has no use here. Always reloads, even mid-load. */
   browserReload: (id: string) => void
+  /** Ask main to send this pane's current state again (browser:state:<id>). */
+  browserStateRefresh: (id: string) => void
   browserOpenExternal: (id: string) => void
   /** A web link the person ⌘-clicked (or set to open outside): the Mac's default browser. */
   linkOpenExternal: (url: string) => void
@@ -2321,6 +2323,7 @@ const cove: CoveApi = {
   browserBack: (id) => ipcRenderer.send('browser:back', id),
   browserForward: (id) => ipcRenderer.send('browser:forward', id),
   browserReload: (id) => ipcRenderer.send('browser:reload', id),
+  browserStateRefresh: (id) => ipcRenderer.send('browser:state-refresh', id),
   browserOpenExternal: (id) => ipcRenderer.send('browser:open-external', id),
   linkOpenExternal: (url) => ipcRenderer.send('link:open-external', url),
   linkOpenedExternally: () => ipcRenderer.invoke('link:opened-externally'),

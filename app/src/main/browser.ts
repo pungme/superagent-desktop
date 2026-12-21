@@ -1594,6 +1594,14 @@ function livePage(pane: BrowserPane | undefined): Electron.WebContents | null {
   return wc && !wc.isDestroyed() ? wc : null
 }
 
+/** Send a window-owned pane's current state to its window again. Never wakes a sleeping page. */
+function resendPaneState(id: string): void {
+  const pane = panes.get(id)
+  const wc = livePage(pane)
+  if (!pane || !wc || pane.offscreen || pane.window.isDestroyed()) return
+  emitPaneState(id, wc, pane.window)
+}
+
 export function getPaneWebContents(id: string): Electron.WebContents | undefined {
   const pane = panes.get(id) ?? wakePane(id)
   if (pane) touchPane(id)
@@ -1662,8 +1670,15 @@ export function registerBrowserIpc(): void {
     // back reports its live URL — the renderer uses that to leave the page alone
     // instead of re-navigating (which would reload it and lose any manual nav).
     // A genuinely fresh pane has loaded nothing yet and reports ''.
-    return getPaneWebContents(id)?.getURL() ?? ''
+    const wc = getPaneWebContents(id)
+    // The window (re)subscribed to this pane just before asking: hand it the truth now, or a
+    // toolbar that last heard "loading" keeps spinning on a page that loaded meanwhile.
+    resendPaneState(id)
+    return wc?.getURL() ?? ''
   })
+  // The toolbar asks again while it shows "loading", so one missed event cannot leave the
+  // spinner on for good (a quiet page sends nothing more once it is loaded).
+  ipcMain.on('browser:state-refresh', (_e, id: string) => resendPaneState(id))
   // Show the themed "new tab" page — the renderer calls this for a blank project
   // (no URL yet) so the pane isn't an empty white card.
   ipcMain.on('browser:show-empty', (_e, id: string) => {

@@ -333,6 +333,14 @@ export function BrowserPane({
   // on it, with everything else dimmed. On release, crop that region out of the
   // freeze still and drop it into the composer.
   const [snipping, setSnipping] = useState(false)
+  // While the toolbar says "loading", check with main every couple of seconds: the spinner
+  // only ever changes on an event, and one that was missed (the pane re-subscribing mid-load,
+  // a quiet page that sends nothing more once loaded) left it spinning for good.
+  useEffect(() => {
+    if (!state.loading) return
+    const t = setInterval(() => window.cove.browserStateRefresh(paneId), 2000)
+    return () => clearInterval(t)
+  }, [state.loading, paneId])
   // A reload of an already-cached local page can finish in a couple of
   // milliseconds — well under a frame — so `state.loading` can flip true and
   // false again without React ever painting the spin, and a click reads as

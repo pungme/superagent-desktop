@@ -99,7 +99,13 @@ test.beforeAll(async () => {
       return
     }
     res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end(req.url === '/img' ? '<title>Img</title>hi<img src="/stall.png">' : req.url === '/poll' ? longPoll : '<title>Plain</title>plain')
+    res.end(
+      req.url === '/img'
+        ? '<title>Img</title>hi<img src="/stall.png">'
+        : req.url === '/poll'
+          ? longPoll
+          : '<title>Plain</title>plain'
+    )
   })
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
   siteUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}`
@@ -187,4 +193,36 @@ test('agent navigation to a long-poll page ends, and a reload ends again', async
   await expect.poll(loadingNow, { timeout: 8000 }).toBe(false)
   await window.locator('.browser-reload-btn:visible').first().click()
   await expect.poll(loadingNow, { timeout: 8000 }).toBe(false)
+})
+
+/** The pane main created last (its log names it). */
+const paneOnScreen = (): string => {
+  const log = readFileSync(join(userDataDir, 'pane-debug.log'), 'utf8')
+  const made = [...log.matchAll(/ create (\S+) /g)].map((m) => m[1])
+  return made[made.length - 1]
+}
+
+test('a missed "loaded" event does not leave the spinner on', async () => {
+  // A quiet page: once loaded it sends nothing more, so nothing would correct a stale state.
+  await tool('browser_navigate', { url: siteUrl + '/plain' })
+  await expect.poll(loadingNow, { timeout: 8000 }).toBe(false)
+  // The window hears "loading" and then never the event that ended it (what a pane
+  // re-subscribing mid-load, or a chat switch, used to leave behind).
+  await app.evaluate(({ BrowserWindow }, id) => {
+    for (const w of BrowserWindow.getAllWindows())
+      w.webContents.send(`browser:state:${id}`, {
+        url: 'http://stale/',
+        title: 'Stale',
+        canGoBack: false,
+        canGoForward: false,
+        loading: true
+      })
+  }, paneOnScreen())
+  await window.waitForTimeout(300)
+  await expect.poll(loadingNow, { timeout: 2000 }).toBe(true)
+  await shot('spinner-stale.png')
+  // The toolbar checks with main while it spins, and main knows the page has loaded.
+  await expect.poll(loadingNow, { timeout: 5000 }).toBe(false)
+  await expect(window.locator('.browser-address:visible')).toHaveValue(/\/plain/)
+  await shot('spinner-stale-recovered.png')
 })
