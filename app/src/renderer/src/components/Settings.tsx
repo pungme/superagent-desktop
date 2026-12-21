@@ -1464,34 +1464,53 @@ function DictationSettings(): React.JSX.Element {
 }
 
 /**
- * Off by default (2026-12-21): every question an agent asks comes to the person. On, the Conductor may
- * answer the obvious, low-risk ones itself and says so in one line (main/self-answer-setting.ts).
+ * "Answers: Off / Obvious" per Conductor (2026-12-21, "lets do it per conductor please"): the switch itself
+ * is the pill in each Conductor's composer bar beside Routing; this is the overview of all of them. Off
+ * by default: every question an agent asks comes to the person (main/self-answer-setting.ts).
  */
 function ConductorSelfAnswerSetting(): React.JSX.Element {
-  const [on, setOn] = useState<boolean | null>(null)
+  const [list, setList] = useState<{ workspaceId: string; name: string; on: boolean }[] | null>(null)
   useEffect(() => {
-    void window.cove.conductorSelfAnswerGet?.().then(setOn)
+    let alive = true
+    void window.cove.conductorOverview().then(async (rows) => {
+      const withOn = await Promise.all(
+        rows.map(async (r) => ({
+          workspaceId: r.workspaceId,
+          name: r.name,
+          on: (await window.cove.conductorSelfAnswerGet?.(r.workspaceId)) === true
+        }))
+      )
+      if (alive) setList(withOn)
+    })
+    return () => {
+      alive = false
+    }
   }, [])
-  if (on === null) return <></>
+  if (!list?.length) return <></>
   return (
     <>
-      <GroupLabel>Questions</GroupLabel>
-      <Row
-        title="Let the Conductor answer obvious questions for you"
-        desc={
-          on
-            ? "The Conductor answers an agent's obvious, low-risk question itself and tells you each one in one line. Never releases, deploys, merges, deleting, mail, tickets, payments, logins, settings or permissions."
-            : "Off: every question an agent asks comes to you, on its card, here and on your phone. Turn on to let the Conductor answer the obvious, low-risk ones and tell you in one line."
-        }
-      >
-        <Toggle
-          checked={on}
-          onChange={(v) => {
-            setOn(v)
-            void window.cove.conductorSelfAnswerSet(v)
-          }}
-        />
-      </Row>
+      <GroupLabel>Questions from agents</GroupLabel>
+      <p className="settings-group-note">
+        One switch per Conductor, also in its message bar as Answers. Off: every question an agent
+        asks comes to you. Obvious: the Conductor answers the obvious, low-risk ones itself and tells
+        you each in one line; never releases, deploys, merges, deleting, mail, tickets, payments,
+        logins, settings or permissions.
+      </p>
+      {list.map((c) => (
+        <Row
+          key={c.workspaceId}
+          title={c.name}
+          desc={c.on ? 'Answers obvious questions for you.' : 'Every question comes to you.'}
+        >
+          <Toggle
+            checked={c.on}
+            onChange={(v) => {
+              setList((l) => l?.map((x) => (x.workspaceId === c.workspaceId ? { ...x, on: v } : x)) ?? l)
+              void window.cove.conductorSelfAnswerSet(c.workspaceId, v)
+            }}
+          />
+        </Row>
+      ))}
     </>
   )
 }

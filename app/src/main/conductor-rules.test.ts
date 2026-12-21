@@ -10,7 +10,8 @@ import type { ConductorRule } from '../shared/conductor-rules'
 const h = vi.hoisted(() => ({
   db: null as unknown,
   probe: null as null | ((chatId?: string) => string),
-  broadcasts: [] as { channel: string; payload: unknown }[]
+  broadcasts: [] as { channel: string; payload: unknown }[],
+  kv: {} as Record<string, string>
 }))
 vi.mock('electron', () => ({ ipcMain: { handle: () => undefined } }))
 vi.mock('./session-git', () => ({
@@ -29,6 +30,10 @@ vi.mock('./prompts', () => ({
 }))
 vi.mock('./store', () => ({
   getDb: () => h.db,
+  kvGet: (k: string) => h.kv[k] ?? null,
+  kvSet: (k: string, v: string) => {
+    h.kv[k] = v
+  },
   getChat: () => ({ cwd: '/tmp/wt', title: 'x' }),
   getWorkspace: (id: string) =>
     id === 'w1'
@@ -325,5 +330,34 @@ describe('conductor_answer_ask with "answer obvious questions" off (the default,
     const prompt = h.probe!('main')
     expect(prompt).not.toMatch(/mode "self"|basis kind "obvious"|answer an obvious/)
     expect(prompt).toContain("Every open question an agent asks (an ask block) is the person's to answer")
+  })
+})
+
+describe('Answers is per Conductor', () => {
+  it("one project's Obvious does not reach another's Conductor; the old global key is not read", async () => {
+    const { selfAnswerOn, setSelfAnswer } = await import('./self-answer-setting')
+    h.kv['conductor.selfAnswer'] = '1'
+    expect(selfAnswerOn('w1')).toBe(false)
+    setSelfAnswer('w2', true)
+    expect(selfAnswerOn('w2')).toBe(true)
+    expect(selfAnswerOn('w1')).toBe(false)
+    // Main of w1 (the fixture's Conductor) still gets relay only and the no-deciding prompt.
+    const defs = new Map<string, { inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, d: never) => defs.set(n, d), tool: () => undefined } as never,
+      { chatId: 'main' }
+    )
+    expect(defs.get('conductor_answer_ask')!.inputSchema.mode.safeParse('self').success).toBe(false)
+    expect(h.probe!('main')).not.toMatch(/mode "self"/)
+    // Its own switch on: the tool offers self mode and the prompt carries the obvious-ask rules.
+    setSelfAnswer('w1', true)
+    const on = new Map<string, { inputSchema: Record<string, { safeParse: (v: unknown) => { success: boolean } }> }>()
+    tools.registerConductorTools(
+      { registerTool: (n: string, d: never) => on.set(n, d), tool: () => undefined } as never,
+      { chatId: 'main' }
+    )
+    expect(on.get('conductor_answer_ask')!.inputSchema.mode.safeParse('self').success).toBe(true)
+    expect(h.probe!('main')).toMatch(/basis kind "obvious"/)
+    h.kv = {}
   })
 })

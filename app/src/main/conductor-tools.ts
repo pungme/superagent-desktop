@@ -163,7 +163,7 @@ import {
 } from './store'
 import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from './util'
 import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
-import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
+import { selfAnswerOn, setSelfAnswer } from './self-answer-setting'
 import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
 import { autoAllowFloor, autoAllowLine, heldReason } from '../shared/auto-allow'
@@ -761,7 +761,7 @@ function answerDeps(ws: string): AnswerDeps {
       }
       return { ok: false, error: r.error ?? 'not open' }
     },
-    selfEnabled: () => selfAnswerOn(),
+    selfEnabled: () => selfAnswerOn(ws),
     rule: (id) => {
       const r = listRules(getDb(), ws).find((x) => x.id === id)
       return r ? { text: r.text, enabled: r.enabled } : null
@@ -3074,7 +3074,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
-    selfAnswer: () => selfAnswerOn(),
+    selfAnswer: (workspaceId) => selfAnswerOn(workspaceId),
     stopped: (id) => stoppedProbe(id),
     persisting: (id) => !!keepRunOf(getDb(), id)?.on,
     isLimitText: (text) => isLimitReply(text),
@@ -3440,7 +3440,9 @@ export function watchConductor(
       const turnTexts = turnSaid.get(chatId) ?? []
       turnSaid.delete(chatId)
       try {
-        if (turnTexts.length && conductorOfMain(getDb(), chatId)) {
+        const mainOf = turnTexts.length ? conductorOfMain(getDb(), chatId) : null
+        if (mainOf) {
+          const selfOn = selfAnswerOn(mainOf.workspaceId)
           noteClaims(chatId, turnTexts.join('\n'))
           const joined = turnTexts.join('\n')
           const an = [
@@ -3450,8 +3452,8 @@ export function watchConductor(
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
             delegatedOnlyNote(joined, allTools.get(chatId) ?? [], pressedTurn.has(chatId)),
             unseenStateNote(joined, allTools.get(chatId) ?? []),
-            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId), selfAnswerOn()),
-            settleFirstNote(joined, allTools.get(chatId) ?? [], selfAnswerOn()),
+            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId), selfOn),
+            settleFirstNote(joined, allTools.get(chatId) ?? [], selfOn),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
@@ -5879,9 +5881,9 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     }
   )
 
-  // Settings → Conductor "Let the Conductor answer obvious questions for you" (off by default): off, the
-  // tool offers only relay, and self mode is refused below even if a later switch-off left it in the schema.
-  const selfOn = selfAnswerOn()
+  // This Conductor's "Answers: Off / Obvious" (the pill beside Routing; off by default): off, the tool
+  // offers only relay, and self mode is refused below even if a later switch-off left it in the schema.
+  const selfOn = selfAnswerOn(ws)
   server.registerTool(
     'conductor_answer_ask',
     {
@@ -5929,7 +5931,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     },
     async ({ ticket, key, chatId, mode, ask, quote, free_text, basis }) => {
       // Off (the default): refused before any agent or decision is looked at.
-      if (mode === 'self' && !selfAnswerOn()) return said(`Not answered: ${SELF_OFF}`, true)
+      if (mode === 'self' && !selfAnswerOn(ws)) return said(`Not answered: ${SELF_OFF}`, true)
       const s = find({ ticket, key, chatId })
       if (!s) return notFound()
       const agent = { chatId: s.chatId, ticket: s.ticket, name: nameOf(s) || s.title }
@@ -7252,7 +7254,7 @@ setConductorProbe((chatId) => {
     // reaches it through the state block (rulesDrift) until its next start picks it up here.
     const rules = rulesSectionFor(info.workspaceId)
     rulesAtStart.set(chatId, rules)
-    return `${rules}\n\n${conductorPrompt(info.routing, { selfAnswer: selfAnswerOn() })}`
+    return `${rules}\n\n${conductorPrompt(info.routing, { selfAnswer: selfAnswerOn(info.workspaceId) })}`
   } catch {
     return ''
   }
@@ -8076,10 +8078,15 @@ export function registerConductorIpc(): void {
     kvSet(LEAN_NOTES_KEY, on === false ? '0' : '1')
     return kvGet(LEAN_NOTES_KEY) !== '0'
   })
-  ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
-  ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
-    kvSet(SELF_ANSWER_KEY, on === true ? '1' : '0')
-    return selfAnswerOn()
+  // Per Conductor: the composer's Answers pill and Settings' overview (main/self-answer-setting.ts).
+  ipcMain.handle('conductor:self-answer-get', (_e, ws: unknown) =>
+    selfAnswerOn(typeof ws === 'string' ? ws : null)
+  )
+  ipcMain.handle('conductor:self-answer-set', (_e, ws: unknown, on: unknown) => {
+    if (typeof ws !== 'string' || !ws) return false
+    const now = setSelfAnswer(ws, on === true)
+    changed(ws)
+    return now
   })
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))
   ipcMain.handle('conductor:cancel-watch', (_e, ws: string, id: string) => {

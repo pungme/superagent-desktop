@@ -278,7 +278,7 @@ test("real data: the Conductor answers an agent's ask like a click, relay and se
     )
     expect(rule).toBeTruthy()
     // Off by default (2026-12-21): the Conductor answers nothing for the person until they turn it on.
-    expect(await page.evaluate(() => window.cove.conductorSelfAnswerGet())).toBe(false)
+    expect(await page.evaluate((ws) => window.cove.conductorSelfAnswerGet(ws), st.ws)).toBe(false)
     const off = await tool('conductor_answer_ask', {
       ticket: a0.ticket,
       mode: 'self',
@@ -287,7 +287,7 @@ test("real data: the Conductor answers an agent's ask like a click, relay and se
     console.log('ANSWER self-off:', off)
     expect(off).toMatch(/Not answered|Invalid|relay/)
     expect(readFileSync(log, 'utf8')).not.toContain('Compact row')
-    await page.evaluate(() => window.cove.conductorSelfAnswerSet(true))
+    await page.evaluate((ws) => window.cove.conductorSelfAnswerSet(ws, true), st.ws)
     const early = await tool('conductor_answer_ask', {
       ticket: a0.ticket,
       mode: 'self',

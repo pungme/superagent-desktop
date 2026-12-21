@@ -590,6 +590,97 @@ function RoutingPill({
   )
 }
 
+/**
+ * In the Conductor's Main chat only, beside Routing (2026-12-21, "lets do it per conductor please. show
+ * option at the bottom"): whether this Conductor answers obvious agent questions itself. Off by default:
+ * every question comes to the person (main/self-answer-setting.ts).
+ */
+function AnswersPill({
+  workspaceId,
+  open,
+  onToggle,
+  onPicked
+}: {
+  workspaceId: string
+  open: boolean
+  onToggle: () => void
+  onPicked: () => void
+}): React.JSX.Element | null {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    let alive = true
+    const load = (): void => {
+      void window.cove
+        .conductorSelfAnswerGet?.(workspaceId)
+        .then((v) => alive && setOn(v === true))
+        .catch(() => undefined)
+    }
+    load()
+    const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
+    return () => {
+      alive = false
+      off()
+    }
+  }, [workspaceId])
+  if (on === null) return null
+  const pick = (v: boolean): void => {
+    onPicked()
+    setOn(v)
+    void window.cove.conductorSelfAnswerSet(workspaceId, v)
+  }
+  const word = on ? 'Obvious' : 'Off'
+  return (
+    <div className="easy-control easy-auto" data-testid="answers-pill" data-on={on ? '1' : '0'}>
+      <button className={`easy-control-btn ${open ? 'open' : ''}`} onClick={onToggle}>
+        <span className="easy-control-key">Answers</span>
+        <span className="easy-control-val">{word}</span>
+        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
+          <path
+            d="M2 3.5L5 6.5L8 3.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+      {!open && (
+        <div className="easy-auto-tip" role="tooltip">
+          <b>Answers: {word}</b>
+          <span>Whether the Conductor answers agents' questions for you.</span>
+          <span>
+            <b>Off</b> brings you every question an agent asks.
+          </span>
+          <span>
+            <b>Obvious</b> lets it answer the obvious, low-risk ones and tell you in one line. Never
+            releases, merges, deleting, mail, tickets, payments or permissions.
+          </span>
+        </div>
+      )}
+      {open && (
+        <div className="easy-control-menu">
+          {(
+            [
+              [false, 'Off', 'Every question an agent asks comes to you'],
+              [true, 'Obvious', 'The Conductor answers obvious, low-risk ones and tells you']
+            ] as const
+          ).map(([v, label, hint]) => (
+            <button
+              key={label}
+              className={`easy-control-item ${v === on ? 'on' : ''}`}
+              onClick={() => pick(v)}
+            >
+              <span className="easy-control-item-label">{label}</span>
+              <span className="easy-control-item-hint">{hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function BrowserPill({
   workspaceId,
   chatId,
@@ -9704,6 +9795,14 @@ export const EasyChat = memo(function EasyChat({
             chatId={chatId}
             open={controlMenu === 'routing'}
             onToggle={() => setControlMenu((m) => (m === 'routing' ? null : 'routing'))}
+            onPicked={() => setControlMenu(null)}
+          />
+        )}
+        {conductorMain && (
+          <AnswersPill
+            workspaceId={workspaceId}
+            open={controlMenu === 'answers'}
+            onToggle={() => setControlMenu((m) => (m === 'answers' ? null : 'answers'))}
             onPicked={() => setControlMenu(null)}
           />
         )}

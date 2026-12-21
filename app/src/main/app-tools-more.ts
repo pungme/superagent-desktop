@@ -60,7 +60,7 @@ export const SEALED_SETTINGS: Record<string, string> = {
   computer_use: 'Settings → General → Superagent Control (Computer use)',
   accounts: 'Settings → Agents (accounts)',
   auto_allow: 'Settings → Conductor (Auto-allow)',
-  self_answer: 'Settings → Conductor ("Let the Conductor answer obvious questions for you")',
+  self_answer: 'the Answers pill in the Conductor\'s message bar (Settings → Conductor lists every Conductor)',
   logins: 'Settings → Logins',
   phone: 'Settings → Phone (pairing and remote control)',
   connections: 'Settings → Connections',

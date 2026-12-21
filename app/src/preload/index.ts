@@ -1853,7 +1853,8 @@ export interface CoveApi {
     workspaceId?: string
   ) => Promise<import('../shared/conductor-rules').ConductorRule[]>
   /** Settings → Conductor: may it answer low-risk asks from the person's saved decisions (default on). */
-  conductorSelfAnswerGet: () => Promise<boolean>
+  /** This Conductor's "Answers: Off / Obvious" (main/self-answer-setting.ts). */
+  conductorSelfAnswerGet: (workspaceId: string) => Promise<boolean>
   conductorLeanNotesGet: () => Promise<boolean>
   conductorLeanNotesSet: (on: boolean) => Promise<boolean>
   /** Auto-allow agents' permission prompts for one Conductor (shared/auto-allow.ts). */
@@ -1866,7 +1867,7 @@ export interface CoveApi {
   onConductorAutoAllow: (
     cb: (p: { workspaceId: string; on: boolean; keep: boolean }) => void
   ) => () => void
-  conductorSelfAnswerSet: (on: boolean) => Promise<boolean>
+  conductorSelfAnswerSet: (workspaceId: string, on: boolean) => Promise<boolean>
   conductorRuleAction: (a: import('../main/conductor-tools').RuleAction) => Promise<{
     ok: boolean
     rule?: import('../shared/conductor-rules').ConductorRule
@@ -2999,7 +3000,7 @@ const cove: CoveApi = {
   conductorGet: (ws) => ipcRenderer.invoke('conductor:get', ws),
   conductorRules: (ws) => ipcRenderer.invoke('conductor:rules', ws),
   conductorRuleAction: (a) => ipcRenderer.invoke('conductor:rule-action', a),
-  conductorSelfAnswerGet: () => ipcRenderer.invoke('conductor:self-answer-get'),
+  conductorSelfAnswerGet: (ws) => ipcRenderer.invoke('conductor:self-answer-get', ws),
   conductorLeanNotesGet: () => ipcRenderer.invoke('conductor:lean-notes-get'),
   conductorLeanNotesSet: (on) => ipcRenderer.invoke('conductor:lean-notes-set', on),
   conductorAutoAllowGet: (ws) => ipcRenderer.invoke('conductor:auto-allow-get', ws),
@@ -3009,7 +3010,7 @@ const cove: CoveApi = {
     subscribe('conductor:auto-allow-changed', (p) =>
       cb(p as { workspaceId: string; on: boolean; keep: boolean })
     ),
-  conductorSelfAnswerSet: (on) => ipcRenderer.invoke('conductor:self-answer-set', on),
+  conductorSelfAnswerSet: (ws, on) => ipcRenderer.invoke('conductor:self-answer-set', ws, on),
   onConductorRulesChanged: (cb) =>
     subscribe('conductor:rules-changed', (p) => cb(p as { scope: string })),
   governorLoad: () => ipcRenderer.invoke('governor:load'),
