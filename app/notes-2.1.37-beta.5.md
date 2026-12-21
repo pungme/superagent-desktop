@@ -1,0 +1,5 @@
+# 2.1.37-beta.5
+
+- **One Agent control picks the agent and its account:** the Agent and Account pills under the message box are now one. It shows the agent's logo and name, the account in use when that agent has more than one, and its usage. Its menu lists each agent with its accounts under it, one usage line each, so you choose both in one place. Picking another agent's account moves the chat there. "Add API key…" sits under Claude, and a signed-out account signs in right there.
+- **A dropped agent is a chip:** dragging an agent card into the Conductor's box adds it as a chip above the box (icon, number, title, live state, ×), like a dropped file, instead of grey text in the message. The sent message shows the same chips above your words.
+- **Answers per Conductor:** whether a Conductor answers its agents' obvious questions by itself is now set per Conductor, from the Answers pill (Off / Obvious) beside Routing in its message box. It is Off until you turn it on. Settings → Conductor lists every Conductor with its switch.
