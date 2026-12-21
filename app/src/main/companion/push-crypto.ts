@@ -45,7 +45,7 @@ export interface PushContent {
   workspaceId: string | null
   approvalId: string | null
   /** A question the phone answers from the notification (shared/push-digest.ts `PushAsk`). */
-  ask?: { question: string; options: string[] }
+  ask?: { question: string; options: string[]; at?: number }
 }
 
 export function derivePushKey(secret: Buffer, machineId: string): Buffer {
