@@ -300,9 +300,11 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     )
     await expect(thumb).toBeVisible({ timeout: 20_000 })
     await expect(page.getByTestId('conductor-sim-thumb')).toHaveCount(1)
+    // The picture is only grabbed while the card is on screen; with every agent listed (2eaceba2)
+    // the holder's card can start below the fold, as it would for a person, who scrolls to it.
+    await thumb.scrollIntoViewIfNeeded()
     await expect(thumb.locator('img')).toBeVisible({ timeout: 15_000 })
     await expect(thumb).toContainText('running')
-    await thumb.scrollIntoViewIfNeeded().catch(() => undefined)
     for (const dark of [false, true]) {
       await theme(page, dark)
       await shoot(app, page, `1-card-thumbnail-${dark ? 'dark' : 'light'}`, false)
@@ -381,6 +383,64 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     numbers.windowHidden = await measure(app, page, 5000)
     console.log('SIMC windowHidden', JSON.stringify(numbers.windowHidden))
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].showInactive())
+    await page.waitForTimeout(1000)
+
+    // Opened: the holder's agent opened in the Conductor shows its simulator as the small floating
+    // preview. A drag moves it (and the native screen with it); a click (no drag) opens it bigger.
+    await page.evaluate(() => localStorage.removeItem('cove.simFloatPlace'))
+    await page.locator(`[data-testid="conductor-session"][data-chat="${holder}"] .cr-open`).click()
+    const mini = page.locator('[data-testid="sim-float"][data-mode="mini"]')
+    await expect(mini).toBeVisible({ timeout: 20_000 })
+    await expect.poll(() => layerRect(app), { timeout: 20_000 }).toBeTruthy()
+    await page.waitForTimeout(1500)
+    const m0 = (await mini.boundingBox())!
+    const l0 = (await layerRect(app))!
+    for (const dark of [false, true]) {
+      await theme(page, dark)
+      await shoot(app, page, `7-opened-mini-${dark ? 'dark' : 'light'}`, true)
+    }
+    await theme(page, false)
+    const grab = { x: m0.x + m0.width / 2, y: m0.y + 12 }
+    await page.mouse.move(grab.x, grab.y)
+    await page.mouse.down()
+    await page.mouse.move(grab.x - 150, grab.y + 60, { steps: 5 })
+    await page.mouse.move(grab.x - 300, grab.y + 120, { steps: 5 })
+    await page.mouse.up()
+    await page.waitForTimeout(800)
+    const m1 = (await mini.boundingBox())!
+    const l1 = (await layerRect(app))!
+    console.log('SIMC drag float', JSON.stringify(m0), '→', JSON.stringify(m1))
+    console.log('SIMC drag layer', JSON.stringify(l0), '→', JSON.stringify(l1))
+    expect(Math.round(m0.x - m1.x)).toBe(300)
+    expect(Math.round(m1.y - m0.y)).toBe(120)
+    // The native screen layer followed the box.
+    expect(Math.round(l0[0] - l1[0])).toBe(300)
+    expect(Math.round(l1[1] - l0[1])).toBe(120)
+    expect(
+      JSON.parse((await page.evaluate(() => localStorage.getItem('cove.simFloatPlace')))!)
+    ).toBeTruthy()
+    for (const dark of [false, true]) {
+      await theme(page, dark)
+      await shoot(app, page, `8-opened-mini-dragged-${dark ? 'dark' : 'light'}`, true)
+    }
+    await theme(page, false)
+    await mini.locator('.sim-float-hit').click()
+    const opened = page.locator('[data-testid="sim-float"][data-mode="modal"]')
+    await expect(opened).toBeVisible({ timeout: 10_000 })
+    await page.waitForTimeout(1200)
+    const l2 = (await layerRect(app))!
+    console.log('SIMC opened modal layer', JSON.stringify(l2))
+    expect(l2[2]).toBeGreaterThan(l1[2] * 1.5)
+    await shoot(app, page, '9-opened-modal-light', true)
+    await page.keyboard.press('Escape')
+    await expect(mini).toBeVisible()
+    // Back to the list (Esc from the opened agent with nothing typed).
+    await page
+      .locator('body')
+      .click({ position: { x: 5, y: 5 } })
+      .catch(() => undefined)
+    await page.keyboard.press('Escape')
+    await expect(cards.first()).toBeVisible({ timeout: 10_000 })
 
     // Busy: another agent waits for a device someone holds (state swapped in; the names are real agents').
     const names = await cards.evaluateAll((els) =>
