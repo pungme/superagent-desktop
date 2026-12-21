@@ -185,9 +185,14 @@ function trackDocLoaded(id: string, wc: Electron.WebContents, emit: () => void):
   })
 }
 
-/** Report navigation on a pane, whether or not anything is showing it. */
-function watchPaneState(id: string, wc: Electron.WebContents, window?: BrowserWindow): void {
-  const send = (): void => emitPaneState(id, wc, window)
+/**
+ * Report navigation on a pane, whether or not anything is showing it. A hidden pane made for an
+ * agent (ensureBackgroundPane) is the one the window adopts when the person opens that chat, so
+ * it reports to its window too: it used to tell only the phone, and the adopted page's toolbar
+ * never heard a load start or end again (a spinner stuck on, an address that never changed).
+ */
+function watchPaneState(id: string, wc: Electron.WebContents): void {
+  const send = (): void => emitPaneState(id, wc, panes.get(id)?.window)
   wc.on('did-navigate', send)
   wc.on('did-navigate-in-page', send)
   wc.on('page-title-updated', send)
@@ -1594,11 +1599,11 @@ function livePage(pane: BrowserPane | undefined): Electron.WebContents | null {
   return wc && !wc.isDestroyed() ? wc : null
 }
 
-/** Send a window-owned pane's current state to its window again. Never wakes a sleeping page. */
+/** Send a pane's current state to its window again. Never wakes a sleeping page. */
 function resendPaneState(id: string): void {
   const pane = panes.get(id)
   const wc = livePage(pane)
-  if (!pane || !wc || pane.offscreen || pane.window.isDestroyed()) return
+  if (!pane || !wc || pane.window.isDestroyed()) return
   emitPaneState(id, wc, pane.window)
 }
 
