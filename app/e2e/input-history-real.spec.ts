@@ -31,6 +31,7 @@ test('real data: up / down / esc through earlier messages', async () => {
     await page.evaluate(() => {
       localStorage.setItem('cove.onboarded', '1')
       localStorage.setItem('cove.connectionsOffered', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
     })
     await app.evaluate(({ BrowserWindow, ipcMain }) => {
       BrowserWindow.getAllWindows()[0].setSize(1440, 900)
@@ -46,7 +47,7 @@ test('real data: up / down / esc through earlier messages', async () => {
     await page.waitForSelector('.sidebar', { timeout: 60_000 })
     await page.waitForTimeout(3000)
     // The Conductor's own chat of a real project: it holds many of the person's messages.
-    const PROJECT = process.env.INPUT_PROJECT ?? 'superagent'
+    const PROJECT = process.env.INPUT_PROJECT ?? 'wepush'
     const row = page
       .getByTestId('sidebar-conductor-row')
       .filter({ hasText: PROJECT })
@@ -58,47 +59,81 @@ test('real data: up / down / esc through earlier messages', async () => {
     const input = page.locator('textarea.easy-input:visible')
     await expect(input).toBeEnabled({ timeout: 30_000 })
     await input.click()
-    const caret = (at: number): Promise<void> =>
-      input.evaluate((el: HTMLTextAreaElement, a) => {
-        const n = a < 0 ? el.value.length : a
-        el.setSelectionRange(n, n)
-      }, at)
-    // In the Conductor's list an empty box's ↑ keeps selecting agents; ⌃P is history.
-    await input.press('Control+p')
-    const first = await input.inputValue()
-    expect(first.length).toBeGreaterThan(0)
-    await caret(0)
-    await input.press('ArrowUp')
-    const second = await input.inputValue()
-    expect(second).not.toBe(first)
-    await caret(-1)
-    await input.press('ArrowDown')
-    expect(await input.inputValue()).toBe(first)
-    await caret(-1)
-    await input.press('ArrowDown')
-    expect(await input.inputValue()).toBe('') // back to the (empty) draft
-    // A draft is restored by Esc, and ↑ mid-text edits the text, not history.
-    await input.fill('my draft')
-    await caret(0)
-    await input.press('ArrowUp')
-    expect(await input.inputValue()).toBe(first)
-    await input.press('Escape')
-    expect(await input.inputValue()).toBe('my draft')
-    await input.fill('a\nb')
-    await input.press('ArrowUp') // caret at end of line 2: moves up, no recall
-    expect(await input.inputValue()).toBe('a\nb')
-    // Sending records it: after a restart-free reload the new message is the newest.
-    await input.fill('history probe message')
-    await input.press('Enter')
-    await page.waitForTimeout(500)
-    await input.press('Control+p')
-    expect(await input.inputValue()).toBe('history probe message')
-    if (SHOTS) {
+    const shoot = async (name: string): Promise<void> => {
+      if (!SHOTS) return
       mkdirSync(SHOTS, { recursive: true })
       for (const t of ['light', 'dark']) {
         await page.evaluate((v) => document.documentElement.setAttribute('data-theme', v), t)
         await page.waitForTimeout(300)
-        await page.screenshot({ path: join(SHOTS, `input-history-${t}.png`) })
+        await page.screenshot({ path: join(SHOTS, `${name}-${t}.png`) })
+      }
+    }
+    // Keys only, as a person presses them: no caret placed by the test. The Conductor's agent
+    // list used to take plain ↑/↓ from an empty box, so ↑ there did nothing (2026-12-21).
+    const noSelection = (): Promise<string | null> =>
+      page
+        .locator('.cr.kb-sel')
+        .first()
+        .getAttribute('data-chat', { timeout: 500 })
+        .catch(() => null)
+    await input.press('ArrowUp')
+    const first = await input.inputValue()
+    expect(first.length).toBeGreaterThan(0)
+    expect(await noSelection()).toBeNull()
+    await shoot('conductor-up-1')
+    await input.press('ArrowUp')
+    const second = await input.inputValue()
+    expect(second).not.toBe(first)
+    await shoot('conductor-up-2')
+    // ↓ goes forward at once, even when the recalled message wraps over several lines.
+    await input.press('ArrowDown')
+    expect(await input.inputValue()).toBe(first)
+    await input.press('ArrowDown')
+    expect(await input.inputValue()).toBe('') // back to the (empty) draft
+    // A draft is kept: ↑ goes to its start, ↑ again recalls, ↓ brings the draft back; so does Esc.
+    await input.fill('my draft')
+    await input.press('ArrowUp')
+    expect(await input.inputValue()).toBe('my draft')
+    await input.press('ArrowUp')
+    expect(await input.inputValue()).toBe(first)
+    await input.press('ArrowDown')
+    expect(await input.inputValue()).toBe('my draft')
+    await input.press('ArrowUp')
+    await input.press('ArrowUp')
+    expect(await input.inputValue()).toBe(first)
+    await input.press('Escape')
+    expect(await input.inputValue()).toBe('my draft')
+    await shoot('conductor-draft-back')
+    await input.fill('a\nb')
+    await input.press('ArrowUp') // caret at end of line 2: moves up, no recall
+    expect(await input.inputValue()).toBe('a\nb')
+    // Sending records it: the new message is the newest.
+    await input.fill('history probe message')
+    await input.press('Enter')
+    await page.waitForTimeout(500)
+    await input.press('ArrowUp')
+    expect(await input.inputValue()).toBe('history probe message')
+    await input.press('ArrowDown')
+    expect(await input.inputValue()).toBe('')
+
+    // An agent opened in the Conductor: the same keys in its own box.
+    const session = page.getByTestId('conductor-session').first()
+    if (await session.count()) {
+      await session.locator('.cr-open').click()
+      const docked = page.locator('[data-testid="agent-docked-chat"] textarea.easy-input').first()
+      await expect(docked).toBeVisible({ timeout: 20_000 })
+      await docked.click()
+      if (!(await docked.inputValue())) {
+        await docked.press('ArrowUp')
+        const a = await docked.inputValue()
+        if (a) {
+          await shoot('agent-up-1')
+          await docked.press('ArrowUp')
+          await docked.press('ArrowDown')
+          expect(await docked.inputValue()).toBe(a)
+          await docked.press('ArrowDown')
+          expect(await docked.inputValue()).toBe('')
+        }
       }
     }
   } finally {

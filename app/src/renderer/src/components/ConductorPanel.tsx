@@ -799,7 +799,9 @@ export function ConductorPanel({
         return
       }
       if (vertical) {
-        const free = !isEditable(t) || isEmptyComposer(t)
+        // Plain ↑/↓ in a message box, even an empty one, walk what the person sent before
+        // (input-history); ⌥↑/⌥↓ walk the list from there.
+        const free = !isEditable(t)
         const ok = (plain(e) && free) || (e.altKey && !cmdKey(e) && !ctrlKey(e) && !e.shiftKey)
         if (!ok) return
         if (step(d, 'list')) {

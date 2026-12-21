@@ -5,10 +5,12 @@ import { useCallback, useRef } from 'react'
  * pure (`stepHistory`) so they can be tested without a window; `useInputHistory` wires them to a
  * textarea and keeps the list per chat across restarts.
  *
- * ↑ recalls only when the box is empty or the caret is at its very start (so editing a
- * multi-line message still moves the caret); ↓ walks forward only while browsing and with the
- * caret at the end, and the step past the newest message puts back the draft that was being
- * typed. Esc puts the draft back at once.
+ * ↑ recalls when the box is empty or the caret is at its very start (so editing a draft still
+ * moves the caret). While walking (nothing typed since), ↑ / ↓ step back and forward at once,
+ * however long or many-lined the recalled message is, as long as the caret is where the recall
+ * left it; once the person moved it (a click, ← / →), ↑ steps from the first line and ↓ from the
+ * last, so the caret can move between lines first. The step past the newest message puts back the
+ * draft that was being typed. Esc puts it back at once.
  */
 
 export interface HistState {
@@ -16,6 +18,8 @@ export interface HistState {
   idx: number | null
   /** What was in the box when browsing began. */
   draft: string
+  /** Where the recall left the caret; while it is still there, ↑ / ↓ step at once. */
+  caret?: number
 }
 
 export const IDLE: HistState = { idx: null, draft: '' }
@@ -38,23 +42,37 @@ export function stepHistory(
   explicit = false
 ): HistStep | null {
   const browsing = st.idx !== null
+  const untouched = browsing && selStart === selEnd && selStart === st.caret
   if (key === 'esc') return browsing ? { text: st.draft, state: IDLE, caret: 'end' } : null
   if (key === 'up') {
     if (list.length === 0) return null
-    if (!(value === '' || (selStart === 0 && selEnd === 0) || (explicit && browsing))) return null
+    const firstLine = browsing && selStart === selEnd && !value.slice(0, selStart).includes('\n')
+    if (!(
+      value === '' ||
+      (selStart === 0 && selEnd === 0) ||
+      untouched ||
+      firstLine ||
+      (explicit && browsing)
+    ))
+      return null
     if (st.idx === 0) return null // already at the oldest: nothing more to recall
     const idx = st.idx === null ? list.length - 1 : st.idx - 1
     return {
       text: list[idx],
-      state: { idx, draft: browsing ? st.draft : value },
+      state: { idx, draft: browsing ? st.draft : value, caret: 0 },
       caret: 'start'
     }
   }
   if (!browsing) return null
-  if (!explicit && !(selStart === value.length && selEnd === value.length)) return null
+  const lastLine = selStart === selEnd && !value.slice(selEnd).includes('\n')
+  if (!explicit && !untouched && !lastLine) return null
   const next = (st.idx as number) + 1
   if (next >= list.length) return { text: st.draft, state: IDLE, caret: 'end' }
-  return { text: list[next], state: { idx: next, draft: st.draft }, caret: 'end' }
+  return {
+    text: list[next],
+    state: { idx: next, draft: st.draft, caret: list[next].length },
+    caret: 'end'
+  }
 }
 
 /** The list the keys walk: what was saved for this chat, then the person's own messages from the transcript. */
@@ -149,7 +167,15 @@ export function useInputHistory(
         list.current = mergeHistory(loadSaved(idRef.current), transcriptRef.current())
       }
       const t = e.currentTarget
-      const step = stepHistory(list.current, st.current, key, t.value, t.selectionStart, t.selectionEnd, explicit)
+      const step = stepHistory(
+        list.current,
+        st.current,
+        key,
+        t.value,
+        t.selectionStart,
+        t.selectionEnd,
+        explicit
+      )
       if (!step) return false
       e.preventDefault()
       e.stopPropagation()
