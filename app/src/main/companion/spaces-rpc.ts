@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { nativeImage } from 'electron'
 import {
   DEFAULT_SPACE_ID,
   DESKTOP_WORKSPACE_ID,
@@ -17,7 +18,7 @@ import {
 } from '../store'
 import { markContextLost } from '../agent'
 import { detectProjectIcon, iconKvKey } from '../project-icon'
-import { distinctLetters, pickSpaceIcon } from '../../shared/space-icon'
+import { distinctLetters, pickSpaceIcon, spaceColor } from '../../shared/space-icon'
 import { broadcastToWindows } from '../util'
 import { setFavorite } from '../favorites'
 import type { WireSpace } from '../../shared/companion-protocol'
@@ -38,15 +39,79 @@ const spaceAssign = z.object({ workspaceId: z.string().min(1), spaceId: z.string
 const chatSpace = z.object({ chatId: z.string().min(1), spaceId: z.string().min(1) })
 const chatFav = z.object({ chatId: z.string().min(1), on: z.boolean() })
 
-/** A picture bigger than this is not sent in the list; the workspace wears its letters instead. */
+/** The circle is 22 pt on the phone (66 px at 3x): a picture is sent at this size, never dropped. */
+const PHONE_ICON_PX = 96
+/** What still goes over the link; a picture that cannot be made this small wears its letters. */
 const MAX_ICON_URI = 60_000
 const ICON_TTL_MS = 60_000
 let iconCache: { at: number; key: string; icons: Map<string, WireSpace['icon']> } | null = null
+const shrunk = new Map<string, string | null>()
+
+/** A project picture as the phone gets it: small enough for the link (a person's own icon is a
+ *  256 px PNG up to 300 KB, which used to be dropped, so the phone drew a blank circle). */
+export function phoneIconUri(uri: string): string | null {
+  if (uri.length <= 12_000) return uri
+  if (shrunk.has(uri)) return shrunk.get(uri) ?? null
+  let out: string | null = null
+  try {
+    const img = nativeImage.createFromDataURL(uri)
+    if (!img.isEmpty()) {
+      const { width, height } = img.getSize()
+      const small =
+        Math.max(width, height) > PHONE_ICON_PX
+          ? img.resize(
+              width >= height
+                ? { width: PHONE_ICON_PX, quality: 'best' }
+                : { height: PHONE_ICON_PX, quality: 'best' }
+            )
+          : img
+      const png = `data:image/png;base64,${small.toPNG().toString('base64')}`
+      out = png.length <= MAX_ICON_URI ? png : null
+    }
+  } catch {
+    out = null
+  }
+  if (!out && uri.length <= MAX_ICON_URI) out = uri
+  if (shrunk.size > 64) shrunk.clear()
+  shrunk.set(uri, out)
+  return out
+}
+
+/** The project's detected picture, from the Mac's own cache when it has one (the sidebar keeps it in
+ *  kv `iconDetected:<path>`), so the phone wears what the Mac shows without walking the folder. */
+function detectedPicture(path: string): string | null {
+  try {
+    const raw = kvGet(`iconDetected:${path}`)
+    if (raw) {
+      const kept = JSON.parse(raw) as { icon: { source: string; dataUri: string } | null }
+      return kept.icon && kept.icon.source !== 'kind' ? kept.icon.dataUri : null
+    }
+  } catch {
+    // found again below
+  }
+  try {
+    const found = detectProjectIcon(path)
+    return found && found.source !== 'kind' ? found.dataUri : null
+  } catch {
+    return null
+  }
+}
 
 function iconsFor(spaces: { id: string; name: string }[]): Map<string, WireSpace['icon']> {
   const tree = getFullTree()
-  const key = JSON.stringify([spaces.map((s) => [s.id, s.name]), tree.map((g) => g.workspaces.map((w) => [w.id, w.spaceId, kvGet(iconKvKey(w.id))?.length ?? 0]))])
-  if (iconCache && iconCache.key === key && Date.now() - iconCache.at < ICON_TTL_MS) return iconCache.icons
+  const key = JSON.stringify([
+    spaces.map((s) => [s.id, s.name]),
+    tree.map((g) =>
+      g.workspaces.map((w) => [
+        w.id,
+        w.spaceId,
+        (kvGet(iconKvKey(w.id)) ?? '').slice(-64),
+        (kvGet(`iconDetected:${w.path}`) ?? '').slice(-64)
+      ])
+    )
+  ])
+  if (iconCache && iconCache.key === key && Date.now() - iconCache.at < ICON_TTL_MS)
+    return iconCache.icons
   const icons = new Map<string, WireSpace['icon']>()
   const letters = distinctLetters(spaces)
   for (const sp of spaces) {
@@ -54,21 +119,24 @@ function iconsFor(spaces: { id: string; name: string }[]): Map<string, WireSpace
     for (const g of tree)
       for (const w of g.workspaces) {
         if ((w.spaceId ?? DEFAULT_SPACE_ID) !== sp.id || w.kind !== 'app') continue
-        const override = kvGet(iconKvKey(w.id))
-        let uri: string | null = null
-        if (override) uri = override
-        else {
-          try {
-            const found = detectProjectIcon(w.path)
-            uri = found && found.source !== 'kind' ? found.dataUri : null
-          } catch {
-            uri = null
-          }
-        }
-        pictures.push(uri && uri.length <= MAX_ICON_URI ? uri : null)
+        pictures.push(kvGet(iconKvKey(w.id)) || detectedPicture(w.path))
       }
+    // Picked from the full pictures, the same rule and inputs as the Mac's circle; only then shrunk.
     const icon = pickSpaceIcon(sp, pictures, null, letters.get(sp.id))
-    icons.set(sp.id, icon.kind === 'image' && icon.dataUri.length > MAX_ICON_URI ? { kind: 'neutral' } : icon)
+    if (icon.kind !== 'image') icons.set(sp.id, icon)
+    else {
+      const small = phoneIconUri(icon.dataUri)
+      icons.set(
+        sp.id,
+        small
+          ? { kind: 'image', dataUri: small }
+          : {
+              kind: 'letters',
+              text: letters.get(sp.id) ?? sp.name.slice(0, 1).toUpperCase(),
+              color: spaceColor(sp.name)
+            }
+      )
+    }
   }
   iconCache = { at: Date.now(), key, icons }
   return icons
@@ -88,7 +156,9 @@ export function listSpacesWire(): { spaces: WireSpace[]; active: string } {
   }
 }
 
-type Done = { ok: true; result?: unknown } | { ok: false; error: { code: 'bad-params' | 'not-found' | 'unavailable'; message: string } }
+type Done =
+  | { ok: true; result?: unknown }
+  | { ok: false; error: { code: 'bad-params' | 'not-found' | 'unavailable'; message: string } }
 const fail = (code: 'bad-params' | 'not-found' | 'unavailable', message: string): Done => ({
   ok: false,
   error: { code, message }
@@ -144,7 +214,8 @@ export async function handleSpacesRpc(method: string, params: unknown): Promise<
       const p = spaceAssign.safeParse(params)
       if (!p.success) return fail('bad-params', p.error.message)
       if (!getWorkspace(p.data.workspaceId)) return fail('not-found', 'no such project')
-      if (!assignSpace(p.data.workspaceId, p.data.spaceId)) return fail('not-found', 'no such workspace')
+      if (!assignSpace(p.data.workspaceId, p.data.spaceId))
+        return fail('not-found', 'no such workspace')
       await changed()
       return { ok: true, result: listSpacesWire() }
     }
