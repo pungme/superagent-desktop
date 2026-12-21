@@ -70,8 +70,13 @@ test('real data: workspace avatars switch in one click, are named, and never loo
       const box = await page.locator('.sidebar').boundingBox()
       if (box)
         await page.screenshot({
-          path: join(OUT, `${name}-top-${dark ? 'dark' : 'light'}.png`),
-          clip: { x: box.x, y: box.y, width: box.width, height: Math.min(260, box.height) }
+          path: join(OUT, `${name}-foot-${dark ? 'dark' : 'light'}.png`),
+          clip: {
+            x: box.x,
+            y: box.y + Math.max(0, box.height - 320),
+            width: box.width,
+            height: Math.min(320, box.height)
+          }
         })
     }
     await theme(false)
@@ -115,6 +120,28 @@ test('real data: workspace avatars switch in one click, are named, and never loo
     await expect(
       page.getByRole('radio', { name: 'Work', exact: true }).locator('[data-kind=letters]')
     ).toBeVisible({ timeout: 30_000 })
+    // Default wears the Superagent app icon, not a letter ("default should be the icon").
+    const def = page.locator(`${AVATAR}[data-space=default] [data-testid=space-icon]`)
+    await expect(def).toHaveAttribute('data-kind', 'image')
+    expect(await def.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
+    await expect(page.locator(`${AVATAR}[data-space=default]`)).toHaveAttribute(
+      'aria-label',
+      'Default'
+    )
+    // At the foot of the sidebar, right above usage ("move this to the bottom… above the usage"),
+    // the whole row in view and one line with the name.
+    const foot = async (): Promise<void> => {
+      const bar = (await page.locator('.ws-switch').boundingBox())!
+      const use = (await page.locator('.sidebar-footer').boundingBox())!
+      const side = (await page.locator('.sidebar').boundingBox())!
+      expect(bar.y + bar.height).toBeLessThanOrEqual(use.y + 1)
+      expect(use.y - (bar.y + bar.height)).toBeLessThan(12)
+      expect(use.y + use.height).toBeLessThanOrEqual(side.y + side.height + 1)
+      const name = (await page.locator(SWITCH).boundingBox())!
+      const first = (await page.locator(AVATAR).first().boundingBox())!
+      expect(Math.abs(name.y + name.height / 2 - (first.y + first.height / 2))).toBeLessThan(2)
+    }
+    await foot()
     // No two circles wear the same letters (WePush and Work both start with W).
     await expect
       .poll(
@@ -177,6 +204,7 @@ test('real data: workspace avatars switch in one click, are named, and never loo
       ratio: 0.9
     })
     expect((await page.locator(SWITCH).boundingBox())!.width).toBeGreaterThanOrEqual(91)
+    await foot()
     await shoot('ws-avatars-narrow')
     await page.evaluate(() => localStorage.removeItem('cove.sidebarWidth'))
     await page.reload()
@@ -186,6 +214,11 @@ test('real data: workspace avatars switch in one click, are named, and never loo
     await page.locator(SWITCH).click()
     await expect(page.locator('[data-testid=workspace-menu]')).toBeVisible()
     await expect(page.getByRole('menuitemradio')).toHaveCount(st.spaces.length)
+    // It opens upward from the foot, whole and on screen.
+    const menu = (await page.locator('[data-testid=workspace-menu]').boundingBox())!
+    const sw = (await page.locator('.ws-switch').boundingBox())!
+    expect(menu.y + menu.height).toBeLessThanOrEqual(sw.y + 1)
+    expect(menu.y).toBeGreaterThanOrEqual(0)
     await shoot('ws-avatars-menu')
     await page.keyboard.press('Escape')
 

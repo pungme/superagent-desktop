@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { distinctLetters, pickSpaceIcon, spaceColor, spaceLetters } from './space-icon'
+import { SUPERAGENT_MARK } from './superagent-mark'
 
 const wp = { id: 's1', name: 'WePush' }
 describe('pickSpaceIcon', () => {
-  it('Default is neutral', () => {
-    expect(pickSpaceIcon({ id: 'default', name: 'Default' }, ['a', 'a'])).toEqual({
-      kind: 'neutral'
+  it('Default wears the Superagent app icon, whatever its projects show', () => {
+    expect(pickSpaceIcon({ id: 'default', name: 'Default' }, ['a', 'a'], null, 'D')).toEqual({
+      kind: 'image',
+      dataUri: SUPERAGENT_MARK
     })
+    expect(SUPERAGENT_MARK.startsWith('data:image/png;base64,iVBOR')).toBe(true)
   })
   it('uses the picture most projects share', () => {
     expect(pickSpaceIcon(wp, ['x', 'logo', 'logo', null])).toEqual({
@@ -41,7 +44,6 @@ describe('distinctLetters', () => {
       { id: 'b', name: 'Hobby' }
     ])
     expect([...m]).toEqual([
-      ['default', 'D'],
       ['a', 'W'],
       ['b', 'H']
     ])
@@ -65,17 +67,13 @@ describe('distinctLetters', () => {
     ])
     expect(new Set(m.values()).size).toBe(3)
   })
-  it('Default clashes too: "Default" and "Design"', () => {
+  it('Default wears the icon, so "Design" keeps its plain "D"', () => {
     const m = distinctLetters([
       { id: 'default', name: 'Default' },
       { id: 'd', name: 'Design' }
     ])
-    expect(m.get('default')).toBe('De')
-    expect(m.get('d')).not.toBe(m.get('default'))
-    expect(pickSpaceIcon({ id: 'default', name: 'Default' }, [], null, 'D')).toEqual({
-      kind: 'neutral',
-      text: 'D'
-    })
+    expect(m.has('default')).toBe(false)
+    expect(m.get('d')).toBe('D')
   })
   it('pickSpaceIcon wears the letters it is given', () => {
     expect(pickSpaceIcon(wp, [], null, 'We')).toMatchObject({ kind: 'letters', text: 'We' })

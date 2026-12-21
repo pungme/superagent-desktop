@@ -2217,7 +2217,8 @@ function FavoritesSection(): React.JSX.Element | null {
                 onOpen={async () => {
                   // A chat of another workspace's project: switch to that workspace first
                   // (as ⌘K does), or setActive finds no such project and nothing opens.
-                  if (!project && c.workspaceId !== DESK_WORKSPACE) await revealWorkspace(c.workspaceId)
+                  if (!project && c.workspaceId !== DESK_WORKSPACE)
+                    await revealWorkspace(c.workspaceId)
                   const inTree = useStore
                     .getState()
                     .tree.some((g) => g.workspaces.some((w) => w.id === c.workspaceId))
@@ -3660,7 +3661,6 @@ export function Sidebar(): React.JSX.Element {
       onKeyDown={onSidebarKeyDown}
     >
       <div className="sidebar-drag-region" />
-      <WorkspaceSwitcher />
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -3823,6 +3823,9 @@ export function Sidebar(): React.JSX.Element {
           }}
         />
       )}
+      {/* The workspaces sit at the foot, just above usage ("move this to the bottom… above the
+          usage"): always in reach, never scrolled away with the list. */}
+      <WorkspaceSwitcher />
       <div className="sidebar-footer">
         <UsageFooter />
         <button

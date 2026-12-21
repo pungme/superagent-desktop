@@ -1,7 +1,10 @@
-/* The workspace switcher, top of the sidebar (above Projects / Activity). */
+/* The workspace switcher, at the foot of the sidebar just above usage: one calm line set off from
+   the list by a hairline, no box of its own. */
 .ws-switch {
   position: relative;
-  margin: 0 10px 4px;
+  margin: 6px 10px 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
   flex-shrink: 0;
 }
 /* One line: the workspaces as circles (one click to switch), then the current one's name, which
@@ -33,7 +36,13 @@
   mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent);
 }
 .ws-avatars.fade-both {
-  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent);
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 18px,
+    #000 calc(100% - 18px),
+    transparent
+  );
 }
 .ws-avatars::-webkit-scrollbar {
   display: none;
@@ -57,6 +66,10 @@
 .ws-avatar:hover {
   opacity: 1;
   box-shadow: 0 0 0 1.5px var(--border-strong);
+}
+/* The app icon (Default) is dark on a dark sidebar: a hairline keeps its edge. */
+[data-theme='dark'] .ws-avatar[data-space='default']:not(.on):not(:hover) {
+  box-shadow: 0 0 0 1px var(--border-strong);
 }
 /* The workspace on screen: full colour and a ring, like a selected profile. */
 .ws-avatar.on {
@@ -102,7 +115,8 @@
 .ws-switch-menu {
   position: absolute;
   z-index: 60;
-  top: calc(100% + 2px);
+  /* Opens upward: the switcher sits at the foot of the window. */
+  bottom: calc(100% + 4px);
   left: 0;
   right: 0;
   padding: 4px;

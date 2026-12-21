@@ -4,7 +4,7 @@ import type { SpaceIcon } from '../../../shared/space-icon'
 import './workspace-switcher.css'
 
 /** The round picture of a workspace: its projects' shared logo, else letters on a colour; Default is
- *  its letters on plain grey. Older Macs send Default without letters: the first letter of its name. */
+ *  the Superagent app icon (an image from main). A neutral icon (older data) is letters on grey. */
 function SpaceBadge({
   icon,
   name,
