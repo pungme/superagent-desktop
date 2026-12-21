@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type Page, type Locator } from '@playwright/test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -46,6 +46,8 @@ process.stdin.on('data', (c) => {
     try {
       const m = JSON.parse(line)
       if (m.type === 'user') {
+        // While the flag is there an Opus run falls back to Sonnet, as the CLI does when Opus is unavailable.
+        if (fs.existsSync(${JSON.stringify(log)} + '.opus-out') && model === 'claude-opus-5-5') model = 'claude-sonnet-5-5'
         fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ at: Date.now(), pid: process.pid, turn: model, text: String(JSON.stringify(m.message).slice(0, 120)) }) + '\\n')
         process.stdout.write(JSON.stringify({ type: 'system', subtype: 'init', model, session_id: 'pick-1', tools: [], mcp_servers: [] }) + '\\n')
         process.stdout.write(JSON.stringify({ type: 'assistant', message: { id: 'm' + Date.now(), role: 'assistant', model, content: [{ type: 'text', text: 'Answered on ' + model }] }, session_id: 'pick-1' }) + '\\n')
@@ -182,16 +184,54 @@ test('real data: picking Opus sticks, shows in the Model row and runs the next t
       await expect.poll(rowText, { timeout: 15_000 }).toBe('Opus 5.5')
       report.push(`${where}: after the next turn, row says ${await rowText()}`)
       await shoot(page, `${where}-opus`)
+
+      // What the person hit: Opus is the saved pick but the agent ran Sonnet. Picking Opus again
+      // restarts it on Opus and the row says Opus at once, not "Sonnet 5.5" until the next turn.
+      writeFileSync(log + '.opus-out', '')
+      await send('fall back')
+      await expect.poll(rowText, { timeout: 15_000 }).toBe('Sonnet 5.5')
+      report.push(`${where}: Opus saved, ran Sonnet: row says ${await rowText()}`)
+      rmSync(log + '.opus-out')
+      const again = runs().length
+      await row.click()
+      await scope.locator('.easy-control-menu .easy-control-item', { hasText: 'Opus 5.5' }).first().click()
+      await page.waitForTimeout(600)
+      report.push(`${where}: Opus picked again, row says ${await rowText()}`)
+      expect(await rowText()).toBe('Opus 5.5')
+      // The menu as the person saw it: Opus marked, and the row agreeing with it.
+      await row.click()
+      await shoot(page, `${where}-repick-menu`)
+      await row.click()
+      await send('and now on opus?')
+      const restarted = runs().slice(again)
+      const mineAgain = new Set(restarted.filter((r) => r.cwd && mine(r.cwd)).map((r) => r.pid))
+      expect(restarted.filter((r) => r.cwd && mine(r.cwd)).every((r) => r.asked === 'opus')).toBe(true)
+      expect(restarted.filter((r) => r.turn && mineAgain.has(r.pid)).map((r) => r.turn)).toEqual(['claude-opus-5-5'])
+      await expect.poll(rowText, { timeout: 15_000 }).toBe('Opus 5.5')
+      report.push(`${where}: after its next turn, row says ${await rowText()}`)
+
+      // The saved pick wins at a start, even when this view still holds another one (a switch of
+      // agent, a pick made elsewhere): main moves the chat to Haiku behind the view's back, and the
+      // next start runs Haiku.
+      await page.evaluate((id) => window.cove.chatSetModel(id, 'haiku'), chatId)
+      const behind = runs().length
+      await scope.locator('.easy-control-btn').filter({ has: page.locator('.easy-control-key', { hasText: /^Mode$/ }) }).click()
+      await scope.locator('.easy-control-menu .easy-control-item', { hasText: 'Full' }).first().click()
+      await send('which one now?')
+      const fresh = runs().slice(behind).filter((r) => r.cwd && mine(r.cwd))
+      report.push(`${where}: saved Haiku behind the view, restart asked ${JSON.stringify(fresh.map((r) => r.asked))}`)
+      expect(fresh.length).toBeGreaterThan(0)
+      expect(fresh.every((r) => r.asked === 'haiku')).toBe(true)
+      await page.evaluate((id) => window.cove.chatSetModel(id, 'opus'), chatId)
     }
 
     // 1. The Conductor's box.
     const conductorRow = page.getByTestId('sidebar-conductor-row').filter({ hasText: PROJECT }).first()
     // The copy may have the sidebar folded: unfold it the way the View menu does.
-    if (!(await conductorRow.isVisible())) {
-      await page.evaluate(() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar')))
-      await page.waitForTimeout(800)
-    }
-    await conductorRow.locator('.sidebar-conductor-name').click()
+    await expect(conductorRow).toBeAttached({ timeout: 30_000 })
+    await page.waitForTimeout(1500)
+    // Folded away in this copy's layout: the row is there, so press it directly.
+    await conductorRow.evaluate((el) => (el as HTMLElement).click())
     const main = page.locator('[data-conductor-main]').filter({ visible: true }).first()
     await expect(main.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
     const mainId = await page.evaluate(async (name) => {
@@ -202,7 +242,7 @@ test('real data: picking Opus sticks, shows in the Model row and runs the next t
     await check('conductor', main, mainId, (cwd) => /\/wepush$/.test(cwd))
 
     // 2. A normal chat: a new one, found as the chat that was not there before.
-    await page.locator('button[aria-label="New chat"]:visible').first().click()
+    await page.locator('button[aria-label="New chat"]').first().evaluate((el) => (el as HTMLElement).click())
     const chat = page.locator('.easy-chat:visible:not([data-conductor-main])').first()
     await expect(chat.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
     // A new chat is kept once it has a message.

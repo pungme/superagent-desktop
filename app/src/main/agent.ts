@@ -595,7 +595,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       agentLog(
         'start',
         id,
-        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'} account=${account.name}`
+        `chat=${opts.chatId ?? '-'} by=${owner ? 'window' : 'main'} resume=${opts.resumeSessionId ?? '-'} account=${account.name} model=${runOpts.model ?? '-'}`
       )
     },
     event(event) {

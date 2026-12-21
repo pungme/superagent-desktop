@@ -5764,6 +5764,15 @@ export const EasyChat = memo(function EasyChat({
           .find((t) => t && t.trim()) ?? ''
       const cut = await useStore.getState().materializeBranch(workspaceId, chatId, opening)
       if (disposed) return
+      // The chat's saved pick, read now: right after a switch of agent (a limit moving the chat
+      // from Codex to Claude) the view still held the agent it left's pick, and Main started on
+      // Claude's Default (Sonnet) with Opus saved (2026-12-21, "i click opus but it shows sonnet?").
+      const saved = await window.cove.chatGetModel?.(chatId).catch(() => undefined)
+      if (disposed) return
+      if (saved !== undefined && saved !== chatModelRef.current) {
+        chatModelRef.current = saved
+        setChatModel(saved)
+      }
       window.cove
         .agentStart({
           cwd: cut ?? cwd,
@@ -8045,8 +8054,11 @@ export const EasyChat = memo(function EasyChat({
       chatModelRef.current = value
       setChatModel(value)
       void window.cove.chatSetModel?.(chatId, value || null)
-      forgetRunningModel()
     }
+    // Always, even when the pick is unchanged: the menu marks the pick, the row names what ran,
+    // and picking Opus again on a chat that ran Sonnet restarted it on Opus while the row kept
+    // "Sonnet 5.5" until the next turn (2026-12-21, "i click opus but it shows sonnet?").
+    forgetRunningModel()
     applyRespawn()
   }
   // The Conductor set this chat's model (conductor_set_model): the same as a pick here.
