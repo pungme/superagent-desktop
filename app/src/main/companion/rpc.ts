@@ -257,6 +257,10 @@ const conductorAutoAllow = z.object({
   on: z.boolean(),
   keep: z.boolean().optional()
 })
+const conductorSelfAnswer = z.object({
+  workspaceId: z.string().min(1),
+  on: z.boolean().optional()
+})
 const conductorRouting = z.object({
   workspaceId: z.string().min(1),
   routing: z.enum(['auto', 'confirm'])
@@ -661,6 +665,14 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const { conductorStateFor, setAutoAllow } = await import('../conductor-tools')
         if (!conductorStateFor(p.data.workspaceId)) return fail('not-found', 'no Conductor in this project')
         return { ok: true, result: await setAutoAllow(p.data.workspaceId, p.data.on, p.data.keep) }
+      }
+      case 'conductor.selfAnswer': {
+        // This Conductor's Answers: Off / Obvious; `on` left out only reads it (Settings on the phone).
+        const p = conductorSelfAnswer.safeParse(params)
+        if (!p.success) return fail('bad-params', p.error.message)
+        const { setConductorSelfAnswer } = await import('../conductor-tools')
+        const on = setConductorSelfAnswer(p.data.workspaceId, p.data.on)
+        return on === null ? fail('not-found', 'no Conductor in this project') : { ok: true, result: { on } }
       }
       case 'conductor.enable': {
         const p = conductorEnable.safeParse(params)

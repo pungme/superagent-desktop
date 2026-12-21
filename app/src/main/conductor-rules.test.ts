@@ -361,3 +361,19 @@ describe('Answers is per Conductor', () => {
     h.kv = {}
   })
 })
+
+describe('Answers from the phone (conductor.selfAnswer, level 14)', () => {
+  it('reads and sets the same per-Conductor value, tells every window, refuses a project without one', () => {
+    h.kv = {}
+    expect(tools.setConductorSelfAnswer('w1')).toBe(false)
+    expect(tools.setConductorSelfAnswer('w1', true)).toBe(true)
+    expect(h.kv['conductor.selfAnswer:w1']).toBe('1')
+    expect(h.broadcasts.some((b) => b.channel === 'conductor:changed')).toBe(true)
+    expect(tools.conductorStateFor('w1')?.selfAnswer).toBe(true)
+    expect(tools.setConductorSelfAnswer('w1', false)).toBe(false)
+    expect(tools.conductorStateFor('w1')?.selfAnswer).toBe(false)
+    expect(tools.setConductorSelfAnswer('nope', true)).toBeNull()
+    expect(h.kv['conductor.selfAnswer:nope']).toBeUndefined()
+    h.kv = {}
+  })
+})

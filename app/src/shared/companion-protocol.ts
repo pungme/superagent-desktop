@@ -425,6 +425,9 @@ export interface WireMachine {
    * state: the phone shows and flips the Auto-allow switch; `project.setLook {id, icon?: png data URI | null,
    * undo?}` changes a project's icon from the phone; `conductor.agent {workspaceId, chatId, action: mark | keepGoing |
    * keepUntilDone | startNow | runNow, state?, note?, on?}` does the agent card's ⋯ actions (2026-12-16).
+   * 14 = `selfAnswer` in the Conductor's state and `conductor.selfAnswer {workspaceId, on?}` answering
+   * `{on}`: the per-Conductor "Answers: Off / Obvious" (main/self-answer-setting.ts), read (no `on`) or set
+   * from the phone's composer pill and Settings; a set tells every window (2026-12-21).
    */
   conductor?: number
 }
@@ -592,6 +595,7 @@ export type RpcMethod =
   | 'conductor.get'
   | 'conductor.routing'
   | 'conductor.autoAllow'
+  | 'conductor.selfAnswer'
   | 'project.setLook'
   | 'conductor.agent'
   | 'conductor.enable'

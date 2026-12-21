@@ -7405,6 +7405,8 @@ export interface ConductorState {
   cleanupAsks?: boolean
   /** The Auto-allow switch of this Conductor (shared/auto-allow.ts); older phones ignore it. */
   autoAllow?: { on: boolean; keep: boolean }
+  /** This Conductor's "Answers: Off / Obvious" (main/self-answer-setting.ts); older phones ignore it. */
+  selfAnswer?: boolean
 }
 
 function stateOf(workspaceId: string): ConductorState | null {
@@ -7417,6 +7419,7 @@ function stateOf(workspaceId: string): ConductorState | null {
     cleanupAsks: cleanupRuleProbe()?.asks || undefined,
     routing: info.routing,
     autoAllow: autoAllowState(workspaceId),
+    selfAnswer: selfAnswerOn(workspaceId),
     sessions: sessionsOf(info, true),
     unlinked: listUnlinked(getDb(), workspaceId),
     mainBehind: mainBehindOf(info),
@@ -7681,6 +7684,16 @@ export function conductorMessagesFor(chatId: string): InspectMessage[] | null {
 /** The Conductor just spoke to an agent (or started one): the panel lets a pulse run along the wire. */
 const cue = (workspaceId: string, chatId: string, kind: 'send' | 'spawn'): void => {
   broadcastToWindows('conductor:cue', { workspaceId, chatId, kind })
+}
+
+/** The phone's Answers pill / Settings switch (`conductor.selfAnswer`, level 14): the same per-Conductor
+ *  value as the Mac's pill, so every window re-reads it. Null when the project has no Conductor. */
+export function setConductorSelfAnswer(workspaceId: string, on?: boolean): boolean | null {
+  if (!getConductor(getDb(), workspaceId)) return null
+  if (on === undefined) return selfAnswerOn(workspaceId)
+  const now = setSelfAnswer(workspaceId, on)
+  changed(workspaceId)
+  return now
 }
 
 /** Tell every window and phone that this Conductor's agents changed (companion actions). */
