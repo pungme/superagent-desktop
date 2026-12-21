@@ -66,12 +66,14 @@ test('the pill shows the model that runs; switching agents keeps each one’s pi
     })
     await expect(shifted).toHaveCount(0)
 
-    // Fable's allowance is out and Opus carries the chat: the pill says so.
+    // Fable's allowance is out and Opus carries the chat: the pill names what runs, nothing more
+    // (2026-12-21: no "· not Fable"), and the box's hover card says the same model.
     await init('claude-opus-5-5')
     await expect(shifted).toBeVisible({ timeout: 10_000 })
-    await expect(shifted).toContainText('Opus 5.5')
-    await expect(shifted).toContainText('not Fable 5.2')
-    await expect(shifted).toHaveAttribute('title', /used up its allowance/)
+    await expect(shifted).toHaveText('Opus 5.5')
+    const tip = page.locator('.easy-input-tip').first()
+    await expect(tip).toContainText('Opus 5.5')
+    await expect(tip).not.toContainText('Fable')
 
     // Back on Fable once it can: the pill is quiet again.
     await init('claude-fable-5-2')

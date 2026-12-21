@@ -17622,14 +17622,6 @@ button.rov-run:not(:disabled):hover {
   margin-left: auto;
 }
 
-/* The model pill when a lower model has taken over from the one picked. */
-.easy-model-shifted {
-  color: #d29922;
-}
-.easy-model-from {
-  color: var(--text-tertiary);
-  font-weight: 400;
-}
 
 /* A step that has done nothing for ten minutes (StepStuck). */
 .easy-step-stuck {

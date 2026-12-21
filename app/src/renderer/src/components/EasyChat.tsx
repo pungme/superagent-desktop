@@ -8002,6 +8002,10 @@ export const EasyChat = memo(function EasyChat({
           (id) => modelPillLabel(modelOptions, id) ?? id
         )
       : modelShift(effectiveModel, activeModel)
+  // What every surface names (the Model row, the box's hover card): the model actually running.
+  // One value, so they never disagree (2026-12-21: the hover said Fable 5.2, the row
+  // "Opus 5.5 · not Fable"). The pick stays marked in the picker's menu.
+  const runningLabel = shift ? shift.running : modelLabel
   /**
    * How much of the agent's memory this conversation fills. The window depends on
    * the model running — read from the id it reports at startup.
@@ -8969,7 +8973,7 @@ export const EasyChat = memo(function EasyChat({
                 <span className="tip-row">
                   <b>Agent</b>
                   <span>
-                    {[PROVIDER_PRODUCT[provider], modelLabel].filter(Boolean).join(' · ')}
+                    {[PROVIDER_PRODUCT[provider], runningLabel].filter(Boolean).join(' · ')}
                   </span>
                 </span>
                 <span className="tip-row">
@@ -9531,18 +9535,10 @@ export const EasyChat = memo(function EasyChat({
             title="Model"
           >
             <span className="easy-control-key">Model</span>
-            {shift ? (
-              <span
-                className="easy-control-val easy-model-shifted"
-                data-testid="model-shifted"
-                title={`You picked ${shift.picked}, but it is running on ${shift.running} for now: ${shift.picked} has used up its allowance or is overloaded. It goes back when it can.`}
-              >
-                {shift.running}
-                <span className="easy-model-from"> · not {shift.picked}</span>
-              </span>
-            ) : (
-              <span className="easy-control-val">{modelLabel}</span>
-            )}
+            {/* The model actually running, as the box's hover card says it: no "· not X" beside it. */}
+            <span className="easy-control-val" data-testid={shift ? 'model-shifted' : undefined}>
+              {runningLabel}
+            </span>
             <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
               <path
                 d="M2 3.5L5 6.5L8 3.5"
