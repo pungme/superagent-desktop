@@ -521,6 +521,9 @@ interface CoveState {
    * when the workspace's turn goes idle or the pane is reopened.
    */
   userClosedPaneAt: Record<string, number>
+  /** Desks whose browser an agent's browsing opened by itself, by desk key → when. The desk's tabs
+      (lib/desk-tabs.ts) let such a reveal yield to the tab the person has open. */
+  agentRevealAt: Record<string, number>
   /** The full pane id (workspace::chat) the agent is browsing — what the Stop
       button must target, since automation is keyed by pane, not workspace. */
   browsingPaneId: string | null
@@ -1267,6 +1270,7 @@ export const useStore = create<CoveState>((set, get) => ({
   browsingPaneId: null,
   browsingAt: {},
   userClosedPaneAt: {},
+  agentRevealAt: {},
   chats: {},
   activeChatId: {},
   agentIds: {},
@@ -1606,7 +1610,10 @@ export const useStore = create<CoveState>((set, get) => ({
         // Persist too — an agent-opened pane must survive restarts exactly like
         // a user-opened one (this was the hole: agent panes vanished on update).
         localStorage.setItem(`paneOpen:${key}`, '1')
-        set({ browserOpen: { ...s.browserOpen, [key]: true } })
+        set({
+          browserOpen: { ...s.browserOpen, [key]: true },
+          agentRevealAt: { ...s.agentRevealAt, [key]: Date.now() }
+        })
       }
       if (timer) clearTimeout(timer)
       // Auto-clear the indicator a few seconds after the last tool call.
@@ -1651,7 +1658,11 @@ export const useStore = create<CoveState>((set, get) => ({
       // "not open yet" persist guard skip, so agent-opened panes still vanished
       // on restart (seen live: levantto-shop).
       localStorage.setItem(`paneOpen:${key}`, '1')
-      set({ browserOpen: { ...s.browserOpen, [key]: true }, coldStart: false })
+      set({
+        browserOpen: { ...s.browserOpen, [key]: true },
+        coldStart: false,
+        agentRevealAt: { ...s.agentRevealAt, [key]: Date.now() }
+      })
     })
   },
 

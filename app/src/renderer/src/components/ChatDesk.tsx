@@ -40,6 +40,7 @@ import { onGripPointerDown } from '../lib/split-drag'
 import { ProjectIcon, ProjectTile } from './ProjectIcon'
 import { useProjectIcon } from '../hooks/useProjectIcon'
 import './dock-big.css'
+import { settleTabs, type DeskTab, type DeskTabsOpen } from '../lib/desk-tabs'
 
 const EXTERNAL_NAMES: Record<string, string> = { brave: 'Brave', chrome: 'Chrome', edge: 'Edge' }
 
@@ -441,25 +442,6 @@ export const ChatDesk = memo(function ChatDesk({
     return () => window.removeEventListener('keydown', onKey)
   }, [focused, browserOpen, external, boardOpen, openFilePath, simOpen, ws.id])
 
-  // The board and a file preview share the one working surface, and the board
-  // was drawn on top — so clicking a file while the board was open did nothing
-  // visible until you closed the board. Opening a *new* file now steps the board
-  // aside so the file shows straight away. Keyed on the path changing, not on
-  // boardOpen, so opening the board over an already-open file doesn't instantly
-  // dismiss itself.
-  const lastFile = useRef(openFilePath)
-  useEffect(() => {
-    if (openFilePath && openFilePath !== lastFile.current && boardOpen) {
-      localStorage.setItem(`boardOpen:${deskKey}`, '0')
-      setBoardOpen(false)
-    }
-    if (openFilePath && openFilePath !== lastFile.current && termOpen) {
-      localStorage.setItem(`termOpen:${deskKey}`, '0')
-      setTermOpen(false)
-    }
-    lastFile.current = openFilePath
-  }, [openFilePath, boardOpen, termOpen, deskKey])
-
   // No manual toggle, same as the browser: the pane appears when the agent
   // boots or launches something on a simulator, and closes from its own ✕.
   useEffect(() => {
@@ -523,6 +505,75 @@ export const ChatDesk = memo(function ChatDesk({
   const ports = useStore((s) => s.ports[ws.id] ?? EMPTY_PORTS)
   const openPreview = useStore((s) => s.openPreview)
   const openUrl = useStore((s) => s.openUrl)
+
+  // Files, Todo, Terminal and Browser are tabs: one shows at a time (lib/desk-tabs.ts). A click on
+  // one shows it and closes the others; a click on the one showing closes it. Anything else that
+  // opens one (the menu, ⌘K, ⌃`, an agent's app_open_view or open_file, a link) does the same
+  // through the effect below, except an agent's browsing, which never takes the desk from a tab
+  // the person has open.
+  const tabsOpen: DeskTabsOpen = {
+    files: filesOpen || !!openFilePath,
+    board: boardOpen,
+    term: termOpen,
+    browser: browserOpen
+  }
+  const closeTab = (t: DeskTab): void => {
+    if (t === 'board') {
+      localStorage.setItem(`boardOpen:${deskKey}`, '0')
+      setBoardOpen(false)
+    } else if (t === 'term') {
+      localStorage.setItem(`termOpen:${deskKey}`, '0')
+      setTermOpen(false)
+    } else if (t === 'files') {
+      if (filesOpen) toggleFiles(ws.id, chatId)
+      if (openFilePath) closeFile(ws.id, chatId)
+    } else toggleBrowser(ws.id, true, chatId)
+  }
+  /** A tab button or command: show `t` alone, or close it when it is the one showing. */
+  const pickTab = (t: DeskTab, opts: { onlyOpen?: boolean } = {}): void => {
+    const on = t === 'files' ? filesOpen : tabsOpen[t]
+    if (on) {
+      if (!opts.onlyOpen) {
+        if (t === 'files') toggleFiles(ws.id, chatId)
+        else closeTab(t)
+      }
+      return
+    }
+    for (const o of ['files', 'board', 'term', 'browser'] as DeskTab[]) {
+      if (o !== t && tabsOpen[o]) closeTab(o)
+    }
+    if (t === 'board') {
+      localStorage.setItem(`boardOpen:${deskKey}`, '1')
+      setBoardOpen(true)
+    } else if (t === 'term') {
+      localStorage.setItem(`termOpen:${deskKey}`, '1')
+      setTermOpen(true)
+    } else if (t === 'files') toggleFiles(ws.id, chatId)
+    else toggleBrowser(ws.id, false, chatId)
+  }
+  const agentRevealAt = useStore((s) => s.agentRevealAt[deskKey] ?? 0)
+  const prevTabs = useRef<{ key: string; open: DeskTabsOpen; file: string | null } | null>(null)
+  useEffect(() => {
+    // A docked agent shows no tabs (only its page, big): nothing to settle.
+    if (dock) return
+    const p = prevTabs.current
+    prevTabs.current = { key: deskKey, open: tabsOpen, file: openFilePath ?? null }
+    const opened: DeskTab[] = []
+    if (p && p.key === deskKey) {
+      for (const t of ['files', 'board', 'term', 'browser'] as DeskTab[]) {
+        if (tabsOpen[t] && !p.open[t]) opened.push(t)
+      }
+      // A new file in the viewer is the Files tab coming forward, even with the tree already open.
+      if (openFilePath && openFilePath !== p.file && !opened.includes('files')) opened.push('files')
+    }
+    const agentReveal = opened.includes('browser') && Date.now() - agentRevealAt < 3000
+    // Settling after the fact is the point: whatever opened a tab (a menu, an agent, a link), the
+    // others close here, so the desk never shows one tab while another's button is lit.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    for (const t of settleTabs(tabsOpen, opened, agentReveal).close) closeTab(t)
+    // closeTab and tabsOpen are rebuilt from exactly these values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dock, deskKey, filesOpen, openFilePath, boardOpen, termOpen, browserOpen, agentRevealAt])
   /** The page this project currently has on its pane, whoever opened it. */
   const attachedUrl = useStore((s) => s.pageUrl[ws.id] ?? '')
   // The URL we last asked the pane to load — synchronous, so it's right even
@@ -610,7 +661,7 @@ export const ChatDesk = memo(function ChatDesk({
     const onRoutines = (): void => {
       window.dispatchEvent(new CustomEvent('cove:open-routines'))
     }
-    const onToggle = (): void => toggleBrowser(ws.id, browserOpen, chatId)
+    const onToggle = (): void => pickTab('browser')
     // Cmd+R: reload the page when the browser pane is on screen; otherwise a
     // no-op rather than surprising the user with an app reload. The pane is
     // per chat (workspace::chat), so it has to be browserPaneId — reloading
@@ -633,21 +684,13 @@ export const ChatDesk = memo(function ChatDesk({
       localStorage.setItem(`simOpen:${deskKey}`, '1')
       setSimOpen(true)
     }
-    const onToggleBoard = (): void => {
-      const next = !boardOpen
-      localStorage.setItem(`boardOpen:${deskKey}`, next ? '1' : '0')
-      setBoardOpen(next)
-    }
-    const onToggleTerm = (): void => {
-      const next = !termOpen
-      localStorage.setItem(`termOpen:${deskKey}`, next ? '1' : '0')
-      setTermOpen(next)
-    }
+    const onToggleBoard = (): void => pickTab('board')
+    const onToggleTerm = (): void => pickTab('term')
     // Asked for by an agent (app_open_view): open one of this project's panes.
     // Opening only: asked to show the board twice, it stays shown.
     const onPane = (e: Event): void => {
       const pane = (e as CustomEvent<{ pane: string }>).detail?.pane
-      if ((pane === 'board' || pane === 'contacts') && !boardOpen) onToggleBoard()
+      if (pane === 'board' || pane === 'contacts') pickTab('board', { onlyOpen: true })
       if (pane === 'board' || pane === 'contacts') {
         const tab = pane === 'contacts' ? 'contacts' : 'todo'
         localStorage.setItem(`deskTab:${ws.id}`, tab)
@@ -655,8 +698,8 @@ export const ChatDesk = memo(function ChatDesk({
           new CustomEvent('cove:desk-tab', { detail: { workspaceId: ws.id, tab } })
         )
       } else if (pane === 'simulator') onOpenSimulator()
-      else if (pane === 'browser' && !browserOpen) toggleBrowser(ws.id, browserOpen, chatId)
-      else if (pane === 'files' && !filesOpen) toggleFiles(ws.id, chatId)
+      else if (pane === 'browser') pickTab('browser', { onlyOpen: true })
+      else if (pane === 'files') pickTab('files', { onlyOpen: true })
     }
     window.addEventListener('cove:app-pane', onPane)
     window.addEventListener('cove:menu-skills', onSkills)
@@ -680,6 +723,8 @@ export const ChatDesk = memo(function ChatDesk({
       window.removeEventListener('cove:command-open-simulator', onOpenSimulator)
       window.removeEventListener('cove:command-toggle-board', onToggleBoard)
     }
+    // pickTab is rebuilt each render from the values listed here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     ws.id,
     chatId,
@@ -692,7 +737,8 @@ export const ChatDesk = memo(function ChatDesk({
     simOpen,
     boardOpen,
     termOpen,
-    deskKey
+    deskKey,
+    openFilePath
   ])
 
   const containerRef = useRef<HTMLDivElement>(null)
@@ -1093,7 +1139,7 @@ export const ChatDesk = memo(function ChatDesk({
             {ws.kind !== 'browser' && (
               <button
                 className={`toolbar-btn toolbar-icon ${filesOpen ? 'on' : ''}`}
-                onClick={() => toggleFiles(ws.id, chatId)}
+                onClick={() => pickTab('files')}
                 title="Files"
                 aria-label="Files"
               >
@@ -1104,12 +1150,7 @@ export const ChatDesk = memo(function ChatDesk({
             )}
             <button
               className={`toolbar-btn toolbar-icon ${boardOpen ? 'on' : ''}`}
-              onClick={() =>
-                setBoardOpen((v) => {
-                  localStorage.setItem(`boardOpen:${deskKey}`, v ? '0' : '1')
-                  return !v
-                })
-              }
+              onClick={() => pickTab('board')}
               title="Todo"
               aria-label="Todo"
             >
@@ -1120,12 +1161,7 @@ export const ChatDesk = memo(function ChatDesk({
             {!plain && (
               <button
                 className={`toolbar-btn toolbar-icon ${termOpen ? 'on' : ''}`}
-                onClick={() =>
-                  setTermOpen((v) => {
-                    localStorage.setItem(`termOpen:${deskKey}`, v ? '0' : '1')
-                    return !v
-                  })
-                }
+                onClick={() => pickTab('term')}
                 title="Terminal (⌃`)"
                 aria-label="Terminal"
               >
@@ -1136,7 +1172,7 @@ export const ChatDesk = memo(function ChatDesk({
             )}
             <button
               className={`toolbar-btn toolbar-icon ${browserOpen ? 'on' : ''}`}
-              onClick={() => toggleBrowser(ws.id, browserOpen, chatId)}
+              onClick={() => pickTab('browser')}
               title={browserOpen ? 'Hide the browser' : 'Browser'}
               aria-label="Browser"
             >
@@ -1206,7 +1242,7 @@ export const ChatDesk = memo(function ChatDesk({
           {ws.kind !== 'browser' && !plain && (
             <button
               className={`toolbar-btn toolbar-icon tile-files-btn ${filesOpen ? 'on' : ''}`}
-              onClick={() => toggleFiles(ws.id, chatId)}
+              onClick={() => pickTab('files')}
               title="Files"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1220,13 +1256,10 @@ export const ChatDesk = memo(function ChatDesk({
           {!plain && (
             <button
               className={`toolbar-btn toolbar-icon tile-todo-btn ${boardOpen ? 'on' : ''}`}
-              onClick={() =>
-                setBoardOpen((v) => {
-                  if (!v) widenForBoard()
-                  localStorage.setItem(`boardOpen:${deskKey}`, v ? '0' : '1')
-                  return !v
-                })
-              }
+              onClick={() => {
+                if (!boardOpen) widenForBoard()
+                pickTab('board')
+              }}
               title="Todo: what's left, and what the agent finished"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1238,12 +1271,7 @@ export const ChatDesk = memo(function ChatDesk({
           {!plain && (
             <button
               className={`toolbar-btn toolbar-icon tile-term-btn ${termOpen ? 'on' : ''}`}
-              onClick={() =>
-                setTermOpen((v) => {
-                  localStorage.setItem(`termOpen:${deskKey}`, v ? '0' : '1')
-                  return !v
-                })
-              }
+              onClick={() => pickTab('term')}
               title="Terminal: your own shell in this chat's folder (⌃`)"
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
@@ -1257,7 +1285,7 @@ export const ChatDesk = memo(function ChatDesk({
           {ws.kind !== 'browser' && (
             <button
               className={`toolbar-btn toolbar-icon ${browserOpen ? 'on' : ''}`}
-              onClick={() => toggleBrowser(ws.id, browserOpen, chatId)}
+              onClick={() => pickTab('browser')}
               title={browserOpen ? 'Hide the browser' : 'Browser'}
             >
               <svg className="toolbar-ic" viewBox="0 0 16 16" aria-hidden="true">
