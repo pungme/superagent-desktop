@@ -103,7 +103,10 @@ export type WireEventData =
       ok: boolean
       subtype: string
       costUsd?: number
+      /** Every token the turn's requests carried, cache re-reads included. */
       tokens?: number
+      /** What the turn added: fresh input, cache writes and replies (no cache re-reads). */
+      tokensNew?: number
       /**
        * The live context when the turn ended: input + cache tokens of the last
        * request, i.e. what the next prompt will carry. `tokens` sums the whole

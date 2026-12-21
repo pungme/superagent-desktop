@@ -9380,6 +9380,17 @@ html:not(.platform-win):not(.platform-linux)
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
+.dash-tok-note {
+  margin: -6px 0 14px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+.dash-tok-note b {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
 .dash-trend {
   font-size: 10.5px;
   font-weight: 700;

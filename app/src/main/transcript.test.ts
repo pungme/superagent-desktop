@@ -80,7 +80,9 @@ describe('TranscriptProjector', () => {
   it('names the session a Conductor routing call is about, beside the text it sent', () => {
     const n = 'mcp__cove-browser__conductor_send_to_session'
     expect(conductorRoute(n, { ticket: 107, text: 'x' })).toEqual({ ticket: 107 })
-    expect(conductorRoute('mcp__a__conductor_spawn_session', { title: ' Fix header ', task: 't' })).toEqual({
+    expect(
+      conductorRoute('mcp__a__conductor_spawn_session', { title: ' Fix header ', task: 't' })
+    ).toEqual({
       title: 'Fix header'
     })
     expect(conductorRoute('Bash', { ticket: 1 })).toBeUndefined()
@@ -90,7 +92,7 @@ describe('TranscriptProjector', () => {
     expect(out).toEqual([{ kind: 'tool', id: 'c1', name: n, detail: 'hi', route: { ticket: 107 } }])
   })
 
-  it('carries a step\'s plain description beside the command', () => {
+  it("carries a step's plain description beside the command", () => {
     const p = new TranscriptProjector()
     const out = p.project(
       assistant([
@@ -180,8 +182,29 @@ describe('TranscriptProjector', () => {
       usage: { input_tokens: 10, output_tokens: 5 }
     }).persist
     expect(end).toEqual([
-      { kind: 'turn_end', ok: false, subtype: 'error_during_execution', costUsd: 0.12, tokens: 15 }
+      {
+        kind: 'turn_end',
+        ok: false,
+        subtype: 'error_during_execution',
+        costUsd: 0.12,
+        tokens: 15,
+        tokensNew: 15
+      }
     ])
+  })
+
+  it('records the new tokens apart from the cache re-reads', () => {
+    const end = new TranscriptProjector().project({
+      type: 'result',
+      subtype: 'success',
+      usage: {
+        input_tokens: 4,
+        cache_creation_input_tokens: 1000,
+        cache_read_input_tokens: 96_000,
+        output_tokens: 300
+      }
+    }).persist
+    expect(end[0]).toMatchObject({ kind: 'turn_end', tokens: 97_304, tokensNew: 1304 })
   })
 })
 

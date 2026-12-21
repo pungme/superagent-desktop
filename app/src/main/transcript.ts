@@ -93,6 +93,13 @@ export class TranscriptProjector {
           (usage.cache_creation_input_tokens ?? 0) +
           (usage.output_tokens ?? 0)
         : undefined
+      // What the turn added (fresh input, cache writes, replies) — the rest of `tokens` is the
+      // conversation re-read from cache at every step, which is why the total runs into billions.
+      const tokensNew = usage
+        ? (usage.input_tokens ?? 0) +
+          (usage.cache_creation_input_tokens ?? 0) +
+          (usage.output_tokens ?? 0)
+        : undefined
       this.streamed = ''
       return {
         persist: [
@@ -108,6 +115,7 @@ export class TranscriptProjector {
             subtype: typeof raw.subtype === 'string' ? raw.subtype : 'success',
             ...(typeof raw.total_cost_usd === 'number' ? { costUsd: raw.total_cost_usd } : {}),
             ...(tokens ? { tokens } : {}),
+            ...(tokens && tokensNew !== undefined ? { tokensNew } : {}),
             ...(this.liveContext ? { contextTokens: this.liveContext } : {})
           }
         ]

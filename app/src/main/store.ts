@@ -50,7 +50,7 @@ import { forgetAgentSession, sessionHomes, type SessionHomes } from './incognito
 import { lastVisibleText, type QuietRow } from '../shared/quiet-turns'
 import { finishes, finishesByProject, tallyFinishes } from '../shared/finished-work'
 import { extraStats, weeklySummary, type StatRow } from '../shared/stats-extra'
-import { withTurnEndTokens, type TokenRow } from '../shared/token-sources'
+import { withTurnEndTokens, freshTokens, type TokenRow } from '../shared/token-sources'
 import { retryAsync, rideOutOtherPrograms } from './sqlite-retry'
 import { healthLog } from './health'
 import { inWorktree } from '../shared/worktree-path'
@@ -463,7 +463,8 @@ export function initStore(): void {
     'CREATE TABLE IF NOT EXISTS spaces (id TEXT PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)'
   )
   const spaceCols = db.prepare('PRAGMA table_info(workspaces)').all() as { name: string }[]
-  if (!spaceCols.some((c) => c.name === 'spaceId')) db.exec('ALTER TABLE workspaces ADD COLUMN spaceId TEXT')
+  if (!spaceCols.some((c) => c.name === 'spaceId'))
+    db.exec('ALTER TABLE workspaces ADD COLUMN spaceId TEXT')
   if ((db.prepare('SELECT COUNT(*) AS n FROM spaces').get() as { n: number }).n === 0)
     db.prepare('INSERT INTO spaces (id, name, position) VALUES (?, ?, 0)').run(
       DEFAULT_SPACE_ID,
@@ -579,7 +580,11 @@ export function createGroupFirst(name: string): string {
 }
 
 /** Drag a project into a group at a place (the sidebar's drop and app_group move). */
-export function moveWorkspaceToGroup(workspaceId: string, toGroupId: string, toIndex: number): void {
+export function moveWorkspaceToGroup(
+  workspaceId: string,
+  toGroupId: string,
+  toIndex: number
+): void {
   const siblings = db
     .prepare('SELECT id FROM workspaces WHERE groupId = ? AND id != ? ORDER BY position')
     .all(toGroupId, workspaceId) as { id: string }[]
@@ -587,14 +592,18 @@ export function moveWorkspaceToGroup(workspaceId: string, toGroupId: string, toI
   order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, workspaceId)
   db.transaction(() => {
     db.prepare('UPDATE workspaces SET groupId = ? WHERE id = ?').run(toGroupId, workspaceId)
-    order.forEach((id, i) => db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id))
+    order.forEach((id, i) =>
+      db.prepare('UPDATE workspaces SET position = ? WHERE id = ?').run(i, id)
+    )
   })()
 }
 
 /** Drag a group to a place in the list. */
 export function moveGroupTo(groupId: string, toIndex: number): void {
   const order = (
-    db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as { id: string }[]
+    db.prepare('SELECT id FROM groups WHERE id != ? ORDER BY position').all(groupId) as {
+      id: string
+    }[]
   ).map((g) => g.id)
   order.splice(Math.max(0, Math.min(toIndex, order.length)), 0, groupId)
   db.transaction(() => {
@@ -659,7 +668,15 @@ export function createBrowserWorkspace(groupId: string, name: string, url?: stri
   mkdirSync(path, { recursive: true })
   db.prepare(
     "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, ?, NULL, 'browser', ?)"
-  ).run(id, groupId, name, path, nextPosition('workspaces', ['groupId', groupId]), url ?? null, activeSpaceId())
+  ).run(
+    id,
+    groupId,
+    name,
+    path,
+    nextPosition('workspaces', ['groupId', groupId]),
+    url ?? null,
+    activeSpaceId()
+  )
   return id
 }
 
@@ -760,7 +777,10 @@ export function deleteSpace(id: string): boolean {
 
 export function assignSpace(workspaceId: string, spaceId: string): boolean {
   if (!listSpaces().some((x) => x.id === spaceId)) return false
-  return db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes > 0
+  return (
+    db.prepare('UPDATE workspaces SET spaceId = ? WHERE id = ?').run(spaceId, workspaceId).changes >
+    0
+  )
 }
 
 /** The workspaces (Spaces) and which one is on screen. */
@@ -796,8 +816,7 @@ export function announceBoard(workspaceId: string | undefined): void {
 function cardOwner(id: string): string | undefined {
   return (
     db.prepare('SELECT workspaceId FROM cards WHERE id = ?').get(id) as
-      | { workspaceId: string }
-      | undefined
+      { workspaceId: string } | undefined
   )?.workspaceId
 }
 
@@ -815,8 +834,7 @@ export function spaceOfWorkspace(workspaceId: string): string | undefined {
   // migration stamped it 'default', so revealing it switched a WePush favorite's click to Default.
   if (workspaceId === DESKTOP_WORKSPACE_ID) return undefined
   const r = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
-    | { spaceId: string | null }
-    | undefined
+    { spaceId: string | null } | undefined
   return r?.spaceId ?? undefined
 }
 
@@ -831,8 +849,7 @@ export function revealSpaceOf(workspaceId: string): boolean {
 export function inActiveSpace(workspaceId: string): boolean {
   if (workspaceId === DESKTOP_WORKSPACE_ID) return true
   const row = db.prepare('SELECT spaceId FROM workspaces WHERE id = ?').get(workspaceId) as
-    | { spaceId: string | null }
-    | undefined
+    { spaceId: string | null } | undefined
   if (!row || !row.spaceId) return true
   return row.spaceId === activeSpaceId()
 }
@@ -851,7 +868,14 @@ export function addProjectWorkspace(name: string, path: string): string {
   const id = randomUUID()
   db.prepare(
     "INSERT INTO workspaces (id, groupId, name, path, position, browserUrl, lastSessionId, kind, spaceId) VALUES (?, ?, ?, ?, ?, NULL, NULL, 'app', ?)"
-  ).run(id, group.id, name, path, nextPosition('workspaces', ['groupId', group.id]), activeSpaceId())
+  ).run(
+    id,
+    group.id,
+    name,
+    path,
+    nextPosition('workspaces', ['groupId', group.id]),
+    activeSpaceId()
+  )
   return id
 }
 
@@ -1604,8 +1628,7 @@ export function moveChatToWorkspace(chatId: string, toWorkspaceId: string): bool
  */
 export function spaceOfChat(chatId: string): string {
   const r = db.prepare('SELECT workspaceId, spaceId FROM chats WHERE id = ?').get(chatId) as
-    | { workspaceId: string; spaceId: string | null }
-    | undefined
+    { workspaceId: string; spaceId: string | null } | undefined
   if (!r) return activeSpaceId()
   if (r.workspaceId === DESKTOP_WORKSPACE_ID) return r.spaceId ?? activeSpaceId()
   return spaceOfWorkspace(r.workspaceId) ?? activeSpaceId()
@@ -2062,18 +2085,18 @@ export function getDashboard(rangeDays = 14): unknown {
     .prepare("SELECT chatId, updatedAt, workspaceId ws FROM cards WHERE status = 'done'")
     .all() as { chatId: string | null; updatedAt: number; ws: string | null }[]
   const allFinishes = finishes(
-      agentRows.map((r) => ({
-        id: r.id,
-        state: r.state,
-        stateAt: r.stateBy === 'agent' ? null : r.stateAt,
-        closedAt: r.closedAt,
-        lastTurnAt: lastTurnEnd.get(r.id) ?? null,
-        reviewer: !!r.reviewOf,
-        ws: r.ws
-      })),
-      doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt, ws: c.ws })),
-      dayOf
-    )
+    agentRows.map((r) => ({
+      id: r.id,
+      state: r.state,
+      stateAt: r.stateBy === 'agent' ? null : r.stateAt,
+      closedAt: r.closedAt,
+      lastTurnAt: lastTurnEnd.get(r.id) ?? null,
+      reviewer: !!r.reviewOf,
+      ws: r.ws
+    })),
+    doneCards.map((c) => ({ chatId: c.chatId, doneAt: c.updatedAt, ws: c.ws })),
+    dayOf
+  )
   const done = tallyFinishes(allFinishes, today, dayOf)
   const dayLabel = (d: number): string =>
     new Date((d + 1) * dayMs + tzOffMs - 1).toLocaleDateString(undefined, {
@@ -2197,7 +2220,9 @@ export function getDashboard(rangeDays = 14): unknown {
     (f) => f.kind === 'agent' && dayOf(f.at) > today - 7 && dayOf(f.at) <= today
   )
   const extra = extraStats(statRows, winFrom, mainIds, weekAgentFinishes)
-  const named = <T extends { ws: string }>(l: T[]): (Omit<T, 'ws'> & { id: string; name: string })[] =>
+  const named = <T extends { ws: string }>(
+    l: T[]
+  ): (Omit<T, 'ws'> & { id: string; name: string })[] =>
     l
       .filter((x) => wsNames.has(x.ws))
       .map(({ ws, ...rest }) => ({ ...rest, id: ws, name: wsNames.get(ws) as string }))
@@ -2215,7 +2240,8 @@ export function getDashboard(rangeDays = 14): unknown {
     (f) => dayOf(f.at) >= today - 13 && dayOf(f.at) <= today - 7
   ).length
   const turnsByDay = new Map<number, number>()
-  for (const e of turns) if (inDays(e, today - 6)) turnsByDay.set(dOf(e), (turnsByDay.get(dOf(e)) ?? 0) + 1)
+  for (const e of turns)
+    if (inDays(e, today - 6)) turnsByDay.set(dOf(e), (turnsByDay.get(dOf(e)) ?? 0) + 1)
   let busiestWeekDay: string | null = null
   let busiestN = 0
   for (const [d, n] of turnsByDay)
@@ -2234,7 +2260,9 @@ export function getDashboard(rangeDays = 14): unknown {
     summary: weeklySummary({
       finishedWeek: done.week.total,
       finishedPrevWeek: prevWeekFinished,
-      topProject: finishedByProject[0] ? { name: finishedByProject[0].name, n: finishedByProject[0].n } : null,
+      topProject: finishedByProject[0]
+        ? { name: finishedByProject[0].name, n: finishedByProject[0].n }
+        : null,
       asks: extra.needed.count,
       within15: extra.needed.within15,
       answered: extra.needed.answered,
@@ -2277,6 +2305,19 @@ export function getDashboard(rangeDays = 14): unknown {
     week: tokIn(today - 6),
     month: tokIn(today - 29)
   }
+
+  // The new part of those tokens (turn ends since 2026-12-21 record it beside the total).
+  const tokensFresh = freshTokens(
+    (
+      db
+        .prepare(
+          `SELECT ts, json_extract(data, '$.tokens') n, json_extract(data, '$.tokensNew') fresh
+             FROM chat_events WHERE kind = 'turn_end' AND json_extract(data, '$.tokensNew') IS NOT NULL`
+        )
+        .all() as { ts: number; n: number | null; fresh: number | null }[]
+    ).map((r) => ({ ts: r.ts, d: dayOf(r.ts), n: Number(r.n) || 0, fresh: Number(r.fresh) || 0 })),
+    today
+  )
 
   // Week-over-week momentum: this 7 days vs the 7 before.
   // Whole calendar days like "Finished · N in 7 days": today and the six before, against the seven before.
@@ -2335,6 +2376,7 @@ export function getDashboard(rangeDays = 14): unknown {
     activeDays30: recentDays.length,
     firstTs,
     tokens,
+    tokensFresh,
     trends,
     weekdayAvg,
     tokensByProject,
@@ -2770,7 +2812,8 @@ export async function registerStoreIpc(): Promise<void> {
     },
     {
       budgetMs: 8000,
-      onRetry: (err, n) => healthLog(`store open try ${n} failed (${(err as Error)?.message ?? err}); trying again`)
+      onRetry: (err, n) =>
+        healthLog(`store open try ${n} failed (${(err as Error)?.message ?? err}); trying again`)
     }
   )
 
@@ -3188,7 +3231,8 @@ function registerStoreIpcTail(): void {
         if (now !== (patch.onlyIfTitle ?? null)) return false
       }
       // A rename from the window (not its automatic naming) is the person's: never renamed for them.
-      if ('title' in patch && !('onlyIfTitle' in patch) && patch.title) kvSet(`agentTitle.by:${id}`, 'person')
+      if ('title' in patch && !('onlyIfTitle' in patch) && patch.title)
+        kvSet(`agentTitle.by:${id}`, 'person')
       // Moving to another agent: the one left keeps its session for later, and
       // one that ran this chat before gets its own back instead of nothing.
       if ('provider' in patch && patch.provider && getChat(id)) {
@@ -3217,7 +3261,9 @@ function registerStoreIpcTail(): void {
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
-  ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) => loadTranscriptTail(chatId, from))
+  ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) =>
+    loadTranscriptTail(chatId, from)
+  )
   ipcMain.handle('chat:load-tail', (_e, chatId: string) => readTranscriptTail(chatId))
   ipcMain.handle('chat:save-patch', async (_e, chatId: string, patch: TranscriptPatch) => {
     const ack = await saveTranscriptPatch(chatId, patch)
