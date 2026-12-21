@@ -292,7 +292,7 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 // superagent:// links, before ready: macOS hands the link that launched the app
 // over during launch (prompt-links.ts).
 registerPromptLinks()
-import { registerDiskSweepIpc } from './disk-sweep'
+import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
 // the userData directory. Packaged builds also get this from electron-builder's
@@ -871,7 +871,7 @@ app.whenReady().then(async () => {
         return []
       }
     },
-    busy: () => loadSample().busy === true,
+    busy: () => !cleanerMayRunNow(loadSample().busy === true),
     log: healthLog
   })
   // Copies of the stores that agents leave under .superagent/ (and Xcode builds of agent folders that are
@@ -903,7 +903,7 @@ app.whenReady().then(async () => {
             closedAt: number | null
           }[]
       }),
-      busy: () => loadSample().busy === true,
+      busy: () => !cleanerMayRunNow(loadSample().busy === true),
       kv: { get: kvGet, set: kvSet },
       log: healthLog
     }

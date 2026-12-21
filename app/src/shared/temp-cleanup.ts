@@ -25,8 +25,12 @@ const SCRATCH: RegExp[] = [
   new RegExp(`^cove-[a-z0-9-]+-${R6}$`),
   new RegExp(`^sa-[a-z0-9-]+-${R6}$`),
   new RegExp(`^agy-(?:sidecar|live|live-cwd|session)-${R6}$`),
-  new RegExp(`^(?:shown|pdiag|relaunch|mail-att|cond-att|gdf|gdf-rel|simfold|hero-data|load|transcript-test|conductor-live|fake-agy)-${R6}$`),
-  new RegExp(`^superagent-(?:codex|mail-ui|mail-live|mail-agents|choices)-${R6}$`),
+  new RegExp(
+    `^(?:shown|pdiag|relaunch|mail-att|cond-att|gdf|gdf-rel|simfold|hero-data|load|transcript-test|conductor-live|fake-agy)-${R6}$`
+  ),
+  new RegExp(
+    `^superagent-(?:codex|mail-ui|mail-live|mail-agents|choices|pasted|uploads|prompts)-${R6}$`
+  ),
   /^sim-\d{12,}\.png$/
 ]
 
@@ -47,7 +51,9 @@ export function kindOf(name: string): TempKind {
   if (slash > 0) {
     const dir = name.slice(0, slash)
     const rest = name.slice(slash + 1)
-    return (KEPT_DIRS as readonly string[]).includes(dir) && rest && !rest.includes('/') ? 'kept-file' : null
+    return (KEPT_DIRS as readonly string[]).includes(dir) && rest && !rest.includes('/')
+      ? 'kept-file'
+      : null
   }
   return SCRATCH.some((r) => r.test(name)) ? 'scratch' : null
 }
@@ -55,13 +61,15 @@ export function kindOf(name: string): TempKind {
 /** Names (file or folder basenames) a piece of text mentions under the temp folder. */
 export function referencedNames(texts: string[]): Set<string> {
   const out = new Set<string>()
-  const re = /(?:superagent-(?:pasted|uploads|prompts)\/[^\s"'`)\]]+|(?:cove|sa|agy)-[A-Za-z0-9-]+|paste-\d+-[0-9a-f]+\.[a-z0-9]+|sim-\d{12,}\.png)/g
-  for (const t of texts) for (const m of t.matchAll(re)) {
-    const v = m[0]
-    out.add(v)
-    const base = v.split('/').pop()
-    if (base) out.add(base)
-  }
+  const re =
+    /(?:superagent-(?:pasted|uploads|prompts)\/[^\s"'`)\]]+|(?:cove|sa|agy)-[A-Za-z0-9-]+|paste-\d+-[0-9a-f]+\.[a-z0-9]+|sim-\d{12,}\.png)/g
+  for (const t of texts)
+    for (const m of t.matchAll(re)) {
+      const v = m[0]
+      out.add(v)
+      const base = v.split('/').pop()
+      if (base) out.add(base)
+    }
   return out
 }
 
@@ -88,6 +96,7 @@ export function tempToRemove(
 /** Counts for the report: Superagent's entries (kept files + scratch) and the rest. */
 export function tempCounts(entries: TempEntry[]): { ours: number; others: number } {
   let ours = 0
-  for (const e of entries) if (kindOf(e.name) || (KEPT_DIRS as readonly string[]).includes(e.name)) ours++
+  for (const e of entries)
+    if (kindOf(e.name) || (KEPT_DIRS as readonly string[]).includes(e.name)) ours++
   return { ours, others: entries.length - ours }
 }

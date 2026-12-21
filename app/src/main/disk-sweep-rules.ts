@@ -39,6 +39,15 @@ export function diskRoomy(free: number, total: number): boolean {
   return free >= FREE_TARGET && (total <= 0 || free / total >= FREE_TARGET_SHARE)
 }
 
+/**
+ * May a cleaner run now? A busy Mac waits only while the disk has room: with agents building all day
+ * the Mac is always "busy", and the temp and store-copy cleaners skipped every run while copies of the
+ * data (1.4 GB each) filled 100 GB of the temp folder (2026-12-21).
+ */
+export function cleanerMayRun(busy: boolean, free: number, total: number): boolean {
+  return !busy || diskLow(free, total)
+}
+
 export interface Candidate {
   path: string
   kind:

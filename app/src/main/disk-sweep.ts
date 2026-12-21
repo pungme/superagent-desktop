@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { Notification, ipcMain } from 'electron'
-import { existsSync, lstatSync, readdirSync, statSync } from 'fs'
+import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from 'fs'
 import { rm, statfs } from 'fs/promises'
 import os from 'os'
 import { join } from 'path'
@@ -21,6 +21,7 @@ import {
 } from './disk-sweep-leftovers'
 import { broadcastToWindows } from './util'
 import {
+  cleanerMayRun,
   diskCritical,
   diskLow,
   diskRoomy,
@@ -110,6 +111,20 @@ async function diskNow(): Promise<{ free: number; total: number }> {
     return { free: s.bavail * s.bsize, total: s.blocks * s.bsize }
   } catch {
     return { free: Infinity, total: 0 }
+  }
+}
+
+/**
+ * For the other cleaners' busy gate (temp folder, store copies): true when they may run now, i.e. the
+ * Mac is not busy or the disk is low. Sync and cheap (one statfs).
+ */
+export function cleanerMayRunNow(busy: boolean): boolean {
+  if (!busy) return true
+  try {
+    const s = statfsSync(os.homedir())
+    return cleanerMayRun(busy, s.bavail * s.bsize, s.blocks * s.bsize)
+  } catch {
+    return false
   }
 }
 

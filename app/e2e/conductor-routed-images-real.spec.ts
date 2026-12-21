@@ -32,7 +32,11 @@ const PROJECT = process.env.ROUTED_PROJECT ?? 'wepush'
 const KEY = process.env.ROUTED_KEY ?? 'WD-79'
 const IMAGE =
   process.env.ROUTED_IMAGE ??
-  join(tmpdir(), 'superagent-pasted', 'paste-1796223025632-0b82998c.png')
+  join(
+    process.env.COVE_E2E_REAL_TMPDIR ?? tmpdir(),
+    'superagent-pasted',
+    'paste-1796223025632-0b82998c.png'
+  )
 const APP_OUT = process.env.COVE_APP_OUT ?? join(__dirname, '..', 'out')
 
 // One stand-in for every chat. Main (the message is the person's own words with a picture): calls

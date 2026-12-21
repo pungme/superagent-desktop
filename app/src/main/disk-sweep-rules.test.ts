@@ -4,6 +4,7 @@ import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildRunning,
+  cleanerMayRun,
   ddInUse,
   namedByProcess,
   tmpCopyCandidates,
@@ -137,6 +138,17 @@ describe('DerivedData copies per worktree (ENOSPC 2026-12-21)', () => {
     expect(ddInUse(cand, `xcodebuild -project ${join(dir, 'wt', 'busy2')}/App.xcodeproj\n`)).toBe(
       false
     )
+  })
+})
+
+describe('a busy Mac does not stop a cleaner when the disk is low', () => {
+  it('waits for a quiet Mac only while there is room', () => {
+    const G = 1024 ** 3
+    expect(cleanerMayRun(false, 500 * G, 1000 * G)).toBe(true)
+    expect(cleanerMayRun(true, 500 * G, 1000 * G)).toBe(false)
+    // 926 GB disk with 97 GB free and load 30 on 18 cores (2026-12-21): runs anyway.
+    expect(cleanerMayRun(true, 97 * G, 926 * G)).toBe(true)
+    expect(cleanerMayRun(true, 30 * G, 0)).toBe(true)
   })
 })
 
