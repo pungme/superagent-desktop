@@ -8028,11 +8028,24 @@ export const EasyChat = memo(function EasyChat({
     })
   }, [chatId])
   applyRespawnRef.current = applyRespawn
+  /**
+   * What the last start reported no longer says what runs once a model is picked: the row
+   * names the running model (`runningLabel`), and the restarted agent only reports its own at
+   * its next turn, so a pick of Opus left the row on Fable 5.2 as if nothing changed
+   * (2026-12-21, "i changed and nothing changed"). Until the new run reports, the pick is it.
+   */
+  const forgetRunningModel = (): void => {
+    setActiveModel(null)
+    setReportedCtxWindow(null)
+  }
   const pickModel = (value: string): void => {
     if (!modelBelongsTo(value, provider)) return
     if (value !== effectiveModel) {
+      // The ref too: the restart below reads it, outside render.
+      chatModelRef.current = value
       setChatModel(value)
       void window.cove.chatSetModel?.(chatId, value || null)
+      forgetRunningModel()
     }
     applyRespawn()
   }
@@ -8044,6 +8057,8 @@ export const EasyChat = memo(function EasyChat({
       if (p.model !== null) {
         chatModelRef.current = p.model
         setChatModel(p.model)
+        setActiveModel(null)
+        setReportedCtxWindow(null)
       }
       if (p.restart) applyRespawnRef.current()
     })
