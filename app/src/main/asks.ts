@@ -67,7 +67,8 @@ export function asksInChat(chatId: string): AskInChat[] {
       spec: a.spec,
       at: a.at,
       ...(a.answerText != null ? { nextText: a.answerText } : {}),
-      ...(a.closed ? { closed: a.closed } : {})
+      ...(a.closed ? { closed: a.closed } : {}),
+      ...(a.closedAt != null ? { closedAt: a.closedAt } : {})
     }))
   } catch {
     // the store is gone (quitting)
@@ -97,7 +98,8 @@ export const ledger = createAskLedger({
       chatId: r.chatId,
       ticket: r.ticket,
       title: r.title,
-      closed: r.closedAt != null
+      closed: r.closedAt != null,
+      ...(r.closedAt != null ? { closedAt: r.closedAt } : {})
     }))
   },
   asksIn: asksInChat,

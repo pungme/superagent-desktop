@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAskLedger, type AskInChat, type LedgerData } from './ask-ledger'
 import type { ChoiceSpec } from '../shared/ask-block'
+import { askRef } from '../shared/ask-link'
 
 const OWN: ChoiceSpec = {
   question: "Merge advertiser PR #132 (Top pick box without the 'Why Top pick?' heading)?",
@@ -264,5 +265,88 @@ describe('#109: follow-ups leave the question open in the ledger too', () => {
     const again = await l.answer(push, 'Yes, merge and deploy', { via: 'phone', deliver: true })
     expect(again.ok).toBe(false)
     expect(w.sent).toHaveLength(1)
+  })
+})
+
+describe("the Conductor's own question that reads like an agent's closed one (2026-12-21, opencrew)", () => {
+  const AGENT: ChoiceSpec = {
+    question:
+      'The garbled names in the degrees graph are fixed and merged to main (65aebd5a), but not live yet. Deploy the landing to opencrew.eu?',
+    options: [{ label: 'Deploy' }, { label: 'Not yet' }]
+  }
+  const MINE: ChoiceSpec = {
+    question: 'Deploy the landing to opencrew.eu now?',
+    options: [{ label: 'Deploy now' }, { label: 'Not yet' }]
+  }
+  const H = 3_600_000
+  /** #387 asked at 9h, the person answered at 10h, the agent was closed at 15h. */
+  function opencrew(saved: LedgerData = { records: {}, links: {} }) {
+    let store = saved
+    const sent: { chatId: string; text: string }[] = []
+    const l = createAskLedger({
+      load: () => JSON.parse(JSON.stringify(store)),
+      save: (d) => (store = JSON.parse(JSON.stringify(d))),
+      workersOf: (id) =>
+        id === 'main'
+          ? [
+              {
+                chatId: 'w387',
+                ticket: 387,
+                title: 'Longer landing example profile',
+                closed: true,
+                closedAt: 15 * H
+              }
+            ]
+          : null,
+      asksIn: (id) =>
+        id === 'w387'
+          ? [{ spec: AGENT, at: 9 * H, closed: 'resolved', closedAt: 10 * H }]
+          : [
+              { spec: MINE, at: 15 * H + 14_000 },
+              { spec: MINE, at: 18 * H }
+            ],
+      openAsk: () => undefined,
+      deliver: async (chatId, text) => {
+        sent.push({ chatId, text })
+        return { ok: true }
+      },
+      changed: () => undefined,
+      now: () => 18 * H + 60_000
+    })
+    return { l, sent, store: () => store }
+  }
+  const mine = { chatId: 'main', at: 18 * H, spec: MINE }
+
+  it('stays open and clickable: no link to #387', async () => {
+    const { l, sent, store } = opencrew()
+    expect(l.viewOf(mine)).toEqual({ state: 'open' })
+    expect(l.sourceOf(mine)).toBeNull()
+    expect(Object.keys(store().links)).toHaveLength(0)
+    const r = await l.answer(mine, 'Deploy now', { via: 'chat' })
+    expect(r.ok && r.route).toBe('self')
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a link saved by the old matcher does not grey it out either', () => {
+    const ownKey = `main#deploy the landing to opencrew.eu now?|deploy now|not yet`
+    const { l } = opencrew({
+      records: {},
+      links: { [ownKey]: `w387#${AGENT.question!.toLowerCase()}|deploy|not yet` }
+    })
+    expect(l.viewOf(mine).state).toBe('open')
+  })
+
+  it('a copy relayed while #387 still asked stays linked: answered there, it greys out', () => {
+    const { l } = opencrew()
+    const relayed = { chatId: 'main', at: 9 * H + 60_000, spec: { ...AGENT, question: `#387 ${AGENT.question}` } }
+    expect(l.sourceOf(relayed)?.chatId).toBe('w387')
+    expect(l.viewOf(relayed)).toMatchObject({ state: 'gone', agent: { ticket: 387 } })
+  })
+
+  it("Main's hidden reference to the agent's ask is a relay, whenever it was written", () => {
+    const { l } = opencrew()
+    const tagged = { chatId: 'main', at: 18 * H, spec: { ...AGENT, ask: askRef(387, AGENT) } }
+    expect(l.sourceOf(tagged)?.chatId).toBe('w387')
+    expect(l.viewOf(tagged).state).toBe('gone')
   })
 })

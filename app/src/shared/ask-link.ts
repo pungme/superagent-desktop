@@ -346,6 +346,8 @@ export interface ThreadAsk {
   /** Why it is no longer open: an option was picked, the agent asked something new, or the agent
    *  said it is done / the question no longer stands. Absent = still open. */
   closed?: 'answer' | 'superseded' | 'resolved'
+  /** When it closed: the time of the message that closed it. */
+  closedAt?: number
 }
 
 /**
@@ -382,12 +384,16 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
     if (r.kind === 'assistant') {
       const spec = r.text.includes('```ask') ? extractAsk(r.text) : null
       if (spec) {
-        if (open) open.closed = 'superseded'
+        if (open) {
+          open.closed = 'superseded'
+          open.closedAt = r.at
+        }
         open = { spec, at: r.at, text: r.text }
         heard = false
         out.push(open)
       } else if (open && (resolvesAsk(r.text) || (heard && movedOn(r.text)))) {
         open.closed = 'resolved'
+        open.closedAt = r.at
         open = null
       }
     } else if (open && !r.notice) {
@@ -396,6 +402,7 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
       if (picked.length) {
         open.answerText = r.text.trim()
         open.closed = 'answer'
+        open.closedAt = r.at
         open = null
       } else {
         // Anything else the person typed into the agent's chat takes the question up (2026-12-11,
@@ -404,6 +411,7 @@ export function askThread(rows: ThreadRow[]): ThreadAsk[] {
         // block replaces this one. No `answerText`: it is not a pick, so a relayed copy reads
         // "gone", never a made-up choice.
         open.closed = 'resolved'
+        open.closedAt = r.at
         open = null
       }
     }

@@ -32,13 +32,18 @@ export interface AskInChat {
   nextText?: string
   /** Closed: picked, superseded by a newer ask, or closed by the agent. Absent = still open. */
   closed?: 'answer' | 'superseded' | 'resolved'
+  /** When it closed (the message that closed it). */
+  closedAt?: number
 }
+
+/** An agent of the Conductor, as the ledger reads it. */
+export type Worker = AgentRef & { closed: boolean; closedAt?: number }
 
 export interface LedgerDeps {
   load(): LedgerData
   save(data: LedgerData): void
   /** The agents of the Conductor whose Main this chat is; null when it is not a Main. */
-  workersOf(chatId: string): (AgentRef & { closed: boolean })[] | null
+  workersOf(chatId: string): Worker[] | null
   /** The ask blocks in a chat's recent history, oldest first. */
   asksIn(chatId: string): AskInChat[]
   /** The question the chat's agent waits on right now (its latest words, unanswered). */
@@ -124,26 +129,59 @@ export function createAskLedger(deps: LedgerDeps): {
   }
   const chatOf = (key: string): string => key.slice(0, key.indexOf('#'))
 
+  /**
+   * Whether an agent's ask may be the source of a copy written at `copyAt`. A copy is written after
+   * the agent asked (an ask newer than the copy is another question) and while it was still open:
+   * a question the agent had already closed, or an agent already closed, when Main wrote its block
+   * makes that block Main's OWN question, even with the same words (2026-12-21, opencrew: the
+   * Conductor's "Deploy the landing to opencrew.eu now?" at 15:34 was tied to #387's alike ask of
+   * 09:33, closed hours before, and greyed out "No longer open: #387 moved on" unanswered).
+   * Main's hidden reference (`"ask": "387/…"`) is a relay by its own word and always counts.
+   */
+  const mayBeSource = (
+    a: AskInChat,
+    w: Worker,
+    copyAt: number | null,
+    byRef: boolean
+  ): boolean => {
+    if (copyAt == null) return true
+    if (a.at > copyAt + RELAY_SLACK_MS) return false
+    if (byRef) return true
+    if (a.closedAt != null && a.closedAt < copyAt - RELAY_SLACK_MS) return false
+    if (w.closedAt != null && w.closedAt < copyAt - RELAY_SLACK_MS) return false
+    return true
+  }
+
   /** The agent's question a copy in Main's chat relays: the saved link, else a fresh match. */
-  const linkOf = (
-    req: AskRequest,
-    ownKey: string
-  ): { key: string; agent: AgentRef & { closed: boolean } } | null => {
+  const linkOf = (req: AskRequest, ownKey: string): { key: string; agent: Worker } | null => {
     const workers = deps.workersOf(req.chatId)
     if (!workers || !workers.length) return null
     const d = get()
+    const ref = parseAskRef((req.spec as { ask?: unknown }).ask)
     const saved = d.links[ownKey]
     if (saved) {
       const w = workers.find((x) => x.chatId === chatOf(saved))
-      if (w) return { key: saved, agent: w }
+      if (w) {
+        // The link is kept per question, not per copy: a later copy with the same words that Main
+        // wrote after the agent's ask had closed is Main's own question (the check above).
+        const sig = saved.slice(saved.indexOf('#') + 1)
+        const asks = deps.asksIn(w.chatId).filter((a) => askSig(a.spec) === sig)
+        const inTime = req.at == null ? asks : asks.filter((a) => a.at <= req.at! + RELAY_SLACK_MS)
+        const last = inTime[inTime.length - 1]
+        // An ask that scrolled out of the chat's tail is judged by the agent alone.
+        const ok = last
+          ? mayBeSource(last, w, req.at, !!ref)
+          : !!ref || req.at == null || w.closedAt == null || w.closedAt >= req.at - RELAY_SLACK_MS
+        if (ok) return { key: saved, agent: w }
+        return null
+      }
     }
-    const named = parseAskRef((req.spec as { ask?: unknown }).ask)?.ticket ?? leadTicket(req.spec)
+    const named = ref?.ticket ?? leadTicket(req.spec)
     const pool = named != null ? workers.filter((w) => w.ticket === named) : workers
     const sources: SourceAsk[] = []
     for (const w of pool)
       for (const a of deps.asksIn(w.chatId))
-        // A copy is written after the agent asked: an ask newer than the copy is another question.
-        if (req.at == null || a.at <= req.at + RELAY_SLACK_MS)
+        if (mayBeSource(a, w, req.at, !!ref))
           sources.push({
             chatId: w.chatId,
             ticket: w.ticket,
@@ -161,7 +199,7 @@ export function createAskLedger(deps: LedgerDeps): {
 
   const sourceNow = (
     key: string,
-    agent: AgentRef & { closed: boolean },
+    agent: Worker,
     copyAt: number | null
   ): SourceNow | null => {
     const sig = key.slice(key.indexOf('#') + 1)
