@@ -48,3 +48,12 @@ export function useSimHolders(): SimHolders {
 export function openSimModal(chatId: string): void {
   window.dispatchEvent(new CustomEvent('cove:sim-modal', { detail: { chatId } }))
 }
+
+/** Which conversation's simulator the Conductor's floating panel shows now (null: none). */
+let panelChat: string | null = null
+export const simPanelChat = (): string | null => panelChat
+/** The Conductor's panel opened or closed: cards pause their stills, the desk's own float steps aside. */
+export function setSimPanelChat(chatId: string | null): void {
+  panelChat = chatId
+  window.dispatchEvent(new CustomEvent('cove:sim-modal-state', { detail: { open: chatId } }))
+}

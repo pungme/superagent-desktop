@@ -22,8 +22,10 @@ import { createHash } from 'crypto'
 
 /**
  * Real data, real device: a simulator held by an agent of a Conductor shows on that agent's card as a
- * small picture; a click opens the bigger simulator in a modal where a real tap and a real swipe reach
- * the device; the float / modal / thumbnail costs are measured against the old docked pane.
+ * small picture; a click opens the bigger simulator in a floating panel (no backdrop: the Conductor's
+ * message box and agent cards stay usable beside it; dragged by its header, resized from its corner,
+ * its place kept) where a real tap and a real swipe reach the device; the float / panel / thumbnail
+ * costs are measured against the old docked pane.
  *
  * COVE_PERF_DATA = a data_copy (cloned here with cp -c), SIMC_UDID = a BOOTED device nobody else uses
  * (never the one another agent holds), SIMC_PROJECT (default wepush), SIMC_SHOTS = folder for pictures
@@ -174,12 +176,25 @@ const theme = (page: Page, dark: boolean): Promise<void> =>
     window.cove.setTheme?.(d ? 'dark' : 'light')
   }, dark)
 
+/** Playwright sometimes loses an evaluate's promise ("garbage collected"); a measurement just asks again. */
+async function again<T>(f: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await f()
+    } catch (e) {
+      if (i >= 3 || !String(e).includes('garbage collected')) throw e
+    }
+  }
+}
+
 const cpuNow = (app: ElectronApplication): Promise<number> =>
-  app.evaluate(({ app: a }) =>
-    a
-      .getAppMetrics()
-      .filter((m) => m.type === 'Tab' || m.type === 'Browser' || m.type === 'GPU')
-      .reduce((s, m) => s + m.cpu.percentCPUUsage, 0)
+  again(() =>
+    app.evaluate(({ app: a }) =>
+      a
+        .getAppMetrics()
+        .filter((m) => m.type === 'Tab' || m.type === 'Browser' || m.type === 'GPU')
+        .reduce((s, m) => s + m.cpu.percentCPUUsage, 0)
+    )
   )
 
 /** App processes' CPU and the simulator side's, over `ms`, plus the page's frame rate. */
@@ -208,10 +223,12 @@ async function measure(
   await page.waitForTimeout(ms)
   clearInterval(t)
   const app_ = await cpuNow(app)
-  const parts = await app.evaluate(({ app: a }) =>
-    a
-      .getAppMetrics()
-      .map((m) => `${m.type}${m.name ? ':' + m.name : ''}=${m.cpu.percentCPUUsage.toFixed(1)}`)
+  const parts = await again(() =>
+    app.evaluate(({ app: a }) =>
+      a
+        .getAppMetrics()
+        .map((m) => `${m.type}${m.name ? ':' + m.name : ''}=${m.cpu.percentCPUUsage.toFixed(1)}`)
+    )
   )
   console.log('SIMC   by process', parts.join(' '))
   const fps = await fpsP
@@ -249,7 +266,7 @@ async function animationPage(): Promise<{ url: string; server: Server }> {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/`, server }
 }
 
-test('real: a Conductor agent holds a running simulator: card thumbnail, modal, tap, swipe, busy, cost', async () => {
+test('real: a Conductor agent holds a running simulator: card thumbnail, floating panel, tap, swipe, busy, cost', async () => {
   test.setTimeout(600_000)
   if (OUT) mkdirSync(OUT, { recursive: true })
   const data = mkdtempSync(join(tmpdir(), 'cove-simc-data-'))
@@ -269,7 +286,8 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     await page.reload()
     await page.waitForTimeout(3000)
     const panel = page.locator('[data-testid=conductor-panel]:visible')
-    if (!(await panel.count())) {
+    // The Conductor that was on screen may be a small one: SIMC_PROJECT picks the one to test.
+    if (!(await panel.count()) || process.env.SIMC_PROJECT) {
       const row = page
         .getByTestId('sidebar-conductor-row')
         .filter({ hasText: PROJECT })
@@ -315,12 +333,13 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     numbers.thumbnailOnly = await measure3(app, page)
     console.log('SIMC thumbnailOnly', JSON.stringify(numbers.thumbnailOnly))
 
-    // Click: the bigger simulator, live, in a modal.
+    // Click: the bigger simulator, live, in a floating panel.
     await expect(thumb).toBeVisible()
     await thumb.scrollIntoViewIfNeeded()
     const t0 = Date.now()
     await thumb.dispatchEvent('click')
-    const modal = page.locator('[data-testid="sim-float"][data-mode="modal"]')
+    await page.evaluate(() => localStorage.removeItem('cove.simPanelPlace'))
+    const modal = page.locator('[data-testid="sim-float"][data-mode="panel"]')
     await expect(modal).toBeVisible({ timeout: 10_000 })
     numbers.modalOpenMs = Date.now() - t0
     await expect(modal.locator('.sim-toolbar')).toBeVisible()
@@ -332,13 +351,22 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     console.log('SIMC native layer rect', JSON.stringify(r), 'stage', JSON.stringify(sb))
     for (const dark of [false, true]) {
       await theme(page, dark)
-      await shoot(app, page, `2-modal-${dark ? 'dark' : 'light'}`, true)
+      await shoot(app, page, `2-panel-${dark ? 'dark' : 'light'}`, true)
     }
     await theme(page, false)
 
     // A real swipe: drag the list up. The device's own screen must change.
+    // An iPad's Settings is two columns and its list fits the screen: open Accessibility (a long
+    // page) with a real tap first, then swipe that page.
+    const ipad = r[2] / r[3] > 0.6
+    if (ipad) {
+      const before = deviceHash()
+      await page.mouse.click(r[0] + r[2] * 0.2, r[1] + r[3] * 0.255)
+      await page.waitForTimeout(1500)
+      expect(deviceHash()).not.toBe(before)
+    }
     const h0 = deviceHash()
-    const cx = r[0] + r[2] / 2
+    const cx = r[0] + r[2] * (ipad ? 0.65 : 0.5)
     await page.mouse.move(cx, r[1] + r[3] * 0.75)
     await page.mouse.down()
     await page.mouse.move(cx, r[1] + r[3] * 0.5, { steps: 6 })
@@ -349,19 +377,120 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     numbers.swipeChangedDevice = h0 !== h1
     console.log('SIMC swipe changed the device screen:', h0 !== h1)
     expect(h1).not.toBe(h0)
-    await shoot(app, page, '3-modal-after-swipe-light', true)
+    await shoot(app, page, '3-panel-after-swipe-light', true)
 
     // A real tap on a row. The device must navigate.
-    await page.mouse.click(cx, r[1] + r[3] * 0.3)
+    await page.mouse.click(ipad ? r[0] + r[2] * 0.2 : cx, r[1] + r[3] * (ipad ? 0.3 : 0.3))
     await page.waitForTimeout(1500)
     const h2 = deviceHash()
     numbers.tapChangedDevice = h1 !== h2
     console.log('SIMC tap changed the device screen:', h1 !== h2)
     expect(h2).not.toBe(h1)
-    await shoot(app, page, '4-modal-after-tap-light', true)
+    await shoot(app, page, '4-panel-after-tap-light', true)
 
-    // Shrink back.
+    // It floats: nothing dims or blocks the view, and the Conductor works beside it.
+    await expect(page.locator('.sim-float-backdrop')).toHaveCount(0)
+    const composer = page.locator('[data-conductor-main] textarea.easy-input:visible').first()
+    await composer.click() // fails if anything (the panel) covers the box
+    const words = 'typed while the simulator floats'
+    await composer.pressSequentially(words)
+    await expect(composer).toHaveValue(words)
+    // An Esc in the message box is the box's, never the panel's.
     await page.keyboard.press('Escape')
+    await expect(modal).toBeVisible()
+    for (const dark of [false, true]) {
+      await theme(page, dark)
+      await shoot(app, page, `2b-panel-typing-${dark ? 'dark' : 'light'}`, true)
+    }
+    await theme(page, false)
+    await composer.fill('')
+    // An agent card opens while the panel stays where it is, live.
+    const cardBox = (await modal.boundingBox())!
+    const freeCard = await cards.evaluateAll(
+      (els, b) => {
+        for (const e of els) {
+          const o = e.querySelector('.cr-open') as HTMLElement | null
+          if (!o) continue
+          const r = o.getBoundingClientRect()
+          const cx = r.left + Math.min(40, r.width / 2)
+          const cy = r.top + r.height / 2
+          if (cy < 60 || cy > innerHeight - 20) continue
+          if (cx > b.x && cx < b.x + b.width && cy > b.y && cy < b.y + b.height) continue
+          return (e as HTMLElement).dataset.chat ?? null
+        }
+        return null
+      },
+      { x: cardBox.x, y: cardBox.y, width: cardBox.width, height: cardBox.height }
+    )
+    expect(freeCard).toBeTruthy()
+    await page
+      .locator(`[data-testid="conductor-session"][data-chat="${freeCard}"] .cr-open:visible`)
+      .first()
+      .click()
+    await expect(page.getByTestId('agent-docked-chat').filter({ visible: true })).toHaveCount(1, {
+      timeout: 10_000
+    })
+    await expect(modal).toBeVisible()
+    expect(await modal.boundingBox()).toEqual(cardBox)
+    for (const dark of [false, true]) {
+      await theme(page, dark)
+      await shoot(app, page, `2c-panel-agent-opened-${dark ? 'dark' : 'light'}`, true)
+    }
+    await theme(page, false)
+    await page.locator('.cd-insp-back:visible').first().click()
+    await expect(cards.first()).toBeVisible({ timeout: 10_000 })
+    await expect(modal).toBeVisible()
+
+    // Drag by the header, resize from the corner; the native screen follows; the place is kept.
+    const p0 = (await modal.boundingBox())!
+    const hd = { x: p0.x + 60, y: p0.y + 14 }
+    await page.mouse.move(hd.x, hd.y)
+    await page.mouse.down()
+    await page.mouse.move(hd.x + 120, hd.y + 10, { steps: 5 })
+    await page.mouse.move(hd.x + 240, hd.y + 20, { steps: 5 })
+    await page.mouse.up()
+    await page.waitForTimeout(600)
+    const p1 = (await modal.boundingBox())!
+    console.log('SIMC panel drag', JSON.stringify(p0), '→', JSON.stringify(p1))
+    expect(Math.round(p1.x - p0.x)).toBe(240)
+    expect(Math.round(p1.y - p0.y)).toBe(20)
+    await expect
+      .poll(async () => Math.round(((await layerRect(app)) ?? [0])[0] - r[0]), { timeout: 5000 })
+      .toBe(240)
+    const grip = modal.getByTestId('sim-float-resize')
+    const g = (await grip.boundingBox())!
+    await page.mouse.move(g.x + 9, g.y + 9)
+    await page.mouse.down()
+    await page.mouse.move(g.x + 9, g.y - 60, { steps: 4 })
+    await page.mouse.move(g.x + 9, g.y - 120, { steps: 4 })
+    await page.mouse.up()
+    await page.waitForTimeout(800)
+    const p2 = (await modal.boundingBox())!
+    console.log('SIMC panel resize', JSON.stringify(p1), '→', JSON.stringify(p2))
+    // Pressed at g.y + 9, released at g.y - 120: the pointer went up 129 px, and so did the bottom edge.
+    expect(Math.round(p1.height - p2.height)).toBe(129)
+    // The right edge stays where the person put it.
+    expect(Math.abs(p2.x + p2.width - (p1.x + p1.width))).toBeLessThan(1.5)
+    const l3 = (await layerRect(app))!
+    expect(l3[3]).toBeLessThan(r[3] - 80)
+    for (const dark of [false, true]) {
+      await theme(page, dark)
+      await shoot(app, page, `2d-panel-moved-resized-${dark ? 'dark' : 'light'}`, true)
+    }
+    await theme(page, false)
+    await modal.getByTestId('sim-float-shrink').click()
+    await expect(modal).toHaveCount(0)
+    await thumb.dispatchEvent('click')
+    await expect(modal).toBeVisible()
+    await page.waitForTimeout(500)
+    const p3 = (await modal.boundingBox())!
+    expect(Math.abs(p3.x - p2.x)).toBeLessThan(1.5)
+    expect(Math.abs(p3.y - p2.y)).toBeLessThan(1.5)
+    expect(Math.abs(p3.height - p2.height)).toBeLessThan(1.5)
+    await page.evaluate(() => localStorage.removeItem('cove.simPanelPlace'))
+
+    // Close it.
+    await modal.getByTestId('sim-float-shrink').click()
     await expect(modal).toHaveCount(0)
 
     // Costs with a moving picture on the device.
@@ -372,7 +501,7 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
       await expect(modal).toBeVisible()
       await page.waitForTimeout(2500)
       const m = await measure(app, page, 6000)
-      await page.keyboard.press('Escape')
+      await modal.getByTestId('sim-float-shrink').click()
       return m
     })()
     console.log('SIMC modalStreaming', JSON.stringify(numbers.modalStreaming))
@@ -425,14 +554,14 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     }
     await theme(page, false)
     await mini.locator('.sim-float-hit').click()
-    const opened = page.locator('[data-testid="sim-float"][data-mode="modal"]')
+    const opened = page.locator('[data-testid="sim-float"][data-mode="panel"]')
     await expect(opened).toBeVisible({ timeout: 10_000 })
     await page.waitForTimeout(1200)
     const l2 = (await layerRect(app))!
     console.log('SIMC opened modal layer', JSON.stringify(l2))
     expect(l2[2]).toBeGreaterThan(l1[2] * 1.5)
-    await shoot(app, page, '9-opened-modal-light', true)
-    await page.keyboard.press('Escape')
+    await shoot(app, page, '9-opened-panel-light', true)
+    await opened.getByTestId('sim-float-shrink').click()
     await expect(mini).toBeVisible()
     // Back to the list (Esc from the opened agent with nothing typed).
     await page
@@ -477,7 +606,7 @@ test('real: a Conductor agent holds a running simulator: card thumbnail, modal, 
     await expect(page.locator('.sim-float-free-row')).toHaveCount(1)
     for (const dark of [false, true]) {
       await theme(page, dark)
-      await shoot(app, page, `6-busy-modal-${dark ? 'dark' : 'light'}`, false)
+      await shoot(app, page, `6-busy-panel-${dark ? 'dark' : 'light'}`, false)
     }
     if (process.env.SIMC_NUMBERS)
       writeFileSync(process.env.SIMC_NUMBERS, JSON.stringify(numbers, null, 2))

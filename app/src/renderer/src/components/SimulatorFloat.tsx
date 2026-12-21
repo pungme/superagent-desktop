@@ -7,22 +7,31 @@ import {
   floatOffKey as offKey,
   HEADER_H,
   miniBox,
-  modalBox,
+  PANEL_HEAD_H,
+  panelBox,
+  readPanel,
   readPlace,
-  type FloatPlace
+  type FloatPlace,
+  type PanelPlace
 } from '../lib/sim-float'
+import { setSimPanelChat, simPanelChat } from '../lib/sim-holders'
 import { SimulatorPane } from './SimulatorPane'
 import './sim-float.css'
 
 type Busy = Awaited<ReturnType<Window['cove']['simBusyState']>>
 
 const PLACE_KEY = 'cove.simFloatPlace'
+/** The big panel's own place and height, one for every conversation (like a window's). */
+const PANEL_KEY = 'cove.simPanelPlace'
 
 /**
- * The conversation's simulator as a small live window that floats over the app, and a modal you can
- * work the device in. ONE SimulatorPane stays mounted for both: expanding and shrinking only change
- * the box it sits in (the native screen layer follows the box), so there is no re-attach and no
- * animation to jank. Shown while the docked pane is closed.
+ * The conversation's simulator as a small live window that floats over the app, and a bigger floating
+ * panel you work the device in. Neither blocks anything: no backdrop, the chat, its message box and
+ * the Conductor's agents stay usable beside them ("it should be floating, not blocked the whole
+ * view"). The panel is dragged by its header and resized from its lower-left corner; both keep their
+ * place. ONE SimulatorPane stays mounted for both sizes: expanding and shrinking only change the box
+ * it sits in (the native screen layer follows the box), so there is no re-attach and no animation to
+ * jank. Shown while the docked pane is closed.
  *
  * Cost control: the stream/layer only runs while the page is visible; the busy poll is one cheap
  * IPC every few seconds, and drag moves the box with a style write, not a React render.
@@ -31,21 +40,33 @@ export function SimulatorFloat({
   chatId,
   workspaceId,
   active,
-  modalOnly = false,
+  panelOnly = false,
   onDone
 }: {
   chatId: string
   workspaceId: string
   active: boolean
-  /** Opened from an agent's card in the Conductor: only the modal, and it ends with onDone. */
-  modalOnly?: boolean
+  /** Opened from an agent's card in the Conductor: only the big panel, and it ends with onDone. */
+  panelOnly?: boolean
   onDone?: () => void
 }): React.JSX.Element | null {
   const [busy, setBusy] = useState<Busy>({ mine: null, waiting: null, free: [] })
-  const [mode, setMode] = useState<'mini' | 'modal'>(modalOnly ? 'modal' : 'mini')
+  const [mode, setMode] = useState<'mini' | 'panel'>(panelOnly ? 'panel' : 'mini')
   const [aspect, setAspect] = useState<{ w: number; h: number } | null>(null)
   const [place, setPlace] = useState<FloatPlace>(() => readPlace(localStorage.getItem(PLACE_KEY)))
   const [win, setWin] = useState({ w: window.innerWidth, h: window.innerHeight })
+  const [panel, setPanel] = useState<PanelPlace>(() =>
+    readPanel(localStorage.getItem(PANEL_KEY), { w: window.innerWidth, h: window.innerHeight })
+  )
+  // The Conductor's panel shows this conversation's device: this desk's own float steps aside, so one
+  // device never has two screens fighting over its native layer.
+  const [inConductor, setInConductor] = useState(() => !panelOnly && simPanelChat() === chatId)
+  useEffect(() => {
+    if (panelOnly) return
+    const on = (e: Event): void => setInConductor((e as CustomEvent).detail?.open === chatId)
+    window.addEventListener('cove:sim-modal-state', on)
+    return () => window.removeEventListener('cove:sim-modal-state', on)
+  }, [chatId, panelOnly])
   const [pageVisible, setPageVisible] = useState(!document.hidden)
   const [off, setOff] = useState(() => localStorage.getItem(offKey(chatId)))
   const boxRef = useRef<HTMLDivElement>(null)
@@ -90,74 +111,130 @@ export function SimulatorFloat({
   const stamp = `${busy.mine ?? ''}|${busy.waiting?.since ?? ''}`
   const hasPane = !!busy.mine
   const showBusyCard = !!waiting && !hasPane
-  const shown = active && (hasPane || showBusyCard) && (modalOnly || off !== stamp)
-  const shrink = (): void => (modalOnly ? onDone?.() : setMode('mini'))
+  const shown = active && !inConductor && (hasPane || showBusyCard) && (panelOnly || off !== stamp)
+  const shrink = (): void => (panelOnly ? onDone?.() : setMode('mini'))
 
-  // Esc shrinks the modal back.
+  // Esc shrinks the panel back, but only while the person works in it: it floats beside the chat, and
+  // an Esc in the message box or the agents list belongs to them.
   useEffect(() => {
-    if (mode !== 'modal') return
+    if (mode !== 'panel') return
     const k = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') shrink()
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const a = document.activeElement
+      if (!a || !boxRef.current?.contains(a)) return
+      e.preventDefault()
+      shrink()
     }
-    window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
-  }, [mode, modalOnly, onDone])
+    // Capture: before the Conductor's own Esc (back to the agents) sees it.
+    window.addEventListener('keydown', k, true)
+    return () => window.removeEventListener('keydown', k, true)
+  }, [mode, panelOnly, onDone])
 
   if (!shown) return null
 
-  const modal = mode === 'modal'
+  const big = mode === 'panel'
   const box = showBusyCard
-    ? modal
+    ? big
       ? { w: 460, h: 140 + Math.min(busy.free.length, 5) * 44 + 120 }
       : { w: 250, h: 196 }
-    : modal
-      ? modalBox(aspect, win)
+    : big
+      ? panelBox(aspect, panel.h, win)
       : miniBox(aspect)
-  const spot = modal
-    ? { right: (win.w - box.w) / 2, top: Math.max(8, (win.h - box.h) / 2) }
-    : clampPlace(place, box, win)
+  const spot = clampPlace(big ? panel : place, box, win)
 
+  const moved = (): void => {
+    window.dispatchEvent(new Event('cove:layout-moved'))
+  }
+
+  /** Drag: the small preview anywhere, the panel by its header (its screen is the device's). */
   const onDown = (e: React.PointerEvent): void => {
-    if (modal || e.button !== 0 || (e.target as HTMLElement).closest('button')) return
+    const t = e.target as HTMLElement
+    if (e.button !== 0 || t.closest('button')) return
+    if (big && !t.closest('.sim-float-head')) return
     const el = boxRef.current
     if (!el) return
     const sx = e.clientX
     const sy = e.clientY
     const start = spot
-    let moved = false
+    let dragged = false
     let last = start
     let raf = 0
     const move = (ev: PointerEvent): void => {
       const dx = ev.clientX - sx
       const dy = ev.clientY - sy
-      if (!moved && Math.hypot(dx, dy) < 4) return
-      moved = true
+      if (!dragged && Math.hypot(dx, dy) < 4) return
+      dragged = true
       last = clampPlace({ right: start.right - dx, top: start.top + dy }, box, win)
       el.style.right = `${last.right}px`
       el.style.top = `${last.top}px`
       if (!raf)
         raf = requestAnimationFrame(() => {
           raf = 0
-          window.dispatchEvent(new Event('cove:layout-moved'))
+          moved()
         })
     }
     const up = (): void => {
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
-      if (moved) {
-        setPlace(last)
-        localStorage.setItem(PLACE_KEY, JSON.stringify(last))
-        window.dispatchEvent(new Event('cove:layout-moved'))
-      } else if ((e.target as HTMLElement).closest('.sim-float-hit, .sim-float-busy')) {
-        setMode('modal')
+      if (dragged) {
+        if (big) {
+          const next = { ...panel, right: last.right, top: last.top }
+          setPanel(next)
+          localStorage.setItem(PANEL_KEY, JSON.stringify(next))
+        } else {
+          setPlace(last)
+          localStorage.setItem(PLACE_KEY, JSON.stringify(last))
+        }
+        moved()
+      } else if (!big && t.closest('.sim-float-hit, .sim-float-busy')) {
+        setMode('panel')
       }
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
   }
 
+  /**
+   * Resize from the lower-left corner: the right edge stays put, the panel grows left and down, and
+   * its width follows the device's shape, so the corner stays under the pointer.
+   */
+  const onResize = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const sx = e.clientX
+    const sy = e.clientY
+    const start = { ...panel, right: spot.right, top: spot.top, h: box.h }
+    const perW = box.h / box.w
+    let last = start
+    let raf = 0
+    const move = (ev: PointerEvent): void => {
+      const byY = ev.clientY - sy
+      const byX = (sx - ev.clientX) * perW
+      const dh = Math.abs(byY) >= Math.abs(byX) ? byY : byX
+      const fit = panelBox(aspect, start.h + dh, win)
+      last = { ...start, h: fit.h, ...clampPlace(start, fit, win) }
+      if (!raf)
+        raf = requestAnimationFrame(() => {
+          raf = 0
+          setPanel(last)
+          moved()
+        })
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      cancelAnimationFrame(raf)
+      setPanel(last)
+      localStorage.setItem(PANEL_KEY, JSON.stringify(last))
+      requestAnimationFrame(moved)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   const close = (): void => {
-    if (modalOnly) return onDone?.()
+    if (panelOnly) return onDone?.()
     dismissSimFloat(chatId, stamp)
     setOff(stamp)
     setMode('mini')
@@ -171,24 +248,30 @@ export function SimulatorFloat({
 
   const node = (
     <>
-      {modal && <div className="sim-float-backdrop" onClick={shrink} />}
       <div
         ref={boxRef}
-        className={`sim-float ${modal ? 'is-modal' : 'is-mini'}${showBusyCard ? ' is-busy' : ''}`}
+        className={`sim-float ${big ? 'is-panel' : 'is-mini'}${showBusyCard ? ' is-busy' : ''}`}
         data-testid="sim-float"
         data-mode={mode}
         style={{ right: spot.right, top: spot.top, width: box.w, height: box.h }}
         onPointerDown={onDown}
-        role={modal ? 'dialog' : undefined}
+        role={big ? 'dialog' : undefined}
+        aria-modal={big ? false : undefined}
+        // A click in the panel puts the keyboard here, so its Esc shrinks it; the app's keys stay theirs.
+        tabIndex={big ? -1 : undefined}
         aria-label="Simulator"
       >
-        <div className="sim-float-head" style={{ height: HEADER_H }}>
+        <div className="sim-float-head" style={{ height: big ? PANEL_HEAD_H : HEADER_H }}>
           <span className="sim-float-title">{title}</span>
-          {modal ? (
+          {big ? (
             <button
               className="sim-float-btn"
               data-testid="sim-float-shrink"
-              title="Shrink back to the floating preview (Esc)"
+              title={
+                panelOnly
+                  ? 'Close the simulator (Esc)'
+                  : 'Shrink back to the floating preview (Esc)'
+              }
               aria-label="Shrink"
               onClick={shrink}
             >
@@ -200,7 +283,7 @@ export function SimulatorFloat({
               data-testid="sim-float-expand"
               title="Expand"
               aria-label="Expand"
-              onClick={() => setMode('modal')}
+              onClick={() => setMode('panel')}
             >
               ⤢
             </button>
@@ -218,17 +301,25 @@ export function SimulatorFloat({
         {hasPane ? (
           <SimulatorPane
             key={`${chatId}:${busy.mine}`}
-            bare={!modal}
-            mini={!modal}
+            bare={!big}
+            mini={!big}
             visible={pageVisible}
             workspaceId={workspaceId}
             chatId={chatId}
             onAspect={(w, h) => setAspect((a) => (a && a.w === w && a.h === h ? a : { w, h }))}
           />
         ) : (
-          <BusyCard busy={busy} chatId={chatId} modal={modal} onTaken={() => void poll()} />
+          <BusyCard busy={busy} chatId={chatId} modal={big} onTaken={() => void poll()} />
         )}
-        {hasPane && !modal && <div className="sim-float-hit" title="Click to expand" />}
+        {hasPane && !big && <div className="sim-float-hit" title="Click to expand" />}
+        {big && !showBusyCard && (
+          <div
+            className="sim-float-resize"
+            data-testid="sim-float-resize"
+            title="Drag to resize"
+            onPointerDown={onResize}
+          />
+        )}
         {hasPane && waiting && (
           <div className="sim-float-wait" data-testid="sim-float-wait">
             {busyWords(waiting).title}: {waiting.holder}
@@ -299,7 +390,7 @@ function BusyCard({
   )
 }
 
-/** The Conductor's one modal: an agent card's simulator, opened bigger (lib/sim-holders `openSimModal`). */
+/** The Conductor's one floating panel: an agent card's simulator, opened bigger (lib/sim-holders `openSimModal`). */
 export function SimModalHost({ workspaceId }: { workspaceId: string }): React.JSX.Element | null {
   const [chat, setChat] = useState<string | null>(null)
   useEffect(() => {
@@ -308,8 +399,9 @@ export function SimModalHost({ workspaceId }: { workspaceId: string }): React.JS
     return () => window.removeEventListener('cove:sim-modal', on)
   }, [])
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent('cove:sim-modal-state', { detail: { open: chat } }))
+    setSimPanelChat(chat)
   }, [chat])
+  useEffect(() => () => setSimPanelChat(null), [])
   const done = useCallback(() => setChat(null), [])
   if (!chat) return null
   return (
@@ -318,7 +410,7 @@ export function SimModalHost({ workspaceId }: { workspaceId: string }): React.JS
       chatId={chat}
       workspaceId={workspaceId}
       active
-      modalOnly
+      panelOnly
       onDone={done}
     />
   )
