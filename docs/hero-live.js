@@ -69,34 +69,53 @@
 .hl-tree { position: relative; margin-top: 18px; padding-left: 30px; }
 .hl-tree::before { content: ""; position: absolute; left: 8px; top: -8px; bottom: 0; width: 1.5px; background: var(--line); }
 .hl-tree::after { content: ""; position: absolute; left: 3px; top: -14px; width: 9px; height: 9px; border-radius: 6px; border: 1.5px solid var(--mut); background: var(--bg); }
-.hl-sec { font-size: 11px; letter-spacing: .08em; font-weight: 600; color: var(--mut); text-transform: uppercase; height: 26px; line-height: 30px; }
-.hl-sec[data-s="needs"] { color: var(--amber); } .hl-sec[data-s="working"] { color: var(--blue); }
-.hl-card { position: relative; margin-bottom: 7px; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); padding: 9px 14px; transition: background-color .5s, border-color .5s, box-shadow .5s; }
-.hl-card::before { content: ""; position: absolute; left: -26px; top: 15px; width: 9px; height: 9px; border-radius: 5px; background: var(--done); transition: background-color .5s; }
-.hl-card::after { content: ""; position: absolute; left: -20px; top: 19px; width: 20px; height: 1.5px; background: var(--line); }
+/* The agents list, drawn like the app's (agent-cards.css, agent-ref.css): flat cards, every line on the tile's left edge.
+   The wire (spine, branch, dot) stays: the app is getting it back (#567). */
+.hl-sec { display: flex; align-items: baseline; gap: 6px; font-size: 10.5px; letter-spacing: .06em; font-weight: 600; color: var(--mut); text-transform: uppercase; margin: 12px 0 5px; line-height: 16px; }
+.hl-sec:first-child { margin-top: 0; }
+.hl-sec em { font-style: normal; font-weight: 500; letter-spacing: 0; opacity: .8; }
+.hl-sec[data-s="needs"] { color: #d9822b; } .hl-sec[data-s="working"] { color: #5b8def; }
+.hl-card { position: relative; margin-bottom: 8px; border-radius: 12px; border: 1px solid var(--line); background: var(--soft); padding: 9px 12px 9px 14px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 6px 14px -8px rgba(0,0,0,.16); transition: background-color .5s, border-color .5s, box-shadow .5s; }
+.hl-card.slim { margin-bottom: 5px; border-radius: 10px; padding-top: 6px; padding-bottom: 6px; box-shadow: none; }
+.hl-card::before { content: ""; position: absolute; left: -26px; top: 14.5px; width: 9px; height: 9px; border-radius: 5px; background: var(--done); transition: background-color .5s, top .3s; }
+.hl-card::after { content: ""; position: absolute; left: -20px; top: 18.25px; width: 20px; height: 1.5px; background: var(--line); transition: top .3s; }
+.hl-card.slim::before { top: 11.5px; } .hl-card.slim::after { top: 15.25px; }
 .hl-card[data-s="needs"] { background: var(--amberbg); border-color: var(--amberline); box-shadow: 0 0 0 3px rgba(240,180,100,.18); } .hl-card[data-s="needs"]::before { background: #e29a3a; }
-.hl-card[data-s="working"] { background: var(--bluebg); border-color: var(--blueline); } .hl-card[data-s="working"]::before { background: var(--blue); }
+.hl-card[data-s="working"] { background: color-mix(in srgb, #5b8def 6%, var(--bg)); border-color: color-mix(in srgb, #5b8def 48%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, #5b8def 14%, transparent), 0 8px 20px -10px color-mix(in srgb, #5b8def 45%, transparent); }
+.hl-card[data-s="working"]::before { background: #5b8def; }
 .hl-card[data-s="ready"]::before { background: var(--violet); } .hl-card[data-s="waiting"]::before { background: #36a7b8; }
-.hl-card[data-s="done"] { opacity: .75; }
-.hl-row { display: flex; align-items: center; gap: 8px; height: 22px; }
-.hl-tile { width: 22px; height: 22px; border-radius: 6px; background: var(--tile); color: var(--tileink); display: grid; place-items: center; flex: none; }
+.hl-card[data-s="done"] { background: transparent; border-color: color-mix(in srgb, var(--line) 70%, transparent); }
+.hl-card[data-s="done"] .hl-title { color: var(--ink2); font-weight: 500; } .hl-card[data-s="done"] .hl-tile { opacity: .7; }
+.hl-row { display: flex; align-items: center; gap: 8px; height: 20px; }
+.hl-tile { width: 20px; height: 20px; border-radius: 6px; background: var(--tile); color: var(--tileink); display: grid; place-items: center; flex: none; }
 .hl-tile svg { width: 12px; height: 12px; }
-.hl-ref { font: 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: var(--mut); background: var(--chip); border-radius: 5px; padding: 1px 6px; }
-.hl-title { font-size: 13.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hl-right { margin-left: auto; flex: none; color: var(--mut); font-size: 12px; }
-.hl-sum { color: var(--mut); font-size: 12.5px; margin: 3px 0 0 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hl-ref { flex: none; display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font: 500 11px/18px ui-monospace, "SF Mono", Menlo, monospace;
+  font-variant-numeric: tabular-nums; letter-spacing: -.1px; color: var(--ink2); background: rgba(127,127,127,.11); box-shadow: inset 0 0 0 .5px rgba(127,127,127,.18); }
+.mock[data-theme="dark"] .hl-ref { background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 .5px rgba(255,255,255,.1); }
+.hl-row .hl-ref { margin-left: -2px; }
+.hl-title { font-size: 13.5px; font-weight: 600; letter-spacing: -.05px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hl-card.slim .hl-title { font-size: 13px; font-weight: 500; }
+.hl-right { margin-left: auto; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mut); font-size: 11px; padding-left: 4px; }
+.hl-sum { color: var(--ink2); opacity: .8; font-size: 12.5px; line-height: 18px; margin: 3px 0 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hl-card.slim .hl-sum { display: none; }
-.hl-pp { margin-left: auto; flex: none; position: relative; width: 112px; height: 20px; border-radius: 10px; overflow: hidden; font-size: 11.5px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; padding: 0 9px; background: rgba(59,123,246,.10); color: var(--blue); }
-.hl-pp i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--p, 0%); background: rgba(59,123,246,.20); }
-.hl-pp span { position: relative; }
+.hl-why { margin: 2px 0 0; font-size: 12px; font-weight: 500; line-height: 16px; color: #13808c; }
+.mock[data-theme="dark"] .hl-why { color: #5fd0dc; }
+.hl-pp { margin-left: auto; flex: none; position: relative; isolation: isolate; width: 112px; height: 20px; border-radius: 10px; overflow: hidden; font-size: 11.5px; font-weight: 500;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 1px 8px; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, #5b8def 10%, transparent); color: #4a7fe6; }
+.mock[data-theme="dark"] .hl-pp { color: #7fa6f2; }
+.hl-pp i { position: absolute; z-index: -1; left: 0; top: 0; bottom: 0; width: var(--p, 0%); background: color-mix(in srgb, currentColor 16%, transparent); }
+.hl-pp span { position: relative; } .hl-pp [data-k="pct"] { font-weight: 600; }
 .hl-pp.needs { background: rgba(232,150,46,.16); color: var(--amber); width: auto; gap: 6px; } .hl-pp.needs i { display: none; }
-.hl-ask { margin: 10px 0 2px 30px; border: 1px solid var(--amberline); border-radius: 10px; padding: 9px 12px 8px; background: rgba(255,255,255,.35); }
+.hl-ask { margin: 10px 0 2px; border: 1px solid var(--amberline); border-radius: 10px; padding: 9px 12px 8px; background: rgba(255,255,255,.35); }
 .mock[data-theme="dark"] .hl-ask { background: rgba(0,0,0,.15); }
 .hl-ask .q { font-size: 13px; color: var(--ink); font-weight: 500; margin-bottom: 7px; }
 .hl-opt { display: flex; gap: 40px; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); margin-bottom: 6px; font-size: 13px; color: var(--ink); transition: background-color .3s, border-color .3s, box-shadow .3s; }
 .hl-opt small { color: var(--mut); font-size: 12px; } .hl-opt.pick { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(59,123,246,.18); background: var(--bluebg); }
 .hl-ask .nn { font-size: 12px; color: var(--mut); text-decoration: underline; }
-.hl-sent { margin: 6px 0 0 30px; font-size: 12px; color: var(--blue); }
+.hl-sent { margin: 6px 0 0; font-size: 12px; color: #4a7fe6; }
 .hl-fade { transition: opacity .6s ease; } .hl-gone { opacity: 0 !important; }
 /* phone */
 .hl-phone { position: absolute; z-index: 2; right: -3%; bottom: 0; width: 23%; max-width: 260px; aspect-ratio: 600 / 1227; filter: drop-shadow(0 30px 40px rgba(20,20,40,.35)); }
@@ -209,15 +228,14 @@
     if (a.s === 'needs') return '<span class="hl-pp needs"><span>● Needs you</span></span>'
     if (a.s === 'working') return `<span class="hl-pp" style="--p:${a.p}%"><i></i><span>Working</span><span data-k="pct">${Math.round(a.p)}%</span></span>`
     if (a.s === 'ready') return `<span class="hl-right">${a.right || ''}</span>`
-    if (a.s === 'waiting') return '<span class="hl-right">Waiting · build slot</span>'
-    return '<span class="hl-right">Done</span>'
+    return ''
   }
   const draw = (a) => {
     const el = a.el
     el.dataset.s = a.s
     el.classList.toggle('slim', a.s === 'ready' || a.s === 'done' || a.s === 'waiting')
     el.innerHTML = `<div class="hl-row"><span class="hl-tile">${a.bug ? BUG : SPARK}</span><span class="hl-ref">#${a.id}</span><span class="hl-title">${a.t}</span>${pill(a)}</div>
-      <div class="hl-sum">${a.sum}</div>${a.ask || ''}${a.sent ? `<div class="hl-sent">Sent: ${a.sent}</div>` : ''}`
+      ${a.s === 'waiting' ? `<div class="hl-why">${a.sum}</div>` : `<div class="hl-sum">${a.sum}</div>`}${a.ask || ''}${a.sent ? `<div class="hl-sent">Sent: ${a.sent}</div>` : ''}`
   }
   const add = (id, t, s, extra = {}) => {
     const a = (agents[id] = { id, t, s, p: 0, sum: '', ...extra })
@@ -236,7 +254,7 @@
     for (const s of ORDER) {
       const inS = list.filter((a) => a.s === s).sort((x, y) => (s === 'done' ? y.at - x.at : x.id - y.id))
       if (!inS.length) continue
-      secs[s].textContent = `${LABEL[s]}  ${inS.length}`
+      secs[s].innerHTML = `${LABEL[s]} <em>${inS.length}</em>`
       frag.push(secs[s], ...inS.map((a) => a.el))
     }
     tree.replaceChildren(...frag)
