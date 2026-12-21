@@ -2152,6 +2152,13 @@ export function Settings({
     total?: number
     totalFreed?: number
     rescue?: { bytes: number; copies: number; at: number } | null
+    kept?: {
+      path: string
+      project: string
+      title: string
+      ticket: number | null
+      reason: 'unsaved' | 'unmerged'
+    }[]
     last: { at: number; bytes: number; items: number; why: string } | null
   }>({ enabled: true, last: null })
   const [diskCleaning, setDiskCleaning] = useState(false)
@@ -2176,6 +2183,8 @@ export function Settings({
     setDiskCleanMsg('')
     const res = await window.cove.diskCleanNow()
     setDiskCleaning(false)
+    // What it kept may have changed (a folder cleaned, a new one with work).
+    void window.cove.diskAutoClean?.().then((d) => d && setDiskClean(d))
     if (res.skipped) setDiskCleanMsg('Nothing to clean right now (or a build is running).')
   }
   const setAccent = useStore((s) => s.setAccent)
@@ -3183,7 +3192,7 @@ export function Settings({
               <GroupLabel>Disk</GroupLabel>
               <Row
                 title="Clean build junk automatically"
-                desc="Clears build caches, old simulator logs and screenshots, agents' test copies of the stores, and the node_modules and build folders of closed agents, when the disk is under 15% free. Never touches your chats, kept screenshots or unmerged work."
+                desc="Clears build caches, old simulator logs and screenshots, agents' test copies of the stores, and the worktree folders of finished agents (Done and idle a day, or closed) once their work is on main, daily and when the disk is under 15% free. Never touches your chats, kept screenshots or unsaved work."
               >
                 <Toggle checked={diskClean.enabled} onChange={toggleDiskClean} />
               </Row>
@@ -3211,6 +3220,28 @@ export function Settings({
                   {diskCleaning ? 'Cleaning…' : 'Clean now'}
                 </button>
               </div>
+              {!!diskClean.kept?.length && (
+                <div className="disk-kept" data-testid="disk-kept">
+                  <div className="disk-kept-head">
+                    {diskClean.kept.length} worktree{diskClean.kept.length === 1 ? '' : 's'} kept:
+                    unsaved work
+                  </div>
+                  <ul className="disk-kept-list">
+                    {diskClean.kept.map((k) => (
+                      <li key={k.path} className="disk-kept-row" title={k.path}>
+                        <span className="disk-kept-title">
+                          {k.ticket != null ? `#${k.ticket} ` : ''}
+                          {k.title}
+                        </span>
+                        <span className="disk-kept-why">
+                          {k.project ? `${k.project} · ` : ''}
+                          {k.reason === 'unsaved' ? 'uncommitted changes' : 'commits not pushed'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <GroupLabel>Busy Mac</GroupLabel>
               <Row
                 title="What Superagent uses"

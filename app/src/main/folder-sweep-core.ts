@@ -2,7 +2,7 @@ import { execFile } from 'child_process'
 import { existsSync, lstatSync, readdirSync, realpathSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { trackChild } from './cleanup-children'
-import { isDirty, rescueSuperagent } from './conductor-cleanup-core'
+import { isDirty, isPushed, rescueSuperagent } from './conductor-cleanup-core'
 import { isShellFolder, metaOf, removeMetaOf, removeShellFolder } from './leftover-folder'
 import { isRepoSet, looseEntries, setMembers } from './repo-set'
 
@@ -15,8 +15,9 @@ import { isRepoSet, looseEntries, setMembers } from './repo-set'
  * and removes:
  * - a copy that holds nothing but links (no .git, no worktree): there is no work in it;
  * - a copy whose every worktree is clean (nothing uncommitted, untracked or unsaved-ignored) and
- *   whose HEAD is on the remote main (`origin/HEAD`, else origin/main or origin/master), through
- *   chat-copy's removeCopy, after a real .superagent in it was moved to the project;
+ *   whose HEAD is on the remote main (`origin/HEAD`, else origin/main or origin/master) or pushed to
+ *   a remote branch, through chat-copy's removeCopy (the branch stays), after a real .superagent in
+ *   it was moved to the project;
  * - a `wt-*.json` whose folder is gone.
  * A folder with uncommitted changes or commits not on the remote main is kept and reported, never
  * removed. So is anything young (MIN_AGE_MS: a copy is cut a moment before its chat records it),
@@ -35,7 +36,11 @@ export interface SweepDeps {
   /** Working folders of every process (null: could not look, and the run does nothing). */
   cwdsInUse: () => Promise<string[] | null>
   /** chat-copy's guarded removal of a worktree or copy, with its branch. */
-  removeCopy: (projectPath: string, wtPath: string) => Promise<boolean>
+  removeCopy: (
+    projectPath: string,
+    wtPath: string,
+    opts?: { keepBranch?: boolean }
+  ) => Promise<boolean>
   /** Remove worktrees too, not only folders of links (off when the person turned cleanup off). */
   worktrees: boolean
   /** The cleanup's own e2e: only paths that pass are looked at. */
@@ -54,6 +59,8 @@ export interface SweepResult {
   worktrees: { path: string; branch: string | null }[]
   /** Lone `.json` files removed. */
   metas: number
+  /** Entries `git worktree prune` dropped (their folder was already gone). */
+  pruned: number
   /** Left in place: work nobody has landed. */
   kept: { path: string; branch: string | null; reason: SweepKeptReason }[]
 }
@@ -139,6 +146,49 @@ function isWorktree(path: string): boolean {
   }
 }
 
+/** The project's repos: the folder itself, or (a folder of several) each child with a `.git`. */
+export function reposOf(projectPath: string): string[] {
+  if (existsSync(join(projectPath, '.git'))) return [projectPath]
+  try {
+    return readdirSync(projectPath, { withFileTypes: true })
+      .filter(
+        (e) =>
+          e.isDirectory() &&
+          !e.name.startsWith('.') &&
+          existsSync(join(projectPath, e.name, '.git'))
+      )
+      .map((e) => join(projectPath, e.name))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * `git worktree prune` in every repo of the project: drops git's records of worktrees whose folder is
+ * gone (removed by hand, by an agent, by an older cleanup). Never a folder, a branch or a commit.
+ * Returns how many records went.
+ */
+export async function pruneRepos(
+  projectPath: string,
+  log?: (line: string) => void
+): Promise<number> {
+  let n = 0
+  for (const repo of reposOf(projectPath)) {
+    // git says what it pruned on stderr only: count the records before and after.
+    const count = async (): Promise<number | null> => {
+      const r = await git(repo, ['worktree', 'list', '--porcelain'])
+      return r.code === 0 ? r.out.split('\n').filter((l) => l.startsWith('worktree ')).length : null
+    }
+    const before = await count()
+    if (before == null) continue
+    if ((await git(repo, ['worktree', 'prune'])).code !== 0) continue
+    const gone = before - ((await count()) ?? before)
+    if (gone > 0) log?.(`sweep: pruned ${gone} stale worktree record(s) in ${repo}`)
+    n += Math.max(0, gone)
+  }
+  return n
+}
+
 /** Sweep one project's `.worktrees`. */
 export async function sweepProject(
   workspaceId: string,
@@ -152,15 +202,17 @@ export async function sweepProject(
     shells: [],
     worktrees: [],
     metas: 0,
+    pruned: 0,
     kept: []
   }
+  const allow = (p: string): boolean => !deps.allowPath || deps.allowPath(p)
+  if (allow(projectPath)) out.pruned = await pruneRepos(projectPath, deps.log)
   const holder = join(projectPath, '.worktrees')
   try {
     if (!lstatSync(holder).isDirectory()) return out
   } catch {
     return out
   }
-  const allow = (p: string): boolean => !deps.allowPath || deps.allowPath(p)
   if (!allow(projectPath)) return out
   const log = deps.log ?? (() => undefined)
   const names = readdirSync(holder)
@@ -241,8 +293,10 @@ export async function sweepProject(
         break
       }
       const merged = await onRemoteMain(m)
-      if (merged === null) reason ??= 'unknown'
-      else if (!merged) reason = 'unmerged'
+      // Not on main but pushed to its branch: the branch stays, so nothing is lost either.
+      const safe = merged === false ? await isPushed(m) : merged
+      if (safe === null) reason ??= 'unknown'
+      else if (!safe) reason = 'unmerged'
     }
     if (reason === 'unknown') {
       log(`sweep: left ${path}: git could not say (no remote main?)`)
@@ -258,7 +312,8 @@ export async function sweepProject(
       log(`sweep: left ${path}: could not move its .superagent`)
       continue
     }
-    const ok = await deps.removeCopy(projectPath, path)
+    // The branch stays: its commits are on main, and nothing of it is deleted unasked.
+    const ok = await deps.removeCopy(projectPath, path, { keepBranch: true })
     if (ok && !existsSync(path)) {
       out.worktrees.push({ path, branch })
       log(

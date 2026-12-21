@@ -850,7 +850,11 @@ export function unlinkLinksIn(dir: string, depth = 2): void {
   }
 }
 
-export function removeWorktree(projectPath: string, wtPath: string): Promise<boolean> {
+export function removeWorktree(
+  projectPath: string,
+  wtPath: string,
+  opts: { keepBranch?: boolean } = {}
+): Promise<boolean> {
   return new Promise((resolve) => {
     // The branch has to go with the folder. Removing only the worktree left the
     // branch behind for ever — "throw away" says everything it did is deleted,
@@ -871,7 +875,8 @@ export function removeWorktree(projectPath: string, wtPath: string): Promise<boo
           }
         // Never the main line: a second checkout of `main` going must not
         // take the branch `main` with it.
-        if (err || !branch || branch === 'HEAD' || isHomeBranch(branch)) return resolve(!err)
+        if (err || opts.keepBranch || !branch || branch === 'HEAD' || isHomeBranch(branch))
+          return resolve(!err)
         // Best effort: a branch that is merged, or shared with another worktree,
         // may refuse — the folder is already gone either way.
         execFile('git', ['branch', '-D', branch], { cwd: projectPath }, () => resolve(true))

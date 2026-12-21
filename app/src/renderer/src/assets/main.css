@@ -15343,6 +15343,40 @@ html:not(.platform-win):not(.platform-linux)
   flex: none;
 }
 
+/* Worktrees the auto clean left because they hold work, under the Clean now line. */
+.disk-kept {
+  margin: -6px 2px 16px;
+  font-size: 12px;
+}
+.disk-kept-head {
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+.disk-kept-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 168px;
+  overflow-y: auto;
+}
+.disk-kept-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.disk-kept-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary, inherit);
+}
+.disk-kept-why {
+  flex: none;
+  color: var(--text-tertiary, var(--text-secondary));
+}
+
 /* Why a setting could not be changed, under its row. */
 .settings-row-error {
   margin: 6px 2px 0;

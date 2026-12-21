@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { app, ipcMain, powerMonitor } from 'electron'
-import { appendFileSync, mkdirSync, realpathSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, realpathSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
@@ -71,6 +71,7 @@ import {
   type RefuseReason
 } from '../shared/conductor-cleanup'
 import { worktreeRest } from '../shared/worktree-path'
+import { reapOrphanStubs } from './stub-reaper'
 
 /**
  * Cleaning up old finished Conductor agents (2.1.3): the wiring. The rules are in
@@ -286,8 +287,20 @@ function measuredSize(path: string): Promise<number> {
   return next
 }
 
-/** Working folders of every process (one lsof for the whole run). null when it could not look. */
-const cwdsInUse = (): Promise<string[] | null> =>
+/**
+ * Working folders of every process (one lsof for the whole run). null when it could not look. First
+ * ends stub agents orphaned by test runs (`stub-reaper.ts`): they sit in real worktrees for days and
+ * would keep every one of them "in use".
+ */
+const cwdsInUse = async (): Promise<string[] | null> => {
+  if (mode() === 'on') {
+    const n = await reapOrphanStubs(logLine).catch(() => 0)
+    if (n) await new Promise((r) => setTimeout(r, 1000))
+  }
+  return lsofCwds()
+}
+
+const lsofCwds = (): Promise<string[] | null> =>
   new Promise((resolve) => {
     const child = execFile(
       'lsof',
@@ -314,15 +327,17 @@ function realDeps(measure: boolean): Deps {
     cwdsInUse,
     sizeOf: measure ? measuredSize : async (p) => cachedSize(p) ?? 0,
     allowPath,
-    removeCopy: async (project, wt) => {
+    removeCopy: async (project, wt, opts) => {
       // The last line of defence: a test instance never removes, a sandbox only its temp folders.
       if (off() || (allowPath && !(allowPath(wt) && allowPath(project)))) {
         logLine(`REFUSED remove ${wt} (project ${project}): not allowed in this mode`)
         return false
       }
       const { removeCopy } = await import('./chat-copy')
-      const ok = await removeCopy(project, wt)
-      logLine(`${ok ? 'removed' : 'remove failed'} ${wt} (project ${project})`)
+      const ok = await removeCopy(project, wt, opts)
+      logLine(
+        `${ok ? 'removed' : 'remove failed'} ${wt} (project ${project})${opts?.keepBranch ? ', branch kept' : ''}`
+      )
       if (ok) sizes.delete(wt)
       return ok
     },
@@ -331,10 +346,17 @@ function realDeps(measure: boolean): Deps {
     // A closed agent's folder that still holds work: committed to a rescue branch, settings copied,
     // before the folder goes with the agent (never in a test instance, never outside a sandbox).
     rescue: async (c) => {
-      if (off() || !c.cwd || (allowPath && !(allowPath(c.cwd) && allowPath(c.projectPath)))) return false
+      if (off() || !c.cwd || (allowPath && !(allowPath(c.cwd) && allowPath(c.projectPath))))
+        return false
       const { settleForClose } = await import('./close-guard-core')
       const r = await settleForClose(
-        { cwd: c.cwd, projectPath: c.projectPath, title: c.title, ticket: c.ticket, reviewer: false },
+        {
+          cwd: c.cwd,
+          projectPath: c.projectPath,
+          title: c.title,
+          ticket: c.ticket,
+          reviewer: false
+        },
         { write: true }
       ).catch(() => null)
       logLine(`rescue before delete ${c.cwd}: ${r?.verdict ?? 'error'} ${r?.words ?? ''}`)
@@ -724,13 +746,14 @@ function queueFolderLine(r: FolderRunResult, workspaceId: string): void {
 
 /** One pass of the fast layer. `only`/`manual`: Clean up now, all finished agents, no grace. */
 export async function runFolderCleanup(
-  opts: { only?: string[]; manual?: boolean } = {}
+  opts: { only?: string[]; manual?: boolean; lowDisk?: boolean } = {}
 ): Promise<FolderRunResult | null> {
   const grace = opts.manual ? null : folderGraceMs(folderChoice())
   if (!opts.manual && grace == null) return null
   if (folderBusy || off()) return null
-  // A scheduled or poked run waits while the Mac is busy; the person's Clean up now does not.
-  if (!opts.manual && macBusy()) return null
+  // A scheduled or poked run waits while the Mac is busy; the person's Clean up now does not, and
+  // neither does the disk sweep when the disk is low (agents build all day: it would never run).
+  if (!opts.manual && !opts.lowDisk && macBusy()) return null
   folderBusy = true
   try {
     const r = await applyFolderCleanup(
@@ -895,7 +918,7 @@ export async function runFolderSweep(
       const sig = keptSig(r)
       const line = sweepLine(r, sig !== (kept[r.workspaceId] ?? ''))
       kept[r.workspaceId] = sig
-      if (r.shells.length || r.worktrees.length || r.metas) touched.push(r.workspaceId)
+      if (r.shells.length || r.worktrees.length || r.metas || r.pruned) touched.push(r.workspaceId)
       if (!line) continue
       logLine(`sweep: ${r.projectPath}: ${line}`)
       sayInMain(r.workspaceId, line)
@@ -906,6 +929,89 @@ export async function runFolderSweep(
   } finally {
     sweepBusy = false
   }
+}
+
+// --- The disk sweep's worktree pass ------------------------------------------------------------
+
+/** A worktree the cleanup left on disk because it holds work: Settings → Advanced lists them. */
+export interface KeptWorktree {
+  path: string
+  project: string
+  /** The agent's title, or the folder's name when no agent uses it any more. */
+  title: string
+  ticket: number | null
+  reason: 'unsaved' | 'unmerged'
+}
+
+/**
+ * The disk sweep's (daily, low disk, Clean now) pass over every project's worktrees: finished agents'
+ * folders that are safe (`runFolderCleanup`), folders no agent uses (`runFolderSweep`, with `git
+ * worktree prune`). On low disk it does not wait for a calm Mac. Off with folder cleanup Off.
+ */
+export async function worktreeSweep(lowDisk: boolean): Promise<{ folders: number } | null> {
+  if (off() || folderGraceMs(folderChoice()) == null) return null
+  const a = await runFolderCleanup({ lowDisk }).catch(() => null)
+  const b = await runFolderSweep({ force: true }).catch(() => null)
+  const folders = (a?.cleaned.length ?? 0) + (b ?? []).reduce((n, r) => n + r.worktrees.length, 0)
+  const pruned = (b ?? []).reduce((n, r) => n + r.pruned, 0)
+  logLine(
+    `disk sweep (${lowDisk ? 'low disk' : 'scheduled'}): removed ${folders} worktree folder(s), pruned ${pruned} record(s), kept ${keptWorktrees().length} with work`
+  )
+  return { folders }
+}
+
+/** What the cleanup keeps because it holds work, from the last runs: agents' folders and loose ones. */
+export function keptWorktrees(): KeptWorktree[] {
+  // Read only (records and existsSync), so a test copy of real data shows its list too.
+  const out: KeptWorktree[] = []
+  const db = getDb()
+  const seen = new Set<string>()
+  for (const [chatId, reason] of Object.entries(read().folderKept)) {
+    if (reason !== 'dirty' && reason !== 'unmerged') continue
+    const r = db
+      .prepare(
+        `SELECT c.title, c.ticketNumber, c.cwd, w.name FROM chats c JOIN workspaces w ON w.id = c.workspaceId
+         WHERE c.id = ?`
+      )
+      .get(chatId) as
+      | { title: string | null; ticketNumber: number | null; cwd: string | null; name: string }
+      | undefined
+    if (!r?.cwd || seen.has(r.cwd) || busyProbe(chatId) || !existsSync(r.cwd)) continue
+    seen.add(r.cwd)
+    out.push({
+      path: r.cwd,
+      project: r.name,
+      title: r.title || r.cwd.split('/').pop() || r.cwd,
+      ticket: r.ticketNumber,
+      reason: reason === 'dirty' ? 'unsaved' : 'unmerged'
+    })
+  }
+  let sigs: Record<string, string> = {}
+  try {
+    sigs = JSON.parse(kvGet(SWEEP_KEPT_KEY) ?? '{}') as Record<string, string>
+  } catch {
+    sigs = {}
+  }
+  for (const [workspaceId, sig] of Object.entries(sigs)) {
+    const project = getWorkspace(workspaceId)?.name ?? ''
+    for (const part of sig.split('|').filter(Boolean)) {
+      const at = part.lastIndexOf(':')
+      const path = part.slice(0, at)
+      const reason = part.slice(at + 1)
+      // A dot folder in .worktrees (.superagent) is not a worktree.
+      if (seen.has(path) || (path.split('/').pop() ?? '').startsWith('.') || !existsSync(path))
+        continue
+      seen.add(path)
+      out.push({
+        path,
+        project,
+        title: path.split('/').pop() ?? path,
+        ticket: null,
+        reason: reason === 'unsaved' ? 'unsaved' : 'unmerged'
+      })
+    }
+  }
+  return out
 }
 
 // --- Start ------------------------------------------------------------------------------------

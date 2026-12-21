@@ -1293,6 +1293,14 @@ export interface CoveApi {
     totalFreed: number
     /** Size of every project's `.superagent/from-agents`, measured at the last sweep. */
     rescue: { bytes: number; copies: number; at: number } | null
+    /** Worktrees the cleanup left because they hold work (uncommitted, or commits not on main). */
+    kept?: {
+      path: string
+      project: string
+      title: string
+      ticket: number | null
+      reason: 'unsaved' | 'unmerged'
+    }[]
     last: { at: number; bytes: number; items: number; why: string } | null
   }>
   setDiskAutoClean: (on: boolean) => Promise<boolean>

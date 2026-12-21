@@ -160,6 +160,25 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     kvSet(LEFT_KEY, String(now))
     if (why === 'leftovers') return finish(why, now, bytes, items)
 
+    // Whole worktree folders: finished agents' (Done idle a day, or closed) and those no agent uses,
+    // only when clean with their commits on main; git's stale records pruned. Freed is read off the
+    // disk, like everything else here.
+    {
+      const before = await freeBytes()
+      const { worktreeSweep } = await import('./conductor-cleanup')
+      const r = await worktreeSweep(why === 'low-disk').catch(() => null)
+      if (r?.folders) {
+        const after = await freeBytes()
+        if (Number.isFinite(before) && Number.isFinite(after)) bytes += Math.max(0, after - before)
+        items += r.folders
+        logWorktrees(
+          r.folders,
+          Number.isFinite(before) && Number.isFinite(after) ? Math.max(0, after - before) : 0,
+          why
+        )
+      }
+    }
+
     // Under 20 GB free agents are minutes from ENOSPC: any DerivedData idle 20 minutes goes.
     const mode: SweepMode = { aggressive, critical: diskCritical((await diskNow()).free) }
     const home = os.homedir()
@@ -252,6 +271,13 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
   } finally {
     running = false
   }
+}
+
+/** One line in Superagent's log: how many worktree folders went and what that freed. */
+function logWorktrees(folders: number, freed: number, why: SweepNote['why']): void {
+  console.log(
+    `[disk-sweep] ${why}: removed ${folders} worktree folder${folders === 1 ? '' : 's'}, freed ${(freed / 1024 ** 3).toFixed(1)} GB`
+  )
 }
 
 function finish(
@@ -484,6 +510,14 @@ function refreshRescueSize(): void {
   void measureRescue(dirs, Date.now()).finally(() => (measuring = false))
 }
 
+async function keptList(): Promise<import('./conductor-cleanup').KeptWorktree[]> {
+  try {
+    return (await import('./conductor-cleanup')).keptWorktrees()
+  } catch {
+    return []
+  }
+}
+
 async function tick(): Promise<void> {
   if (!autoCleanEnabled()) return
   const d = await diskNow()
@@ -508,6 +542,7 @@ export function registerDiskSweepIpc(): void {
       ...(await diskNow()),
       totalFreed: Number(kvGet(TOTAL_KEY) ?? 0),
       rescue: rescueSize(),
+      kept: await keptList(),
       last: ((): SweepNote | null => {
         try {
           return JSON.parse(kvGet(NOTE_KEY) ?? 'null')

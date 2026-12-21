@@ -224,16 +224,38 @@ export function normalizeFolderChoice(raw: unknown): FolderChoice {
 export const folderGraceMs = (c: FolderChoice): number | null => FOLDER_MS[c]
 
 /**
+ * A Done agent that is still open keeps its warm folder for a while (dependencies linked, caches
+ * built, DerivedData warm): a follow-up goes to the same agent and would otherwise start in a fresh,
+ * cold copy that recompiles everything (an iOS agent's first xcodebuild ran ~18 swift-frontends,
+ * 2026-12-01). But not for ever: 2026-12-22 the disk filled up with ~80 GB of clean worktrees of
+ * Done agents nobody went back to ("Superagent should have automatic worktree clean"). So a Done
+ * agent's folder goes once it has been idle DONE_IDLE_MS, or DONE_SEEN_IDLE_MS when the person has
+ * looked at it since it finished. Only a clean folder whose commits are on main goes (the strict
+ * `judgeWorktree`); anything else stays and is listed as kept.
+ */
+export const DONE_IDLE_MS = DAY_MS
+export const DONE_SEEN_IDLE_MS = 6 * 3_600_000
+
+/**
  * Which finished agents the fast layer takes a folder from. A CLOSED agent's, once due. A Done agent
- * that is still open keeps its warm folder (dependencies linked, caches built, DerivedData warm): a
- * follow-up goes to the same agent and would otherwise start in a fresh, cold copy that recompiles
- * everything (an iOS agent's first xcodebuild ran ~18 swift-frontends, 2026-12-01). Only the
- * person's own "Clean up now" (`manual`) takes a Done agent's folder; the slow layer and closing
- * the agent still clean it up. A kept folder is brought up to date before its next message
+ * that is still open: the person's own "Clean up now" (`manual`) at once, a scheduled run once it has
+ * idled long enough (`doneIdleEnough`). A kept folder is brought up to date before its next message
  * (`fastForwardDecision`).
  */
-export function folderTakes(state: 'closed' | 'done', manual: boolean): boolean {
-  return state === 'closed' || manual
+export function folderTakes(
+  state: 'closed' | 'done',
+  manual: boolean,
+  idle?: { updatedAt: number; seenAt: number | null; now: number }
+): boolean {
+  if (state === 'closed' || manual) return true
+  return !!idle && doneIdleEnough(idle)
+}
+
+/** A Done (open) agent has been left alone long enough for its folder to go. */
+export function doneIdleEnough(i: { updatedAt: number; seenAt: number | null; now: number }): boolean {
+  const idle = i.now - i.updatedAt
+  const seen = i.seenAt != null && i.seenAt >= i.updatedAt
+  return idle >= (seen ? DONE_SEEN_IDLE_MS : DONE_IDLE_MS)
 }
 
 /**

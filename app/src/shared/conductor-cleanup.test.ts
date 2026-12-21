@@ -4,6 +4,9 @@ import {
   DONE_FLOOR_MS,
   fastForwardDecision,
   folderTakes,
+  doneIdleEnough,
+  DONE_IDLE_MS,
+  DONE_SEEN_IDLE_MS,
   clockStart,
   folderDue,
   folderGraceMs,
@@ -229,10 +232,26 @@ describe('the fast layer (a finished agent folder)', () => {
     expect(folderDue(done, 0, now)).toBe(false)
     expect(folderDue({ ...done, updatedAt: now - DONE_FLOOR_MS }, 0, now)).toBe(true)
   })
-  it('takes closed agents; an open Done agent keeps its warm folder unless the person cleans up now', () => {
+  it('takes closed agents; an open Done agent keeps its warm folder for a day (6 h once seen)', () => {
     expect(folderTakes('closed', false)).toBe(true)
     expect(folderTakes('done', false)).toBe(false)
     expect(folderTakes('done', true)).toBe(true)
+    const now = 10 * DAY_MS
+    const h = 3_600_000
+    expect(folderTakes('done', false, { updatedAt: now - 23 * h, seenAt: null, now })).toBe(false)
+    expect(folderTakes('done', false, { updatedAt: now - DONE_IDLE_MS, seenAt: null, now })).toBe(
+      true
+    )
+    // Seen after it finished: 6 hours.
+    expect(folderTakes('done', false, { updatedAt: now - 7 * h, seenAt: now - 6 * h, now })).toBe(
+      true
+    )
+    expect(folderTakes('done', false, { updatedAt: now - 5 * h, seenAt: now - h, now })).toBe(false)
+    // Seen only BEFORE it finished does not count.
+    expect(folderTakes('done', false, { updatedAt: now - 7 * h, seenAt: now - 8 * h, now })).toBe(
+      false
+    )
+    expect(doneIdleEnough({ updatedAt: now - DONE_SEEN_IDLE_MS, seenAt: now, now })).toBe(true)
   })
   it('fast-forwards a kept folder only when clean, on a branch and fully in main', () => {
     const ok = { dirty: false, onBranch: true, headInMain: true, current: false }

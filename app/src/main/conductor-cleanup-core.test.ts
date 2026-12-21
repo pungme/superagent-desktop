@@ -61,14 +61,20 @@ const deps = (): Deps => ({
   isRunning: (id) => running.has(id),
   cwdsInUse: async () => busyCwds,
   sizeOf: async () => 1024 * 1024,
-  removeCopy: async (p, w) => {
+  removeCopy: async (p, w, o) => {
     removed.push(w)
-    return removeCopy(p, w)
+    return removeCopy(p, w, o)
   },
   rescue: async (c) =>
     (
       await settleForClose(
-        { cwd: c.cwd, projectPath: c.projectPath, title: c.title, ticket: c.ticket, reviewer: false },
+        {
+          cwd: c.cwd,
+          projectPath: c.projectPath,
+          title: c.title,
+          ticket: c.ticket,
+          reviewer: false
+        },
         { write: true }
       )
     ).verdict === 'close',
@@ -139,7 +145,8 @@ beforeEach(() => {
     CREATE TABLE workspaces (id TEXT PRIMARY KEY, name TEXT, path TEXT, conductorChatId TEXT);
     CREATE TABLE chats (id TEXT PRIMARY KEY, workspaceId TEXT, title TEXT, updatedAt INTEGER,
       incognito INTEGER DEFAULT 0, conductorParentId TEXT, ticketNumber INTEGER,
-      conductorClosedAt INTEGER, conductorSummary TEXT, cwd TEXT, pinned INTEGER DEFAULT 0);
+      conductorClosedAt INTEGER, conductorSummary TEXT, cwd TEXT, pinned INTEGER DEFAULT 0,
+      conductorSeenAt INTEGER);
   `)
   db.prepare("INSERT INTO workspaces VALUES ('w1', 'Proj', ?, 'main')").run(proj)
   db.prepare(
@@ -215,7 +222,9 @@ describe('a closed agent is ALWAYS removed at the end of its countdown (2026-12-
     expect(r.kept).toEqual([])
     expect(existsSync(wt)).toBe(false)
     expect(deleted).toEqual([id])
-    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    const rescue = branches()
+      .split('\n')
+      .find((b) => b.startsWith('rescue/'))!
     expect(git(proj, 'show', `${rescue}:wip.txt`)).toBe('not committed')
   })
 
@@ -224,7 +233,9 @@ describe('a closed agent is ALWAYS removed at the end of its countdown (2026-12-
     const id = agent(wt)
     writeFileSync(join(wt, 'a.txt'), 'changed')
     expect((await run()).removed.map((x) => x.chatId)).toEqual([id])
-    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    const rescue = branches()
+      .split('\n')
+      .find((b) => b.startsWith('rescue/'))!
     expect(git(proj, 'show', `${rescue}:a.txt`)).toBe('changed')
   })
 
@@ -235,7 +246,9 @@ describe('a closed agent is ALWAYS removed at the end of its countdown (2026-12-
     expect(r.removed.map((x) => x.chatId)).toEqual([id])
     expect(r.kept).toEqual([])
     expect(existsSync(wt)).toBe(false)
-    const rescue = branches().split('\n').find((b) => b.startsWith('rescue/'))!
+    const rescue = branches()
+      .split('\n')
+      .find((b) => b.startsWith('rescue/'))!
     expect(git(proj, 'show', `${rescue}:ahead.txt`)).toBe('ahead')
   })
 
@@ -342,7 +355,9 @@ describe('what waits without being shown as kept', () => {
     writeFileSync(join(wt, 'surprise.txt'), 'written after the preview')
     const r = await run(30, [id])
     expect(r.removed.map((x) => x.chatId)).toEqual([id])
-    const rescue = git(proj, 'branch', '--format=%(refname:short)').split('\n').find((b) => b.startsWith('rescue/'))!
+    const rescue = git(proj, 'branch', '--format=%(refname:short)')
+      .split('\n')
+      .find((b) => b.startsWith('rescue/'))!
     expect(git(proj, 'show', `${rescue}:surprise.txt`)).toBe('written after the preview')
   })
 })
@@ -383,7 +398,9 @@ describe('a repo set (a folder of repos)', () => {
     expect(r.removed.map((x) => x.chatId)).toEqual([id])
     expect(r.kept).toEqual([])
     expect(existsSync(wt)).toBe(false)
-    const rescue = git(repo, 'branch', '--format=%(refname:short)').split('\n').find((b) => b.startsWith('rescue/'))
+    const rescue = git(repo, 'branch', '--format=%(refname:short)')
+      .split('\n')
+      .find((b) => b.startsWith('rescue/'))
     expect(rescue).toBeTruthy()
   })
 })
@@ -483,9 +500,9 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     expect(recall(db, 'w1', { kind: 'history' })[0].text).toContain('Folder cleaned up')
   })
 
-  it('an open Done agent keeps its warm folder on a scheduled run; Clean up now takes it', async () => {
+  it('an open Done agent keeps its warm folder on a scheduled run for a day; Clean up now takes it', async () => {
     const wt = worktree('done-idle')
-    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 1 })
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 0.5 })
     expect((await folders(30 * 60_000)).cleaned).toEqual([])
     expect((await folders(0)).cleaned).toEqual([])
     expect(existsSync(wt)).toBe(true)
@@ -495,11 +512,80 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
 
   it('a Done agent loses its folder once it is closed (and the grace has passed)', async () => {
     const wt = worktree('done-then-closed')
-    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 1 })
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 0.5 })
     expect((await folders(0)).cleaned).toEqual([])
     db.prepare('UPDATE chats SET conductorClosedAt = ? WHERE id = ?').run(NOW - 31 * 60_000, id)
     expect((await folders(30 * 60_000)).cleaned.map((c) => c.chatId)).toEqual([id])
     expect(existsSync(wt)).toBe(false)
+  })
+
+  // 2026-12-22: ~80 GB of clean worktrees of Done agents nobody went back to filled the disk.
+  it('a Done agent idle a day loses its clean, merged folder; its branch stays and it can be reopened', async () => {
+    const wt = worktree('done-day', true)
+    git(proj, 'merge', '-q', '--ff-only', 'done-day')
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 1 })
+    const r = await folders(30 * 60_000)
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
+    // Nothing of the branch is deleted, and git has no record of the folder left.
+    expect(git(proj, 'branch', '--list', 'done-day').trim()).toContain('done-day')
+    expect(git(proj, 'worktree', 'list')).not.toContain('done-day')
+    // The agent stays and its next message cuts a fresh folder (detached marks it).
+    expect(cwdOf(id)).toBeNull()
+    expect(detached).toEqual([id])
+    expect(deleted).toEqual([])
+  })
+
+  it('a Done agent the person has seen goes after 6 hours idle, an unseen one waits the day', async () => {
+    const seenWt = worktree('done-seen')
+    const unseenWt = worktree('done-unseen')
+    const seen = agent(seenWt, { closedDaysAgo: null, idleDaysAgo: 7 / 24 })
+    agent(unseenWt, { closedDaysAgo: null, idleDaysAgo: 7 / 24 })
+    db.prepare('UPDATE chats SET conductorSeenAt = ? WHERE id = ?').run(NOW - 60_000, seen)
+    const r = await folders(30 * 60_000)
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([seen])
+    expect(existsSync(seenWt)).toBe(false)
+    expect(existsSync(unseenWt)).toBe(true)
+  })
+
+  it('a Done agent with uncommitted changes or commits not on main keeps its folder, untouched', async () => {
+    const dirtyWt = worktree('done-dirty')
+    writeFileSync(join(dirtyWt, 'a.txt'), 'edited')
+    const aheadWt = worktree('done-ahead', true)
+    const dirty = agent(dirtyWt, { closedDaysAgo: null, idleDaysAgo: 3 })
+    const ahead = agent(aheadWt, { closedDaysAgo: null, idleDaysAgo: 3 })
+    const r = await folders(30 * 60_000)
+    expect(r.cleaned).toEqual([])
+    expect(r.kept.map((k) => [k.chatId, k.reason]).sort()).toEqual(
+      [
+        [dirty, 'dirty'],
+        [ahead, 'unmerged']
+      ].sort()
+    )
+    expect(readFileSync(join(dirtyWt, 'a.txt'), 'utf8')).toBe('edited')
+    expect(existsSync(aheadWt)).toBe(true)
+    expect(git(proj, 'branch', '--format=%(refname:short)')).not.toContain('rescue/')
+  })
+
+  it('a Done agent whose commits are pushed to its branch (not on main) loses its folder; the branch stays', async () => {
+    const origin = join(root, 'origin.git')
+    execFileSync('git', ['init', '-q', '--bare', origin])
+    git(proj, 'remote', 'add', 'origin', origin)
+    const wt = worktree('done-pushed', true)
+    git(wt, 'push', '-q', 'origin', 'HEAD:done-pushed')
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 2 })
+    const r = await folders(30 * 60_000)
+    expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
+    expect(existsSync(wt)).toBe(false)
+    expect(git(proj, 'log', '-1', '--format=%s', 'done-pushed').trim()).toBe('done-pushed')
+  })
+
+  it('a Done agent that runs again keeps its folder whatever its age', async () => {
+    const wt = worktree('done-running')
+    const id = agent(wt, { closedDaysAgo: null, idleDaysAgo: 3 })
+    running.add(id)
+    expect((await folders(30 * 60_000)).cleaned).toEqual([])
+    expect(existsSync(wt)).toBe(true)
   })
 
   it('waits for the grace', async () => {
@@ -518,7 +604,9 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
   })
 
   const rescueBranch = (): string | undefined =>
-    git(proj, 'branch', '--format=%(refname:short)').split('\n').find((x) => x.startsWith('rescue/'))
+    git(proj, 'branch', '--format=%(refname:short)')
+      .split('\n')
+      .find((x) => x.startsWith('rescue/'))
 
   // 2026-12-09: a closed agent's folder always goes; what it holds is saved first.
   it('uncommitted changes of a closed agent are saved to a rescue branch, then the folder goes', async () => {
@@ -541,7 +629,9 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     const r = await folders()
     expect(r.cleaned.map((c) => c.chatId)).toEqual([id])
     expect(existsSync(wt)).toBe(false)
-    expect(readFileSync(join(proj, '.superagent', 'from-agents', 'env-unsaved', '.env'), 'utf8')).toBe('SECRET=1')
+    expect(
+      readFileSync(join(proj, '.superagent', 'from-agents', 'env-unsaved', '.env'), 'utf8')
+    ).toBe('SECRET=1')
   })
 
   it('commits not in main stay on a rescue branch; the folder goes', async () => {
@@ -567,7 +657,9 @@ describe('the fast layer: a finished agent loses its folder, keeps everything el
     const r = await folders()
     expect(r.cleaned.map((c) => c.chatId).sort()).toEqual([a, b].sort())
     expect(r.kept).toEqual([])
-    expect(readFileSync(join(proj, '.superagent', 'from-agents', 'mine-unsaved', 'local.txt'), 'utf8')).toBe('something of mine')
+    expect(
+      readFileSync(join(proj, '.superagent', 'from-agents', 'mine-unsaved', 'local.txt'), 'utf8')
+    ).toBe('something of mine')
   })
 
   it('a commit landed by a rebase/cherry-pick counts as merged', async () => {

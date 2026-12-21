@@ -79,7 +79,12 @@ export interface Deps {
   cwdsInUse: () => Promise<string[] | null>
   /** Bytes a folder takes. */
   sizeOf: (path: string) => Promise<number>
-  removeCopy: (projectPath: string, wtPath: string) => Promise<boolean>
+  /** `keepBranch`: only the folder goes (`git worktree remove`), the branch and its commits stay. */
+  removeCopy: (
+    projectPath: string,
+    wtPath: string,
+    opts?: { keepBranch?: boolean }
+  ) => Promise<boolean>
   deleteChat: (chatId: string) => void
   /** After a folder went: forget what is cached about it. */
   forgetGit?: (cwd: string) => void
@@ -333,7 +338,8 @@ export async function isMerged(wt: string): Promise<boolean | null> {
   const bases = new Set<string>()
   const rec = await recordedBase(wt)
   if (rec) bases.add(rec)
-  for (const b of ['main', 'master', 'origin/main', 'origin/master', 'origin/development']) bases.add(b)
+  for (const b of ['main', 'master', 'origin/main', 'origin/master', 'origin/development'])
+    bases.add(b)
   let known = false
   for (const b of bases) {
     if ((await git(wt, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) continue
@@ -347,6 +353,16 @@ export async function isMerged(wt: string): Promise<boolean | null> {
     if (ch.code === 0 && lines.length > 0 && lines.every((l) => l.startsWith('-'))) return true
   }
   return known ? false : null
+}
+
+/**
+ * Is every commit of HEAD on some remote (pushed to its branch, or landed)? true / false, null when git
+ * failed. With the branch kept, a folder whose work is pushed loses nothing when it goes.
+ */
+export async function isPushed(wt: string): Promise<boolean | null> {
+  const r = await git(wt, ['log', '-1', '--format=%H', 'HEAD', '--not', '--remotes'])
+  if (r.code !== 0) return null
+  return r.out.trim() === ''
 }
 
 /** Is a folder (or anything in it) the working folder of a process? */
@@ -543,7 +559,8 @@ function stayingCwds(db: Db, goingIds: Set<string>): Set<string> {
 async function judge(
   db: Db,
   list: Candidate[],
-  deps: Deps
+  deps: Deps,
+  folderLayer = false
 ): Promise<{ c: Candidate; verdict: Verdict }[]> {
   if (!list.length) return []
   // Sandbox: anything outside it is refused here, before lsof, git or a size.
@@ -566,6 +583,18 @@ async function judge(
     // (Its folder already went in the fast layer, which only removes merged work: that is known.)
     if (c.state === 'done' && verdict.safe && !verdict.remove && !deps.wasCleaned?.(c.chatId))
       verdict = { safe: false, reason: 'unknown' }
+    // The fast layer keeps a Done agent's branch, so work that is pushed (not yet on main) is safe too.
+    if (
+      folderLayer &&
+      c.state === 'done' &&
+      !verdict.safe &&
+      verdict.reason === 'unmerged' &&
+      c.cwd
+    ) {
+      const repos = isRepoSet(c.cwd) ? setMembers(c.cwd).map((m) => m.path) : [c.cwd]
+      const pushed = await Promise.all(repos.map((r) => isPushed(r)))
+      if (repos.length && pushed.every((p) => p === true)) verdict = { safe: true, remove: true }
+    }
     out.push({ c, verdict })
   }
   return [...refused, ...out]
@@ -1190,6 +1219,7 @@ interface FolderRow {
   ticketNumber: number | null
   conductorSummary: string | null
   conductorClosedAt: number | null
+  conductorSeenAt: number | null
   updatedAt: number
   cwd: string
   name: string
@@ -1198,10 +1228,10 @@ interface FolderRow {
 }
 
 /**
- * Finished agents that still have a folder: closed ones, and (only for the person's Clean up now,
- * `graceMs` null) Done ones (idle, reported back, not running): a scheduled run leaves an open Done
- * agent its warm folder for its next message (`folderTakes`). With `graceMs` (not null) only those
- * that waited long enough.
+ * Finished agents that still have a folder: closed ones, and Done ones (reported back, not running):
+ * the person's Clean up now (`graceMs` null) takes them at once, a scheduled run once they idled a day
+ * (sooner when the person has seen them: `folderTakes`). With `graceMs` (not null) only those that
+ * waited long enough.
  */
 export function folderCandidates(
   db: Db,
@@ -1213,7 +1243,7 @@ export function folderCandidates(
   const rows = db
     .prepare(
       `SELECT c.id, c.workspaceId, c.title, c.ticketNumber, c.conductorSummary, c.conductorClosedAt,
-              c.updatedAt, c.cwd, w.name, w.path, w.conductorChatId
+              c.conductorSeenAt, c.updatedAt, c.cwd, w.name, w.path, w.conductorChatId
        FROM chats c JOIN workspaces w ON w.id = c.workspaceId
        WHERE c.conductorParentId IS NOT NULL AND c.conductorParentId = w.conductorChatId
          AND c.id <> w.conductorChatId AND c.cwd IS NOT NULL AND c.cwd <> ''`
@@ -1239,8 +1269,9 @@ export function folderCandidates(
       cwd: r.cwd,
       state: closed ? 'closed' : 'done'
     }
-    // An open Done agent keeps its warm folder; only the person's Clean up now (graceMs null) takes it.
-    if (!folderTakes(c.state, graceMs == null)) continue
+    // An open Done agent keeps its warm folder for a day (less once seen); Clean up now takes it at once.
+    const idle = { updatedAt: r.updatedAt, seenAt: r.conductorSeenAt ?? null, now }
+    if (!folderTakes(c.state, graceMs == null, idle)) continue
     if (graceMs != null && !folderDue(c, graceMs, now)) continue
     out.push(c)
   }
@@ -1269,7 +1300,7 @@ export async function planFolders(
   exempt: ReadonlySet<string> = new Set()
 ): Promise<FolderItem[]> {
   const list = folderCandidates(db, graceMs, deps.now(), deps.isRunning, exempt)
-  const judged = await judge(db, list, deps)
+  const judged = await judge(db, list, deps, true)
   const out: FolderItem[] = []
   for (const { c, verdict } of judged) {
     out.push({
@@ -1308,7 +1339,7 @@ function noteFolderGone(
   )
   const day = new Date(now).toISOString().slice(0, 10)
   const line =
-    `Folder cleaned up ${day}${branch ? ` (branch ${branch}, its work was merged)` : ''}; ` +
+    `Folder cleaned up ${day}${branch ? (c.state === 'done' ? ` (branch ${branch} kept)` : ` (branch ${branch}, its work was merged)`) : ''}; ` +
     `its next message gets a fresh folder from main.${rescued ? ` Its .superagent files were moved to ${rescued}.` : ''}`
   const earlier = (prev?.text ?? `Title: ${c.title}`)
     .split('\n')
@@ -1333,7 +1364,7 @@ export async function applyFolderCleanup(
   if (only) list = list.filter((c) => only.includes(c.chatId))
   const result: FolderRunResult = { cleaned: [], kept: [], freed: 0 }
   for (const c of list) {
-    const [{ verdict }] = await judge(db, [c], deps)
+    const [{ verdict }] = await judge(db, [c], deps, true)
     const keep = (reason: RefuseReason): void =>
       void result.kept.push({
         chatId: c.chatId,
@@ -1359,7 +1390,8 @@ export async function applyFolderCleanup(
         continue
       }
       rescued = r.moved
-      const ok = await deps.removeCopy(c.projectPath, c.cwd)
+      // A Done agent's branch stays (its commits are on main, but nothing of it is deleted unasked).
+      const ok = await deps.removeCopy(c.projectPath, c.cwd, { keepBranch: c.state === 'done' })
       if (!ok || existsSync(c.cwd)) {
         keep('failed')
         continue

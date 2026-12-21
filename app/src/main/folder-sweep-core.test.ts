@@ -91,9 +91,9 @@ function deps(over: Partial<SweepDeps> = {}): SweepDeps & { removed: string[] } 
     projects: () => [{ workspaceId: 'ws', path: project }],
     chatCwds: () => [],
     cwdsInUse: async () => [],
-    removeCopy: async (p, wt) => {
+    removeCopy: async (p, wt, o) => {
       removed.push(wt)
-      return removeCopy(p, wt)
+      return removeCopy(p, wt, o)
     },
     worktrees: true,
     removed,
@@ -195,14 +195,14 @@ describe('folders of links', () => {
 })
 
 describe('worktrees whose agent is gone', () => {
-  it('removes a clean one whose HEAD is on the remote main, with its branch', async () => {
+  it('removes a clean one whose HEAD is on the remote main; its branch stays', async () => {
     const set = await copyWithWorktree('beta-50')
     age(set)
     const [r] = await sweepAll(deps())
     expect(r.worktrees).toEqual([{ path: set, branch: 'beta-50' }])
     expect(existsSync(set)).toBe(false)
     expect(existsSync(`${set}.json`)).toBe(false)
-    expect(branches(join(project, 'api'))).toEqual(['main'])
+    expect(branches(join(project, 'api'))).toEqual(['beta-50', 'main'])
     expect(git(join(project, 'api'), 'worktree', 'list').split('\n')).toHaveLength(1)
   })
 
@@ -238,6 +238,21 @@ describe('worktrees whose agent is gone', () => {
     expect(r.kept).toEqual([{ path: set, branch: 'unmerged', reason: 'unmerged' }])
     expect(existsSync(set)).toBe(true)
     expect(branches(join(project, 'api'))).toContain('unmerged')
+  })
+
+  it('removes one whose commits are pushed to its own remote branch (not on main); the branch stays', async () => {
+    const set = await copyWithWorktree('pushed-only')
+    const wt = join(set, 'api')
+    writeFileSync(join(wt, 'feature.ts'), 'x')
+    git(wt, 'add', '-A')
+    git(wt, 'commit', '-q', '-m', 'feature')
+    git(wt, 'push', '-q', 'origin', 'HEAD:pushed-only')
+    age(set)
+    const [r] = await sweepAll(deps())
+    expect(r.worktrees).toEqual([{ path: set, branch: 'pushed-only' }])
+    expect(r.kept).toEqual([])
+    expect(branches(join(project, 'api'))).toContain('pushed-only')
+    expect(git(join(project, 'api'), 'log', '-1', '--format=%s', 'pushed-only')).toBe('feature')
   })
 
   it('removes one whose commits were pushed to the remote main', async () => {
@@ -277,7 +292,20 @@ describe('worktrees whose agent is gone', () => {
     expect(r.worktrees).toEqual([{ path: wt, branch: 'old' }])
     expect(r.kept).toEqual([{ path: dirty, branch: 'wip', reason: 'unsaved' }])
     expect(existsSync(wt)).toBe(false)
-    expect(branches(single)).toEqual(['main', 'wip'])
+    expect(branches(single)).toEqual(['main', 'old', 'wip'])
+  })
+
+  it("prunes git's records of worktrees whose folder is already gone, in every repo of the project", async () => {
+    const api = join(project, 'api')
+    const gone = join(tmp, 'gone-wt')
+    git(api, 'worktree', 'add', '-q', '-b', 'gone', gone)
+    rmSync(gone, { recursive: true, force: true })
+    expect(git(api, 'worktree', 'list').split('\n')).toHaveLength(2)
+    const [r] = await sweepAll(deps())
+    expect(r.pruned).toBe(1)
+    expect(git(api, 'worktree', 'list').split('\n')).toHaveLength(1)
+    // The branch and its commits stay.
+    expect(branches(api)).toContain('gone')
   })
 })
 
