@@ -78,7 +78,9 @@ for (const c of CASES) {
         localStorage.setItem('cove.connectionsOffered', '1')
         localStorage.setItem('cove.sidebarCollapsed', '0')
       })
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1800, 1000))
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].setSize(1800, 1000)
+      )
       mkdirSync(OUT!, { recursive: true })
       for (const w of WIDTHS) {
         await page.evaluate((x) => localStorage.setItem('cove.sidebarWidth', String(x)), w)
