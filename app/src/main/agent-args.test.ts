@@ -163,14 +163,18 @@ describe('a model whose allowance is used up', () => {
     const { markModelLimited, clearLimit, _resetAccountsForTests } = await import('./accounts')
     _resetAccountsForTests()
     try {
-      markModelLimited('fable', Date.now() + 60_000)
-      const args = buildAgentArgs({ model: 'claude-fable-5-1' })
+      markModelLimited('fable', Date.now() + 60_000, 'claude:work')
+      const args = buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:work' })
       expect(valueAfter(args, '--model')).toBe('opus')
       expect(valueAfter(args, '--fallback-model')).toBe('sonnet')
       // Default resolves to Opus on the CLI's side: unaffected.
-      expect(valueAfter(buildAgentArgs({}), '--model')).toBe('default')
-      clearLimit('model:fable')
-      expect(valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }), '--model')).toBe(
+      expect(valueAfter(buildAgentArgs({}, { accountId: 'claude:work' }), '--model')).toBe('default')
+      // Another account still runs its Fable (the limit is that account's alone).
+      expect(
+        valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:login' }), '--model')
+      ).toBe('claude-fable-5-1')
+      clearLimit('model:fable@claude:work')
+      expect(valueAfter(buildAgentArgs({ model: 'claude-fable-5-1' }, { accountId: 'claude:work' }), '--model')).toBe(
         'claude-fable-5-1'
       )
     } finally {

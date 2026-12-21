@@ -157,6 +157,8 @@ interface AccountsFile {
   /** Which account comes first: 'smart' (default) or the user's own order (see shared/account-limits). */
   pickOrder: AccountOrder
   limits: Record<string, number>
+  /** When each per-account model mark (`model:<family>@<account>`) was set: fresher usage numbers beat it. */
+  markedAt?: Record<string, number>
   chats: Record<string, string>
   /**
    * Chats moved off an account automatically because it ran out: the agent they
@@ -274,6 +276,7 @@ function load(): AccountsFile {
       modeChosen: chosen,
       pickOrder: raw.pickOrder === 'manual' ? 'manual' : 'smart',
       limits: raw.limits && typeof raw.limits === 'object' ? raw.limits : {},
+      markedAt: raw.markedAt && typeof raw.markedAt === 'object' ? raw.markedAt : {},
       chats: raw.chats && typeof raw.chats === 'object' ? raw.chats : {},
       moved: raw.moved && typeof raw.moved === 'object' ? raw.moved : {},
       picked: raw.picked && typeof raw.picked === 'object' ? raw.picked : {},
@@ -753,13 +756,53 @@ export function markBlocked(accountId: string, reason: string): number {
   return at
 }
 
-/** One model out of allowance on this Mac's accounts, until the reset. */
-export function markModelLimited(family: string, until: number | null): number {
-  return markLimited(`model:${family}`, until)
+/**
+ * One model out of allowance, until the reset. A Claude model's allowance belongs to ONE account
+ * (each plan has its own weekly Fable), so its mark is per account (`model:fable@<account>`).
+ * It used to be one mark for the whole Mac: a single account's Fable limit put every chat picked
+ * to Fable on Opus until the reset, on accounts with all their Fable left (2026-12-21, the
+ * person's "Opus 5.5 · not Fable" with every account at 0% of its weekly Fable). Antigravity's
+ * pools (`agy:…`) keep their own keys.
+ */
+export function markModelLimited(family: string, until: number | null, accountId?: string): number {
+  const key = accountId && !family.startsWith('agy:') ? `model:${family}@${accountId}` : `model:${family}`
+  const at = markLimited(key, until)
+  if (key.includes('@')) {
+    const f = load()
+    f.markedAt = { ...(f.markedAt ?? {}), [key]: Date.now() }
+    save()
+  }
+  return at
 }
 
-export function modelLimitedUntil(family: string | null): number | null {
-  return family ? limitedUntil(`model:${family}`) : null
+/**
+ * Whether `family` is out on `accountId`: its own window in the account's usage numbers says
+ * 100% (until the reset), or a limit message marked it and no usage read since says otherwise.
+ * The old Mac-wide mark (`model:fable`, no account) is dropped: it was never true for all accounts.
+ */
+export function modelLimitedUntil(family: string | null, accountId?: string | null): number | null {
+  if (!family) return null
+  const f = load()
+  if (f.limits[`model:${family}`] !== undefined && !family.startsWith('agy:')) {
+    delete f.limits[`model:${family}`]
+    save()
+  }
+  if (!accountId) return null
+  const key = `model:${family}@${accountId}`
+  const usage = f.usage[accountId]
+  const win = usage?.windows?.find((w) => w.model === family)
+  const now = Date.now()
+  const full = win && win.percent >= 100 && win.resetsAt && win.resetsAt > now ? win.resetsAt : null
+  const marked = limitedUntil(key)
+  // Numbers read after the mark that show room left: the mark is over.
+  if (marked && win && win.percent < 100 && usage.at > (f.markedAt?.[key] ?? 0)) {
+    delete f.limits[key]
+    if (f.markedAt) delete f.markedAt[key]
+    save()
+    return full
+  }
+  if (!marked) return full
+  return Math.max(marked, full ?? 0)
 }
 
 /**

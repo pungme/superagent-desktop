@@ -233,7 +233,7 @@ export function setLiveModel(chatId: string, model: string | null): boolean {
     s.fallbackPin = undefined
     s.opts = { ...s.opts, model: model ?? undefined }
     agentLog('model-lift', s.id, `chat=${chatId} -> ${model ?? 'default'}`)
-    return s.backend.setModel(runModelFor(model ?? undefined))
+    return s.backend.setModel(runModelFor(model ?? undefined, s.accountId))
   }
   return false
 }
@@ -696,7 +696,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         const held = sessions.get(id)
         let pinnedMs: number | undefined
         if (provider === 'claude' && held?.backend.setModel) {
-          const pin = pinAfterFallback(held.fallbackPin, fellBack, runModelFor(runOpts.model), Date.now())
+          const pin = pinAfterFallback(held.fallbackPin, fellBack, runModelFor(runOpts.model, account.id), Date.now())
           if (pin && held.backend.setModel(pin.model)) {
             held.fallbackPin = pin
             pinnedMs = FALLBACK_PIN_MS
@@ -785,7 +785,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
             // One model is out, not the account: remember it until the reset
             // (runModelFor starts chats on the next one down meanwhile) and
             // have the window restart this one on it and send again.
-            const until = markModelLimited(out.model, out.until)
+            const until = markModelLimited(out.model, out.until, account.id)
             const cutCarry = limitCarryOn(sessions.get(id)?.lastSend, canResume(opts.chatId))
             broadcastToWindows('accounts:model-limit', {
               chatId: opts.chatId,
@@ -921,7 +921,11 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     }
   }
 
-  const ctx: SessionContext = { mcpConfigPath: mcpConfig, env: accountEnv(account.id) }
+  const ctx: SessionContext = {
+    mcpConfigPath: mcpConfig,
+    env: accountEnv(account.id),
+    accountId: account.id
+  }
   // The one place the backends meet. Below this line nothing is shared: each
   // starter owns its own process, its own wire format and its own retry.
   // A chat pinned to a cloud environment runs there, in tmux, and survives this Mac sleeping

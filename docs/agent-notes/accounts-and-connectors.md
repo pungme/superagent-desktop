@@ -88,3 +88,5 @@
   is a no-op (`liveUsage`), unit tests set HOME, and the e2e
   (`accounts-signin.spec.ts`) runs a stand-in `claude` through
   `COVE_E2E_CLAUDE_BIN` with its own HOME.
+
+- **A model's used-up allowance is one account's** (2026-12-21, "hover and whats inside, what is actually correct?": every Claude chat picked to Fable ran Opus 5.5). A Fable limit message used to set ONE Mac-wide mark (`model:fable`, until 26 Dec), so `runModelFor` started every Fable pick on Opus, on all four accounts, each at 0% of its weekly Fable. Now `markModelLimited(family, until, accountId)` keys `model:<family>@<account>` (+ `markedAt`), `modelLimitedUntil(family, accountId)` also reads the account's own window (`Weekly Fable` at 100% = out; usage read after the mark showing room = the mark is over) and drops the old Mac-wide key; the account reaches `runModelFor` through `SessionContext.accountId` (args, live `setModel`). Antigravity's `agy:` pools keep their keys. Tests `main/accounts.test.ts` ("one model out, not the account"), `main/agent-args.test.ts`.

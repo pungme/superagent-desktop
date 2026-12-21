@@ -119,6 +119,8 @@ export interface SessionContext {
    * Claude token, a Codex home. Empty for the CLI's own login. See accounts.ts.
    */
   env?: Record<string, string>
+  /** The account the chat runs on (a model's used-up allowance is per account). */
+  accountId?: string
 }
 
 /**

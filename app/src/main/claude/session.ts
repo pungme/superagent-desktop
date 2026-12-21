@@ -27,10 +27,10 @@ import { cacheTtlEnv } from '../../shared/cache-ttl'
  * used up for now — then the next one down, until the reset. Default resolves
  * to Opus on the CLI's side, which is what its own fallback already is.
  */
-export function runModelFor(picked: string | undefined): string {
+export function runModelFor(picked: string | undefined, accountId?: string | null): string {
   const catalog = cachedClaudeModels() ?? []
   const model = resolveProviderModel('claude', picked, catalog)
-  if (modelLimitedUntil(modelFamily(model)))
+  if (modelLimitedUntil(modelFamily(model), accountId))
     return resolveProviderModel('claude', fallbackModelFor(model), catalog)
   return model
 }
@@ -61,7 +61,13 @@ import type { AgentBackend, AgentStartOptions, SessionContext, SessionHost } fro
  */
 export function buildAgentArgs(
   opts: AgentStartOptions,
-  ctx: { resume?: string | null; mcpConfig?: string; finishHook?: string | null } = {}
+  ctx: {
+    resume?: string | null
+    mcpConfig?: string
+    finishHook?: string | null
+    /** The account it runs on: a model's used-up allowance is that account's alone. */
+    accountId?: string | null
+  } = {}
 ): string[] {
   const args = [
     '-p',
@@ -88,7 +94,7 @@ export function buildAgentArgs(
   // Default is named, not left out: resuming a session with no --model keeps
   // whatever model it last ran on, so a chat once on Fable stayed on Fable
   // after the picker said Default.
-  const model = runModelFor(opts.model)
+  const model = runModelFor(opts.model, ctx.accountId)
   args.push('--model', model)
   // The next one down behind it, for a model that is overloaded or
   // unavailable. (A used-up allowance is Superagent's to handle: runModelFor.)
@@ -143,7 +149,11 @@ export function buildAgentArgs(
 /**
  * The Claude Code backend: a long-lived `claude` reading stream-json on stdin.
  */
-function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void): AgentBackend {
+function claudeBackend(
+  proc: ChildProcessWithoutNullStreams,
+  onEnd?: () => void,
+  accountId?: string
+): AgentBackend {
   const write = (payload: Record<string, unknown>): boolean => {
     if (!proc.stdin.writable) return false
     proc.stdin.write(JSON.stringify(payload) + '\n')
@@ -191,7 +201,7 @@ function claudeBackend(proc: ChildProcessWithoutNullStreams, onEnd?: () => void)
     },
     // The SDK's setModel: no `model` = the CLI's default. Answered by a fresh system/init.
     setModel(model) {
-      const safe = runModelFor(model ?? undefined)
+      const safe = runModelFor(model ?? undefined, accountId)
       return write({
         type: 'control_request',
         request_id: randomUUID(),
@@ -244,7 +254,12 @@ export function startClaudeSession(
     // copy after a cleanup): put its transcript where this run's --resume looks (transcript-carry.ts).
     if (resume && opts.cwd) carryTranscript(resume, opts.cwd)
     const args = promptAsFile(
-      buildAgentArgs(opts, { resume, mcpConfig: ctx.mcpConfigPath, finishHook: finishHookPath() })
+      buildAgentArgs(opts, {
+        resume,
+        mcpConfig: ctx.mcpConfigPath,
+        finishHook: finishHookPath(),
+        accountId: ctx.accountId
+      })
     )
 
     const accountEnv = withAccountEnv(process.env, ctx.env ?? {})
@@ -271,7 +286,7 @@ export function startClaudeSession(
     }) as ChildProcessWithoutNullStreams
 
     lowerAgentPriority(proc.pid)
-    host.ready(claudeBackend(proc, () => (ended = true)))
+    host.ready(claudeBackend(proc, () => (ended = true), ctx.accountId))
 
     // Writing to a claude that has already closed stdin throws EPIPE; without a
     // listener that becomes an unhandled 'error' and crashes the main process.

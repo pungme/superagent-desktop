@@ -670,12 +670,48 @@ describe('one model out, not the account', () => {
     })
   })
 
-  it('is remembered until the reset', () => {
+  it('is remembered per account until the reset', () => {
+    addClaudeToken('Work', TOKEN)
+    const [login, work] = listAccounts('claude')
+    expect(modelLimitedUntil('fable', work.id)).toBeNull()
+    markModelLimited('fable', Date.now() + 60_000, work.id)
+    expect(modelLimitedUntil('fable', work.id)).toBeGreaterThan(Date.now())
+    // Another account's Fable is its own (2026-12-21: one account's limit put every chat on Opus).
+    expect(modelLimitedUntil('fable', login.id)).toBeNull()
+    expect(modelLimitedUntil('opus', work.id)).toBeNull()
+    expect(modelLimitedUntil(null, work.id)).toBeNull()
     expect(modelLimitedUntil('fable')).toBeNull()
+  })
+
+  it('gives way to usage numbers read after it that show room left', () => {
+    addClaudeToken('Work', TOKEN)
+    const work = listAccounts('claude')[1]
+    markModelLimited('fable', Date.now() + 60_000, work.id)
+    const week = Date.now() + 86_400_000
+    // Read before the mark: still out.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 0, resetsAt: week, model: 'fable' }],
+      at: Date.now() - 60_000
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBeGreaterThan(Date.now())
+    // Read after it, Fable at 0%: the mark is over.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 0, resetsAt: week, model: 'fable' }],
+      at: Date.now() + 1
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBeNull()
+    // Its own window at 100%: out until that window starts over, mark or not.
+    recordUsage(work.id, {
+      windows: [{ label: 'Weekly Fable', percent: 100, resetsAt: week, model: 'fable' }],
+      at: Date.now() + 2
+    })
+    expect(modelLimitedUntil('fable', work.id)).toBe(week)
+  })
+
+  it('drops the old Mac-wide mark', () => {
     markModelLimited('fable', Date.now() + 60_000)
-    expect(modelLimitedUntil('fable')).toBeGreaterThan(Date.now())
-    expect(modelLimitedUntil('opus')).toBeNull()
-    expect(modelLimitedUntil(null)).toBeNull()
+    expect(modelLimitedUntil('fable', listAccounts('claude')[0].id)).toBeNull()
+    expect(modelLimitedUntil('fable')).toBeNull()
   })
 })
 
