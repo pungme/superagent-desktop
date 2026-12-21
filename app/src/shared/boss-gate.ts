@@ -235,7 +235,16 @@ export const isAgentEvent = (notice: string): boolean => AGENT_EVENT_RE.test(not
 
 const SETTLED_WORDS = /\b(?:carried on|carrying on|working again|still working|no change|nothing (?:is |else |more )?(?:left|to do|pending)|no longer matters)\b/i
 
-export function relayOnlyNote(text: string, tools: string[], wasEvent: boolean): string {
+/**
+ * `selfAnswer`: the person's switch "Let the Conductor answer obvious questions for you" (off by
+ * default). Off, relaying an agent's question to them is right, so it is never pushed back.
+ */
+export function relayOnlyNote(
+  text: string,
+  tools: string[],
+  wasEvent: boolean,
+  selfAnswer = false
+): string {
   if (!wasEvent) return ''
   const said = text.replace(/```[\s\S]*?```/g, ' ').trim()
   const spec = extractAsk(text)
@@ -244,12 +253,19 @@ export function relayOnlyNote(text: string, tools: string[], wasEvent: boolean):
   if (!said && !spec) return ''
   if (/^\[quiet\]/.test(said)) return ''
   if (spec) {
+    if (!selfAnswer) return ''
     if (askRisk(spec)) return ''
     if (PERSON_ONLY.test([spec.question, ...spec.options.map((o) => `${o.label} ${o.hint ?? ''}`)].join(' '))) return ''
     return 'YOU PASSED A LOW-RISK QUESTION ON TO THE PERSON: that turn answered an agent that stopped, and put its question to them as buttons without answering it. Nothing in it is a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or setting, so it is yours: if you would write "I\'d leave it" or recommend one option yourself, answer it now with conductor_answer_ask (mode "self", basis "obvious" or the saved decision) and tell the person in ONE line what you decided. Keep the buttons only if it is a real choice of taste or scope that only they can make.'
   }
   if (SETTLED_WORDS.test(said)) return ''
-  return 'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, answer its question from their saved decisions, restart or close it, route the fix) and report ONE line of what you did. Only a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or real ambiguity goes to them, as an ask block.'
+  return (
+    'YOU ONLY RELAYED: that turn answered an agent that stopped or stalled and ended with no step taken (nothing sent, answered, closed, reviewed or started) and no ask for something that is the person\'s. You act on their goal, you do not forward status. Now: read what it waits for, then do the next step yourself (tell it to carry on with the person\'s own words, ' +
+    (selfAnswer ? 'answer its question from their saved decisions, ' : '') +
+    'restart or close it, route the fix) and report ONE line of what you did. Only ' +
+    (selfAnswer ? '' : 'a question the agent asks them, ') +
+    'a release, deploy, merge to main, destructive step, mail, ticket change, payment, credential or real ambiguity goes to them, as an ask block.'
+  )
 }
 
 /** Looks that settle a question with facts: git, files, the agent's own log, release state. */
@@ -264,10 +280,13 @@ const FACT_TOOLS = /(?:conductor_(?:check|inspect_session|verify)|(?:^|__)(?:Rea
  * or decide. Risky asks (release, deploy, merge, delete, mail, tickets...) and ones that need the
  * person there are never touched: they stay theirs.
  */
-export function settleFirstNote(text: string, tools: string[]): string {
+export function settleFirstNote(text: string, tools: string[], selfAnswer = false): string {
   if (!/"agent"\s*:/.test(text)) return ''
   const spec = extractAsk(text)
   if (!spec || !isStepMenu(spec)) return ''
   if (tools.some((t) => isActTool(t) || FACT_TOOLS.test(t))) return ''
-  return "YOU RELAYED AN AGENT'S QUESTION WITHOUT CHECKING THE FACTS: that turn put a low-risk question of an agent to the person and looked at nothing. Before you relay any agent question, settle it with what is checkable: conductor_check (is it on origin/main, what is released, does the page answer), git fetch and grep in the repo, the files, the agent's own log (conductor_inspect_session). A question built on a stale checkout or a wrong premise (\"build X?\" when X is already on origin/main) is CORRECTED: send the agent the facts with conductor_send_to_session and tell it to carry on. A step that is plainly the next one is decided: send it. Keep the buttons only for a real decision of the person (taste, money, or a release, deploy, merge, delete, mail or ticket step), and then say in the ask what you checked."
+  return "YOU RELAYED AN AGENT'S QUESTION WITHOUT CHECKING THE FACTS: that turn put a low-risk question of an agent to the person and looked at nothing. Before you relay any agent question, settle it with what is checkable: conductor_check (is it on origin/main, what is released, does the page answer), git fetch and grep in the repo, the files, the agent's own log (conductor_inspect_session). A question built on a stale checkout or a wrong premise (\"build X?\" when X is already on origin/main) is CORRECTED: send the agent the facts with conductor_send_to_session and tell it to carry on. " +
+    (selfAnswer
+      ? 'A step that is plainly the next one is decided: send it. Keep the buttons only for a real decision of the person (taste, money, or a release, deploy, merge, delete, mail or ticket step), and then say in the ask what you checked.'
+      : 'Otherwise relay it: the choice is the person\'s. Say in the ask what you checked.')
 }

@@ -146,9 +146,14 @@ describe('the Conductor acts on the goal instead of forwarding (2026-12-11)', ()
     expect(relayOnlyNote('[quiet]', [], true)).toBe('')
     expect(relayOnlyNote('It carried on by itself.', [], true)).toBe('')
   })
-  it('flags a low-risk question put to the person, keeps real ones', () => {
-    expect(relayOnlyNote(ask('Rename the helper to makeId?', 'Yes', 'Leave it'), [], true)).toMatch(/LOW-RISK/)
-    expect(relayOnlyNote(ask('Release 2.1.5 to everyone?', 'Release', 'Wait'), [], true)).toBe('')
-    expect(relayOnlyNote(ask('Click the Cloudflare checkbox in the window?', 'Done', 'Later'), [], true)).toBe('')
+  it('with the switch on: flags a low-risk question put to the person, keeps real ones', () => {
+    expect(relayOnlyNote(ask('Rename the helper to makeId?', 'Yes', 'Leave it'), [], true, true)).toMatch(/LOW-RISK/)
+    expect(relayOnlyNote(ask('Release 2.1.5 to everyone?', 'Release', 'Wait'), [], true, true)).toBe('')
+    expect(relayOnlyNote(ask('Click the Cloudflare checkbox in the window?', 'Done', 'Later'), [], true, true)).toBe('')
+  })
+  it('with the switch off (the default): relaying any agent question is right, never pushed back', () => {
+    expect(relayOnlyNote(ask('Rename the helper to makeId?', 'Yes', 'Leave it'), [], true)).toBe('')
+    expect(relayOnlyNote(ask('Rename the helper to makeId?', 'Yes', 'Leave it'), [], true, false)).toBe('')
+    expect(relayOnlyNote('#104 is blocked.', [], true)).not.toMatch(/saved decisions/)
   })
 })

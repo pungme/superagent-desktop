@@ -162,7 +162,7 @@ import {
   setChatTitle
 } from './store'
 import { broadcastToWindows, conductorChangedStamp, noteConductorReadCost } from './util'
-import { createAnswerer, type AnswerDeps } from './ask-answerer'
+import { SELF_OFF, createAnswerer, type AnswerDeps } from './ask-answerer'
 import { SELF_ANSWER_KEY, selfAnswerOn } from './self-answer-setting'
 import { LEAN_NOTES_KEY } from '../shared/agent-notes'
 import { AutoAllow } from './auto-allow'
@@ -3074,6 +3074,7 @@ export function watchConductor(
     send: (chatId, text) =>
       send(chatId, progress.unreadable(chatId) ? `${text} ${PROGRESS_ASK}` : text),
     tellMain: send,
+    selfAnswer: () => selfAnswerOn(),
     stopped: (id) => stoppedProbe(id),
     persisting: (id) => !!keepRunOf(getDb(), id)?.on,
     isLimitText: (text) => isLimitReply(text),
@@ -3449,8 +3450,8 @@ export function watchConductor(
             unjudgedNote(joined, allTools.get(chatId) ?? [], finishTurn.has(chatId)),
             delegatedOnlyNote(joined, allTools.get(chatId) ?? [], pressedTurn.has(chatId)),
             unseenStateNote(joined, allTools.get(chatId) ?? []),
-            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId)),
-            settleFirstNote(joined, allTools.get(chatId) ?? []),
+            relayOnlyNote(joined, allTools.get(chatId) ?? [], eventTurn.has(chatId), selfAnswerOn()),
+            settleFirstNote(joined, allTools.get(chatId) ?? [], selfAnswerOn()),
             conciseNote(joined),
             finishTurn.has(chatId) ? finishGateNote(finishText.get(chatId) ?? '', joined, allTools.get(chatId) ?? []) : ''
           ]
@@ -5878,16 +5879,22 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     }
   )
 
+  // Settings → Conductor "Let the Conductor answer obvious questions for you" (off by default): off, the
+  // tool offers only relay, and self mode is refused below even if a later switch-off left it in the schema.
+  const selfOn = selfAnswerOn()
   server.registerTool(
     'conductor_answer_ask',
     {
       description:
-        "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). Two modes. " +
-        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent. ' +
-        'mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.',
+        "Answer an agent's OPEN ask block exactly as if the person had clicked that option on its card: the same message goes to the agent, the card is marked answered, and the question closes everywhere (desktop, phone, the asks list). Never for a permission prompt (only the person answers those). " +
+        (selfOn ? 'Two modes. ' : '') +
+        'mode "relay": the person answered in words in THIS turn ("yes", "the second one", "I\'ll go with the compact one"). Pass `quote`: their words, verbatim, as they wrote them. Refused without a quote the person really wrote in this turn, when the quote does not clearly pick exactly one option, when the ask is already answered or gone, and after any notice, heartbeat or watch turn. When it refuses, ask the person again with an ```ask block; never guess. After it succeeds say in one line which option was sent.' +
+        (selfOn
+          ? ' mode "self": only when a saved decision of the person settles a low-risk, reversible question (their rule, a saved decision, something they wrote, or their earlier answer to the very same question) and that decision NAMES the option. Pass `basis` (rule id, memory key, a verbatim person message, "earlier_answer", or kind "obvious" with the option you recommend and a one-line reason: for an ask whose answer is plain and low-risk, such as leave it / do nothing / carry on, or a cosmetic or reversible choice; only the picked option and the hard-floor classes of the question are checked). It is refused for releases, deploys, merges, deletes, mail, tickets, payments, logins, system or network settings and permissions, for any ask with such an option, when the person is looking at the agent, wrote about it, or has switched self-answering off in Settings. Never a coin flip.'
+          : ' It sends only the person\'s own answer: every other open question stays theirs to answer on the card.'),
       inputSchema: {
         ...sessionRef,
-        mode: z.enum(['relay', 'self']),
+        mode: selfOn ? z.enum(['relay', 'self']) : z.enum(['relay']),
         ask: z
           .string()
           .max(40)
@@ -5929,6 +5936,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       if (mode === 'relay') {
         out = await answerer.relay({ mainChatId: mainChat, agent, ask, quote: quote ?? '', freeText: free_text })
       } else {
+        if (!selfAnswerOn()) return said(`Not answered: ${SELF_OFF}`, true, s.chatId)
         if (!basis) return said('Not answered: self mode needs the saved decision it relies on (`basis`).', true, s.chatId)
         const spec = pendingAskOf(s.chatId)
         const at = spec ? (asksInChat(s.chatId).filter((a) => askSig(a.spec) === askSig(spec)).pop()?.at ?? 0) : 0
@@ -7242,7 +7250,7 @@ setConductorProbe((chatId) => {
     // reaches it through the state block (rulesDrift) until its next start picks it up here.
     const rules = rulesSectionFor(info.workspaceId)
     rulesAtStart.set(chatId, rules)
-    return `${rules}\n\n${conductorPrompt(info.routing)}`
+    return `${rules}\n\n${conductorPrompt(info.routing, { selfAnswer: selfAnswerOn() })}`
   } catch {
     return ''
   }
@@ -8068,7 +8076,7 @@ export function registerConductorIpc(): void {
   })
   ipcMain.handle('conductor:self-answer-get', () => selfAnswerOn())
   ipcMain.handle('conductor:self-answer-set', (_e, on: unknown) => {
-    kvSet(SELF_ANSWER_KEY, on === false ? '0' : '1')
+    kvSet(SELF_ANSWER_KEY, on === true ? '1' : '0')
     return selfAnswerOn()
   })
   ipcMain.handle('conductor:pull-main', (_e, ws: string) => conductorPullMain(String(ws)))

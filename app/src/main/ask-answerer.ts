@@ -74,6 +74,10 @@ export interface Agent {
 
 export type Outcome = { ok: true; line: string; label: string } | { ok: false; refused: string }
 
+/** Why self mode is refused while the person's switch is off. */
+export const SELF_OFF =
+  "the person has not let the Conductor answer questions for them (Settings → Conductor, off). Relay the question to them as an ```ask block; only their own answer goes to the agent."
+
 const no = (refused: string): Outcome => ({ ok: false, refused: `Not answered: ${refused}` })
 
 /** The open ask of the agent that this call may answer, or the reason it may not. */
@@ -160,6 +164,8 @@ export function createAnswerer(d: AnswerDeps): {
     },
 
     async self(i) {
+      // Off by default (2026-12-21): nothing is looked at, nothing is sent; the question stays the person's.
+      if (!d.selfEnabled()) return no(SELF_OFF)
       const t = target(d, i.agent, i.ask, false)
       if (typeof t === 'string') return no(t)
       // The saved decision is looked up, never taken from the caller's words.

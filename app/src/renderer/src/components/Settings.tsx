@@ -1463,7 +1463,10 @@ function DictationSettings(): React.JSX.Element {
   )
 }
 
-/** The Conductor may answer an agent's simple question itself when a saved decision of yours settles it. */
+/**
+ * Off by default (2026-12-21): every question an agent asks comes to the person. On, the Conductor may
+ * answer the obvious, low-risk ones itself and says so in one line (main/self-answer-setting.ts).
+ */
 function ConductorSelfAnswerSetting(): React.JSX.Element {
   const [on, setOn] = useState<boolean | null>(null)
   useEffect(() => {
@@ -1474,8 +1477,12 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
     <>
       <GroupLabel>Questions</GroupLabel>
       <Row
-        title="Answer simple questions for me"
-        desc="When your rules already settle an agent's low-risk question, the Conductor answers and tells you in one line. Never for releases, merges, deleting, mail, tickets, payments, logins or permissions."
+        title="Let the Conductor answer obvious questions for you"
+        desc={
+          on
+            ? "The Conductor answers an agent's obvious, low-risk question itself and tells you each one in one line. Never releases, deploys, merges, deleting, mail, tickets, payments, logins, settings or permissions."
+            : "Off: every question an agent asks comes to you, on its card, here and on your phone. Turn on to let the Conductor answer the obvious, low-risk ones and tell you in one line."
+        }
       >
         <Toggle
           checked={on}
