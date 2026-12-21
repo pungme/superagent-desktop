@@ -146,7 +146,15 @@ import {
   useAgents,
   type ReceiptRef
 } from './ConductorReceipt'
-import { agentIdOf, stateLabel, titleWithoutKey, type ConductorSession } from '../../../shared/conductor'
+import {
+  agentIdOf,
+  agentTopic,
+  groupOf,
+  stateLabel,
+  titleWithoutKey,
+  type ConductorSession
+} from '../../../shared/conductor'
+import { AgentIcon } from './AgentIcon'
 import { runAge, runTitle, type RunningItem } from '../../../shared/running-mini'
 import { agentStatus } from '../../../shared/conductor-state'
 import { SLEEP_KEY, windowSleepMs } from '../../../shared/agent-sleep'
@@ -173,9 +181,12 @@ import {
 } from '../lib/mention-pills'
 import {
   AGENT_REF_MIME,
+  attachAgent,
   draggedAgent,
-  insertChip,
+  leadingAgentRefs,
   splitAgentRefs,
+  takeAgents,
+  withAgents,
   type AgentChip,
   type AgentRefMatch
 } from '../lib/agent-chips'
@@ -2317,8 +2328,79 @@ function SentAgentChip({
   )
 }
 
+/**
+ * An agent attached to the Conductor's message box (dropped from the list), like a dropped file: its
+ * icon, id and title, its state dot, an × to take it off. Looked up live, so the dot and the title
+ * follow the agent while the message is being written; a click opens it.
+ */
+function AgentAttachment({
+  workspaceId,
+  chip,
+  onRemove
+}: {
+  workspaceId: string
+  chip: AgentChip
+  onRemove: () => void
+}): React.JSX.Element {
+  const agents = useAgents(workspaceId)
+  const found = agents && chip.ticket != null ? findAgent(agents, { ticket: chip.ticket }) : undefined
+  const s = found ?? { title: chip.title ?? chip.label, ticket: chip.ticket ?? null, key: chip.key ?? undefined }
+  const title = titleWithoutKey(found?.title ?? chip.title ?? '') || 'Untitled'
+  const grp = found ? groupOf(found) : null
+  return (
+    <div
+      className="easy-agent-chip"
+      data-testid="agent-attachment"
+      data-chat={found?.chatId}
+      title={`${found?.title ?? chip.title ?? ''}${found ? `\n${stateLabel(found)}` : ''}`}
+    >
+      <button
+        type="button"
+        className="easy-agent-chip-open"
+        onClick={() =>
+          found &&
+          window.dispatchEvent(
+            new CustomEvent('cove:conductor-inspect', { detail: { chatId: found.chatId } })
+          )
+        }
+      >
+        <AgentIcon topic={found ? agentTopic(found) : 'default'} size={15} />
+        <AgentRef s={s} className="easy-agent-chip-ref" />
+        <span className="easy-agent-chip-title">{title}</span>
+        {grp && <i className={`cr-dot easy-agent-chip-dot ${grp}`} aria-label={stateLabel(found!)} />}
+      </button>
+      <button
+        type="button"
+        className="easy-attachment-remove"
+        data-testid="agent-attachment-remove"
+        onClick={onRemove}
+        title="Remove"
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
 /** A sent message's text: agent references drawn as chips, the rest as before (PastedText). */
 function UserText({ text, workspaceId }: { text: string; workspaceId: string }): React.JSX.Element {
+  // Agents attached in the box come first, one per line: a row of chips above the words.
+  const { lead, rest } = useMemo(() => leadingAgentRefs(text), [text])
+  if (lead.length > 0)
+    return (
+      <>
+        <span className="easy-sent-agents" data-testid="sent-agents">
+          {lead.map((m, i) => (
+            <SentAgentChip key={i} workspaceId={workspaceId} match={m} />
+          ))}
+        </span>
+        {rest.trim() && <InlineAgentText text={rest} workspaceId={workspaceId} />}
+      </>
+    )
+  return <InlineAgentText text={text} workspaceId={workspaceId} />
+}
+
+function InlineAgentText({ text, workspaceId }: { text: string; workspaceId: string }): React.JSX.Element {
   const parts = useMemo(() => splitAgentRefs(text), [text])
   if (parts.length === 1 && typeof parts[0] === 'string') return <PastedText text={text} />
   return (
@@ -2754,6 +2836,14 @@ export const EasyChat = memo(function EasyChat({
   // One Map for the life of the chat, filled in place — it never needs to
   // re-render anything on its own; the text change beside it already does.
   const [mentionMap] = useState<MentionMap>(() => new Map())
+  // Agents dropped on the Conductor's box: attachments above it (lib/agent-chips), sent as one
+  // `agent #N "title"` line each at the top of the message.
+  const [pendingAgents, setPendingAgents] = useState<AgentChip[]>([])
+  const pendingAgentsRef = useRef(pendingAgents)
+  pendingAgentsRef.current = pendingAgents
+  /** What the box holds, as it would be sent: attached agents first, @mentions expanded. */
+  const composed = (text: string): string =>
+    withAgents(text.trim() ? expandMentions(text, mentionMap) : '', pendingAgentsRef.current)
   const mirrorRef = useRef<HTMLDivElement>(null)
   // Where the caret belongs after a mention was shortened under it.
   const caretAfterRef = useRef<number | null>(null)
@@ -3999,14 +4089,7 @@ export const EasyChat = memo(function EasyChat({
   // An agent card dropped on the Conductor: its chip goes in the box at the caret (or the end),
   // to be talked about ("what is this one doing?"). Never sent by itself.
   const dropAgent = (chip: AgentChip): void => {
-    const el = inputRef.current
-    const at = el && document.activeElement === el ? el.selectionStart : input.length
-    mentionMap.set(chip.label, chip.sent)
-    const next = insertChip(input, at, chip.label)
-    caretAfterRef.current = next.caret
-    setInput(next.text)
-    setMentionQuery(null)
-    autoResize()
+    setPendingAgents((prev) => attachAgent(prev, chip))
     requestAnimationFrame(() => inputRef.current?.focus())
   }
   const onDrop = (e: React.DragEvent): void => {
@@ -4120,7 +4203,7 @@ export const EasyChat = memo(function EasyChat({
   const draftTimerRef = useRef<number | null>(null)
   const inputNowRef = useRef(input)
   inputNowRef.current = input
-  const draftText = (text: string): string => (text.trim() ? expandMentions(text, mentionMap) : '')
+  const draftText = (text: string): string => composed(text)
 
   // Save for later (⌘S): what is being written is set aside for this chat, the
   // box is cleared for another prompt, and "N saved" above the box brings it back.
@@ -4130,6 +4213,7 @@ export const EasyChat = memo(function EasyChat({
     if (!t) return false
     savedPrompts.add(t)
     setInput('')
+    setPendingAgents([])
     return true
   }
   const restoreSaved = (p: SavedPrompt): void => {
@@ -4137,7 +4221,9 @@ export const EasyChat = memo(function EasyChat({
     // Whatever is in the box now is set aside in its place, not lost.
     const now = draftText(inputNowRef.current)
     if (now) savedPrompts.add(now)
-    setInput(p.text)
+    const back = conductorMain ? takeAgents(p.text) : { agents: [], text: p.text }
+    setPendingAgents(back.agents)
+    setInput(back.text)
     requestAnimationFrame(() => {
       const el = inputRef.current
       if (!el) return
@@ -4174,7 +4260,10 @@ export const EasyChat = memo(function EasyChat({
   writeDraftRef.current = writeDraft
   const showDraft = (text: string): void => {
     draftSyncedRef.current = text
-    setInput(compactMentions(text, text.length, mentionMap).text)
+    const back = conductorMain ? takeAgents(text) : { agents: [], text }
+    pendingAgentsRef.current = back.agents
+    setPendingAgents(back.agents)
+    setInput(compactMentions(back.text, back.text.length, mentionMap).text)
     autoResize()
   }
   const showDraftRef = useRef(showDraft)
@@ -4192,8 +4281,7 @@ export const EasyChat = memo(function EasyChat({
     const off = window.cove.onDraftChanged((d) => {
       if (d.chatId !== chatId || draftSyncedRef.current === null) return
       const mine = inputNowRef.current
-      const typing =
-        (mine.trim() ? expandMentions(mine, mentionMap) : '') !== draftSyncedRef.current
+      const typing = composed(mine) !== draftSyncedRef.current
       if (!typing) showDraftRef.current(d.text)
     })
     // Quitting or closing the window inside the pause below must not lose
@@ -4213,9 +4301,9 @@ export const EasyChat = memo(function EasyChat({
     draftTimerRef.current = null
     // Emptied — sent, or deleted: say so at once, so a message that has gone
     // cannot come back as a draft if the app closes in the next moment.
-    if (!input.trim()) writeDraftRef.current()
+    if (!input.trim() && pendingAgents.length === 0) writeDraftRef.current()
     else draftTimerRef.current = window.setTimeout(() => writeDraftRef.current(), 400)
-  }, [input])
+  }, [input, pendingAgents])
 
   // Insert a file reference (clicked in the file tree) into the composer — don't send.
   useEffect(() => {
@@ -6476,6 +6564,7 @@ export const EasyChat = memo(function EasyChat({
       setInput('')
       setPendingImages([])
       setPendingFiles([])
+      setPendingAgents([])
       if (inputRef.current) inputRef.current.style.height = 'auto'
     }
     // The quote itself is main's job (see replyPrefix in agent.ts), so the phone
@@ -6678,8 +6767,8 @@ export const EasyChat = memo(function EasyChat({
   const refocusAfterSendRef = useRef(false)
   const send = (): void => {
     setAtBottom(true)
-    history.record(expandMentions(input.trim(), mentionMap))
-    submit(expandMentions(input.trim(), mentionMap), pendingImages)
+    history.record(composed(input.trim()))
+    submit(composed(input.trim()), pendingImages)
     refocusAfterSendRef.current = true
     requestAnimationFrame(() => {
       const el = inputRef.current
@@ -6860,7 +6949,7 @@ export const EasyChat = memo(function EasyChat({
   // above the composer shows what's waiting, and the generating→false effect
   // sends it. Holding while idle is just a normal send (nothing to wait for).
   const queueForLater = (): void => {
-    const text = expandMentions(input.trim(), mentionMap)
+    const text = composed(input.trim())
     if (!text && pendingImages.length === 0 && pendingFiles.length === 0) return
     setQueued((q) => [
       ...q,
@@ -6875,6 +6964,7 @@ export const EasyChat = memo(function EasyChat({
     setInput('')
     setPendingImages([])
     setPendingFiles([])
+    setPendingAgents([])
     setReplyTarget(null)
     if (inputRef.current) inputRef.current.style.height = 'auto'
   }
@@ -7442,6 +7532,7 @@ export const EasyChat = memo(function EasyChat({
   const newChat = (): void => {
     setInput('')
     setPendingImages([])
+    setPendingAgents([])
     setMentionQuery(null)
     tasks.current.clear()
     // No clearTodos here: todos are per-chat now, so the new chat already starts
@@ -8763,8 +8854,19 @@ export const EasyChat = memo(function EasyChat({
       {/* Pending attachments sit in their own row above the composer, in normal
           flow so they reserve space — they used to float over the transcript and
           cover the last messages. */}
-      {(pendingFiles.length > 0 || pendingImages.length > 0) && (
+      {(pendingFiles.length > 0 || pendingImages.length > 0 || pendingAgents.length > 0) && (
         <div className="easy-attachments">
+          {pendingAgents.map((a) => (
+            <AgentAttachment
+              key={a.sent}
+              workspaceId={workspaceId}
+              chip={a}
+              onRemove={() => {
+                setPendingAgents((prev) => prev.filter((x) => x.sent !== a.sent))
+                inputRef.current?.focus()
+              }}
+            />
+          ))}
           {pendingFiles.map((f, idx) => (
             <div key={f.path} className="easy-file-chip" title={f.path}>
               <span className="easy-file-chip-icon">📄</span>
@@ -8994,7 +9096,7 @@ export const EasyChat = memo(function EasyChat({
         <div className="easy-input-box">
           {agentDrag && (
             <div className="easy-agent-drop" data-testid="agent-drop-hint" aria-hidden="true">
-              <span>{agentDrag.over ? 'Drop to mention ' : 'Drop on the chat to mention '}</span>
+              <span>{agentDrag.over ? 'Drop to attach ' : 'Drop on the chat to attach '}</span>
               <b>{agentDrag.chip?.label ?? 'this agent'}</b>
             </div>
           )}
@@ -9120,6 +9222,12 @@ export const EasyChat = memo(function EasyChat({
               }
               if (e.key === 'Backspace' && !cmdKey(e) && !e.altKey) {
                 const el = e.currentTarget
+                if (el.selectionStart === 0 && el.selectionEnd === 0 && pendingAgents.length > 0) {
+                  // At the very start of the box, Backspace takes off the last attached agent.
+                  e.preventDefault()
+                  setPendingAgents((prev) => prev.slice(0, -1))
+                  return
+                }
                 if (el.selectionStart === el.selectionEnd) {
                   const start = pillBefore(input, el.selectionStart, mentionMap)
                   if (start !== null) {
@@ -9210,7 +9318,7 @@ export const EasyChat = memo(function EasyChat({
                 // ⌘⏎ (or ⌥⏎) while it's working: stop what it's doing and take
                 // this message now, instead of queueing it behind the current step.
                 if ((cmdKey(e) || e.altKey) && (generating || thinking)) {
-                  const text = expandMentions(input.trim(), mentionMap)
+                  const text = composed(input.trim())
                   if (text) {
                     history.record(text)
                     setItems((prev) => [
@@ -9221,6 +9329,7 @@ export const EasyChat = memo(function EasyChat({
                       }
                     ])
                     setInput('')
+                    setPendingAgents([])
                     void interruptNow({ text, images: [] })
                     return
                   }
@@ -9376,7 +9485,11 @@ export const EasyChat = memo(function EasyChat({
         {/* Send is shown even while generating IF there's something to send, so a
             mid-run message can be sent now (click, interjects) or held until the
             agent finishes (hold ~½s). Idle, it's the normal send. */}
-        {(!generating || !!input.trim() || pendingImages.length > 0 || pendingFiles.length > 0) && (
+        {(!generating ||
+          !!input.trim() ||
+          pendingImages.length > 0 ||
+          pendingFiles.length > 0 ||
+          pendingAgents.length > 0) && (
           <div className="easy-send-wrap" data-agent-off="">
             <button
               className="easy-send"
@@ -9398,7 +9511,10 @@ export const EasyChat = memo(function EasyChat({
                 // queues the message for the next session (Enter did, the
                 // button did not).
                 (!ready && !suspended && !restarting && agentFailed !== true) ||
-                (!input.trim() && pendingImages.length === 0 && pendingFiles.length === 0)
+                (!input.trim() &&
+                  pendingImages.length === 0 &&
+                  pendingFiles.length === 0 &&
+                  pendingAgents.length === 0)
               }
               data-keytip={generating ? 'Send now' : 'Send'}
               data-keytip-keys="↩"

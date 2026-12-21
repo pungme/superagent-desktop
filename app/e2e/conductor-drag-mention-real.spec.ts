@@ -10,9 +10,11 @@ import { join } from 'path'
  * DRAGREF_SHOTS = where the pictures go, DRAGREF_PROJECT = the project (default: most open agents).
  *
  *  1. Mid-drag from the full list: the message box lights and names the agent; a picture.
- *  2. Dropped on the transcript (not the box): the chip "#N Title" lands in the box, focused.
- *  3. Typing around it, a second card dropped: two chips; Backspace right after a chip removes it whole.
- *  4. What is sent expands each chip to `agent <name> "<title>"` (checked on the draft, never sent).
+ *  2. Dropped on the transcript (not the box): an attachment chip (icon, id, title, state dot, ×)
+ *     lands above the box, which stays empty and focused.
+ *  3. A second card: two chips; the same card again stays one; × removes one, Backspace at the
+ *     start of the box the last.
+ *  4. What is sent puts `agent <name> "<title>"` lines first (checked on the draft, never sent).
  *  5. A card dropped on the list itself (not a group header) changes nothing; a click still opens it.
  *  6. The compact column (beside To-dos) drags the same way.
  * Pictures in light and dark.
@@ -181,7 +183,7 @@ test('real data: drag agent cards onto the Conductor as chips', async () => {
     await drag(cardOf(a), { x: tb.x + tb.width / 2, y: tb.y + tb.height / 2 }, async () => {
       await expect(main).toHaveClass(/agent-drag-over/)
       const hint = main.getByTestId('agent-drop-hint')
-      await expect(hint).toHaveText(/^Drop to mention #\d+ \S/)
+      await expect(hint).toHaveText(/^Drop to attach (#\d+|[A-Z][A-Z0-9]+-\d+) \S/)
       // Above the box and clear of it, starting at its left edge.
       const hb = (await hint.boundingBox())!
       const ib = (await main.locator('.easy-input-box').first().boundingBox())!
@@ -191,27 +193,43 @@ test('real data: drag agent cards onto the Conductor as chips', async () => {
       await shoot('1-drag-over-chat')
     })
     await expect(main).not.toHaveClass(/agent-drag/)
-    const chips = main.getByTestId('agent-chip')
+    const chips = main.getByTestId('agent-attachment')
     await expect(chips).toHaveCount(1)
-    const v1 = await box.inputValue()
-    console.log('AFTER DROP 1', JSON.stringify(v1))
-    expect(v1.startsWith('#') || /^[A-Z][A-Z0-9]+-\d+ /.test(v1)).toBe(true)
+    expect(await box.inputValue()).toBe('')
     await expect(box).toBeFocused()
+    const first = chips.first()
+    console.log('CHIP 1', JSON.stringify(await first.textContent()))
+    await expect(first.getByTestId('agent-ref')).toHaveText(/^(#\d+|[A-Z][A-Z0-9]+-\d+)$/)
+    await expect(first.locator('.cr-dot')).toHaveCount(1)
+    await expect(first.locator('svg').first()).toBeVisible()
+    // Above the box, one line: the title is cut with an ellipsis rather than wrapping.
+    const cb = (await first.boundingBox())!
+    const ib = (await main.locator('.easy-input-box').first().boundingBox())!
+    expect(cb.y + cb.height).toBeLessThanOrEqual(ib.y + 1)
+    expect(cb.height).toBeLessThan(40)
+    await shoot('2-one-chip')
 
-    // 3: type around it, drop a second one at the end, then a third and remove it with Backspace.
-    await page.keyboard.type('and')
+    // 3: a second card, the first again (stays one), a third; × takes one off, Backspace the last.
     await drag(cardOf(b), await center(box))
     await expect(chips).toHaveCount(2)
+    await drag(cardOf(a), await center(box))
+    await expect(chips).toHaveCount(2)
     await page.keyboard.type('what are these two doing?')
-    await shoot('2-two-chips')
-    await page.keyboard.press('End')
+    await shoot('3-two-chips-typed')
     await drag(cardOf(c), await center(box))
     await expect(chips).toHaveCount(3)
-    await page.keyboard.press('Backspace') // the space after the chip
-    await page.keyboard.press('Backspace') // the whole chip
+    await chips.nth(1).hover()
+    await chips.nth(1).getByTestId('agent-attachment-remove').click()
+    await expect(chips).toHaveCount(2)
+    await drag(cardOf(b), await center(box))
+    await expect(chips).toHaveCount(3)
+    await box.focus()
+    await box.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(0, 0))
+    await page.keyboard.press('Backspace') // at the very start: the last attached agent
     await expect(chips).toHaveCount(2)
     const typed = await box.inputValue()
     console.log('TYPED', JSON.stringify(typed))
+    expect(typed).toBe('what are these two doing?')
 
     // 4: what would be sent: each chip becomes `agent <name> "<title>"`. The draft the box keeps
     // is that same expanded text (draftText in EasyChat), so read it back instead of sending.
@@ -221,17 +239,21 @@ test('real data: drag agent cards onto the Conductor as chips', async () => {
     )
     await expect
       .poll(() => page.evaluate((id) => window.cove.draftGet(id), mainId), { timeout: 10_000 })
-      .not.toContain(`#${c.ticket}`)
+      .not.toContain(`#${b.ticket}`)
     const draft = await page.evaluate((id) => window.cove.draftGet(id), mainId)
     console.log('DRAFT', JSON.stringify(draft))
-    for (const s of [a, b]) expect(draft).toContain(`#${s.ticket}`)
-    expect(draft).not.toContain(`#${c.ticket}`)
+    // a and c are attached now (b left once by its × and once by Backspace).
+    const lines = draft.split('\n')
+    expect(lines[0]).toMatch(new RegExp(`^agent .*#${a.ticket}\\b.*"`))
+    expect(lines[1]).toMatch(new RegExp(`^agent .*#${c.ticket}\\b.*"`))
+    expect(lines.slice(2).join('\n').trim()).toBe('what are these two doing?')
 
     // 5: dropped on the list (not a group header): nothing changes, and a click still opens it.
     const before = await box.inputValue()
     const lb = (await panel.boundingBox())!
     await drag(cardOf(a), { x: lb.x + lb.width / 2, y: lb.y + lb.height - 40 })
     expect(await box.inputValue()).toBe(before)
+    await expect(chips).toHaveCount(2)
     await expect(main).not.toHaveClass(/agent-drag/)
 
     // 6: the compact column beside To-dos.
@@ -240,7 +262,7 @@ test('real data: drag agent cards onto the Conductor as chips', async () => {
     await expect(compact).toBeVisible({ timeout: 10_000 })
     await page.mouse.move(5, 5)
     await page.waitForTimeout(3200)
-    const ccId0 = onScreen.find((s) => ![a, b].includes(s))!.chatId
+    const ccId0 = onScreen.find((s) => ![a, b, c].includes(s))!.chatId
     const ccard = compact.locator(`[data-testid=conductor-session][data-chat="${ccId0}"]`).first()
     const ccId = await ccard.getAttribute('data-chat')
     // Measured after the To-dos pane has finished sliding in.

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { agentChip, insertChip } from './agent-chips'
+import {
+  agentChip,
+  attachAgent,
+  insertChip,
+  leadingAgentRefs,
+  splitAgentRefs,
+  takeAgents,
+  withAgents
+} from './agent-chips'
 import { expandMentions, pillBefore, pillSegments, type MentionMap } from './mention-pills'
 
 describe('agent chips', () => {
@@ -50,5 +58,49 @@ describe('agent chips', () => {
     )
     const upTo = `compare ${a.label}`
     expect(pillBefore(text, upTo.length, map)).toBe('compare '.length)
+  })
+
+  it('attaches each agent once and sends them as lines above the words', () => {
+    const a = agentChip({ title: 'Go port deal and product fallbacks', ticket: 244 })!
+    const b = agentChip({ title: 'WD-464 Manager max CPM per campaign', ticket: 225 })!
+    const list = attachAgent(attachAgent(attachAgent([], a), b), a)
+    expect(list).toHaveLength(2)
+    expect(withAgents('what are these doing?', list)).toBe(
+      'agent #244 "Go port deal and product fallbacks"\n' +
+        'agent WD-464 (#225) "Manager max CPM per campaign"\nwhat are these doing?'
+    )
+    expect(withAgents('', [a])).toBe('agent #244 "Go port deal and product fallbacks"')
+    expect(withAgents('hi', [])).toBe('hi')
+  })
+
+  it('every attached line is still an agent reference the Conductor and the phone read', () => {
+    const a = agentChip({ title: 'Go port deal and product fallbacks', ticket: 244 })!
+    const refs = splitAgentRefs(withAgents('stop it', [a])).filter((p) => typeof p !== 'string')
+    expect(refs).toEqual([
+      { ref: { key: null, ticket: 244, title: 'Go port deal and product fallbacks' } }
+    ])
+  })
+
+  it('reads attached agents back from a draft, and leaves other text whole', () => {
+    const a = agentChip({ title: 'Go port deal and product fallbacks', ticket: 244 })!
+    const b = agentChip({ title: 'WD-464 Manager max CPM per campaign', ticket: 225 })!
+    const back = takeAgents(withAgents('line one\nline two', [a, b]))
+    expect(back.text).toBe('line one\nline two')
+    expect(back.agents.map((x) => x.sent)).toEqual([a.sent, b.sent])
+    expect(back.agents.map((x) => x.label)).toEqual([a.label, b.label])
+    expect(back.agents[1].ticket).toBe(225)
+    expect(takeAgents('agent #244 is stuck, look')).toEqual({
+      agents: [],
+      text: 'agent #244 is stuck, look'
+    })
+    expect(takeAgents('plain').text).toBe('plain')
+  })
+
+  it('splits the attached agents off the top of a sent message for the bubble', () => {
+    const a = agentChip({ title: 'Go port deal', ticket: 244 })!
+    const { lead, rest } = leadingAgentRefs(withAgents('what now?', [a]))
+    expect(lead).toEqual([{ key: null, ticket: 244, title: 'Go port deal' }])
+    expect(rest).toBe('what now?')
+    expect(leadingAgentRefs('tell agent #244 "x" to stop').lead).toEqual([])
   })
 })

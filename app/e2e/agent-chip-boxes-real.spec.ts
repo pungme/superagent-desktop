@@ -88,10 +88,10 @@ test('real data: agent chips in Main and in an opened agent', async () => {
     }
     // Main's box.
     await dragTo(0, main.locator('.easy-scroll').first())
-    await expect(main.getByTestId('agent-chip')).toHaveCount(1)
+    await expect(main.getByTestId('agent-attachment')).toHaveCount(1)
     await page.keyboard.type('and more')
     await page.mouse.move(5, 5)
-    await shoot('main-box', main.locator('.easy-input-box').first())
+    await shoot('main-box', main)
   } finally {
     await app.close()
     rmSync(data, { recursive: true, force: true })
