@@ -754,3 +754,9 @@
 .cd-list .cd-tree.cards:not(.compact) .cr.slim.closed .cr-rest-in > :not(.cr-row2) {
   display: none;
 }
+
+/* A held agent (Queued) has said nothing yet: its empty summary row with a lone "now" goes; its own
+   line, "Starts when the Mac is less busy · Start now", is the card's second line (2026-12-21). */
+.cd-list .cd-tree.cards:not(.compact) .cr:has([data-testid='conductor-held']) .cr-row2:has(> .cr-line:empty) {
+  display: none;
+}

@@ -383,3 +383,33 @@ describe('one line per source on a card', () => {
     expect(stepLine([{ kind: 'user' }, { kind: 'think' }])).toBe('Thinking')
   })
 })
+
+describe('a held agent (Queued)', () => {
+  // 2026-12-21, "the queue doesnt show up here?": a held agent has never run, so its state is
+  // Stopped; it was folded away below Done. It sorts right under Working and is not Stopped.
+  const held = s({ chatId: 'held', status: 'idle', state: 'idle', queued: true, updatedAt: 1 })
+  const working = s({ chatId: 'w', status: 'working', state: 'working', updatedAt: 2 })
+  const waiting = s({ chatId: 'wt', status: 'idle', state: 'waiting', updatedAt: 3 })
+  const done = s({ chatId: 'd', status: 'idle', state: 'done', updatedAt: 4 })
+  const stopped = s({ chatId: 'st', status: 'idle', state: 'idle', updatedAt: 5 })
+
+  it('sorts after Working and before Waiting, Done and Stopped', () => {
+    const ids = orderAgents([stopped, done, waiting, held, working], 'active').map((x) => x.chatId)
+    expect(ids).toEqual(['w', 'held', 'wt', 'd', 'st'])
+  })
+
+  it('sorts the same with custom groups', () => {
+    const groups = [{ id: 'g', name: 'G', by: 'person' as const, at: 1, members: ['held', 'd'] }]
+    const ids = orderAgents([stopped, done, waiting, held, working], 'active', '', undefined, groups).map(
+      (x) => x.chatId
+    )
+    expect(ids.indexOf('held')).toBe(ids.indexOf('w') + 1)
+  })
+
+  it('is not counted as Stopped', () => {
+    expect(inFilter(held, 'stopped')).toBe(false)
+    expect(inFilter(stopped, 'stopped')).toBe(true)
+    expect(filterCounts([held, stopped]).stopped).toBe(1)
+    expect(filterCounts([held, stopped]).active).toBe(2)
+  })
+})

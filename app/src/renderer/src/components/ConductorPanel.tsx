@@ -26,6 +26,7 @@ import {
   isAgentTopic,
   groupSessions,
   groupOf,
+  isQueued,
   GROUP_LABEL,
   stateLabel,
   stateLabelShort,
@@ -1201,7 +1202,10 @@ export function ConductorPanel({
   )
   // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
   // unless the person opens it, picks the Stopped segment or searches (rules v10).
-  const stoppedAll = flatAll.filter((x) => groupOf(placeOfEarly(placed, x)) === 'idle')
+  // A held agent (Queued) has never run, so it reads Stopped: it has a section of its own instead.
+  const stoppedAll = flatAll.filter(
+    (x) => groupOf(placeOfEarly(placed, x)) === 'idle' && !isQueued(x)
+  )
   // Collapsed only while something else is listed: the fold keeps stopped clutter from burying
   // real work, and with nothing else it would leave a lone "Stopped 9" row and no card at all (a
   // Conductor that has just connected the person's existing chats).
@@ -1220,7 +1224,7 @@ export function ConductorPanel({
   for (const g of groups) for (const m of g.members) memberOf.set(m, g)
   // Where a card is listed: Needs you, its custom group, or its state (shared/agent-groups.ts).
   const sectionAt = (x: ConductorSession): ListSection =>
-    sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id)
+    sectionOf(x.chatId, groupAt(x), (id) => memberOf.get(id)?.id, isQueued(x))
   const inCustom = (x: ConductorSession): boolean => sectionAt(x).startsWith('group:')
   // Right-click on a card: Move to group… / New group… (never on a closed agent), and Delete Agent….
   const cardMenu =
@@ -1266,7 +1270,7 @@ export function ConductorPanel({
   const dropFor =
     (sec: ListSection): ((chatId: string) => boolean) =>
     (chatId) => {
-      if (sec === 'needs-you' || sec === 'closed') return false
+      if (sec === 'needs-you' || sec === 'closed' || sec === 'queued') return false
       const now = memberOf.get(chatId)?.id
       return sec.startsWith('group:') ? sec.slice(6) !== now : !!now
     }
@@ -1591,7 +1595,10 @@ export function ConductorPanel({
     // beside it in the hover peek (HoverPeek.tsx) instead.
     // The watchdog's line ("Carried on after an error, 2nd try") keeps its row open too: a slim row hides it.
     const carriedOn = !!s.keepNote && /^carried on/i.test(s.keepNote) && s.status !== 'closed'
-    const slim = !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn
+    // A held agent stays open: "Starts when the Mac is less busy" and its Start now are the whole
+    // point of the Queued group (2026-12-21), never hidden behind the pointer.
+    const slim =
+      !hero && !actionable && !full && !s.hand?.note && !outOfUsage && !carriedOn && !isQueued(s)
     // The pictures get their own row under the summary on an open card only, never on a slim row.
     // While its question is open the strip hides (agent-cards.css): it is not the question's.
     const showPics = pics.length > 0 && !slim
@@ -2630,6 +2637,21 @@ export function ConductorPanel({
                           </svg>
                         </button>
                       )}
+                    </div>,
+                    row(s)
+                  ]
+                // Held until the Mac has room (2026-12-21, "the queue doesnt show up here?").
+                if (g === 'queued')
+                  return [
+                    <div
+                      key="grp-queued"
+                      className="cr-grp-label queued"
+                      data-motion="grp-queued"
+                      data-testid="conductor-group-label"
+                      title="Held until the Mac has room: each starts by itself when the load drops, or now with Start now."
+                    >
+                      Queued
+                      <em>{n}</em>
                     </div>,
                     row(s)
                   ]

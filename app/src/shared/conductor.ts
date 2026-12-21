@@ -16,6 +16,7 @@ import type { RunningItem } from './running-mini'
 import { describeApproval, type ApprovalWords } from './approval-words'
 import {
   orderedGroups,
+  QUEUED_RANK,
   sectionOf,
   sectionRank,
   stateRank,
@@ -1375,17 +1376,30 @@ const isClosed = (s: Pick<ConductorSession, 'status' | 'state'>): boolean =>
   s.status === 'closed' || groupOf(s) === 'closed'
 
 /** Whether a session belongs in a segment. */
-export function inFilter(s: Pick<ConductorSession, 'status' | 'state'>, f: AgentFilter): boolean {
+/**
+ * Held until the Mac has room (created, its brief not sent yet): the list's Queued section. Its
+ * state reads Stopped (it has never run), so this is asked before the state everywhere a list sorts.
+ */
+export function isQueued(s: Pick<ConductorSession, 'status' | 'state' | 'queued'>): boolean {
+  return !!s.queued && !isClosed(s) && groupOf(s) !== 'needs-you'
+}
+
+export function inFilter(
+  s: Pick<ConductorSession, 'status' | 'state' | 'queued'>,
+  f: AgentFilter
+): boolean {
   if (f === 'closed') return isClosed(s)
   if (isClosed(s)) return false
   if (f === 'active') return true
   const g = groupOf(s)
-  return f === 'needs' ? g === 'needs-you' : f === 'stopped' ? g === 'idle' : g === f
+  // A held agent is not Stopped: it starts by itself once the Mac has room.
+  if (f === 'stopped') return g === 'idle' && !isQueued(s)
+  return f === 'needs' ? g === 'needs-you' : g === f
 }
 
 /** How many agents each segment holds (before any search). */
 export function filterCounts(
-  sessions: Pick<ConductorSession, 'status' | 'state'>[]
+  sessions: Pick<ConductorSession, 'status' | 'state' | 'queued'>[]
 ): Record<AgentFilter, number> {
   const out = { active: 0, working: 0, later: 0, waiting: 0, ready: 0, needs: 0, done: 0, stopped: 0, closed: 0 }
   for (const s of sessions) for (const f of AGENT_FILTERS) if (inFilter(s, f)) out[f]++
@@ -1430,9 +1444,15 @@ export function orderAgents(
   for (const g of groups) for (const m of g.members) member.set(m, g.id)
   const rank = (s: ConductorSession): number =>
     groups.length
-      ? sectionRank(sectionOf(s.chatId, groupOf(s), (id) => member.get(id)), order) * 10 +
-        (member.has(s.chatId) ? stateRank(groupOf(s)) : 0)
-      : STATE_RANK[groupOf(s)]
+      ? sectionRank(
+          sectionOf(s.chatId, groupOf(s), (id) => member.get(id), isQueued(s)),
+          order
+        ) *
+          10 +
+        (member.has(s.chatId) && !isQueued(s) ? stateRank(groupOf(s)) : 0)
+      : isQueued(s)
+        ? QUEUED_RANK
+        : STATE_RANK[groupOf(s)]
   const score = new Map<string, number>()
   if (q) {
     const words = queryWords(q)

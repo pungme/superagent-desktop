@@ -261,10 +261,12 @@ export interface ConductorLoad {
 }
 
 /**
- * The Conductor header's one status line: "Mac busy · 2 agents waiting · 1/1 build slots". Null when
- * the Mac is calm and nobody waits (the header then shows only a small neutral dot). Queued starts and
- * builds waiting for a slot count together as "waiting"; the popover tells them apart. The slots
- * part only appears next to something worth saying, and only when there is a limit.
+ * The Conductor header's one status line: "Mac busy · 1 queued · 1 build waiting · 1/1 build slots".
+ * Null when the Mac is calm and nobody waits (the header then shows only a small neutral dot).
+ * Held starts ("queued", the list's Queued group) and builds waiting for a slot (a Working card's
+ * "Build slot") are named apart, so each number matches what the list shows (2026-12-21, "the
+ * queue doesnt show up here?": "2 agents waiting" matched no group). The slots part only appears
+ * next to something worth saying, and only when there is a limit.
  */
 export function statusLine(input: {
   busy: boolean
@@ -277,12 +279,13 @@ export function statusLine(input: {
   if (!input.busy && !n) return null
   const bits: string[] = []
   if (input.busy) bits.push('Mac busy')
-  if (n) bits.push(`${n} ${n === 1 ? 'agent' : 'agents'} waiting`)
+  if (input.queued) bits.push(`${input.queued} queued`)
+  if (input.waiting) bits.push(`${input.waiting} ${input.waiting === 1 ? 'build' : 'builds'} waiting`)
   if (input.running && input.slots != null) bits.push(`${input.running}/${input.slots} build slots`)
   return bits.join(' · ')
 }
 
-/** The same status for a narrow header: "Busy · 2 waiting". Null when statusLine is. */
+/** The same status for a narrow header: "Busy · 1 queued · 1 waiting". Null when statusLine is. */
 export function shortStatusLine(input: {
   busy: boolean
   waiting: number
@@ -290,5 +293,11 @@ export function shortStatusLine(input: {
 }): string | null {
   const n = input.waiting + input.queued
   if (!input.busy && !n) return null
-  return [input.busy ? 'Busy' : '', n ? `${n} waiting` : ''].filter(Boolean).join(' · ')
+  return [
+    input.busy ? 'Busy' : '',
+    input.queued ? `${input.queued} queued` : '',
+    input.waiting ? `${input.waiting} waiting` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
