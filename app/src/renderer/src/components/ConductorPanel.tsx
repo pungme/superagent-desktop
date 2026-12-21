@@ -203,13 +203,6 @@ function meterWordOf(s: ConductorSession): string {
   return groupOf(s) === 'waiting' ? stateLabelShort(s) : GROUP_LABEL[groupOf(s)]
 }
 
-/** The row as placed (a held card keeps its place), for the Stopped section. */
-function placeOfEarly(placed: ConductorSession[], x: ConductorSession): ConductorSession {
-  return placed.find((p) => p.chatId === x.chatId) ?? x
-}
-
-const STOPPED_KEY = 'cove.stoppedOpen'
-
 /**
  * ⌘-click or ⌥-click on an agent's card puts its chat in a window beside the one on screen, as it
  * does on a sidebar row. True when it did (the click is then not an open).
@@ -244,21 +237,6 @@ export function ConductorPanel({
   // Custom groups (shared/agent-groups.ts): the open menu (a card's right-click, a header's ⋯) and
   // the card being dragged onto a header.
   const [groupMenu, setGroupMenu] = useState<GroupMenuTarget | null>(null)
-  const [stoppedOpen, setStoppedOpenState] = useState(() => {
-    try {
-      return localStorage.getItem(STOPPED_KEY) === '1'
-    } catch {
-      return false
-    }
-  })
-  const setStoppedOpen = (v: boolean): void => {
-    setStoppedOpenState(v)
-    try {
-      localStorage.setItem(STOPPED_KEY, v ? '1' : '0')
-    } catch {
-      // storage is off
-    }
-  }
   const closeGroupMenu = useCallback(() => setGroupMenu(null), [])
   const [dragging, setDragging] = useState<string | null>(null)
   const [dropOver, setDropOver] = useState<string | null>(null)
@@ -1200,22 +1178,10 @@ export function ConductorPanel({
   const flatAll = orderAgents(placed, filter, query, heldAt, groups).map(
     (x) => real.get(x.chatId) ?? x
   )
-  // Stopped agents (no report, nothing they wait on) sit in a quiet section below Done, collapsed
-  // unless the person opens it, picks the Stopped segment or searches (rules v10).
-  // A held agent (Queued) has never run, so it reads Stopped: it has a section of its own instead.
-  const stoppedAll = flatAll.filter(
-    (x) => groupOf(placeOfEarly(placed, x)) === 'idle' && !isQueued(x)
-  )
-  // Collapsed only while something else is listed: the fold keeps stopped clutter from burying
-  // real work, and with nothing else it would leave a lone "Stopped 9" row and no card at all (a
-  // Conductor that has just connected the person's existing chats).
-  const stoppedCollapsed =
-    !stoppedOpen &&
-    filter === 'active' &&
-    !query.trim() &&
-    stoppedAll.length > 0 &&
-    flatAll.length > stoppedAll.length
-  const flat = stoppedCollapsed ? flatAll.filter((x) => !stoppedAll.includes(x)) : flatAll
+  // Every agent is listed: nothing is folded away by default (2026-12-21, "why are we hiding
+  // anything man?": Stopped sat collapsed below Done, so the header's count matched no list).
+  // Stopped agents (no report, nothing they wait on) are a quiet section below Done.
+  const flat = flatAll
   const placeOf = new Map(placed.map((x) => [x.chatId, groupOf(x)]))
   const groupAt = (x: ConductorSession): ReturnType<typeof groupOf> =>
     placeOf.get(x.chatId) ?? groupOf(x)
@@ -1307,7 +1273,9 @@ export function ConductorPanel({
   const stateShown =
     !mini && !query.trim() && (filter !== 'active' || new Set(flat.map(groupAt)).size >= 2)
   const counts = filterCounts(sessions)
-  const liveCount = sessions.filter((x) => x.status !== 'closed').length
+  // The header's count is the cards listed below it, whatever the filter or search (2026-12-21,
+  // "why are we hiding anything": "Agents 18" over a list that showed fewer).
+  const liveCount = flat.length
   const searching = query.trim() !== ''
   // The letters the search found, marked in each card's title (MatchText).
   const searchQuery = query
@@ -1518,7 +1486,11 @@ export function ConductorPanel({
               testid="conductor"
               onAllow={() => answerApproval(s, true)}
               onDeny={() => answerApproval(s, false)}
-              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
+              extra={
+                s.approval.turnTrust ? (
+                  <TurnTrust onClick={() => answerApproval(s, true, true)} />
+                ) : undefined
+              }
             />
           </span>
         )}
@@ -1611,10 +1583,7 @@ export function ConductorPanel({
     // A Waiting card, slim or open, says why in a line of its own under its title (2026-12-16, "if
     // its waiting it should say why": the chip beside the title was cut to "Pung picks what…").
     const slimWhy =
-      groupOf(s) === 'waiting' &&
-      !s.queued &&
-      s.slot?.state !== 'waiting' &&
-      s.status !== 'closed'
+      groupOf(s) === 'waiting' && !s.queued && s.slot?.state !== 'waiting' && s.status !== 'closed'
         ? longReason(s)
         : null
     const pillWords =
@@ -2025,7 +1994,11 @@ export function ConductorPanel({
                 testid="conductor"
                 onAllow={() => answerApproval(s, true)}
                 onDeny={() => answerApproval(s, false)}
-              extra={s.approval.turnTrust ? <TurnTrust onClick={() => answerApproval(s, true, true)} /> : undefined}
+                extra={
+                  s.approval.turnTrust ? (
+                    <TurnTrust onClick={() => answerApproval(s, true, true)} />
+                  ) : undefined
+                }
                 onInspect={() => switchTo(s.chatId)}
               />
             </span>
@@ -2048,7 +2021,11 @@ export function ConductorPanel({
           </div>
         )}
         {s.keepNote && !/^needs you\b/i.test(s.keepNote) && s.status !== 'closed' && (
-          <span className={`cd-kept${/^carried on/i.test(s.keepNote) ? '' : ' warn'}`} data-testid="conductor-kept" title={s.keepNote}>
+          <span
+            className={`cd-kept${/^carried on/i.test(s.keepNote) ? '' : ' warn'}`}
+            data-testid="conductor-kept"
+            title={s.keepNote}
+          >
             {s.keepNote}
           </span>
         )}
@@ -2311,7 +2288,10 @@ export function ConductorPanel({
               className="cd-h2"
               data-testid={activeChatId === state.chatId ? 'conductor-main-here' : undefined}
             >
-              Agents <span className="cd-count">{liveCount}</span>
+              Agents{' '}
+              <span className="cd-count" data-testid="conductor-agents-count">
+                {liveCount}
+              </span>
             </span>
             <MacStatus load={state.load} sessions={sessions} />
             {state.unlinked.length > 0 && (
@@ -2490,7 +2470,7 @@ export function ConductorPanel({
               {cleanOpen && <CleanupPreview days={cleanDays} onClose={() => setCleanOpen(false)} />}
             </div>
           )}
-          {flat.length === 0 && !stoppedCollapsed && (
+          {flat.length === 0 && (
             <p className="cd-hint" data-testid="conductor-empty">
               {searching
                 ? filter === 'active'
@@ -2501,7 +2481,7 @@ export function ConductorPanel({
                   : FILTER_EMPTY[filter]}
             </p>
           )}
-          {(flat.length > 0 || stoppedCollapsed) && (
+          {flat.length > 0 && (
             <div
               ref={treeRef}
               className={`cd-tree cards${mini ? ' compact' : ''}${fresh.length ? ' spawning' : ''}`}
@@ -2659,42 +2639,17 @@ export function ConductorPanel({
                 return [
                   <div
                     key={`grp-${g}`}
-                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}${st === 'idle' && filter === 'active' ? ' foldable' : ''}`}
+                    className={`cr-grp-label ${st}${drop ? ' drop-ok' : ''}${dropOver === g ? ' drop-over' : ''}`}
                     data-motion={`grp-${g}`}
                     data-testid="conductor-group-label"
-                    {...(st === 'idle' && filter === 'active'
-                      ? { role: 'button', tabIndex: 0, onClick: () => setStoppedOpen(false) }
-                      : {})}
                     {...(mini ? {} : dropProps(g))}
                   >
-                    {st === 'idle' && filter === 'active' && (
-                      <span className="cr-fold open" aria-hidden="true">
-                        ▾
-                      </span>
-                    )}
                     {GROUP_LABEL[st]}
                     <em>{n}</em>
                   </div>,
                   row(s)
                 ]
               })}
-              {stoppedCollapsed && (
-                <button
-                  type="button"
-                  key="stopped-toggle"
-                  className="cr-grp-label idle foldable"
-                  data-testid="conductor-stopped-toggle"
-                  aria-expanded="false"
-                  title="Agents that stopped without a report and wait on nothing. Open the list to ask for a report or close them."
-                  onClick={() => setStoppedOpen(true)}
-                >
-                  <span className="cr-fold" aria-hidden="true">
-                    ▸
-                  </span>
-                  {GROUP_LABEL.idle}
-                  <em>{stoppedAll.length}</em>
-                </button>
-              )}
             </div>
           )}
         </div>

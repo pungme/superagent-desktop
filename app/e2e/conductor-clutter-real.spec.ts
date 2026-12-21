@@ -55,7 +55,10 @@ async function tool(name: string, args: Record<string, unknown> = {}): Promise<s
     `${mcpUrl}?ws=${encodeURIComponent(wsId)}&chat=${encodeURIComponent(mainId)}`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream'
+      },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -65,8 +68,16 @@ async function tool(name: string, args: Record<string, unknown> = {}): Promise<s
     }
   )
   const text = await res.text()
-  const json = text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)
-  const msg = JSON.parse(json) as { result?: { content: { text?: string }[] }; error?: { message: string } }
+  const json = text.startsWith('{')
+    ? text
+    : text
+        .split('\n')
+        .find((l) => l.startsWith('data: '))!
+        .slice(6)
+  const msg = JSON.parse(json) as {
+    result?: { content: { text?: string }[] }
+    error?: { message: string }
+  }
   if (msg.error) throw new Error(msg.error.message)
   return msg.result!.content.map((c) => c.text ?? '').join('\n')
 }
@@ -114,7 +125,11 @@ test('real data: Waiting means waiting, and the Conductor tidies itself', async 
     await expect.poll(() => existsSync(urlFile), { timeout: 30_000 }).toBe(true)
     mcpUrl = readFileSync(urlFile, 'utf8')
 
-    const read = (): Promise<{ ws: string; chatId: string; sessions: { ticket: number; title: string; state: string; why: string; closed: boolean }[] }> =>
+    const read = (): Promise<{
+      ws: string
+      chatId: string
+      sessions: { ticket: number; title: string; state: string; why: string; closed: boolean }[]
+    }> =>
       page.evaluate(async (name) => {
         const tree = await window.cove.storeTree()
         const w = tree.flatMap((g) => g.workspaces).find((x) => x.name === name)!
@@ -143,7 +158,10 @@ test('real data: Waiting means waiting, and the Conductor tidies itself', async 
     await expect(panel).toHaveCount(1, { timeout: 30_000 })
     await page.waitForTimeout(1200)
     const theme = (dark: boolean): Promise<void> =>
-      page.evaluate((d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'), dark)
+      page.evaluate(
+        (d) => document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light'),
+        dark
+      )
     const shoot = async (name: string): Promise<void> => {
       for (const dark of [false, true]) {
         await theme(dark)
@@ -153,7 +171,9 @@ test('real data: Waiting means waiting, and the Conductor tidies itself', async 
     }
     const summary = (list: { state: string; closed: boolean }[]): string =>
       JSON.stringify(
-        list.filter((s) => !s.closed).reduce<Record<string, number>>((m, s) => ((m[s.state] = (m[s.state] ?? 0) + 1), m), {})
+        list
+          .filter((s) => !s.closed)
+          .reduce<Record<string, number>>((m, s) => ((m[s.state] = (m[s.state] ?? 0) + 1), m), {})
       )
 
     let info = await read()
@@ -165,21 +185,28 @@ test('real data: Waiting means waiting, and the Conductor tidies itself', async 
     // CLUTTER_DUMP=<file>: the project's agents as the phone gets them ({"w-site": [...]}), for the iOS
     // harness's CONDUCTOR_STATES real-data check (superagent-ios StoppedUITests).
     if (process.env.CLUTTER_DUMP) {
-      const sessions = await page.evaluate(async (w) => (await window.cove.conductorGet(w))!.sessions, wsId)
+      const sessions = await page.evaluate(
+        async (w) => (await window.cove.conductorGet(w))!.sessions,
+        wsId
+      )
       writeFileSync(process.env.CLUTTER_DUMP, JSON.stringify({ 'w-site': sessions }))
     }
-    const waiting = open.filter((s) => s.state === 'waiting').map((s) => s.ticket).sort()
+    const waiting = open
+      .filter((s) => s.state === 'waiting')
+      .map((s) => s.ticket)
+      .sort()
     console.log(`${TAG} WAITING`, waiting.join(','))
 
     if (TAG === 'before') return
 
     // Only real waits are in Waiting.
     for (const t of waiting) expect(REAL_WAITS, `#${t} waits on something real`).toContain(t)
-    // The Waiting segment shows just those; Stopped has its own segment and a collapsed section.
-    await expect(panel.getByTestId('conductor-stopped-toggle')).toBeVisible()
-    await page.waitForTimeout(300)
-    await panel.getByTestId('conductor-stopped-toggle').click()
-    await page.waitForTimeout(500)
+    // The Waiting segment shows just those; Stopped has its own segment and a section that is
+    // always open (2026-12-21, "why are we hiding anything": nothing in the list is folded away).
+    await expect(panel.getByTestId('conductor-stopped-toggle')).toHaveCount(0)
+    await expect(
+      panel.locator('[data-testid=conductor-session][data-state=idle]').first()
+    ).toBeVisible()
     await shoot('stopped-open')
     const firstStopped = panel.locator('[data-testid=conductor-session][data-state=idle]').first()
     await firstStopped.hover()
