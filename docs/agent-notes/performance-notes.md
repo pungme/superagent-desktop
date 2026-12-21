@@ -91,3 +91,18 @@
   its turn, never one nobody owns or another conversation shares mid-turn, nothing while Simulator.app is open.
 - Compacting the stores (`storage-compact.ts`): Settings → Advanced asks, the app restarts, and
   `runPendingCompact` VACUUMs with the system `/usr/bin/sqlite3` before anything opens the stores.
+- **No scroll-driven animations** (2026-12-21, "superagent sometimes get incredibly slow": the window at 87-95 % of a
+  core and 1.9 GB after 3 h, the Mac idle). Profiling the live window from outside: `sample <renderer pid>` plus
+  Electron's own dSYM (`electron-v<ver>-darwin-arm64-dsym.zip`, `atos -l <framework load address>`; script in
+  `.superagent/slow-renderer/symbolize.py`). The main thread was 100 % busy in frames that walked Blink's scroll
+  timelines (`LocalFrame::UpdateScrollSnapshotClients`, `ScrollSnapshotTimeline::UpdateSnapshotInternal`,
+  `UpdateAnimationTiming`, `NeedsAnimationTimingUpdate`). The agents list's bottom fade was `animation-timeline:
+  scroll(self)` (5337f04f) and each card's wire fade `view()`; their timelines piled up as Conductors mounted and went.
+  Both are now set by one scroll listener, `lib/list-fade.ts` (`--fade-b` on the list; `--wire-o` +
+  `data-wire-fade` on the cards inside the band under the pinned source, applied as `filter: opacity()`);
+  `list-fade.test.ts` fails on any `scroll()` / `view()` timeline, `e2e/conductor-list-fade-real.spec.ts` checks both
+  fades on real data. Measured (`e2e/perf/renderer-cpu-perf.spec.ts`, `-g timelines`, PERF=1 RCPU_AB=1 RCPU_VISIBLE=1,
+  COVE_PERF_DATA): after 60 Conductor switches the window 49 % → 6-18 %, a forced frame 0.71 → 0.08-0.24 ms. A quiet
+  run's window never paints: RCPU_VISIBLE shows it nearly transparent, click-through and on top, and tell the page it
+  has focus (`app:focus`), or `lib/sight.ts` pauses loops and holds them. `pausedByUs` there now drops animations of
+  removed elements (it kept 46,779 detached nodes alive while the window was behind another app).

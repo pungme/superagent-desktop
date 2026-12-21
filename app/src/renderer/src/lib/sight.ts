@@ -43,8 +43,18 @@ function isLoop(a: Animation): boolean {
   return !!t && t.iterations === Infinity
 }
 
+/** The element an animation runs on, if it is still in the page. */
+function onPage(a: Animation): boolean {
+  const t = (a.effect as KeyframeEffect | null)?.target
+  return !!t && t.isConnected
+}
+
 function pauseNow(): void {
   pending = null
+  // A paused animation holds its element, and the element its whole removed subtree: with the
+  // window behind another app for an afternoon, every card and view that came and went stayed
+  // alive here until focus came back (46,779 detached nodes after 60 Conductor switches, 2026-12-21).
+  for (const a of pausedByUs) if (!onPage(a)) pausedByUs.delete(a)
   for (const a of document.getAnimations()) {
     if (a.playState === 'running' && isLoop(a)) {
       a.pause()

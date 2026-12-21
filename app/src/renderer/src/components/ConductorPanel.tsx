@@ -1,5 +1,6 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { visiblePoll } from '../lib/sight'
+import { useBottomFade } from '../lib/list-fade'
 import { pickOf, useLiveStoreShallow } from '../lib/use-live-store'
 import { useMotionBudget } from '../lib/conductor-motion'
 import { useCardMotion } from '../lib/card-motion'
@@ -298,6 +299,8 @@ export function ConductorPanel({
   // Who showed it: the keyboard's peek follows its row while the list scrolls it into view; the
   // pointer's goes as soon as the list scrolls.
   const peekBy = useRef<'pointer' | 'keys'>('pointer')
+  // The list's bottom fade, kept by a scroll listener (lib/list-fade.ts; no scroll timeline).
+  const fadeRef = useBottomFade()
   useEffect(() => () => rowPeek.clear(), [rowPeek])
   useEffect(() => {
     if (!peekOn) return
@@ -2282,7 +2285,7 @@ export function ConductorPanel({
           }}
         />
       ) : (
-        <div className={`cd-list ${mini ? 'compact' : 'cards'}`}>
+        <div ref={fadeRef} className={`cd-list ${mini ? 'compact' : 'cards'}`}>
           <div className="cd-listhead">
             <span
               className="cd-h2"

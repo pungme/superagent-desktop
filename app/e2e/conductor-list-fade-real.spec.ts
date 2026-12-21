@@ -37,6 +37,8 @@ type Fade = {
   hitCard: boolean
   lastBottom: number
   listBottom: number
+  left?: number
+  inline?: string
 }
 
 async function measure(page: Page, sel: string): Promise<Fade> {
@@ -57,7 +59,9 @@ async function measure(page: Page, sel: string): Promise<Fade> {
       scrollable: l.scrollHeight > l.clientHeight + 1,
       hitCard: !!hit?.closest('.cr'),
       lastBottom: last ? last.bottom : 0,
-      listBottom: lb.bottom
+      listBottom: lb.bottom,
+      left: l.scrollHeight - l.clientHeight - l.scrollTop,
+      inline: l.style.getPropertyValue('--fade-b')
     }
   }, sel)
 }
@@ -110,16 +114,29 @@ test('real data: the agents list fades at its bottom edge', async () => {
       }
     }
     const scroll = async (sel: string, where: 'top' | 'bottom'): Promise<void> => {
-      await page.evaluate(
-        ([s, w]) => {
+      const go = (): Promise<void> =>
+        page.evaluate(
+          ([s, w]) => {
+            const l = ([...document.querySelectorAll(s)] as HTMLElement[]).find(
+              (e) => e.getBoundingClientRect().height > 0
+            ) as HTMLElement
+            l.scrollTop = w === 'top' ? 0 : l.scrollHeight
+          },
+          [sel, where] as const
+        )
+      // Cards still settling (a picture strip loading) grow the list after a scroll: again until
+      // the end stays the end.
+      for (let i = 0; i < 6; i++) {
+        await go()
+        await page.waitForTimeout(400)
+        const left = await page.evaluate((s) => {
           const l = ([...document.querySelectorAll(s)] as HTMLElement[]).find(
             (e) => e.getBoundingClientRect().height > 0
           ) as HTMLElement
-          l.scrollTop = w === 'top' ? 0 : l.scrollHeight
-        },
-        [sel, where] as const
-      )
-      await page.waitForTimeout(400)
+          return l.scrollHeight - l.clientHeight - l.scrollTop
+        }, sel)
+        if (where === 'top' || left < 1) break
+      }
     }
 
     const rows = page.getByTestId('sidebar-conductor-row')
@@ -133,7 +150,8 @@ test('real data: the agents list fades at its bottom edge', async () => {
     await expect(page.locator('[data-testid=conductor-panel]:visible')).toHaveCount(1, {
       timeout: 30_000
     })
-    const compact = page.getByTestId('conductor-compact')
+    // Every mounted Conductor has its own compact column: the one on screen.
+    const compact = page.getByTestId('conductor-compact').locator('visible=true').first()
     if (await compact.isVisible())
       await page.getByRole('button', { name: 'Browser', exact: true }).first().click()
     await page.waitForTimeout(1500)
@@ -169,6 +187,75 @@ test('real data: the agents list fades at its bottom edge', async () => {
     expect((log.fullCut as Fade).fade).toBeCloseTo(28, 0)
     expect((log.fullCut as Fade).hitCard).toBe(true)
     expect(bottom.lastBottom).toBeLessThanOrEqual(bottom.listBottom + 0.5)
+
+    // A card scrolled up under the pinned source: its branch and dot are fading (no longer a
+    // scroll-driven animation, lib/list-fade.ts), dots past the line are gone, the ones below whole.
+    const wires = async (): Promise<{
+      mid: number
+      gone: number
+      whole: number
+      minAbove: number
+    }> =>
+      page.evaluate((sel) => {
+        const l = ([...document.querySelectorAll(sel)] as HTMLElement[]).find(
+          (e) => e.getBoundingClientRect().height > 0
+        )!
+        const cs = getComputedStyle(l)
+        const line =
+          l.getBoundingClientRect().top +
+          l.clientTop +
+          (parseFloat(cs.getPropertyValue('--sticky-y')) || 0) +
+          (parseFloat(cs.getPropertyValue('--node-y')) || 0) +
+          18
+        let mid = -1
+        let gone = 0
+        let whole = 0
+        let minAbove = 1
+        for (const c of l.querySelectorAll<HTMLElement>('.cd-tree.cards > .cr')) {
+          const d = c.querySelector<HTMLElement>('.cr-dot')!.getBoundingClientRect()
+          const fm = /opacity\(([\d.]+)\)/.exec(
+            getComputedStyle(c.querySelector('.cr-dot')!).filter
+          )
+          const f = fm ? Number(fm[1]) : 1
+          const o = c.dataset.wireFade === undefined ? 1 : Number(c.dataset.wireFade)
+          if (d.bottom <= line) {
+            if (o === 0 && f === 0) gone++
+            minAbove = Math.min(minAbove, o)
+          } else if (d.top >= line + 18) {
+            if (o === 1) whole++
+          } else mid = o
+        }
+        return { mid, gone, whole, minAbove }
+      }, FULL)
+    await page.evaluate((sel) => {
+      const l = ([...document.querySelectorAll(sel)] as HTMLElement[]).find(
+        (e) => e.getBoundingClientRect().height > 0
+      )!
+      l.scrollTop = 0
+      const cs = getComputedStyle(l)
+      const line =
+        l.getBoundingClientRect().top +
+        (parseFloat(cs.getPropertyValue('--sticky-y')) || 0) +
+        (parseFloat(cs.getPropertyValue('--node-y')) || 0) +
+        18
+      const dots = [...l.querySelectorAll<HTMLElement>('.cd-tree.cards > .cr .cr-dot')]
+      // A card's dot 6px below the line, inside the band: the lowest one the list can still
+      // scroll that far (a card near the end sits past the list's scroll end).
+      const max = l.scrollHeight - l.clientHeight
+      const need = dots
+        .map((x) => x.getBoundingClientRect().top - (line + 6))
+        .filter((n) => n > 0 && n <= max - 1)
+      l.scrollTop = need[need.length - 1] ?? 0
+    }, FULL)
+    await page.waitForTimeout(400)
+    log.wires = await wires()
+    await shots('wire-fade')
+    const w = log.wires as { mid: number; gone: number; whole: number; minAbove: number }
+    expect(w.mid).toBeGreaterThan(0)
+    expect(w.mid).toBeLessThan(1)
+    expect(w.gone).toBeGreaterThan(0)
+    expect(w.minAbove).toBe(0)
+    expect(w.whole).toBeGreaterThan(0)
 
     // The compact column, beside the browser.
     await page.getByRole('button', { name: 'Browser', exact: true }).first().click()

@@ -69,10 +69,7 @@
   --ny: calc(var(--sticky-y) + var(--node-y));
   /* Never left of the ring's right edge + its halo, or the ring's upper right is cut (a "C" in the
      compact column, where the gutter is narrow). */
-  --lane-l: max(
-    calc(var(--gut) - var(--lane) - var(--r) - 2px),
-    calc(var(--node-x) + 9.5px)
-  );
+  --lane-l: max(calc(var(--gut) - var(--lane) - var(--r) - 2px), calc(var(--node-x) + 9.5px));
   mask-image: linear-gradient(#000, #000), linear-gradient(#000, #000), linear-gradient(#000, #000);
   mask-repeat: no-repeat;
   mask-position:
@@ -88,28 +85,21 @@
 /* The list's bottom edge fades out (the user's screenshot of 2026-12-17: a card sliced off by the
    pane's edge). --fade-b is the fade's height: 28px while more of the list is below, shrinking to
    0 over the last 28px of scroll, so the last card is whole at the end; a list that does not
-   scroll has no timeline, so no fade. A mask, not an overlay: nothing sits over the cards (clicks
-   reach them) and no colour is painted, so it matches light, dark and the vibrancy. The fade layer
-   is first and intersects the wires' three layers below it. */
+   scroll has no fade. A mask, not an overlay: nothing sits over the cards (clicks reach them) and
+   no colour is painted, so it matches light, dark and the vibrancy. The fade layer is first and
+   intersects the wires' three layers below it.
+   --fade-b is set by a scroll listener (lib/list-fade.ts), never by a scroll-driven animation:
+   Blink walked every scroll timeline the page ever made on every frame, and after an afternoon of
+   Conductors mounted and let go the window sat at 95 % of a core doing only that (2026-12-21).
+   No `animation-timeline: scroll()` / `view()` in this app. */
 @property --fade-b {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
 }
-@keyframes cd-list-fade-b {
-  from {
-    --fade-b: 28px;
-  }
-  to {
-    --fade-b: 0px;
-  }
-}
 .cd-list:is(.cards, .compact) {
   --fade-mask: linear-gradient(#000 calc(100% - var(--fade-b)), transparent);
   mask-image: var(--fade-mask);
-  animation: cd-list-fade-b linear both;
-  animation-timeline: scroll(self block);
-  animation-range: calc(100% - 28px) 100%;
 }
 .split-main.conductor .cd-list.cards,
 .cd-list.compact {
@@ -273,35 +263,12 @@
 
 /* A card's branch and dot fade out as they scroll up toward the pinned source, so they never
    reach its ring: a half-cut dot and an elbow ran into the ring when a card passed it (the user's
-   screenshot of 2026-11-30; the list's mask cuts the gutter above the ring). The fade is a
-   scroll-driven animation on the element itself (no script): whole below the source's band plus
-   --fade, gone before the dot's top reaches the mask's edge. The cards with a cue or the working
-   pulse keep that animation next to the fade. */
-@supports (animation-timeline: view()) {
-  .cd-list:is(.cards, .compact) {
-    --fade: 22px;
-    --fade-at: calc(var(--sticky-y) + var(--node-y) + 18px); /* where a dot is gone */
-  }
-  .cd-tree.cards .cr::before,
-  .cd-tree.cards .cr-dot:not(.shift) {
-    animation: cr-wire-fade linear both;
-    animation-timeline: view(block var(--fade-at) 0px);
-    animation-range: exit -18px exit 100%;
-  }
-  .cd-tree.cards .cr-dot.shift {
-    animation:
-      cr-dot-pop 0.7s ease-in-out var(--cue-delay, 0ms) both,
-      cr-wire-fade linear both;
-    animation-timeline: auto, view(block var(--fade-at) 0px);
-    animation-range: normal, exit -18px exit 100%;
-  }
-  /* A working card's dot pulses on its ::before (agent-cards.css), so the dot itself keeps only
-     the fade. */
-}
-@keyframes cr-wire-fade {
-  to {
-    opacity: 0;
-  }
+   screenshot of 2026-11-30; the list's mask cuts the gutter above the ring). --wire-o is set per
+   card, only while it is in that band, by the list's scroll listener (lib/list-fade.ts); a filter,
+   so it multiplies with the dot's own opacity and its working pulse. */
+.cd-tree.cards .cr[data-wire-fade]::before,
+.cd-tree.cards .cr[data-wire-fade] .cr-dot {
+  filter: opacity(var(--wire-o, 1));
 }
 
 /* Hollow dots (Stopped, Later, Closed) are opaque inside. A transparent ring let the branch run on
