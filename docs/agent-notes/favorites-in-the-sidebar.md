@@ -13,7 +13,11 @@ database in `main/favorites.ts` (no Electron), wiring in `main/favorites-schedul
   a chat that is not a Conductor Main or worker (they have their own section) and not incognito. Driven
   from `chats` so each chat is one primary-key range on chat_events (40 ms on an 830 MB store; a time scan
   took 1.8 s). Every run also drops added favorites not written in for `keepDays`; starred ones never go.
-- Settings → General → Favorites: "Add the chats you work in" (`cove.favoritesAuto`) and "Remove added
+- **Adding by itself is OFF by default** (2026-12-21, "i swear i never use fav but somehow fav is showing up";
+  on a data copy all 8 favorites were `favorite = 2`, sweep-added, none starred, setting never touched).
+  `favAutoOn` is true only for `'1'`. With it off every run clears ALL added favorites (`favorite = 2`,
+  `favoriteOff` untouched); stars stay. e2e `favorites-off-by-default-real.spec.ts`.
+- Settings → General → Favorites: "Add the chats you work in" (`cove.favoritesAuto`, off unless '1') and "Remove added
   chats" after 3/7/14/30 days or Never (`cove.favoritesKeepDays`, default 7); a change calls
   `favorites:sweep` so it applies at once.
 - Star by hand: hover star on tree rows, branch rows, Chats rows and Favorites rows (`FavStar`), and

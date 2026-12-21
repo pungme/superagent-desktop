@@ -57,14 +57,14 @@ test('real data: Favorites in the sidebar', async () => {
   // What the person really wrote in over those days, by the same rules, newest first.
   const expected = sql(
     db,
-    `SELECT id FROM (SELECT c.id, c.pinned, (SELECT MAX(e.ts) FROM chat_events e WHERE e.chatId = c.id
+    `SELECT id FROM (SELECT c.id, c.pinned, c.favoriteOff, (SELECT MAX(e.ts) FROM chat_events e WHERE e.chatId = c.id
        AND e.kind = 'user' AND e.ts >= ${since.getTime()} AND e.ts < ${today}
        AND json_extract(e.data, '$.source') IS NULL
        AND COALESCE(json_extract(e.data, '$.text'), '') NOT LIKE '[Superagent]%'
        AND COALESCE(json_extract(e.data, '$.text'), '') NOT LIKE '[Conductor]%') AS at
      FROM chats c WHERE c.conductorParentId IS NULL AND COALESCE(c.incognito, 0) = 0
        AND c.id NOT IN (SELECT conductorChatId FROM workspaces WHERE conductorChatId IS NOT NULL))
-     WHERE at IS NOT NULL AND pinned = 0 ORDER BY at DESC`
+     WHERE at IS NOT NULL AND pinned = 0 AND favoriteOff = 0 ORDER BY at DESC`
   )
     .split('\n')
     .filter(Boolean)
@@ -94,6 +94,8 @@ test('real data: Favorites in the sidebar', async () => {
       localStorage.setItem('cove.connectionsOffered', '1')
       localStorage.setItem('cove.sidebarCollapsed', '0')
       localStorage.removeItem('sidebar.favoritesCollapsed')
+      // Adding by itself is off by default (2026-12-21); this spec is about it on.
+      localStorage.setItem('cove.favoritesAuto', '1')
     })
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 900))
     await page.reload()

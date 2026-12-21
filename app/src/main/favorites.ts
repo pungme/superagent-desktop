@@ -84,6 +84,7 @@ export interface SweepResult {
 /**
  * Once a day: add the chats worked in since the last sweep, bring the ones
  * already there up to date, then drop auto favorites untouched for `keepDays`.
+ * With adding off (the default) every auto favorite goes: only stars stay.
  * Safe to call any number of times: adding happens once per day, pruning each
  * time (so a shorter setting takes effect at once).
  */
@@ -112,7 +113,8 @@ export function sweepFavorites(
       }
       out.sweptDay = win.to
     }
-    const before = pruneBefore(opts.now, opts.keepDays)
+    // Off: the ones it added go too (they were never the person's). On: the untouched ones.
+    const before = opts.auto ? pruneBefore(opts.now, opts.keepDays) : Number.MAX_SAFE_INTEGER
     if (before != null) {
       const gone = db
         .prepare('SELECT id FROM chats WHERE favorite = ? AND COALESCE(favoriteAt, 0) < ?')

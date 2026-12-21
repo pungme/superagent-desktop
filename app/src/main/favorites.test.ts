@@ -10,6 +10,7 @@ import {
 import {
   FAV_AUTO,
   FAV_HAND,
+  FAV_NONE,
   daysBefore,
   dayStart,
   favAutoOn,
@@ -89,8 +90,12 @@ beforeEach(() => {
 
 describe('the rules', () => {
   it('reads the settings with safe defaults', () => {
-    expect(favAutoOn(undefined)).toBe(true)
+    // Off unless turned on: nothing becomes a favorite by itself by default.
+    expect(favAutoOn(undefined)).toBe(false)
+    expect(favAutoOn(null)).toBe(false)
+    expect(favAutoOn('')).toBe(false)
     expect(favAutoOn('0')).toBe(false)
+    expect(favAutoOn('1')).toBe(true)
     expect(favKeepDays(undefined)).toBe(7)
     expect(favKeepDays('14')).toBe(14)
     expect(favKeepDays('0')).toBe(0)
@@ -200,18 +205,35 @@ describe('the daily sweep', () => {
     expect(fav('starred').favorite).toBe(FAV_HAND)
   })
 
-  it('off: adds nothing, still prunes; Never: keeps added ones', () => {
+  it('off: adds nothing and clears every added one, stars stay', () => {
     chat('a')
     chat('b')
+    chat('c')
     said('a', at(1))
-    expect(sweep({ auto: false }).added).toEqual([])
+    setFavorite(db, 'c', true, at(60))
+    db.prepare('UPDATE chats SET favorite = ?, favoriteAt = ? WHERE id = ?').run(
+      FAV_AUTO,
+      at(1),
+      'b'
+    )
+    const res = sweep({ auto: false, keepDays: 0 })
+    expect(res.added).toEqual([])
+    expect(res.removed).toEqual(['b'])
+    expect(fav('b').favorite).toBe(FAV_NONE)
+    // Not "taken out by hand": turning adding on later may add it again.
+    expect(fav('b').favoriteOff).toBe(0)
+    expect(fav('c').favorite).toBe(FAV_HAND)
+  })
+
+  it('on with Never: keeps added ones', () => {
+    chat('b')
     db.prepare('UPDATE chats SET favorite = ?, favoriteAt = ? WHERE id = ?').run(
       FAV_AUTO,
       at(40),
       'b'
     )
-    expect(sweep({ auto: false, keepDays: 0 }).removed).toEqual([])
-    expect(sweep({ auto: false, keepDays: 30 }).removed).toEqual(['b'])
+    expect(sweep({ keepDays: 0 }).removed).toEqual([])
+    expect(sweep({ keepDays: 30 }).removed).toEqual(['b'])
   })
 
   it('holds with hundreds of chats', () => {
