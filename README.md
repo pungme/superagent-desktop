@@ -30,7 +30,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/hero-dark.webp">
-    <img src="docs/readme/hero-light.webp" width="900" alt="Superagent on a Mac: the Conductor chat on the left and its agents on the right, sorted into Needs you, Ready to check, Working and Waiting; beside it the iPhone app with the same Conductor and a question to answer with one tap.">
+    <img src="docs/readme/hero-light.webp" width="900" alt="Superagent on a Mac: one chat asked for an expense report, six slides and a parking permit renewal; three agents work on them, sorted into Needs you, Ready to check and Working. Beside it the iPhone app asks: Pay €36.00 for the 12-month permit?">
   </picture>
 </p>
 
@@ -41,32 +41,32 @@
 <td width="50%" valign="top">
 
 ### A whole team, one conversation
-Say what you want in plain words. The Conductor splits it into jobs, gives each one its own agent, and keeps you posted.
+Say what you want in plain words: "Turn these receipts into one PDF." The Conductor splits it into jobs, gives each one its own agent, and keeps you posted.
 
-<img src="docs/shots/agent-light-900.webp" alt="An agent opened from the Conductor: its report says what it fixed, how it checked it, and what is left before it can be merged.">
+<img src="docs/shots/report-light-900.webp" alt="An agent made the November expense report: a one-page PDF with totals by category, open beside the chat.">
 </td>
 <td width="50%" valign="top">
 
 ### It does the clicking
 Hand it the busywork in your browser. On sites you're signed in to, it reads, fills in forms and clicks through, then shows you what it did.
 
-<img src="docs/shots/automation-light-900.webp" alt="Asked to book a table for four on Friday, the agent opens the restaurant's booking page beside the chat, fills it in and reports the confirmation.">
+<img src="docs/shots/form-light-900.webp" alt="Asked to renew the parking permit, the agent fills in the council's form in the browser beside the chat and stops before paying.">
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### Honest about where things stand
-Ready to check, waiting, still working. Every agent says where it really is, so nothing reads "done" until it is.
+### Slides and PDFs, ready to send
+Ask for six slides for Thursday and get a finished deck, not a draft to fix. Every agent says where it really is, so nothing reads "done" until it is.
 
-<img src="docs/shots/card-states.webp" alt="Agents sorted into Ready to check and Waiting, each with a one-line reason.">
+<img src="docs/shots/deck-light-900.webp" alt="An agent made six board slides for Thursday; the finished deck is open beside the chat.">
 </td>
 <td width="50%" valign="top">
 
 ### Answer from your phone
 A question comes up while you're out. Tap an answer on your iPhone and the work carries on.
 
-<p align="center"><img src="docs/shots/phone-answer-light-300.webp" width="220" alt="The iPhone app: an agent asks whether the annual plan should show the monthly price, with Yes and No buttons."></p>
+<p align="center"><img src="docs/shots/phone-answer-light-300.webp" width="220" alt="The iPhone app: an agent asks whether to pay €36.00 for the 12-month parking permit, with Yes, pay and Not yet."></p>
 </td>
 </tr>
 <tr>

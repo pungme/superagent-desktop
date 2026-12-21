@@ -1321,7 +1321,7 @@
           <p class="intro">Keep talking to one chat. It splits a big job into small ones, works on them at the same time, asks when it isn&rsquo;t sure, and tells you when each is done.</p>
         </div>
       </div>
-      <div class="media clip"><div class="gfx" data-g="conductor" role="img" aria-label="Animated drawing of the Conductor: you ask Main to fix the header and add a dark mode; Main starts two sessions, each wired to it, one finishes and Main saves what it did to its memory" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
+      <div class="media clip"><div class="gfx" data-g="conductor" role="img" aria-label="Animated drawing of the Conductor: you ask Main for an expense report and six slides; Main starts two agents, each wired to it, the expense report finishes and Main remembers how you like it" style="aspect-ratio:960/600"><div class="gfx-stage" aria-hidden="true"></div></div><button class="vbtn" type="button" aria-label="Pause"><svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="4.5" width="3" height="11" rx="1"/><rect x="11.5" y="4.5" width="3" height="11" rx="1"/></svg><svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.6v10.8a.8.8 0 0 0 1.2.7l8.6-5.4a.8.8 0 0 0 0-1.4L7.7 3.9a.8.8 0 0 0-1.2.7z"/></svg></button></div>
       <div class="content">
         <p class="note">It remembers what you decided and what each job did, so you never explain twice. Works from your iPhone too.</p>
       </div>
@@ -1770,6 +1770,8 @@
         shop: ["d", P("M3.5 5.5h9l-.7 7h-7.6zM6 5.5V4.6a2 2 0 0 1 4 0v.9")],
         outreach: ["l", '<rect x="2.8" y="4" width="10.4" height="8" rx="1.4"/>' + P("M3.2 4.8L8 8.6l4.8-3.8")],
         Computer: ["l", '<rect x="2.8" y="3.4" width="10.4" height="7" rx="1.2"/>' + P("M6 13h4")],
+        Northwind: ["d", P("M5 13V5.2l6 7.6V3")],
+        Home: ["l", P("M3.5 7.6L8 3.8l4.5 3.8M4.8 6.6v6h6.4v-6")],
         wepush: ["d", P("M4.5 11.5V7.8a3.5 3.5 0 0 1 7 0v3.7zM3.4 11.5h9.2M7 13.4h2")],
         "stripe.com": ["d", '<circle cx="8" cy="8" r="3.4"/>'],
         larder: ["d", P("M5.2 2.8h5.6M5.8 2.8v1.6C4.6 5 3.8 6 3.8 7.4v4.8a1 1 0 0 0 1 1h6.4a1 1 0 0 0 1-1V7.4c0-1.4-.8-2.4-2-3V2.8M3.8 8.4h8.4")],
@@ -1954,13 +1956,13 @@
 
       // The simulator: an iPhone boots beside the chat and the agent taps through the app
       // Conductor: Main starts sessions, wires them in, and keeps track
-      const CDC = (k, key, title, y, branch) => `<div class="g-cdc g-hide"${K(k)} style="top:${y}px"><div class="h">${key ? `<b>${key}</b>` : ""}<span class="t">${title}</span><span class="g-cds"${K(k + "-s")}>${SPIN}Working</span></div>${ln("86%", "", "margin-top:10px")}${ln("58%", "", "margin-top:6px")}<div class="br">${ic.branch}<span>${branch}</span></div></div>`;
+      const CDC = (k, key, title, y, branch) => `<div class="g-cdc g-hide"${K(k)} style="top:${y}px"><div class="h">${key ? `<b>${key}</b>` : ""}<span class="t">${title}</span><span class="g-cds"${K(k + "-s")}>${SPIN}Working</span></div>${ln("86%", "", "margin-top:10px")}${ln("58%", "", "margin-top:6px")}<div class="br">${ic.folder}<span>${branch}</span></div></div>`;
       scenes.conductor = {
         w: 960, h: 600, end: 9600,
-        html: () => side(seg(false) + row("Today", { icon: ic.cal }) + row("Routines", { icon: ic.clock }) + row("Conductor", { icon: ic.branch }) + row("wepush", { on: true, k: "pw" }) + Hd("Projects") + row("landing-page") + row("mobile-app") + row("notes-app")) +
-          tile("t", F, bar("wepush", "Main", chip(`<i class="live"></i>Conductor`)) + `<div class="g-body"><div class="g-chatc" style="flex:0 0 352px"><div class="g-stream">${U("Fix the header wrap on phones (WD-284), and add a dark mode.", "u1")}${A("Two separate pieces of work, so two sessions.", "a1")}<div class="g-rc g-hide"${K("r1")}><b>✦ New</b>WD-284 Fix header wrap</div><div class="g-rc g-hide"${K("r2")}><b>✦ New</b>Dark mode</div>${A("WD-284 is done: the header stays on one line down to 320 points.", "a2")}<div class="g-mem g-hide"${K("m")}><b>Saved</b> · header uses CSS grid, see Header.tsx</div></div>${COMP("in")}</div><div class="g-cdcol"><div class="g-cdh">Sessions<span${K("cnt")}>0</span></div><svg class="g-art g-cdw" viewBox="0 0 70 600"><path${K("w1")} class="g-hide" d="M0 120C36 120 34 92 70 92" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><path${K("w2")} class="g-hide" d="M0 120C36 120 34 216 70 216" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><circle cx="0" cy="120" r="4"/></svg>${CDC("c1", "WD-284", "Fix header wrap", 40, "wd-284-fix-header-wrap")}${CDC("c2", "", "Dark mode", 164, "dark-mode")}</div></div>`),
+        html: () => side(seg(false) + row("Today", { icon: ic.cal }) + row("Routines", { icon: ic.clock }) + row("Conductor", { icon: ic.branch }) + row("Northwind", { on: true, k: "pw" }) + Hd("Projects") + row("Home") + row("outreach") + row("shop")) +
+          tile("t", F, bar("Northwind", "Main", chip(`<i class="live"></i>Conductor`)) + `<div class="g-body"><div class="g-chatc" style="flex:0 0 352px"><div class="g-stream">${U("Turn my November receipts into an expense report, and make six slides for Thursday.", "u1")}${A("Two separate jobs, so two agents.", "a1")}<div class="g-rc g-hide"${K("r1")}><b>✦ New</b>#101 November expense report</div><div class="g-rc g-hide"${K("r2")}><b>✦ New</b>#102 Board slides for Thursday</div>${A("The expense report is ready: €1,486.40 over 23 receipts, one page.", "a2")}<div class="g-mem g-hide"${K("m")}><b>Saved</b> · Sam files expenses by the 5th, as one PDF</div></div>${COMP("in")}</div><div class="g-cdcol"><div class="g-cdh">Sessions<span${K("cnt")}>0</span></div><svg class="g-art g-cdw" viewBox="0 0 70 600"><path${K("w1")} class="g-hide" d="M0 120C36 120 34 92 70 92" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><path${K("w2")} class="g-hide" d="M0 120C36 120 34 216 70 216" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1"/><circle cx="0" cy="120" r="4"/></svg>${CDC("c1", "#101", "November expense report", 40, "November-expenses.pdf")}${CDC("c2", "#102", "Board slides for Thursday", 164, "Q4-board-update.pdf")}</div></div>`),
         steps: () => [
-          type(400, "in", "Fix the header wrap on phones (WD-284), and add a dark mode."),
+          type(400, "in", "Turn my November receipts into an expense report, and make six slides for Thursday.", 34),
           send(3300, "in", "u1"),
           stream(3700, 600, "a1"),
           show(4400, "r1"), draw(4500, 500, "w1"), show(4800, "c1"), html(4800, "cnt", "1"), cls(4800, "w1", "on"),
