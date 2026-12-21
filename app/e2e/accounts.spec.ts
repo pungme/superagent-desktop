@@ -172,14 +172,14 @@ test('one account is the default for new chats, and another can be made it', asy
   await claude.screenshot({ path: 'test-results/accounts-default.png' })
   // The sidebar's usage list says which, in one word.
   await window.click('main button:has-text("Done")')
-  await window.locator('.usage-footer-btn').hover()
+  await window.locator('.usage-footer-btn').click()
   const popRow = window.locator('.usage-popover-row', { hasText: 'Spare' })
   await expect(popRow.locator('.usage-popover-default')).toHaveText('Default')
   await expect(window.locator('.usage-popover-default')).toHaveCount(1)
   await window
     .locator('.usage-popover')
     .screenshot({ path: 'test-results/usage-popover-default.png' })
-  await window.mouse.move(600, 300)
+  await window.keyboard.press('Escape')
   // Removing it gives the place back to the login.
   await openAccounts()
   await spare.getByRole('button', { name: 'Remove' }).click()
@@ -300,7 +300,7 @@ test('an account running dry moves its chat with one quiet line, no card, and pi
   // The foot of the sidebar says the same, and moves the chat too.
   const footer = window.locator('.usage-footer-btn')
   await expect(footer).toContainText('92%')
-  await footer.hover()
+  await footer.click()
   await expect(window.locator('.usage-popover-window', { hasText: 'Weekly Fable' })).toContainText(
     '100%'
   )

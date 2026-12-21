@@ -50,7 +50,7 @@ test('a menu that reaches over the browser gets the page out of its way', async 
 
     // The usage list is wider than the sidebar it opens from, so it lies over
     // the pane beside it.
-    await w.locator('.usage-footer-btn').hover()
+    await w.locator('.usage-footer-btn').click()
     const popover = w.locator('.usage-popover')
     await expect(popover).toBeVisible()
     const [pop, host] = await Promise.all([
@@ -64,7 +64,8 @@ test('a menu that reaches over the browser gets the page out of its way', async 
     await expect.poll(nativeViews).toBe(0)
 
     // And comes back when the list has closed — the page is never left a photograph.
-    await w.mouse.move(900, 300)
+    // (It opens on a click and stays; Esc closes it.)
+    await w.keyboard.press('Escape')
     await expect(popover).toHaveCount(0)
     await expect.poll(nativeViews, { timeout: 5_000 }).toBe(1)
     await expect(w.locator('.browser-frozen')).toHaveCount(0)

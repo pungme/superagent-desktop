@@ -76,8 +76,9 @@ for (const c of CASES) {
       await page.evaluate(() => {
         localStorage.setItem('cove.onboarded', '1')
         localStorage.setItem('cove.connectionsOffered', '1')
+        localStorage.setItem('cove.sidebarCollapsed', '0')
       })
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1300, 800))
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1800, 1000))
       mkdirSync(OUT!, { recursive: true })
       for (const w of WIDTHS) {
         await page.evaluate((x) => localStorage.setItem('cove.sidebarWidth', String(x)), w)
@@ -124,21 +125,50 @@ for (const c of CASES) {
           })
         }
         if (w === 200) {
+          // On click, not on hover: resting on it opens nothing.
           await btn.hover()
+          await page.waitForTimeout(400)
+          await expect(page.locator('.usage-popover')).toHaveCount(0)
+          // A second click, Esc and a click elsewhere each close it.
+          await btn.click()
+          await expect(page.locator('.usage-popover')).toBeVisible()
+          await btn.click()
+          await expect(page.locator('.usage-popover')).toHaveCount(0)
+          await btn.click()
+          await page.keyboard.press('Escape')
+          await expect(page.locator('.usage-popover')).toHaveCount(0)
+          await btn.click()
+          await page.mouse.click(900, 300)
+          await expect(page.locator('.usage-popover')).toHaveCount(0)
+          await btn.click()
           await expect(page.locator('.usage-popover')).toBeVisible()
           await page.waitForTimeout(300)
           const pop = (await page.locator('.usage-popover').boundingBox())!
-          await page.screenshot({
-            path: join(OUT!, `${c.name}-w${w}-hover-dark.png`),
-            clip: {
-              x: side.x,
-              y: pop.y - 8,
-              width: Math.max(pop.width, side.width) + 24,
-              height: foot.y + foot.height - pop.y + 12
-            }
-          })
-          await page.mouse.move(900, 300)
-          await page.waitForTimeout(300)
+          for (const dark of [false, true]) {
+            await app.evaluate(({ nativeTheme }, d) => {
+              nativeTheme.themeSource = d ? 'dark' : 'light'
+            }, dark)
+            await page.evaluate((d) => {
+              document.documentElement.setAttribute('data-theme', d ? 'dark' : 'light')
+              const st = document.getElementById('e2e-vibrancy')
+              if (st)
+                st.textContent = `.sidebar { background: ${d ? '#2c2b2e' : '#e9e7e4'} !important }`
+            }, dark)
+            await page.waitForTimeout(400)
+            // Still open: a theme change is not a click outside.
+            await expect(page.locator('.usage-popover')).toBeVisible()
+            await page.screenshot({
+              path: join(OUT!, `${c.name}-w${w}-open-${dark ? 'dark' : 'light'}.png`),
+              clip: {
+                x: side.x,
+                y: pop.y - 8,
+                width: Math.max(pop.width, side.width) + 24,
+                height: foot.y + foot.height - pop.y + 12
+              }
+            })
+          }
+          await page.keyboard.press('Escape')
+          await expect(page.locator('.usage-popover')).toHaveCount(0)
         }
       }
     } finally {

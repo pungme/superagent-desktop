@@ -97,7 +97,7 @@ function UsageRing({
 /**
  * How much of the allowance is used, at the foot of the sidebar: the account
  * the chat on screen is on (or, with none, the one a new chat would start on),
- * and on hover every account connected, each with its windows. One of the same
+ * and on a click every account connected, each with its windows. One of the same
  * agent can be picked there to move the chat to it.
  */
 export function UsageFooter(): React.JSX.Element | null {
@@ -109,7 +109,31 @@ export function UsageFooter(): React.JSX.Element | null {
   const [lists, setLists] = useState<Lists | null>(null)
   const [current, setCurrent] = useState<Account | null>(null)
   const [open, setOpen] = useState(false)
-  const closeTimer = useRef<number | null>(null)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
+  // Opened by a click, not a hover ("can this be on click please"): it stays
+  // until a second click, Esc or a click anywhere else.
+  useEffect(() => {
+    if (!open) return
+    const outside = (e: PointerEvent): void => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+    }
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+    }
+    const blur = (): void => setOpen(false)
+    document.addEventListener('pointerdown', outside, true)
+    window.addEventListener('keydown', esc, true)
+    window.addEventListener('blur', blur)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+      window.removeEventListener('keydown', esc, true)
+      window.removeEventListener('blur', blur)
+    }
+  }, [open])
 
   useEffect(() => {
     let alive = true
@@ -143,14 +167,9 @@ export function UsageFooter(): React.JSX.Element | null {
   const name = accountLabel(current)
   const pct = fullest(current)
   const which = fullestWindow(current)
-  const show = (): void => {
-    if (closeTimer.current) window.clearTimeout(closeTimer.current)
+  const toggle = (): void => {
     if (!open) void window.cove.accountsRefreshUsage()
-    setOpen(true)
-  }
-  const hide = (): void => {
-    if (closeTimer.current) window.clearTimeout(closeTimer.current)
-    closeTimer.current = window.setTimeout(() => setOpen(false), 180)
+    setOpen(!open)
   }
   const pick = (a: Account): void => {
     if (!chatId || !workspaceId || a.id === current.id || a.provider !== provider) return
@@ -161,10 +180,12 @@ export function UsageFooter(): React.JSX.Element | null {
   }
 
   return (
-    <div className="usage-footer" onMouseEnter={show} onMouseLeave={hide}>
+    <div className="usage-footer" ref={rootRef}>
       <button
         className={`usage-footer-btn ${open ? 'open' : ''} ${pct === null ? 'unread' : ''}`}
-        onClick={() => (open ? setOpen(false) : show())}
+        onClick={toggle}
+        aria-expanded={open}
+        aria-haspopup="menu"
         title={footerTitle(current, which)}
         aria-label={footerTitle(current, which)}
       >
