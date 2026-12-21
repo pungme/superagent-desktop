@@ -90,3 +90,15 @@
   `COVE_E2E_CLAUDE_BIN` with its own HOME.
 
 - **A model's used-up allowance is one account's** (2026-12-21, "hover and whats inside, what is actually correct?": every Claude chat picked to Fable ran Opus 5.5). A Fable limit message used to set ONE Mac-wide mark (`model:fable`, until 26 Dec), so `runModelFor` started every Fable pick on Opus, on all four accounts, each at 0% of its weekly Fable. Now `markModelLimited(family, until, accountId)` keys `model:<family>@<account>` (+ `markedAt`), `modelLimitedUntil(family, accountId)` also reads the account's own window (`Weekly Fable` at 100% = out; usage read after the mark showing room = the mark is over) and drops the old Mac-wide key; the account reaches `runModelFor` through `SessionContext.accountId` (args, live `setModel`). Antigravity's `agy:` pools keep their keys. Tests `main/accounts.test.ts` ("one model out, not the account"), `main/agent-args.test.ts`.
+
+## One Agent control under the composer (2026-12-21, "shall we merge these 2?")
+
+The Agent and Account pills are one control (`EasyChat.tsx`, title "Which agent and account run this chat"). The pill
+shows the agent's logo and name, then `· <account>` (`data-testid="pill-account"`) only when that agent has more than
+one account, then the usage % (`easy-account-used`, Credits when on extra usage). The menu (`.easy-agent-menu`) has
+one `.easy-agent-group[data-provider]` per agent: the agent row (`pickProvider`: the account follows the pick rule)
+and, with 2+ accounts, one `.easy-account-row` per account with ONE usage line (`accountLine`: "5h 100% · Week 21% ·
+back 12:10 PM", API-key spend, signed out) and every limit with its reset in the row's tooltip; "Add API key…" sits
+under Claude. Picking another agent's account (`pickAccountOf`) pins it with `accountsPick` first, then switches the
+agent (IPC is ordered). A signed-out account row signs in in place (`accountsSignIn`, not Antigravity) and then picks
+it. Real data: `e2e/agent-account-pill-real.spec.ts` (COVE_PERF_DATA, ACCOUNTS_JSON scrubbed copy, PILL_SHOTS).

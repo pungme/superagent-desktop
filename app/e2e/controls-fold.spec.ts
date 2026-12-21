@@ -49,7 +49,7 @@ test('a narrow chat folds its settings into the logo in the box, which opens the
 
     // Wide: pills, the agent's with its logo, and no logo in the box.
     await expect(w.locator('.easy-input-agent:visible')).toHaveCount(0)
-    const agent = controls.locator('.easy-control-btn[title="Which agent runs this chat"]')
+    const agent = controls.locator('.easy-control-btn[title="Which agent and account run this chat"]')
     await expect(agent.locator('.easy-control-logo')).toBeVisible()
     await expect(agent.locator('.easy-control-key')).toBeHidden()
     await expect(controls.locator('.easy-stats')).toBeVisible()

@@ -60,11 +60,11 @@ test.afterAll(async () => {
 })
 
 const agentPill = (): ReturnType<Page['locator']> =>
-  window.locator('.easy-control-btn[title="Which agent runs this chat"]')
+  window.locator('.easy-control-btn[title="Which agent and account run this chat"]')
 
 test('the agent picker offers Antigravity beside Claude Code and Codex', async () => {
   await agentPill().click()
-  const items = window.locator('.easy-control-menu .easy-control-item-label')
+  const items = window.locator('.easy-control-menu .easy-agent-row .easy-control-item-label')
   await expect(items).toHaveText(['Claude Code', 'Codex', 'Antigravity'])
   const antigravity = window.locator('.easy-control-menu .easy-control-item', {
     hasText: 'Antigravity'

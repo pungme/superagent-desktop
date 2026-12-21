@@ -197,20 +197,10 @@ test('the panel reads well', async () => {
 })
 
 test('an account running dry moves its chat with one quiet line, no card, and pins it to the other one', async () => {
-  // A second account to offer.
-  const claude = window.locator('.settings-accounts-provider', { hasText: 'Claude' })
-  await claude.getByRole('button', { name: 'Add account…' }).click()
-  await claude.getByRole('button', { name: 'Use a token instead' }).click()
-  await claude.locator('.settings-accounts-input').first().fill('Work')
-  await claude.locator('.settings-accounts-input').nth(1).fill(TOKEN)
-  await claude.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(claude.locator('.settings-account', { hasText: 'Work' })).toBeVisible()
-  const workId = (
-    JSON.parse(readFileSync(join(userDataDir, 'accounts.json'), 'utf8')) as {
-      accounts: { id: string }[]
-    }
-  ).accounts[0].id
-  await window.click('main button:has-text("Done")')
+  // A second account to offer (added the way Settings does; its form is tested above).
+  const workId = (await window.evaluate((t) => window.cove.accountsAddClaude('Work', t), TOKEN)).id
+  const done = window.locator('main button:has-text("Done")')
+  if (await done.isVisible()) await done.click()
 
   // A chat to put the card in.
   const chatId = await window.evaluate(async () => {
@@ -259,40 +249,43 @@ test('an account running dry moves its chat with one quiet line, no card, and pi
   // on it again. The real switch, end to end, is limit-switch.spec.ts; here the chat is put on
   // Work the way the phone does, for the pill and menus below.
   await window.evaluate(([c, w]) => window.cove.accountsPick(c, w), [chatId, workId] as const)
-  // The chat says which account it is on, under the composer…
-  const pill = window.locator('.easy-control-btn:visible', { hasText: 'Account' })
-  await expect(pill).toContainText('Work')
-  // …and can be moved back by hand, with each account's usage beside its name.
+  // One control under the composer: the agent, and the account it is on once there are two…
+  const pill = window.locator('.easy-control-btn:visible[title="Which agent and account run this chat"]')
+  await expect(pill.locator('.easy-control-val')).toHaveText('Claude Code')
+  await expect(pill.getByTestId('pill-account')).toHaveText('Work')
+  // …and can be moved back by hand, the accounts nested under their agent with their usage.
   await pill.click()
-  const login = window.locator('.easy-control-item:visible', { hasText: 'Your Claude login' })
-  // Each limit on its own line, with when it starts over.
-  await expect(login.locator('.easy-account-window')).toHaveCount(3)
-  await expect(login.locator('.easy-account-window').first()).toContainText('5-hour')
-  // As what is used, counting up, like the sidebar's usage menu.
-  await expect(login.locator('.easy-account-window').first()).toContainText('48%')
-  await expect(login.locator('.easy-account-window').nth(1)).toContainText('92%')
-  await expect(login.locator('.easy-account-window').nth(1)).toContainText('resets ')
-  await window
-    .locator('.easy-control-menu:visible')
-    .screenshot({ path: 'test-results/account-menu.png' })
+  const menu = window.locator('.easy-control-menu:visible')
+  const claudeGroup = menu.locator('.easy-agent-group[data-provider="claude"]')
+  const login = claudeGroup.locator('.easy-account-row', { hasText: 'Your Claude login' })
+  // One usage line per account, as what is used, counting up, like the sidebar's usage menu;
+  // every limit with when it starts over is the row's tooltip.
+  await expect(login.locator('.easy-account-line')).toHaveText('5h 48% · Week 92%')
+  const tip = (await login.getAttribute('title')) ?? ''
+  expect(tip.split('\n')).toHaveLength(3)
+  expect(tip).toContain('5-hour 48% · resets ')
+  // The agent rows say the same in a few words; one with nothing read yet keeps its
+  // description, and an agent with one account has no account row of its own.
+  const agents = menu.locator('.easy-agent-row')
+  await expect(agents).toHaveCount(3)
+  await expect(agents.nth(0)).toContainText('Claude Code')
+  await expect(agents.nth(2)).toContainText('Google AI plan')
+  await expect(
+    menu.locator('.easy-agent-group[data-provider="antigravity"] .easy-account-row')
+  ).toHaveCount(0)
+  await menu.screenshot({ path: 'test-results/account-menu.png' })
   await window
     .locator('.easy-controls:visible')
     .screenshot({ path: 'test-results/account-pill.png' })
   await login.click()
-  await expect(pill).toContainText('Your Claude login')
+  await expect(pill.getByTestId('pill-account')).toHaveText('Your Claude login')
   // How full that account is, in the colour that says "nearly out".
   await expect(pill.locator('.easy-account-used')).toHaveText('92%')
   await expect(pill.locator('.easy-account-used')).toHaveClass(/high/)
-  // The agent menu says the same in a few words, per agent; one with nothing
-  // read yet keeps its description.
-  const agentPill = window.locator('.easy-controls:visible .easy-control-btn').first()
-  await agentPill.click()
-  const agentMenu = window.locator('.easy-control-menu:visible')
-  await expect(agentMenu.locator('.easy-control-item').nth(0)).toContainText('5h 48% · Week 92%')
-  await expect(agentMenu.locator('.easy-control-item').nth(2)).toContainText('Google AI plan')
-  await agentMenu.screenshot({ path: 'test-results/agent-menu.png' })
-  await agentPill.click()
-  await expect(agentMenu).toHaveCount(0)
+  await pill.click()
+  await expect(menu.locator('.easy-agent-row').nth(0)).toContainText('5h 48% · Week 92%')
+  await pill.click()
+  await expect(menu).toHaveCount(0)
   await expect
     .poll(
       () =>

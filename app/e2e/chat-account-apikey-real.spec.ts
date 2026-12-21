@@ -142,14 +142,14 @@ test('real data: API-key accounts in the chat Account menu', async () => {
       .click()
     const main = page.locator('[data-conductor-main]').filter({ visible: true }).first()
     await expect(main.locator('textarea.easy-input')).toBeVisible({ timeout: 30_000 })
-    const pill = main.locator('.easy-control-btn[title="Which account this chat runs on"]')
+    const pill = main.locator('.easy-control-btn[title="Which agent and account run this chat"]')
     // In a narrow column the settings are folded behind the agent's logo in the box.
     await page.waitForTimeout(1500)
     if (!(await pill.isVisible())) await main.locator('.easy-input-agent').first().click()
     await expect(pill).toBeVisible({ timeout: 15_000 })
     const menu = main.locator('.easy-control-menu-wide')
     const names = (): Promise<string[]> =>
-      menu.locator('.easy-control-item:not(.easy-account-add) .easy-control-item-label').evaluateAll((els) =>
+      menu.locator('.easy-agent-group[data-provider="claude"] .easy-account-row:not(.easy-account-add) .easy-control-item-label').evaluateAll((els) =>
         els.map((e) => (e.firstChild?.textContent ?? '').trim())
       )
     const open = async (): Promise<void> => {
@@ -161,7 +161,7 @@ test('real data: API-key accounts in the chat Account menu', async () => {
       await expect(menu).toBeHidden()
     }
     const onAccount = (): Promise<string> =>
-      pill.locator('.easy-control-val').innerText()
+      pill.locator('[data-testid="pill-account"]').innerText()
 
     // 1. The bug: the chat is open (its list loaded), a key is added the Settings way.
     await open()
@@ -191,7 +191,7 @@ test('real data: API-key accounts in the chat Account menu', async () => {
     // 2. Hand-picks with the real mix: the key, then each other account, stick.
     const pick = async (name: string): Promise<void> => {
       await open()
-      await menu.locator('.easy-control-item', { hasText: name }).first().click()
+      await menu.locator('.easy-account-row', { hasText: name }).first().click()
       await expect.poll(onAccount, { timeout: 10_000 }).toBe(name)
       await page.waitForTimeout(1500)
       expect(await onAccount()).toBe(name)

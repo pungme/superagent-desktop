@@ -14732,6 +14732,42 @@ html:not(.platform-win):not(.platform-linux)
   min-width: 320px;
 }
 
+/* The one Agent control: the account in use beside the agent's name, once there is a choice. */
+.easy-control-account {
+  color: var(--text-secondary);
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.easy-control-account::before {
+  content: '·';
+  margin-right: 5px;
+  color: var(--text-tertiary);
+}
+/* Its menu: each agent, its accounts nested under it (in line with the agent's name),
+   a hairline between agents. Tall with many accounts, so it scrolls rather than leave
+   the window. */
+.easy-agent-menu {
+  max-height: min(560px, 70vh);
+  overflow-y: auto;
+}
+.easy-agent-group + .easy-agent-group {
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+  padding-top: 3px;
+}
+.easy-control-item.easy-account-row {
+  padding-left: 35px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.easy-account-row .easy-control-item-label {
+  font-size: 11.5px;
+}
+.easy-account-row.needs-auth .easy-control-item-hint {
+  color: var(--text-secondary);
+}
+
 /* A screenshot just taken, offered above the composer: thumbnails, Attach,
    Attach & delete, ×. */
 .easy-shots {
@@ -15268,6 +15304,10 @@ html:not(.platform-win):not(.platform-linux)
   }
   .easy-controls.unfolded .easy-account-used {
     font-size: 11px;
+  }
+  .easy-controls.unfolded .easy-control-account {
+    font-size: 12px;
+    max-width: 35%;
   }
   .easy-controls.unfolded .easy-control-menu {
     left: 0;

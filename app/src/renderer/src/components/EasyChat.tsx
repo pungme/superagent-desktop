@@ -2789,6 +2789,42 @@ export function isSubAgentCall(name: string, input: Record<string, unknown>): bo
 const KNOWN = new Set<string>(KNOWN_TOOLS)
 const warnedTools = new Set<string>()
 
+/**
+ * An account's line in the Agent menu: its limits in a few words ("5h 100% · Week 21%"), with
+ * when it is back when one is full, the cost of an API key, or why there is nothing to show.
+ */
+function accountLine(a: Account, canSignIn: boolean): string {
+  const now = Date.now()
+  if (a.needsAuth)
+    return canSignIn ? 'Signed out — click to sign in again' : 'Needs sign-in — see Settings → Agents'
+  if (a.limitedUntil && a.limitedUntil > now && !a.usage)
+    // Said, not silent: picking it still works.
+    return `Hit its limit — back ${resetLabel(a.limitedUntil, now)}. Pick it to try anyway.`
+  const line = usageLine(a)
+  if (line && a.usage) {
+    const full = a.usage.windows.filter(
+      (w) => !w.model && w.percent >= 100 && w.resetsAt && w.resetsAt > now
+    )
+    const back = full.length ? Math.max(...full.map((w) => w.resetsAt!)) : 0
+    return back ? `${line} · back ${resetLabel(back, now)}` : line
+  }
+  if (a.spend) return `API key · ${spendLine(a.spend)}`
+  return a.detail || 'Usage not read yet'
+}
+
+/** Every limit of an account with when it starts over: the tooltip of its row in the Agent menu. */
+function accountWindowsTip(a: Account): string | undefined {
+  if (a.needsAuth || !a.usage?.windows.length) return undefined
+  const now = Date.now()
+  return a.usage.windows
+    .map((w) => {
+      const over = !!w.resetsAt && w.resetsAt <= now
+      const pct = over ? 0 : Math.round(w.percent)
+      return `${w.label} ${pct}%${w.resetsAt && !over ? ` · resets ${resetLabel(w.resetsAt, now)}` : ''}`
+    })
+    .join('\n')
+}
+
 /** An account's limits in a few words: "5h 18% · Week 5%", or why there are none. */
 function usageLine(a: Account | null | undefined): string | null {
   if (!a) return null
@@ -7608,9 +7644,15 @@ export const EasyChat = memo(function EasyChat({
    * Account pill once there is more than one, so "which account is this
    * spending" is answered where the chat is rather than in Settings.
    */
-  const [accounts, setAccounts] = useState<{ all: Account[]; current: Account | null }>({
+  const [accounts, setAccounts] = useState<{
+    all: Account[]
+    current: Account | null
+    /** Every agent's accounts, for the one Agent menu that lists them under their agent. */
+    byProvider: Partial<Record<AgentProvider, Account[]>>
+  }>({
     all: [],
-    current: null
+    current: null,
+    byProvider: {}
   })
   /** One line of usage per agent, for the agent menu: what switching would land on. */
   const [agentUsage, setAgentUsage] = useState<Partial<Record<AgentProvider, string>>>({})
@@ -7620,7 +7662,7 @@ export const EasyChat = memo(function EasyChat({
   const [keyFormOpen, setKeyFormOpen] = useState(false)
   // Opened again, the menu starts on its list.
   useEffect(() => {
-    if (controlMenu !== 'account') setKeyFormOpen(false)
+    if (controlMenu !== 'agent') setKeyFormOpen(false)
   }, [controlMenu])
   useEffect(() => {
     let alive = true
@@ -7630,7 +7672,7 @@ export const EasyChat = memo(function EasyChat({
         window.cove.accountsForChat(provider, chatId)
       ]).then(([list, current]) => {
         if (!alive) return
-        setAccounts({ all: list[provider] ?? [], current })
+        setAccounts({ all: list[provider] ?? [], current, byProvider: list })
         const lines: Partial<Record<AgentProvider, string>> = {}
         for (const p of AGENT_PROVIDERS) {
           // The account a chat on that agent would start on: its default.
@@ -8046,6 +8088,18 @@ export const EasyChat = memo(function EasyChat({
     // choice, not the app's: clearing the global here was another way one
     // session reached into all the others.
     void setChatProvider(workspaceId, chatId, value)
+  }
+  /**
+   * An account picked in the Agent menu, of this agent or another. Another agent's account
+   * is pinned first and then the chat moves to that agent: IPC is ordered, so main has the
+   * pick before the new agent asks which account to start on.
+   */
+  const pickAccountOf = (p: AgentProvider, accountId: string): void => {
+    if (p === provider) return pickAccount(accountId)
+    setControlMenu(null)
+    pendingSwitchBackRef.current = null
+    void window.cove.accountsPick(chatId, accountId)
+    pickProvider(p)
   }
   /**
    * Out of allowance on every account of this agent: carry on with another agent.
@@ -9561,15 +9615,22 @@ export const EasyChat = memo(function EasyChat({
       <div
         className={`easy-controls ${controlsOpen ? 'unfolded' : ''} ${controlsFolding ? 'folding' : ''}`}
       >
+        {/* One control for who runs this chat: the agent and, once it has more than one,
+            the account. The menu lists each agent with its accounts under it. */}
         <div className="easy-control">
           <button
             className={`easy-control-btn ${controlMenu === 'agent' ? 'open' : ''}`}
             onClick={() => {
-              // The numbers are asked for again as the menu opens.
-              if (controlMenu !== 'agent') void window.cove.accountsRefreshUsage()
+              // The numbers are asked for again as the menu opens, so it is never a stale list.
+              if (controlMenu !== 'agent') {
+                void window.cove.accountsRefreshUsage()
+                reloadAccountsRef.current()
+              }
               setControlMenu((m) => (m === 'agent' ? null : 'agent'))
             }}
-            title="Which agent runs this chat"
+            title="Which agent and account run this chat"
+            aria-haspopup="menu"
+            aria-expanded={controlMenu === 'agent'}
           >
             {/* Wide, the pill shows the agent's logo and no key. Narrow, the
                 logo is the button in the message box that opens this list, so
@@ -9580,6 +9641,27 @@ export const EasyChat = memo(function EasyChat({
               <ProviderLogo provider={provider} size={13} />
             </span>
             <span className="easy-control-val">{PROVIDER_PRODUCT[provider]}</span>
+            {/* The account, only once there is a choice of them. */}
+            {accounts.all.length > 1 && accounts.current && (
+              <span className="easy-control-account" data-testid="pill-account">
+                {accounts.current.name}
+              </span>
+            )}
+            {/* How much is used, as the sidebar's usage menu and the ring say it. */}
+            {limitPct !== null && (
+              <span
+                className={`easy-account-used ${
+                  onCredits ? '' : limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
+                }`}
+                title={
+                  onCredits
+                    ? 'The plan allowance is used up; extra usage credits pay for the turns'
+                    : undefined
+                }
+              >
+                {onCredits ? 'Credits' : `${limitPct}%`}
+              </span>
+            )}
             <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
               <path
                 d="M2 3.5L5 6.5L8 3.5"
@@ -9592,145 +9674,97 @@ export const EasyChat = memo(function EasyChat({
             </svg>
           </button>
           {controlMenu === 'agent' && (
-            <div className="easy-control-menu">
-              {AGENT_PROVIDERS.map((p) => (
-                <button
-                  key={p}
-                  className={`easy-control-item ${p === provider ? 'on' : ''}`}
-                  onClick={() => pickProvider(p)}
-                >
-                  <ProviderLogo provider={p} size={17} />
-                  <span className="easy-control-item-text">
-                    <span className="easy-control-item-label">{PROVIDER_PRODUCT[p]}</span>
-                    {/* How much is left on it, when known: the thing you are
-                        choosing between agents on. The description otherwise. */}
-                    <span className="easy-control-item-hint">
-                      {agentUsage[p] ?? PROVIDER_HINT[p]}
-                    </span>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {(accounts.all.length > 1 || provider === 'claude') && accounts.current && (
-          <div className="easy-control">
-            <button
-              className={`easy-control-btn ${controlMenu === 'account' ? 'open' : ''}`}
-              onClick={() => {
-                // The numbers are asked for again as the menu opens.
-                if (controlMenu !== 'account') {
-                  void window.cove.accountsRefreshUsage()
-                  reloadAccountsRef.current()
-                }
-                setControlMenu((m) => (m === 'account' ? null : 'account'))
-              }}
-              title="Which account this chat runs on"
-            >
-              <span className="easy-control-key">Account</span>
-              <span className="easy-control-val">{accounts.current.name}</span>
-              {/* How much is used, as the sidebar's usage menu and the ring say it. */}
-              {limitPct !== null && (
-                <span
-                  className={`easy-account-used ${
-                    onCredits ? '' : limitPct >= 90 ? 'high' : limitPct >= 75 ? 'warn' : ''
-                  }`}
-                  title={
-                    onCredits
-                      ? 'The plan allowance is used up; extra usage credits pay for the turns'
-                      : undefined
-                  }
-                >
-                  {onCredits ? 'Credits' : `${limitPct}%`}
-                </span>
-              )}
-              <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-                <path
-                  d="M2 3.5L5 6.5L8 3.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </button>
-            {controlMenu === 'account' && (
-              <div className="easy-control-menu easy-control-menu-wide">
-                {accounts.all.map((a) => (
-                  <button
-                    key={a.id}
-                    className={`easy-control-item ${a.id === accounts.current?.id ? 'on' : ''}`}
-                    onClick={() => pickAccount(a.id)}
-                    disabled={!!a.needsAuth}
-                  >
-                    <span className="easy-control-item-text">
-                      <span className="easy-control-item-label">
-                        {a.name}
-                        {a.isDefault && <span className="easy-account-default">Default</span>}
-                      </span>
-                      <span
-                        className={`easy-control-item-hint ${
-                          !a.needsAuth && a.usage ? 'easy-account-windows' : ''
-                        }`}
-                      >
-                        {a.needsAuth
-                          ? 'Needs sign-in — see Settings → Agents'
-                          : a.limitedUntil && a.limitedUntil > Date.now() && !a.usage
-                            ? // Said, not silent: picking it still works.
-                              `Hit its limit — back ${new Date(a.limitedUntil).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}. Pick it to try anyway.`
-                            : a.usage
-                              ? // One line per limit, with when it starts over, in
-                                // the same columns as the sidebar's usage list.
-                                a.usage.windows.map((w) => {
-                                  const now = Date.now()
-                                  const over = !!w.resetsAt && w.resetsAt <= now
-                                  return (
-                                    <span key={w.label} className="easy-account-window">
-                                      <span>{w.label}</span>
-                                      <b>{over ? 0 : Math.round(w.percent)}%</b>
-                                      <span>
-                                        {w.resetsAt && !over
-                                          ? `resets ${resetLabel(w.resetsAt, now)}`
-                                          : ''}
-                                      </span>
-                                    </span>
-                                  )
-                                })
-                              : a.spend
-                                ? // An API key: what it cost, not a plan's windows.
-                                  `API key · ${spendLine(a.spend)}`
-                                : a.detail || 'Usage not read yet'}
-                      </span>
-                    </span>
-                  </button>
-                ))}
-                {provider === 'claude' &&
-                  (keyFormOpen ? (
-                    <AccountKeyForm
-                      onCancel={() => setKeyFormOpen(false)}
-                      onAdded={(id) => {
-                        setKeyFormOpen(false)
-                        pickAccount(id)
-                      }}
-                    />
-                  ) : (
+            <div className="easy-control-menu easy-control-menu-wide easy-agent-menu" role="menu">
+              {AGENT_PROVIDERS.map((p) => {
+                const list = p === provider ? accounts.all : (accounts.byProvider[p] ?? [])
+                // An agent with a single account needs no row of its own for it.
+                const nested = list.length > 1
+                return (
+                  <div key={p} className="easy-agent-group" data-provider={p}>
                     <button
-                      className="easy-control-item easy-account-add"
-                      onClick={() => setKeyFormOpen(true)}
+                      role="menuitem"
+                      className={`easy-control-item easy-agent-row${
+                        // With its accounts listed, the one in use carries the mark.
+                        p === provider && !nested ? ' on' : ''
+                      }${p === provider ? ' current' : ''}`}
+                      aria-current={p === provider ? 'true' : undefined}
+                      onClick={() => pickProvider(p)}
                     >
+                      <ProviderLogo provider={p} size={17} />
                       <span className="easy-control-item-text">
-                        <span className="easy-control-item-label">Add API key…</span>
+                        <span className="easy-control-item-label">{PROVIDER_PRODUCT[p]}</span>
+                        {/* How much is left on it, when known: the thing you are
+                            choosing between agents on. The description otherwise. */}
                         <span className="easy-control-item-hint">
-                          Run this chat on an Anthropic API key (Console credits)
+                          {agentUsage[p] ?? PROVIDER_HINT[p]}
                         </span>
                       </span>
                     </button>
-                  ))}
-              </div>
-            )}
-          </div>
-        )}
+                    {nested &&
+                      list.map((a) => {
+                        const on = p === provider && a.id === accounts.current?.id
+                        // Signed out: the row signs it in again here rather than sending you to Settings.
+                        const canSignIn = !!a.needsAuth && a.provider !== 'antigravity'
+                        return (
+                          <button
+                            key={a.id}
+                            role="menuitem"
+                            className={`easy-control-item easy-account-row${on ? ' on' : ''}${
+                              a.needsAuth ? ' needs-auth' : ''
+                            }`}
+                            onClick={() => {
+                              if (!a.needsAuth) return pickAccountOf(p, a.id)
+                              setControlMenu(null)
+                              void window.cove.accountsSignIn(a.id).then((r) => {
+                                if (r.ok) pickAccountOf(p, a.id)
+                              })
+                            }}
+                            disabled={!!a.needsAuth && !canSignIn}
+                            title={accountWindowsTip(a)}
+                          >
+                            <span className="easy-control-item-text">
+                              <span className="easy-control-item-label">
+                                {a.name}
+                                {a.isDefault && <span className="easy-account-default">Default</span>}
+                              </span>
+                              {/* One line, as the agent rows say it; the whole list of limits with
+                                  their reset times is the row's tooltip. */}
+                              <span className="easy-control-item-hint easy-account-line">
+                                {accountLine(a, canSignIn)}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    {p === 'claude' &&
+                      (keyFormOpen ? (
+                        <AccountKeyForm
+                          onCancel={() => setKeyFormOpen(false)}
+                          onAdded={(id) => {
+                            setKeyFormOpen(false)
+                            pickAccountOf('claude', id)
+                          }}
+                        />
+                      ) : (
+                        <button
+                          role="menuitem"
+                          className="easy-control-item easy-account-row easy-account-add"
+                          onClick={() => setKeyFormOpen(true)}
+                        >
+                          <span className="easy-control-item-text">
+                            <span className="easy-control-item-label">Add API key…</span>
+                            <span className="easy-control-item-hint">
+                              Run this chat on an Anthropic API key (Console credits)
+                            </span>
+                          </span>
+                        </button>
+                      ))}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
         <div className="easy-control">
           <button
             className={`easy-control-btn ${controlMenu === 'model' ? 'open' : ''}`}
