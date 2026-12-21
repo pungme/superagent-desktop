@@ -65,18 +65,24 @@
   vertical-align: 1px;
 }
 
-/* Row 2, and every line under the title, starts under the title. */
+/* Every line of the card starts on one left edge: row 1's (2026-12-21, "did you remove indent?":
+   the reason sat at 0, the summary at 28px, the ✎ note at 0, pictures at 42px). The title's own
+   text follows a ref chip of varying width (#132, WD-335), so lining up under it would give each
+   card its own indent; --cr-x is the card's padding, where the tile starts. */
+.cd-list .cd-tree.cards:not(.compact) {
+  --cr-x: 14px;
+}
 .cd-list .cd-tree.cards:not(.compact) .cr-row2 {
   display: flex;
   align-items: baseline;
   gap: 10px;
   min-width: 0;
-  margin-left: 28px;
+  margin-left: 0;
   line-height: 18px;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-line,
 .cd-list .cd-tree.cards:not(.compact) .cr-chips {
-  margin-left: 28px;
+  margin-left: 0;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-line {
   display: block;
@@ -140,7 +146,8 @@
    width and reads --at-w / --at-gap) and a "+N" tile. The row's height is fixed, so nothing moves
    while pictures load. */
 .cd-list .cd-tree.cards:not(.compact) .cr-pics {
-  padding: 0 12px 10px 42px;
+  margin-left: 0; /* main.css's narrow-column rule adds 14px */
+  padding: 0 12px 10px var(--cr-x);
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-pics .at-strip {
   /* The narrowest a tile may get; the tiles that fit share the row up to --at-max each
@@ -179,18 +186,18 @@
   color: var(--text-primary, var(--text));
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-ask {
-  margin: 0 12px 10px 42px;
+  margin: 0 12px 10px var(--cr-x);
   padding: 10px;
 }
 .cd-list .cd-tree.cards:not(.compact) .cr > .cd-kept,
 .cd-list .cd-tree.cards:not(.compact) .cr-limit {
-  margin: 0 12px 8px 42px;
+  margin: 0 12px 8px var(--cr-x);
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-question {
-  margin: 0 12px 8px 42px;
+  margin: 0 12px 8px var(--cr-x);
 }
 .cd-list .cd-tree.cards:not(.compact) .cr-more {
-  padding: 0 12px 10px 42px;
+  padding: 0 12px 10px var(--cr-x);
 }
 
 /* The toolbar (main.css .cr-actions) on row 1's right end. Its place is fixed: the same top in a
