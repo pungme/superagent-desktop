@@ -21,8 +21,12 @@ import {
 } from './disk-sweep-leftovers'
 import { broadcastToWindows } from './util'
 import {
+  diskCritical,
   diskLow,
   diskRoomy,
+  ddInUse,
+  namedByProcess,
+  tmpCopyCandidates,
   dataCopyCandidates,
   pkgCacheCandidates,
   REGENERABLE,
@@ -46,6 +50,10 @@ import {
  * once a day while the app is open — but only when no iOS build or test is
  * running and the Mac is not busy. "Clean now" skips the busy check, never the
  * running-build one.
+ *
+ * Under 20 GB free (critical) any DerivedData folder idle 20 minutes goes; on low disk the spare
+ * copies go first after 20 minutes idle: one per project is kept, the others (one per worktree)
+ * and those whose project is gone are rebuilt on demand. Old leftovers in /tmp go too.
  *
  * Only regenerable things: stale Xcode DerivedData folders, old simulator
  * logs, old screenshots in the temp folder, and node_modules / build folders
@@ -137,7 +145,8 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
     kvSet(LEFT_KEY, String(now))
     if (why === 'leftovers') return finish(why, now, bytes, items)
 
-    const mode: SweepMode = { aggressive }
+    // Under 20 GB free agents are minutes from ENOSPC: any DerivedData idle 20 minutes goes.
+    const mode: SweepMode = { aggressive, critical: diskCritical((await diskNow()).free) }
     const home = os.homedir()
     const dd = join(home, 'Library', 'Developer', 'Xcode', 'DerivedData')
     const simLogs = join(home, 'Library', 'Logs', 'CoreSimulator')
@@ -159,8 +168,16 @@ export async function sweep(why: SweepNote['why'], aggressive: boolean): Promise
       ...simLogCandidates(simLogs),
       ...dataCopyCandidates(copies),
       ...pkgCacheCandidates(home),
-      ...tmps.flatMap((t) => tmpShotCandidates(t, uid))
-    ]
+      ...tmps.flatMap((t) => tmpShotCandidates(t, uid)),
+      ...tmps.flatMap((t) => tmpCopyCandidates(t, uid))
+    ].filter((c) =>
+      // Never what a running process works in: an xcodebuild of that project, a test on that copy.
+      c.kind === 'deriveddata'
+        ? !ddInUse(c, state.ps)
+        : c.kind === 'tmp-copy'
+          ? !namedByProcess(c.path, state.ps)
+          : true
+    )
 
     // Worktrees of closed agents: only their git-ignored, rebuildable folders.
     const live = new Set(listSessions().map((s) => s.chatId))

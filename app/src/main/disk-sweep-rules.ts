@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync, type Stats } from 'fs'
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, type Stats } from 'fs'
 import { basename, dirname, join, sep } from 'path'
 
 /**
@@ -19,6 +19,15 @@ export const FREE_TARGET = 60 * 1024 ** 3
 /** Also low when under this share of the volume is free (a big disk is "full" long before 40 GB). */
 export const FREE_LOW_SHARE = 0.15
 export const FREE_TARGET_SHARE = 0.2
+/**
+ * Critically low: agents are about to hit ENOSPC. Any DerivedData folder no build has written
+ * to for DD_MIN_AGE_MS may go (Xcode rebuilds it), not only the ones idle for hours.
+ */
+export const FREE_CRITICAL = 20 * 1024 ** 3
+
+export function diskCritical(free: number): boolean {
+  return free < FREE_CRITICAL
+}
 
 /** Is the disk low? Either too few bytes, or under 15% of the volume. */
 export function diskLow(free: number, total: number): boolean {
@@ -32,25 +41,60 @@ export function diskRoomy(free: number, total: number): boolean {
 
 export interface Candidate {
   path: string
-  kind: 'deriveddata' | 'sim-log' | 'tmp-shot' | 'worktree-build' | 'data-copy' | 'pkg-cache'
+  kind:
+    | 'deriveddata'
+    | 'sim-log'
+    | 'tmp-shot'
+    | 'tmp-copy'
+    | 'worktree-build'
+    | 'data-copy'
+    | 'pkg-cache'
   /** Last time anything touched it. */
   mtimeMs: number
+  /** DerivedData: the project (.xcodeproj / .xcworkspace) Xcode built it for. */
+  workspace?: string
+  /** DerivedData: that project is gone (its worktree was removed), so nothing can reuse it. */
+  orphan?: boolean
+  /** DerivedData: another copy for the same project was built more recently (one per worktree). */
+  dup?: boolean
 }
 
 export interface SweepMode {
   /** Low disk, or "Clean now": reach for younger things too. */
   aggressive: boolean
+  /** Under FREE_CRITICAL: any DerivedData idle for DD_MIN_AGE_MS. */
+  critical?: boolean
 }
 
 /** A folder or file this young is never taken: something may be using it right now. */
 export const MIN_AGE_MS = HOUR
+/**
+ * DerivedData no build wrote to for 20 minutes. A running build writes in it every few seconds
+ * (`newest` looks where it writes), and a folder whose project a running process names is
+ * skipped as well (`ddInUse`).
+ */
+export const DD_MIN_AGE_MS = 20 * 60_000
 
-export function ageLimit(kind: Candidate['kind'], mode: SweepMode): number {
+export function ageLimit(
+  kind: Candidate['kind'],
+  mode: SweepMode,
+  c?: Pick<Candidate, 'orphan' | 'dup'>
+): number {
+  if (kind === 'deriveddata') {
+    // A spare copy (its worktree is gone, or a newer copy of the same project exists) or a
+    // critically low disk: rebuilt on demand, so 20 minutes idle is enough. Tonight's ENOSPC
+    // came from 6-9 copies per project, each built within 3 hours, so none was ever "stale".
+    if (mode.critical || (mode.aggressive && (c?.orphan || c?.dup))) return DD_MIN_AGE_MS
+    if (c?.orphan || c?.dup) return DAY
+  }
   const days = {
     // Low disk: a project not built in 3 hours is stale (agents leave one per worktree, 2-5 GB each).
     deriveddata: mode.aggressive ? 3 / 24 : 14,
     'sim-log': 7,
     'tmp-shot': 3,
+    // Test copies of the app's stores and scratch folders agents leave in /tmp (1.4 GB each,
+    // 17 GB on 2026-12-21). macOS drops them after 3 days anyway; low disk does it sooner.
+    'tmp-copy': mode.aggressive ? 6 / 24 : 2,
     'worktree-build': mode.aggressive ? 3 : 7,
     // Test copies of the app's stores: a day is plenty.
     'data-copy': 1,
@@ -60,18 +104,71 @@ export function ageLimit(kind: Candidate['kind'], mode: SweepMode): number {
   return Math.max(MIN_AGE_MS, days * DAY)
 }
 
-/** Subfolders of Xcode's DerivedData (one per project). Skips ModuleCache and the like. */
-export function derivedDataCandidates(root: string): Candidate[] {
+/**
+ * Subfolders of Xcode's DerivedData (one per project and checkout). Skips the shared caches
+ * (ModuleCache.noindex, CompilationCache.noindex, SDKExplicitPrecompiledModules, …). Marks orphans (the project is gone) and duplicates (an older
+ * copy for a project of the same name: agents leave one per worktree, 2-5 GB each).
+ */
+export function derivedDataCandidates(
+  root: string,
+  exists: (p: string) => boolean = existsSync
+): Candidate[] {
   const out: Candidate[] = []
   for (const name of safeList(root)) {
-    if (name.startsWith('.') || name === 'ModuleCache.noindex' || name === 'SDKStatCaches.noindex')
+    // Xcode's shared caches, not a project's folder.
+    if (
+      name.startsWith('.') ||
+      name.endsWith('.noindex') ||
+      name === 'SDKExplicitPrecompiledModules'
+    )
       continue
     const path = join(root, name)
     const st = safeLstat(path)
-    if (st?.isDirectory())
-      out.push({ path, kind: 'deriveddata', mtimeMs: newest(path, st.mtimeMs) })
+    if (!st?.isDirectory()) continue
+    const workspace = workspaceOf(path)
+    out.push({
+      path,
+      kind: 'deriveddata',
+      mtimeMs: newest(path, st.mtimeMs),
+      workspace: workspace ?? undefined,
+      orphan: workspace ? !exists(workspace) : false
+    })
+  }
+  // Group by project name (the folder name before the hash): all but the newest are spares.
+  const groups = new Map<string, Candidate[]>()
+  for (const c of out) {
+    const name = basename(c.path)
+    const key = (/^(.+)-[a-z]{28}$/.exec(name)?.[1] ?? name).toLowerCase()
+    groups.set(key, [...(groups.get(key) ?? []), c])
+  }
+  for (const list of groups.values()) {
+    const live = list.filter((c) => !c.orphan).sort((a, b) => b.mtimeMs - a.mtimeMs)
+    for (const c of live.slice(1)) c.dup = true
   }
   return out
+}
+
+/** WorkspacePath from a DerivedData folder's info.plist (an XML plist). */
+export function workspaceOf(ddFolder: string): string | null {
+  try {
+    const xml = readFileSync(join(ddFolder, 'info.plist'), 'utf8')
+    const m = /<key>WorkspacePath<\/key>\s*<string>([^<]+)<\/string>/.exec(xml)
+    return m ? m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>') : null
+  } catch {
+    return null
+  }
+}
+
+/** A running process names the folder this DerivedData was built for (xcodebuild -project …, a cwd in args). */
+export function ddInUse(c: Candidate, processes: string): boolean {
+  if (!c.workspace) return false
+  const projectDir = dirname(c.workspace)
+  return (
+    processes.includes(c.workspace) ||
+    processes.includes(projectDir + '/') ||
+    processes.includes(projectDir + ' ') ||
+    processes.includes(projectDir + '\n')
+  )
 }
 
 /** CoreSimulator's own log files, any depth. */
@@ -102,6 +199,44 @@ export function tmpShotCandidates(tmp: string, uid: number | null): Candidate[] 
     out.push({ path, kind: 'tmp-shot', mtimeMs: st.mtimeMs })
   }
   return out
+}
+
+/** Names in /tmp that belong to the system or to running tools, never swept. */
+const TMP_KEEP =
+  /^(claude-|tmux-|com\.apple|launchd|powerlog|\.|KSOutOfProcessFetcher|MozillaUpdateLock|boost_interprocess)/
+
+/**
+ * Whatever this user left directly in the temp folder (store copies, scratch checkouts, test
+ * output), judged by the newest thing two levels down. Images are tmp-shot's. A name a running
+ * process mentions is skipped by the caller (`namedByProcess`).
+ */
+export function tmpCopyCandidates(tmp: string, uid: number | null): Candidate[] {
+  const out: Candidate[] = []
+  for (const name of safeList(tmp)) {
+    if (TMP_KEEP.test(name) || /\.(png|jpe?g)$/i.test(name)) continue
+    const path = join(tmp, name)
+    const st = safeLstat(path)
+    if (!st || st.isSymbolicLink() || !(st.isDirectory() || st.isFile())) continue
+    if (uid !== null && st.uid !== uid) continue
+    out.push({
+      path,
+      kind: 'tmp-copy',
+      mtimeMs: st.isDirectory() ? newest(path, st.mtimeMs) : st.mtimeMs
+    })
+  }
+  return out
+}
+
+/** A running process names this path (as an argument or inside one). */
+export function namedByProcess(path: string, processes: string): boolean {
+  const bare = path.replace(/^\/private\/tmp\//, '/tmp/')
+  return [path, bare].some(
+    (p) =>
+      processes.includes(p + '/') ||
+      processes.includes(p + ' ') ||
+      processes.includes(p + '\n') ||
+      processes.endsWith(p)
+  )
 }
 
 /** Dated folders of store copies agents made for testing (`<cache>/data-copies/<stamp>`). */
@@ -155,11 +290,12 @@ export function worktreeBuildCandidates(
   return out
 }
 
-/** Old enough for this mode, oldest first. */
+/** Old enough for this mode: spare DerivedData copies first, then oldest first. */
 export function pickStale(list: Candidate[], mode: SweepMode, now: number): Candidate[] {
+  const spare = (c: Candidate): number => (c.orphan || c.dup ? 0 : 1)
   return list
-    .filter((c) => now - c.mtimeMs >= ageLimit(c.kind, mode))
-    .sort((a, b) => a.mtimeMs - b.mtimeMs)
+    .filter((c) => now - c.mtimeMs >= ageLimit(c.kind, mode, c))
+    .sort((a, b) => spare(a) - spare(b) || a.mtimeMs - b.mtimeMs)
 }
 
 /**
@@ -218,6 +354,15 @@ export function buildRunning(processes: string): boolean {
 function newest(dir: string, own: number): number {
   // A project's build folder changes inside Build/ and Logs/, not at its top.
   let m = own
+  // Where a running build writes all the time, deeper than the walk below reaches.
+  for (const rel of [
+    ['Build', 'Intermediates.noindex', 'XCBuildData'],
+    ['Logs', 'Build'],
+    ['Logs', 'Test']
+  ]) {
+    const st = safeLstat(join(dir, ...rel))
+    if (st && st.mtimeMs > m) m = st.mtimeMs
+  }
   for (const name of safeList(dir)) {
     const sub = join(dir, name)
     const st = safeLstat(sub)

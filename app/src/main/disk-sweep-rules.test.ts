@@ -4,6 +4,9 @@ import { join } from 'path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildRunning,
+  ddInUse,
+  namedByProcess,
+  tmpCopyCandidates,
   dataCopyCandidates,
   diskLow,
   diskRoomy,
@@ -63,6 +66,104 @@ describe('DerivedData', () => {
     const c = derivedDataCandidates(dd)
     expect(pickStale(c, { aggressive: false }, NOW)).toEqual([])
     expect(pickStale(c, { aggressive: true }, NOW).map((x) => x.path)).toEqual([join(dd, 'Day')])
+  })
+})
+
+describe('DerivedData copies per worktree (ENOSPC 2026-12-21)', () => {
+  const H = (h: number): number => h / 24
+  const hash = (c: string): string => c.repeat(28)
+  const mk = (dd: string, name: string, workspace: string, days: number): string => {
+    const p = join(dd, name)
+    mkdirSync(join(p, 'Build'), { recursive: true })
+    writeFileSync(
+      join(p, 'info.plist'),
+      `<?xml version="1.0"?><plist><dict><key>WorkspacePath</key>\n\t<string>${workspace}</string></dict></plist>`
+    )
+    age(join(p, 'Build'), days)
+    age(join(p, 'info.plist'), days)
+    age(p, days)
+    return p
+  }
+
+  it('low disk takes the spare copies of a project after 20 minutes, keeps the newest', () => {
+    const dd = join(dir, 'DerivedData')
+    const wt = (n: string): string => join(dir, 'wt', n, 'App.xcodeproj')
+    for (const n of ['a', 'b', 'c', 'x']) mkdirSync(wt(n), { recursive: true })
+    mk(dd, `Supercut-${hash('a')}`, wt('a'), H(0.5))
+    mk(dd, `Supercut-${hash('b')}`, wt('b'), H(1))
+    mk(dd, `Supercut-${hash('c')}`, wt('c'), H(0.1)) // newest: kept
+    mk(dd, `Other-${hash('x')}`, wt('x'), H(1)) // the only copy, built an hour ago: kept
+    mkdirSync(join(dd, 'CompilationCache.noindex'))
+    const c = derivedDataCandidates(dd)
+    expect(c.length).toBe(4)
+    const names = (m: { aggressive: boolean; critical?: boolean }): string[] =>
+      pickStale(c, m, NOW).map((x) => x.path.split('/').pop()!.split('-')[0] + x.path.slice(-1))
+    // Before the fix nothing was under 3 h old enough to take: 0 freed while agents hit ENOSPC.
+    expect(names({ aggressive: true })).toEqual(['Supercutb', 'Supercuta'])
+    // Daily sweep: a spare copy waits a day.
+    expect(names({ aggressive: false })).toEqual([])
+    // Critical: every folder idle 20 minutes, spares first; never the one built 6 minutes ago.
+    expect(names({ aggressive: true, critical: true })).toEqual([
+      'Supercutb',
+      'Supercuta',
+      'Otherx'
+    ])
+  })
+
+  it('a copy whose worktree is gone is an orphan, taken first', () => {
+    const dd = join(dir, 'DerivedData')
+    mkdirSync(join(dir, 'live', 'App.xcodeproj'), { recursive: true })
+    mk(dd, `App-${hash('g')}`, join(dir, 'gone', 'App.xcodeproj'), H(2))
+    mk(dd, `App-${hash('l')}`, join(dir, 'live', 'App.xcodeproj'), H(5))
+    const c = derivedDataCandidates(dd)
+    expect(c.find((x) => x.path.endsWith('g'))?.orphan).toBe(true)
+    // The live one is the only non-orphan copy, so it is not a duplicate.
+    expect(c.find((x) => x.path.endsWith('l'))?.dup).toBeFalsy()
+    expect(pickStale(c, { aggressive: true }, NOW).map((x) => x.path.slice(-1))).toEqual(['g', 'l'])
+  })
+
+  it('a build writing deep inside keeps its folder; a process naming the project too', () => {
+    const dd = join(dir, 'DerivedData')
+    const ws = join(dir, 'wt', 'busy', 'App.xcodeproj')
+    const p = mk(dd, `App-${hash('q')}`, ws, H(2))
+    mkdirSync(join(p, 'Build', 'Intermediates.noindex', 'XCBuildData'), { recursive: true })
+    age(join(p, 'Build', 'Intermediates.noindex'), H(2))
+    // XCBuildData was just written (fresh mtime).
+    const c = derivedDataCandidates(dd)
+    expect(pickStale(c, { aggressive: true, critical: true }, NOW)).toEqual([])
+    const cand = { ...c[0] }
+    expect(ddInUse(cand, `xcodebuild -project ${ws} -scheme App build\n`)).toBe(true)
+    expect(ddInUse(cand, `node ${join(dir, 'wt', 'busy')}/x.js\n`)).toBe(true)
+    expect(ddInUse(cand, `xcodebuild -project ${join(dir, 'wt', 'busy2')}/App.xcodeproj\n`)).toBe(
+      false
+    )
+  })
+})
+
+describe('/tmp leftovers', () => {
+  it('old store copies go, fresh ones, system names and named-in-use ones stay', () => {
+    const t = join(dir, 'tmp')
+    for (const n of ['desktabs-data', 'fresh-copy', 'claude-501', 'tmux-501'])
+      mkdirSync(join(t, n), { recursive: true })
+    writeFileSync(join(t, 'desktabs-data', 'cove.db'), 'x')
+    writeFileSync(join(t, 'shot.png'), 'x')
+    for (const n of [
+      'desktabs-data/cove.db',
+      'desktabs-data',
+      'claude-501',
+      'tmux-501',
+      'shot.png'
+    ])
+      age(join(t, n), 3)
+    const c = tmpCopyCandidates(t, process.getuid?.() ?? null)
+    expect(c.map((x) => x.path.split('/').pop()).sort()).toEqual(['desktabs-data', 'fresh-copy'])
+    expect(pickStale(c, { aggressive: false }, NOW).map((x) => x.path)).toEqual([
+      join(t, 'desktabs-data')
+    ])
+    expect(
+      namedByProcess(join(t, 'desktabs-data'), `node e2e COVE_PERF_DATA=${t}/desktabs-data\n`)
+    ).toBe(true)
+    expect(namedByProcess(join(t, 'desktabs-data'), `node ${t}/desktabs-data2/x\n`)).toBe(false)
   })
 })
 
@@ -157,7 +258,11 @@ describe('low disk by share and the new hogs', () => {
     const dd = join(dir, 'DerivedData')
     mkdirSync(join(dd, 'Old', 'Build', 'Products'), { recursive: true })
     mkdirSync(join(dd, 'Busy', 'Build', 'Products'), { recursive: true })
-    for (const p of [join(dd, 'Old'), join(dd, 'Old', 'Build'), join(dd, 'Old', 'Build', 'Products')])
+    for (const p of [
+      join(dd, 'Old'),
+      join(dd, 'Old', 'Build'),
+      join(dd, 'Old', 'Build', 'Products')
+    ])
       age(p, 0.5)
     age(join(dd, 'Busy'), 0.5)
     age(join(dd, 'Busy', 'Build'), 0.5)
