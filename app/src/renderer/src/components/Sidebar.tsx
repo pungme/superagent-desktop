@@ -3823,25 +3823,28 @@ export function Sidebar(): React.JSX.Element {
           }}
         />
       )}
-      {/* The workspaces sit at the foot, just above usage ("move this to the bottom… above the
-          usage"): always in reach, never scrolled away with the list. */}
-      <WorkspaceSwitcher />
-      <div className="sidebar-footer">
-        <UsageFooter />
-        <button
-          className="sidebar-settings"
-          title="Settings"
-          onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
-        >
-          ⚙
-        </button>
-        <button
-          className="sidebar-settings"
-          title={`Hide sidebar (${sidebarKey.label})`}
-          onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
-        >
-          ⇤
-        </button>
+      {/* The sidebar's own sticky foot ("make the bottom part nicer… like its own nice sticky
+          bottom"): one calm panel with the workspaces above usage, Settings and hide. Always in reach,
+          never scrolled away with the list. */}
+      <div className="sidebar-dock" data-testid="sidebar-dock">
+        <WorkspaceSwitcher />
+        <div className="sidebar-footer">
+          <UsageFooter />
+          <button
+            className="sidebar-settings"
+            title="Settings"
+            onClick={() => window.dispatchEvent(new CustomEvent('cove:open-settings'))}
+          >
+            ⚙
+          </button>
+          <button
+            className="sidebar-settings"
+            title={`Hide sidebar (${sidebarKey.label})`}
+            onClick={() => window.dispatchEvent(new CustomEvent('cove:toggle-sidebar'))}
+          >
+            ⇤
+          </button>
+        </div>
       </div>
     </aside>
   )

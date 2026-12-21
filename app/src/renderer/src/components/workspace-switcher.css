@@ -1,10 +1,7 @@
-/* The workspace switcher, at the foot of the sidebar just above usage: one calm line set off from
-   the list by a hairline, no box of its own. */
+/* The workspace switcher, the top line of the sidebar's sticky foot (.sidebar-dock, main.css). */
 .ws-switch {
   position: relative;
-  margin: 6px 10px 0;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  margin: 0 10px;
   flex-shrink: 0;
 }
 /* One line: the workspaces as circles (one click to switch), then the current one's name, which

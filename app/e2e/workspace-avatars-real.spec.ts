@@ -137,6 +137,15 @@ test('real data: workspace avatars switch in one click, are named, and never loo
       expect(bar.y + bar.height).toBeLessThanOrEqual(use.y + 1)
       expect(use.y - (bar.y + bar.height)).toBeLessThan(12)
       expect(use.y + use.height).toBeLessThanOrEqual(side.y + side.height + 1)
+      // One sticky panel holds both, pinned to the bottom ("its own nice sticky bottom"), and the first
+      // circle and the usage logo sit on one column.
+      const dock = (await page.locator('[data-testid=sidebar-dock]').boundingBox())!
+      expect(bar.y).toBeGreaterThanOrEqual(dock.y)
+      expect(use.y + use.height).toBeLessThanOrEqual(dock.y + dock.height + 1)
+      expect(side.y + side.height - (dock.y + dock.height)).toBeLessThan(16)
+      const circle = (await page.locator(AVATAR).first().boundingBox())!
+      const logo = await page.locator('.usage-footer-btn > :first-child').boundingBox()
+      if (logo && circle.x > dock.x) expect(Math.abs(logo.x - circle.x)).toBeLessThan(6)
       const name = (await page.locator(SWITCH).boundingBox())!
       const first = (await page.locator(AVATAR).first().boundingBox())!
       expect(Math.abs(name.y + name.height / 2 - (first.y + first.height / 2))).toBeLessThan(2)
