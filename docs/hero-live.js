@@ -1,5 +1,5 @@
 /* The hero mockup, alive: the Conductor window and the iPhone drawn in HTML, playing a calm loop on the staged demo
-   (landing-page, agents #101-#107). The static screenshots stay in the page for reduced motion and no-JS; this only
+   (Northwind: an expense report, board slides, a council form; agents #101-#107). The static screenshots stay in the page for reduced motion and no-JS; this only
    takes over when motion is allowed. Everything is drawn at the real app's size (1440x900 window, 402x874 phone) and
    scaled to fit, so 1440 and 390 show the same picture. */
 (() => {
@@ -27,7 +27,7 @@
 .hl-side .chat { display: flex; gap: 9px; padding: 4px 8px; border-radius: 7px; line-height: 1.25; }
 .hl-side .chat.sel { background: rgba(0,0,0,.06); } .mock[data-theme="dark"] .hl-side .chat.sel { background: rgba(255,255,255,.07); }
 .hl-side .chat small { display: block; color: var(--mut); font-size: 11px; } .hl-side .chat em { margin-left: auto; font-style: normal; color: var(--mut); font-size: 10.5px; }
-.hl-lp { width: 16px; height: 16px; border-radius: 5px; background: linear-gradient(135deg,#e05aa6,#a43ad6); color: #fff; font: 700 7.5px/16px -apple-system, system-ui; text-align: center; flex: none; }
+.hl-lp { width: 16px; height: 16px; border-radius: 5px; background: linear-gradient(135deg,#5fd39a,#2fae6f); color: #fff; font: 700 7.5px/16px -apple-system, system-ui; text-align: center; flex: none; }
 .hl-fold { width: 16px; height: 16px; flex: none; color: var(--mut); background: currentColor; -webkit-mask: var(--fold) center / contain no-repeat; mask: var(--fold) center / contain no-repeat; }
 .hl { --fold: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M1.8 4.2c0-.8.6-1.4 1.4-1.4h3l1.4 1.5h5.2c.8 0 1.4.6 1.4 1.4v6.2c0 .8-.6 1.4-1.4 1.4H3.2c-.8 0-1.4-.6-1.4-1.4z' fill='none' stroke='black' stroke-width='1.3'/%3E%3C/svg%3E"); }
 .hl-badge { background: #f3c26b; color: #6b4300; font-size: 10px; font-weight: 600; border-radius: 9px; padding: 1px 7px; letter-spacing: 0; transition: opacity .4s, transform .4s; }
@@ -35,7 +35,7 @@
 .hl-cc { margin: 4px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--win); box-shadow: 0 1px 2px rgba(0,0,0,.06), 0 0 0 1px var(--line); display: flex; gap: 10px; position: relative; }
 .hl-cc::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 2px; background: #f3c26b; transition: opacity .4s; }
 .hl-cc.calm::before { opacity: 0; }
-.hl-cc .big { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg,#e05aa6,#a43ad6); color: #fff; font: 700 14px/34px -apple-system, system-ui; text-align: center; flex: none; }
+.hl-cc .big { width: 34px; height: 34px; border-radius: 9px; background: linear-gradient(135deg,#5fd39a,#2fae6f); color: #fff; font: 700 14px/34px -apple-system, system-ui; text-align: center; flex: none; }
 .hl-cc b { display: block; color: var(--ink); font-size: 13px; } .hl-cc .st { font-size: 11.5px; color: var(--mut); } .hl-cc .st em { font-style: normal; color: var(--amber); font-weight: 600; }
 .hl-main { position: absolute; left: 247px; top: 0; right: 0; bottom: 0; background: var(--bg); border-radius: 10px 0 0 10px; box-shadow: -1px 0 0 var(--line); }
 .hl-top { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
@@ -199,22 +199,22 @@
       <div class="r"><span style="color:var(--mut);font-size:13px">⊞</span><b>Default</b></div>
       <div class="r">☼&nbsp; Today</div><div class="r">◷&nbsp; Routines</div>
       <div class="h">RECENTS</div>
-      <div class="chat"><span class="hl-lp">LP</span><span>Check the signup form<small>landing-page</small></span><em>now</em></div>
-      <div class="chat"><span class="hl-lp">LP</span><span>Yearly pricing toggle<small>landing-page</small></span><em>now</em></div>
-      <div class="chat sel"><span class="hl-lp">LP</span><span>Main<small>landing-page</small></span><em>now</em></div>
-      <div class="chat"><span class="hl-fold"></span><span>Book a table for Friday<small>notes-app</small></span><em>1m</em></div>
-      <div class="chat"><span class="hl-fold"></span><span>Weekend in Lisbon<small>notes-app</small></span><em>2m</em></div>
-      <div class="chat"><span class="hl-fold"></span><span>Push notification copy<small>mobile-app</small></span><em>2m</em></div>
+      <div class="chat"><span class="hl-lp">No</span><span>Answer this week’s emails<small>Northwind</small></span><em>now</em></div>
+      <div class="chat"><span class="hl-lp">No</span><span>Compare flights to Madrid<small>Northwind</small></span><em>now</em></div>
+      <div class="chat sel"><span class="hl-lp">No</span><span>Main<small>Northwind</small></span><em>now</em></div>
+      <div class="chat"><span class="hl-fold"></span><span>Book a table for Friday<small>Home</small></span><em>1m</em></div>
+      <div class="chat"><span class="hl-fold"></span><span>Weekend in Porto<small>Home</small></span><em>2m</em></div>
+      <div class="chat"><span class="hl-lp">No</span><span>Clean up the contacts sheet<small>Northwind</small></span><em>2m</em></div>
       <div class="h">CONDUCTOR <span class="hl-badge off" data-k="badge">1 needs you</span></div>
-      <div class="hl-cc calm" data-k="cc"><span class="big">LP</span><span><b>landing-page</b><span class="st" data-k="ccst">3 waiting</span></span></div>
+      <div class="hl-cc calm" data-k="cc"><span class="big">No</span><span><b>Northwind</b><span class="st" data-k="ccst">3 waiting</span></span></div>
       <div class="h">CHATS</div><div class="r" style="color:var(--mut)">+ New chat, no project needed</div>
       <div class="h">PROJECTS</div><div class="h" style="margin-top:2px">⌄ WORK</div>
-      <div class="r"><span class="hl-lp">LP</span>landing-page</div><div class="r"><span class="hl-fold"></span>mobile-app</div><div class="r"><span class="hl-fold"></span>design-system</div>
+      <div class="r"><span class="hl-lp">No</span>Northwind</div><div class="h" style="margin-top:6px">⌄ PERSONAL</div><div class="r"><span class="hl-fold"></span>Home</div>
     </div>
     <div class="hl-main">
-      <div class="hl-top"><span class="ib"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.8.6-1.4 1.4-1.4h3l1.4 1.5h4.8c.8 0 1.4.6 1.4 1.4v5.6c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><path d="M2.5 4.5l1 1 2-2M2.5 10.5l1 1 2-2M7.5 4.5h6M7.5 10.5h6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 6.5l2 1.6-2 1.6M8 10h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="hl-lp" style="margin-left:4px">LP</span><b>landing-page</b><span class="p">~/Developer/landing-page</span><span class="br">⎇ main</span></div>
+      <div class="hl-top"><span class="ib"><svg viewBox="0 0 16 16"><path d="M2 4.5c0-.8.6-1.4 1.4-1.4h3l1.4 1.5h4.8c.8 0 1.4.6 1.4 1.4v5.6c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><path d="M2.5 4.5l1 1 2-2M2.5 10.5l1 1 2-2M7.5 4.5h6M7.5 10.5h6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 6.5l2 1.6-2 1.6M8 10h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></span><span class="ib"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12" fill="none" stroke="currentColor" stroke-width="1.1"/></svg></span><span class="hl-lp" style="margin-left:4px">No</span><b>Northwind</b><span class="p">~/Documents/Northwind</span><span class="br">⎇ main</span></div>
       <div class="hl-chatcard">
-        <div class="hl-chathead"><span class="hl-lp">LP</span><b>landing-page</b><span>· Conductor ⌄</span></div>
+        <div class="hl-chathead"><span class="hl-lp">No</span><b>Northwind</b><span>· Conductor ⌄</span></div>
         <div class="hl-msgs" data-k="msgs"></div>
         <div class="hl-comp"><div class="hl-field" data-k="field"><span class="ph">Message Claude…</span></div><span class="hl-send" data-k="send"></span></div>
       </div>
@@ -232,7 +232,7 @@
       <svg width="18" height="12" viewBox="0 0 18 12"><rect x="0" y="8" width="3" height="4" rx="1" fill="currentColor"/><rect x="5" y="5.5" width="3" height="6.5" rx="1" fill="currentColor"/><rect x="10" y="3" width="3" height="9" rx="1" fill="currentColor"/><rect x="15" y="0" width="3" height="12" rx="1" fill="currentColor"/></svg>
       <svg width="27" height="13" viewBox="0 0 27 13"><rect x=".5" y=".5" width="23" height="12" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="20" height="9" rx="2" fill="currentColor"/></svg></span></div>
     <div class="hl-pbar"><span class="hl-pic" style="width:30px"><svg viewBox="0 0 12 22" style="width:12px"><path d="M10 2 2 11l8 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="hl-pic fold"><svg viewBox="0 0 24 24"><path d="M2.5 6.5c0-1.1.9-2 2-2h4.6l2 2.2h8.4c1.1 0 2 .9 2 2v9.8c0 1.1-.9 2-2 2h-15c-1.1 0-2-.9-2-2z" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 9.5h19" stroke="currentColor" stroke-width="1.4"/></svg></span><div class="hl-chips" data-k="chips"></div><span class="hl-more"></span></div>
-    <div class="hl-needs" data-k="needs"><i></i><b>Annual plan pricing needs you</b><svg viewBox="0 0 9 14"><path d="M2 2l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+    <div class="hl-needs" data-k="needs"><i></i><b>Renew the parking permit needs you</b><svg viewBox="0 0 9 14"><path d="M2 2l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
     <div class="hl-pmsgs" data-k="pmsgs"></div>
     <div class="hl-pcomp"><span class="hl-pbtn"><svg viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span><div class="hl-pfield"><span class="cl">✳</span>Message Claude…<svg class="mic" viewBox="0 0 13 17"><rect x="3.5" y="1" width="6" height="10" rx="3" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1 8a5.5 5.5 0 0 0 11 0M6.5 13.5V16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></div><span class="hl-pbtn"><svg viewBox="0 0 16 16"><path d="M8 14V2.5M3 7.5l5-5 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
   </div></div><img src="shots/iphone-frame-600.webp" alt="" width="600" height="1227"></div>`)
@@ -357,21 +357,21 @@
     msgs.replaceChildren(); pmsgs.replaceChildren(); tree.replaceChildren(); msgs.scrollTop = 0; pmsgs.scrollTop = 0
     field.innerHTML = '<span class="ph">Message Claude…</span>'; send.classList.remove('on')
     needsBar.classList.remove('on')
-    chips.replaceChildren(chip(105, 'Darken the footer', 'grey'), chip(107, 'Dark mode tokens', 'done'), chip(106, 'Fix the flaky login test', 'done'))
+    chips.replaceChildren(chip(105, 'Answer supplier emails', 'grey'), chip(107, 'Sort the invoices folder', 'done'), chip(106, 'Clean up the contacts sheet', 'done'))
     say(msgs, h('<div class="hl-b me">morning, anything new?</div>'))
-    say(msgs, bubble('Two agents finished overnight: <b>#106</b> fixed the flaky login test and <b>#107</b> added the dark mode tokens. <b>#105</b> is waiting for a build slot.'))
+    say(msgs, bubble('Two jobs finished overnight: <b>#106</b> cleaned up the contacts sheet and <b>#107</b> sorted the invoices folder. <b>#105</b> is waiting for the January price list.'))
     say(msgs, h('<div class="hl-stamp">Today 09:12</div>'))
     say(pmsgs, pbubble('morning, anything new?', true))
-    say(pmsgs, pbubble('Two agents finished overnight. #105 is waiting for a build slot.'))
+    say(pmsgs, pbubble('Two jobs finished overnight. #105 is waiting for the January price list.'))
     say(pmsgs, h('<div class="hl-pstamp">Today 09:12</div>'))
-    add(105, 'Darken the footer', 'waiting', { sum: 'Waiting for a build slot.' })
-    add(106, 'Fix the flaky login test', 'done', { at: 1 })
-    add(107, 'Dark mode tokens', 'done', { at: 2 })
+    add(105, 'Answer supplier emails', 'waiting', { sum: 'Waiting for the January price list.' })
+    add(106, 'Clean up the contacts sheet', 'done', { at: 1 })
+    add(107, 'Sort the invoices folder', 'done', { at: 2 })
     layout()
   }
 
-  const ASK = `<div class="hl-ask"><div class="q">Should the annual plan show the monthly price?</div>
-    <div class="hl-opt" data-o="yes">Yes <small>$8/mo, billed yearly</small></div><div class="hl-opt">No <small>$96 per year</small></div><div class="hl-opt">Other…</div><span class="nn">Not now</span></div>`
+  const ASK = `<div class="hl-ask"><div class="q">Pay €36.00 for the 12-month permit?</div>
+    <div class="hl-opt" data-o="yes">Yes, pay <small>Card ending 4471</small></div><div class="hl-opt">Not yet <small>I leave it on the last step</small></div><div class="hl-opt">Other…</div><span class="nn">Not now</span></div>`
 
   const play = async () => {
     const my = ++gen
@@ -379,10 +379,10 @@
     reset()
     for (const el of [msgs, pmsgs, tree]) { el.classList.add('hl-fade'); el.classList.remove('hl-gone') }
     await sleep(700); if (!live()) return
-    await typeInto('The hero wraps badly on phones, pricing needs a yearly switch, and can someone check the signup form still works?', my)
+    const ask = 'Turn my November receipts into the expense report, make six slides for Thursday’s board meeting, and renew the parking permit on the council site.'
+    await typeInto(ask, my)
     if (!live()) return
     await sleep(380)
-    const ask = 'The hero wraps badly on phones, pricing needs a yearly switch, and can someone check the signup form still works?'
     field.innerHTML = '<span class="ph">Message Claude…</span>'; send.classList.remove('on')
     say(msgs, bubble(ask, true))
     await sleep(260); say(pmsgs, pbubble(ask, true))
@@ -390,55 +390,52 @@
     const dots = say(msgs, h('<div class="hl-dots"><i></i><i></i><i></i></div>'))
     await sleep(1000); if (!live()) return
     dots.remove()
-    say(msgs, bubble('Three jobs, three agents: <b>#101</b> tightens the hero copy, <b>#102</b> builds the yearly switch, <b>#103</b> goes through the signup form in the browser. I’ll tell you when something needs you.'))
+    say(msgs, bubble('Three jobs, three agents: <b>#101</b> makes the expense report, <b>#102</b> builds the board slides, <b>#103</b> renews the permit on the council site. I’ll tell you when something needs you.'))
     say(pmsgs, pbubble('Three jobs, three agents.'))
     await sleep(450)
     const spawn = [
-      [101, 'Tighten the hero copy', 'Fix the hero wrap on phones', 'Rewriting the headline so it wraps in two lines.', false],
-      [102, 'Yearly pricing toggle', 'Monthly and yearly prices on the cards', 'Building the switch: the cards read their price from one table.', false],
-      [103, 'Check the signup form', 'Sign up with a test address in the browser', 'Opening the preview site and signing up with a test address.', true],
+      [101, 'November expense report', '14 receipts into one PDF for finance', 'Matching 14 receipts to the card statement.'],
+      [102, 'Board slides for Thursday', 'Six slides from the Q4 numbers', 'Laying out six slides in your colours.'],
+      [103, 'Renew the parking permit', 'Fill in the council form, same car', 'Filling in the council’s permit form.'],
     ]
-    for (const [id, t, sub, sum, bug] of spawn) {
+    for (const [id, t, sub, sum] of spawn) {
       if (!live()) return
-      add(id, t, 'working', { sum, bug, p: 2 }); layout()
-      say(pmsgs, receipt(t, id, sub, bug))
-      chips.prepend(chip(id, t, '', bug))
+      add(id, t, 'working', { sum, p: 2 }); layout()
+      say(pmsgs, receipt(t, id, sub))
+      chips.prepend(chip(id, t))
       await sleep(220)
     }
     const f101 = fill(101, 100, 4300)
-    fill(103, 70, 7200)
-    fill(102, 38, 9000)
-    await sleep(1500); if (!live()) return
-    add(104, 'Annual plan pricing', 'needs', { sum: 'Both ways are built and screenshotted.', ask: ASK }); layout()
+    const f102 = fill(102, 100, 8600)
+    await fill(103, 88, 1800); if (!live()) return
+    setState(103, 'needs', { sum: 'Everything is filled in on the council site.', ask: ASK }); layout()
     needsBar.classList.add('on')
-    chips.prepend(chip(104, 'Annual plan pricing', 'amber'))
-    const pq = say(pmsgs, h(`<div class="hl-pq"><div class="q">#104 asks: should the annual plan show the monthly price?</div>
-      <div class="hl-popt" data-o="yes"><span>Yes<small>$8/mo, billed yearly</small></span></div><div class="hl-popt"><span>No<small>$96 per year</small></span></div></div>`))
+    chips.querySelector('[data-id="103"]')?.classList.add('amber')
+    const pq = say(pmsgs, h(`<div class="hl-pq"><div class="q">#103 asks: pay €36.00 for the 12-month permit?</div>
+      <div class="hl-popt" data-o="yes"><span>Yes, pay<small>Card ending 4471</small></span></div><div class="hl-popt"><span>Not yet<small>I leave it on the last step</small></span></div></div>`))
     await f101; if (!live()) return
-    setState(101, 'ready', { right: 'Have a look at the hero on your phone.' }); layout()
-    const r101 = '<b>#101 is ready to check</b>: the headline is two lines down to 320 px, tested on three phones.'
-    say(msgs, bubble(r101))
+    setState(101, 'ready', { right: 'One page: €1,486.40 to reimburse.' }); layout()
+    say(msgs, bubble('<b>#101 is ready to check</b>: November expenses.pdf, one page, €1,486.40 to reimburse.'))
     await sleep(1600); if (!live()) return
-    // the person answers #104 from the phone
+    // the person answers #103 from the phone
     const yes = pq.querySelector('[data-o="yes"]')
     yes.append(h('<span class="hl-touch"></span>'))
     await sleep(160)
     yes.classList.add('pick')
-    agents[104].el.querySelector('[data-o="yes"]')?.classList.add('pick')
+    agents[103].el.querySelector('[data-o="yes"]')?.classList.add('pick')
     await sleep(750); if (!live()) return
-    pq.replaceChildren(h('<div class="hl-psent">Sent to #104: Yes</div>'))
+    pq.replaceChildren(h('<div class="hl-psent">Sent to #103: Yes, pay</div>'))
     needsBar.classList.remove('on')
-    chips.querySelector('[data-id="104"]')?.classList.remove('amber')
-    setState(104, 'working', { ask: '', sent: 'Yes', p: 8, sum: 'Showing the monthly price under the yearly one.' }); layout()
-    fill(104, 52, 4200)
-    await sleep(1500); if (!live()) return
-    await fill(103, 100, 1100); if (!live()) return
-    setState(103, 'ready', { right: 'The form works: signed up with a test address.' }); layout()
-    say(msgs, bubble('<b>#103</b> signed up with a test address: the form works.'))
-    say(pmsgs, pbubble('#101 and #103 are ready to check.'))
-    await sleep(1900); if (!live()) return
-    setState(101, 'done'); layout()
-    say(msgs, h('<div class="hl-line">Closed #101 Tighten the hero copy (done). A follow-up reopens it.</div>'))
+    chips.querySelector('[data-id="103"]')?.classList.remove('amber')
+    setState(103, 'working', { ask: '', sent: 'Yes, pay', sum: 'Paying with the card ending 4471.' }); layout()
+    const f103 = fill(103, 100, 1600)
+    await f102; if (!live()) return
+    setState(102, 'ready', { right: 'Six slides, in your colours.' }); layout()
+    say(msgs, bubble('<b>#102</b> finished the deck: six slides from the Q4 numbers.'))
+    say(pmsgs, pbubble('#101 and #102 are ready to check.'))
+    await f103; await sleep(900); if (!live()) return
+    setState(103, 'done'); layout()
+    say(msgs, h('<div class="hl-line">Closed #103 Renew the parking permit (done): paid €36, the new permit starts 1 January.</div>'))
     await sleep(3400); if (!live()) return
     for (const el of [msgs, pmsgs, tree]) el.classList.add('hl-gone')
     await sleep(700)
