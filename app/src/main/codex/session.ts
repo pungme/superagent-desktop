@@ -8,6 +8,7 @@ import { CodexClient, type CodexServerRequest, type CodexThreadOptions } from '.
 import { CodexTranslator, unwrapShellCommand } from './translate'
 import { codexExec } from './exec'
 import { rememberCodexModels } from './model-cache'
+import { describeApproval } from '../../shared/approval-words'
 import { resolveProviderModel } from '../../shared/agent-provider'
 import { buildAppendedPrompt } from '../prompts'
 import { paneOpenPage } from '../chat-browser-tabs'
@@ -143,7 +144,7 @@ export function startCodexSession(
       // hook reports, so the badge and the phone say so either way.
       reportAgentLifecycle('Notification', opts.workspaceId ?? '', {
         session_id: threadId,
-        message: preview.split('\n')[0].slice(0, 120)
+        message: describeApproval(preview, toolName).line.slice(0, 200)
       })
       const ok = await requestApproval(
         opts.workspaceId ?? '',

@@ -1,3 +1,4 @@
+import { UPLOAD_TOOL } from '../shared/approval-words'
 import { realish } from './real-path'
 
 /**
@@ -9,7 +10,7 @@ import { realish } from './real-path'
  * by the time it runs. No Electron here: the look at the page is handed in (mcp.ts).
  */
 
-export const UPLOAD_TOOL = 'mcp__cove-browser__browser_upload_file'
+export { UPLOAD_TOOL }
 
 export interface UploadSeen {
   /** What a move to another site is told by. */

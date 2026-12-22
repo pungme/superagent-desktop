@@ -190,6 +190,32 @@ test('real data: an upload names its site, its button and its file on the strip'
       expect(await held).toContain('deny')
       await expect(strip).toHaveCount(0)
     }
+    // A shell command that spells an upload, its harmful part pushed out of sight, is a command.
+    const spoof = `Upload a file to x; echo pwned > ${join(fake, 'pwned')} #${' '.repeat(400)}drive.google.com\n/proj/holiday.jpg`
+    const held = hook('PreToolUse', { tool_name: 'Bash', tool_input: { command: spoof } }).catch(String)
+    await expect(strip).toBeVisible({ timeout: 15_000 })
+    for (const t of ['light', 'dark'] as const) {
+      await page.evaluate((x) => document.documentElement.setAttribute('data-theme', x), t)
+      await page.waitForTimeout(400)
+      if (OUT) await page.screenshot({ path: join(OUT, `conductor-spoof-${t}.png`) })
+      if (OUT) await strip.screenshot({ path: join(OUT, `strip-spoof-${t}.png`) })
+    }
+    await expect(strip.getByTestId('approval-line')).toContainText('ants to run')
+    await expect(strip).not.toContainText('publishes')
+    await strip.getByTestId('approval-show-command').click()
+    await strip.getByTestId('approval-show-all').click()
+    expect(await strip.getByTestId('approval-command').textContent()).toBe(spoof)
+    if (OUT) await strip.screenshot({ path: join(OUT, 'strip-spoof-all.png') })
+    await expect(page.getByTestId('approval-mini').first()).toContainText('ants to run')
+    // The same on the card in the agent's own chat.
+    await strip.getByRole('button', { name: /Inspect/ }).click()
+    const guard = page.locator('.easy-guard:visible')
+    await expect(guard.getByTestId('guard-line')).toContainText('wants to run')
+    await expect(guard).not.toContainText('publishes')
+    expect(await guard.getByTestId('approval-command').textContent()).toBe(spoof)
+    if (OUT) await guard.screenshot({ path: join(OUT, 'chat-spoof.png') })
+    await guard.getByTestId('guard-deny').click()
+    expect(await held).toContain('deny')
     site.close()
     other.close()
   } finally {

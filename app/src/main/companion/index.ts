@@ -314,12 +314,12 @@ export function startCompanion(): void {
         if (chatId)
           record(chatId, {
             kind: 'notice',
-            text: line ? `${line}. ${describeApproval(a.preview).line}` : loginPhoneNotice(a.preview)
+            text: line ? `${line}. ${describeApproval(a.preview, a.toolName).line}` : loginPhoneNotice(a.preview)
           })
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
           chatId,
-          detail: line ? describeApproval(a.preview).line : a.preview,
+          detail: line ? describeApproval(a.preview, a.toolName).line : a.preview,
           login: true,
           ...(line ? { line } : {})
         })
@@ -327,7 +327,7 @@ export function startCompanion(): void {
       }
       // A browser handoff's preview is its reason, not a tool call: leave it as it is.
       const words =
-        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview)
+        a.kind === 'browser' || a.kind === 'handoff' ? null : describeApproval(a.preview, a.toolName)
       if (chatId) {
         approvalChats.set(a.requestId, chatId)
         record(chatId, {

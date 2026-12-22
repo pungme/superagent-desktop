@@ -10,6 +10,8 @@ export interface DotApproval {
   id: string
   toolName: string
   preview: string
+  /** What it is, in words, by the tool the gate held ("Wants to run: …"). */
+  line?: string
   /**
    * A handoff is the agent stuck in the browser (a login, a captcha, a code
    * from your phone): something for you to do there, not an action to allow.
@@ -189,6 +191,7 @@ export function applyEvent(task: DotTask, chatId: string, data: Record<string, u
             data.approvalKind === 'browser'
               ? `Use your ${s(data.toolName)}? ${s(data.preview)}`
               : s(data.preview),
+          ...(s(data.line) ? { line: s(data.line) } : {}),
           handoff: data.approvalKind === 'handoff'
         }
       }

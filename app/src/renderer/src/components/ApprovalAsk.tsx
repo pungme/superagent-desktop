@@ -25,8 +25,8 @@ export function ApprovalWhat({
   compact?: boolean
 }): React.JSX.Element {
   const words = useMemo(
-    () => humanApproval(approval.preview, approval.root),
-    [approval.preview, approval.root]
+    () => humanApproval(approval.preview, approval.toolName, approval.root),
+    [approval.preview, approval.toolName, approval.root]
   )
   const command = words.command?.trim()
   const line = lead ? words.line.replace(/^Wants/, 'wants') : words.line
@@ -106,8 +106,8 @@ export function ApprovalLine({
   approval: NonNullable<ConductorSession['approval']>
 }): React.JSX.Element {
   const words = useMemo(
-    () => humanApproval(approval.preview, approval.root),
-    [approval.preview, approval.root]
+    () => humanApproval(approval.preview, approval.toolName, approval.root),
+    [approval.preview, approval.toolName, approval.root]
   )
   return (
     <span className={`apx-mini${words.whole ? ' whole' : ''}`} data-testid="approval-mini" title={words.command ?? words.line}>

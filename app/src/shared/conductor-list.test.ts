@@ -34,10 +34,10 @@ describe('plainText', () => {
 
 describe('humanApproval', () => {
   it('says edit with the file name and keeps the raw text behind it', () => {
-    expect(humanApproval('Edit e2e/conductor.spec.ts').line).toBe('Wants to edit e2e/conductor.spec.ts')
+    expect(humanApproval('Edit e2e/conductor.spec.ts', 'Edit').line).toBe('Wants to edit e2e/conductor.spec.ts')
   })
   it('says what a script is for, skipping its setup', () => {
-    const r = humanApproval("source ~/.nvm/nvm.sh; python3 - <<'E'\nprint(1)\nE")
+    const r = humanApproval("source ~/.nvm/nvm.sh; python3 - <<'E'\nprint(1)\nE", 'Bash')
     expect(r.line).toBe('Wants to run a Python script')
     expect(r.command).toContain('python3')
   })

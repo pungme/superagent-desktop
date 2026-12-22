@@ -15,7 +15,7 @@ import type { AuthWaitView } from '../../../shared/auth-expired'
 import { visiblePoll } from '../lib/sight'
 import { mayTakeFocus, refocus } from '../lib/composer-autofocus'
 import { useSavedPrompts, type SavedPrompt } from '../lib/saved-prompts'
-import { describeApproval } from '../../../shared/approval-words'
+import { describeApproval, UPLOAD_TOOL } from '../../../shared/approval-words'
 import { isTodosTool, parseTodosCall } from '../../../shared/agent-todos'
 import {
   askBlockOf,
@@ -8704,7 +8704,7 @@ export const EasyChat = memo(function EasyChat({
             </span>
             {(() => {
               // What it is about, in words, before Approve (shared with the Conductor's cards).
-              const words = describeApproval(myGuardrailAsk.preview)
+              const words = describeApproval(myGuardrailAsk.preview, myGuardrailAsk.toolName)
               return (
                 <strong data-testid="guard-line">
                   {agentName} {words.line.replace(/^Wants/, 'wants')}
@@ -8725,8 +8725,8 @@ export const EasyChat = memo(function EasyChat({
           {/* An upload's line has said where; what is left to see is the files. */}
           <CommandPreview
             command={
-              (/^Upload /.test(myGuardrailAsk.preview) &&
-                describeApproval(myGuardrailAsk.preview).command) ||
+              (myGuardrailAsk.toolName === UPLOAD_TOOL &&
+                describeApproval(myGuardrailAsk.preview, UPLOAD_TOOL).command) ||
               myGuardrailAsk.preview
             }
           />

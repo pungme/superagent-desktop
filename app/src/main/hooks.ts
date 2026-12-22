@@ -26,6 +26,7 @@ import {
   tailChatEvents
 } from './store'
 import { doneLine } from '../shared/done-line'
+import { describeApproval } from '../shared/approval-words'
 import { copyBeforeWrite } from './copy-on-write'
 import {
   answerBody,
@@ -712,7 +713,7 @@ async function decideAntigravityTool(
   // reports, so the badge and the phone say so here too.
   reportAgentLifecycle('Notification', workspaceId, {
     session_id: call.sessionId,
-    message: preview.split('\n')[0].slice(0, 120)
+    message: describeApproval(preview, call.name).line.slice(0, 200)
   })
   const approved = await requestApproval(workspaceId, key, call.name, preview, 'permission')
   if (approved) upload?.allowed()

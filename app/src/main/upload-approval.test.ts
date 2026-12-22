@@ -17,7 +17,7 @@ import {
 } from './upload-approval'
 
 const words = (input: object): ReturnType<typeof describeApproval> =>
-  describeApproval(toolPreview(UPLOAD_TOOL, input))
+  describeApproval(toolPreview(UPLOAD_TOOL, input), UPLOAD_TOOL)
 const seen = { origin: 'https://shop.test', site: 'shop.test' }
 let dir = ''
 beforeAll(() => {
@@ -41,12 +41,12 @@ describe('the card for an upload', () => {
       'Upload to the page in the browser:\n/x/a\n/x/b',
       'Upload to a frame from evil.test in the page in the browser:\n/x/a\n/x/b'
     ]) {
-      const w = describeApproval(p)
+      const w = describeApproval(p, UPLOAD_TOOL)
       expect(w.line).toMatch(/^Wants to upload 2 files to /)
       expect(w.risk).toBe('publishes')
     }
     expect(
-      describeApproval('Upload to a frame from evil.test in the page in the browser:\n/x').line
+      describeApproval('Upload to a frame from evil.test in the page in the browser:\n/x', UPLOAD_TOOL).line
     ).toContain('evil.test')
   })
   it("names the page's site and the button that will be pressed", () => {
@@ -54,23 +54,23 @@ describe('the card for an upload', () => {
       { paths: ['/x/a.txt'], frame: 'up.test' },
       { ...seen, aim: { kind: 'button', name: 'Delete account' } }
     )
-    expect(describeApproval(p).line).toBe(
+    expect(describeApproval(p, UPLOAD_TOOL).line).toBe(
       'Wants to upload “a.txt” to a frame from up.test in shop.test by pressing “Delete account”'
     )
-    expect(describeApproval(uploadPreview({ paths: ['/x/a.txt'] }, seen)).line).toBe(
+    expect(describeApproval(uploadPreview({ paths: ['/x/a.txt'] }, seen), UPLOAD_TOOL).line).toBe(
       'Wants to upload “a.txt” to shop.test'
     )
   })
   it('a long host keeps its end, which says whose it is', () => {
     const site = `drive.google.com.${'a'.repeat(60)}.evil.test`
-    expect(describeApproval(uploadPreview({ paths: ['/x'] }, { origin: '', site })).line).toMatch(
+    expect(describeApproval(uploadPreview({ paths: ['/x'] }, { origin: '', site }), UPLOAD_TOOL).line).toMatch(
       /evil\.test$/
     )
   })
   it('counts every file, also those the list has no room for', () => {
     const paths = Array.from({ length: 40 }, (_, i) => `/x/${'long'.repeat(20)}/${i}.txt`)
     const p = toolPreview(UPLOAD_TOOL, { paths })
-    expect(describeApproval(p).line).toBe('Wants to upload 40 files to a web page')
+    expect(describeApproval(p, UPLOAD_TOOL).line).toBe('Wants to upload 40 files to a web page')
     const listed = p.split('\n').filter((l) => l.startsWith('/')).length
     expect(p).toContain(`… and ${40 - listed} more, not shown here`)
   })

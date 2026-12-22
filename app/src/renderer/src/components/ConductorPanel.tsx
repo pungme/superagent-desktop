@@ -1312,7 +1312,7 @@ export function ConductorPanel({
     const b = busy[s.chatId]
     const prog = s.status !== 'closed' ? s.progress : undefined
     const step = grp === 'working' || b?.generating ? b?.step : undefined
-    const ask = s.approval ? humanApproval(s.approval.preview, s.approval.root) : null
+    const ask = s.approval ? humanApproval(s.approval.preview, s.approval.toolName, s.approval.root) : null
     const nudge = s.status !== 'closed' ? nudgeChip(s) : null
     // The agent's own words only: its step, its latest sentence, its report line. Never a message
     // it received (shared/agent-card.ts).

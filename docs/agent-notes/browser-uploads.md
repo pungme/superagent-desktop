@@ -35,3 +35,8 @@ Firebase console; the input there exists only after Upload opens a dialog).
   the person's to send (tool text, prompt).
 - Tests: `upload-approval.test.ts`, e2e `upload-file.spec.ts`, `upload-person-press.spec.ts` (real Brave),
   `upload-card-real.spec.ts` (COVE_PERF_DATA, AA_SHOTS). `COVE_E2E_OUT=<folder>` runs upload-file on another build.
+- **The words go by the tool the gate held, never by the text** (`describeApproval(preview, toolName, root)` in
+  shared/approval-words.ts, 2026-12-22). A shell command can spell "Upload a file to …" with its harmful part padded out of
+  sight. Upload, key, mail, draft, edit and web wording each need their own tool; a shell tool or no known tool shows the
+  whole text as a command. Every caller passes the hook's `toolName` (chat card, strip, agent's card, Today, the dot,
+  notifications, phone). Tests: approval-words.test.ts, the spoof in `upload-card-real.spec.ts`.

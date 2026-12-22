@@ -3606,6 +3606,7 @@ export function watchConductor(
   }) => {
     const held = heldReason(String(kind ?? 'permission'), String(toolName ?? ''), { macOnly })
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
+      ...(toolName ? { toolName } : {}),
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
       ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
@@ -3740,9 +3741,10 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
   if (!open) return undefined
   const found = { requestId: open.requestId, preview: open.preview }
   // Said once here, so the phone (and any older window) gets the same words as the cards.
-  const words = describeApproval(found.preview, root)
+  const words = describeApproval(found.preview, open.toolName, root)
   return {
     ...found,
+    ...(open.toolName ? { toolName: open.toolName } : {}),
     ...(root ? { root } : {}),
     line: words.line,
     ...(words.risk ? { risk: words.risk } : {}),

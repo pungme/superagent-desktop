@@ -96,6 +96,8 @@ export interface ConductorSession {
   approval?: {
     requestId: string
     preview: string
+    /** The tool the gate held; the words go by it, never by the text. Absent on older Macs. */
+    toolName?: string
     /** The agent's folder, so paths read relative to it. Absent on older Macs. */
     root?: string
     /** What it is about in one line ("Wants to run: git status"). Absent on older Macs. */
@@ -1200,8 +1202,12 @@ export function plainText(md: string): string {
  * careful look when it does (`shared/approval-words.ts`). The preview comes from the gate
  * (`toolPreview`); `root` is the agent's folder, for relative paths and "outside the project".
  */
-export function humanApproval(preview: string, root?: string): ApprovalWords {
-  return describeApproval(preview, root)
+export function humanApproval(
+  preview: string,
+  toolName: string | undefined,
+  root?: string
+): ApprovalWords {
+  return describeApproval(preview, toolName, root)
 }
 
 export type SessionGroupKey = AgentState

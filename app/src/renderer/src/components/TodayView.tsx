@@ -2,6 +2,7 @@ import { visiblePoll } from '../lib/sight'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { BoardCard, CalendarEvent, Chat, Contact } from '../../../preload'
 import { useStore } from '../state'
+import { describeApproval } from '../../../shared/approval-words'
 import { pickTodos } from '../../../shared/today'
 import { agentTopic, stateLabel, titleWithoutKey } from '../../../shared/conductor'
 import {
@@ -58,6 +59,12 @@ function useNow(everyMs = 30_000): Date {
 
 const keyAsk = (a: { kind?: string; toolName: string }): boolean =>
   a.kind === 'key' || a.toolName.endsWith('__run_with_key')
+
+/** A tool to allow is worded by that tool; a handoff, a sign-in and a browser move say it themselves. */
+const askLine = (a: { kind?: string; toolName: string; preview: string }): string =>
+  !a.kind || a.kind === 'guardrail' || a.kind === 'permission' || keyAsk(a)
+    ? describeApproval(a.preview, a.toolName).line
+    : a.preview.split('\n')[0].slice(0, 200)
 
 export function TodayView({ visible }: { visible: boolean }): React.JSX.Element {
   const now = useNow()
@@ -318,7 +325,7 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                       Needs you
                     </span>
                   </div>
-                  <p className="tr-line">{a.preview.split('\n')[0].slice(0, 200)}</p>
+                  <p className="tr-line">{askLine(a)}</p>
                   <div className="tr-acts">
                     {/* About a key: only its own card in the chat takes the answer (KeyCard.tsx). */}
                     {!keyAsk(a) && (

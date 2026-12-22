@@ -205,7 +205,7 @@ function Who({ s }: { s: Asking }): React.JSX.Element {
 }
 
 function Line({ s }: { s: Asking }): React.JSX.Element {
-  const words = humanApproval(s.approval.preview, s.approval.root)
+  const words = humanApproval(s.approval.preview, s.approval.toolName, s.approval.root)
   return <span className="aps-say">{words.line.replace(/^Wants/, 'wants')}</span>
 }
 
@@ -223,8 +223,8 @@ function Request({
   buttons: React.ReactNode
 }): React.JSX.Element {
   const words = useMemo(
-    () => humanApproval(s.approval.preview, s.approval.root),
-    [s.approval.preview, s.approval.root]
+    () => humanApproval(s.approval.preview, s.approval.toolName, s.approval.root),
+    [s.approval.preview, s.approval.toolName, s.approval.root]
   )
   const command = words.command?.trim()
   return (

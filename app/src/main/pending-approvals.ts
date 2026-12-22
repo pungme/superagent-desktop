@@ -11,6 +11,8 @@ export interface PendingApproval {
   chatId: string
   /** What it wants to do, as the hook described it. */
   preview: string
+  /** The tool the gate held: what the card's words go by. */
+  toolName?: string
   /** Why Auto-allow does not answer it (shared/auto-allow.ts heldReason), when it never does. */
   held?: string
   /** The injection check: one yes can cover the rest of the agent's turn. */
@@ -30,7 +32,9 @@ export class PendingApprovals {
     chatId: string,
     preview: string,
     at = Date.now(),
-    extra: { held?: string; workspaceId?: string; turnTrust?: boolean; openOnly?: boolean } = {}
+    extra: Partial<
+      Pick<PendingApproval, 'toolName' | 'held' | 'workspaceId' | 'turnTrust' | 'openOnly'>
+    > = {}
   ): void {
     this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at, ...extra })
   }

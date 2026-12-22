@@ -862,6 +862,7 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
               {task.status === 'needs' && task.approval ? (
                 <>
                   <div className="dot-approval">
+                    {task.approval.line && <strong>{`${task.approval.line}\n`}</strong>}
                     {task.approval.preview || task.approval.toolName}
                   </div>
                   {task.approval.handoff ? (

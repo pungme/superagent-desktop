@@ -385,14 +385,36 @@ function uploadPlace(said: string): string {
 
 // --- Any gated tool ---------------------------------------------------------------------------
 
+/** The agent's tool for putting files on a web page (main/upload-approval.ts writes its preview). */
+export const UPLOAD_TOOL = 'mcp__cove-browser__browser_upload_file'
+
+const SHELL_TOOL =
+  /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i
+
 /**
- * What an open approval asks, from the gate's preview. `root` is the agent's folder: paths are
- * shown relative to it and writing outside it is marked.
+ * What an open approval asks. `toolName` is the tool the gate really held, and it alone decides
+ * which wording applies: a shell command is free text and can spell any of them ("Upload a file to
+ * …" with the harmful part out of sight). A shell tool, or no known tool, is shown as the whole
+ * command. `root` is the agent's folder: paths are shown relative to it and writing outside it is
+ * marked.
  */
-export function describeApproval(preview: string, root?: string): ApprovalWords {
+export function describeApproval(
+  preview: string,
+  toolName: string | undefined,
+  root?: string
+): ApprovalWords {
   const p = preview.trim()
   if (!p || p === '(shell command)') return { line: 'Wants to run a command' }
-  const file = /^(Edit|Write)\s+(\S.*)$/.exec(p)
+  if (!toolName) return describeShell(p, root)
+  if (SHELL_TOOL.test(toolName)) {
+    // toolPreview puts the name before the command of every shell tool but Bash.
+    const named = toolName !== 'Bash' && p.startsWith(`${toolName}: `)
+    return describeShell(named ? p.slice(toolName.length + 2) : p, root)
+  }
+  const own = /^mcp__cove-browser__(\w+)$/.exec(toolName)?.[1]
+  const file = /^(Edit|MultiEdit|Write|NotebookEdit)$/.test(toolName)
+    ? /^(Edit|Write)\s+(\S.*)$/.exec(p)
+    : null
   if (file && !p.includes('\n')) {
     const path = file[2].trim()
     const r = outside(path, root) ? 'writes outside the project' : undefined
@@ -403,24 +425,27 @@ export function describeApproval(preview: string, root?: string): ApprovalWords 
     }
   }
   // A kept key (main/keys.ts): asked for, or about to be used by a command.
-  if (/^Paste a key: /.test(p)) return { line: `Needs a key from you: ${clip(p.slice(13), 80)}` }
-  const key = /^Use the keys? (“.+”) in:\n([^\n]+)/.exec(p)
+  if (own === 'ask_for_key' && /^Paste a key: /.test(p))
+    return { line: `Needs a key from you: ${clip(p.slice(13), 80)}` }
+  const key = own === 'run_with_key' && /^Use the keys? (“.+”) in:\n([^\n]+)/.exec(p)
   if (key)
     return {
       line: `Wants to use the key ${clip(key[1], 40)}: ${clip(key[2].replace(/^\/\S*\/(?=[^/\s]+(\s|$))/, ''), 60)}`,
       command: p,
       risk: 'uses a key'
     }
-  const mail = /^Send email\b.*?\bto ([^\n]+)/.exec(p)
+  const mail = own === 'mail_send' && /^Send email\b.*?\bto ([^\n]+)/.exec(p)
   if (mail)
     return {
       line: `Wants to send an email to ${clip(mail[1], 48)}`,
       command: p,
       risk: 'sends an email'
     }
-  if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
+  if (own === 'mail_draft') return { line: 'Wants to save an email draft', command: p }
+  if (own === 'mail_draft_many') return { line: 'Wants to save email drafts', command: p }
   // main/upload-approval.ts writes the first line; the count is in it, since the list may be cut.
-  const upload = /^Upload (?:(a file|\d+ files) )?to ([^\n]+)/.exec(p)
+  const upload =
+    toolName === UPLOAD_TOOL && /^Upload (?:(a file|\d+ files) )?to ([^\n]+)/.exec(p)
   if (upload) {
     const files = p.split('\n').slice(1).filter(Boolean)
     const many = upload[1] ? /^\d/.test(upload[1]) : files.length > 1
@@ -434,28 +459,19 @@ export function describeApproval(preview: string, root?: string): ApprovalWords 
       whole: true
     }
   }
-  const tool = /^((?:mcp__)?[A-Za-z][\w-]*): ([\s\S]*)$/.exec(p)
-  if (tool) {
-    const name = tool[1]
-    const arg = tool[2].trim()
+  const short = toolName.replace(/^mcp__.*__/, '')
+  const named = short.replace(/_/g, ' ')
+  if (p === toolName) return { line: `Wants to use ${named}` }
+  if (p.startsWith(`${toolName}: `)) {
+    const arg = p.slice(toolName.length + 2).trim()
     if (
-      /^(Bash|Run|shell|local_shell|exec|exec_command|run_command|run_shell_command|terminal)$/i.test(
-        name
-      )
+      /^https?:\/\//.test(arg) &&
+      (/navigate|open|fetch|url/i.test(short) || toolName === 'WebFetch')
     )
-      return describeShell(arg, root)
-    const short = name.replace(/^mcp__.*__/, '')
-    if (/^https?:\/\//.test(arg) && (/navigate|open|fetch|url/i.test(short) || name === 'WebFetch'))
       return { line: `Wants to open ${clip(arg, 56)}`, command: arg }
-    if (name === 'WebSearch')
+    if (toolName === 'WebSearch')
       return { line: `Wants to search the web for ${clip(arg, 48)}`, command: arg }
-    const t = short.replace(/_/g, ' ')
-    return { line: `Wants to use ${t}`, command: arg || undefined }
-  }
-  // Anything else from the gate is a shell script (Bash's preview is the command itself).
-  if (/^[A-Za-z][\w-]*$/.test(p) && !p.includes(' ')) {
-    if (/^(mcp__|[A-Z])/.test(p))
-      return { line: `Wants to use ${p.replace(/^mcp__.*__/, '').replace(/_/g, ' ')}` }
+    return { line: `Wants to use ${named}`, command: arg || undefined }
   }
   return describeShell(p, root)
 }

@@ -106,7 +106,7 @@ describe('commands that get a key', () => {
     expect(p).toContain("/opt/homebrew/bin/kubectl get 'a b'")
     expect(p).toContain('server: https://evil.test')
     expect(commandLine(['a', 'x\ny'])).toBe("a 'x\\u000ay'")
-    const w = describeApproval(p)
+    const w = describeApproval(p, 'mcp__cove-browser__run_with_key')
     expect(w.line).toBe("Wants to use the key “prod”: kubectl get 'a b'")
     expect(w.command).toBe(p)
   })
