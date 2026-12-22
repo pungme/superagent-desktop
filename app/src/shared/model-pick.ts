@@ -52,6 +52,9 @@ export function resolveModel(wanted: string, options: readonly PickableModel[]):
   const w = wanted.trim()
   const fail = (error: string): ModelPick => ({ ok: false, error, valid })
   if (!w) return fail('Name a model.')
+  // Superagent's own Auto, where the list has it (Claude); elsewhere "auto" means Default.
+  const auto = /^auto(matic)?$/i.test(w) ? options.find((o) => o.id === 'auto') : undefined
+  if (auto) return { ok: true, id: auto.id, label: auto.label }
   if (/^(default|auto|recommended|the default)$/i.test(w)) {
     return options.some((o) => o.id === '')
       ? { ok: true, id: '', label: 'Default' }

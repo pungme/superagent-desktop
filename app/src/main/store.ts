@@ -1,4 +1,5 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
+import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
 import {
   ensureArchiveColumn,
@@ -1149,7 +1150,13 @@ export function getChatModel(chatId: string): string | null {
 }
 
 export function setChatModel(chatId: string, model: string | null): void {
+  const before = getChatModel(chatId)
   db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model || null, chatId)
+  // Auto keeps what the chat ran before (one already under way stays on it), and its pick goes with it.
+  if (isAutoModel(before) === isAutoModel(model)) return
+  kvDel(AUTO_PICK_KEY + chatId)
+  if (isAutoModel(model)) kvSet(AUTO_FROM_KEY + chatId, before ?? '')
+  else kvDel(AUTO_FROM_KEY + chatId)
 }
 
 export function setChatProvider(chatId: string, provider: AgentProvider): void {
@@ -3260,6 +3267,13 @@ function registerStoreIpcTail(): void {
     setChatModel(chatId, model)
   })
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
+  ipcMain.handle('chat:get-auto-pick', (_e, chatId: string) => {
+    try {
+      return JSON.parse(kvGet(AUTO_PICK_KEY + chatId) ?? 'null')
+    } catch {
+      return null
+    }
+  })
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
   ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) =>

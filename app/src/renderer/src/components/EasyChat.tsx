@@ -36,6 +36,7 @@ import { SavedPromptsBar } from './SavedPrompts'
 import { floatStatus, plainText } from '../../../shared/float-chat'
 import { allOutText, formatReset, switchNote } from '../../../shared/account-limits'
 import { groupModelOptions, modelPillLabel } from '../../../shared/model-groups'
+import { AUTO_MODEL, autoHint, isAutoModel, type AutoPick } from '../../../shared/auto-model'
 import { APPLE_LABEL, appleKindOf, type AppleModelRow } from '../../../shared/apple-chat'
 import { promptLink } from '../../../shared/prompt-link'
 import { chatNow, liveLine, stepLine, type LiveEntry } from '../../../shared/chat-now'
@@ -3427,6 +3428,21 @@ export const EasyChat = memo(function EasyChat({
   const agentName = appleChat ? APPLE_LABEL[appleChat] : PROVIDER_LABEL[provider]
   /** The model the running session reports (from the agent's init event). */
   const [activeModel, setActiveModel] = useState<string | null>(null)
+  /** On Auto: what it picked for this chat and why; null before the first message. */
+  const [autoPicked, setAutoPicked] = useState<AutoPick | null>(null)
+  const onAuto = isAutoModel(effectiveModel)
+  useEffect(() => {
+    if (!onAuto) return setAutoPicked(null)
+    let alive = true
+    void window.cove.chatGetAutoPick?.(chatId).then((p) => alive && setAutoPicked(p))
+    const off = window.cove.onChatAutoPick?.((p) => {
+      if (p.chatId === chatId) setAutoPicked(p.pick)
+    })
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [chatId, onAuto])
   /** The context window the running session reports, when it says (Codex does). */
   const [reportedCtxWindow, setReportedCtxWindow] = useState<number | null>(null)
   /**
@@ -3471,7 +3487,8 @@ export const EasyChat = memo(function EasyChat({
     return () => {
       alive = false
     }
-  }, [])
+    // Asked again with the menu: the CLI updates itself while the app runs (claude/models.ts).
+  }, [controlMenu === 'model'])
 
   // Load files (@-mentions) and skills/commands (/-commands) once.
   useEffect(() => {
@@ -7954,13 +7971,22 @@ export const EasyChat = memo(function EasyChat({
    * Claude's line-up, which it cannot run.
    */
   const modelOptions = (
+    (provider === 'claude' ? claudeModels : null) ??
     sessionModels ??
     (provider === 'claude'
-      ? (claudeModels ?? MODEL_OPTIONS)
+      ? MODEL_OPTIONS
       : provider === 'antigravity' && agyList
         ? [{ value: '', label: 'Default', hint: 'Whatever your account uses' }, ...agyList]
         : [MODEL_OPTIONS[0]])
   ).filter((m) => modelBelongsTo(m.value, provider))
+  // Superagent's own Auto, right under Default (shared/auto-model.ts). Claude only: the others do not
+  // say which of their models is the small one.
+  if (provider === 'claude')
+    modelOptions.splice(modelOptions[0]?.value === '' ? 1 : 0, 0, {
+      value: AUTO_MODEL,
+      label: 'Auto',
+      hint: autoHint(autoPicked, conductorMain)
+    })
   /**
    * The CLI lists every version still available (Opus 4.6 up to 5.5); the menu
    * shows the current one per family and keeps the rest behind "Older models",
@@ -7971,9 +7997,13 @@ export const EasyChat = memo(function EasyChat({
   // A chat pinned to a model the line-up no longer lists (an old "sonnet[1m]")
   // still runs on it — name it rather than claiming Default.
   const appleKind = appleKindOf(effectiveModel)
+  // "Auto · Sonnet 5.6": the model that runs, else the one picked for the next turn.
+  const autoRuns = activeModel ? shortModel(activeModel) : autoPicked?.label
   const modelLabel = appleKind
     ? APPLE_LABEL[appleKind]
-    : (modelPillLabel(modelOptions, effectiveModel) ??
+    : onAuto
+      ? ['Auto', autoRuns].filter(Boolean).join(' · ')
+      : (modelPillLabel(modelOptions, effectiveModel) ??
       (effectiveModel ? shortModel(effectiveModel) : 'Default'))
   // The pick is not always what runs: when a model's allowance is used up, or it is
   // overloaded, a lower one carries the chat until it is back. The pill says what is
@@ -9601,7 +9631,7 @@ export const EasyChat = memo(function EasyChat({
                       {/* Naming the resolution here rather than on the pill: the
                         pill showing "Opus 5" while the menu said Default read
                         as though Opus had been picked. */}
-                      {row.option.value === '' && activeModel
+                      {row.option.value === '' && activeModel && (!effectiveModel || effectiveModel === 'default')
                         ? `${row.option.hint} — right now ${modelPillLabel(modelOptions, activeModel) ?? shortModel(activeModel)}`
                         : row.option.hint}
                     </span>

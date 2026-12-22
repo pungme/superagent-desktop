@@ -18,6 +18,8 @@ import {
 import { noteConductorSend } from './browser-ask'
 import { spawnCopyPlan } from '../shared/copy-plan'
 import { CHECK_LIFTED_KEY, liftCheckModel, spawnModelFor } from '../shared/spawn-model'
+import { AUTO_MODEL, DIFFICULTIES, type AutoPick, type Difficulty } from '../shared/auto-model'
+import { noteAutoMessage, onAuto, pickForTask } from './auto-model'
 import { type RunningItem } from '../shared/running-mini'
 import { type Poll } from '../shared/bg-poll'
 import {
@@ -2141,7 +2143,8 @@ export async function startReview(
   const ticket = connectChat(db, r.workspaceId, chatId)
   setReviewOf(db, chatId, author ? author.chatId : 'main')
   setChatCwd(chatId, wt.path)
-  pickSpawnModel(chatId, { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' })
+  const reviewed = { reviewer: true, title: getChat(chatId)?.title ?? '', brief: '' }
+  if (!pickAutoModel(chatId, info.chatId, reviewed)) pickSpawnModel(chatId, reviewed)
   const holder = author ? author.chatId : chatId
   const what = reviewPromise(
     author
@@ -2207,6 +2210,30 @@ export async function startReview(
 
 /** kv: this agent was started on the check model (shared/spawn-model.ts) and may be lifted back. */
 const CHECK_MODEL_KEY = 'conductor.checkModel:'
+
+/**
+ * The Conductor is on Auto (its own Model menu, or the app default): the new agent gets the model that
+ * fits its brief, and is on Auto itself, so its header says what was picked and why. Null: not on Auto.
+ */
+function pickAutoModel(
+  chatId: string,
+  mainChatId: string,
+  i: { role?: string | null; reviewer?: boolean; title?: string | null; brief: string; difficulty?: Difficulty }
+): AutoPick | null {
+  try {
+    if (getChatProvider(chatId) !== 'claude' || !onAuto(mainChatId)) return null
+    setChatModel(chatId, AUTO_MODEL)
+    return pickForTask(chatId, {
+      role: i.role,
+      reviewer: i.reviewer,
+      title: i.title,
+      text: i.brief,
+      said: i.difficulty
+    })
+  } catch {
+    return null
+  }
+}
 
 /**
  * A read-only check / monitor / review / audit agent starts on Sonnet; anything that edits,
@@ -2293,6 +2320,8 @@ export async function handleReviewTurn(
       }
     : { ...review, state: 'inconclusive', summary: 'The reviewer ended without a verdict.' }
   setReview(db, holder, done)
+  // Failed work on Auto gets a bigger model for the fixes (shared/auto-model.ts).
+  if (author && parsed?.verdict === 'fail') noteAutoMessage(author.chatId, '', true)
   const message = parsed
     ? verdictMessage({
         title,
@@ -5683,6 +5712,12 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           .enum(ROLES)
           .optional()
           .describe(`The kind of agent this job needs, picked by you without asking: ${ROLE_HELP}. Different jobs run as their own agent in parallel.`),
+        difficulty: z
+          .enum(DIFFICULTIES)
+          .optional()
+          .describe(
+            "How hard the job is; picks the agent's model when the person has Model on Auto (ignored otherwise). easy: a text change, a rename, a look-up. normal: ordinary building or checking with a clear goal. hard: debugging with an unknown cause, architecture, security, payments, data migrations, a release, reviewing risky code. When unsure, the harder one."
+          ),
         judged_tests: z
           .array(z.string().max(400))
           .max(40)
@@ -5705,7 +5740,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
           )
       }
     },
-    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, keep_going_until_done, judged_tests }) => {
+    async ({ task: rawTask0, title, now: startNow, icon, images, newTopic, role, difficulty, keep_going_until_done, judged_tests }) => {
       const c = now()
       const rawTask = withRole(role, rawTask0)
       const guarded = guardDelegation(c.chatId, rawTask)
@@ -5747,7 +5782,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
       }
       setChatTitle(chatId, spawnTitle(title, task, project.name))
       retitler().markBy(chatId, 'conductor')
-      pickSpawnModel(chatId, { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 })
+      const job = { role, title: getChat(chatId)?.title ?? title ?? '', brief: rawTask0 }
+      if (!pickAutoModel(chatId, c.chatId, { ...job, difficulty })) pickSpawnModel(chatId, job)
       const ticket = connectChat(getDb(), c.workspaceId, chatId)
       if (keep_going_until_done) setKeepUntilDone(getDb(), chatId, true)
       if (judged_tests?.length) nameJudged(chatId, judged_tests)
@@ -6958,7 +6994,7 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
     'conductor_set_model',
     {
       description:
-        "Switch agents to another model, exactly as the person picking it in the agent's header model picker: the same setting, the picker shows it, the agent restarts on the same conversation (now when idle; when its running turn ends otherwise, never cut off). Use it whenever the person asks to put an agent (or several, or all) on a model, and never answer that you have no way to. model is loose: \"fable\", \"opus\", \"sonnet 5.5\", \"haiku\", \"opus 4.8\", \"default\"; for a model listed once per effort (Antigravity) add the effort (\"gemini neon high\"). A model the agent's CLI does not offer is refused with the list it does offer. Name agents with agents ([\"#142\", \"WD-299\"]) or the single-agent ticket/key/chatId, or all: true for every open agent. scope \"app_default\" sets the app's default model instead (what every chat that never picked one runs on, new agents included), as the window's own default; it changes no agent that already picked one.",
+        "Switch agents to another model, exactly as the person picking it in the agent's header model picker: the same setting, the picker shows it, the agent restarts on the same conversation (now when idle; when its running turn ends otherwise, never cut off). Use it whenever the person asks to put an agent (or several, or all) on a model, and never answer that you have no way to. model is loose: \"fable\", \"opus\", \"sonnet 5.5\", \"haiku\", \"opus 4.8\", \"default\", \"auto\" (Superagent picks by how hard the task is; Claude only); for a model listed once per effort (Antigravity) add the effort (\"gemini neon high\"). A model the agent's CLI does not offer is refused with the list it does offer. Name agents with agents ([\"#142\", \"WD-299\"]) or the single-agent ticket/key/chatId, or all: true for every open agent. scope \"app_default\" sets the app's default model instead (what every chat that never picked one runs on, new agents included), as the window's own default; it changes no agent that already picked one.",
       inputSchema: {
         ...sessionRef,
         model: z.string().min(1).max(80),
@@ -6973,7 +7009,8 @@ export function registerConductorTools(server: McpServer, ctx: { chatId: string 
         if (p === 'claude') {
           const { getClaudeModels } = await import('./claude/models')
           const { CLAUDE_FALLBACK } = await import('./model-set')
-          return (await getClaudeModels().catch(() => null)) ?? CLAUDE_FALLBACK
+          const list = (await getClaudeModels().catch(() => null)) ?? CLAUDE_FALLBACK
+          return [...list, { id: AUTO_MODEL, label: 'Auto', hint: '' }]
         }
         if (p === 'antigravity') {
           const { agyModels } = await import('./antigravity/exec')

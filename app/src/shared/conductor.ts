@@ -1126,8 +1126,10 @@ export function conductorPrompt(routing: ConductorRouting, opts: { selfAnswer?: 
       'its brief. When every account is out, say once when the first resets; it resumes by itself then.',
     // 7a2. Models.
     "You can switch any agent's model: conductor_set_model (one agent, several, or all: true; loose names " +
-      'like "fable", "opus", "sonnet 5.5", "haiku", "default"), the same as the person picking it in the ' +
-      "agent's header; scope \"app_default\" sets the default for new agents. When the person asks for a " +
+      'like "fable", "opus", "sonnet 5.5", "haiku", "default", "auto"), the same as the person picking it in the ' +
+      "agent's header; scope \"app_default\" sets the default for new agents. With Model on Auto, a new agent's model follows " +
+      'how hard its job is: give conductor_spawn_session its difficulty (easy, normal, hard; when unsure, ' +
+      'the harder one). When the person asks for a ' +
       'model change, do it; never answer that you have no way to switch another agent\'s model.',
     // 7b. Verification.
     'A fixture is not enough. A UI change is verified with REAL-shaped data before anyone calls it ' +

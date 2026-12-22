@@ -1,5 +1,6 @@
 import { spawn } from 'child_process'
 import os from 'os'
+import { realpathSync, statSync } from 'fs'
 import { ipcMain } from 'electron'
 import { findClaude } from '../claude-cli'
 
@@ -45,12 +46,18 @@ export function toModelOptions(models: unknown): ModelOption[] {
   const seen = new Set<string>()
   return models.flatMap((raw: CliModel) => {
     if (!raw || typeof raw.value !== 'string' || typeof raw.displayName !== 'string') return []
-    const label = raw.displayName.replace(/\s*\([^)]*\)\s*$/, '') || raw.displayName
+    const name = raw.displayName.replace(/\s*\([^)]*\)\s*$/, '') || raw.displayName
+    const said = typeof raw.description === 'string' ? raw.description : ''
+    // CLI 2.1.355 names the family alone ("Sonnet") and puts the version in the description
+    // ("Sonnet 5.6 · Most efficient…"): the version belongs in the name, as it was before.
+    const v = raw.value === 'default' ? null : /^([A-Za-z]+ \d[\d.]*) · (.+)$/.exec(said)
+    const versioned = v && v[1].startsWith(`${name} `) ? v : null
+    const label = versioned ? versioned[1] : name
     const family = label.split(/\s+/)[0].toLowerCase()
     const option: ModelOption = {
       id: raw.value === 'default' ? '' : raw.value,
       label,
-      hint: typeof raw.description === 'string' ? raw.description : ''
+      hint: versioned ? versioned[2] : said
     }
     if (seen.has(family)) option.older = true
     seen.add(family)
@@ -59,6 +66,22 @@ export function toModelOptions(models: unknown): ModelOption[] {
 }
 
 let cached: ModelOption[] | null = null
+/** The CLI file `cached` came from. */
+let cachedFrom = ''
+
+/**
+ * Which CLI is installed now. It updates itself while the app runs, and new chats start on the new one:
+ * on 2026-12-22 the app opened at 08:33, the CLI went to 2.1.355 at 08:35, chats ran Sonnet 5.6 and the
+ * menu kept offering Sonnet 5.5.
+ */
+function cliStamp(): string {
+  try {
+    const file = realpathSync(findClaude())
+    return `${file}:${statSync(file).mtimeMs}`
+  } catch {
+    return cachedFrom
+  }
+}
 let inflight: Promise<ModelOption[] | null> | null = null
 
 /** Last successful answer, if any — for callers that can't wait. */
@@ -119,14 +142,19 @@ function probe(timeoutMs = 20_000): Promise<ModelOption[] | null> {
   })
 }
 
-/** The line-up, probed at most once at a time and cached for the app's life. */
+/** The line-up, probed at most once at a time and kept until the installed CLI changes. */
 export function getClaudeModels(): Promise<ModelOption[] | null> {
-  if (cached) return Promise.resolve(cached)
+  const stamp = cliStamp()
+  if (cached && stamp === cachedFrom) return Promise.resolve(cached)
   if (!inflight) {
     inflight = probe().then((result) => {
-      if (result) cached = result
+      if (result) {
+        cached = result
+        cachedFrom = stamp
+      }
       inflight = null
-      return result
+      // The new CLI did not answer: the last list is still better than none.
+      return result ?? cached
     })
   }
   return inflight

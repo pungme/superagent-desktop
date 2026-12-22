@@ -86,6 +86,8 @@ import {
   type ModelHold
 } from '../shared/model-fallback'
 import { CHECK_LIFTED_KEY } from '../shared/spawn-model'
+import { isAutoModel } from '../shared/auto-model'
+import { noteAutoMessage, resolveAuto } from './auto-model'
 import { startCodexSession, suggestTitleWithCodex } from './codex/session'
 import { startAntigravitySession, suggestTitleWithAntigravity } from './antigravity/session'
 import {
@@ -177,6 +179,8 @@ interface AgentSession {
   runningModel?: string
   /** Held on the model the CLI fell back to, until `until` (shared/model-fallback.ts). */
   fallbackPin?: FallbackPin
+  /** Started from Auto (shared/auto-model.ts): its pick is looked at again before each message. */
+  auto?: boolean
 }
 
 const sessions = new Map<string, AgentSession>()
@@ -489,6 +493,17 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
       // a store that cannot be read starts it as asked
     }
   }
+  // Auto is Superagent's word, not a model: from here on it is the one picked for this chat.
+  const auto = isAutoModel(opts.model)
+  if (auto) {
+    let picked: string | undefined
+    try {
+      picked = (opts.chatId && resolveAuto(opts.chatId)?.id) || undefined
+    } catch {
+      // a store that cannot be read starts it on Default
+    }
+    opts = { ...opts, model: picked }
+  }
   const mcpConfig =
     opts.mcpConfigPath ||
     (opts.workspaceId ? writeWorkspaceMcpConfig(opts.workspaceId, opts.chatId) : undefined)
@@ -589,6 +604,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         opts,
         accountId: account.id,
         provider,
+        ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
       agentBus.emit('started', meta)
@@ -1698,6 +1714,7 @@ export function sendToAgent(
       : { text, images, midTurn: turnRunning }
   // The fallback pin ran out: back to the first choice before this message, between turns only.
   if (!skipWrite && !turnRunning) unpinIfOver(session)
+  if (session.auto && !blocked) autoBeforeSend(session, text, turnRunning, origin)
   if (!skipWrite) session.inTurn = true
   const origText = text
   // One id for the durable event, its saved thumbnails, and the live renderer
@@ -1886,6 +1903,29 @@ function flushHeld(id: string): void {
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
   sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
+}
+
+/**
+ * A chat on Auto: judged on its first message when nothing was picked at the start; later messages can
+ * only move it up (stuck work). The switch waits for the turn to end, like every other one.
+ */
+function autoBeforeSend(
+  session: AgentSession,
+  text: string,
+  turnRunning: boolean,
+  origin: { source?: 'superagent'; silent?: boolean }
+): void {
+  const chatId = session.chatId
+  if (!chatId) return
+  try {
+    const later = !!session.lastInit || !!session.opts.resumeSessionId
+    const theirs = !origin.source && !origin.silent
+    const pick = (later && theirs && noteAutoMessage(chatId, text)) || resolveAuto(chatId, text)
+    if (pick && !turnRunning && pick.id !== (session.opts.model ?? ''))
+      setLiveModel(chatId, pick.id || null)
+  } catch {
+    // the pick is a saving, never a reason to lose the message
+  }
 }
 
 /** The fallback pin ran out: back to the first choice before this message, between turns only. */

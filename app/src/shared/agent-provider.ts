@@ -46,8 +46,9 @@ export const PROVIDER_BINARY: Record<AgentProvider, string> = {
  * other is not a bad setting, it is a CLI that refuses to start — which is how
  * a conversation on the wrong agent goes silent.
  */
+// `auto` is Superagent's own (shared/auto-model.ts): main turns it into one of these before a start.
 // Full ids too (claude-fable-5-1[1m]): the CLI's own picker hands some out.
-const CLAUDE_MODELS = /^(default|opus|sonnet|haiku|fable|mythos|claude-[\w.-]+)(\[[^\]]+\])?$/i
+const CLAUDE_MODELS = /^(default|auto|opus|sonnet|haiku|fable|mythos|claude-[\w.-]+)(\[[^\]]+\])?$/i
 // `agy models` slugs: gemini-3.8-flash-high, gpt-oss-120b-medium — and Anthropic
 // models it resells under versioned ids (claude-sonnet-4-6), which is why a
 // `claude-…` id is not proof of Claude Code. Its bare aliases (`opus`) are.

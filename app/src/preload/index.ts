@@ -3,6 +3,7 @@ import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
 import type { ConductorSession } from '../shared/conductor'
+import type { AutoPick } from '../shared/auto-model'
 import type { AuthNotice, AuthWaitView } from '../shared/auth-expired'
 import type { AskVia, AskView } from '../shared/ask-link'
 import type { ChoiceSpec } from '../shared/ask-block'
@@ -1240,6 +1241,9 @@ export interface CoveApi {
   /** The model THIS conversation runs on; null/'' means the app's default. */
   chatSetModel: (chatId: string, model: string | null) => Promise<void>
   chatGetModel: (chatId: string) => Promise<string | null>
+  /** What Auto picked for this chat, and why; null before its first message (shared/auto-model.ts). */
+  chatGetAutoPick: (chatId: string) => Promise<AutoPick | null>
+  onChatAutoPick: (cb: (p: { chatId: string; pick: AutoPick }) => void) => () => void
   chatSave: (chatId: string, data: string) => void
   chatClear: (chatId: string) => void
   /** A chat's unsent text: kept by the app, shared with the phone. */
@@ -2669,6 +2673,9 @@ const cove: CoveApi = {
   chatLoad: (chatId) => ipcRenderer.invoke('chat:load', chatId),
   chatSetModel: (chatId, model) => ipcRenderer.invoke('chat:set-model', chatId, model),
   chatGetModel: (chatId) => ipcRenderer.invoke('chat:get-model', chatId),
+  chatGetAutoPick: (chatId) => ipcRenderer.invoke('chat:get-auto-pick', chatId),
+  onChatAutoPick: (cb) =>
+    subscribe('chat:auto-pick', (p) => cb(p as { chatId: string; pick: AutoPick })),
   chatSave: (chatId, data) => ipcRenderer.send('chat:save', chatId, data),
   chatClear: (chatId) => ipcRenderer.send('chat:clear', chatId),
   draftGet: (chatId) => ipcRenderer.invoke('draft:get', chatId),
