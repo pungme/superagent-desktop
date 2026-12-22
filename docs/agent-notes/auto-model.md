@@ -1,7 +1,7 @@
 # Auto in the Model menu (2026-12-22, "auto model picking mode where it pick the right model for the right task")
 
 Not the older "Auto" (keep going) switch in the same row. `chats.model` (or the app default `cove.model`) holds `auto`;
-`startAgent` turns it into a real model, so no CLI ever sees the word. Opt-in; a model picked by hand always wins.
+`startAgent` turns it into a real model (`main/auto-model.ts`), so no CLI ever sees the word. Opt-in; a model picked by hand always wins.
 
 - **Rules** (`shared/auto-model.ts`): easy = Haiku, normal = Sonnet, hard = Opus, each the current one in the CLI's list
   (missing: the next one up). Never Fable (twice Opus's price). Risky words, a release, hard words, a long or many-step brief =
