@@ -117,6 +117,17 @@ it('does not repeat completed tool actions while recovering the saved thread', a
   )
 })
 
+it('relaunches on the model picked since the start, not the first one', async () => {
+  const r = setup('claude')
+  r.launches[0].backend.setModel = vi.fn(() => true)
+  r.proxy.send('Go on', [], [])
+  expect(r.proxy.setModel?.('opus')).toBe(true)
+  r.launches[0].host.exit(1, 'provider crashed')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(r.launches).toHaveLength(2)
+  expect(r.launches[1].opts.model).toBe('opus')
+})
+
 it('does not recover after the person stops the chat', async () => {
   const r = setup('codex')
   r.launches[0].host.event(fail)

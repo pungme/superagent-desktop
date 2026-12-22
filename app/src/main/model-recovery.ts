@@ -162,7 +162,13 @@ export function startWithModelRecovery(
       return backend?.reconnectMcp?.(name) ?? false
     },
     setModel(model) {
-      return backend?.setModel?.(model) ?? false
+      const took = backend?.setModel?.(model) ?? false
+      // A relaunch (network, crash) starts on the model it runs now, not the one it was opened with.
+      if (took) {
+        opts = { ...opts, model: model ?? undefined }
+        repairModel = false
+      }
+      return took
     }
   }
   const relaunch = (): void => {
