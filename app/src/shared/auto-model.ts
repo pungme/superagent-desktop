@@ -15,6 +15,8 @@
  *
  * Shared between main and renderer, so no Electron or Node imports.
  */
+import { modelBelongsTo } from './agent-provider'
+import { isAppleModel } from './apple-chat'
 import { modelFamily } from './model-fallback'
 
 /** What `chats.model` / `cove.model` hold for Auto. Never handed to a CLI (main/agent.ts resolves it). */
@@ -38,6 +40,20 @@ export interface AutoPick {
   why: string
   /** Messages so far that said the work is still not right. */
   strikes?: number
+}
+
+/** A model Auto may run: '' (Default) or one of Claude's, never another agent's or Apple's. */
+export const autoCanRun = (id: string): boolean =>
+  !isAutoModel(id) && modelBelongsTo(id, 'claude') && !isAppleModel(id)
+
+/** The pick as kept in kv; null when there is none, or it names another agent's model. */
+export function readAutoPick(json: string | null | undefined): AutoPick | null {
+  try {
+    const v = JSON.parse(json ?? 'null') as AutoPick | null
+    return v && typeof v.id === 'string' && autoCanRun(v.id) ? v : null
+  } catch {
+    return null
+  }
 }
 
 /** Words Superagent or the Conductor puts around the task: they say nothing about how hard it is. */

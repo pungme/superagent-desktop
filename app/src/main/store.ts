@@ -1,5 +1,5 @@
 import { ensureChatSpaceColumn, VISIBLE_CHATS_WHERE, chatInSpace, elsewhere } from './chat-spaces'
-import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel } from '../shared/auto-model'
+import { AUTO_FROM_KEY, AUTO_PICK_KEY, isAutoModel, readAutoPick } from '../shared/auto-model'
 import { deskGone } from './terminal-gone'
 import {
   ensureArchiveColumn,
@@ -1159,6 +1159,16 @@ export function setChatModel(chatId: string, model: string | null): void {
   else kvDel(AUTO_FROM_KEY + chatId)
 }
 
+/** A duplicate goes on as the original does: its model, and on Auto what Auto picked for it. */
+export function copyChatModel(from: string, to: string): void {
+  const model = getChatModel(from)
+  if (model) setChatModel(to, model)
+  for (const key of [AUTO_PICK_KEY, AUTO_FROM_KEY]) {
+    const v = kvGet(key + from)
+    if (v) kvSet(key + to, v)
+  }
+}
+
 export function setChatProvider(chatId: string, provider: AgentProvider): void {
   db.prepare('UPDATE chats SET provider = ? WHERE id = ?').run(provider, chatId)
 }
@@ -1207,8 +1217,9 @@ export function swapAgentSession(chatId: string, to: AgentProvider): string | nu
   writeAgentSessions(chatId, next)
   // The model pick belongs to the agent: "opus" means nothing to Codex. The one
   // it had when it last ran this chat comes back; a newcomer starts on its own
-  // default. (A switch to the same agent changes nothing.)
-  if (from !== to) setChatModel(chatId, model)
+  // default. (A switch to the same agent changes nothing.) Written straight, not as a pick by hand:
+  // what Auto picked for Claude waits for the chat to come back (setChatModel would forget it).
+  if (from !== to) db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, chatId)
   return back
 }
 
@@ -3267,13 +3278,9 @@ function registerStoreIpcTail(): void {
     setChatModel(chatId, model)
   })
   ipcMain.handle('chat:get-model', (_e, chatId: string) => getChatModel(chatId))
-  ipcMain.handle('chat:get-auto-pick', (_e, chatId: string) => {
-    try {
-      return JSON.parse(kvGet(AUTO_PICK_KEY + chatId) ?? 'null')
-    } catch {
-      return null
-    }
-  })
+  ipcMain.handle('chat:get-auto-pick', (_e, chatId: string) =>
+    readAutoPick(kvGet(AUTO_PICK_KEY + chatId))
+  )
   ipcMain.handle('chat:load', async (_e, chatId: string) => (await loadTranscript(chatId)).json)
   ipcMain.handle('chat:load-snapshot', (_e, chatId: string) => loadTranscript(chatId))
   ipcMain.handle('chat:load-from', (_e, chatId: string, from: number) =>

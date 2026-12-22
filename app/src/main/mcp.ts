@@ -1077,8 +1077,8 @@ function buildServer(
   )
 
   // The agent moves its own conversation to the user's browser when a site needs their
-  // sign-ins, and back (browser-ask.ts). It never asks the person to flip the Browser pill: the
-  // pill follows at once and the chat gets one quiet line. Routines and the Computer chat always
+  // sign-ins, and back (browser-ask.ts). It never asks the person to change the Browser setting: it
+  // follows at once and the chat gets one quiet line. Routines and the Computer chat always
   // use the built-in browser (externalBrowserForPane).
   if (!isDesktop && !PANE_ID.endsWith('::routine')) {
     server.registerTool(
@@ -1086,12 +1086,12 @@ function buildServer(
       {
         description:
           "Choose which browser this conversation's browser tools drive, yourself: never ask the user " +
-          'to flip the Browser pill. \'yours\' is the user\'s real browser app (their default if it\'s ' +
+          'to change Browser, behind the settings button. \'yours\' is the user\'s real browser app (their default if it\'s ' +
           "Brave, Chrome or Edge, otherwise one of those that's installed) with a Superagent profile of " +
           "its own, where their sign-ins live. Call it when a site needs the user's own sign-in and no " +
           'saved login fits (logins_list first; sign_in stays the first choice), or the built-in pane ' +
           "is signed out, or the user asks for their browser. Pass site (e.g. 'namecheap.com'): the chat " +
-          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the pill and pane follow at once. ' +
+          'gets one quiet line, \'Switched to Brave for namecheap.com\', and the setting and pane follow at once. ' +
           "'built-in' goes back to Superagent's pane beside the chat, the default: switch back when the " +
           'job that needed their sign-ins is done. Passwords are never typed by you and payment details ' +
           'go to browser_ask_user. If the user says not to use their browser, or that the page is open in ' +

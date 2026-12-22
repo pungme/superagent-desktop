@@ -5,7 +5,7 @@ import type { BrowserChoice } from '../../../preload'
 
 /**
  * The label in a browser pane's bar ("In app" / "Brave") as a switch: the same
- * choice the Browser pill under the composer makes (browsersSet, per
+ * choice Browser behind the settings button makes (browsersSet, per
  * conversation), so there's one code path. With no other browser installed it
  * stays a plain label.
  */

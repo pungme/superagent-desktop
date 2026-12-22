@@ -18,8 +18,8 @@ vi.mock('./store', () => ({
   },
   markPendingBranch: (id: string) => h.pending.add(id),
   setChatProvider: (id: string, p: string) => (h.chats.get(id)!.provider = p),
-  getChatModel: (id: string) => (h.chats.get(id)?.model as string | null) ?? null,
-  setChatModel: (id: string, m: string) => (h.chats.get(id)!.model = m),
+  copyChatModel: (from: string, to: string) =>
+    (h.chats.get(to)!.model = h.chats.get(from)!.model ?? null),
   setChatTitle: (id: string, t: string) => (h.chats.get(id)!.title = t),
   loadChatItems: (id: string) => h.items.get(id) ?? [],
   appendChatItems: async (id: string, items: unknown[]) => {

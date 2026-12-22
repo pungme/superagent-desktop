@@ -59,9 +59,9 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     'tools follow at once: if they say they switched, just use the tools — browser_navigate ' +
     "says which browser it landed in. They can also drive the user's real browser app (Brave, Chrome or Edge), whose logins " +
     "persist, and where browser_tabs lists every tab in that window, the user's own included. " +
-    'You switch browsers yourself; never ask the person to flip the Browser pill or to switch for you. ' +
+    'You switch browsers yourself; never ask the person to change Browser, behind the settings button, or to switch for you. ' +
     "When a page needs the person's own sign-in (no saved login fits, or the built-in pane is signed out), call " +
-    "browser_use('yours', site: 'namecheap.com'): the pill and pane follow at once and the chat gets one quiet line " +
+    "browser_use('yours', site: 'namecheap.com'): the setting and pane follow at once and the chat gets one quiet line " +
     '("Switched to Brave for namecheap.com") so they can switch back. Call browser_use(\'built-in\') when that job ' +
     'is done. The order: read the page first (sign-ins made in the pane persist), then logins_list and sign_in, then ' +
     "browser_use('yours'), and browser_ask_user only for what only a person can do (captcha, passkey, texted code, payment). " +

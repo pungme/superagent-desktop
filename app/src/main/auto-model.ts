@@ -11,9 +11,11 @@ import {
   AUTO_FROM_KEY,
   AUTO_PICK_KEY,
   autoAfterMessage,
+  autoCanRun,
   autoPick,
   modelForLevel,
   isAutoModel,
+  readAutoPick,
   type AutoPick,
   type ListedModel,
   type TaskText
@@ -33,12 +35,7 @@ export function onAuto(chatId: string): boolean {
 }
 
 export function autoPickOf(chatId: string): AutoPick | null {
-  try {
-    const v = JSON.parse(kvGet(AUTO_PICK_KEY + chatId) ?? 'null') as AutoPick | null
-    return v && typeof v.id === 'string' ? v : null
-  } catch {
-    return null
-  }
+  return readAutoPick(kvGet(AUTO_PICK_KEY + chatId))
 }
 
 function keep(chatId: string, pick: AutoPick): AutoPick {
@@ -51,7 +48,7 @@ function keep(chatId: string, pick: AutoPick): AutoPick {
 function modelBefore(chatId: string): Pick<AutoPick, 'id' | 'label'> {
   const app = kvGet('cove.model') ?? ''
   const id = kvGet(AUTO_FROM_KEY + chatId) || (isAutoModel(app) ? '' : app)
-  if (!id || id === 'default') return { id: '', label: 'Default' }
+  if (!id || id === 'default' || !autoCanRun(id)) return { id: '', label: 'Default' }
   return { id, label: models().find((m) => m.id === id)?.label ?? id }
 }
 
@@ -85,7 +82,9 @@ export function resolveAuto(chatId: string, firstMessage?: string): AutoPick | n
   const said = (loadChatItems(chatId) as Msg[]).filter(
     (it) => it.kind === 'msg' && !it.msg?.system && it.msg?.text?.trim()
   )
-  if (said.some((it) => it.msg?.role === 'assistant'))
+  // What it ran before is another agent's model: nothing of Claude's to keep, so the task is judged.
+  const foreign = !autoCanRun(kvGet(AUTO_FROM_KEY + chatId) ?? '')
+  if (!foreign && said.some((it) => it.msg?.role === 'assistant'))
     return keep(chatId, { ...modelBefore(chatId), level: null, why: 'kept, this chat was under way' })
   const text = said.find((it) => it.msg?.role === 'user')?.msg?.text ?? firstMessage
   return text?.trim() ? pickForTask(chatId, { text }) : null

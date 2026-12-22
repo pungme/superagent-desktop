@@ -1,11 +1,10 @@
 import {
   appendChatItems,
+  copyChatModel,
   createChat,
   getChat,
-  getChatModel,
   loadChatItems,
   markPendingBranch,
-  setChatModel,
   setChatPinnedAfter,
   setChatProvider,
   setChatTitle,
@@ -34,8 +33,7 @@ export async function duplicateChat(
   const chatId = createChat(source.workspaceId)
   if (source.workspaceId !== DESKTOP_WORKSPACE_ID) markPendingBranch(chatId)
   if (source.provider) setChatProvider(chatId, source.provider as never)
-  const model = getChatModel(sourceId)
-  if (model) setChatModel(chatId, model)
+  copyChatModel(sourceId, chatId)
   if (source.title) setChatTitle(chatId, `${source.title} (copy)`)
   const items = loadChatItems(sourceId)
   if (items.length) {

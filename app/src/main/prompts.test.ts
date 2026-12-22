@@ -41,7 +41,7 @@ describe('the browser briefing', () => {
     expect(browser).toContain('You switch browsers yourself')
     expect(browser).toContain("browser_use('yours', site: 'namecheap.com')")
     expect(browser).toContain('Switched to Brave for namecheap.com')
-    expect(browser).toContain('never ask the person to flip the Browser pill')
+    expect(browser).toContain('never ask the person to change Browser, behind the settings button')
     expect(browser).not.toContain('only when the user asks for their browser in words')
     expect(browser).not.toContain('Without their request browser_use does nothing')
     // Saved logins stay first, and passwords and payments stay with the person.
@@ -211,7 +211,7 @@ describe('the agent moves to the real browser itself', () => {
   it('names a login as the reason, and never leaves the switch to the person', () => {
     const p = buildAppendedPrompt({ provider: 'claude', workspaceId: 'w1', browser: 'Superagent' })
     expect(p).toContain("When a page needs the person's own sign-in")
-    expect(p).toContain('never ask the person to flip the Browser pill')
+    expect(p).toContain('never ask the person to change Browser, behind the settings button')
     expect(p).not.toContain('is never a reason: stay in the built-in browser')
   })
 })

@@ -215,8 +215,13 @@ test('real data: picking Opus sticks, shows in the Model row and runs the next t
       // next start runs Haiku.
       await page.evaluate((id) => window.cove.chatSetModel(id, 'haiku'), chatId)
       const behind = runs().length
+      // Another mode restarts the agent; the one already chosen does nothing.
       await scope.getByTestId('chat-settings-button').click()
-      await scope.getByTestId('setting-mode').getByRole('button', { name: 'Full', exact: true }).click()
+      const mode = scope.getByTestId('setting-mode')
+      const was = await mode.getAttribute('data-value')
+      await mode.locator('button[aria-pressed="false"]').first().click()
+      await expect(mode).not.toHaveAttribute('data-value', was!)
+      await scope.getByTestId('chat-settings-button').click()
       await send('which one now?')
       const fresh = runs().slice(behind).filter((r) => r.cwd && mine(r.cwd))
       report.push(`${where}: saved Haiku behind the view, restart asked ${JSON.stringify(fresh.map((r) => r.asked))}`)

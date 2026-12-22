@@ -4,7 +4,7 @@
  *
  * The agent switches by itself when a site needs the person's sign-ins (no saved
  * login fits, the built-in pane is signed out) and leaves one quiet line in the
- * chat ("Switched to Brave for namecheap.com"); the Browser pill follows, and the
+ * chat ("Switched to Brave for namecheap.com"); the Browser setting follows, and the
  * person can switch back. Never "NEEDS YOU: switch the pill" (the person, 2026-12-12:
  * "agent should be able to switch the browser!"). Two things still keep it where it
  * is: the person said the page is open here in the pane, or said not to use their
