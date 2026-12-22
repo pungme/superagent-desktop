@@ -36,6 +36,19 @@ function networkLine(event: Record<string, unknown>): string | null {
   return isNetworkFailure(text) ? text : null
 }
 
+/**
+ * The result of a turn we cut ourselves: over, its usage kept, never an error. `is_error` is left
+ * out, so it is neither a failure nor proof that the account works.
+ */
+const quietEnd = (event: Record<string, unknown>): Record<string, unknown> => ({
+  ...event,
+  subtype: 'success',
+  is_error: undefined,
+  errors: undefined,
+  result: 'interrupted',
+  interrupted: true
+})
+
 export type SessionStarter = (
   opts: AgentStartOptions,
   ctx: SessionContext,
@@ -53,6 +66,11 @@ export function startWithModelRecovery(
   let generation = 0
   let stopped = false
   let interrupted = false
+  /** hardInterrupt is ending the process: nothing goes in, and nothing it says is a failure. */
+  let cutting = false
+  let cutSaid = false
+  /** interrupt() cut a running turn: its failed result is still to come, and is no failure. */
+  let cutTurn = false
   let attempts = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let limitSeen = false
@@ -102,15 +120,28 @@ export function startWithModelRecovery(
     offlineChecks = 0
     offlineNotice = ''
   }
+  /** What both interrupts do: no retry of this turn, whatever happens to it. */
+  const endTurn = (): void => {
+    interrupted = true
+    pending = []
+    if (retryTimer) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+      cutSaid = true
+      host.event(quietEnd({ type: 'result' }))
+    }
+    offlineSince = 0
+    offlineNotice = ''
+  }
   const proxy: AgentBackend = {
     get pid() {
       return backend?.pid
     },
     get writable() {
-      return !stopped && (backend?.writable ?? true)
+      return !stopped && !cutting && (backend?.writable ?? true)
     },
     send(text, images, paths) {
-      if (stopped) return false
+      if (stopped || cutting) return false
       interrupted = false
       const entry = { text, images, paths }
       pending.push(entry)
@@ -128,28 +159,19 @@ export function startWithModelRecovery(
       return accepted
     },
     interrupt() {
-      interrupted = true
-      pending = []
-      if (retryTimer) {
-        clearTimeout(retryTimer)
-        retryTimer = undefined
-        host.event({ type: 'result', subtype: 'success', is_error: false, result: 'interrupted' })
-      }
-      offlineSince = 0
-      offlineNotice = ''
+      cutTurn ||= !!backend && (pending.length > 0 || producedOutput)
+      endTurn()
       backend?.interrupt()
     },
     async hardInterrupt() {
-      interrupted = true
-      pending = []
-      if (retryTimer) {
-        clearTimeout(retryTimer)
-        retryTimer = undefined
-        host.event({ type: 'result', subtype: 'success', is_error: false, result: 'interrupted' })
-      }
-      offlineSince = 0
-      offlineNotice = ''
-      return backend ? backend.hardInterrupt() : true
+      cutting = true
+      cutSaid = false
+      endTurn()
+      const ended = backend ? await backend.hardInterrupt() : true
+      // The conversation goes on in a new session: this one must never start a process again.
+      if (ended) stopped = true
+      cutting = false
+      return ended
     },
     kill() {
       stopped = true
@@ -191,7 +213,7 @@ export function startWithModelRecovery(
     }, offlineProbeMs(offlineChecks))
   }
   const recover = (reason: unknown, networkHint = false): boolean => {
-    if (stopped || interrupted || limitSeen || isUsageStop(reason)) return false
+    if (stopped || cutting || interrupted || limitSeen || isUsageStop(reason)) return false
     if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
       generation++
       const old = backend
@@ -271,6 +293,18 @@ export function startWithModelRecovery(
             typeof event.session_id === 'string'
           )
             resume = event.session_id
+          if (cutting) {
+            // The run we are ending: its turn (and any queued one the CLI starts on its way out)
+            // reports an error. One quiet end goes through.
+            if (event.type === 'result') {
+              if (cutSaid) return
+              cutSaid = true
+              host.event(quietEnd(event))
+              return
+            }
+            const model = (event.message as { model?: string } | undefined)?.model
+            if (event.type === 'assistant' && model === '<synthetic>') return
+          }
           const failed =
             event.type === 'result' &&
             (event.is_error || (event.subtype && event.subtype !== 'success'))
@@ -304,6 +338,17 @@ export function startWithModelRecovery(
             !(typeof event.result === 'string' && event.result.trim()) &&
             !compact
           const network = !!held || isNetworkFailure(reason)
+          if (event.type === 'result') {
+            const cut = cutTurn && (failed || empty) && !network
+            cutTurn = false
+            if (cut) {
+              // What was sent since the interrupt is still to be answered: it stays pending.
+              producedOutput = false
+              hasReply = false
+              host.event(quietEnd(event))
+              return
+            }
+          }
           if (
             (failed || empty) &&
             recover(
@@ -335,7 +380,7 @@ export function startWithModelRecovery(
           host.event(event)
         },
         stderr(text) {
-          if (live()) host.stderr(text)
+          if (live() && !cutting) host.stderr(text)
         },
         exit(code, reason) {
           if (!live()) return
@@ -352,10 +397,10 @@ export function startWithModelRecovery(
           host.exit(code, reason)
         },
         resumeLost() {
-          if (live()) host.resumeLost()
+          if (live() && !cutting) host.resumeLost()
         },
         limit(limit) {
-          if (live()) {
+          if (live() && !cutting) {
             limitSeen = true
             host.limit(limit)
           }

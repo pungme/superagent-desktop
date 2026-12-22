@@ -4,7 +4,7 @@ import {
   NO_INTERNET_NOTE,
   OFFLINE_PREFIX
 } from '../../../shared/network-failure'
-import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import { fromCutRun, mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -3354,6 +3354,8 @@ export const EasyChat = memo(function EasyChat({
   }, [generating])
   /** We stopped it on purpose — the turn's error result isn't news. */
   const interruptedRef = useRef(false)
+  /** The run this window interrupted last: nothing it still says is a failure (fromCutRun). */
+  const cutIdRef = useRef<string | null>(null)
   const thinkingIdRef = useRef<string | null>(null)
   // Session to resume so context survives restarts; updated once claude reports it.
   const resumeIdRef = useRef<string | null>(initialSessionId ?? null)
@@ -5256,7 +5258,8 @@ export const EasyChat = memo(function EasyChat({
           neverAsked &&
           !streamedThisTurnRef.current &&
           !event.is_error &&
-          !interruptedRef.current
+          !interruptedRef.current &&
+          !fromCutRun(cutIdRef.current, agentIdRef.current)
         )
           return
         const u = (event as { usage?: Record<string, number> }).usage
@@ -5314,7 +5317,11 @@ export const EasyChat = memo(function EasyChat({
           (typeof event.subtype === 'string' && event.subtype !== 'success')
         // A turn we cut short reports itself as an error; that's expected, not
         // something to put in front of the user.
-        if (interruptedRef.current) {
+        if (
+          interruptedRef.current ||
+          event.interrupted === true ||
+          fromCutRun(cutIdRef.current, agentIdRef.current)
+        ) {
           interruptedRef.current = false
           streamedThisTurnRef.current = false
           return
@@ -5534,6 +5541,7 @@ export const EasyChat = memo(function EasyChat({
             return
           }
           agentIdRef.current = id
+          cutIdRef.current = null
           apiMsRef.current = 0
           registerAgent(workspaceId, id)
           // A new process for this chat: whatever the last one did is history.
@@ -6458,13 +6466,28 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
     }): Promise<void> => {
       const id = agentIdRef.current
+      // Queued before the wait: a second interrupt while this one ends adds its message, no more.
+      const queue = (): boolean => {
+        if (!thenSend || pendingSendsRef.current.some((p) => p.text === thenSend.text)) return false
+        pendingSendsRef.current.push(thenSend)
+        return true
+      }
+      if (cutIdRef.current !== null && fromCutRun(cutIdRef.current, id)) {
+        if (queue()) {
+          setThinking(true)
+          setGenerating(true)
+        }
+        return
+      }
       if (!id) return
+      queue()
+      cutIdRef.current = id
       interruptedRef.current = true
       setThinking(false)
       setGenerating(false)
       setRunningAgents([])
       setBgTasks([])
-      await window.cove.agentHardInterrupt?.(id)
+      await window.cove.agentHardInterrupt?.(id, !!thenSend)
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
@@ -6482,12 +6505,11 @@ export const EasyChat = memo(function EasyChat({
           }
         }
       ])
-      if (thenSend) pendingSendsRef.current.push(thenSend)
       // Respawn against the same session; queued sends flush once it's up.
       suspendedRef.current = true
       setSuspended(true)
       wake()
-      if (thenSend) {
+      if (pendingSendsRef.current.length) {
         setThinking(true)
         setGenerating(true)
       }
@@ -6771,7 +6793,7 @@ export const EasyChat = memo(function EasyChat({
   useEffect(() => {
     if (generating) return
     const q = queuedRef.current
-    if (q.length === 0 || interruptedRef.current) return
+    if (q.length === 0 || interruptedRef.current || fromCutRun(cutIdRef.current, agentIdRef.current)) return
     setQueued([])
     for (const m of q) submit(m.text, m.images, { files: m.files, reply: m.reply })
     // eslint-disable-next-line react-hooks/exhaustive-deps

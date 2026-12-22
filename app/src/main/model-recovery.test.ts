@@ -312,3 +312,88 @@ describe('offline: one line, no relaunch until the network answers', () => {
     ).toHaveLength(1)
   })
 })
+
+describe.each(['claude', 'codex', 'antigravity'] as const)('%s interrupted by us', (provider) => {
+  /** A backend whose process ends only when the test says so, as a real one does. */
+  function cutting() {
+    const r = setup(provider)
+    let gone!: (ended: boolean) => void
+    r.launches[0].backend.hardInterrupt = vi.fn(() => new Promise<boolean>((res) => (gone = res)))
+    r.proxy.send('Long work', [], [])
+    return { ...r, gone: (ended = true) => gone(ended) }
+  }
+  const lines = (events: Record<string, unknown>[]) =>
+    events.filter((e) => e.subtype === 'model_recovery' || e.is_error === true || /error/.test(String(e.subtype)))
+
+  it('a send while the process is ending never brings a second one up', async () => {
+    const r = cutting()
+    const done = r.proxy.hardInterrupt()
+    expect(r.proxy.send('continue', [], [])).toBe(false)
+    expect(r.proxy.writable).toBe(false)
+    r.launches[0].host.exit(0)
+    r.gone()
+    expect(await done).toBe(true)
+    r.proxy.send('and again', [], [])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.launches).toHaveLength(1)
+    expect(lines(r.events)).toEqual([])
+  })
+
+  it('failed results of the run being cut are one quiet end, during and after', async () => {
+    const r = cutting()
+    const done = r.proxy.hardInterrupt()
+    const failed = { type: 'result', subtype: 'error_during_execution', is_error: true, result: 'aborted', errors: ['x'] }
+    r.launches[0].host.event(failed) // the turn we cut
+    r.launches[0].host.event({
+      type: 'assistant',
+      message: { model: '<synthetic>', content: [{ type: 'text', text: 'API Error: aborted' }] }
+    })
+    r.launches[0].host.event(failed) // the queued message the CLI started on its way out
+    r.launches[0].host.stderr('Error: aborted')
+    r.gone()
+    await done
+    r.launches[0].host.event(failed)
+    r.launches[0].host.exit(1, 'killed')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.launches).toHaveLength(1)
+    expect(r.events).toHaveLength(1)
+    expect(r.events[0]).toMatchObject({ type: 'result', subtype: 'success', result: 'interrupted' })
+    // Neither a failure nor proof the account works.
+    expect(r.events[0].is_error).toBeUndefined()
+    expect(r.events[0].errors).toBeUndefined()
+  })
+
+  it('a cut that did not end the process leaves the session usable', async () => {
+    const r = cutting()
+    const done = r.proxy.hardInterrupt()
+    r.gone(false)
+    expect(await done).toBe(false)
+    expect(r.proxy.send('go on', [], [])).toBe(true)
+  })
+
+  it('a soft interrupt then a message: the cut turn is no failure, and a later crash still recovers', async () => {
+    const r = setup(provider)
+    r.proxy.send('First', [], [])
+    r.proxy.interrupt()
+    r.proxy.send('Second', [], [])
+    r.launches[0].host.event({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'aborted' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.launches).toHaveLength(1)
+    expect(lines(r.events)).toEqual([])
+    r.launches[0].host.exit(1, 'provider crashed')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(r.launches).toHaveLength(2)
+    expect(r.launches[1].backend.send).toHaveBeenCalledTimes(1)
+    expect(r.launches[1].backend.send).toHaveBeenCalledWith('Second', [], [])
+  })
+
+  it('a stop while a relaunch is due leaves nothing behind', async () => {
+    const r = setup(provider)
+    r.proxy.send('Work', [], [])
+    r.launches[0].host.exit(1, 'provider crashed')
+    r.proxy.kill()
+    expect(r.proxy.send('late', [], [])).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.launches).toHaveLength(1)
+  })
+})

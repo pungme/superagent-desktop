@@ -1005,8 +1005,11 @@ export interface CoveApi {
   }) => Promise<{ ok: boolean; error?: string }>
   simAttachHide: () => Promise<boolean>
   simAttachShow: () => Promise<boolean>
-  /** Interrupt even mid-tool-call (signal, not stdin). Resolves when it's stopped. */
-  agentHardInterrupt: (id: string) => Promise<boolean>
+  /**
+   * Interrupt even mid-tool-call (signal, not stdin). Resolves when it's stopped.
+   * `takingOver`: a new message follows, so one typed just before it goes along instead of being taken back.
+   */
+  agentHardInterrupt: (id: string, takingOver?: boolean) => Promise<boolean>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).
@@ -2511,7 +2514,7 @@ const cove: CoveApi = {
   simAttachMove: (rect) => ipcRenderer.invoke('sim:attach-move', rect),
   simAttachHide: () => ipcRenderer.invoke('sim:attach-hide'),
   simAttachShow: () => ipcRenderer.invoke('sim:attach-show'),
-  agentHardInterrupt: (id) => ipcRenderer.invoke('agent:hard-interrupt', id),
+  agentHardInterrupt: (id, takingOver) => ipcRenderer.invoke('agent:hard-interrupt', id, takingOver),
   onBrowserActivity: (cb) => subscribe('browser:activity', (id) => cb(id as string)),
   onBrowserRequestOpen: (cb) => subscribe('browser:request-open', (id) => cb(id as string)),
   browserShowEmpty: (id) => ipcRenderer.send('browser:show-empty', id),

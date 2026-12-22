@@ -20,3 +20,12 @@ export function shouldAutoInterrupt(o: {
 
 /** Whether the step the message waits for is allowed to be cut: a Main's step, never a permission wait. */
 export const mayCutStep = (name: string): boolean => !/AskUserQuestion|ExitPlanMode|permission/i.test(name)
+
+/**
+ * Whether what just arrived is from the run this window cut (`cutId`): the CLI ends the cut turn with
+ * one failed result and any message queued in it with a second, and only the first was expected. The
+ * second read as an error of ours: "Send continue to retry", or a silent "continue" to the dying run,
+ * which brought it back beside the new one (2026-12-22). `currentId` is null until the next run is up.
+ */
+export const fromCutRun = (cutId: string | null, currentId: string | null): boolean =>
+  cutId !== null && (currentId === null || currentId === cutId)
