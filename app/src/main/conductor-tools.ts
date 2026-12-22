@@ -1,4 +1,5 @@
 import { pendingFromEvents } from './pending-person-messages'
+import { apiReachable } from './net-probe'
 import { defaultBranch, failedLog, forgetPr, ghReady, prFacts, registerFixerFromBrief } from './pr-autofix'
 import { MAX_PR_WATCHES, refuseWatch } from '../shared/pr-autofix'
 import { randomUUID } from 'node:crypto'
@@ -2570,19 +2571,6 @@ export function watchesFor(workspaceId: string): { id: string; label: string; th
 }
 let stall: StallWatcher | null = null
 let persist: Persister | null = null
-
-/** Whether the API host resolves now (a DNS lookup, 3 s): the Mac is online. */
-async function apiReachable(): Promise<boolean> {
-  if (process.env.COVE_E2E_OFFLINE === '1') return false
-  const { lookup } = await import('node:dns/promises')
-  return await Promise.race([
-    lookup('api.anthropic.com').then(
-      () => true,
-      () => false
-    ),
-    new Promise<boolean>((r) => setTimeout(() => r(false), 3_000).unref?.())
-  ])
-}
 
 /**
  * The Mac woke (powerMonitor 'resume', wired in index.ts): the watcher looks at everything now

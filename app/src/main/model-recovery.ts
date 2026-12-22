@@ -5,8 +5,36 @@ import type {
   SessionContext,
   SessionHost
 } from './agent-backend'
-import { friendlyFailure } from '../shared/network-failure'
+import {
+  backOnlineLine,
+  friendlyFailure,
+  isNetworkFailure,
+  offlineLine
+} from '../shared/network-failure'
 import { isModelFailure } from '../shared/model-failure'
+import { apiReachable } from './net-probe'
+
+let probe: () => Promise<boolean> = apiReachable
+/** Tests replace the reachability check. */
+export function setReachabilityProbe(fn: () => Promise<boolean>): void {
+  probe = fn
+}
+
+/** Seconds between reachability checks while offline: 2, 4, 8, 16, then every 30. */
+export function offlineProbeMs(checks: number): number {
+  return Math.min(30_000, 2000 * 2 ** Math.min(Math.max(0, checks), 4))
+}
+
+/** The text of an assistant event when all it says is the CLI's network error line. */
+function networkLine(event: Record<string, unknown>): string | null {
+  if (event.type !== 'assistant') return null
+  const content = (event.message as { content?: { type?: string; text?: string }[] } | undefined)
+    ?.content
+  if (!Array.isArray(content) || content.length === 0) return null
+  if (!content.every((part) => part.type === 'text')) return null
+  const text = content.map((part) => part.text ?? '').join('')
+  return isNetworkFailure(text) ? text : null
+}
 
 export type SessionStarter = (
   opts: AgentStartOptions,
@@ -34,6 +62,46 @@ export function startWithModelRecovery(
   let producedOutput = false
   let hasReply = false
   let pending: { text: string; images: AgentImage[]; paths: string[] }[] = []
+  // While the API is unreachable: one notice, rewritten in place with the count, and no relaunch
+  // until a cheap DNS check says the network is back (2026-12-22, ~30 identical error bubbles).
+  let offlineSince = 0
+  let offlineTries = 0
+  let offlineChecks = 0
+  let offlineNotice = ''
+  /** The CLI's "API Error: Can't reach…" line of the try in flight, held until its result. */
+  let held: Record<string, unknown> | undefined
+  const flushHeld = (): void => {
+    const h = held
+    held = undefined
+    if (h) host.event(h)
+  }
+  const sayOffline = (): void => {
+    const first = !offlineNotice
+    if (first) offlineNotice = `offline-${Date.now()}`
+    host.event({
+      type: 'system',
+      subtype: 'model_recovery',
+      offline: true,
+      noticeId: offlineNotice,
+      update: !first,
+      message: offlineLine(offlineTries)
+    })
+  }
+  const backOnline = (): void => {
+    if (!offlineSince) return
+    host.event({
+      type: 'system',
+      subtype: 'model_recovery',
+      offline: false,
+      noticeId: offlineNotice,
+      update: true,
+      message: backOnlineLine(offlineTries, Date.now() - offlineSince)
+    })
+    offlineSince = 0
+    offlineTries = 0
+    offlineChecks = 0
+    offlineNotice = ''
+  }
   const proxy: AgentBackend = {
     get pid() {
       return backend?.pid
@@ -67,6 +135,8 @@ export function startWithModelRecovery(
         retryTimer = undefined
         host.event({ type: 'result', subtype: 'success', is_error: false, result: 'interrupted' })
       }
+      offlineSince = 0
+      offlineNotice = ''
       backend?.interrupt()
     },
     async hardInterrupt() {
@@ -77,6 +147,8 @@ export function startWithModelRecovery(
         retryTimer = undefined
         host.event({ type: 'result', subtype: 'success', is_error: false, result: 'interrupted' })
       }
+      offlineSince = 0
+      offlineNotice = ''
       return backend ? backend.hardInterrupt() : true
     },
     kill() {
@@ -93,8 +165,47 @@ export function startWithModelRecovery(
       return backend?.setModel?.(model) ?? false
     }
   }
-  const recover = (reason: unknown): boolean => {
+  const relaunch = (): void => {
+    if (!stopped)
+      launch({ ...opts, resumeSessionId: resume, ...(repairModel ? { model: 'default' } : {}) })
+  }
+  /** Look at the network every few seconds; relaunch the CLI only once it answers. */
+  const waitForNetwork = (): void => {
+    retryTimer = setTimeout(() => {
+      const gen = generation
+      void probe()
+        .catch(() => false)
+        .then((up) => {
+          if (stopped || interrupted || gen !== generation || !retryTimer) return
+          retryTimer = undefined
+          if (up) return relaunch()
+          offlineChecks++
+          waitForNetwork()
+        })
+    }, offlineProbeMs(offlineChecks))
+  }
+  const recover = (reason: unknown, networkHint = false): boolean => {
     if (stopped || interrupted || limitSeen || isUsageStop(reason)) return false
+    if (networkHint || (typeof reason === 'string' && isNetworkFailure(reason))) {
+      generation++
+      const old = backend
+      backend = undefined
+      old?.kill()
+      offlineTries++
+      offlineSince ||= Date.now()
+      sayOffline()
+      if (producedOutput && resume && pending.length)
+        pending = [
+          {
+            text: 'Continue the pending user request from where you stopped. Do not repeat completed actions.',
+            images: [],
+            paths: []
+          }
+        ]
+      if (retryTimer) clearTimeout(retryTimer)
+      waitForNetwork()
+      return true
+    }
     const badModel = isModelFailure(reason)
     repairModel ||= badModel
     const delay =
@@ -160,11 +271,18 @@ export function startWithModelRecovery(
           const reason = [event.result, ...(Array.isArray(event.errors) ? event.errors : [])]
             .filter((r) => typeof r === 'string')
             .join('; ')
+          // The CLI's network error line: held, and dropped when the try is retried.
+          if (networkLine(event) !== null) {
+            held = event
+            return
+          }
           if (event.type === 'assistant') {
             const content = (
               event.message as { content?: { type?: string; text?: string }[] } | undefined
             )?.content
-            hasReply ||= Array.isArray(content) && content.some((part) => part.type === 'text' && !!part.text?.trim())
+            hasReply ||=
+              Array.isArray(content) &&
+              content.some((part) => part.type === 'text' && !!part.text?.trim())
           }
           if (event.type === 'stream_event') {
             const delta = (event.event as { delta?: { text?: string } } | undefined)?.delta
@@ -179,17 +297,27 @@ export function startWithModelRecovery(
             !hasReply &&
             !(typeof event.result === 'string' && event.result.trim()) &&
             !compact
+          const network = !!held || isNetworkFailure(reason)
           if (
             (failed || empty) &&
-            recover(empty ? 'The provider ended the turn without a reply.' : reason)
-          )
+            recover(
+              empty && !network ? 'The provider ended the turn without a reply.' : reason,
+              network
+            )
+          ) {
+            held = undefined
             return
+          }
+          flushHeld()
           if (
             event.type === 'assistant' ||
             event.type === 'stream_event' ||
             (event.type === 'system' && event.subtype === 'compact_boundary')
-          )
+          ) {
             producedOutput = true
+            backOnline()
+          }
+          if (event.type === 'result' && !failed) backOnline()
           if (event.type === 'result') {
             pending = []
             producedOutput = false
@@ -205,11 +333,15 @@ export function startWithModelRecovery(
         },
         exit(code, reason) {
           if (!live()) return
+          const network = !!held
           if (
             (code !== 0 || pending.length > 0) &&
-            recover(reason ?? 'Provider disconnected before a reply')
-          )
+            recover(reason ?? 'Provider disconnected before a reply', network)
+          ) {
+            held = undefined
             return
+          }
+          flushHeld()
           stopped = true
           host.exit(code, reason)
         },

@@ -1,4 +1,9 @@
-import { friendlyFailure, NO_INTERNET_NOTE } from '../../../shared/network-failure'
+import {
+  foldOfflineRuns,
+  friendlyFailure,
+  NO_INTERNET_NOTE,
+  OFFLINE_PREFIX
+} from '../../../shared/network-failure'
 import { mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
@@ -428,6 +433,15 @@ function protocolItems(items: Item[]): Item[] {
     flushAsk()
   }
   return changed ? out : items
+}
+
+/** Runs of "can't reach the API server" bubbles (one per retry in older chats) as one line. */
+function offlineItems(items: Item[]): Item[] {
+  return foldOfflineRuns(
+    items,
+    (it) => (it.kind === 'msg' && it.msg.role === 'assistant' ? it.msg.text : null),
+    (it, line) => (it.kind === 'msg' ? { ...it, msg: { ...it.msg, text: line, system: true } } : it)
+  )
 }
 
 /** Superagent's notices as one human line each, quiet check-ins folded (shared/quiet-turns.ts). */
@@ -4875,10 +4889,27 @@ export const EasyChat = memo(function EasyChat({
       }
 
       if (type === 'system' && event.subtype === 'model_recovery') {
-        setItems((prev) => [...prev, { kind: 'msg', msg: {
-          id: `sys-model-recovery-${Date.now()}`, at: Date.now(), role: 'assistant',
-          text: String(event.message), system: true
-        } }])
+        // While offline main sends the same notice again with the count: rewrite that one bubble.
+        const noticeId = typeof event.noticeId === 'string' ? event.noticeId : ''
+        const id = noticeId ? `sys-model-recovery-${noticeId}` : `sys-model-recovery-${Date.now()}`
+        const text = String(event.message)
+        const offline = typeof event.offline === 'boolean' ? event.offline : null
+        setItems((prev) => {
+          const waiting = (it: Item): boolean =>
+            it.kind === 'msg' && !!it.msg.system && it.msg.text.startsWith(OFFLINE_PREFIX)
+          let at = noticeId ? prev.findIndex((it) => it.kind === 'msg' && it.msg.id === id) : -1
+          // A restarted session starts a new notice: take over the line still waiting, never a second one.
+          if (at < 0 && offline !== null) at = prev.findLastIndex(waiting)
+          if (at < 0) {
+            if (offline === false) return prev
+            return [...prev, { kind: 'msg', msg: { id, at: Date.now(), role: 'assistant', text, system: true } }]
+          }
+          const next = prev.map((it, i) =>
+            i === at && it.kind === 'msg' ? { ...it, msg: { ...it.msg, id, text } } : it
+          )
+          // Back online: no other line may still say it waits.
+          return offline === false ? next.filter((it, i) => i === at || !waiting(it)) : next
+        })
         return
       }
 
@@ -7181,7 +7212,7 @@ export const EasyChat = memo(function EasyChat({
   // every keystroke/timer render of the surrounding component.
   const shownItems = tail && items.length === 0 ? tail : items
   // Superagent's notices read as one human line; quiet check-ins fold into it.
-  const rows = useMemo(() => toRows(quietItems(protocolItems(shownItems))), [shownItems])
+  const rows = useMemo(() => toRows(quietItems(offlineItems(protocolItems(shownItems)))), [shownItems])
 
   // --- Transcript virtualization -------------------------------------------
   // A long session is thousands of rows; drawing them all left ~3300 DOM nodes

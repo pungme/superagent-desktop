@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { startWithModelRecovery, type SessionStarter } from './model-recovery'
+import { setReachabilityProbe, startWithModelRecovery, type SessionStarter } from './model-recovery'
+import { apiReachable } from './net-probe'
 import type { AgentBackend, AgentStartOptions, SessionHost } from './agent-backend'
 import { TranscriptProjector } from './transcript'
 
@@ -124,11 +125,11 @@ it('does not recover after the person stops the chat', async () => {
   expect(r.launches).toHaveLength(1)
 })
 
-it('retries network/provider errors at a capped delay, but leaves real token limits to quota routing', async () => {
+it('retries provider errors at a capped delay, but leaves real token limits to quota routing', async () => {
   const r = setup('codex')
   r.proxy.send('Keep this request', [], [])
   for (let attempt = 0; attempt < 8; attempt++) {
-    r.launches.at(-1)!.host.event({ ...fail, result: 'ECONNRESET' })
+    r.launches.at(-1)!.host.event({ ...fail, result: 'Overloaded: the provider returned 529' })
     const delay = Math.min(30_000, 1000 * 2 ** attempt)
     await vi.advanceTimersByTimeAsync(delay - 1)
     expect(r.launches).toHaveLength(attempt + 1)
@@ -174,4 +175,129 @@ it('keeps an empty successful result pending until the provider actually replies
     result: 'Here is the answer.'
   })
   expect(r.events.filter((e) => e.type === 'result')).toHaveLength(1)
+})
+
+describe('offline: one line, no relaunch until the network answers', () => {
+  const ERR = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"
+  const errLine = { type: 'assistant', message: { content: [{ type: 'text', text: ERR }] } }
+  const errResult = { type: 'result', subtype: 'success', is_error: true, result: ERR }
+  let online = false
+  let probes = 0
+  beforeEach(() => {
+    online = false
+    probes = 0
+    setReachabilityProbe(async () => {
+      probes++
+      return online
+    })
+  })
+  afterEach(() => setReachabilityProbe(apiReachable))
+  const notices = (events: Record<string, unknown>[]): Record<string, unknown>[] =>
+    events.filter((e) => e.subtype === 'model_recovery')
+  const errorBubbles = (events: Record<string, unknown>[]): Record<string, unknown>[] =>
+    events.filter((e) => e.type === 'assistant' && JSON.stringify(e).includes('ENOTFOUND'))
+
+  it('a 20 minute outage leaves no error bubbles, one notice id, and resumes once when back', async () => {
+    const r = setup('claude')
+    r.proxy.send('Fix the header', [], [])
+    r.launches[0].host.event({
+      type: 'assistant',
+      message: { content: [{ type: 'tool_use', name: 'Bash' }] }
+    })
+    r.launches[0].host.event(errLine)
+    r.launches[0].host.event(errResult)
+    await vi.advanceTimersByTimeAsync(20 * 60_000)
+    // Only reachability checks ran while offline: no CLI was relaunched.
+    expect(r.launches).toHaveLength(1)
+    expect(probes).toBeGreaterThan(30)
+    expect(errorBubbles(r.events)).toHaveLength(0)
+    const ids = new Set(notices(r.events).map((e) => e.noticeId))
+    expect(ids.size).toBe(1)
+    expect(notices(r.events)[0]).toMatchObject({ update: false, offline: true })
+    expect(String(notices(r.events)[0].message)).toMatch(/^Offline: waiting for the network/)
+    expect(r.events.filter((e) => e.type === 'result')).toHaveLength(0)
+
+    online = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(r.launches).toHaveLength(2)
+    expect(r.launches[1].opts.resumeSessionId).toBe('original')
+    expect(r.launches[1].backend.send).toHaveBeenCalledTimes(1)
+    expect(r.launches[1].backend.send).toHaveBeenCalledWith(
+      expect.stringContaining('from where you stopped'),
+      [],
+      []
+    )
+    r.launches[1].host.event({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: 'Header fixed.' }] }
+    })
+    r.launches[1].host.event({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'Header fixed.'
+    })
+    const last = notices(r.events).at(-1)!
+    expect(last).toMatchObject({ update: true, offline: false, noticeId: [...ids][0] })
+    expect(String(last.message)).toMatch(/Back online, carrying on/)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(r.launches).toHaveLength(2)
+  })
+
+  it('a relaunch that fails again while DNS answers only recounts the same notice', async () => {
+    const r = setup('codex')
+    r.proxy.send('request', [], [])
+    for (let i = 0; i < 5; i++) {
+      r.launches.at(-1)!.host.event(errLine)
+      r.launches.at(-1)!.host.event(errResult)
+      online = true
+      await vi.advanceTimersByTimeAsync(30_000)
+    }
+    expect(r.launches).toHaveLength(6)
+    expect(errorBubbles(r.events)).toHaveLength(0)
+    const n = notices(r.events)
+    expect(new Set(n.map((e) => e.noticeId)).size).toBe(1)
+    expect(n.at(-1)!.message).toMatch(/\(5 tries\)/)
+  })
+
+  it('the person stopping it ends the wait: no relaunch after', async () => {
+    const r = setup('claude')
+    r.proxy.send('request', [], [])
+    r.launches[0].host.event(errLine)
+    r.launches[0].host.event(errResult)
+    r.proxy.interrupt()
+    online = true
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(r.launches).toHaveLength(1)
+    expect(r.events.filter((e) => e.type === 'result')).toHaveLength(1)
+  })
+
+  it('a message typed while offline waits and goes once with the resume', async () => {
+    const r = setup('claude')
+    r.proxy.send('first', [], [])
+    r.launches[0].host.event(errLine)
+    r.launches[0].host.event(errResult)
+    r.proxy.send('continue', [], [])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(r.launches).toHaveLength(1)
+    online = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(r.launches).toHaveLength(2)
+    expect(r.launches[1].backend.send).toHaveBeenNthCalledWith(1, 'first', [], [])
+    expect(r.launches[1].backend.send).toHaveBeenNthCalledWith(2, 'continue', [], [])
+  })
+
+  it('the phone gets the first offline line and the back-online line, not every recount', () => {
+    const p = new TranscriptProjector()
+    const base = { type: 'system', subtype: 'model_recovery', offline: true, noticeId: 'n' }
+    expect(p.project({ ...base, update: false, message: 'Offline: waiting' }).persist).toHaveLength(
+      1
+    )
+    expect(
+      p.project({ ...base, update: true, message: 'Offline: waiting (3 tries)' }).persist
+    ).toHaveLength(0)
+    expect(
+      p.project({ ...base, offline: false, update: true, message: 'Back online' }).persist
+    ).toHaveLength(1)
+  })
 })

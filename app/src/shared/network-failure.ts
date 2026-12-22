@@ -42,3 +42,81 @@ export function friendlyFailure(text: string | null | undefined): string | null 
     return SIGN_IN_TROUBLE_NOTE
   return null
 }
+
+/**
+ * The one line a chat shows while the API cannot be reached (2026-12-22: supercut's Conductor and
+ * #588 filled with ~30 identical "API Error: Can't reach the API server … (ENOTFOUND)" bubbles,
+ * one per automatic retry). `tries` counts the failed tries so far.
+ */
+export const OFFLINE_PREFIX = 'Offline: waiting for the network'
+export function offlineLine(tries: number): string {
+  return tries > 1
+    ? `${OFFLINE_PREFIX}… (${tries} tries). I'll carry on by myself once it's back.`
+    : `${OFFLINE_PREFIX}… I'll carry on by myself once it's back.`
+}
+
+/** The line once the network is back: the same bubble, rewritten (never a second one). */
+export function backOnlineLine(tries: number, ms: number): string {
+  const min = Math.round(ms / 60_000)
+  const took = min >= 1 ? ` for ${min} min` : ''
+  return `Was offline${took} (${tries} ${tries === 1 ? 'try' : 'tries'}). Back online, carrying on.`
+}
+
+/** A bubble that only says the API was unreachable: the CLI's error line or one of our offline notes. */
+export function isOfflineBubble(text: string | null | undefined): boolean {
+  const t = (text ?? '').trim()
+  if (!t) return false
+  if (t.startsWith(OFFLINE_PREFIX)) return true
+  if (t.startsWith(NO_INTERNET_NOTE) && t.length < 400) return true
+  return isNetworkFailure(t)
+}
+
+/**
+ * Fold the offline bubbles of a transcript into one line (older chats kept one per retry, and an
+ * append-only log keeps both our waiting line and the back-online line):
+ * - a run followed by the back-online line goes: that line already says what happened;
+ * - a run of 2+, or our waiting line with more after it, becomes one line with the count;
+ * - a lone CLI error line stays as it is.
+ * Generic over the item shape so the renderer and the phone share it.
+ */
+export function foldOfflineRuns<T>(
+  items: T[],
+  textOf: (item: T) => string | null,
+  rewrite: (first: T, line: string) => T
+): T[] {
+  let out: T[] | null = null
+  let i = 0
+  while (i < items.length) {
+    const t = textOf(items[i])
+    if (t === null || !isOfflineBubble(t)) {
+      out?.push(items[i])
+      i++
+      continue
+    }
+    let j = i + 1
+    while (j < items.length) {
+      const u = textOf(items[j])
+      if (u === null || !isOfflineBubble(u)) break
+      j++
+    }
+    const run = items.slice(i, j).map((it) => (textOf(it) ?? '').trim())
+    const waiting = run.some((r) => r.startsWith(OFFLINE_PREFIX))
+    const after = j < items.length ? (textOf(items[j]) ?? '').trim() : null
+    if (after !== null && after.startsWith('Was offline') && after.includes('Back online')) {
+      out ??= items.slice(0, i)
+    } else if (run.length >= 2 || (waiting && j < items.length)) {
+      out ??= items.slice(0, i)
+      const n = Math.max(1, run.filter((r) => isNetworkFailure(r)).length)
+      // A run with more after it is over: say what happened, not that it still waits.
+      const line =
+        j < items.length
+          ? `Was offline: ${n} ${n === 1 ? 'try' : 'tries'} could not reach the API server.`
+          : offlineLine(n)
+      out.push(rewrite(items[i], line))
+    } else {
+      out?.push(items[i])
+    }
+    i = j
+  }
+  return out ?? items
+}

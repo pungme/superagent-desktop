@@ -40,8 +40,11 @@ export class TranscriptProjector {
 
   project(raw: Record<string, unknown>): Projection {
     const type = raw.type as string
-    if (type === 'system' && raw.subtype === 'model_recovery' && typeof raw.message === 'string')
+    if (type === 'system' && raw.subtype === 'model_recovery' && typeof raw.message === 'string') {
+      // Offline: the phone gets the first line and the back-online line, not every recount.
+      if (raw.offline === true && raw.update === true) return NO_OUTPUT
       return { persist: [{ kind: 'notice', text: raw.message }] }
+    }
     if (type === 'system' && raw.subtype === 'init') {
       const sid = raw.session_id as string | undefined
       if (!sid) return NO_OUTPUT
@@ -107,7 +110,12 @@ export class TranscriptProjector {
           // reason before the terminal event, otherwise it only sees the spinner
           // stop. This is a notice, never an assistant answer to the user's ask.
           ...(raw.is_error === true && typeof raw.result === 'string' && raw.result.trim()
-            ? [{ kind: 'notice' as const, text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation. Check the error and retry.` }]
+            ? [
+                {
+                  kind: 'notice' as const,
+                  text: `⚠ ${friendlyFailure(raw.result) ?? raw.result} Your message is still in this conversation. Check the error and retry.`
+                }
+              ]
             : []),
           {
             kind: 'turn_end',
@@ -148,7 +156,9 @@ export class TranscriptProjector {
         if (!text.trim() || this.emitted.has(key)) return
         this.emitted.add(key)
         out.push(
-          isApiError ? { kind: 'notice', text: friendlyFailure(text) ?? text } : { kind: 'assistant', id: `${msgId}-${i}`, text }
+          isApiError
+            ? { kind: 'notice', text: friendlyFailure(text) ?? text }
+            : { kind: 'assistant', id: `${msgId}-${i}`, text }
         )
       } else if (block.type === 'thinking') {
         const text = typeof block.thinking === 'string' ? block.thinking : ''
@@ -284,7 +294,8 @@ export function conductorRoute(
   name: string,
   input: unknown
 ): { ticket?: number; chatId?: string; title?: string } | undefined {
-  if (!/^mcp__[a-z0-9-]+__conductor_(send_to|spawn|merge|close)_session$/i.test(name)) return undefined
+  if (!/^mcp__[a-z0-9-]+__conductor_(send_to|spawn|merge|close)_session$/i.test(name))
+    return undefined
   if (!input || typeof input !== 'object') return undefined
   const o = input as Record<string, unknown>
   const route: { ticket?: number; chatId?: string; title?: string } = {}
