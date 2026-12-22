@@ -6,6 +6,8 @@ import { tmpdir } from 'os'
 import { PassThrough } from 'node:stream'
 import { EventEmitter } from 'node:events'
 import { join } from 'path'
+import { createServer } from 'http'
+import type { AddressInfo } from 'net'
 
 // The real Brave these tests start runs headless: no window on the user's screen.
 process.env.COVE_E2E_QUIET ??= '1'
@@ -31,6 +33,9 @@ import {
   resetBrowserPicksOnce,
   installedBrowsers,
   ensureRunning,
+  endSignIn,
+  setHandOverAsk,
+  showBrowserWindow,
   externalPage,
   adoptTab,
   externalTabs,
@@ -302,6 +307,78 @@ describe.skipIf(!haveBrave)('driving a real Brave', () => {
       const again = await externalPage('ws1::chat1', 'brave')
       expect(again.targetId).not.toBe(fresh.targetId)
     } finally {
+      await stopBrowser('brave')
+    }
+  }, 60_000)
+
+  it('opens every window and tab of an agent behind, never to the front', async () => {
+    const sent: { method: string; params?: Record<string, unknown> }[] = []
+    const send = BrowserConnection.prototype.send
+    const spy = vi.spyOn(BrowserConnection.prototype, 'send').mockImplementation(function (
+      this: BrowserConnection,
+      ...a: Parameters<typeof send>
+    ) {
+      sent.push({ method: a[0], params: a[1] })
+      return send.apply(this, a) as never
+    })
+    try {
+      const conn = await ensureRunning('brave')
+      expect(conn.proc.spawnargs).toContain('--no-startup-window')
+      const page = await externalPage('ws1::behind', 'brave')
+      const second = await openExternalTab('ws1::behind', 'brave', 'data:text/html,<h1>two</h1>')
+      expect(second.targetId).not.toBe(page.targetId)
+      const made = sent.filter((c) => c.method === 'Target.createTarget').map((c) => c.params)
+      expect(made).toEqual([
+        { url: 'about:blank', background: true, newWindow: true },
+        { url: 'about:blank', background: true }
+      ])
+      expect(sent.some((c) => /bringToFront|activateTarget/.test(c.method))).toBe(false)
+      // Still a page that draws, behind or not.
+      const frames = await second.executeJavaScript(
+        'new Promise((r) => { let n = 0; const f = () => { n++; requestAnimationFrame(f) }; f(); setTimeout(() => r(n), 500) })'
+      )
+      expect(frames).toBeGreaterThan(5)
+      const shot = await second.sendCommand<{ data: string }>('Page.captureScreenshot', {
+        format: 'png'
+      })
+      expect(Buffer.from(shot.data, 'base64').length).toBeGreaterThan(500)
+    } finally {
+      spy.mockRestore()
+      await stopBrowser('brave')
+    }
+  }, 60_000)
+
+  it('asks before it opens the browser for a check only a person can pass', async () => {
+    const asked: { what: string; signal: AbortSignal }[] = []
+    setHandOverAsk((_pane, _name, what, signal) => {
+      asked.push({ what, signal })
+      return new Promise((r) => signal.addEventListener('abort', r))
+    })
+    const site = createServer((_q, r) => {
+      r.writeHead(200, { 'content-type': 'text/html' })
+      r.end('<title>Just a moment...</title>')
+    })
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', () => r()))
+    try {
+      const conn = await ensureRunning('brave')
+      const page = await externalPage('ws1::check', 'brave')
+      await page.loadURL(`http://127.0.0.1:${(site.address() as AddressInfo).port}/?__cf_chl_tk=1`)
+      await expect.poll(() => asked.length, { timeout: 15_000 }).toBe(1)
+      expect(asked[0].what).toContain('127.0.0.1')
+      // Nothing opened or closed until they press the card's button.
+      await new Promise((r) => setTimeout(r, 1500))
+      expect(conn.closed).toBe(false)
+      await showBrowserWindow('brave', 'ws1::check')
+      await expect.poll(() => conn.closed, { timeout: 10_000 }).toBe(true)
+      await new Promise((r) => setTimeout(r, 1500))
+      expect(asked[0].signal.aborted).toBe(false)
+      // Through with it: the card goes away by itself.
+      endSignIn('brave')
+      await expect.poll(() => asked[0].signal.aborted, { timeout: 10_000 }).toBe(true)
+    } finally {
+      setHandOverAsk(null)
+      site.close()
+      endSignIn('brave')
       await stopBrowser('brave')
     }
   }, 60_000)

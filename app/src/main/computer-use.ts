@@ -1418,7 +1418,33 @@ async function actBehind(owner: string, target: BehindApp, args: string[]): Prom
  */
 export async function giveBack(before: AppRef | null, target: AppRef): Promise<string> {
   const now = await frontApp()
-  if (!before || !now || now.id !== target.id || before.id === target.id) return ''
+  if (!before || before.id === target.id) return ''
+  if (now?.id !== target.id) {
+    void giveBackLater(before, target)
+    return ''
+  }
+  return putBack(before, target)
+}
+
+/** Some come forward only a moment after the press. How long that is watched for. */
+const LATE_MS = 1500
+/**
+ * Seen only while the pointer has not moved: someone who clicks into that app is going there
+ * themselves, and pulling them out of it would be the very thing this is against.
+ */
+async function giveBackLater(before: AppRef, target: AppRef): Promise<void> {
+  const at = pointerNow()
+  const until = Date.now() + LATE_MS
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 150))
+    if (pointerMoved(at ?? undefined, pointerNow())) return
+    const now = await frontApp()
+    if (now && now.id !== target.id && now.id !== before.id) return
+    if (now?.id === target.id) return void (await putBack(before, target))
+  }
+}
+
+async function putBack(before: AppRef, target: AppRef): Promise<string> {
   if (before.id.startsWith('name:')) return ''
   const open = await runningApp(before.id).catch(() => ({ name: before.name }) as Running)
   if (!open) return ''

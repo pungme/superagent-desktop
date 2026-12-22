@@ -24,6 +24,9 @@ let afterType: (() => void) | null = null
 // What the front window's controls are said to be.
 let controls: Record<string, unknown>[] = []
 let front = 'com.apple.finder'
+// Apps `open` was asked to bring forward, and whether apps are said to be running.
+const opened: string[] = []
+let runs = false
 // Whose window is under the point the mouse is sent to, when it is not the app in front.
 let under: { id: string; name: string } | null = null
 // Where the pointer is.
@@ -36,19 +39,24 @@ vi.mock('node:child_process', () => ({
     done: (e: Error | null, out: string) => void
   ) => {
     if (args[0] === 'type') typed.push(args[1])
+    if (args[0] === '-b') opened.push(args[1])
     if (/^ax(press|set|menu)$/.test(args[0])) byName.push(args)
     if (args[0] === 'type') afterType?.()
     done(
       null,
       args[0] === 'front'
         ? 'ASN:0x0-0x1001:'
-        : args[0] === 'at'
-          ? JSON.stringify(under ? { name: under.name, bundle: under.id } : {})
-          : args[0] === 'ax'
-            ? JSON.stringify({ app: 'TextEdit', window: 'Untitled', elements: controls })
-            : args[0] === 'info'
-              ? `"Front" ASN:0x0-0x1001: \n    bundleID="${front}"`
-              : '{"ok":true}'
+        : args[0] === 'find' && runs
+          ? 'ASN:0x0-0x1001-"Notes":'
+          : args[0] === 'info' && args.length === 2 && runs
+            ? '"Notes" ASN:0x0-0x1001:\n bundle path="/Applications/Notes.app"\n pid = 7 type="Foreground"'
+            : args[0] === 'at'
+              ? JSON.stringify(under ? { name: under.name, bundle: under.id } : {})
+              : args[0] === 'ax'
+                ? JSON.stringify({ app: 'TextEdit', window: 'Untitled', elements: controls })
+                : args[0] === 'info'
+                  ? `"Front" ASN:0x0-0x1001: \n    bundleID="${front}"`
+                  : '{"ok":true}'
     )
   }
 }))
@@ -330,6 +338,32 @@ describe('a takeover also stops press, fill and menu steps, and a batch of them'
   })
 })
 
+describe('an app worked in from behind that comes to the front by itself', () => {
+  const notes = { id: 'com.apple.Notes', name: 'Notes' }
+  const figma = { id: 'com.figma.Desktop', name: 'Figma' }
+  const late = async (moveTo: { x: number; y: number }): Promise<string[]> => {
+    const { giveBack } = await import('./computer-use')
+    opened.length = 0
+    runs = true
+    front = notes.id
+    pointer = { x: 5, y: 5 }
+    expect(await giveBack(notes, figma)).toBe('')
+    await new Promise((r) => setTimeout(r, 200))
+    pointer = moveTo
+    front = figma.id
+    await new Promise((r) => setTimeout(r, 400))
+    front = 'com.apple.finder'
+    runs = false
+    return [...opened]
+  }
+  it('is sent back even when it comes a moment later', async () => {
+    expect(await late({ x: 5, y: 5 })).toEqual([notes.id])
+  })
+  it('stays when the person moved the mouse to go there', async () => {
+    expect(await late({ x: 500, y: 300 })).toEqual([])
+  })
+})
+
 describe('what the mouse would land on', () => {
   const shotFor = async (owner: string): Promise<void> => {
     // A click needs a screenshot to point on; borrow the mapping through a move
@@ -352,7 +386,9 @@ describe('what the mouse would land on', () => {
     stopComputerUse()
     front = 'dev.superagent.app'
     // No window to ask (a test run has none): the guard fails closed.
-    await expect(act('s', { type: 'key', keys: 'return' })).rejects.toThrow(/main window is not showing/)
+    await expect(act('s', { type: 'key', keys: 'return' })).rejects.toThrow(
+      /main window is not showing/
+    )
     // Superagent is an app like any other: asked about once per conversation.
     expect(await appsToAsk('s', { type: 'key', keys: 'return' })).toHaveLength(1)
 

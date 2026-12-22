@@ -138,8 +138,12 @@ const deps: DictateDeps = {
     })
     return a?.text ?? null
   },
-  async insert(text, pid) {
-    const args = ['insert', ...(pid ? ['--pid', String(pid)] : [])]
+  async insert(text, pid, field) {
+    const args = [
+      'insert',
+      ...(pid ? ['--pid', String(pid)] : []),
+      ...(field ? ['--field', field] : [])
+    ]
     const r = await run(args, text, 4000)
     if (!r) return { ok: false, why: 'helper missing' }
     return { ok: r.ok === true, why: typeof r.why === 'string' ? r.why : undefined }

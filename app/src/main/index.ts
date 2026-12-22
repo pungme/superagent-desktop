@@ -1,4 +1,6 @@
 // Before everything: what the released app will not be started with.
+import { setHandOverAsk } from './external-browser'
+import { requestApprovalOutcome } from './hooks'
 import { restoreKeyboard } from './keyboard-owner'
 import { registerTerminalIpc } from './terminal'
 import { setSelfWindow } from './self-guard'
@@ -782,6 +784,19 @@ app.whenReady().then(async () => {
     window: () => (appWindow && !appWindow.isDestroyed() ? appWindow : null),
     create: () => void createWindow(),
     wanted: allowUserFocus
+  })
+  setHandOverAsk((pane, browser, what, signal) => {
+    const [ws, chat] = pane.split('::')
+    return requestApprovalOutcome(
+      ws,
+      chat ?? pane,
+      browser,
+      what,
+      'handoff',
+      undefined,
+      false,
+      signal
+    )
   })
   registerComputerUseIpc()
   setComputerUseProbe(computerUseEnabled)

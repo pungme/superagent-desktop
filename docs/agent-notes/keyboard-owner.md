@@ -15,7 +15,15 @@
 - A new view that can hold the keyboard needs `watchPlace` (offscreen panes were missed before).
 - Agent tools that click, type, load or switch tabs wait up to 15 s while the person types in that same chat's browser,
   then fail with `PERSON_TYPING`. `browser_ask_user` no longer raises Brave / Chrome; its card has the Open button.
+- Brave / Chrome / Edge (`external-browser.ts`): started with `--no-startup-window`, every agent tab made by `openBehind`
+  (`background: true`). Only `showBrowserWindow` raises it, on the person's click. A Google or Cloudflare refusal in an
+  agent's tab no longer opens the sign-in window by itself: `handOver` shows the "agent needs you" card, its Open button does.
+- Computer use from behind: `giveBack` keeps watching 1.5 s for an app that comes forward late, unless the pointer moved.
+- Dictate anywhere types only into the field it started in (`focusctx insert --field`).
+- `returnFocusToUser` (browser.ts) never fires on macOS 27: `lsappinfo` prints `bundleID="…"`, its pattern wants
+  `"CFBundleIdentifier"="…"`. Do not just fix the pattern: it cannot tell a person's click on our window from a theft, and
+  would throw them out of Superagent while an agent browses.
 - Page side: after an `await`, use `refocus(el)` (lib/composer-autofocus.ts), never a bare `focus()`.
 
-Tests: `pane-key-guard.test.ts`, e2e `pane-key-guard.spec.ts`, `keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
+Tests: `pane-key-guard.test.ts`, `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, e2e `pane-key-guard.spec.ts`, `keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
 `COVE_E2E_OUT=<folder>` runs them against another build.

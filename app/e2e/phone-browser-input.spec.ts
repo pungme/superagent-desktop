@@ -322,3 +322,26 @@ test('the phone taps, hovers, right-clicks, types and scrolls a page the Mac is 
   expect(await input({ type: 'click', x: 2, y: 0.5 })).toMatchObject({ ok: false })
   expect(heardOf('click').length).toBe(2)
 })
+
+test('a tap from the phone does not hand the page the keyboard of someone typing at the Mac', async () => {
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const g = globalThis as unknown as { __back: number }
+    g.__back = 0
+    win.isFocused = () => true
+    win.webContents.focus = () => void g.__back++
+    // They are typing in the app: the keyboard is theirs, there.
+    win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'a' })
+  })
+  expect((await input({ type: 'click', x: 0.5, y: 0.5 })).ok).toBe(true)
+  // The page takes the keyboard, as a page does on a click: it is given back.
+  await app.evaluate(({ webContents }, u) => {
+    webContents
+      .getAllWebContents()
+      .find((w) => w.getURL().startsWith(u))!
+      .emit('focus')
+  }, siteUrl)
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as unknown as { __back: number }).__back))
+    .toBeGreaterThan(0)
+})
