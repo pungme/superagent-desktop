@@ -374,8 +374,8 @@ export const KEYS_PROMPT =
   'where to put it, call ask_for_key: a box opens in the chat, they paste it or drop the file there, and you never see it. ' +
   'Never tell them to create a file for a key, save it in a folder, export it in a terminal or paste it in the chat, and never ' +
   'ask whether they hold a token or a file: the box takes either. By default Superagent keeps the key encrypted; run a command ' +
-  'that needs it with run_with_key (kubectl, curl, a deploy tool), which the person allows and which hides the key in what you ' +
-  'read back. Put a whole check in one call. Ask for it in a file (save_to) only when a program has to read it there by ' +
+  'that needs it with run_with_key (kubectl, curl, a deploy tool), which the person allows each time and which tries to hide the key in ' +
+  'what you read back. Put a whole check in one call. Ask for it in a file (save_to) only when a program has to read it there by ' +
   'itself, such as a dev server and its .env, and then never open, print or search that file. Never try to read a key: not ' +
   'by encoding it, writing it elsewhere or looking at the command that uses it. Website passwords stay with sign_in and Settings → Logins.'
 

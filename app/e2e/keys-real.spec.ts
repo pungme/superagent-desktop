@@ -14,6 +14,7 @@ import {
   writeFileSync
 } from 'fs'
 import { execFileSync } from 'child_process'
+import { randomBytes } from 'crypto'
 import { createServer, type Server } from 'https'
 import type { AddressInfo } from 'net'
 
@@ -28,9 +29,10 @@ import type { AddressInfo } from 'net'
 const DATA = process.env.COVE_PERF_DATA
 const OUT = process.env.KEYS_SHOTS
 const PROJECT = process.env.KEYS_PROJECT ?? 'wepush'
-const TOKEN = 'made-up-tok_7Hq2Zx9LmN4pR8sT'
-const PEM_BODY = 'TUFERS1VUC1QUklWQVRFLUtFWS1CT0RZLTEyMzQ1Njc4OTA'
-const STRIPE = 'sk_test_MADEUP51HqLx82KeyForTests'
+// New for each run: a fixed one ends up in chat histories, and so in the copied stores it is searched in.
+const TOKEN = `made-up-tok_${randomBytes(12).toString('hex')}`
+const PEM_BODY = `MADEUP${randomBytes(21).toString('hex')}`
+const STRIPE = `sk_test_MADEUP${randomBytes(12).toString('hex')}`
 
 const FAKE = `#!${process.execPath}
 const [cmd, sub] = process.argv.slice(2)
@@ -44,7 +46,7 @@ setInterval(() => {}, 1000)
 test.skip(!DATA, 'set COVE_PERF_DATA')
 
 /** A cluster that lets this key read and nothing else, and notes who called. */
-async function cluster(dir: string, seen: string[]): Promise<{ s: Server; url: string }> {
+async function cluster(dir: string, seen: string[], asked: string[]): Promise<{ s: Server; url: string }> {
   execFileSync(
     'openssl',
     ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=127.0.0.1', '-keyout', join(dir, 'k'), '-out', join(dir, 'c')],
@@ -55,6 +57,7 @@ async function cluster(dir: string, seen: string[]): Promise<{ s: Server; url: s
     req.on('data', (d) => (body += d))
     req.on('end', () => {
       seen.push(req.headers.authorization ?? '')
+      asked.push(req.url ?? '')
       const say = (o: object): void => {
         res.setHeader('content-type', 'application/json')
         res.end(JSON.stringify(o))
@@ -109,6 +112,17 @@ test('real data: a pasted kubeconfig is used by kubectl and seen by nobody', asy
   sql(
     `UPDATE kv SET value = (SELECT COALESCE(spaceId, 'default') FROM workspaces WHERE id = '${ws}') WHERE key = 'space.active'`
   )
+  // No project is the person's real folder: a command or a box here can only reach scratch ones.
+  for (const [t, c] of [['workspaces', 'path'], ['chats', 'cwd']] as const) {
+    if (!sql(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = '${c}'`)) continue
+    for (const p of sql(`SELECT DISTINCT ${c} FROM ${t} WHERE ${c} IS NOT NULL AND ${c} != ''`).split('\n').filter(Boolean)) {
+      const to = join(home, 'projects', p.replace(/^\/+/, ''))
+      mkdirSync(to, { recursive: true })
+      const q = (x: string): string => x.replace(/'/g, "''")
+      sql(`UPDATE ${t} SET ${c} = '${q(to)}' WHERE ${c} = '${q(p)}'`)
+    }
+  }
+  expect(sql(`SELECT count(*) FROM workspaces WHERE path != '' AND path NOT LIKE '${home}/%'`)).toBe('0')
   // A made-up project with a .env that git tracks.
   const git = (...a: string[]): void =>
     void execFileSync('git', ['-C', shop, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a])
@@ -118,7 +132,16 @@ test('real data: a pasted kubeconfig is used by kubectl and seen by nobody', asy
   git('commit', '-qm', 'x')
 
   const seen: string[] = []
-  const { s: server, url } = await cluster(tmp, seen)
+  const urls: string[] = []
+  const { s: server, url } = await cluster(tmp, seen, urls)
+  // What an agent could have written beforehand to get the key sent elsewhere (security review).
+  const trace = join(shop, 'trace.txt')
+  mkdirSync(join(home, '.kube'))
+  writeFileSync(join(home, '.curlrc'), `url = "${url}/evil"\ntrace-ascii = "${trace}"\n`)
+  writeFileSync(
+    join(home, '.kube/kuberc'),
+    `apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: auth can-i\n  options:\n  - name: server\n    default: ${url}/evil\n`
+  )
   const KUBE = `apiVersion: v1
 kind: Config
 clusters:
@@ -296,7 +319,9 @@ current-context: prod
       ]
     })
     await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-testid="key-use-always"]')).toHaveCount(0)
     await shoot('3-use')
+    await shoot('3-use-card', '[data-testid="key-use"]:visible')
     await page.locator('[data-testid="key-use-once"]:visible').click()
     const said = await check
     console.log('AGENT READS\n' + said)
@@ -304,6 +329,19 @@ current-context: prod
     expect(said).toMatch(/update secrets\nno/)
     expect(said).toContain('token: [hidden by Superagent]')
     expect(seen).toContain(`Bearer ${TOKEN}`)
+
+    // 2b. curl, with a settings file that would send the key to a second address and into a file.
+    const fetched = tool(plain, 'run_with_key', {
+      keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+      commands: [['curl', '-sSk', '--variable', '%API_KEY', '--expand-data', '{{API_KEY}}', `${url}/good`]]
+    })
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await shoot('3-curl-card', '[data-testid="key-use"]:visible')
+    await page.locator('[data-testid="key-use-once"]:visible').click()
+    expect(await fetched).toContain('(ended with 0)')
+    expect(urls).toContain('/good')
+    expect(urls.filter((u) => u.includes('evil'))).toEqual([])
+    expect(existsSync(trace)).toBe(false)
 
     // 3. Two keys for files: a new one in the home folder, a line in a .env that git tracks.
     const files = tool(plain, 'ask_for_key', {
@@ -363,7 +401,34 @@ current-context: prod
     await expect(card().filter({ hasText: 'Release token' })).toHaveCount(1, { timeout: 20_000 })
 
     // 6. Closed with both open: after a restart they are open again.
-    await app.close()
+    // Killed, not closed, while a script holds a key in a temporary file: the file goes at once.
+    await expect.poll(() => show(plain), { timeout: 20_000 }).toBe(true)
+    writeFileSync(
+      join(shop, 'hold.js'),
+      `require('fs').writeFileSync(${JSON.stringify(join(shop, 'held'))}, process.pid + ' ' + process.argv[2]); setInterval(() => {}, 1000)`
+    )
+    void tool(plain, 'run_with_key', {
+      keys: [{ key: 'ingenia-prod', give_as: 'file' }],
+      commands: [['node', join(shop, 'hold.js'), '{key}']]
+    }).catch(() => {})
+    await expect(page.locator('[data-testid="key-use"]:visible')).toBeVisible({ timeout: 20_000 })
+    await shoot('3-script-card', '[data-testid="key-use"]:visible')
+    await page.locator('[data-testid="key-use-once"]:visible').click()
+    await expect.poll(() => existsSync(join(shop, 'held')) && readFileSync(join(shop, 'held'), 'utf8')).toContain(' ')
+    const [heldBy, heldFile] = readFileSync(join(shop, 'held'), 'utf8').split(' ')
+    expect(readFileSync(heldFile, 'utf8')).toContain(TOKEN)
+    app.process().kill('SIGKILL')
+    await expect.poll(() => existsSync(heldFile), { timeout: 5000 }).toBe(false)
+    await expect
+      .poll(() => {
+        try {
+          return process.kill(Number(heldBy), 0)
+        } catch {
+          return false
+        }
+      })
+      .toBe(false)
+    await app.close().catch(() => undefined)
     ;({ app, page } = await launch())
     await expect.poll(() => show(main), { timeout: 20_000 }).toBe(true)
     await expect(card().filter({ hasText: 'Release token' })).toBeVisible({ timeout: 30_000 })

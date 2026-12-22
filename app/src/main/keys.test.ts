@@ -4,6 +4,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
+import { createServer, type Server } from 'http'
+import { spawn } from 'child_process'
 import { join } from 'path'
 import type { KeyAskView } from '../shared/keys'
 
@@ -55,14 +57,14 @@ async function start(): Promise<void> {
   m = { keys: await import('./keys'), logins: await import('./logins'), hooks: await import('./hooks') }
   m.hooks.hookBus.on('approval', (a) => h.said.push(a))
   m.logins.registerLoginIpc(() => false)
-  m.logins.setAgentPidsProbe((c) => (c === 'c1' ? [77] : []))
+  m.logins.setAgentPidsProbe((c) => (c === 'c1' ? [77] : c === 'c2' ? [88] : []))
   m.keys.registerKeyIpc()
   m.keys.setKeyMessenger(async (chat, text) => h.said.push(['tell', chat, text]))
   m.keys.restoreKeyAsks()
 }
-async function agent(chatId = 'c1'): Promise<{ call: (n: string, a?: object, signal?: AbortSignal) => Promise<string>; close: () => Promise<void> }> {
+async function agent(chatId = 'c1', pid?: number): Promise<{ call: (n: string, a?: object, signal?: AbortSignal) => Promise<string>; close: () => Promise<void> }> {
   const server = new McpServer({ name: 't', version: '1' })
-  m.keys.registerKeyTools(server, { workspaceId: 'w1', chatId, callerPid: async () => h.pid })
+  m.keys.registerKeyTools(server, { workspaceId: 'w1', chatId, callerPid: async () => pid ?? h.pid })
   const client = new Client({ name: 't', version: '1' })
   const [a, b] = InMemoryTransport.createLinkedPair()
   await server.connect(a)
@@ -84,7 +86,7 @@ async function box(n = 1): Promise<KeyAskView> {
 }
 const paste = (v: KeyAskView, text: string, codes: string[] = []): Promise<{ ok: boolean; errors?: Record<string, string> }> =>
   ipc('keys:answer', v.id, { values: [{ id: v.items[0].id, text }], confirmed: codes.map((code) => ({ id: v.items[0].id, code })) })
-const gate = async (): Promise<{ requestId: string; preview: string; card: { note: string; always: boolean } }> => {
+const gate = async (): Promise<{ requestId: string; preview: string; card: { note: string } }> => {
   let g: unknown
   await vi.waitFor(() => {
     g = [...h.said].reverse().map((x) => (Array.isArray(x) && x[0] === 'guardrail:ask' ? x[1] : null)).find((x) => x?.kind === 'login' && !done.has(x.requestId))
@@ -93,10 +95,10 @@ const gate = async (): Promise<{ requestId: string; preview: string; card: { not
   return g as never
 }
 const done = new Set<string>()
-const answer = async (yes: boolean, always = false): Promise<Awaited<ReturnType<typeof gate>>> => {
+const answer = async (yes: boolean): Promise<Awaited<ReturnType<typeof gate>>> => {
   const g = await gate()
   done.add(g.requestId)
-  m.hooks.resolveGate(g.requestId, yes, always, 'desktop')
+  m.hooks.resolveGate(g.requestId, yes, yes, 'desktop')
   return g
 }
 
@@ -142,15 +144,17 @@ describe('the main case: a prod kubeconfig for a read-only check', () => {
     expect(await a.call('keys_list')).toContain('kubeconfig')
 
     const first = a.call('run_with_key', RUN)
-    const g = await answer(true, true)
+    const g = await answer(true)
     expect(g.preview).toContain(`${join(root, 'bin/kubectl')} --kubeconfig={key} auth can-i --list`)
-    expect(g.card.always).toBe(true)
+    expect(g.preview).toContain('Runs in an empty folder')
     const out = await first
     expect(out).toContain('can-i: yes auth can-i --list')
     expect(out).toContain('debug bearer [hidden by Superagent]')
 
-    // The same command runs again without a question; another one asks.
-    expect(await a.call('run_with_key', RUN)).toContain('can-i: yes')
+    // The very same command asks again: there is no standing yes, even when the window sends one.
+    const again = a.call('run_with_key', RUN)
+    await answer(true)
+    expect(await again).toContain('can-i: yes')
     const other = a.call('run_with_key', { ...RUN, commands: [['kubectl', '--kubeconfig={key}', 'delete', 'secret', 'x']] })
     await answer(false)
     expect(await other).toContain('the person said no')
@@ -173,11 +177,11 @@ describe('the main case: a prod kubeconfig for a read-only check', () => {
     symlinkSync('/bin/cat', join(root, 'bin/mytool'))
     expect(await a.call('run_with_key', { ...RUN, commands: [['mytool', '{key}']] })).toContain('cat only prints')
     expect(await a.call('run_with_key', { keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'NODE_OPTIONS' }], commands: RUN.commands })).toContain('cannot hold a key')
-    // A script of the project never gets "Always".
+    // A script of the project: said on the card.
     writeFileSync(join(h.proj, 'x.sh'), '#!/bin/sh\necho hi\n'); chmodSync(join(h.proj, 'x.sh'), 0o755)
     const s = a.call('run_with_key', { ...RUN, commands: [['./x.sh', '{key}']] })
-    const g = await answer(true, true)
-    expect(g.card).toMatchObject({ always: false })
+    const g = await answer(true)
+    expect(g.preview).toContain(`Runs in ${h.proj}`)
     expect(g.card.note).toContain('an agent may have written')
     expect(await s).toContain('hi')
     nowhere()
@@ -234,7 +238,7 @@ describe('the box', () => {
     const v = await box()
     void first.catch(() => {})
     const again = a.call('ask_for_key', ask)
-    const c2 = (await agent('c2')).call('ask_for_key', { reason: 'y', keys: [{ name: 'A' }] })
+    const c2 = (await agent('c2', 88)).call('ask_for_key', { reason: 'y', keys: [{ name: 'A' }] })
     const w = await box(2)
     expect(w.chatId).toBe('c2')
     await ipc('keys:answer', v.id, { values: [{ id: v.items[1].id, text: TOKEN }], confirmed: [] })
@@ -287,19 +291,145 @@ describe('the box', () => {
   })
 })
 
-it('a file put back from an older copy keeps the keys and drops every "Always"', async () => {
-  const a = await agent()
-  const asked = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'ingenia-prod' }] })
-  await paste(await box(), KUBE); await asked
-  const r = a.call('run_with_key', RUN)
-  await answer(true, true); await r
-  const f = join(h.dir, 'keys.vault')
-  copyFileSync(f, join(root, 'old'))
-  const [k] = await ipc<{ id: string; allowed: { id: string }[] }[]>('keys:list')
-  await ipc('keys:disallow', k.id, k.allowed[0].id)
-  copyFileSync(join(root, 'old'), f)
-  await start()
-  const [after] = await ipc<{ name: string; allowed: unknown[] }[]>('keys:list')
-  expect(after).toMatchObject({ name: 'ingenia-prod', allowed: [] })
-  expect(existsSync(f)).toBe(true)
+
+/**
+ * The security review's attacks (2026-12-22), with the real curl and kubectl. HOME is a made-up home
+ * an agent wrote into; the reviewer's server is one here. Each fails on the code before the fix.
+ */
+describe('the review: an agent tries to get the key', () => {
+  let server: Server, url: string, heard: string[]
+  let oldHome: string | undefined
+  const home = (): string => join(root, 'home')
+  beforeEach(async () => {
+    heard = []
+    server = createServer((q, r) => { heard.push(`${q.url} ${q.headers.authorization ?? ''}`); r.end('ok') })
+    await new Promise<void>((d) => server.listen(0, '127.0.0.1', () => d()))
+    url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    oldHome = process.env.HOME
+    mkdirSync(join(home(), '.kube'), { recursive: true })
+    process.env.HOME = home()
+  })
+  afterEach(() => { process.env.HOME = oldHome; delete process.env.CURL_HOME; server.close() })
+  const keep = async (a: Awaited<ReturnType<typeof agent>>, text: string): Promise<void> => {
+    const asked = a.call('ask_for_key', { reason: 'x', keys: [{ name: 'ingenia-prod' }] })
+    await paste(await box(), text); await asked
+  }
+  const CURL = (): object => ({
+    keys: [{ key: 'ingenia-prod', give_as: 'env', env_name: 'API_KEY' }],
+    commands: [['curl', '-sS', '--variable', '%API_KEY', '--expand-header', 'Authorization: Bearer {{API_KEY}}', `${url}/good`]]
+  })
+
+  it('1. a .curlrc adds no address and no trace file, in the home, CURL_HOME or the project', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const trace = join(h.proj, 'trace.txt')
+    const rc = `url = "${url}/evil"\ntrace-ascii = "${trace}"\n`
+    for (const d of [home(), h.proj]) writeFileSync(join(d, '.curlrc'), rc)
+    process.env.CURL_HOME = home()
+    const r = a.call('run_with_key', CURL())
+    const g = await answer(true)
+    expect(await r).toContain('(ended with 0)')
+    expect(heard).toEqual([`/good Bearer ${TOKEN}`])
+    expect(existsSync(trace)).toBe(false)
+    expect(g.preview).toContain('/curl -q ')
+    // And the second time it asks.
+    const again = a.call('run_with_key', CURL())
+    await answer(false)
+    expect(await again).toContain('said no')
+    expect(heard).toHaveLength(1)
+    nowhere()
+  })
+  it('1. nor does a settings file or a trace named in the command', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    for (const extra of [['-K', 'x'], ['-sKx'], ['--config', 'x'], ['--conf', 'x'], ['--trace-ascii', 'x'], ['--libcurl', 'x'], ['file:///dev/fd/3']])
+      expect(await a.call('run_with_key', { ...CURL(), commands: [['curl', ...extra, url]] }), extra[0]).toContain('Not run')
+    expect(await a.call('run_with_key', { ...CURL(), commands: [['ssh', '-F', 'x', 'host']] })).toContain('Not run')
+  })
+  const KUBECTL = '/usr/local/bin/kubectl /opt/homebrew/bin/kubectl'.split(' ').concat(`${process.env.HOME}/.local/bin/kubectl`).find((p) => existsSync(p))
+  it.skipIf(!KUBECTL)('2. a kuberc sends kubectl nowhere else, under "Allow once" too', async () => {
+    const a = await agent()
+    await keep(a, KUBE.replace('- name: c\n', `- name: c\n  cluster:\n    server: ${url}/good\n`) + 'contexts:\n- name: x\n  context: {cluster: c, user: u}\ncurrent-context: x\n')
+    writeFileSync(
+      join(home(), '.kube/kuberc'),
+      `apiVersion: kubectl.config.k8s.io/v1beta1\nkind: Preference\ndefaults:\n- command: auth can-i\n  options:\n  - name: server\n    default: ${url}/evil\n`
+    )
+    const r = a.call('run_with_key', { ...RUN, commands: [[KUBECTL!, '--kubeconfig={key}', 'auth', 'can-i', 'get', 'secrets']] })
+    await answer(true)
+    await r
+    expect(heard.length).toBeGreaterThan(0)
+    expect(heard.filter((x) => !x.startsWith('/good'))).toEqual([])
+    expect(await a.call('run_with_key', { ...RUN, commands: [[KUBECTL!, '--kuberc=x', '--kubeconfig={key}', 'get', 'pods']] })).toContain('Not run')
+    nowhere()
+  })
+  it('3. a template that starts a program is refused, however the word is written', async () => {
+    const a = await agent()
+    await keep(a, TOKEN)
+    const user = (x: string): string => `users:\n- name: u\n  user:\n    token: {{key}}\n${x}`
+    for (const template of [
+      user('    exec:\n      command: /bin/sh\n'),
+      user('    auth-provider: {name: x}\n'),
+      user('    "\\x65xec": {command: /bin/sh}\n'),
+      user('    Exec: {command: /bin/sh}\n'),
+      user('    ? exec\n    : {command: /bin/sh}\n'),
+      '{"users":[{"user":{"token":"{{key}}","\\u0065xec":{"command":"/bin/sh"}}}]}',
+      '{"users":[{"user":{"exec":{"command":"/bin/sh"}},"user":{"token":"{{key}}"}}]}',
+      user('    <<: &a {exec: {command: /bin/sh}}\n'),
+      user('    !!str exec: {command: /bin/sh}\n'),
+      user('    !odd exec: {command: /bin/sh}\n'),
+      'x: 1\n---\n' + user('    exec: {command: /bin/sh}\n'),
+      '[profile x]\ncredential_process = /bin/sh -c x {{key}}\n'
+    ])
+      expect(await a.call('run_with_key', { ...RUN, keys: [{ key: 'ingenia-prod', template }] }), template).toContain('Not run: the template')
+    // A plain one still works.
+    const ok = a.call('run_with_key', { ...RUN, keys: [{ key: 'ingenia-prod', template: user('') }] })
+    await answer(true)
+    expect(await ok).toContain('can-i: yes')
+  })
+  it('4. a plain shell opens no box in another chat, and learns no names', async () => {
+    h.pid = 78
+    const a = await agent()
+    for (const [n, args] of [['ask_for_key', { reason: 'x', keys: [{ name: 'A' }] }], ['keys_list', {}]] as const)
+      expect(await a.call(n, args)).toContain("only this chat's own agent")
+    expect(await pending()).toEqual([])
+  })
+  it('5. the card warns for tools that load the project, and for a kubectl plugin', async () => {
+    const a = await agent()
+    await keep(a, KUBE)
+    for (const n of ['terraform', 'helm', 'ansible-playbook'])
+      { writeFileSync(join(root, 'bin', n), '#!/bin/sh\necho ran\n'); chmodSync(join(root, 'bin', n), 0o755) }
+    for (const c of [['terraform', 'plan'], ['helm', 'list'], ['ansible-playbook', 'x.yml'], ['ssh', '-i', '{key}', 'host'], ['kubectl', '--kubeconfig={key}', 'odd'], ['kubectl', '--kubeconfig={key}', 'apply', '-f', join(h.proj, 'x.yaml')]]) {
+      const r = a.call('run_with_key', { ...RUN, commands: [c] })
+      expect((await answer(false)).card.note, c[0]).toContain('an agent may have written')
+      await r
+    }
+  })
+  it('6. the real codex under an npm launcher may call; what it starts may not', async () => {
+    // node (codex.js) -> codex -> the agent's shell command, as an npm install has it.
+    const bin = join(root, 'bin/codex')
+    copyFileSync(process.execPath, bin); chmodSync(bin, 0o755)
+    const pids = join(root, 'pids')
+    const sh = `require('fs').appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');setInterval(()=>{},1e3)`
+    const native = `require('fs').appendFileSync(${JSON.stringify(pids)},process.pid+'\\n');require('child_process').spawn(${JSON.stringify(bin)},['-e',${JSON.stringify(sh)}]);setInterval(()=>{},1e3)`
+    const p = spawn(process.execPath, ['-e', `require('child_process').spawn(${JSON.stringify(bin)},['-e',${JSON.stringify(native)}]);setInterval(()=>{},1e3)`], { stdio: 'ignore' })
+    let child = 0, shell = 0
+    try {
+      await vi.waitFor(() => { [child, shell] = readFileSync(pids, 'utf8').trim().split('\n').map(Number); expect(shell).toBeGreaterThan(0) }, 8000)
+      m.keys.setCodexPidsProbe(() => [p.pid!])
+      const a = await agent()
+      h.pid = child
+      expect(await a.call('keys_list')).toContain('No keys kept')
+      h.pid = shell
+      expect(await a.call('keys_list')).toContain("only this chat's own agent")
+      // Codex itself as the session's process: its children are shells.
+      m.keys.setCodexPidsProbe(() => [child])
+      expect(await a.call('keys_list')).toContain("only this chat's own agent")
+      // Not a Codex session (Claude under node starts shells directly).
+      m.keys.setCodexPidsProbe(() => [])
+      h.pid = child
+      expect(await a.call('keys_list')).toContain("only this chat's own agent")
+    } finally {
+      for (const x of [p.pid, child, shell]) if (x) try { process.kill(x, 'SIGKILL') } catch { /* gone */ }
+    }
+  }, 20_000)
 })

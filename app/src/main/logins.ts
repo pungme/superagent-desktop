@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { LoginVault, sealedGenStore, type Cipher, type GenStore } from './login-vault'
+import { LoginVault, sealedGenStore, type Cipher } from './login-vault'
 import { fillLogin, type FillOutcome } from './login-fill'
 import { totpCode, totpSecondsLeft } from './totp'
 import {
@@ -118,12 +118,9 @@ function keychain(): KeychainModule | null {
   return keychainMod
 }
 
-function genRaw(
-  account = GEN_ACCOUNT,
-  testFile = 'logins.test-gen'
-): { get(): string | null | 'unavailable'; set(value: string): boolean } {
+function genRaw(): { get(): string | null | 'unavailable'; set(value: string): boolean } {
   if (!app.isPackaged && process.env.COVE_USER_DATA) {
-    const file = join(app.getPath('userData'), testFile)
+    const file = join(app.getPath('userData'), 'logins.test-gen')
     return {
       get: () => (existsSync(file) ? readFileSync(file, 'utf8') : null),
       set: (v) => (writeFileSync(file, v, { mode: 0o600 }), true)
@@ -132,15 +129,10 @@ function genRaw(
   return {
     get: () => {
       const k = keychain()
-      return k ? k.get(GEN_SERVICE, account) : 'unavailable'
+      return k ? k.get(GEN_SERVICE, GEN_ACCOUNT) : 'unavailable'
     },
-    set: (v) => !!keychain()?.set(GEN_SERVICE, account, v)
+    set: (v) => !!keychain()?.set(GEN_SERVICE, GEN_ACCOUNT, v)
   }
-}
-
-/** The same guard for the kept keys (keys.ts), under a count of its own. */
-export function keyGens(): GenStore {
-  return sealedGenStore(genRaw('keys-generation', 'keys.test-gen'), cipher)
 }
 
 let theVault: LoginVault | null = null

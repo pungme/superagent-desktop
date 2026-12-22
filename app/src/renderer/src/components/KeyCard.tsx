@@ -295,7 +295,7 @@ function KeyRow({
       {item.kind === 'kept' ? (
         <p className="key-where">
           Superagent keeps it encrypted on this Mac. Agents can use it only in commands you allow,
-          and it is hidden in what they read back.
+          and it tries to hide it in what they read back.
         </p>
       ) : (
         <>
@@ -352,7 +352,7 @@ export function KeyUseCard({
 }: {
   ask: GuardrailAsk
   agentName: string
-  onAnswer: (yes: boolean, always: boolean) => void
+  onAnswer: (yes: boolean) => void
   boxRef?: React.Ref<HTMLDivElement>
 }): React.JSX.Element {
   const [first, ...rest] = ask.preview.split('\n')
@@ -382,25 +382,15 @@ export function KeyUseCard({
         <button
           className="easy-guard-deny"
           data-testid="key-use-deny"
-          onClick={() => onAnswer(false, false)}
+          onClick={() => onAnswer(false)}
         >
           Deny
         </button>
         <div className="easy-guard-spacer" />
-        {ask.card?.always && (
-          <button
-            className="easy-guard-once"
-            data-testid="key-use-always"
-            title="This exact command, in this folder. Anything else asks again. Take it back in Settings → Logins."
-            onClick={() => onAnswer(true, true)}
-          >
-            Always this command
-          </button>
-        )}
         <button
           className="easy-guard-trust"
           data-testid="key-use-once"
-          onClick={() => onAnswer(true, false)}
+          onClick={() => onAnswer(true)}
         >
           Allow once
         </button>

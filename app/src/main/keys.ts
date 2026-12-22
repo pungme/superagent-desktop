@@ -2,7 +2,8 @@ import { app, clipboard, ipcMain, shell } from 'electron'
 import { randomUUID } from 'crypto'
 import { readFileSync, realpathSync, statSync } from 'fs'
 import { tmpdir } from 'os'
-import { basename, isAbsolute, join } from 'path'
+import { loadAll } from 'js-yaml'
+import { basename, delimiter, isAbsolute, join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { userShellPath } from './claude-cli'
@@ -11,13 +12,12 @@ import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from '
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
 import { KeyVault } from './key-vault'
 import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
-import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
-import { callerAllowed } from './peer-pid'
+import { agentPidsFor, audit, cipher, setKeyScrub, trusted } from './logins'
+import { callerAllowed, npmCodexChild } from './peer-pid'
 import { joinPath } from './platform-shell'
 import { chatCwd, getChat, getWorkspaceName, getWorkspacePath } from './store'
 import { onDeskGone } from './terminal-gone'
 import { broadcastToWindows } from './util'
-import { termEnv } from '../shared/terminal'
 import {
   ASKS_PER_CHAT,
   cleanKeyName,
@@ -25,9 +25,12 @@ import {
   commandLine,
   ENV_NAME,
   envLine,
+  envRefused,
+  guardArgs,
   KEYS_PER_ASK,
   refusedCommand,
   runsScript,
+  templateProblem,
   tidyValue,
   useNote,
   usePreview,
@@ -57,7 +60,7 @@ export const KEY_TOOL_NAMES = ['ask_for_key', 'keys_list', 'run_with_key'] as co
 
 let theVault: KeyVault | null = null
 function vault(): KeyVault {
-  return (theVault ??= new KeyVault(join(app.getPath('userData'), 'keys.vault'), cipher, keyGens()))
+  return (theVault ??= new KeyVault(join(app.getPath('userData'), 'keys.vault'), cipher))
 }
 
 /** Keys written to files since the app started: hidden from tool answers too, never kept. */
@@ -344,6 +347,12 @@ async function toTrash(paths: string[], values: string[]): Promise<void> {
 /** How long a use card waits: what is left of the call's five minutes is the command's. */
 const USE_WAIT_MS = 150_000
 
+/** A Codex session's own processes (agent.ts, handed in by index.ts). */
+let codexPids: (chatId: string) => number[] = () => []
+export function setCodexPidsProbe(fn: (chatId: string) => number[]): void {
+  codexPids = fn
+}
+
 export function registerKeyTools(
   server: McpServer,
   ctx: { workspaceId: string; chatId: string; callerPid: () => Promise<number | null> }
@@ -351,6 +360,18 @@ export function registerKeyTools(
   const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
     content: [{ type: 'text', text: t }]
   })
+  /**
+   * Only this chat's own agent process, for every key tool: the address of this server can be read by
+   * any agent's shell, which could otherwise open a box in another chat, under that agent's name.
+   */
+  const mine = async (): Promise<boolean> => {
+    const pid = await ctx.callerPid()
+    return (
+      callerAllowed(pid, agentPidsFor(ctx.chatId)) || npmCodexChild(pid, codexPids(ctx.chatId))
+    )
+  }
+  const notMine =
+    "Not done: keys answer only this chat's own agent through its tools, not a shell command or another conversation."
   const notReady = 'Keys are not available yet (the Keychain key is not ready).'
 
   server.registerTool(
@@ -388,6 +409,7 @@ export function registerKeyTools(
       }
     },
     async ({ reason, keys }, extra) => {
+      if (!(await mine())) return text(notMine)
       if (!vault().ready()) return text(notReady)
       const items: KeyAskItem[] = []
       for (const k of keys) {
@@ -412,12 +434,12 @@ export function registerKeyTools(
         })
       }
       const same = (a: KeyAskItem[]): string => JSON.stringify(a.map((i) => [i.name, i.dest]))
-      const mine = vault()
+      const boxes = vault()
         .asks()
         .filter((a) => a.chatId === ctx.chatId)
-      let ask = mine.find((a) => same(a.items) === same(items))
+      let ask = boxes.find((a) => same(a.items) === same(items))
       if (!ask) {
-        if (mine.length >= ASKS_PER_CHAT)
+        if (boxes.length >= ASKS_PER_CHAT)
           return text('Not asked: this chat already has several key boxes open. Wait for those.')
         ask = {
           id: `key-${randomUUID()}`,
@@ -462,12 +484,13 @@ export function registerKeyTools(
       inputSchema: {}
     },
     async () => {
+      if (!(await mine())) return text(notMine)
       if (!vault().ready()) return text(notReady)
-      const mine = vault().list(ctx.workspaceId)
+      const kept = vault().list(ctx.workspaceId)
       return text(
-        mine.length
+        kept.length
           ? JSON.stringify(
-              mine.map((k) => ({ key: k.name, kind: k.shape })),
+              kept.map((k) => ({ key: k.name, kind: k.shape })),
               null,
               1
             )
@@ -480,8 +503,8 @@ export function registerKeyTools(
     'run_with_key',
     {
       description:
-        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes; Superagent runs it in your folder without a shell (no pipes, no $VARIABLES) and gives you its output with the key hidden. Several commands in one call are one question, so put a whole check together. ' +
-        'give_as: "pipe" (best: the key is a path only this command can read; write {key} where the path goes, or name the variable that holds the path in env_name. kubectl: ["kubectl","--kubeconfig={key}","auth","can-i","--list"]); "stdin" (docker login --password-stdin); "file" (as pipe but a temporary file, for programs that cannot read a pipe: helm, ssh -i); "env" (the variable env_name holds the key; curl can use it: ["curl","--variable","%API_KEY","--expand-header","Authorization: Bearer {{API_KEY}}","https://…"]). Prefer pipe or stdin. ' +
+        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes; Superagent runs it without a shell (no pipes, no $VARIABLES) and gives you its output, where it tries to hide the key. The command gets an empty home and none of your environment, so no settings file (~/.curlrc, ~/.aws, ~/.ssh/config) is read and nothing it saves there stays: give everything as arguments. It runs in an empty folder: use full paths, or in_project for a command that needs the project folder. Several commands in one call are one question, so put a whole check together. ' +
+        'give_as: "pipe" (best: the key is a path only this command can read; write {key} where the path goes, or name the variable that holds the path in env_name. kubectl: ["kubectl","--kubeconfig={key}","auth","can-i","--list"]); "stdin" (a program that reads it from its input); "file" (as pipe but a temporary file, for programs that cannot read a pipe: helm, ssh -i); "env" (the variable env_name holds the key; curl can use it: ["curl","--variable","%API_KEY","--expand-header","Authorization: Bearer {{API_KEY}}","https://…"]). Prefer pipe or stdin. ' +
         'If the key is a bare token and the program wants a file around it (a kubeconfig, .npmrc), give that file as template with {{key}} where the token goes. Several keys: {key1}, {key2}.',
       inputSchema: {
         keys: z
@@ -500,6 +523,12 @@ export function registerKeyTools(
           .min(1)
           .max(8)
           .describe('Each command as a list: the program, then its arguments'),
+        in_project: z
+          .boolean()
+          .optional()
+          .describe(
+            'Run in your folder instead of an empty one. The card then warns that project files can change what runs'
+          ),
         timeout_seconds: z
           .number()
           .min(1)
@@ -508,12 +537,8 @@ export function registerKeyTools(
           .describe('For all of them together; 60 if left out')
       }
     },
-    async ({ keys, commands, timeout_seconds }, extra) => {
-      // As sign_in: only this chat's own agent process, not a shell with this address.
-      if (!callerAllowed(await ctx.callerPid(), agentPidsFor(ctx.chatId)))
-        return text(
-          "Not run: run_with_key answers only this chat's own agent through its tools, not a shell command or another conversation."
-        )
+    async ({ keys, commands, in_project, timeout_seconds }, extra) => {
+      if (!(await mine())) return text(notMine)
       if (!vault().ready()) return text(notReady)
       const uses: KeyUse[] = []
       const ids: string[] = []
@@ -527,14 +552,16 @@ export function registerKeyTools(
           return text('Not run: give_as "env" needs env_name.')
         if (
           k.env_name &&
-          (!ENV_NAME.test(k.env_name) ||
-            /^(PATH|HOME|SHELL|NODE_OPTIONS|DYLD_|LD_|BASH_ENV|ENV$|GIT_|PYTHON|PERL|RUBY)/.test(
-              k.env_name
-            ))
+          (!ENV_NAME.test(k.env_name) || envRefused(k.env_name))
         )
           return text(`Not run: ${visible(k.env_name)} cannot hold a key.`)
         if (k.template && !k.template.includes('{{key}}'))
           return text('Not run: the template needs {{key}} where the key goes.')
+        if (k.template) {
+          const kube = k.env_name === 'KUBECONFIG' || commands.some((c) => KUBE_TOOL.test(c[0] ?? ''))
+          const no = templateProblem(k.template, kube, readYaml)
+          if (no) return text(`Not run: ${no}.`)
+        }
         ids.push(rec.id)
         uses.push({
           key: rec.name,
@@ -545,47 +572,60 @@ export function registerKeyTools(
       }
       if (uses.filter((u) => u.as === 'stdin').length > 1)
         return text('Not run: only one key can go to the standard input.')
-      const cwd = cwdOf(ctx)
+      const folder = cwdOf(ctx)
+      const agentDirs = [
+        folder,
+        getWorkspacePath(ctx.workspaceId) ?? '',
+        '/tmp',
+        '/private/tmp',
+        tmpdir()
+      ].filter(Boolean)
       const path = joinPath([
         userShellPath() ?? '',
         process.env.PATH ?? '',
         '/opt/homebrew/bin',
         '/usr/local/bin'
       ])
+      // What the command starts by itself is found here too: not in a folder agents write in all day.
+      const childPath = path
+        .split(delimiter)
+        .filter((d) => isAbsolute(d) && !agentDirs.some((a) => d === a || d.startsWith(a + '/')))
+        .join(delimiter)
       const found: { argv: string[]; path: string }[] = []
       for (const argv of commands) {
         const no = refusedCommand(argv)
         if (no) return text(`Not run: ${no}.`)
-        const p = findProgram(argv[0], path, cwd)
+        const p = findProgram(argv[0], path, folder)
         if (!p) return text(`Not run: there is no program “${visible(argv[0])}” here.`)
         // The name it is called by can hide what it is (a link in the project named kubectl to a shell).
-        const real = refusedCommand([realName(p), ...argv.slice(1)])
+        const name = realName(p)
+        const real = refusedCommand([name, ...argv.slice(1)])
         if (real) return text(`Not run: ${real}.`)
-        found.push({ argv, path: p })
+        const g = guardArgs(argv, name.toLowerCase())
+        if ('no' in g) return text(`Not run: ${g.no}.`)
+        found.push({ argv: g.argv, path: p })
       }
-      const script = found.some((c) =>
-        runsScript(c.argv, c.path, [
-          cwd,
-          getWorkspacePath(ctx.workspaceId) ?? '',
-          '/tmp',
-          '/private/tmp',
-          tmpdir()
-        ])
+      const script = found.some(
+        (c) =>
+          runsScript(c.argv, c.path, agentDirs) ||
+          runsScript([realName(c.path), ...c.argv.slice(1)], c.path, agentDirs)
       )
-      const always = !script && vault().guarded()
-      let hash = commandHash(found, uses, cwd)
+      // Project tools need their folder; for the rest an empty one, where no settings file waits.
+      const cwd = script || in_project ? folder : null
+      const files = found.some((c) =>
+        c.argv.slice(1).some((a) => agentDirs.some((d) => a.includes(d + '/')))
+      )
+      const hash = commandHash(found, uses, cwd)
       const label = found
         .map((c) => commandLine([basename(c.path), ...c.argv.slice(1)]))
         .join(' ; ')
       const names = uses.map((u) => `“${u.key}”`).join(', ')
       const short = label.length > 160 ? label.slice(0, 159) + '…' : label
-      let how = 'always allowed'
-      if (!always || !vault().isAllowed(ids, hash)) {
         const answer = await requestKeyUseApproval(
           ctx.workspaceId,
           ctx.chatId,
-          usePreview(uses, found),
-          { note: useNote(uses, script), always },
+          usePreview(uses, found, cwd),
+          { note: useNote(uses, script || !!cwd || files) },
           AbortSignal.any([extra.signal, AbortSignal.timeout(USE_WAIT_MS)])
         )
         if (answer === 'expired')
@@ -598,26 +638,15 @@ export function registerKeyTools(
             `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
           )
         }
-        how = answer === 'always' ? 'allowed from now on' : 'allowed once'
         // What they said yes to is what runs: a program swapped while the card was open is another program.
-        const now = commandHash(found, uses, cwd)
-        if (now !== hash)
+        if (commandHash(found, uses, cwd) !== hash)
           return text('Not run: the program changed while the question was open. Call again.')
-        hash = now
-        if (answer === 'always') vault().allow(ids, hash, short)
-      }
       if (extra.signal.aborted) return text('Not run: the call was cancelled.')
       const values = ids.map((id, i) => {
         const r = vault().find(ctx.workspaceId, uses[i].key)
         return r?.id === id ? r.value : null
       })
       if (values.some((v) => v === null)) return text('Not run: that key was just removed.')
-      const env: Record<string, string> = {
-        ...termEnv(process.env, process.platform),
-        PATH: path,
-        TERM: 'dumb',
-        NO_COLOR: '1'
-      }
       const until = Date.now() + (timeout_seconds ?? 60) * 1000
       const out: string[] = []
       for (const c of found) {
@@ -632,7 +661,7 @@ export function registerKeyTools(
           argv: c.argv,
           uses: uses.map((use, i) => ({ use, value: values[i]! })),
           cwd,
-          env,
+          envPath: childPath,
           timeoutMs: left,
           tempRoot: app.getPath('userData')
         })
@@ -642,10 +671,20 @@ export function registerKeyTools(
       }
       vault().used(ids)
       changed()
-      audit(ctx.chatId, `🔑 Used the key ${names} in ${short} (${how})`)
+      audit(ctx.chatId, `🔑 Used the key ${names} in ${short} (you allowed it)`)
       return text(out.join('\n'))
     }
   )
+}
+
+/** Programs that read a kubeconfig: a template that cannot be checked never reaches them. */
+const KUBE_TOOL = /(^|\/)(kubectl|oc|helm|helmfile|kustomize|k9s|stern|flux|argocd|skaffold|tilt|terraform|tofu)$/i
+
+/** Every document of a YAML or JSON text; throws when it is neither. */
+function readYaml(t: string): unknown[] {
+  const docs: unknown[] = []
+  loadAll(t, (d) => docs.push(d))
+  return docs
 }
 
 function realName(p: string): string {
@@ -682,10 +721,6 @@ export function registerKeyIpc(): void {
     const ok = vault().remove(id)
     changed()
     return ok
-  })
-  handle('keys:disallow', (id: string, allowedId: string) => {
-    vault().disallow(id, allowedId)
-    changed()
   })
   onDeskGone((chatId) => {
     for (const a of theVault

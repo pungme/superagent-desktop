@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
-import type { Cipher, GenStore } from './login-vault'
+import type { Cipher } from './login-vault'
 import { hiddenForms, secretParts } from './key-hide'
 import { shapeOf, type KeyAsk, type KeyMeta } from '../shared/keys'
 
@@ -10,8 +10,8 @@ import { shapeOf, type KeyAsk, type KeyMeta } from '../shared/keys'
  * a request in cove.db could be written by an agent's shell, with another place than the one the
  * agent was heard asking for.
  *
- * "Always" follows the logins' rule (login-vault.ts GenStore): a file put back from an older copy,
- * or a count that is gone, keeps the keys and drops every "Always".
+ * No standing yes is kept: every use asks (security review, 2026-12-22), so an older copy put back
+ * brings back older keys and nothing that would let one be used.
  */
 
 export interface KeyRecord {
@@ -23,12 +23,9 @@ export interface KeyRecord {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
-  /** `hash` binds the exact command, how the key is given, the folder and the program's bytes. */
-  allowed: { id: string; hash: string; label: string }[]
 }
 
 interface VaultFile {
-  gen: number
   keys: KeyRecord[]
   asks: KeyAsk[]
 }
@@ -38,14 +35,12 @@ const MAGIC = 'superagent-keys'
 export class KeyVault {
   private data: VaultFile | null = null
   private unreadable = false
-  private unguarded = false
   /** What is looked for in agents' text; worked out again when the keys change. */
   private forms: string[] | null = null
 
   constructor(
     private readonly path: string,
     private readonly cipher: () => Cipher | null,
-    private readonly gens: GenStore,
     private readonly now: () => number = Date.now
   ) {}
 
@@ -53,10 +48,7 @@ export class KeyVault {
     if (this.data) return this.data
     const c = this.cipher()
     if (!c) return null
-    const kept = this.gens.read()
-    if (kept === 'unavailable') this.unguarded = true
     const empty = (): VaultFile => ({
-      gen: typeof kept === 'number' ? kept : 0,
       keys: [],
       asks: []
     })
@@ -65,13 +57,7 @@ export class KeyVault {
       const text = c.open(readFileSync(this.path))
       const p = text ? (JSON.parse(text) as { magic?: string } & VaultFile) : null
       if (p && p.magic === MAGIC && Array.isArray(p.keys)) {
-        const gen = typeof p.gen === 'number' ? p.gen : 0
-        this.data = { gen, keys: p.keys, asks: p.asks ?? [] }
-        if ((typeof kept === 'number' && gen < kept) || (kept === null && gen > 0)) {
-          for (const k of this.data.keys) k.allowed = []
-          if (typeof kept === 'number') this.data.gen = kept
-          this.save()
-        }
+        this.data = { keys: p.keys, asks: p.asks ?? [] }
         return this.data
       }
     } catch {
@@ -92,21 +78,14 @@ export class KeyVault {
       }
       this.unreadable = false
     }
-    this.data.gen += 1
     this.forms = null
     const tmp = `${this.path}.tmp`
     writeFileSync(tmp, c.seal(JSON.stringify({ magic: MAGIC, ...this.data })), { mode: 0o600 })
     renameSync(tmp, this.path)
-    if (!this.gens.write(this.data.gen)) this.unguarded = true
   }
 
   ready(): boolean {
     return !!this.load()
-  }
-
-  /** "Always" can be trusted here. */
-  guarded(): boolean {
-    return this.ready() && !this.unguarded
   }
 
   list(workspaceId?: string): KeyMeta[] {
@@ -120,8 +99,7 @@ export class KeyVault {
         createdAt: k.createdAt,
         updatedAt: k.updatedAt,
         ...(k.lastUsedAt ? { lastUsedAt: k.lastUsedAt } : {}),
-        useCount: k.useCount,
-        allowed: k.allowed.map(({ id, label }) => ({ id, label }))
+        useCount: k.useCount
       }))
   }
 
@@ -142,8 +120,6 @@ export class KeyVault {
     if (old) {
       old.value = value
       old.updatedAt = at
-      // A yes was for the key as it was: a new one (production where staging was) asks again.
-      old.allowed = []
     } else
       d.keys.push({
         id: randomUUID(),
@@ -152,8 +128,7 @@ export class KeyVault {
         value,
         createdAt: at,
         updatedAt: at,
-        useCount: 0,
-        allowed: []
+        useCount: 0
       })
     this.save()
   }
@@ -164,26 +139,6 @@ export class KeyVault {
     d.keys = d.keys.filter((k) => k.id !== id)
     this.save()
     return true
-  }
-
-  allow(ids: string[], hash: string, label: string): void {
-    for (const k of this.load()?.keys ?? [])
-      if (ids.includes(k.id) && !k.allowed.some((a) => a.hash === hash))
-        k.allowed.push({ id: randomUUID(), hash, label })
-    this.save()
-  }
-
-  isAllowed(ids: string[], hash: string): boolean {
-    const keys = this.load()?.keys ?? []
-    if (this.unguarded) return false
-    return ids.every((id) => keys.find((k) => k.id === id)?.allowed.some((a) => a.hash === hash))
-  }
-
-  disallow(id: string, allowedId: string): void {
-    const k = this.load()?.keys.find((x) => x.id === id)
-    if (!k) return
-    k.allowed = k.allowed.filter((a) => a.id !== allowedId)
-    this.save()
   }
 
   used(ids: string[]): void {

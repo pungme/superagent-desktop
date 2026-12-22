@@ -405,8 +405,8 @@ export interface GuardrailAsk {
   /** 'permission' = a real Ask-mode prompt; 'guardrail' = the prompt-injection gate;
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
   kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
-  /** A command that uses a kept key: its sentence, and whether "Always" is offered. */
-  card?: { note: string; always: boolean }
+  /** A command that uses a kept key: its sentence. */
+  card?: { note: string }
 }
 
 export interface BoardCard {
@@ -809,7 +809,6 @@ export interface CoveApi {
   keysCancel: (id: string) => Promise<boolean>
   keysList: () => Promise<KeyMeta[]>
   keysRemove: (id: string) => Promise<boolean>
-  keysDisallow: (id: string, allowedId: string) => Promise<void>
   onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
@@ -2577,7 +2576,6 @@ const cove: CoveApi = {
   keysCancel: (id) => ipcRenderer.invoke('keys:cancel', id),
   keysList: () => ipcRenderer.invoke('keys:list'),
   keysRemove: (id) => ipcRenderer.invoke('keys:remove', id),
-  keysDisallow: (id, allowedId) => ipcRenderer.invoke('keys:disallow', id, allowedId),
   onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),

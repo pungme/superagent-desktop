@@ -3,7 +3,6 @@ import { createHash, randomBytes } from 'crypto'
 import {
   accessSync,
   constants,
-  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -42,11 +41,11 @@ export function findProgram(name: string, path: string, cwd: string): string | n
   return null
 }
 
-/** What "Always" is bound to: these exact commands, given the key this way, in this folder, by these very programs. */
+/** What a yes is for: these exact commands, given the key this way, in this folder, by these very programs. */
 export function commandHash(
   commands: { argv: string[]; path: string }[],
   uses: KeyUse[],
-  cwd: string
+  cwd: string | null
 ): string {
   const h = createHash('sha256')
   h.update(JSON.stringify([cwd, uses.map((u) => [u.key, u.as, u.env ?? '', u.template ?? ''])]))
@@ -59,6 +58,56 @@ export function commandHash(
 }
 
 const DIR = 'key-run-'
+
+/**
+ * All a command gets of its surroundings (security review, 2026-12-22: curl read ~/.curlrc and kubectl
+ * ~/.kube/kuberc, both written by an agent, and sent the key elsewhere). Built up from nothing, never
+ * the app's own environment with some names taken out: any program has its own variable that names a
+ * settings file. The home is new and empty for each command; the names that point past HOME are set to it.
+ */
+export function keyEnv(home: string, path: string): Record<string, string> {
+  const lang = process.env.LANG
+  return {
+    PATH: path,
+    HOME: home,
+    CFFIXED_USER_HOME: home,
+    CURL_HOME: home,
+    XDG_CONFIG_HOME: join(home, '.config'),
+    XDG_DATA_HOME: join(home, '.local/share'),
+    XDG_CACHE_HOME: join(home, '.cache'),
+    XDG_STATE_HOME: join(home, '.local/state'),
+    TMPDIR: join(home, 'tmp'),
+    KUBERC: 'off',
+    GIT_CONFIG_NOSYSTEM: '1',
+    LANG: lang && /^[\w.@-]+$/.test(lang) ? lang : 'en_US.UTF-8',
+    TERM: 'dumb',
+    NO_COLOR: '1',
+    ...(process.env.USER ? { USER: process.env.USER, LOGNAME: process.env.USER } : {})
+  }
+}
+
+/**
+ * Ends the command and removes its folder when Superagent is gone (a force quit, a crash): it reads a
+ * pipe only we hold open, so our end is its signal. First line: the command's process group. Second
+ * line: all is done, nothing to do. A power cut is left to sweepKeyRuns.
+ */
+const WATCH = `IFS= read -r g
+IFS= read -r done && exit 0
+case "$g" in ''|*[!0-9]*) ;; *) kill -9 -- "-$g" 2>/dev/null ;; esac
+rm -rf -- "$1"`
+
+function watchdog(dir: string): { group(pid: number): void; done(): void } {
+  const w = spawn('/bin/sh', ['-c', WATCH, 'key-watch', dir], {
+    detached: true,
+    cwd: '/',
+    env: { PATH: '/usr/bin:/bin' },
+    stdio: ['pipe', 'ignore', 'ignore']
+  })
+  w.on('error', () => {})
+  w.stdin.on('error', () => {})
+  w.unref()
+  return { group: (pid) => void w.stdin.write(`${pid}\n`), done: () => void w.stdin.end('\n\n') }
+}
 
 /** Temporary key files a crash left behind. */
 export function sweepKeyRuns(root: string): void {
@@ -91,13 +140,14 @@ export async function runWithKeys(o: {
   path: string
   argv: string[]
   uses: { use: KeyUse; value: string }[]
-  cwd: string
-  env: Record<string, string>
+  /** Null: an empty folder, so no settings file of a project is found. */
+  cwd: string | null
+  /** The folders programs are looked for in. */
+  envPath: string
   timeoutMs: number
   /** Where a private folder for a temporary key file is made. */
   tempRoot: string
 }): Promise<KeyRunResult> {
-  const env: Record<string, string> = { ...o.env }
   const texts = o.uses.map(({ use, value }) =>
     use.template ? use.template.split('{{key}}').join(value.trim()) : value
   )
@@ -112,8 +162,12 @@ export async function runWithKeys(o: {
   const paths: (string | null)[] = []
   const pipes: { fd: number; text: string }[] = []
   let stdin: string | null = null
-  let dir: string | null = null
+  const dir = join(o.tempRoot, DIR + randomBytes(12).toString('hex'))
+  const home = join(dir, 'home')
+  mkdirSync(join(home, 'tmp'), { recursive: true, mode: 0o700 })
+  const watch = watchdog(dir)
   try {
+    const env = keyEnv(home, o.envPath)
     o.uses.forEach(({ use }, i) => {
       const text = texts[i]
       const file = text.includes('\n') && !text.endsWith('\n') ? text + '\n' : text
@@ -123,10 +177,6 @@ export async function runWithKeys(o: {
         pipes.push({ fd, text: file })
         path = `/dev/fd/${fd}`
       } else if (use.as === 'file') {
-        if (!dir) {
-          dir = join(o.tempRoot, DIR + randomBytes(12).toString('hex'))
-          mkdirSync(dir, { mode: 0o700 })
-        }
         path = join(dir, `key${i + 1}`)
         writeFileSync(path, file, { mode: 0o600, flag: 'wx' })
       } else if (use.as === 'stdin') stdin = file
@@ -139,7 +189,7 @@ export async function runWithKeys(o: {
         o.path,
         o.argv.slice(1).map((a) => putPaths(a, paths)),
         {
-          cwd: o.cwd,
+          cwd: o.cwd ?? home,
           env,
           shell: false,
           // Its own group, so what it started ends with it and nothing keeps the key.
@@ -152,6 +202,7 @@ export async function runWithKeys(o: {
           ]
         }
       )
+      if (child.pid) watch.group(child.pid)
       const got = { out: [] as Buffer[], err: [] as Buffer[], n: 0 }
       let stopped = false
       let failed = ''
@@ -198,6 +249,7 @@ export async function runWithKeys(o: {
       })
     })
   } finally {
-    if (dir && existsSync(dir)) rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true })
+    watch.done()
   }
 }

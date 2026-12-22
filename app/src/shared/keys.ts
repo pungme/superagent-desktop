@@ -5,7 +5,7 @@
  *
  * Two places a key can go, and they promise different things:
  *  - KEPT (the default): sealed in <userData>/keys.vault. An agent uses it by name with
- *    run_with_key; Superagent hands it to that one command and hides it from what comes back.
+ *    run_with_key; Superagent hands it to that one command and tries to hide it in what comes back.
  *  - A FILE (a kubeconfig, a line in .env): for a program that reads its key from there by itself.
  *    Any agent with a shell can read that file afterwards; the card says so in those words.
  */
@@ -84,8 +84,6 @@ export interface KeyMeta {
   updatedAt: number
   lastUsedAt?: number
   useCount: number
-  /** Commands the person allowed for good. */
-  allowed: { id: string; label: string }[]
 }
 
 export const KEY_MAX = 256 * 1024
@@ -232,6 +230,17 @@ const INTERPRETER =
   /^(python|python\d[\d.]*|pypy\d*|node|nodejs|deno|bun|ruby|perl|php|lua|swift|tclsh|rscript|java|go)$/
 const RUNNER =
   /^(git|npm|npx|pnpm|yarn|bunx|make|gmake|just|rake|gradle|gradlew|mvn|cargo|uv|uvx|poetry|pipx|pip\d*|tsx|ts-node|task|docker|docker-compose|podman)$/
+/** Tools that load code or settings from the folder they run in (terraform's *.tf, a chart, a playbook). */
+const PROJECT_TOOL =
+  /^(terraform|tofu|terragrunt|helm|helmfile|kustomize|skaffold|tilt|pulumi|cdk|cdktf|sam|packer|vagrant|ansible.*|ssh|scp|sftp|mosh|serverless|sls|vercel|netlify|wrangler|flyctl|fly|heroku|firebase|eas|expo|fastlane|bazel|sbt|xcodebuild|pod|bundle|composer|dotnet|nx|turbo|vite|webpack|jest|vitest|pytest|mocha|playwright|gh|glab|act|direnv|mise|nix)$/
+/** kubectl's own commands: any other word starts a program named kubectl-<word> from the PATH. */
+const KUBECTL = new Set(
+  (
+    'create expose run set explain get edit delete rollout scale autoscale certificate cluster-info top cordon uncordon drain ' +
+    'taint describe logs attach exec port-forward proxy cp auth debug events diff apply patch replace wait kustomize label ' +
+    'annotate completion alpha api-resources api-versions config plugin version options help'
+  ).split(' ')
+)
 const INLINE =
   /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
 
@@ -256,12 +265,102 @@ export function refusedCommand(argv: string[]): string | null {
   return null
 }
 
-/** The command runs code a conversation could have written: said on the card, never allowed for good. */
+/** The command runs code, or loads files, a conversation could have written: said on the card. */
 export function runsScript(argv: string[], programPath: string, agentDirs: string[]): boolean {
   const base = baseOf(argv[0] ?? '')
-  if (INTERPRETER.test(base) || RUNNER.test(base)) return true
+  if (INTERPRETER.test(base) || RUNNER.test(base) || PROJECT_TOOL.test(base)) return true
+  if (base === 'kubectl') {
+    const word = argv.slice(1).find((a) => !a.startsWith('-'))
+    if (word && !KUBECTL.has(word)) return true
+  }
   return agentDirs.some(
     (d) => d && (programPath === d || programPath.startsWith(d.replace(/\/+$/, '') + '/'))
+  )
+}
+
+/**
+ * The switches a program needs so that no settings file can add to what the card shows, or why the
+ * command is refused. An empty home is not enough for these: curl, wget and ssh ask the system where
+ * the person's real home is. `base` is the program's real name.
+ */
+export function guardArgs(argv: string[], base: string): { argv: string[] } | { no: string } {
+  const [name, ...rest] = argv
+  const file = (what: string): { no: string } => ({
+    no: `${what} makes ${base} do more than the person can see on the card. Give everything as plain arguments`
+  })
+  if (base === 'curl') {
+    for (const a of rest) {
+      // Long names may be shortened; short ones may stand together (-sSK file).
+      if (/^--conf/.test(a) || /^-[^-AbcCdDeEFhHmoPQrtTuUwxXyYz]*K/.test(a)) return file(a)
+      if (/^--(trac|lib|std|proto-d)/.test(a) || /file:\//i.test(a))
+        return { no: `${visible(a.slice(0, 40))} would only write the key somewhere` }
+    }
+    return { argv: [name, '-q', ...rest] }
+  }
+  if (base === 'wget') {
+    if (rest.some((a) => /^--(conf|exe|use-ask)/.test(a) || /^-[A-Za-z]*e/.test(a))) return file('that')
+    return { argv: [name, '--no-config', ...rest] }
+  }
+  if (base === 'ssh' || base === 'scp' || base === 'sftp') {
+    if (rest.some((a) => /^-[^-]*F/.test(a))) return file('-F')
+    return { argv: [name, '-F', '/dev/null', ...rest] }
+  }
+  if (base === 'kubectl' && rest.some((a) => /^--kuberc/.test(a))) return file('--kuberc')
+  if (base === 'psql') return { argv: [name, '-X', ...rest] }
+  return { argv }
+}
+
+/** Names in a settings file that start a program, in small letters (Go reads them in any case). */
+const STARTS_PROGRAM = new Set([
+  'exec',
+  'auth-provider',
+  'credhelpers',
+  'credsstore',
+  'credential_process',
+  'script-shell'
+])
+const STARTS_PROGRAM_TEXT =
+  /credential_process|credential_helper|credentials_helper|cred(s?store|helpers)|script-shell|proxycommand|sshcommand|localcommand|^\s*(helper|insteadof)\s*=/im
+
+/**
+ * Text an agent puts around a key may not start a program with it (security review: a kubeconfig with
+ * an exec: block ran /bin/sh). Read as the program would read it, so another spelling of the word
+ * ("\\x65xec", an anchor, JSON) is the same word. `parse` gives every document in the text, or throws.
+ */
+export function templateProblem(
+  template: string,
+  kube: boolean,
+  parse: (text: string) => unknown[]
+): string | null {
+  const no =
+    'the template has a part that starts a program (exec, auth-provider, a credential helper). Only plain settings may stand around a key'
+  if (STARTS_PROGRAM_TEXT.test(template)) return no
+  let docs: unknown[]
+  try {
+    docs = parse(template.split('{{key}}').join('k'))
+  } catch {
+    // Not YAML (an .ini, an .npmrc): it can only be a kubeconfig that another reader takes for one.
+    return kube || /exec|auth-?provider|clusters|users|\\[xuU]/i.test(template)
+      ? 'the template could not be read as YAML or JSON, so it could not be checked'
+      : null
+  }
+  const seen = new Set<unknown>()
+  const bad = (v: unknown): boolean => {
+    if (!v || typeof v !== 'object' || seen.has(v)) return false
+    seen.add(v)
+    return Object.entries(v).some(
+      ([k, x]) => STARTS_PROGRAM.has(k.trim().toLowerCase()) || bad(x)
+    )
+  }
+  return docs.some(bad) ? no : null
+}
+
+/** Variables that name a settings file, a home or a program to start: never the place for a key. */
+export function envRefused(name: string): boolean {
+  return (
+    /^(PATH|HOME|SHELL|USER|TMPDIR|ENV|BASH_ENV|KUBERC|CURL_HOME|WGETRC|CFFIXED_|DYLD_|LD_|XDG_|GIT_|SSH_|PYTHON|PERL|RUBY|NODE_|JAVA_|_JAVA|JDK_|TF_CLI_|ANSIBLE_|LESS|PSQLRC)/i.test(
+      name
+    ) || /(EDITOR|VISUAL|PAGER|BROWSER|OPTIONS|OPTS|COMMAND|DIFF|ASKPASS|PRELOAD|SCRIPT_SHELL)$/i.test(name)
   )
 }
 
@@ -278,15 +377,20 @@ export function commandLine(argv: string[]): string {
 const GIVEN: Record<KeyGiveAs, string> = {
   pipe: 'through a pipe only this command can read',
   stdin: 'on its input, which only this command can read',
-  file: 'in a temporary file, deleted when it ends',
+  file: 'in a temporary file, deleted when the command ends',
   env: 'as an environment variable'
 }
 
 /** The card's text for a use of keys: what runs, how each key gets there, and any text put around it. */
-export function usePreview(uses: KeyUse[], commands: { argv: string[]; path: string }[]): string {
+export function usePreview(
+  uses: KeyUse[],
+  commands: { argv: string[]; path: string }[],
+  cwd: string | null
+): string {
   const names = uses.map((u) => `“${u.key}”`).join(', ')
   const lines = [`Use the key${uses.length > 1 ? 's' : ''} ${names} in:`]
   for (const c of commands) lines.push(commandLine([c.path, ...c.argv.slice(1)]))
+  lines.push('', cwd ? `Runs in ${visible(cwd)}` : 'Runs in an empty folder, without your settings files')
   for (const u of uses) {
     lines.push('', `${u.key}: ${GIVEN[u.as]}${u.env ? ` (${u.env})` : ''}`)
     if (u.template)
@@ -302,12 +406,12 @@ export function usePreview(uses: KeyUse[], commands: { argv: string[]; path: str
 export function useNote(uses: KeyUse[], script: boolean): string {
   const weak = uses.some((u) => u.as === 'file' || u.as === 'env')
   return (
-    'The key goes to this command, not to the agent. Superagent hides it in what the agent reads back.' +
+    'The key goes to this command, not to the agent. Superagent tries to hide it in what the agent reads back, but a command can print it in pieces or another spelling.' +
     (weak
       ? ' While the command runs, other programs on this Mac, an agent’s included, could look at the key.'
       : '') +
     (script
-      ? ' This runs a script or project code, which an agent may have written: it can do anything with the key, so allow it only if you trust it.'
+      ? ' This runs code or loads files from the project, which an agent may have written: they can do anything with the key, so allow it only if you trust them.'
       : ' The command itself can use the key fully, so check what it does and where it sends.')
   )
 }

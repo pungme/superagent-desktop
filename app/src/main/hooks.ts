@@ -208,15 +208,14 @@ const GATE_TIMEOUT_MS = 120_000
  *  browser (browser_use, browser-ask.ts); no is "Stay here". */
 export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
 
-/** What a card says beside the preview (a key's use, keys.ts): its sentence, and whether "Always" is offered. */
+/** What a card says beside the preview (a key's use, keys.ts). */
 export interface ApprovalCard {
   note: string
-  always: boolean
 }
 
 /**
  * May this command have a kept key (keys.ts)? The login card's rules: answered at the Mac only,
- * never by Auto-allow, three answers. `signal` ends the card when the agent's call is gone.
+ * never by Auto-allow; yes or no, for this once. `signal` ends the card when the agent's call is gone.
  */
 export function requestKeyUseApproval(
   workspaceId: string,
@@ -224,21 +223,18 @@ export function requestKeyUseApproval(
   preview: string,
   card: ApprovalCard,
   signal: AbortSignal
-): Promise<'once' | 'always' | 'deny' | 'expired'> {
-  let rest = false
+): Promise<'once' | 'deny' | 'expired'> {
   return requestApprovalOutcome(
     workspaceId,
     sessionId,
     'mcp__cove-browser__run_with_key',
     preview,
     'login',
-    (r) => {
-      rest = r
-    },
+    undefined,
     false,
     signal,
     card
-  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : 'once'))
 }
 
 /**

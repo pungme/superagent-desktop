@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { spawn } from 'child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
@@ -25,10 +26,8 @@ users:
 current-context: made-up-prod
 `
 let root: string
-let env: Record<string, string>
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'key-run-test-')))
-  env = { PATH: process.env.PATH ?? '', HOME: root }
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
@@ -40,7 +39,7 @@ const run = (code: string, use: Partial<KeyUse>, value = KUBE, timeoutMs = 15_00
     argv: ['node', script, '{key}'],
     uses: [{ use: { key: 'k', as: 'pipe', ...use }, value }],
     cwd: root,
-    env,
+    envPath: process.env.PATH ?? '',
     timeoutMs,
     tempRoot: root
   })
@@ -100,7 +99,7 @@ describe('what a command can print', () => {
     expect(lines).toHaveLength(7)
     for (const l of lines) expect(l).toContain(HIDDEN)
     expect(r.out).not.toContain(TOKEN.slice(4, 16))
-    // The honest limit (CLAUDE.md, Keys): a program set on it can re-code it past any list.
+    // The honest limit (docs/agent-notes/keys.md): a program set on it can re-code it past any list.
     const odd = await run(`console.log([...process.env.T].join('-'))`, { as: 'env', env: 'T' }, TOKEN)
     expect(odd.out).toContain([...TOKEN].join('-'))
   })
@@ -125,7 +124,51 @@ describe('what a command can print', () => {
   })
 })
 
+describe('what surrounds a command', () => {
+  it('is an empty home of its own and nothing of the app or the person', async () => {
+    process.env.AN_INHERITED_SETTING = 'x'
+    process.env.KUBECONFIG = '/somewhere'
+    try {
+      const r = await run(
+        `const fs=require('fs'),os=require('os');console.log(JSON.stringify({home:os.homedir(),in:fs.readdirSync(os.homedir()),env:Object.keys(process.env),e:process.env}))`,
+        { as: 'pipe' }
+      )
+      const s = JSON.parse(r.out)
+      expect(s.home).toMatch(/key-run-[0-9a-f]+\/home$/)
+      expect(s.in).toEqual(['tmp'])
+      expect(s.env).not.toContain('AN_INHERITED_SETTING')
+      expect(s.env).not.toContain('KUBECONFIG')
+      for (const k of ['CURL_HOME', 'CFFIXED_USER_HOME']) expect(s.e[k]).toBe(s.home)
+      expect(s.e.XDG_CONFIG_HOME.startsWith(s.home)).toBe(true)
+      expect(s.e.KUBERC).toBe('off')
+      expect(left()).toEqual([])
+    } finally {
+      delete process.env.AN_INHERITED_SETTING
+      delete process.env.KUBECONFIG
+    }
+  })
+})
+
 describe('the end of a command', () => {
+  it('a force quit ends the command and takes the key file away at once', async () => {
+    // A second process stands in for the app: it runs the real code, and is killed in the middle.
+    const { build } = await import('esbuild')
+    const app = join(root, 'app.cjs')
+    await build({ entryPoints: [join(__dirname, 'key-run.ts')], bundle: true, platform: 'node', outfile: app, logLevel: 'silent' })
+    const pidFile = join(root, 'pid')
+    const main = `require(${JSON.stringify(app)}).runWithKeys({path:process.execPath,argv:['node','-e','require("fs").writeFileSync(${JSON.stringify(pidFile)},process.pid+" "+process.argv[1]);setInterval(()=>{},1000)','{key}'],uses:[{use:{key:'k',as:'file'},value:'${TOKEN}'}],cwd:null,envPath:'/usr/bin',timeoutMs:60000,tempRoot:${JSON.stringify(root)}})`
+    const p = spawn(process.execPath, ['-e', main], { stdio: 'ignore' })
+    const until = async (ok: () => boolean): Promise<void> => {
+      for (let i = 0; i < 100 && !ok(); i++) await new Promise((d) => setTimeout(d, 50))
+      expect(ok()).toBe(true)
+    }
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, 'utf8').includes(' '))
+    const [pid, file] = readFileSync(pidFile, 'utf8').split(' ')
+    expect(readFileSync(file, 'utf8')).toBe(TOKEN)
+    p.kill('SIGKILL')
+    await until(() => left().length === 0)
+    await until(() => { try { process.kill(Number(pid), 0); return false } catch { return true } })
+  })
   it('stops one that takes too long, and what it started', async () => {
     const mark = join(root, 'alive')
     const t0 = Date.now()
@@ -145,7 +188,7 @@ describe('the end of a command', () => {
     writeFileSync(bad, 'not a program')
     const r = await runWithKeys({
       path: bad, argv: ['bad', '{key}'], uses: [{ use: { key: 'k', as: 'file' }, value: TOKEN }],
-      cwd: join(root, 'nowhere'), env, timeoutMs: 5000, tempRoot: root
+      cwd: join(root, 'nowhere'), envPath: '/usr/bin', timeoutMs: 5000, tempRoot: root
     })
     expect(r.err).toContain('could not be started')
     expect(left()).toEqual([])
@@ -158,7 +201,7 @@ describe('the end of a command', () => {
   })
 })
 
-it('"Always" holds for the same command, folder, way and program only', () => {
+it('a yes holds for the same command, folder, way and program only', () => {
   const p = join(root, 'tool')
   writeFileSync(p, 'one')
   chmodSync(p, 0o755)

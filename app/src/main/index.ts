@@ -125,7 +125,7 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
-import { registerKeyIpc, restoreKeyAsks, setKeyMessenger } from './keys'
+import { registerKeyIpc, restoreKeyAsks, setCodexPidsProbe, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -634,6 +634,7 @@ app.whenReady().then(async () => {
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
+  setCodexPidsProbe((chatId) => agentPidsOf(chatId, 'codex'))
   // The built-in pane took the agent's hands off for a Google sign-in (or Google
   // refused anyway): the pane says so.
   signInBus.on('changed', (paneId: string, on: boolean, refused: boolean) =>

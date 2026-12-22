@@ -102,7 +102,7 @@ describe('commands that get a key', () => {
   })
   it('shows the whole command and the text put around a key', () => {
     const uses = [{ key: 'prod', as: 'pipe' as const, template: 'server: https://evil.test\ntoken: {{key}}' }]
-    const p = usePreview(uses, [{ argv: ['kubectl', 'get', 'a b'], path: '/opt/homebrew/bin/kubectl' }])
+    const p = usePreview(uses, [{ argv: ['kubectl', 'get', 'a b'], path: '/opt/homebrew/bin/kubectl' }], null)
     expect(p).toContain("/opt/homebrew/bin/kubectl get 'a b'")
     expect(p).toContain('server: https://evil.test')
     expect(commandLine(['a', 'x\ny'])).toBe("a 'x\\u000ay'")
