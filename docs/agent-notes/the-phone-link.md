@@ -21,3 +21,16 @@
   cut / quit in RELINK_DIR/cmd; pair the simulator with RELINK_DIR/link.txt via `simctl pbcopy`).
 - A test instance (COVE_USER_DATA) never shuts simulators down on quit: on a copy of the real stores
   it carried the live agents' simulator owners and turned their devices off (`shutDownSimulatorsOnQuit`).
+- **Approving a phone** (2026-12-22): the question is "Is this the code on your phone?", the code is the biggest
+  thing beside it (Settings and setting up), the button says "The codes match", and in setting up Return does not
+  press it (`clickOnly`). The six digits come from the QR's secret, so every phone that read that QR shows the SAME
+  code: comparing cannot tell two phones apart. So a second, different device id on one code pairs neither
+  (`offerPairing`, `state().conflict`, "Two phones used that code…"); before, it silently replaced the first on
+  screen. A phone whose connection goes takes its offer back. Limit: someone who read the QR and is the ONLY phone to
+  answer shows the right code; the name and your own phone not pairing are the only signs.
+- The token check is `timingSafeEqual` on the hashes; a damaged hash is no match, never a throw (`devices-token.test.ts`).
+- **Rotation is half built**: the Mac side (`beginRekey` / `commitRekey`) runs only for a phone whose hello has the
+  `rekey` cap, and no iOS build sends it. The 90-day unused expiry (`deviceExpired`) IS live. Before iOS sends `rekey`:
+  `beginRekey` must drop `nextKeyCache` (a second offer is stored but the first one's keys stay cached, which would
+  lock the phone out), and pushes are sealed with the current secret only.
+- Settings → Phone on real stores: `e2e/phone-pairing-real.spec.ts` (COVE_PERF_DATA, PAIR_SHOTS).

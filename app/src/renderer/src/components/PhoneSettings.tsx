@@ -15,6 +15,10 @@ export const IPHONE_APP_URL = 'https://testflight.apple.com/join/hvg9RGMh'
 
 const DEFAULT_RELAY = 'wss://superagent-relay.superagent-relay.workers.dev'
 
+/** Both phones that read one QR show the same code, so comparing cannot tell them apart. */
+export const PAIR_CONFLICT =
+  'Two phones used that code, so neither was paired. Show a new code and scan it with one phone.'
+
 export function encodePayload(p: object): string {
   const json = JSON.stringify(p)
   const b64 = btoa(unescape(encodeURIComponent(json)))
@@ -171,6 +175,11 @@ export function PhoneSettings(): React.JSX.Element {
               <b>macOS will ask once</b> to let Superagent use your login keychain &mdash; that is
               where the pairing key is kept. Choose <b>Always Allow</b>.
             </span>
+            {pairing.conflict && (
+              <span className="phone-error" role="alert">
+                {PAIR_CONFLICT}
+              </span>
+            )}
             {pairError && <span className="phone-error">{pairError}</span>}
           </div>
           <button
@@ -198,7 +207,7 @@ export function PhoneSettings(): React.JSX.Element {
             {request ? (
               <>
                 <strong>{request.device.name} wants to pair</strong>
-                <span>Check that your phone shows the same code, then accept.</span>
+                <span>Is this the code on your phone? If it is not, someone else is trying to pair.</span>
                 <div className="phone-code" aria-label="Pairing code">
                   {request.code.slice(0, 3)} {request.code.slice(3)}
                 </div>
@@ -207,14 +216,14 @@ export function PhoneSettings(): React.JSX.Element {
                     className="phone-btn"
                     data-agent-off="" onClick={() => window.cove.companionPairDecide(false)}
                   >
-                    Not my phone
+                    No, don&rsquo;t pair
                   </button>
                   <button
                     className="phone-btn primary"
                     data-agent-off=""
                     onClick={() => window.cove.companionPairDecide(true)}
                   >
-                    Accept
+                    The codes match
                   </button>
                 </div>
               </>

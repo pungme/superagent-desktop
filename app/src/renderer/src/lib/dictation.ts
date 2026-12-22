@@ -181,7 +181,8 @@ interface Dictation {
   error: string | null
   /** Start the engine before the first press (hover on the mic). */
   prepare: () => void
-  start: () => Promise<void>
+  /** Opens the microphone; false when it did not (refused, failed, or called off meanwhile). */
+  start: () => Promise<boolean>
   /** Stops recording and resolves with the text to insert ('' if nothing was said). */
   stop: () => Promise<string>
   /** The raw and cleaned text of the dictation that just finished, when they differ. */
@@ -223,6 +224,8 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
   const rafRef = useRef<number | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const recordingRef = useRef(false)
+  /** Counts starts and cancels: a start that finds it moved on was called off while the mic opened. */
+  const startRef = useRef(0)
   /** The recording so far, as 16 kHz mono pieces. */
   const piecesRef = useRef<Float32Array[]>([])
   const totalRef = useRef(0)
@@ -428,8 +431,9 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
     }
   }, [closeMic, flushToHelper, runCleanup])
 
-  const start = useCallback(async (): Promise<void> => {
-    if (recordingRef.current) return
+  const start = useCallback(async (): Promise<boolean> => {
+    if (recordingRef.current) return true
+    const mine = ++startRef.current
     setError(null)
     setMicDenied(false)
     setPartial('')
@@ -443,11 +447,12 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
         setMicDenied(true)
         setError(MIC_OFF)
         void cue('error')
-        return
+        return false
       }
     } catch {
       /* no answer is not a no: the page's own request below still decides */
     }
+    if (startRef.current !== mine) return false
     const session = nextSession++
     sessionRef.current = session
     sentRef.current = 0
@@ -468,6 +473,12 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
     })
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Cancelled (or started again) while the microphone was opening: this one must not stay on.
+      if (startRef.current !== mine) {
+        stream.getTracks().forEach((t) => t.stop())
+        void helper.then(() => window.cove.dictationCancel?.(session))
+        return false
+      }
       streamRef.current = stream
       // The samples both engines want, straight from the mic: 16 kHz, mono.
       const ctx = new AudioContext({ sampleRate: SAMPLE_RATE })
@@ -509,7 +520,9 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
       setState('recording')
       void cue('start')
       guessTimerRef.current = setInterval(guess, GUESS_EVERY_MS)
+      return true
     } catch (e) {
+      if (startRef.current !== mine) return false
       closeMic()
       if ((appleRef.current as string) !== 'no') window.cove.dictationCancel?.(session)
       appleRef.current = 'no'
@@ -520,6 +533,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
         setMicDenied(true)
         setError(MIC_OFF)
       } else setError(e instanceof Error ? e.message : 'Could not access the microphone')
+      return false
     }
   }, [closeMic, guess, flushToHelper])
 
@@ -531,6 +545,7 @@ export function useDictation(opts: DictationOptions = {}): Dictation {
    */
   const cancel = useCallback((): void => {
     const wasRecording = recordingRef.current
+    startRef.current++
     closeMic()
     if (appleRef.current !== 'no') window.cove.dictationCancel?.(sessionRef.current)
     appleRef.current = 'no'

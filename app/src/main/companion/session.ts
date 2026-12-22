@@ -88,6 +88,8 @@ export class ClientConn {
   private sealer: Sealer | null = null
   private opener: Opener | null = null
   private pairing = false
+  /** Takes this phone's pairing offer back when its connection goes before the Mac decides. */
+  private withdrawOffer: (() => void) | null = null
   /** `hello` came with this device's token: the key probe alone is not enough for remote control. */
   helloDone = false
   /** Any frame at all has arrived on this connection. */
@@ -165,6 +167,7 @@ export class ClientConn {
   close(): void {
     if (this.closed) return
     this.closed = true
+    this.withdrawOffer?.()
     this.stopReplays()
     remoteConnGone(this.id)
     this.relay.closeConn(this.id)
@@ -233,6 +236,7 @@ export class ClientConn {
   dispose(): void {
     if (this.closed) return
     this.closed = true
+    this.withdrawOffer?.()
     this.stopReplays()
     remoteConnGone(this.id)
     this.onClosed(this)
@@ -329,7 +333,7 @@ export class ClientConn {
         this.close()
         return
       }
-      offerPairing(frame.device, (accepted) => {
+      this.withdrawOffer = offerPairing(frame.device, (accepted) => {
         if (!accepted) {
           this.send({ t: 'bye', reason: 'pairing-closed' })
           this.close()

@@ -370,6 +370,8 @@ export interface CompanionState {
   connected: string[]
   pairing: {
     open: boolean
+    /** Two different phones used the last code, so neither was paired. */
+    conflict?: boolean
     payload?: PairPayload
     code?: string
     expiresAt?: number
@@ -1688,6 +1690,8 @@ export interface CoveApi {
   dotBarOpen: () => Promise<boolean>
   /** Hold-to-talk on the icon: true while the press lasts, false on release. */
   onDotHold: (cb: (down: boolean) => void) => () => void
+  /** The Mac is locked, asleep or another user's: whatever this Dot page is listening with goes off. */
+  onDotMicOff: (cb: () => void) => () => void
   /** What this Dot page is doing, for the menu-bar icon. */
   dotState: (f: {
     listening: boolean
@@ -2940,6 +2944,7 @@ const cove: CoveApi = {
   onTalkHotkey: (cb) =>
     subscribe('dot:talk-hotkey', (s) => cb(s as { hotkey: string; ok: boolean })),
   onDotTalk: (cb) => subscribe('dot:talk', () => cb()),
+  onDotMicOff: (cb) => subscribe('dot:mic-off', () => cb()),
   micAccess: () => ipcRenderer.invoke('mic:access'),
   micOpenSettings: () => ipcRenderer.invoke('mic:open-settings'),
   dictationPrepare: () => ipcRenderer.invoke('dictation:prepare'),

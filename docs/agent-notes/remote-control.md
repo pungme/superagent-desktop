@@ -179,3 +179,7 @@
   `cuse --dry` covers the helper's new fast actions (`jump tap down up dragto
   wheel`). `scripts/remote-stream-bench.mjs` measures the stream on app
   screenshots.
+- **Removing the phone ends its session at once** (2026-12-22): `companion:revoke` closes the phone's
+  connection, whose `remoteConnGone` ends the session in the same call: queued input is refused, a picture being
+  taken is thrown away, the banner goes. Proven on the real app and relay with a phone that goes on sending
+  (`e2e/phone-remote-control.spec.ts`, needs `COVE_E2E_RELAY=1`, or the quiet run never dials the relay).

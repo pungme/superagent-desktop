@@ -13,7 +13,14 @@ export const CONDUCTOR_STEP_KEY = 'cove.conductorIntroduced'
 export interface ConductorStepParts {
   body: React.JSX.Element
   /** The footer's main button. */
-  primary: { label: string; onClick: () => void; disabled?: boolean; testId: string }
+  primary: {
+    label: string
+    onClick: () => void
+    disabled?: boolean
+    testId: string
+    /** Return does not press it: it takes a click. */
+    clickOnly?: boolean
+  }
   /** A quiet button at the footer's left, when there is a second way. */
   secondary: { label: string; onClick: () => void; disabled?: boolean } | null
   /** Skip / Esc: go on without starting one. */

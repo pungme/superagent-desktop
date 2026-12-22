@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import type { CompanionState } from '../../../preload'
-import { encodePayload, IPHONE_APP_URL } from './PhoneSettings'
+import { encodePayload, IPHONE_APP_URL, PAIR_CONFLICT } from './PhoneSettings'
 import type { ConductorStepParts } from './OnboardingConductor'
 
 /** Set once the phone has been offered, so setting up again goes straight past it. */
@@ -103,7 +103,7 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
             {request ? (
               <>
                 <strong>{request.device.name} wants to pair</strong>
-                <span>Check that your phone shows this code, then accept.</span>
+                <span>Is this the code on your phone? If it is not, someone else is trying to pair.</span>
               </>
             ) : (
               <>
@@ -111,7 +111,7 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
                 <span>On your phone: Pair a Mac, then point the camera here.</span>
               </>
             )}
-            <span className="ob-phone-code" aria-label="Pairing code">
+            <span className={`ob-phone-code ${request ? 'ask' : ''}`} aria-label="Pairing code">
               {spaced}
             </span>
             {!request && <span>Expires in {secondsLeft}s.</span>}
@@ -137,6 +137,11 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
           </div>
         </div>
       )}
+      {pairing?.conflict && !paired && (
+        <p role="alert" className="cs-err">
+          {PAIR_CONFLICT}
+        </p>
+      )}
       {error && (
         <p role="alert" className="cs-err">
           {error}
@@ -156,7 +161,9 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
       ? { label: 'Continue', onClick: finish, testId: 'onboarding-phone-continue' }
       : request
         ? {
-            label: 'Accept',
+            label: 'The codes match',
+            // Return is for walking through setting up: approving a phone takes a click.
+            clickOnly: true,
             onClick: () => window.cove.companionPairDecide(true),
             testId: 'onboarding-phone-accept'
           }
@@ -171,7 +178,7 @@ export function usePhoneStep(onDone: () => void): ConductorStepParts {
     secondary: paired
       ? null
       : request
-        ? { label: 'Not my phone', onClick: () => window.cove.companionPairDecide(false) }
+        ? { label: 'No, don’t pair', onClick: () => window.cove.companionPairDecide(false) }
         : open
           ? { label: 'Cancel pairing', onClick: () => window.cove.companionPairCancel() }
           : null,

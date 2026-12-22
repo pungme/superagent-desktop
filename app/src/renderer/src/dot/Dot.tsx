@@ -424,6 +424,8 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
   // Mac; only the words do. Rules: shared/voice-session.ts.
   const [talking, setTalking] = useState(false)
   const talkingRef = useRef(false)
+  /** The icon is being held down to talk. */
+  const holdRef = useRef(false)
   const voiceRef = useRef<VoiceState>(startVoice(Date.now()))
   const lastHeardAt = useRef(0)
   const busyRef = useRef(false)
@@ -451,6 +453,8 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
     setTalking(true)
     if (!openRef.current) show()
   }
+  /** Bumped when a voice stop cancels the segment, so the next one starts even if none was open yet. */
+  const [segment, setSegment] = useState(0)
   const stopByVoice = useCallback((): void => {
     // Same ends as the banner's Stop: the Mac's mouse and keyboard, and the turn.
     void window.cove.computerStop()
@@ -459,6 +463,7 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
     if (t && (t.status === 'working' || t.status === 'needs')) void window.cove.dotStop(t.chatId)
     voiceRef.current = startVoice(Date.now())
     dictRef.current.cancel()
+    setSegment((n) => n + 1)
   }, [])
   // The microphone is on exactly while a session is: one segment at a time.
   useEffect(() => {
@@ -470,7 +475,7 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
       !dictation.error
     )
       void dictation.start()
-  }, [talking, speaking, dictation.state, dictation.micDenied, dictation.error]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [talking, speaking, segment, dictation.state, dictation.micDenied, dictation.error]) // eslint-disable-line react-hooks/exhaustive-deps
   // Microphone refused (or the engine failed): say so in place and drop the session; typing still works.
   useEffect(() => {
     if (talking && (dictation.micDenied || dictation.error)) endTalk()
@@ -505,8 +510,54 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
     }, 120)
     return () => clearInterval(tick)
   }, [talking, stopByVoice, endTalk])
-  // Closing the panel's window or leaving the page never leaves the microphone open.
+  // Leaving the page never leaves the microphone open.
   useEffect(() => () => dictRef.current.cancel(), [])
+  // Nor does a second press or a release that never comes. A recording outside a voice session (the
+  // shortcut, the mic button, a hold on the icon) ends when the panel is put away, and after two
+  // minutes without a new word: the microphone goes off and the words wait in the box, unsent.
+  // A voice session outlives the panel (the agent's own work puts it away); it has its own idle end.
+  /** Dictate anywhere is what is listening: its words go back to main, not into the box. */
+  const anywhereRef = useRef(false)
+  const anywhereHeard = useRef('')
+  const parkMic = useCallback((): void => {
+    holdRef.current = false
+    const d = dictRef.current
+    // Still opening: call it off. (Working out the words: the microphone is already closed.)
+    if (d.state === 'idle') d.cancel()
+    if (d.state !== 'recording') return
+    void d.stop().then((said) => {
+      const heard = said.trim()
+      if (!heard) return
+      if (anywhereRef.current) anywhereHeard.current = heard
+      else {
+        spokenDraft.current = true
+        setText((t) => (t ? `${t} ${heard}` : heard))
+      }
+    })
+  }, [])
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !open && !talkingRef.current && !anywhereRef.current) parkMic()
+    wasOpen.current = open
+  }, [open, parkMic])
+  useEffect(() => {
+    if (dictation.state !== 'recording' || talking) return
+    const t = setTimeout(parkMic, IDLE_END_MS)
+    return () => clearTimeout(t)
+  }, [dictation.state, dictation.partial, talking, parkMic])
+  // The Mac slept, locked or went to another user: off at once, with nothing kept or sent.
+  useEffect(
+    () =>
+      window.cove.onDotMicOff?.(() => {
+        holdRef.current = false
+        talkingRef.current = false
+        setTalking(false)
+        // Closed already while words are being worked out: that sentence was finished, let it be.
+        const d = dictRef.current
+        if (d.state === 'idle' || d.state === 'recording') d.cancel()
+      }),
+    []
+  )
 
   // The talk shortcut: one press opens the dot listening, the next sends what
   // was said, with nothing to click in between.
@@ -539,16 +590,27 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
       window.cove.onDictateAnywhere?.((cmd) => {
         const d = dictRef.current
         if (cmd === 'start') {
+          anywhereRef.current = true
+          anywhereHeard.current = ''
           void d.start().then(
-            () => window.cove.dictateAnywhereReply({ t: 'started', ok: true }),
+            (ok) => window.cove.dictateAnywhereReply({ t: 'started', ok }),
             () => window.cove.dictateAnywhereReply({ t: 'started', ok: false })
           )
         } else if (cmd === 'stop') {
           void d.stop().then(
-            (heard) => window.cove.dictateAnywhereReply({ t: 'heard', text: heard }),
-            () => window.cove.dictateAnywhereReply({ t: 'heard', text: '' })
+            (heard) => {
+              anywhereRef.current = false
+              window.cove.dictateAnywhereReply({ t: 'heard', text: heard || anywhereHeard.current })
+            },
+            () => {
+              anywhereRef.current = false
+              window.cove.dictateAnywhereReply({ t: 'heard', text: '' })
+            }
           )
-        } else d.cancel()
+        } else {
+          anywhereRef.current = false
+          d.cancel()
+        }
       }),
     []
   )
@@ -564,7 +626,6 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
       void window.cove.dotSpeak?.(task.answer)
   }, [task])
   // Hold to talk on the menu-bar icon: press talks, release sends what was said.
-  const holdRef = useRef(false)
   useEffect(
     () =>
       window.cove.onDotHold?.((down) => {
@@ -581,6 +642,11 @@ export function Dot({ bar = false }: { bar?: boolean }): React.JSX.Element {
           // Released before the microphone was up: give it a moment to be.
           for (let i = 0; i < 30 && dictRef.current.state !== 'recording'; i++)
             await new Promise((r) => setTimeout(r, 100))
+          // It never opened: call it off, or it would open with nobody holding.
+          if (dictRef.current.state !== 'recording') {
+            dictRef.current.cancel()
+            return
+          }
           const heard = (await dictRef.current.stop()).trim()
           const said = `${textRef.current} ${heard}`.trim()
           const f = finalAction(heard)

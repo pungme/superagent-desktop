@@ -3,7 +3,7 @@ import { appleModelRows } from '../shared/apple-chat'
 import { askToOpen } from './open-request'
 import { linkDot } from './dot-link'
 import { bringAppForward } from './app-hotkey'
-import { app, BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, powerMonitor, screen, shell } from 'electron'
 import { EventEmitter } from 'events'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -462,6 +462,8 @@ export function holdTalkStart(icon: Electron.Rectangle): void {
   if (isSpeaking()) stopSpeaking()
   openBarPanel(icon, false)
   const go = (): void => {
+    // Let go before the page was told: its release has gone by, so it would listen for good.
+    if (!holding) return
     if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', true)
   }
   if (barWin?.webContents.isLoading())
@@ -474,6 +476,16 @@ export function holdTalkEnd(): void {
   if (!holding) return
   holding = false
   if (barWin && !barWin.isDestroyed()) barWin.webContents.send('dot:hold', false)
+}
+
+/**
+ * Every microphone the Dot's pages hold goes off, now. The talk shortcut is press / press again and
+ * a hold on the icon ends with its release: neither second half comes once the Mac sleeps, locks or
+ * goes to another user, and it would listen to the room until someone was back.
+ */
+function micOff(): void {
+  holding = false
+  send('dot:mic-off')
 }
 
 export function dotSpeaking(): boolean {
@@ -661,6 +673,9 @@ export function registerDot(): void {
     w.on('closed', left)
   })
   ipcMain.handle('dot:away', () => awayForApp)
+  powerMonitor.on('suspend', micOff)
+  powerMonitor.on('lock-screen', micOff)
+  powerMonitor.on('user-did-resign-active', micOff)
   // Events are the quick way; this is the sure way. Whatever focus event went
   // missing (the app switcher, a Space change, a window closing as another
   // opened), within a moment the dot is where it should be: hidden while one

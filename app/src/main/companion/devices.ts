@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto'
 import { connLog } from './conn-log'
 import { getDb } from '../store'
 import { protect, unprotect, machineId } from './identity'
@@ -174,13 +175,15 @@ export function devicePushKey(id: string): Buffer | null {
   return k
 }
 
+/** Compared in constant time: how long a wrong token takes says nothing about how close it was. */
 export function tokenMatches(id: string, token: string): boolean {
   const row = getDb().prepare('SELECT tokenHash FROM devices WHERE id = ?').get(id) as
     { tokenHash: string } | undefined
   if (!row) return false
   const a = Buffer.from(row.tokenHash, 'hex')
   const b = Buffer.from(hashToken(token), 'hex')
-  return a.length === b.length && a.equals(b)
+  // timingSafeEqual throws on unequal lengths (a damaged row): that is simply no match.
+  return a.length === b.length && timingSafeEqual(a, b)
 }
 
 export function getDevice(id: string): Device | undefined {

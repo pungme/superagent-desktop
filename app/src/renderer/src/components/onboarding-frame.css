@@ -536,3 +536,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
+/* The moment to compare it with the phone: the biggest thing on the card. */
+.ob-phone-code.ask {
+  font-size: 32px;
+  line-height: 1.2;
+}

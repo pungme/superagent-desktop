@@ -11186,7 +11186,8 @@ html:not(.platform-win):not(.platform-linux)
   justify-content: center;
   color: var(--text-tertiary);
 }
-.phone-error {
+.phone-error,
+.settings-label .phone-error {
   display: block;
   margin-top: 6px;
   color: var(--danger, #e5484d);

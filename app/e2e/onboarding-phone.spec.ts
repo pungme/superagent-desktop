@@ -87,6 +87,33 @@ test('onboarding offers the phone app and pairs, or skips in one click', async (
       await page.waitForTimeout(600)
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `phone-step-pair-${scheme}.png`) })
     }
+    // A phone asks: the code to compare is the thing to look at.
+    await app.evaluate(({ ipcMain }) => {
+      const g = globalThis as unknown as {
+        st: { pairing: Record<string, unknown> }
+        push: () => void
+        decided: boolean[]
+      }
+      g.decided = []
+      ipcMain.removeAllListeners('companion:pair-decide')
+      ipcMain.on('companion:pair-decide', (_e, ok: boolean) => void g.decided.push(ok))
+      g.st.pairing.request = { device: { id: 'd1', name: 'Pung’s iPhone', model: 'iPhone' } }
+      g.push()
+    })
+    await expect(page.getByText('Is this the code on your phone?')).toBeVisible()
+    expect(
+      await page.locator('.ob-phone-code').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))
+    ).toBeGreaterThanOrEqual(30)
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme })
+      await page.waitForTimeout(600)
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `phone-step-ask-${scheme}.png`) })
+    }
+    await expect(page.getByTestId('onboarding-phone-accept')).toHaveText('The codes match')
+    await page.getByTestId('onboarding-phone-accept').click()
+    await expect
+      .poll(() => app.evaluate(() => (globalThis as unknown as { decided: boolean[] }).decided))
+      .toEqual([true])
     await app.evaluate(() => {
       const g = globalThis as unknown as {
         st: { devices: unknown[]; pairing: unknown }

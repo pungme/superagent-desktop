@@ -287,7 +287,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
         if (k.approval) setApproval(null)
         else k.skipStep()
       } else if (e.key === 'Enter' && !inControl && !k.approval) {
-        if (k.primary.disabled) return
+        if (k.primary.disabled || k.primary.clickOnly) return
         e.preventDefault()
         k.primary.onClick()
       }
@@ -550,7 +550,7 @@ export function Onboarding({ onDone }: OnboardingProps): React.JSX.Element | nul
             data-testid={primary.testId}
           >
             {primary.label}
-            <kbd aria-hidden="true">↩</kbd>
+            {!primary.clickOnly && <kbd aria-hidden="true">↩</kbd>}
           </button>
         </footer>
       </section>

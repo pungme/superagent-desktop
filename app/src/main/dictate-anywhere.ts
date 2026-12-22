@@ -1,4 +1,11 @@
-import { app, globalShortcut, ipcMain, Notification, type WebContents } from 'electron'
+import {
+  app,
+  globalShortcut,
+  ipcMain,
+  Notification,
+  powerMonitor,
+  type WebContents
+} from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -114,6 +121,8 @@ const deps: DictateDeps = {
   async startListening() {
     page = await barPageForDictation()
     const r = await ask('start', 6000)
+    // No answer in time (a system prompt in the way): it must not open the microphone later.
+    if (!r?.ok && page && !page.isDestroyed()) page.send('dictate-anywhere:cmd', 'cancel')
     return !!r?.ok
   },
   async stopListening() {
@@ -183,6 +192,10 @@ export function registerDictateAnywhere(): void {
     return { ok: true, on: dictateAnywhereOn(), registered: held !== null }
   })
   app.whenReady().then(sync)
+  // The second press is not coming (dot.ts micOff closes the microphone itself).
+  powerMonitor.on('suspend', () => void engine.cancel())
+  powerMonitor.on('lock-screen', () => void engine.cancel())
+  powerMonitor.on('user-did-resign-active', () => void engine.cancel())
   app.on('will-quit', () => {
     void engine.cancel()
     if (held) globalShortcut.unregister(held)
