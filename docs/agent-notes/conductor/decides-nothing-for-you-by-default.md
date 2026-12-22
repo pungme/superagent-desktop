@@ -3,9 +3,8 @@
 - **Every agent question reaches the person unless they let the Conductor answer the obvious ones** (2026-12-21, a user
   complained the Conductor decided things too fast without them knowing; the person: "let's not decide by default, and the
   user can turn on that Conductor decides for you, but only the obvious stuff, like we have right now"; then "lets do it
-  per conductor please. show option at the bottom"). **Per Conductor**: the "Answers: Off / Obvious" pill in Main's
-  composer bar right after Routing (`AnswersPill` in EasyChat.tsx; folds into the list behind the agent logo under 900px
-  of chat like the other pills), stored as kv `conductor.selfAnswer:<workspaceId>` (`main/self-answer-setting.ts`
+  per conductor please. show option at the bottom"). **Per Conductor**: "Answers: Off / Obvious" in the settings under
+  Main's message box, right after Routing (`ChatSettings.tsx`, see `docs/agent-notes/composer-settings-row.md`), stored as kv `conductor.selfAnswer:<workspaceId>` (`main/self-answer-setting.ts`
   `selfAnswerOn(ws)` / `setSelfAnswer`; IPC `conductor:self-answer-get/set` take the project and fire `changed(ws)`).
   ON only for '1', so every project starts Off; the short-lived global key `conductor.selfAnswer` is not read.
   Settings → Conductor → "Questions from agents" is the overview: one switch per Conductor, the same value.

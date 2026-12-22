@@ -278,18 +278,16 @@ test('conductor: Main chat, numbered sessions, the Sessions tab, its own tools',
     await page.waitForTimeout(1500) // let the pane settle after the card goes
 
     // Routing, from the panel and as the Main chat sees it.
-    // In Main, routing is a pill in the composer's row of settings (folded behind the agent's
-    // logo in a narrow column).
-    if (
-      !(await page
-        .getByTestId('routing-pill')
-        .isVisible()
-        .catch(() => false))
-    )
-      await page.locator('.easy-input-agent:visible').first().click()
-    await page.getByTestId('routing-pill').locator('button').first().click()
-    await page.getByTestId('routing-pill').getByRole('button', { name: /^Auto/ }).click()
-    await expect(page.getByTestId('routing-pill')).toContainText('Auto')
+    // In Main, routing is in the settings under the message box (folded behind the agent's logo in
+    // a narrow column).
+    const settings = page.getByTestId('chat-settings-button').filter({ visible: true })
+    if (!(await settings.count())) await page.locator('.easy-input-agent:visible').first().click()
+    await settings.click()
+    const routing = page.getByTestId('setting-routing').filter({ visible: true })
+    await routing.getByRole('button', { name: 'Auto', exact: true }).click()
+    await expect(routing).toHaveAttribute('data-value', 'auto')
+    await page.keyboard.press('Escape')
+    await expect(settings).toHaveAttribute('aria-label', /Auto routing/)
     await expect.poll(() => tool('conductor_list_sessions')).toContain('Routing: Auto')
 
     // Closed from the panel, reopened. (The chat on screen stays in the list, so look at Main.)

@@ -13,7 +13,7 @@ import { join } from 'node:path'
 /**
  * "Answers: Off / Obvious", per Conductor (2026-12-21: off by default; "lets do it per conductor
  * please. show option at the bottom"). On a COPY of the person's real stores (COVE_PERF_DATA, cloned
- * per run): every Conductor reads Off; the pill beside Routing in one Conductor's message bar switches
+ * per run): every Conductor reads Off; Answers beside Routing in the settings under one Conductor's message box switches
  * that Conductor alone to Obvious (Settings' overview shows it on, the others off), it survives a
  * reload, and goes back Off. SELF_SHOTS=<folder> saves light and dark; SELF_PROJECT picks the project.
  */
@@ -45,9 +45,12 @@ async function openConductor(page: Page): Promise<void> {
   await rows.filter({ hasText: PROJECT }).first().locator('.sidebar-conductor-name').click()
   await page.waitForTimeout(1500)
   // A chat column under 900px folds the settings behind the agent's logo: open them.
-  if (!(await page.locator('[data-testid=answers-pill]:visible').count()))
-    await page.locator('.easy-input-agent:visible').first().click()
-  await expect(page.locator('[data-testid=answers-pill]:visible')).toHaveCount(1, { timeout: 30_000 })
+  const settings = page.locator('[data-testid=chat-settings-button]:visible')
+  if (!(await settings.count())) await page.locator('.easy-input-agent:visible').first().click()
+  await settings.click()
+  await expect(page.locator('[data-testid=setting-answers]:visible')).toHaveCount(1, {
+    timeout: 30_000
+  })
 }
 
 async function windowSize(app: ElectronApplication, w: number, h: number): Promise<void> {
@@ -85,6 +88,22 @@ test('real data: Answers is per Conductor, Off by default, switched from the mes
     await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
     await page.waitForTimeout(1500)
 
+    // The workspace the project is in (the copy may have been taken in another one).
+    await page.evaluate(async (name) => {
+      const has = async (): Promise<boolean> =>
+        (await window.cove.storeTree()).flatMap((g) => g.workspaces).some((x) => x.name === name)
+      if (await has()) return
+      for (const sp of (await window.cove.spacesList()).spaces) {
+        await window.cove.spacesSwitch(sp.id)
+        if (await has()) return
+      }
+    }, PROJECT)
+    await page.waitForTimeout(800)
+    // The person has since turned it on for some: the copy starts with all of them Off.
+    await page.evaluate(async () => {
+      for (const r of await window.cove.conductorOverview())
+        await window.cove.conductorSelfAnswerSet(r.workspaceId, false)
+    })
     // Every Conductor of the copy: Off.
     const all = await page.evaluate(async () => {
       const rows = await window.cove.conductorOverview()
@@ -102,40 +121,36 @@ test('real data: Answers is per Conductor, Off by default, switched from the mes
     const mine = all.find((a) => a.name === PROJECT)!
     expect(mine).toBeTruthy()
 
-    // The pill right after Routing in that Conductor's message bar.
+    // Right after Routing in that Conductor's settings.
     await openConductor(page)
-    const pill = page.locator('[data-testid=answers-pill]:visible')
+    const pill = page.locator('[data-testid=setting-answers]:visible')
     await expect(pill).toContainText('Answers')
-    await expect(pill).toContainText('Off')
+    await expect(pill).toHaveAttribute('data-value', 'false')
     const next = await page.evaluate(() => {
-      const r = [...document.querySelectorAll('[data-testid=routing-pill]')].find(
+      const r = [...document.querySelectorAll('[data-testid=setting-routing]')].find(
         (e) => (e as HTMLElement).offsetParent
       )
       return r?.nextElementSibling?.getAttribute('data-testid') ?? null
     })
-    expect(next).toBe('answers-pill')
+    expect(next).toBe('setting-answers')
     await shoot(page, 'answers-pill-off')
-    await pill.locator('.easy-control-btn').click()
-    await expect(pill.locator('.easy-control-menu')).toContainText(
-      'Every question an agent asks comes to you'
-    )
-    await shoot(page, 'answers-menu')
-    await pill.locator('.easy-control-item', { hasText: 'Obvious' }).click()
-    await expect(pill).toContainText('Obvious')
+    await expect(pill).toContainText('Every question an agent asks comes to you')
+    await pill.getByRole('button', { name: 'Obvious' }).click()
+    await expect(pill).toHaveAttribute('data-value', 'true')
     await shoot(page, 'answers-pill-obvious')
-    // A wide window, like the person's: the pill sits in the bar itself, right after Routing.
+    // A wide window, like the person's: the same panel, right after Routing.
     await windowSize(app, 2200, 1200)
     await page.waitForTimeout(800)
-    const inline = page.locator('[data-testid=answers-pill]:visible')
+    const inline = page.locator('[data-testid=setting-answers]:visible')
     await expect(inline).toHaveCount(1)
     expect(
       await page.evaluate(() => {
-        const r = [...document.querySelectorAll('[data-testid=routing-pill]')].find(
+        const r = [...document.querySelectorAll('[data-testid=setting-routing]')].find(
           (e) => (e as HTMLElement).offsetParent
         )
         return r?.nextElementSibling?.getAttribute('data-testid') ?? null
       })
-    ).toBe('answers-pill')
+    ).toBe('setting-answers')
     await shoot(page, 'answers-bar-wide')
     await windowSize(app, 1440, 900)
     await page.waitForTimeout(500)
@@ -159,22 +174,21 @@ test('real data: Answers is per Conductor, Off by default, switched from the mes
     await expect(onRow).toContainText(PROJECT)
     await page.evaluate(() => {
       const el = [...document.querySelectorAll('.settings-group-note')].find((e) =>
-        e.textContent?.includes('also in its message bar as Answers')
+        e.textContent?.includes('also in the settings under its message box as Answers')
       )
       el?.scrollIntoView({ block: 'start' })
     })
     await page.waitForTimeout(400)
     await shoot(page, 'answers-settings-overview')
 
-    // Survives a reload; back Off from the pill.
+    // Survives a reload; back Off from the panel.
     await page.reload()
     await page.waitForSelector('.sidebar', { state: 'attached', timeout: 60_000 })
     await openConductor(page)
-    const again = page.locator('[data-testid=answers-pill]:visible')
-    await expect(again).toContainText('Obvious')
-    await again.locator('.easy-control-btn').click()
-    await again.locator('.easy-control-item', { hasText: 'Off' }).click()
-    await expect(again).toContainText('Off')
+    const again = page.locator('[data-testid=setting-answers]:visible')
+    await expect(again).toHaveAttribute('data-value', 'true')
+    await again.getByRole('button', { name: 'Off', exact: true }).click()
+    await expect(again).toHaveAttribute('data-value', 'false')
     expect(
       await page.evaluate((ws) => window.cove.conductorSelfAnswerGet(ws), mine.ws)
     ).toBe(false)

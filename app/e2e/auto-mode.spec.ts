@@ -66,11 +66,18 @@ test('Auto asks again after a turn, stops at AUTO_DONE and at a question', async
     const autoSends = async (): Promise<number> =>
       (await sent()).filter((s) => s.includes('Auto mode: is there anything else left')).length
 
-    // Auto is off by default and switches on from the chat's controls.
-    const auto = page.locator('.easy-auto-btn:visible')
-    await expect(auto.locator('.easy-control-val')).toHaveText('Off')
-    await auto.click()
-    await expect(auto.locator('.easy-control-val')).toHaveText('On')
+    // Keep going (Auto) is off by default and switches on in the settings under the box.
+    const settings = page.getByTestId('chat-settings-button').filter({ visible: true })
+    const keepGoing = page.getByTestId('setting-keep-going').filter({ visible: true })
+    if (!(await settings.count())) await page.locator('.easy-input-agent:visible').first().click()
+    await expect(settings).not.toContainText('Keep going')
+    await settings.click()
+    await expect(keepGoing).toHaveAttribute('data-value', 'false')
+    await keepGoing.getByRole('button', { name: 'On', exact: true }).click()
+    await expect(keepGoing).toHaveAttribute('data-value', 'true')
+    await page.keyboard.press('Escape')
+    await expect(keepGoing).toHaveCount(0)
+    await expect(settings).toContainText('Keep going')
 
     const input = page.locator('textarea.easy-input:visible')
     await input.fill('fix the header')
@@ -81,7 +88,7 @@ test('Auto asks again after a turn, stops at AUTO_DONE and at a question', async
     await reply('I fixed the header. Next I will check the footer.', 'm1')
     await expect.poll(autoSends, { timeout: 10_000 }).toBe(1)
     await expect(page.locator('.easy-loop-chip', { hasText: 'Auto: asked whether' })).toHaveCount(1)
-    await expect(auto.locator('.easy-control-val')).toHaveText('On · 1/6')
+    await expect(settings).toContainText('Keep going 1/6')
 
     // It says it is done: nothing more is sent, and the sidebar does not show the sentinel.
     await reply('AUTO_DONE', 'm2')
@@ -98,8 +105,10 @@ test('Auto asks again after a turn, stops at AUTO_DONE and at a question', async
     if (process.env.SHOT) await page.screenshot({ path: '/tmp/sa-auto.png' })
 
     // Off again: stays off after a reload.
-    await auto.click()
-    await expect(auto.locator('.easy-control-val')).toHaveText('Off')
+    await settings.click()
+    await keepGoing.getByRole('button', { name: 'Off', exact: true }).click()
+    await page.keyboard.press('Escape')
+    await expect(settings).not.toContainText('Keep going')
   } finally {
     await app.close()
     for (const d of [data, proj]) rmSync(d, { recursive: true, force: true })

@@ -1491,7 +1491,7 @@ function ConductorSelfAnswerSetting(): React.JSX.Element {
     <>
       <GroupLabel>Questions from agents</GroupLabel>
       <p className="settings-group-note">
-        One switch per Conductor, also in its message bar as Answers. Off: every question an agent
+        One switch per Conductor, also in the settings under its message box as Answers. Off: every question an agent
         asks comes to you. Obvious: the Conductor answers the obvious, low-risk ones itself and tells
         you each in one line; never releases, deploys, merges, deleting, mail, tickets, payments,
         logins, settings or permissions.

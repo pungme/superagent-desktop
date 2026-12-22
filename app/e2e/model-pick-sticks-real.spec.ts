@@ -215,8 +215,8 @@ test('real data: picking Opus sticks, shows in the Model row and runs the next t
       // next start runs Haiku.
       await page.evaluate((id) => window.cove.chatSetModel(id, 'haiku'), chatId)
       const behind = runs().length
-      await scope.locator('.easy-control-btn').filter({ has: page.locator('.easy-control-key', { hasText: /^Mode$/ }) }).click()
-      await scope.locator('.easy-control-menu .easy-control-item', { hasText: 'Full' }).first().click()
+      await scope.getByTestId('chat-settings-button').click()
+      await scope.getByTestId('setting-mode').getByRole('button', { name: 'Full', exact: true }).click()
       await send('which one now?')
       const fresh = runs().slice(behind).filter((r) => r.cwd && mine(r.cwd))
       report.push(`${where}: saved Haiku behind the view, restart asked ${JSON.stringify(fresh.map((r) => r.asked))}`)

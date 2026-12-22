@@ -76,8 +76,7 @@ import { ChatImagesView, Lightbox, SaveCorner, type Shown } from './ChatImages'
 import { chatImageRefs, markdownImages, type ChatImageRef } from '../../../shared/chat-images'
 import { KNOWN_TOOLS } from '../../../shared/known-tools'
 import { CARD_MIME } from './BoardPanel'
-import { useChatBrowser } from '../hooks/useChatBrowser'
-import type { Account, BrowserChoice } from '../../../preload'
+import type { Account } from '../../../preload'
 import {
   FALLBACK_PIN_MS,
   fallbackNotice,
@@ -120,7 +119,9 @@ import { AUTO_RESTART_WINDOW_MS, CARRY_ON_NUDGE, shouldAutoRestart } from '../li
 import { chatAwaitsPerson, type TailRow } from '../../../shared/awaits-person'
 import { COMPACT_QUEUED_NOTICE, compactText, parseConductorSlash } from '../../../shared/conductor-slash'
 import { humanInterval, isLoopCommand } from '../../../shared/loop'
-import { SignInsDialog } from './SignInsDialog'
+import { ChatSettings } from './ChatSettings'
+import { useBrowserSetting, useConductorSettings } from '../hooks/useChatSettings'
+import { notableSettings } from '../lib/chat-settings'
 import type { ChatLoop } from '../../../preload'
 import { visibleTimeIds } from '../lib/message-time-groups'
 import { fmtTokens } from '../lib/format-tokens'
@@ -511,315 +512,6 @@ function cardId(item: Item): string | null {
  * under the composer is already where this chat says what it is running on;
  * something the project is running belongs in the same row.
  */
-/**
- * Which browser this project's agent uses: the built-in pane, or the user's
- * real Brave or Chrome (for their logins, extensions and password manager).
- * Only shown when there's an installed browser to pick.
- */
-/**
- * In the Conductor's Main chat only: how Main routes your messages (Confirm or Auto), right in the
- * composer's row of settings, as the plan has it. Nothing shows in any other chat.
- */
-function RoutingPill({
-  workspaceId,
-  chatId,
-  open,
-  onToggle,
-  onPicked
-}: {
-  workspaceId: string
-  chatId: string
-  open: boolean
-  onToggle: () => void
-  onPicked: () => void
-}): React.JSX.Element | null {
-  const [routing, setRouting] = useState<'confirm' | 'auto' | null>(null)
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .conductorGet(workspaceId)
-        .then((c) => alive && setRouting(c && c.chatId === chatId ? c.routing : null))
-        .catch(() => undefined)
-    }
-    load()
-    const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
-    return () => {
-      alive = false
-      off()
-    }
-  }, [workspaceId, chatId])
-  if (!routing) return null
-  const pick = (mode: 'confirm' | 'auto'): void => {
-    onPicked()
-    setRouting(mode)
-    void window.cove.conductorSetRouting(workspaceId, mode)
-  }
-  return (
-    <div className="easy-control easy-auto" data-testid="routing-pill">
-      <button className={`easy-control-btn ${open ? 'open' : ''}`} onClick={onToggle}>
-        <span className="easy-control-key">Routing</span>
-        <span className="easy-control-val">{routing === 'auto' ? 'Auto' : 'Confirm'}</span>
-        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-          <path
-            d="M2 3.5L5 6.5L8 3.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {!open && (
-        <div className="easy-auto-tip" role="tooltip">
-          <b>Routing: {routing === 'auto' ? 'Auto' : 'Confirm'}</b>
-          <span>How the Conductor handles what you write here.</span>
-          <span>
-            <b>Confirm</b> starts a clear task at once and asks which agent when a message could
-            belong to two.
-          </span>
-          <span>
-            <b>Auto</b> does the same, and when unsure picks the most likely agent and tells you.
-          </span>
-        </div>
-      )}
-      {open && (
-        <div className="easy-control-menu">
-          {(
-            [
-              [
-                'confirm',
-                'Confirm',
-                'The Conductor acts on a clear task; asks which agent when it is ambiguous'
-              ],
-              [
-                'auto',
-                'Auto',
-                'The Conductor acts on a clear task; picks the likeliest agent when unsure'
-              ]
-            ] as const
-          ).map(([v, label, hint]) => (
-            <button
-              key={v}
-              className={`easy-control-item ${v === routing ? 'on' : ''}`}
-              onClick={() => pick(v)}
-            >
-              <span className="easy-control-item-label">{label}</span>
-              <span className="easy-control-item-hint">{hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * In the Conductor's Main chat only, beside Routing (2026-12-21, "lets do it per conductor please. show
- * option at the bottom"): whether this Conductor answers obvious agent questions itself. Off by default:
- * every question comes to the person (main/self-answer-setting.ts).
- */
-function AnswersPill({
-  workspaceId,
-  open,
-  onToggle,
-  onPicked
-}: {
-  workspaceId: string
-  open: boolean
-  onToggle: () => void
-  onPicked: () => void
-}): React.JSX.Element | null {
-  const [on, setOn] = useState<boolean | null>(null)
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      void window.cove
-        .conductorSelfAnswerGet?.(workspaceId)
-        .then((v) => alive && setOn(v === true))
-        .catch(() => undefined)
-    }
-    load()
-    const off = window.cove.onConductorChanged((p) => p.workspaceId === workspaceId && load())
-    return () => {
-      alive = false
-      off()
-    }
-  }, [workspaceId])
-  if (on === null) return null
-  const pick = (v: boolean): void => {
-    onPicked()
-    setOn(v)
-    void window.cove.conductorSelfAnswerSet(workspaceId, v)
-  }
-  const word = on ? 'Obvious' : 'Off'
-  return (
-    <div className="easy-control easy-auto" data-testid="answers-pill" data-on={on ? '1' : '0'}>
-      <button className={`easy-control-btn ${open ? 'open' : ''}`} onClick={onToggle}>
-        <span className="easy-control-key">Answers</span>
-        <span className="easy-control-val">{word}</span>
-        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-          <path
-            d="M2 3.5L5 6.5L8 3.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {!open && (
-        <div className="easy-auto-tip" role="tooltip">
-          <b>Answers: {word}</b>
-          <span>Whether the Conductor answers agents' questions for you.</span>
-          <span>
-            <b>Off</b> brings you every question an agent asks.
-          </span>
-          <span>
-            <b>Obvious</b> lets it answer the obvious, low-risk ones and tell you in one line. Never
-            releases, merges, deleting, mail, tickets, payments or permissions.
-          </span>
-        </div>
-      )}
-      {open && (
-        <div className="easy-control-menu">
-          {(
-            [
-              [false, 'Off', 'Every question an agent asks comes to you'],
-              [true, 'Obvious', 'The Conductor answers obvious, low-risk ones and tells you']
-            ] as const
-          ).map(([v, label, hint]) => (
-            <button
-              key={label}
-              className={`easy-control-item ${v === on ? 'on' : ''}`}
-              onClick={() => pick(v)}
-            >
-              <span className="easy-control-item-label">{label}</span>
-              <span className="easy-control-item-hint">{hint}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function BrowserPill({
-  workspaceId,
-  chatId,
-  open,
-  onToggle,
-  onPicked
-}: {
-  workspaceId: string
-  chatId: string
-  open: boolean
-  onToggle: () => void
-  onPicked: () => void
-}): React.JSX.Element | null {
-  const current = useChatBrowser(workspaceId, chatId)
-  const [options, setOptions] = useState<{ id: BrowserChoice; name: string; icon?: string }[]>([])
-  const [error, setError] = useState<string | null>(null)
-  const [signIns, setSignIns] = useState(false)
-  useEffect(() => {
-    void window.cove.browsersList?.().then(setOptions)
-  }, [])
-  if (options.length < 2) return null
-  const name = options.find((o) => o.id === current)?.name ?? 'Superagent'
-  const pick = async (id: BrowserChoice): Promise<void> => {
-    onPicked()
-    setError(null)
-    // This conversation only.
-    const res = await window.cove.browsersSet(`${workspaceId}::${chatId}`, id)
-    if (!res.ok) setError(res.error ?? 'Could not switch browsers')
-  }
-  return (
-    <div className="easy-control">
-      <button
-        className={`easy-control-btn ${open ? 'open' : ''}`}
-        onClick={onToggle}
-        title={error ?? 'Which browser the agent uses in this chat'}
-      >
-        <span className="easy-control-key">Browser</span>
-        <span className="easy-control-val">{name}</span>
-        <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-          <path
-            d="M2 3.5L5 6.5L8 3.5"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      {open && (
-        <div className="easy-control-menu easy-menu-end">
-          {options.map((o) => (
-            <button
-              key={o.id}
-              className={`easy-control-item ${o.id === current ? 'on' : ''}`}
-              onClick={() => void pick(o.id)}
-            >
-              {o.icon ? (
-                <img className="easy-browser-icon" src={o.icon} alt="" />
-              ) : (
-                <span className="easy-browser-icon" />
-              )}
-              <span className="easy-control-item-text">
-                <span className="easy-control-item-label">{o.name}</span>
-                <span className="easy-control-item-hint">
-                  {o.id === 'builtin'
-                    ? 'Built in, beside the chat'
-                    : `Your ${o.name} app, with its own sign-ins`}
-                </span>
-              </span>
-            </button>
-          ))}
-          {current !== 'builtin' && (
-            <>
-              <div className="easy-menu-rule" />
-              <button
-                className="easy-control-item"
-                onClick={() => {
-                  onPicked()
-                  void window.cove.browsersSignIn(current)
-                }}
-              >
-                <span className="easy-browser-icon" />
-                <span className="easy-control-item-text">
-                  <span className="easy-control-item-label">Sign in yourself…</span>
-                  <span className="easy-control-item-hint">Opens {name} without the agent</span>
-                </span>
-              </button>
-              <button
-                className="easy-control-item"
-                onClick={() => {
-                  onPicked()
-                  setSignIns(true)
-                }}
-              >
-                <span className="easy-browser-icon" />
-                <span className="easy-control-item-text">
-                  <span className="easy-control-item-label">Bring sign-ins over…</span>
-                  <span className="easy-control-item-hint">
-                    Copy logins from your everyday {name}
-                  </span>
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {signIns && current !== 'builtin' && (
-        <SignInsDialog browser={current} name={name} onClose={() => setSignIns(false)} />
-      )}
-    </div>
-  )
-}
-
 /**
  * The worktrees this chat has, as a quiet pill beside Model and Mode: "2
  * worktrees", and on a click which repos they are of and on which branch. In a
@@ -3131,7 +2823,7 @@ export const EasyChat = memo(function EasyChat({
   // Commands the agent left running in the background. Claude mentions them in
   // prose and then moves on, so without this the only sign a deploy/build/server
   // is still going is a sentence that scrolls away.
-  /** Which pill's menu is open — 'model', 'mode', 'server', or `bg-<id>`. */
+  /** Which menu is open: 'agent', 'model', 'settings', 'worktrees', 'server', or `bg-<id>`. */
   const [controlMenu, setControlMenu] = useState<string | null>(null)
   // In a narrow column the settings fold into one line; this opens them as a list.
   const [controlsOpen, setControlsOpen] = useState(false)
@@ -8342,6 +8034,23 @@ export const EasyChat = memo(function EasyChat({
   }, [items, liveTokens])
   const sessionTokens = sessionUsage.added || sessionUsage.processed
   const modeLabel = MODE_OPTIONS.find((m) => m.value === permissionMode)?.label ?? 'Full'
+  const conductorSettings = useConductorSettings(workspaceId, chatId, conductorMain)
+  const browserSetting = useBrowserSetting(
+    workspaceId,
+    chatId,
+    !browserProject && workspaceId !== '__desktop_chat__'
+  )
+  // What the settings button names, and the folded logo's dot and card (lib/chat-settings.ts).
+  const notable = notableSettings({
+    mode: permissionMode,
+    keepGoing: autoOn,
+    rounds: autoRounds,
+    maxRounds: AUTO_MAX_ROUNDS,
+    routing: conductorSettings.routing,
+    selfAnswer: conductorSettings.selfAnswer,
+    ownBrowser: browserSetting.ownName
+  })
+  const changedSettings = notable.filter((n) => n.changed && n.id !== 'mode')
 
   // The chat's ⋯ menu: in the project's header when there is one (never over
   // the conversation), in the transcript's corner only where there is none.
@@ -9238,6 +8947,9 @@ export const EasyChat = memo(function EasyChat({
               </svg>
             )}
             <ProviderLogo provider={provider} size={14} />
+            {notable.some((n) => n.changed) && !controlsOpen && (
+              <span className="easy-input-agent-dot" data-testid="settings-changed-dot" />
+            )}
             {/* On hover: the details the ring stands for. */}
             {!controlsOpen && (
               <span className="easy-input-tip" role="tooltip">
@@ -9285,6 +8997,12 @@ export const EasyChat = memo(function EasyChat({
                   <b>Mode</b>
                   <span>{modeLabel}</span>
                 </span>
+                {changedSettings.length > 0 && (
+                  <span className="tip-row">
+                    <b>Also on</b>
+                    <span>{changedSettings.map((n) => n.text).join(' · ')}</span>
+                  </span>
+                )}
                 {accounts.current && (
                   <span className="tip-row">
                     <b>Account</b>
@@ -9926,103 +9644,21 @@ export const EasyChat = memo(function EasyChat({
             </div>
           )}
         </div>
-        <div className="easy-control easy-auto">
-          <button
-            className={`easy-control-btn easy-auto-btn ${autoOn ? 'on' : ''}`}
-            onClick={() => setAuto(!autoOn)}
-            aria-describedby="easy-auto-tip"
-          >
-            <svg
-              className="easy-auto-inf"
-              viewBox="0 0 24 12"
-              width="16"
-              height="8"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M12 6c-2-2.8-3.6-4.2-5.6-4.2a4.2 4.2 0 0 0 0 8.4C8.4 10.2 10 8.8 12 6zm0 0c2 2.8 3.6 4.2 5.6 4.2a4.2 4.2 0 0 0 0-8.4C15.6 1.8 14 3.2 12 6z" />
-            </svg>
-            <span className="easy-control-key">Auto</span>
-            <span className="easy-control-val">
-              {autoOn ? (autoRounds > 0 ? `On · ${autoRounds}/${AUTO_MAX_ROUNDS}` : 'On') : 'Off'}
-            </span>
-          </button>
-          {/* What it means, on hover: the system tooltip took a second and a half to show. */}
-          <div className="easy-auto-tip" id="easy-auto-tip" role="tooltip">
-            <b>Auto {autoOn ? 'is on' : 'is off'}</b>
-            <span>
-              When the agent finishes a turn, Superagent asks it whether anything is left and lets
-              it carry on, up to {AUTO_MAX_ROUNDS} rounds.
-            </span>
-            <span>
-              It stops when the work is done, when it asks you something, or when you write.
-            </span>
-            <em>{autoOn ? 'Click to turn it off.' : 'Click to turn it on.'}</em>
-          </div>
-        </div>
-        <div className="easy-control" data-agent-off="">
-          <button
-            className={`easy-control-btn ${controlMenu === 'mode' ? 'open' : ''}`}
-            onClick={() => setControlMenu((m) => (m === 'mode' ? null : 'mode'))}
-            title="Agent permissions"
-          >
-            <span className="easy-control-key">Mode</span>
-            <span className="easy-control-val">{modeLabel}</span>
-            <svg className="easy-control-caret" width="8" height="8" viewBox="0 0 10 10">
-              <path
-                d="M2 3.5L5 6.5L8 3.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                fill="none"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-          {controlMenu === 'mode' && (
-            <div className="easy-control-menu">
-              {MODE_OPTIONS.map((o) => (
-                <button
-                  key={o.value}
-                  className={`easy-control-item ${o.value === permissionMode ? 'on' : ''}`}
-                  onClick={() => pickMode(o.value)}
-                >
-                  <span className="easy-control-item-label">{o.label}</span>
-                  <span className="easy-control-item-hint">{o.hint}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {conductorMain && (
-          <RoutingPill
-            workspaceId={workspaceId}
-            chatId={chatId}
-            open={controlMenu === 'routing'}
-            onToggle={() => setControlMenu((m) => (m === 'routing' ? null : 'routing'))}
-            onPicked={() => setControlMenu(null)}
-          />
-        )}
-        {conductorMain && (
-          <AnswersPill
-            workspaceId={workspaceId}
-            open={controlMenu === 'answers'}
-            onToggle={() => setControlMenu((m) => (m === 'answers' ? null : 'answers'))}
-            onPicked={() => setControlMenu(null)}
-          />
-        )}
-        {!browserProject && workspaceId !== '__desktop_chat__' && (
-          <BrowserPill
-            workspaceId={workspaceId}
-            chatId={chatId}
-            open={controlMenu === 'browser'}
-            onToggle={() => setControlMenu((m) => (m === 'browser' ? null : 'browser'))}
-            onPicked={() => setControlMenu(null)}
-          />
-        )}
+        {/* Mode, Keep going, Routing, Answers and Browser: one button that names what matters. */}
+        <ChatSettings
+          open={controlMenu === 'settings'}
+          onOpen={(o) => setControlMenu(o ? 'settings' : null)}
+          notable={notable}
+          mode={permissionMode}
+          modeChoices={MODE_OPTIONS}
+          onPickMode={pickMode}
+          keepGoing={autoOn}
+          rounds={autoRounds}
+          maxRounds={AUTO_MAX_ROUNDS}
+          onKeepGoing={setAuto}
+          conductor={conductorSettings}
+          browser={browserSetting}
+        />
         <WorktreePill
           chatId={chatId}
           cwd={cwd}
@@ -10041,12 +9677,17 @@ export const EasyChat = memo(function EasyChat({
         {(ctxTokens !== null || sessionTokens > 0) && (
           <span className="easy-stats">
             {ctxTokens !== null && (
-              <span className={`easy-ctx ${ctxPercent >= 75 ? 'warm' : ''}`}>
+              <span
+                className={`easy-ctx ${ctxPercent >= 75 ? 'warm' : ''}`}
+                tabIndex={0}
+                role="group"
+                aria-label={`Memory ${ctxPercent}% full`}
+              >
                 {/* Our own tooltip rather than title=""; the native one waits about
                     a second and cannot show the numbers as numbers. */}
                 <span className="easy-ctx-tip" role="tooltip">
                   <b>
-                    {ctxTokens.toLocaleString()} of {ctxWindow.toLocaleString()} tokens
+                    Memory: {ctxTokens.toLocaleString()} of {ctxWindow.toLocaleString()} tokens
                   </b>
                   <span>
                     {activeModel ? `${shortModel(activeModel)} · ` : ''}
@@ -10056,6 +9697,13 @@ export const EasyChat = memo(function EasyChat({
                     When it fills, older turns are summarised automatically — nothing is lost, but
                     detail fades. /compact does it now, on your terms.
                   </span>
+                  {sessionTokens > 0 && (
+                    <span>
+                      {sessionUsage.added
+                        ? `${fmtTokens(sessionUsage.added)} new tokens in this chat so far.`
+                        : `${fmtTokens(sessionUsage.processed)} tokens processed in this chat so far.`}
+                    </span>
+                  )}
                 </span>
                 <span className="easy-ctx-label">Memory</span>
                 <span className="easy-ctx-track">

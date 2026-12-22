@@ -55,7 +55,7 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
   return (
     now +
     page +
-    ' The user can switch that at any time with the Browser pill under the composer, and your ' +
+    ' The user can switch that at any time with the Browser setting under the composer (the settings button), and your ' +
     'tools follow at once: if they say they switched, just use the tools — browser_navigate ' +
     "says which browser it landed in. They can also drive the user's real browser app (Brave, Chrome or Edge), whose logins " +
     "persist, and where browser_tabs lists every tab in that window, the user's own included. " +
@@ -69,7 +69,7 @@ function realBrowserPrompt(current: string, openPage?: { url: string; title: str
     '(stay on the pane: browser_tabs, then browser_read_page, no navigating), or says not to use their browser. Never tell the ' +
     "user you can't use their browser. Their browser starts " +
     "signed out: they sign in there once, or bring sites' sign-ins over from their " +
-    'everyday browser with "Bring sign-ins over…" in the Browser pill under the composer. When a ' +
+    'everyday browser with "Bring sign-ins over…" in the Browser setting under the composer. When a ' +
     'page wants a login, first call logins_list: if a saved login fits, open the sign-in page and ' +
     'call sign_in with its name; Superagent fills it itself and you never see the password. ' +
     'Do not have the person type or paste a password into the chat, and never write one into a ' +

@@ -1,0 +1,255 @@
+/* The settings button under the message box and its panel (ChatSettings.tsx), and what keeps the
+   row it sits in to one quiet line. */
+
+/* ---------- The row ---------- */
+@container easy-chat (min-width: 928.02px) {
+  .easy-controls {
+    flex-wrap: nowrap;
+    align-items: center;
+  }
+  .easy-controls > .easy-control {
+    flex: none;
+  }
+  /* Only the account's name ever gives way, and only once the settings are down to the mode. */
+  .easy-controls > .easy-control:first-child {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .easy-controls > .easy-control:first-child > .easy-control-btn {
+    max-width: 100%;
+  }
+  .easy-controls > .easy-control:first-child .easy-control-account {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  /* Quiet: words, not a row of boxes. The box comes with the pointer or an open menu. */
+  .easy-controls .easy-control-btn {
+    border-color: transparent;
+  }
+  .easy-controls .easy-control-btn:hover,
+  .easy-controls .easy-control-btn.open {
+    border-color: var(--border);
+  }
+  .easy-controls > .easy-control:first-child {
+    margin-left: -6px;
+  }
+  .easy-controls {
+    gap: 2px;
+  }
+  /* "Opus 5.5" says it is a model; the narrow list keeps the key. */
+  .easy-controls .easy-control-btn[title='Model'] > .easy-control-key,
+  .chat-settings .easy-control-key {
+    display: none;
+  }
+  /* The meter: bar and percent. The words and the token count are in its card. */
+  .easy-controls > .easy-stats {
+    flex: none;
+    flex-wrap: nowrap;
+    padding-left: 10px;
+  }
+  .easy-controls .easy-ctx-label,
+  .easy-controls .easy-ctx ~ .easy-session-tokens {
+    display: none;
+  }
+  .easy-controls .easy-ctx-track {
+    width: 36px;
+    height: 4px;
+  }
+}
+.easy-ctx:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Wide, the row itself says it. */
+@container easy-chat (min-width: 928.02px) {
+  .easy-input-agent-dot {
+    display: none;
+  }
+}
+
+/* ---------- The button ---------- */
+.chat-settings-icon {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.chat-settings-names {
+  display: inline-flex;
+  font-weight: 500;
+}
+.chat-settings-name {
+  white-space: nowrap;
+}
+.chat-settings-name + .chat-settings-name::before {
+  content: '·';
+  margin: 0 5px;
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.chat-settings-name.more {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.chat-settings-ruler {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  width: max-content;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* The narrow list (main.css, .easy-controls.unfolded): a row like Agent and Model. */
+@container easy-controls (max-width: 900px) {
+  .easy-controls.unfolded .chat-settings-icon {
+    display: none;
+  }
+  .easy-controls.unfolded .chat-settings-ruler {
+    font-size: 12px;
+  }
+  .easy-controls.unfolded .chat-settings-panel {
+    width: auto;
+  }
+}
+
+/* Folded away, the logo carries a dot when a setting is not at its default. */
+.easy-input-agent-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--bg-content);
+}
+
+/* ---------- The panel ---------- */
+.easy-control-menu.chat-settings-panel {
+  box-sizing: border-box;
+  width: 400px;
+  max-height: min(520px, 70vh);
+  overflow-y: auto;
+  padding: 4px 14px;
+  border-radius: 12px;
+}
+.chat-setting {
+  padding: 11px 0 10px;
+}
+.chat-setting + .chat-setting {
+  border-top: 1px solid var(--border);
+}
+.chat-setting-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+.chat-setting-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.chat-setting-note {
+  margin-left: 7px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.chat-setting-choices {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover);
+}
+.chat-setting-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.chat-setting-choice:hover {
+  color: var(--text-primary);
+}
+.chat-setting-choice.on {
+  background: var(--bg-content);
+  color: var(--text-primary);
+  font-weight: 500;
+  box-shadow: 0 1px 2px var(--shadow);
+}
+:root[data-theme='dark'] .chat-setting-choice.on {
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+.chat-setting-choice:focus-visible,
+.chat-setting-links button:focus-visible {
+  outline: 2px solid var(--text-secondary);
+  outline-offset: 1px;
+}
+.chat-setting-choice img {
+  width: 13px;
+  height: 13px;
+}
+.chat-setting-hints {
+  display: grid;
+  margin-top: 5px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.chat-setting-hints > span {
+  grid-area: 1 / 1;
+  visibility: hidden;
+}
+.chat-setting-hints > span.on {
+  visibility: visible;
+}
+.chat-setting-error {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--danger, #d64545);
+}
+.chat-setting-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+}
+.chat-setting-links button {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11.5px;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.chat-setting-links button:hover {
+  text-decoration-color: currentColor;
+}
+
+/* The account's name hides its overflow, and at line-height 1 that cut the tails of g and p. */
+.easy-control-account {
+  padding-block: 3px;
+  margin-block: -3px;
+}
