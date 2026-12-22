@@ -1,4 +1,5 @@
 import { isDirectory, realish } from './real-path'
+import { UPLOAD_TOOL, forgetUpload, uploadCard } from './upload-approval'
 import { riskAfterRead } from '../shared/injection-risk'
 import { fixerBeforeShell, fixerBeforeWrite } from './pr-autofix'
 import { installBeforeShell } from './agent-folders'
@@ -404,7 +405,11 @@ async function decidePermission(
   const sessionId = typeof body.session_id === 'string' ? body.session_id : ''
   const toolName = typeof body.tool_name === 'string' ? body.tool_name : ''
   if (!sessionId || !toolName) return ''
-  const preview = toolPreview(toolName, body.tool_input)
+  const upload =
+    toolName === UPLOAD_TOOL
+      ? await uploadCard(workspaceId, getChatIdBySession(sessionId), body.tool_input)
+      : null
+  const preview = upload?.preview ?? toolPreview(toolName, body.tool_input)
   // The agent's Conductor has Auto-allow on: yes at once, no strip, one quiet line in Main's chat.
   if (
     autoAllowProbe({
@@ -415,10 +420,12 @@ async function decidePermission(
       macOnly: MAC_ONLY_TOOLS.has(toolName),
       login: false
     })
-  )
+  ) {
+    upload?.allowed()
     return JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } }
     })
+  }
   // A heavy command took its build slot in PreToolUse; nobody else should wait while the person
   // decides. Given back now, taken again (in turn) only if they say yes.
   const chatId = toolName === 'Bash' ? getChatIdBySession(sessionId) : null
@@ -432,6 +439,7 @@ async function decidePermission(
     undefined,
     true
   )
+  if (approved) upload?.allowed()
   if (approved) for (const j of paused) await gate.acquire(j).catch(() => undefined)
   return JSON.stringify({
     hookSpecificOutput: {
@@ -604,7 +612,10 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
   }
   if (cls === 'allow') return ''
   // A gated tool. Only asks when the turn is tainted and not yet trusted.
-  if (gateDecision(sessionId, toolName) === 'allow') return ''
+  if (gateDecision(sessionId, toolName) === 'allow') {
+    if (toolName === UPLOAD_TOOL) forgetUpload(workspaceId, chatId, body.tool_input)
+    return ''
+  }
   // Auto-allow is on and the action is ordinary (an edit or a plain command inside the project):
   // no card. Everything else keeps asking (shared/injection-risk.ts).
   if (autoAllowOnFor(sessionId)) {
@@ -618,8 +629,11 @@ async function judgePreTool(workspaceId: string, body: Record<string, unknown>):
     }
   }
 
-  const preview = toolPreview(toolName, body.tool_input)
+  const upload =
+    toolName === UPLOAD_TOOL ? await uploadCard(workspaceId, chatId, body.tool_input) : null
+  const preview = upload?.preview ?? toolPreview(toolName, body.tool_input)
   const approved = await requestApproval(workspaceId, sessionId, toolName, preview)
+  if (approved) upload?.allowed()
   if (approved) return ''
   return DENY_JSON(GATE_DENY_REASON)
 }
@@ -649,7 +663,9 @@ async function decideAntigravityTool(
   const call = agyToolCall(body)
   // Fail-open, like the gate: a payload we cannot read must not wedge the agent.
   if (!call) return agyDecision('allow')
-  const preview = toolPreview(call.name, call.input)
+  const upload =
+    call.name === UPLOAD_TOOL ? await uploadCard(workspaceId, chatId, call.input) : null
+  const preview = upload?.preview ?? toolPreview(call.name, call.input)
   // What the approval is filed under. The window draws a prompt inside the chat
   // whose id it carries, so the chat's id it is — the hook was written with it —
   // and Antigravity's own conversation id only when there is no chat.
@@ -679,13 +695,17 @@ async function decideAntigravityTool(
     if (cls === 'taint') markTainted(key)
     else if (cls === 'gate' && gateDecision(key, call.name) === 'ask') {
       const approved = await requestApproval(workspaceId, key, call.name, preview)
+      if (approved) upload?.allowed()
       // A person just looked at this exact call; the mode has nothing to add.
       return approved ? agyDecision('allow') : agyDecision('deny', GATE_DENY_REASON)
     }
   }
 
   const verdict = agyVerdict(toAgyMode(mode), call.raw, call.args, call.artifactDir)
-  if (verdict === 'allow') return agyDecision('allow')
+  if (verdict === 'allow') {
+    if (upload) forgetUpload(workspaceId, chatId, call.input)
+    return agyDecision('allow')
+  }
   if (verdict === 'deny') return agyDecision('deny', PLAN_DENY_REASON)
 
   // The turn is blocked on a person now — the beat Claude's Notification hook
@@ -695,6 +715,7 @@ async function decideAntigravityTool(
     message: preview.split('\n')[0].slice(0, 120)
   })
   const approved = await requestApproval(workspaceId, key, call.name, preview, 'permission')
+  if (approved) upload?.allowed()
   reportAgentLifecycle('UserPromptSubmit', workspaceId, { session_id: call.sessionId })
   return approved ? agyDecision('allow') : agyDecision('deny', USER_DENY_REASON)
 }

@@ -11,8 +11,27 @@ Firebase console; the input there exists only after Upload opens a dialog).
   Space hold it (`Page.setInterceptFileChooserDialog`) for 5 s after the press, then the person's own presses get it
   back. The held input is kept by a remote object: pages drop their detached inputs. `showOpenFilePicker` is routed
   through an input for the same 5 s (`state.pickers`). Brave has no `showOpenFilePicker`.
-- **Frames from another site**: held too (their own CDP session, attached for those 5 s, no script run in them; human
+- **Frames from another site**: held too (their own CDP session, attached for those 5 s; human
   checks and Google sign-in frames are left alone). Files go there only when the agent names the site in `frame`,
   which also shows on the approval card. A sandboxed frame with no address is refused.
 - The gate is unchanged: the tool is still `gate` in guardrail.ts, on every call.
 - Tests: `main/file-chooser.test.ts`, `e2e/upload-file.spec.ts` (built-in and Brave, UPLOAD_SHOTS=<dir>).
+
+## After the security review (2026-12-22, `main/upload-approval.ts`)
+
+- **The card is written from the page, not from the arguments** (`uploadCard`): host, button or field, real files (links
+  and ".." worked out), the true count in the first line. `describeApproval` reads that first line; `whole` keeps it from being cut
+  in a narrow Conductor column. A yes is kept for that very call and the tool refuses when the site, the button or a
+  file is another one by then, or when the card could not see the page or the button.
+- **`frame` is a host name and the only place the file may go**: refused when the file would go to the page itself.
+- **Drops**: `ChooserWatch.siteAt` asks the browser whose document is under the point, before the press, before the
+  drag and right before letting go; after it, the document that should have the files must have seen the drop.
+  `dropEffect` reads 'none' in the built-in pane when a page never set it: do not judge by it.
+- **A person's press is never held**: every press the agent did not announce (`expect` in `asAgent`) is the person's, ends the
+  holding and keeps it off for 5 s (`PERSON_MS`); a request caught anyway is reopened for them. Built-in: `onPaneInput`
+  (keyboard-owner.ts), phone taps included. Brave: a listener in an isolated script world, only while holding.
+  New synthetic input must go through `asAgent`, or it counts as the person's. An upload waits for those 5 s.
+- A `<button>` / link that asks for no file stops there: never dropped on. Payments, orders and official forms stay
+  the person's to send (tool text, prompt).
+- Tests: `upload-approval.test.ts`, e2e `upload-file.spec.ts`, `upload-person-press.spec.ts` (real Brave),
+  `upload-card-real.spec.ts` (COVE_PERF_DATA, AA_SHOTS). `COVE_E2E_OUT=<folder>` runs upload-file on another build.

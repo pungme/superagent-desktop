@@ -8700,7 +8700,14 @@ export const EasyChat = memo(function EasyChat({
               ? 'This chat is in Ask mode, so the agent checks with you before it acts. You can also answer this from your phone.'
               : 'This turn read web or email content that could contain instructions meant to steer the agent. Superagent paused before this action so you can check it’s what you intended.'}
           </p>
-          <CommandPreview command={myGuardrailAsk.preview} />
+          {/* An upload's line has said where; what is left to see is the files. */}
+          <CommandPreview
+            command={
+              (/^Upload /.test(myGuardrailAsk.preview) &&
+                describeApproval(myGuardrailAsk.preview).command) ||
+              myGuardrailAsk.preview
+            }
+          />
           <div className="easy-guard-actions">
             {/* The same answer as on the Conductor's strip and the agent's card (PermissionButtons):
                 Allow · Deny, with the keys, then "for the rest of this turn" as a quieter extra. */}

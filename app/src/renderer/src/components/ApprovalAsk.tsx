@@ -110,7 +110,7 @@ export function ApprovalLine({
     [approval.preview, approval.root]
   )
   return (
-    <span className="apx-mini" data-testid="approval-mini" title={words.command ?? words.line}>
+    <span className={`apx-mini${words.whole ? ' whole' : ''}`} data-testid="approval-mini" title={words.command ?? words.line}>
       {words.risk && <i className="apx-mini-dot" aria-label={`Careful: ${words.risk}`} />}
       <span className="apx-mini-t">{words.line}</span>
     </span>

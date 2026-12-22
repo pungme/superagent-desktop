@@ -103,6 +103,7 @@ import {
   switchedText
 } from './browser-ask'
 import { toolPreview } from './guardrail'
+import { UPLOAD_TOOL, approvedUpload, setUploadLook, uploadCard } from './upload-approval'
 import { readJsonBody, workspaceIdFromPane, broadcastToWindows } from './util'
 import { isAbsolute, resolve } from 'path'
 import { homedir } from 'os'
@@ -173,6 +174,14 @@ function scrubOutputs(server: McpServer): void {
     return register(...args.slice(0, -1), wrapped)
   }
 }
+
+/** The page an upload would go to, for the approval card: the one browser_upload_file acts on. */
+setUploadLook((workspaceId, chatId, input) => {
+  const base = chatId ? `${workspaceId}::${chatId}` : workspaceId
+  const pane =
+    workspaceId === DESKTOP_WORKSPACE_ID ? (activeDesktopTab() ?? base) : agentChatTab(base)
+  return auto.lookAtUpload(pane, input as auto.UploadPick)
+})
 
 function buildServer(
   paneId: string,
@@ -277,7 +286,9 @@ function buildServer(
     async ({ tool_name, input }) => {
       const workspaceId = workspaceIdFromPane(PANE_ID)
       const sessionId = CHAT_ID ?? PANE_ID
-      const preview = toolPreview(tool_name, input)
+      const upload =
+        tool_name === UPLOAD_TOOL ? await uploadCard(workspaceId, CHAT_ID, input) : null
+      const preview = upload?.preview ?? toolPreview(tool_name, input)
       const approved = await requestApproval(
         workspaceId,
         sessionId,
@@ -287,6 +298,7 @@ function buildServer(
         undefined,
         true
       )
+      if (approved) upload?.allowed()
       const verdict = approved
         ? { behavior: 'allow', updatedInput: input ?? {} }
         : { behavior: 'deny', message: 'The user declined this action in Superagent.' }
@@ -1497,8 +1509,9 @@ function buildServer(
     {
       description:
         'Give the page files, as choosing them in its file window would. Asked to put a file on a site, do it yourself with this: open the dialog, attach, submit, read the page to check. Do not hand picking a file to the person. ' +
+        'Only the file is yours: a payment, an order, a legal or official form, or any other submission that cannot be undone is for the person to send. Attach the file, then ask them. ' +
         'With one file input on the page (often hidden behind a styled button; see fileInputs in browser_read_page) paths is enough; with several add input, its number there. ' +
-        'No input yet: pass the Upload button, or the area files are dropped on, as index, text or x,y. It is pressed for you and no file window opens. If a browser_click already made the page ask for a file, just pass paths. Paths are absolute.',
+        'No input yet: pass the Upload button, or the area files are dropped on, as index, text or x,y. It is pressed for you and no file window opens; only ever point it at an upload control. If a browser_click already made the page ask for a file, just pass paths. Paths are absolute.',
       inputSchema: {
         paths: z.array(z.string()).describe('Absolute paths of the files to attach'),
         index: z
@@ -1513,12 +1526,22 @@ function buildServer(
           .string()
           .optional()
           .describe(
-            "Only when told: the host of a frame from another site the file goes to instead of the page's own"
+            "Only when told: the host name of the frame from another site the file goes to. Refused when the file would go to the page itself"
           )
       }
     },
     async ({ paths, ...pick }) => ({
-      content: [{ type: 'text', text: await auto.uploadFiles(browserPane(), paths, pick) }]
+      content: [
+        {
+          type: 'text',
+          text: await auto.uploadFiles(
+            browserPane(),
+            paths,
+            pick,
+            approvedUpload(workspaceIdFromPane(PANE_ID), CHAT_ID, { paths, ...pick })
+          )
+        }
+      ]
     })
   )
 

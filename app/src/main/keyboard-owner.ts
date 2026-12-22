@@ -36,6 +36,13 @@ export function playingInput(place: Place): () => void {
   }
 }
 
+/** Every press and key a pane gets, whoever made it: an agent knows its own (file-chooser.ts). */
+export type InputKind = 'pointerdown' | 'pointerup' | 'keydown' | 'keyup'
+let heard: (place: Place, kind: InputKind) => void = () => {}
+export function onPaneInput(fn: typeof heard): void {
+  heard = fn
+}
+
 let log: (what: string, id: string, detail?: string) => void = () => {}
 export function logKeyboardWith(fn: typeof log): void {
   log = fn
@@ -83,6 +90,8 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents)
   // Not 'input-event': that one never fires for a click inside a frame from another site, which is
   // what half the fields of a console page are.
   wc.on('before-mouse-event', (_e, ev) => {
+    if (ev.type === 'mouseDown') heard(place, 'pointerdown')
+    else if (ev.type === 'mouseUp') heard(place, 'pointerup')
     if (ev.type !== 'mouseDown' || played.has(place)) return
     clearTimeout(wait)
     d.guard.mouseDown(place)
@@ -100,6 +109,8 @@ export function watchPlace(window: BrowserWindow, place: Place, wc: WebContents)
     }, CLICK_WAIT_MS)
   })
   wc.on('before-input-event', (e, input) => {
+    if (input.type === 'keyDown' || input.type === 'rawKeyDown') heard(place, 'keydown')
+    else if (input.type === 'keyUp') heard(place, 'keyup')
     if (played.has(place)) return
     const down = input.type === 'keyDown' || input.type === 'rawKeyDown'
     if (!down && d.guard.owner() === place) return

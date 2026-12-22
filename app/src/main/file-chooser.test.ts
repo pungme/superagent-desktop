@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ARMED_MS, ChooserWatch, foreignHost, type PendingChooser } from './file-chooser'
+import { ARMED_MS, PERSON_MS, ChooserWatch, foreignHost, type PendingChooser } from './file-chooser'
 
 type Sent = [string, Record<string, unknown> | undefined, string | undefined]
 
@@ -113,6 +113,57 @@ describe('file windows held back while the agent presses', () => {
     const armed = watch.arm()
     await vi.advanceTimersByTimeAsync(2000)
     await armed
+  })
+})
+
+describe("the person's own press", () => {
+  const ask = { frameId: 'top', mode: 'selectSingle', backendNodeId: 7 }
+  const reopened = (t: ReturnType<typeof setup>): number =>
+    t.sent.filter((x) => x[0] === 'Runtime.callFunctionOn' && x[1]?.userGesture === true).length
+
+  it('ends the holding at once, and nothing is held for a while after', async () => {
+    const t = setup()
+    await t.watch.arm()
+    t.watch.saw('pointerdown')
+    expect(t.catching()).toBe(false)
+    expect(await t.watch.arm()).toBe(false)
+    expect(t.catching()).toBe(false)
+    await vi.advanceTimersByTimeAsync(PERSON_MS)
+    expect(await t.watch.arm()).toBe(true)
+  })
+
+  it('a request caught all the same is handed back, never kept for the agent', async () => {
+    const t = setup()
+    await t.watch.arm()
+    t.watch.saw('pointerup')
+    t.emit('Page.fileChooserOpened', ask)
+    await t.watch.settled()
+    expect(t.watch.pending).toBeNull()
+    expect(t.opened).toEqual([])
+    expect(reopened(t)).toBe(1)
+  })
+
+  it("the agent's own press is not taken for one, a second press under way is", async () => {
+    const t = setup()
+    await t.watch.arm()
+    const answered = t.watch.expect(['pointerdown'])
+    t.watch.saw('pointerdown')
+    t.emit('Page.fileChooserOpened', ask)
+    await t.watch.settled()
+    expect(t.watch.pending).not.toBeNull()
+    t.watch.saw('pointerdown')
+    answered()
+    expect(t.watch.personActing).toBe(true)
+    expect(t.catching()).toBe(false)
+  })
+
+  it("an agent's press the page never got does not excuse a later one", async () => {
+    const t = setup()
+    await t.watch.arm()
+    t.watch.expect(['pointerdown'])()
+    await vi.advanceTimersByTimeAsync(500)
+    t.watch.saw('pointerdown')
+    expect(t.watch.personActing).toBe(true)
   })
 })
 

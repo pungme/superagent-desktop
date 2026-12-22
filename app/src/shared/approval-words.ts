@@ -12,6 +12,8 @@ export interface ApprovalWords {
   command?: string
   /** Why it needs a careful look ("deletes recursively", "force push"…), when it does. */
   risk?: string
+  /** The line says where something is sent: shown in full, never cut to one row. */
+  whole?: true
 }
 
 const SHORT = 64
@@ -365,6 +367,22 @@ export function describeShell(script: string, root?: string): ApprovalWords {
   return { line, command: text, ...(risk ? { risk } : {}) }
 }
 
+/** A host cut from the front: its end is what says whose it is. */
+const hostEnd = (h: string): string => (h.length > 48 ? `…${h.slice(-47)}` : h)
+
+/** Where an upload goes and how: "shop.test by pressing “Attach”", "a frame from pay.test in shop.test". */
+function uploadPlace(said: string): string {
+  const at = said.search(/ (by pressing|in the field) “/)
+  const how = at < 0 ? '' : said.slice(at)
+  const to = (at < 0 ? said : said.slice(0, at)).replace(/:$/, '')
+  const site = (page: string): string => {
+    const on = /^the page on (.+)$/.exec(page)
+    return on ? hostEnd(on[1]) : /^the page\b/.test(page) ? 'a web page' : hostEnd(page)
+  }
+  const frame = /^a frame from (.+?) in (the page\b.*)$/.exec(to)
+  return (frame ? `a frame from ${hostEnd(frame[1])} in ${site(frame[2])}` : site(to)) + how
+}
+
 // --- Any gated tool ---------------------------------------------------------------------------
 
 /**
@@ -401,13 +419,19 @@ export function describeApproval(preview: string, root?: string): ApprovalWords 
       risk: 'sends an email'
     }
   if (/^Save unsent draft\b/.test(p)) return { line: 'Wants to save an email draft', command: p }
-  if (/^Upload to the page\b/.test(p)) {
-    const n = p.split('\n').slice(1).filter(Boolean).length
+  // main/upload-approval.ts writes the first line; the count is in it, since the list may be cut.
+  const upload = /^Upload (?:(a file|\d+ files) )?to ([^\n]+)/.exec(p)
+  if (upload) {
+    const files = p.split('\n').slice(1).filter(Boolean)
+    const many = upload[1] ? /^\d/.test(upload[1]) : files.length > 1
+    // One file is said by name; the block below has the whole path of each.
+    const name = files[0]?.split('/').pop()?.replace(/[“”"]/g, "'") ?? ''
+    const one = name ? `“${name.length > 40 ? `…${name.slice(-39)}` : name}”` : 'a file'
     return {
-      line:
-        n > 1 ? `Wants to upload ${n} files to a web page` : 'Wants to upload a file to a web page',
-      command: p,
-      risk: 'publishes'
+      line: `Wants to upload ${many ? (upload[1] ?? `${files.length} files`) : one} to ${uploadPlace(upload[2])}`,
+      command: files.join('\n') || undefined,
+      risk: 'publishes',
+      whole: true
     }
   }
   const tool = /^((?:mcp__)?[A-Za-z][\w-]*): ([\s\S]*)$/.exec(p)

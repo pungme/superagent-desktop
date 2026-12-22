@@ -17,6 +17,8 @@
  * bug here can never block normal work — the worst case is "the gate didn't fire".
  */
 
+import { UPLOAD_TOOL, uploadPreview } from './upload-approval'
+
 // MCP tools whose result is untrusted web or email text. Reading one taints the turn.
 // (Screenshots can carry injected text too, but read_page is the primary text
 // ingestion path; widen this set if that changes. A computer_screenshot is
@@ -48,7 +50,7 @@ export function classifyTool(toolName: string): ToolClass {
     return 'gate'
   // Sends a file from this Mac to whatever page is open: after reading a page,
   // that is exactly what a planted instruction would ask for.
-  if (toolName === 'mcp__cove-browser__browser_upload_file') return 'gate'
+  if (toolName === UPLOAD_TOOL) return 'gate'
   if (GATED_TOOL.test(toolName)) return 'gate'
   return 'allow'
 }
@@ -118,12 +120,8 @@ export function toolPreview(toolName: string, input: unknown): string {
       .join('\n')
       .slice(0, 1200)
   }
-  if (toolName === 'mcp__cove-browser__browser_upload_file') {
-    const files = Array.isArray(o.paths) ? o.paths.map(String) : []
-    // A frame from another site is somewhere else than the page the person sees.
-    const where = s(o.frame) ? `a frame from ${s(o.frame).slice(0, 120)} in the page` : 'the page'
-    return `Upload to ${where} in the browser:\n${files.join('\n') || '(files)'}`.slice(0, 600)
-  }
+  // The hooks and the permission prompt look at the page first (`uploadCard`) and say more.
+  if (toolName === UPLOAD_TOOL) return uploadPreview(o)
   if (toolName === 'mcp__cove-browser__mail_draft')
     return `Save unsent draft${o.from ? ` from ${s(o.from)}` : ''} to ${Array.isArray(o.to) ? o.to.join(', ') : '(recipients)'}: ${s(o.subject)}`.slice(
       0,

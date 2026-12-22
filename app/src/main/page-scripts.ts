@@ -31,9 +31,9 @@ export const MAX_ELEMENTS = 200
 export const TEXT_WINDOW = 12000
 
 const LIB = String.raw`
-if (!window.__cove || window.__cove.v !== 5) window.__cove = (() => {
+if (!window.__cove || window.__cove.v !== 6) window.__cove = (() => {
   const SEL = ${JSON.stringify(INTERACTIVE_SELECTOR)};
-  const state = { v: 5, els: new Map(), files: [] };
+  const state = { v: 6, els: new Map(), files: [] };
   const view = (el) => el.ownerDocument.defaultView || window;
   const isVisible = (el) => {
     const r = el.getBoundingClientRect();
@@ -269,6 +269,31 @@ if (!window.__cove || window.__cove.v !== 5) window.__cove = (() => {
     if (files.length === 1) return chose(files[0]);
     return files.length ? several(files) : { error: 'none', count: 0 };
   };
+  // What a pick points at, for the approval card and before the press: a file field, a
+  // button (pressed, never dropped on), or an area.
+  state.aim = (pick) => {
+    let el = null;
+    if (pick.index !== undefined || pick.text) el = state.find(pick);
+    else if (pick.x !== undefined && pick.y !== undefined) {
+      let x = pick.x / (devicePixelRatio || 1), y = pick.y / (devicePixelRatio || 1);
+      for (let root = document; root; ) {
+        const hit = root.elementFromPoint(x, y);
+        if (!hit || hit === el) break;
+        el = hit;
+        root = el.shadowRoot;
+        if (!root && el.tagName === 'IFRAME') {
+          try { root = el.contentDocument; } catch (e) { root = null; }
+          const r = el.getBoundingClientRect();
+          if (root) { x -= r.x + el.clientLeft; y -= r.y + el.clientTop; }
+        }
+      }
+    } else if (pick.input !== undefined) el = fileInputs()[pick.input] || null;
+    if (!el) return null;
+    const c = (el.closest && el.closest(SEL)) || el;
+    const kind = isFile(c) ? 'field' : /^(BUTTON|A|INPUT|SUMMARY)$/.test(c.tagName) ? 'button' : 'area';
+    const name = labelOf(c) || clean(c.innerText || (kind === 'field' ? c.name || c.id : c.value) || c.textContent || '');
+    return { kind, name: String(name).slice(0, 200) };
+  };
   // Before a press: which file inputs are there already. After it: the one it brought.
   state.markFiles = () => { state.known = new WeakSet(fileInputs()); return true; };
   state.newFile = () => {
@@ -321,19 +346,18 @@ if (!window.__cove || window.__cove.v !== 5) window.__cove = (() => {
   // takes must not make the browser open the file in place of the page.
   state.dropWatch = (on) => {
     if (state.dropOff) state.dropOff();
-    state.dropOff = null; state.dragged = null;
+    state.dropOff = null; state.dragged = null; state.dropped = false;
     if (!on) return true;
     const see = (e) => { state.dragged = e; };
     const guard = (e) => e.preventDefault();
+    const got = (e) => { if (e.isTrusted) state.dropped = true; };
     const all = windows();
-    for (const w of all) { w.addEventListener('dragover', see, true); w.addEventListener('drop', guard); }
-    state.dropOff = () => { for (const w of all) { w.removeEventListener('dragover', see, true); w.removeEventListener('drop', guard); } };
+    for (const w of all) { w.addEventListener('dragover', see, true); w.addEventListener('drop', got, true); w.addEventListener('drop', guard); }
+    state.dropOff = () => { for (const w of all) { w.removeEventListener('dragover', see, true); w.removeEventListener('drop', got, true); w.removeEventListener('drop', guard); } };
     return true;
   };
-  state.dropTaken = () => {
-    const e = state.dragged;
-    return !!(e && e.defaultPrevented && !(e.dataTransfer && e.dataTransfer.dropEffect === 'none'));
-  };
+  // dropEffect says nothing here: it reads 'none' as well when the page never set it.
+  state.dropTaken = () => !!(state.dragged && state.dragged.defaultPrevented);
   state.scroll = (opts) => {
     let target = null;
     if (opts.index !== undefined || opts.text) {
@@ -406,6 +430,9 @@ export const markFilesJs = call('window.__cove.markFiles()')
 export const newFileJs = call('window.__cove.newFile()')
 export const pickersJs = (on: boolean): string => call(`window.__cove.pickers(${on})`)
 export const dropWatchJs = (on: boolean): string => call(`window.__cove.dropWatch(${on})`)
+export const droppedJs = call('!!window.__cove.dropped')
+export const aimJs = (pick: Target & { input?: number; x?: number; y?: number }): string =>
+  call(`window.__cove.aim(${JSON.stringify(pick)})`)
 export const dropTakenJs = call('window.__cove.dropTaken()')
 
 /** The element `fileInputJs` settled on, as an object a CDP call can take. */

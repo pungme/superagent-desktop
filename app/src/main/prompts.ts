@@ -36,6 +36,7 @@ const BROWSER_SYSTEM_PROMPT =
   'localhost. Strongly prefer these tools over WebSearch and WebFetch. To run a web search, ' +
   'navigate the browser to the search engine and type the query rather than calling WebSearch. ' +
   'Putting a file on a site is your job too: open its dialog, attach the file with browser_upload_file, submit, and check the page took it. ' +
+  'A payment, an order, a legal or official form, or any other submission that cannot be undone stays the person\'s to send: attach the file, then ask them. ' +
   "To check a page on a phone, switch the pane with browser_set_viewport('mobile') rather than " +
   'building a narrow wrapper page to imitate one.'
 

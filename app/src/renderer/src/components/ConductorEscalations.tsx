@@ -237,7 +237,11 @@ function Request({
       {s.approval.held && <HeldNote held={s.approval.held} />}
       <div className="aps-row">
         <span className="aps-dot" aria-hidden />
-        <span className="aps-text" title={command || words.line} data-testid="approval-what">
+        <span
+          className={`aps-text${words.whole ? ' whole' : ''}`}
+          title={command || words.line}
+          data-testid="approval-what"
+        >
           <Who s={s} />{' '}
           <span className="aps-say" data-testid="approval-line">
             {words.line.replace(/^Wants/, 'wants')}

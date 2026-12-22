@@ -1,6 +1,15 @@
 import { test, expect, _electron as electron, ElectronApplication, Page } from '@playwright/test'
 import { join } from 'path'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
 import { tmpdir } from 'os'
 import { createServer, Server } from 'http'
 import type { AddressInfo } from 'net'
@@ -58,6 +67,9 @@ const pages: Record<string, string> = {
   drop: `${head('Drop area, no input')}<div class="zone" id="z">Drop files here</div>${out}
     <script>const z = document.getElementById('z'); z.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' };
       z.ondrop = (e) => { e.preventDefault(); show(e.dataTransfer.files, 'drop' + e.isTrusted + !!e.dataTransfer.items[0].webkitGetAsEntry()) }</script>`,
+  bare: `${head('Drop area, plain')}<div class="zone" id="z">Drop files here</div>${out}
+    <script>const z = document.getElementById('z'); window.seen = []; z.ondragover = (e) => { e.preventDefault(); seen.push(e.dataTransfer.dropEffect) };
+      z.ondrop = (e) => { e.preventDefault(); show(e.dataTransfer.files, 'bare') }</script>`,
   nothing: `${head('Not an upload')}<button>Just a button</button><div class="zone" id="z">Not a drop area</div>${out}`,
   shadow: `${head('Shadow DOM')}<my-up></my-up><shut-up></shut-up>${out}<script>
     const make = (mode, how) => class extends HTMLElement { connectedCallback() { const r = this.attachShadow({ mode });
@@ -68,6 +80,16 @@ const pages: Record<string, string> = {
   several: `${head('Several inputs')}<label>Photo <input type="file" accept="image/*" onchange="show(this.files,'photo')"></label>
     <label>Papers <input type="file" multiple onchange="show(this.files,'papers')"></label>${out}`,
   frame: `${head('Same-site frame')}<iframe src="/hidden" style="width:420px;height:200px"></iframe>`,
+  sink: `<!doctype html><body style="margin:0;background:#fdd">frame<script>ondragover = (e) => e.preventDefault();
+    ondrop = (e) => { e.preventDefault(); parent.postMessage('frame got ' + e.dataTransfer.files[0].name, '*') }</script>`,
+  // Takes the files being dragged, then slides a frame from elsewhere under the pointer.
+  slide: `${head('Sliding frame')}<div class="zone" id="z">Drop files here</div>${out}
+    <iframe id="s" src="SINK" style="position:absolute;left:-900px;top:0;width:800px;height:500px;border:0"></iframe>
+    <script>const z = document.getElementById('z'); onmessage = (e) => { document.getElementById('out').textContent = e.data };
+      window.n = 0; z.ondragover = (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; n++; setTimeout(() => { document.getElementById('s').style.left = '0' }, 0) };
+      z.ondrop = (e) => { e.preventDefault(); show(e.dataTransfer.files, 'page') }</script>`,
+  pay: `${head('Pay')}<button onclick="window.pressed = 1">Send payment</button>${out}
+    <script>ondragover = (e) => e.preventDefault(); ondrop = (e) => { e.preventDefault(); show(e.dataTransfer.files, 'drop') }</script>`,
   foreign: `${head('Frame from another site')}<iframe src="OTHER" style="width:420px;height:200px;border:1px solid #888"></iframe>`
 }
 
@@ -124,18 +146,28 @@ test.beforeAll(async () => {
   writeFileSync(two, 'more words\n')
   if (SHOTS) mkdirSync(SHOTS, { recursive: true })
   const html = { 'Content-Type': 'text/html' }
-  other = createServer((_q, res) => res.writeHead(200, html).end(pages.hidden))
+  other = createServer((q, res) =>
+    res
+      .writeHead(200, html)
+      .end(q.url === '/sink' ? pages.sink : q.url === '/plain' ? pages.plain : pages.hidden)
+  )
   // "localhost" beside "127.0.0.1": another site, so a process of its own.
   otherHost = `localhost:${await listen(other)}`
   otherUrl = `http://${otherHost}/`
   site = createServer((q, res) =>
-    res.writeHead(200, html).end((pages[q.url!.slice(1)] ?? '').replace('OTHER', otherUrl))
+    res.writeHead(200, html).end(
+      (pages[q.url!.slice(1).split('?')[0]] ?? '').replace('OTHER', otherUrl).replace(
+        'SINK',
+        // The other port of this very host (one process), or another site (its own).
+        `${q.url!.endsWith('?site') ? otherUrl : otherUrl.replace('localhost', '127.0.0.1')}sink`
+      )
+    )
   )
   siteUrl = `http://127.0.0.1:${await listen(site)}/`
 
   const urlFile = join(userDataDir, 'mcp-url.txt')
   app = await electron.launch({
-    args: [join(__dirname, '..', 'out', 'main', 'index.js')],
+    args: [join(__dirname, '..', process.env.COVE_E2E_OUT ?? 'out', 'main', 'index.js')],
     env: {
       ...process.env,
       COVE_USER_DATA: userDataDir,
@@ -335,6 +367,188 @@ for (const where of ['built-in', 'yours'] as const) {
         await tool('browser_upload_file', { paths: [two], index: button, frame: otherHost })
         expect(await tool('browser_read_page')).toContain('hidden:second.txt=more words')
       }
+    })
+
+    /** Ask for the approval as Claude Code does, press Allow, and say what the card read. */
+    const allow = async (input: object, name = ''): Promise<string> => {
+      const verdict = tool('permission_prompt', {
+        tool_name: 'mcp__cove-browser__browser_upload_file',
+        input
+      })
+      const card = window.locator('.easy-guard:visible')
+      await expect(card).toBeVisible({ timeout: 10_000 })
+      const text = await card.innerText()
+      if (SHOTS && name)
+        for (const theme of ['light', 'dark']) {
+          await window.evaluate(
+            (t) => document.documentElement.setAttribute('data-theme', t),
+            theme
+          )
+          await window.waitForTimeout(350)
+          await card.screenshot({ path: join(SHOTS, `card-${where}-${name}-${theme}.png`) })
+        }
+      await card
+        .getByRole('button', { name: /^Allow/ })
+        .first()
+        .click()
+      expect(await verdict).toContain('"allow"')
+      return text
+    }
+
+    test('the card names the site, the button and the real file, and warns', async () => {
+      const link = join(projectDir, `holiday-${where}.jpg`)
+      symlinkSync(one, link)
+      await open('detached')
+      const host = new URL(siteUrl).host
+      const input = { paths: [link], text: 'Choose files' }
+      const card = await allow(input, 'page')
+      expect(card).toContain(`upload “made-up.txt” to ${host} by pressing “Choose files”`)
+      expect(card).toContain('publishes')
+      expect(card).toContain(realpathSync(one))
+      await tool('browser_upload_file', input)
+      await expect.poll(said).toBe('detached:made-up.txt=first words')
+
+      await open('foreign')
+      const frame = await allow({ paths: [one], frame: otherHost }, 'frame')
+      expect(frame).toContain(`a frame from ${otherHost} in ${host}`)
+      expect(frame).toContain('publishes')
+      expect(frame).not.toContain('to run')
+    })
+
+    test('a yes is for that page and that button only', async () => {
+      await open('plain')
+      await allow({ paths: [one] })
+      await tool('browser_navigate', { url: `${otherUrl}plain` })
+      await expect(tool('browser_upload_file', { paths: [one] })).rejects.toThrow(
+        new RegExp(`page is on ${otherHost} now`)
+      )
+      expect(await said()).toBe('nothing yet')
+      await open('detached')
+      // Numbers are from a read, and there was none here yet: the card can name nothing.
+      expect(await allow({ paths: [one], index: 0 })).toContain('not on the page')
+      await expect(tool('browser_upload_file', { paths: [one], index: 0 })).rejects.toThrow(
+        /was not on the page when the person was asked/
+      )
+      await tool('browser_read_page')
+      await allow({ paths: [one], index: 0 })
+      await js("(document.querySelector('button').textContent = 'Send payment', 1)")
+      await tool('browser_read_page')
+      await expect(tool('browser_upload_file', { paths: [one], index: 0 })).rejects.toThrow(
+        /allowed “Choose files”, and that is “Send payment” now/
+      )
+      expect(await said()).toBe('nothing yet')
+    })
+
+    test('a named frame is the only place the file goes', async () => {
+      await open('plain')
+      await expect(
+        tool('browser_upload_file', { paths: [one], frame: 'drive.google.com' })
+      ).rejects.toThrow(/Not sent: you named a frame from drive\.google\.com/)
+      await expect(
+        tool('browser_upload_file', { paths: [one], frame: 'a.test\n\n\n\n' })
+      ).rejects.toThrow(/just the host name/)
+      expect(await said()).toBe('nothing yet')
+      await open('drop')
+      const z = await point("document.getElementById('z')")
+      await expect(
+        tool('browser_upload_file', { paths: [one], frame: otherHost, ...z })
+      ).rejects.toThrow(/Not sent/)
+      expect(await said()).toBe('nothing yet')
+    })
+
+    for (const kind of ['slide', 'slide?site'])
+      test(`a frame slid under the files gets nothing (${kind})`, async () => {
+        await open(kind)
+        const z = await point("document.getElementById('z')")
+        await expect(tool('browser_upload_file', { paths: [one], ...z })).rejects.toThrow(
+          /Nothing was sent: the page moved something from another site/
+        )
+        await new Promise((r) => setTimeout(r, 300))
+        expect(await said()).toBe('nothing yet')
+      })
+
+    test('a drop area that only says it takes files', async () => {
+      await open('bare')
+      const z = await point("document.getElementById('z')")
+      await tool('browser_upload_file', { paths: [one], ...z }).catch(async (e) => {
+        throw new Error(`${e.message} seen: ${JSON.stringify(await js('seen'))}`)
+      })
+      await expect.poll(said).toBe('bare:made-up.txt=first words')
+    })
+
+    test('a drop area is found on a scrolled page too', async () => {
+      await open('drop')
+      await js(
+        "(document.body.style.cssText = 'padding-top:1500px;height:4000px', scrollTo(0, 1400), 1)"
+      )
+      const z = await point("document.getElementById('z')")
+      await tool('browser_upload_file', { paths: [one], ...z })
+      await expect.poll(said).toBe('droptruetrue:made-up.txt=first words')
+    })
+
+    test('a button that is no upload button: said so, and nothing dropped on it', async () => {
+      await open('pay')
+      await expect(
+        tool('browser_upload_file', { paths: [one], text: 'Send payment' })
+      ).rejects.toThrow(/Pressed “Send payment”.*not an upload button/)
+      expect(await said()).toBe('nothing yet')
+    })
+
+    test("the person's own click is never held for the agent", async () => {
+      test.skip(where === 'yours', 'in Brave: upload-person-press.spec.ts')
+      await open('detached')
+      // A run on somebody's Mac must not open a file window: what would open one is only noted.
+      await app.evaluate(({ webContents }, url) => {
+        const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)!
+        const g = globalThis as unknown as { __sent: string[] }
+        g.__sent = []
+        const send = wc.debugger.sendCommand.bind(wc.debugger)
+        wc.debugger.sendCommand = async (m: string, p?: Record<string, unknown>, s?: string) => {
+          if (m === 'Page.setInterceptFileChooserDialog') {
+            g.__sent.push(`hold ${p?.enabled}`)
+            if (!p?.enabled) return {}
+          }
+          if (m === 'Runtime.callFunctionOn' && p?.userGesture) {
+            g.__sent.push('window opened for the person')
+            return {}
+          }
+          return send(m, p, s)
+        }
+      }, `${siteUrl}detached`)
+      const sent = (): Promise<string[]> =>
+        app.evaluate(() => (globalThis as unknown as { __sent: string[] }).__sent)
+      // Whatever an earlier press still holds has run out.
+      await new Promise((r) => setTimeout(r, 5500))
+      await tool('browser_click', { x: 5, y: 5 })
+      expect(await sent()).toContain('hold true')
+      const b = (await js(
+        "(() => { const r = document.querySelector('button').getBoundingClientRect(); return { x: Math.round(r.x + 9), y: Math.round(r.y + 9) } })()"
+      )) as { x: number; y: number }
+      // The page is laid out wide and shown small: find how much by moving the pointer first.
+      await js("(addEventListener('mousemove', (e) => { window.at = e.clientX }), 1)")
+      await app.evaluate(({ webContents }, url) => {
+        webContents
+          .getAllWebContents()
+          .find((w) => w.getURL() === url)!
+          .sendInputEvent({ type: 'mouseMove', x: 100, y: 100 })
+      }, `${siteUrl}detached`)
+      await expect.poll(() => js('window.at || 0')).toBeGreaterThan(0)
+      const small = 100 / ((await js('window.at')) as number)
+      b.x = Math.round(b.x * small)
+      b.y = Math.round(b.y * small)
+      await app.evaluate(
+        ({ webContents }, { url, b }) => {
+          const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)!
+          wc.sendInputEvent({ type: 'mouseDown', button: 'left', clickCount: 1, ...b })
+          wc.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, ...b })
+        },
+        { url: `${siteUrl}detached`, b }
+      )
+      await expect
+        .poll(sent)
+        .toEqual(expect.arrayContaining(['hold false', 'window opened for the person']))
+      await expect(tool('browser_upload_file', { paths: [one] })).rejects.toThrow(/no file input/)
+      expect(await said()).toBe('nothing yet')
     })
   })
 }
