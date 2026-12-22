@@ -3591,14 +3591,12 @@ export function Sidebar(): React.JSX.Element {
 
   // The sidebar never sits scrolled sideways. Whatever tries it (a dragged
   // row past the edge, a row scrolled into view), it snaps straight back.
-  // Not the workspace circles: more than fit is a row meant to scroll sideways.
   useEffect(() => {
     const aside = asideRef.current
     if (!aside) return
     const back = (e: Event): void => {
       const el = e.target
-      if (el instanceof HTMLElement && el.scrollLeft !== 0 && !el.classList.contains('ws-avatars'))
-        el.scrollLeft = 0
+      if (el instanceof HTMLElement && el.scrollLeft !== 0) el.scrollLeft = 0
     }
     aside.addEventListener('scroll', back, true)
     return () => aside.removeEventListener('scroll', back, true)
@@ -3661,6 +3659,8 @@ export function Sidebar(): React.JSX.Element {
       onKeyDown={onSidebarKeyDown}
     >
       <div className="sidebar-drag-region" />
+      {/* Top left, like a profile (the person's pick, 2026-12-22). */}
+      <WorkspaceSwitcher />
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -3824,10 +3824,9 @@ export function Sidebar(): React.JSX.Element {
         />
       )}
       {/* The sidebar's own sticky foot ("make the bottom part nicer… like its own nice sticky
-          bottom"): one calm panel with the workspaces above usage, Settings and hide. Always in reach,
-          never scrolled away with the list. */}
+          bottom"): one calm panel with usage, Settings and hide. Always in reach, never scrolled away
+          with the list. */}
       <div className="sidebar-dock" data-testid="sidebar-dock">
-        <WorkspaceSwitcher />
         <div className="sidebar-footer">
           <UsageFooter />
           <button

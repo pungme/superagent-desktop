@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpacesState } from '../../../preload'
 import type { SpaceIcon } from '../../../shared/space-icon'
+import { useOverlayLock, useStore } from '../state'
 import './workspace-switcher.css'
 
 /** The round picture of a workspace: its projects' shared logo, else letters on a colour; Default is
@@ -36,6 +37,7 @@ function SpaceBadge({
       className={`ws-switch-icon ${letters ? 'ws-switch-letters' : 'ws-switch-neutral'}`}
       data-testid="space-icon"
       data-kind={letters ? 'letters' : 'neutral'}
+      aria-hidden
       style={{
         ...style,
         ...(letters ? { background: icon.color } : {}),
@@ -48,21 +50,35 @@ function SpaceBadge({
 }
 
 /**
- * The person's workspaces (work, hobby…), at the top of the sidebar. Only the one on screen shows
- * its projects, chats, agents and notifications. Called "workspace" in words; the code says Space
- * because a "workspace" here is already a project.
+ * The person's workspaces (work, hobby…), at the top left like a profile: the current one's icon, name
+ * and how many projects it holds; a click opens the menu to switch, add, rename and delete. Only the
+ * workspace on screen shows its projects, chats, agents and notifications. Called "workspace" in words;
+ * the code says Space because a "workspace" here is already a project.
+ *
+ * `compact`: the sidebar is hidden, so only the icon, beside the show-sidebar arrow (App.tsx).
  */
-export function WorkspaceSwitcher(): React.JSX.Element | null {
+export function WorkspaceSwitcher({
+  compact = false
+}: {
+  compact?: boolean
+}): React.JSX.Element | null {
   const [st, setSt] = useState<SpacesState | null>(null)
   const [open, setOpen] = useState(false)
   // 'new' = typing a new name; an id = renaming that one.
   const [edit, setEdit] = useState<string | 'new' | null>(null)
   const [name, setName] = useState('')
-  // The row whose ⋯ menu (Rename, Delete) is open. Never on the row's own pick button.
+  // The row whose ⋯ actions (Rename, Delete) are open. Never on the row's own pick button.
   const [rowMenu, setRowMenu] = useState<string | null>(null)
   const [icons, setIcons] = useState<Record<string, SpaceIcon>>({})
   const root = useRef<HTMLDivElement>(null)
-  const bar = useRef<HTMLDivElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  // The tree holds the workspace on screen only.
+  const projects = useStore((s) =>
+    s.tree.reduce((n, g) => n + g.workspaces.filter((w) => w.kind === 'app').length, 0)
+  )
+  // Beside a hidden sidebar the menu falls over the desk, where a browser pane would cover it.
+  useOverlayLock(compact && open)
 
   const load = useCallback(() => {
     void window.cove.spacesList().then(setSt)
@@ -99,60 +115,36 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
     }
   }, [])
 
+  const close = useCallback((): void => {
+    setOpen(false)
+    setEdit(null)
+    setRowMenu(null)
+  }, [])
+
   useEffect(() => {
     if (!open) return
     const away = (e: MouseEvent): void => {
       if (!root.current?.contains(e.target as Node)) close()
     }
     const key = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') close()
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      close()
+      button.current?.focus()
     }
     window.addEventListener('mousedown', away, true)
     window.addEventListener('keydown', key, true)
+    // The keyboard starts on the current workspace, scrolled into view in a long list.
+    menu.current?.querySelector<HTMLElement>('[role=menuitemradio][aria-checked=true]')?.focus()
     return () => {
       window.removeEventListener('mousedown', away, true)
       window.removeEventListener('keydown', key, true)
     }
-  }, [open])
-
-  // With more workspaces than fit, the row scrolls: keep the current one in view, fade the cut edge.
-  const [edges, setEdges] = useState('')
-  useEffect(() => {
-    const el = bar.current
-    if (!el) return
-    const fit = (): void => {
-      const l = el.scrollLeft > 2
-      const r = el.scrollWidth - el.scrollLeft - el.clientWidth > 2
-      setEdges(l && r ? 'fade-both' : l ? 'fade-l' : r ? 'fade-r' : '')
-    }
-    // Scrolled by hand inside the row only (scrollIntoView would move the sidebar too).
-    const keep = (): void => {
-      const on = el.querySelector<HTMLElement>('.ws-avatar.on')
-      if (!on) return
-      const left = on.offsetLeft - el.offsetLeft
-      if (left < el.scrollLeft) el.scrollLeft = left - 4
-      else if (left + on.offsetWidth > el.scrollLeft + el.clientWidth)
-        el.scrollLeft = left + on.offsetWidth - el.clientWidth + 22
-      fit()
-    }
-    keep()
-    const ro = new ResizeObserver(keep)
-    ro.observe(el)
-    el.addEventListener('scroll', fit, { passive: true })
-    return () => {
-      ro.disconnect()
-      el.removeEventListener('scroll', fit)
-    }
-  }, [st?.active, st?.spaces.length])
-
-  function close(): void {
-    setOpen(false)
-    setEdit(null)
-    setRowMenu(null)
-  }
+  }, [open, close])
 
   if (!st) return null
   const current = st.spaces.find((s) => s.id === st.active) ?? st.spaces[0]
+  const currentName = current?.name ?? 'Workspace'
 
   const commit = async (): Promise<void> => {
     const n = name.trim()
@@ -163,139 +155,164 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
     }
     close()
   }
+  const rename = (s: { id: string; name: string }): void => {
+    setRowMenu(null)
+    setName(s.name)
+    setEdit(s.id)
+  }
+
+  /** Up and Down walk everything in the menu, Home and End jump. */
+  const walk = (e: React.KeyboardEvent): void => {
+    // The sidebar walks its own rows with the same keys.
+    e.stopPropagation()
+    if ((e.target as HTMLElement).tagName === 'INPUT') return
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    e.preventDefault()
+    const all = [
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role=menuitemradio], [role=menuitem]') ??
+        [])
+    ]
+    const at = all.indexOf(document.activeElement as HTMLElement)
+    const to =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? all.length - 1
+          : e.key === 'ArrowDown'
+            ? (at + 1) % all.length
+            : (Math.max(at, 0) + all.length - 1) % all.length
+    all[to]?.focus()
+  }
+
+  const input = (placeholder?: string): React.JSX.Element => (
+    <input
+      key="edit"
+      className="ws-switch-input"
+      aria-label="Workspace name"
+      autoFocus
+      placeholder={placeholder}
+      value={name}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setName(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') void commit()
+      }}
+      onBlur={() => void commit()}
+    />
+  )
 
   return (
-    <div className="ws-switch" ref={root}>
-      <div className="ws-switch-bar">
-        {/* One click to switch: every workspace as a circle, in the same order as the menu. */}
-        <div
-          className={`ws-avatars ${edges}`}
-          role="radiogroup"
-          aria-label="Workspaces"
-          data-testid="workspace-avatars"
-          ref={bar}
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-            const all = [
-              ...(bar.current?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])
-            ]
-            const at = all.indexOf(document.activeElement as HTMLButtonElement)
-            const next = all[(at + (e.key === 'ArrowRight' ? 1 : all.length - 1)) % all.length]
-            next?.focus()
-            e.preventDefault()
-          }}
-        >
-          {st.spaces.map((s) => {
-            const on = s.id === current?.id
-            return (
-              <button
-                key={s.id}
-                className={`ws-avatar ${on ? 'on' : ''}`}
-                role="radio"
-                aria-checked={on}
-                aria-label={s.name}
-                title={on ? `${s.name} (current workspace)` : `Switch to ${s.name}`}
-                tabIndex={on ? 0 : -1}
-                data-testid="workspace-avatar"
-                data-space={s.id}
-                onClick={async () => {
-                  close()
-                  if (!on) setSt(await window.cove.spacesSwitch(s.id))
-                }}
-              >
-                <SpaceBadge icon={icons[s.id]} name={s.name} size={24} />
-              </button>
-            )
-          })}
-        </div>
-        <button
-          className="ws-switch-btn"
-          data-testid="workspace-switcher"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={`Workspace: ${current?.name ?? 'Workspace'}. Manage workspaces`}
-          title="Workspaces: switch, new, rename, delete"
-          onClick={() => setOpen((o) => !o)}
-        >
-          <span className="ws-switch-name">{current?.name ?? 'Workspace'}</span>
-          <svg
-            viewBox="0 0 10 10"
-            width="9"
-            height="9"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M2 3.5 5 6.5 8 3.5" />
-          </svg>
-        </button>
-      </div>
+    <div className={`ws-switch${compact ? ' compact' : ''}`} ref={root}>
+      <button
+        ref={button}
+        className="ws-switch-btn"
+        data-testid={compact ? 'workspace-switcher-compact' : 'workspace-switcher'}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Workspace: ${currentName}. Switch or manage workspaces`}
+        title={compact ? `Workspace: ${currentName}` : currentName}
+        onClick={() => (open ? close() : setOpen(true))}
+        onKeyDown={(e) => {
+          if (open || e.key !== 'ArrowDown') return
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(true)
+        }}
+      >
+        <SpaceBadge
+          icon={current ? icons[current.id] : undefined}
+          name={currentName}
+          size={compact ? 20 : 30}
+        />
+        {!compact && (
+          <>
+            <span className="ws-switch-text">
+              <span className="ws-switch-name" data-testid="workspace-name">
+                {currentName}
+              </span>
+              <span className="ws-switch-count">
+                {projects === 0
+                  ? 'No projects yet'
+                  : `${projects} ${projects === 1 ? 'project' : 'projects'}`}
+              </span>
+            </span>
+            <svg
+              viewBox="0 0 10 10"
+              width="9"
+              height="9"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M2 3.5 5 6.5 8 3.5" />
+            </svg>
+          </>
+        )}
+      </button>
       {open && (
-        <div className="ws-switch-menu" role="menu" data-testid="workspace-menu">
+        <div
+          className="ws-switch-menu"
+          role="menu"
+          aria-label="Workspaces"
+          data-testid="workspace-menu"
+          ref={menu}
+          onKeyDown={walk}
+        >
           <div className="ws-switch-label">Workspaces</div>
-          {st.spaces.map((s) =>
-            edit === s.id ? (
-              <input
-                key={s.id}
-                className="ws-switch-input"
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void commit()
-                  if (e.key === 'Escape') setEdit(null)
-                }}
-                onBlur={() => void commit()}
-              />
-            ) : (
-              <div
-                key={s.id}
-                className={`ws-switch-row ${s.id === st.active ? 'on' : ''}`}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  setRowMenu(s.id)
-                }}
-              >
-                <button
-                  className="ws-switch-pick"
-                  role="menuitemradio"
-                  aria-checked={s.id === st.active}
-                  onClick={async () => {
-                    if (s.id !== st.active) setSt(await window.cove.spacesSwitch(s.id))
-                    close()
+          <div className="ws-switch-list">
+            {st.spaces.map((s) => {
+              const on = s.id === st.active
+              if (edit === s.id) return input()
+              return (
+                <div
+                  key={s.id}
+                  className={`ws-switch-item${rowMenu === s.id ? ' more' : ''}`}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    setRowMenu(s.id)
                   }}
                 >
-                  <span className="ws-switch-check">{s.id === st.active ? '✓' : ''}</span>
-                  <SpaceBadge icon={icons[s.id]} name={s.name} size={16} />
-                  <span className="ws-switch-rowname">{s.name}</span>
-                </button>
-                <button
-                  className="ws-switch-more"
-                  title="More"
-                  aria-label={`More for ${s.name}`}
-                  aria-haspopup="menu"
-                  aria-expanded={rowMenu === s.id}
-                  onClick={() => setRowMenu(rowMenu === s.id ? null : s.id)}
-                >
-                  ⋯
-                </button>
-                {rowMenu === s.id && (
-                  <div className="ws-switch-sub" role="menu" data-testid="workspace-row-menu">
+                  <div className={`ws-switch-row${on ? ' on' : ''}`}>
                     <button
-                      role="menuitem"
-                      onClick={() => {
-                        setRowMenu(null)
-                        setName(s.name)
-                        setEdit(s.id)
+                      className="ws-switch-pick"
+                      role="menuitemradio"
+                      aria-checked={on}
+                      title={s.name}
+                      onClick={async () => {
+                        close()
+                        if (!on) setSt(await window.cove.spacesSwitch(s.id))
                       }}
                     >
-                      Rename…
+                      <SpaceBadge icon={icons[s.id]} name={s.name} size={22} />
+                      <span className="ws-switch-rowname">{s.name}</span>
+                      <span className="ws-switch-check" aria-hidden>
+                        {on ? '✓' : ''}
+                      </span>
                     </button>
-                    {st.spaces.length > 1 && (
-                      <>
-                        <div className="ws-switch-sep" />
+                    <button
+                      className="ws-switch-more"
+                      title="More"
+                      aria-label={`More for ${s.name}`}
+                      aria-haspopup="menu"
+                      aria-expanded={rowMenu === s.id}
+                      onClick={() => setRowMenu(rowMenu === s.id ? null : s.id)}
+                    >
+                      ⋯
+                    </button>
+                  </div>
+                  {rowMenu === s.id && (
+                    <div
+                      className="ws-switch-sub"
+                      data-testid="workspace-row-menu"
+                      ref={(el) => el?.scrollIntoView({ block: 'nearest' })}
+                    >
+                      <button role="menuitem" onClick={() => rename(s)}>
+                        Rename…
+                      </button>
+                      {st.spaces.length > 1 && (
                         <button
                           role="menuitem"
                           className="danger"
@@ -311,35 +328,31 @@ export function WorkspaceSwitcher(): React.JSX.Element | null {
                         >
                           Delete…
                         </button>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          )}
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <div className="ws-switch-sep" />
           {edit === 'new' ? (
-            <input
-              className="ws-switch-input"
-              autoFocus
-              placeholder="Name, e.g. WePush"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void commit()
-                if (e.key === 'Escape') setEdit(null)
-              }}
-              onBlur={() => void commit()}
-            />
+            input('Name, e.g. WePush')
           ) : (
             <button
               className="ws-switch-new"
+              role="menuitem"
               onClick={() => {
                 setName('')
                 setEdit('new')
               }}
             >
               + New workspace…
+            </button>
+          )}
+          {edit === null && current && (
+            <button className="ws-switch-new" role="menuitem" onClick={() => rename(current)}>
+              Rename “{current.name}”…
             </button>
           )}
         </div>

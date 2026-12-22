@@ -45,9 +45,8 @@ const measure = (page: Page): Promise<Edge[]> =>
       return undefined
     }
     const out: { what: string; icon?: number; label?: number; bare?: number }[] = []
-    // The workspaces are a row of circles: the first circle starts on the icon column (the name
-    // follows the circles, so it has no column of its own).
-    const ws = document.querySelector('[data-testid="workspace-avatar"]')
+    // The workspace's 30px icon starts on the icon column, its name beside it (like a Conductor card).
+    const ws = document.querySelector('[data-testid="workspace-switcher"] [data-testid="space-icon"]')
     if (ws) out.push({ what: 'workspace', icon: x(ws) })
     for (const row of document.querySelectorAll('.sidebar-scroll > .sidebar-dash-row'))
       out.push({

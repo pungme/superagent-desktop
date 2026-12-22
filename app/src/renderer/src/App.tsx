@@ -33,6 +33,7 @@ const Onboarding = lazy(() =>
 import type { SettingsSection } from './components/Settings'
 const Settings = lazy(() => import('./components/Settings').then((m) => ({ default: m.Settings })))
 import { Sidebar } from './components/Sidebar'
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { WorkspaceView, type WorkspaceTile } from './components/WorkspaceView'
 import { SplitLayer } from './components/SplitLayer'
 import { splitRects } from './lib/split'
@@ -1137,6 +1138,8 @@ function App(): React.JSX.Element {
               ⇥
             </button>
           )}
+          {/* Which workspace this is, and the way to another, without the sidebar. */}
+          {(sidebarCollapsed || autoFold) && <WorkspaceSwitcher compact />}
         </div>
         <HookConsent />
         {/* Where the windows of a split start: just below whatever sits above them. */}

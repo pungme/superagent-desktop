@@ -1,196 +1,220 @@
-/* The workspace switcher, the top line of the sidebar's sticky foot (.sidebar-dock, main.css). */
+/* The workspace switcher, top left of the sidebar under the window buttons, like a profile: icon, name,
+   how many projects. A click opens the menu (switch, new, rename, delete). */
 .ws-switch {
   position: relative;
-  margin: 0 10px;
+  margin: 0 10px 8px;
   flex-shrink: 0;
-}
-/* One line: the workspaces as circles (one click to switch), then the current one's name, which
-   opens the menu (switch, new, rename, delete). */
-.ws-switch-bar {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-.ws-avatars {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  /* Room for the ring of the first and last circle. */
-  padding: 3px;
-  margin: -3px 0;
-  scrollbar-width: none;
-}
-/* More circles than fit: the row fades at each edge it continues past. */
-.ws-avatars.fade-r {
-  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent);
-}
-.ws-avatars.fade-l {
-  mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent);
-}
-.ws-avatars.fade-both {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 18px,
-    #000 calc(100% - 18px),
-    transparent
-  );
-}
-.ws-avatars::-webkit-scrollbar {
-  display: none;
-}
-.ws-avatar {
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.72;
-  transition:
-    opacity 0.12s,
-    box-shadow 0.12s;
-}
-.ws-avatar:hover {
-  opacity: 1;
-  box-shadow: 0 0 0 1.5px var(--border-strong);
-}
-/* The app icon (Default) is dark on a dark sidebar: a hairline keeps its edge. */
-[data-theme='dark'] .ws-avatar[data-space='default']:not(.on):not(:hover) {
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-/* The workspace on screen: full colour and a ring, like a selected profile. */
-.ws-avatar.on {
-  opacity: 1;
-  box-shadow: 0 0 0 2px var(--text-primary);
-}
-.ws-avatar:focus-visible {
-  outline: 2px solid var(--accent, #0090ff);
-  outline-offset: 2px;
 }
 .ws-switch-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
-  /* The circles take their room first; the name gets what is left, never less than enough to read
-     a short name (the circles give way and scroll before that). */
-  flex: 1 1 0;
-  min-width: 92px;
+  gap: 10px;
+  width: 100%;
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 650;
-  padding: 5px 8px;
-  border-radius: 7px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 10px;
   text-align: left;
 }
 .ws-switch-btn:hover,
 .ws-switch-btn[aria-expanded='true'] {
   background: var(--hover);
 }
+.ws-switch-btn:focus-visible {
+  outline: 2px solid var(--accent, #0090ff);
+  outline-offset: -2px;
+}
 .ws-switch-btn svg {
   color: var(--text-tertiary);
   flex-shrink: 0;
 }
-.ws-switch-name {
+.ws-switch-text {
   flex: 1;
   min-width: 0;
+}
+.ws-switch-name,
+.ws-switch-count {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ws-switch-name {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 17px;
+}
+.ws-switch-count {
+  font-size: 11.5px;
+  line-height: 14px;
+  color: var(--text-secondary);
+}
 .ws-switch-menu {
   position: absolute;
   z-index: 60;
-  /* Opens upward: the switcher sits at the foot of the window. */
-  bottom: calc(100% + 4px);
+  top: calc(100% + 4px);
   left: 0;
   right: 0;
-  padding: 4px;
-  border-radius: 10px;
+  padding: 6px;
+  border-radius: 12px;
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   box-shadow: 0 8px 24px var(--shadow);
 }
+/* Many workspaces: the list scrolls, New and Rename stay in reach. */
+.ws-switch-list {
+  max-height: min(320px, 50vh);
+  overflow-y: auto;
+}
 .ws-switch-label {
-  padding: 4px 8px 2px;
+  padding: 4px 8px 4px;
   font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
+.ws-switch-item {
+  border-radius: 8px;
+}
+.ws-switch-item.more {
+  background: var(--hover);
+}
 .ws-switch-row {
   position: relative;
-  display: flex;
-  align-items: center;
-  border-radius: 6px;
+  border-radius: 8px;
 }
-.ws-switch-row:hover {
+.ws-switch-row:hover,
+.ws-switch-row:focus-within {
   background: var(--hover);
 }
 .ws-switch-pick {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 9px;
   border: none;
   background: transparent;
   color: var(--text-primary);
-  font-size: 12.5px;
-  padding: 5px 6px;
+  font-size: 13px;
+  padding: 6px 8px;
   text-align: left;
+  border-radius: 8px;
 }
 .ws-switch-row.on .ws-switch-rowname {
   font-weight: 650;
 }
-.ws-switch-check {
-  width: 12px;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
 .ws-switch-rowname {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The tick and the row's ⋯ share the far end: ⋯ takes the tick's place under the pointer. */
+.ws-switch-check {
+  flex-shrink: 0;
+  width: 16px;
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.ws-switch-row:hover .ws-switch-check,
+.ws-switch-item.more .ws-switch-check {
+  visibility: hidden;
+}
+.ws-switch-more {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  opacity: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1;
+  width: 24px;
+  padding: 5px 0;
+  border-radius: 6px;
+}
+.ws-switch-row:hover .ws-switch-more,
+.ws-switch-more:focus-visible,
+.ws-switch-more[aria-expanded='true'] {
+  opacity: 1;
+}
+.ws-switch-more:hover {
+  color: var(--text-primary);
+  background: var(--active);
+}
+/* Rename and Delete open under the row, behind its ⋯, so the pick button is never next to a
+   destructive click (and a scrolled list never cuts them off). */
+.ws-switch-sub {
+  padding: 0 4px 4px 35px;
+}
+.ws-switch-sub button,
 .ws-switch-new {
   display: block;
   width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: none;
   background: transparent;
   color: var(--text-secondary);
   font-size: 12.5px;
-  padding: 5px 8px;
+  padding: 6px 8px;
   text-align: left;
   border-radius: 6px;
 }
-.ws-switch-new:hover {
+.ws-switch-sub button:hover,
+.ws-switch-new:hover,
+.ws-switch-new:focus-visible {
   background: var(--hover);
   color: var(--text-primary);
 }
+.ws-switch-sub button.danger {
+  color: #e5484d;
+}
+.ws-switch-sep {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--border);
+}
 .ws-switch-input {
-  width: calc(100% - 8px);
-  margin: 2px 4px;
+  display: block;
+  width: calc(100% - 4px);
+  margin: 2px;
   box-sizing: border-box;
-  font-size: 12.5px;
-  padding: 4px 6px;
+  font-size: 13px;
+  padding: 6px 8px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--bg-content);
   color: var(--text-primary);
   outline: none;
+}
+
+/* The sidebar is hidden: just the icon, beside the show-sidebar arrow. */
+.ws-switch.compact {
+  margin: 0 0 0 4px;
+  -webkit-app-region: no-drag;
+}
+.ws-switch.compact .ws-switch-btn {
+  width: 28px;
+  height: 28px;
+  padding: 4px;
+  border-radius: 50%;
+}
+.ws-switch.compact .ws-switch-menu {
+  right: auto;
+  width: 250px;
+}
+.content-titlebar:has(.ws-switch-btn[aria-expanded='true']) {
+  position: relative;
+  z-index: 60;
 }
 
 .ws-switch-icon {
@@ -214,65 +238,9 @@
   font-weight: 700;
   line-height: 1;
 }
-.ws-switch-pick .ws-switch-icon {
-  margin: 0 2px 0 2px;
-}
-
-/* Rename and Delete live behind a ⋯ at the row's far end, in a menu of their own, so the pick
-   button is never next to a destructive click. */
-.ws-switch-more {
-  visibility: hidden;
-  border: none;
-  background: transparent;
-  color: var(--text-tertiary);
-  font-size: 14px;
-  line-height: 1;
-  width: 22px;
-  padding: 3px 0;
-  margin-right: 2px;
-  border-radius: 4px;
-}
-.ws-switch-row:hover .ws-switch-more,
-.ws-switch-more[aria-expanded='true'] {
-  visibility: visible;
-}
-.ws-switch-more:hover {
-  color: var(--text-primary);
-  background: var(--active);
-}
-.ws-switch-sub {
-  position: absolute;
-  z-index: 61;
-  top: calc(100% - 2px);
-  right: 2px;
-  min-width: 120px;
-  padding: 4px;
-  border-radius: 8px;
-  background: var(--bg-panel);
-  border: 1px solid var(--border-strong);
-  box-shadow: 0 6px 18px var(--shadow);
-}
-.ws-switch-sub button {
-  display: block;
-  width: 100%;
-  border: none;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 12.5px;
-  text-align: left;
-  padding: 5px 8px;
-  border-radius: 5px;
-}
-.ws-switch-sub button:hover {
-  background: var(--hover);
-}
-.ws-switch-sub .danger {
-  color: #e5484d;
-}
-.ws-switch-sep {
-  height: 1px;
-  margin: 3px 2px;
-  background: var(--border-strong);
+/* The app icon (Default) is dark on a dark sidebar: a hairline keeps its edge. */
+[data-theme='dark'] img.ws-switch-icon {
+  box-shadow: 0 0 0 1px var(--border);
 }
 [data-theme='dark'] .ws-switch-neutral {
   background: #5d6069;

@@ -1560,14 +1560,13 @@ button {
   color: var(--text-primary);
 }
 
-/* The sidebar's sticky foot: one calm panel pinned to the bottom, the workspaces on top, then usage,
-   Settings and hide, set apart by an inset hairline. Its contents keep the sidebar's columns (the first
-   circle and the usage logo sit on the icon column, --sb-pad inside the panel's edge). Black and grey:
-   a faint tint and edge, a soft lift above the list. */
+/* The sidebar's sticky foot: one calm panel pinned to the bottom with usage, Settings and hide. The
+   usage logo sits on the icon column, --sb-pad inside the panel's edge. Black and grey: a faint tint
+   and edge, a soft lift above the list. */
 .sidebar-dock {
   flex-shrink: 0;
   margin: 6px 0 10px;
-  padding: 7px 0 3px;
+  padding: 4px 0;
   border-radius: 12px;
   background: rgba(0, 0, 0, 0.035);
   /* The edge is drawn inside (not a border), so the contents stay on the sidebar's columns. */
@@ -1581,25 +1580,11 @@ button {
     inset 0 0 0 1px rgba(255, 255, 255, 0.07),
     0 -10px 18px -14px rgba(0, 0, 0, 0.6);
 }
-.sidebar .sidebar-dock .ws-switch {
-  margin: 0 6px 6px 0;
-}
 .sidebar-footer {
-  padding: 3px 4px 0 0;
+  padding: 0 6px 0 0;
   display: flex;
   align-items: center;
   gap: 2px;
-}
-.sidebar-dock .ws-switch + .sidebar-footer {
-  border-top: 1px solid rgba(0, 0, 0, 0.06);
-  margin: 0 var(--sb-pad, 8px);
-  padding: 3px 0 0;
-}
-:root[data-theme='dark'] .sidebar-dock .ws-switch + .sidebar-footer {
-  border-top-color: rgba(255, 255, 255, 0.07);
-}
-.sidebar-dock .ws-switch + .sidebar-footer .usage-footer-btn {
-  margin-left: calc(-1 * var(--sb-pad, 8px));
 }
 
 /* Usage at the foot of the sidebar: the account on screen, every one on hover. */
@@ -2154,7 +2139,8 @@ html:not(.platform-win):not(.platform-linux)
   .content-titlebar {
   position: relative;
   z-index: 2;
-  width: 112px;
+  /* The lights, the arrow and the workspace's icon. */
+  width: 144px;
   align-self: flex-start;
 }
 html:not(.platform-win):not(.platform-linux)
@@ -2168,7 +2154,7 @@ html:not(.platform-win):not(.platform-linux)
   margin-top: -38px;
   /* Start where the strip ends: the toolbar is a window-drag region, and a drag region laid over
      the show-sidebar arrow swallows its click (the arrow did nothing). */
-  margin-left: 112px;
+  margin-left: 144px;
   padding: 0 12px 0 0;
 }
 
@@ -23177,10 +23163,6 @@ html.platform-win .app.sidebar-collapsed .content-titlebar {
 }
 .sidebar .ws-switch {
   margin-inline: 0;
-}
-/* The workspace circles: the first one on the icon column (a circle is one slot wide). */
-.sidebar .ws-avatars {
-  padding-left: var(--sb-pad);
 }
 .sidebar .ws-switch-btn {
   padding-inline: var(--sb-pad);
