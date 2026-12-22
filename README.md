@@ -25,6 +25,7 @@
   <img src="https://img.shields.io/badge/Windows-10%20%26%2011-1c1d1a" alt="Windows 10 and 11">
   <img src="https://img.shields.io/badge/iOS-iPhone%20%26%20iPad-1c1d1a" alt="iPhone and iPad">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1c1d1a" alt="MIT licensed"></a>
+  <a href="https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Superagent"><img src="https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da" alt="Emerging in Awesome AI Agents" /></a>
 </p>
 
 <p align="center">
