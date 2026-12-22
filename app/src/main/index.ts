@@ -293,6 +293,7 @@ import { parsePsRows, runsOwnShell } from '../shared/agent-sleep'
 // over during launch (prompt-links.ts).
 registerPromptLinks()
 import { cleanerMayRunNow, registerDiskSweepIpc } from './disk-sweep'
+import { CAPTURE_BACKING_CSS, wantsCaptureBacking } from '../shared/capture-backing'
 
 // Must run before `ready`: it names the About panel, the menu's first submenu and
 // the userData directory. Packaged builds also get this from electron-builder's
@@ -442,6 +443,12 @@ function createWindow(): BrowserWindow {
   // page assumed it was on screen and drew frames for nobody (37 % of a core, measured). Say how it
   // really is once the page has loaded. A quiet test run's window is never shown; its specs expect
   // the page to behave as on screen, so it says "visible" unless the perf budget asks for the truth.
+  // A test run's captures cannot see the sidebar's vibrancy: paint its tone underneath so they show
+  // what the screen does, not a black sidebar with solid white rows (shared/capture-backing.ts).
+  if (wantsCaptureBacking(process.platform, process.env))
+    mainWindow.webContents.on('dom-ready', () => {
+      if (!mainWindow.isDestroyed()) void mainWindow.webContents.insertCSS(CAPTURE_BACKING_CSS)
+    })
   mainWindow.webContents.on('did-finish-load', () => {
     if (mainWindow.isDestroyed()) return
     const pretend = QUIET && process.env.COVE_E2E_TRUE_SIGHT !== '1'
