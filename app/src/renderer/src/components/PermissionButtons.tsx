@@ -16,6 +16,7 @@ export function PermissionButtons({
   keysLive = true,
   compact = false,
   extra,
+  openOnly = false,
   testid = 'perm'
 }: {
   onAllow: () => void
@@ -33,9 +34,32 @@ export function PermissionButtons({
   compact?: boolean
   /** One more, quieter, answer after Deny (a chat's "Allow for this turn"). */
   extra?: React.ReactNode
+  /** The answer needs the agent's own card (a key): one button that goes there. */
+  openOnly?: boolean
   testid?: string
 }): React.JSX.Element {
   const kbd = (a: ApprovalAction): React.ReactNode => (keys ? <kbd>{hintOf(a)}</kbd> : null)
+  if (openOnly)
+    return (
+      <span
+        className={`perm-btns${compact ? ' compact' : ''}`}
+        data-testid={`${testid}-buttons`}
+        data-agent-off=""
+        data-agent-pending=""
+      >
+        <button
+          type="button"
+          className="perm-allow"
+          onClick={(e) => {
+            e.stopPropagation()
+            onInspect?.()
+          }}
+          data-testid={`${testid}-open`}
+        >
+          Open
+        </button>
+      </span>
+    )
   return (
     <span
       className={`perm-btns${compact ? ' compact' : ''}${keys && !keysLive ? ' keys-off' : ''}`}

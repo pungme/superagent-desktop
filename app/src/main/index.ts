@@ -125,6 +125,7 @@ import { startHookServer, registerHookIpc, hookBus, hasPendingGate } from './hoo
 import { setFixerStore } from './pr-autofix'
 import { registerAutomationIpc } from './automation'
 import { registerLoginIpc, setAgentPidsProbe } from './logins'
+import { registerKeyIpc, restoreKeyAsks, setKeyMessenger } from './keys'
 import { registerRemoteIpc } from './remote/remote-ipc'
 import {
   registerAgentIpc,
@@ -276,7 +277,7 @@ import {
   installStreamTestHook
 } from './computer-use'
 import { setComputerUseProbe } from './prompts'
-import { stopFromDot, stoppedRecently } from './companion/rpc'
+import { askFromDot, stopFromDot, stoppedRecently } from './companion/rpc'
 import {
   backgroundOfChat,
   runningOfChat,
@@ -628,6 +629,8 @@ app.whenReady().then(async () => {
   registerHookIpc()
   registerAutomationIpc()
   registerLoginIpc(isDotWindow)
+  registerKeyIpc()
+  setKeyMessenger((chatId, text) => askFromDot(chatId, text, [], 'superagent'))
   registerRemoteIpc(isDotWindow)
   registerTerminalIpc(isDotWindow)
   setAgentPidsProbe(agentPidsOf)
@@ -695,6 +698,8 @@ app.whenReady().then(async () => {
   // Agents started while the Mac was busy are still held after a restart; booted simulators are
   // named and matched to their agent in Main's state block.
   restoreHeldSpawns()
+  // Key boxes left open when the app stopped are open again (main/keys.ts).
+  restoreKeyAsks()
   setSimOwnerProbe((udid) => {
     const chatId = chatHoldingSimulator(udid)
     if (!chatId) return null

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { LoginMeta } from '../../../preload'
+import { KeysSettings } from './KeysSettings'
 import '../assets/logins.css'
 
 /**
@@ -431,6 +432,8 @@ export function LoginsSettings({
           ))}
         </>
       )}
+
+      <KeysSettings projectName={projectName} now={now} ago={ago} />
 
       <div className="settings-group-label">What stays yours</div>
       <p className="settings-group-note">

@@ -106,6 +106,8 @@ export interface ConductorSession {
     held?: string
     /** An injection-check card: "Allow the rest of this turn" is offered (one click covers the turn's later held commands). */
     turnTrust?: boolean
+    /** About a key: no Allow here, only Open, its own card in the agent's chat takes the answer. */
+    openOnly?: boolean
   }
   /**
    * The question its last message ended with (an ```ask block) while the person has not answered

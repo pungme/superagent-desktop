@@ -15,6 +15,8 @@ export interface PendingApproval {
   held?: string
   /** The injection check: one yes can cover the rest of the agent's turn. */
   turnTrust?: boolean
+  /** About a key (keys.ts): answered on its own card in the agent's chat, which shows all of it. */
+  openOnly?: boolean
   /** The project it belongs to, so the card says so only while that project's switch is on. */
   workspaceId?: string
   at: number
@@ -28,7 +30,7 @@ export class PendingApprovals {
     chatId: string,
     preview: string,
     at = Date.now(),
-    extra: { held?: string; workspaceId?: string; turnTrust?: boolean } = {}
+    extra: { held?: string; workspaceId?: string; turnTrust?: boolean; openOnly?: boolean } = {}
   ): void {
     this.byId.set(requestId, { requestId, chatId, preview: preview.slice(0, 4000), at, ...extra })
   }
@@ -44,7 +46,8 @@ export class PendingApprovals {
   turnEnded(chatId: string): boolean {
     let dropped = false
     for (const [id, a] of this.byId)
-      if (a.chatId === chatId) {
+      // A key box stays open past the turn that asked (keys.ts): it ends when it is answered.
+      if (a.chatId === chatId && !id.startsWith('key-')) {
         this.byId.delete(id)
         dropped = true
       }

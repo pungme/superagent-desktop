@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { chmodSync, existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { hiddenForms, hideForms, secretParts } from './key-hide'
+import { HIDDEN } from '../shared/logins'
+import type { KeyUse } from '../shared/keys'
+
+/** Every key here is made up. */
+const TOKEN = 'made-up-tok_7Hq2Zx9LmN4pR8sT'
+const PEM_BODY = 'TUFERS1VUC1QUklWQVRFLUtFWS1CT0RZLTEyMzQ1Njc4OTA'
+const PEM = `-----BEGIN PRIVATE KEY-----\n${PEM_BODY}\n-----END PRIVATE KEY-----\n`
+const KUBE = `apiVersion: v1
+kind: Config
+clusters:
+- name: made-up-prod
+  cluster:
+    server: https://api.made-up-prod.example.com:6443
+users:
+- name: agent
+  user:
+    token: ${TOKEN}
+    client-key-data: ${Buffer.from(PEM).toString('base64')}
+current-context: made-up-prod
+`
+let root: string
+let env: Record<string, string>
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'key-run-test-')))
+  env = { PATH: process.env.PATH ?? '', HOME: root }
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+const run = (code: string, use: Partial<KeyUse>, value = KUBE, timeoutMs = 15_000): ReturnType<typeof runWithKeys> => {
+  const script = join(root, 'tool.js')
+  writeFileSync(script, code)
+  return runWithKeys({
+    path: process.execPath,
+    argv: ['node', script, '{key}'],
+    uses: [{ use: { key: 'k', as: 'pipe', ...use }, value }],
+    cwd: root,
+    env,
+    timeoutMs,
+    tempRoot: root
+  })
+}
+const left = (): string[] => readdirSync(root).filter((n) => n.startsWith('key-run-'))
+
+describe('the command gets the key, the agent does not', () => {
+  const SAY = `const t=require('fs').readFileSync(process.argv[2],'utf8');
+    console.log(process.argv[2]); console.log('len',t.length); console.log(t); console.error(t)`
+  it('through a pipe: a path nobody else can open, and nothing on disk', async () => {
+    const r = await run(SAY, { as: 'pipe' })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('/dev/fd/3')
+    expect(r.out).toContain(`len ${KUBE.length}`)
+    for (const t of [r.out, r.err]) {
+      expect(t).toContain(HIDDEN)
+      expect(t).not.toContain(TOKEN)
+      expect(t).not.toContain(PEM_BODY)
+    }
+    expect(left()).toEqual([])
+  })
+  it('through a private file that is gone afterwards', async () => {
+    const r = await run(
+      `const fs=require('fs'),p=process.argv[2];console.log((fs.statSync(p).mode&0o777).toString(8), (fs.statSync(require('path').dirname(p)).mode&0o777).toString(8), fs.readFileSync(p,'utf8').length)`,
+      { as: 'file' }
+    )
+    expect(r.out.trim()).toBe(`600 700 ${KUBE.length}`)
+    expect(left()).toEqual([])
+  })
+  it('on stdin and as a variable, a variable can also hold the path', async () => {
+    expect((await run(`process.stdin.on('data',d=>console.log(String(d).length))`, { as: 'stdin' }, TOKEN)).out.trim()).toBe(String(TOKEN.length))
+    expect((await run(`console.log(process.env.T.length)`, { as: 'env', env: 'T' }, TOKEN)).out.trim()).toBe(String(TOKEN.length))
+    expect((await run(`console.log(process.env.KUBECONFIG)`, { as: 'pipe', env: 'KUBECONFIG' })).out.trim()).toBe('/dev/fd/3')
+  })
+  it('puts a bare token into the file the program wants', async () => {
+    const r = await run(
+      `console.log(require('fs').readFileSync(process.argv[2],'utf8')==='user:\\n  token: ${TOKEN}\\n')`,
+      { as: 'pipe', template: 'user:\n  token: {{key}}\n' },
+      TOKEN
+    )
+    expect(r.out.trim()).toBe('true')
+  })
+})
+
+describe('what a command can print', () => {
+  it('is hidden in every spelling a program ordinarily uses', async () => {
+    const r = await run(
+      `const t=process.env.T,b=Buffer;
+       console.log(b.from(t).toString('base64'));console.log(b.from('user:'+t+'@x').toString('base64'));
+       console.log(b.from('ab'+t).toString('base64'));console.log(b.from(t).toString('hex'));
+       console.log(encodeURIComponent(t));console.log([...t].reverse().join(''));
+       console.log(t.slice(0,9)+'\\x1b[31m'+t.slice(9)+'\\x1b[0m')`,
+      { as: 'env', env: 'T' },
+      TOKEN
+    )
+    const lines = r.out.trim().split('\n')
+    expect(lines).toHaveLength(7)
+    for (const l of lines) expect(l).toContain(HIDDEN)
+    expect(r.out).not.toContain(TOKEN.slice(4, 16))
+    // The honest limit (CLAUDE.md, Keys): a program set on it can re-code it past any list.
+    const odd = await run(`console.log([...process.env.T].join('-'))`, { as: 'env', env: 'T' }, TOKEN)
+    expect(odd.out).toContain([...TOKEN].join('-'))
+  })
+  it('hides the secrets of a file, not its addresses and names', () => {
+    const f = hiddenForms(secretParts(KUBE))
+    expect(hideForms('pods at https://api.made-up-prod.example.com:6443 in made-up-prod', f)).not.toContain(HIDDEN)
+    expect(hideForms(`Authorization: Bearer ${TOKEN}`, f)).toBe(`Authorization: Bearer ${HIDDEN}`)
+    expect(hideForms(PEM_BODY, f)).toBe(HIDDEN)
+    const json = JSON.stringify({ project_id: 'my-app', private_key: PEM, client_email: 'a@b.example' })
+    const j = hiddenForms(secretParts(json))
+    expect(hideForms(PEM_BODY, j)).toBe(HIDDEN)
+    expect(hideForms('my-app a@b.example', j)).toBe('my-app a@b.example')
+  })
+  it('is hidden before a long answer is cut', async () => {
+    const r = await run(
+      `const t=process.env.T;process.stdout.write('x'.repeat(39990)+t+'y'.repeat(50000))`,
+      { as: 'env', env: 'T' },
+      TOKEN
+    )
+    expect(r.out).not.toContain(TOKEN.slice(0, 8))
+    expect(r.out).toContain('more characters left out')
+  })
+})
+
+describe('the end of a command', () => {
+  it('stops one that takes too long, and what it started', async () => {
+    const mark = join(root, 'alive')
+    const t0 = Date.now()
+    const r = await run(
+      `require('child_process').spawn(process.execPath,['-e','setTimeout(()=>require("fs").writeFileSync(${JSON.stringify(mark)},"x"),2500)'],{stdio:'inherit'});setInterval(()=>{},1000)`,
+      { as: 'pipe' },
+      KUBE,
+      1200
+    )
+    expect(r.stopped).toBe(true)
+    expect(Date.now() - t0).toBeLessThan(2400)
+    await new Promise((d) => setTimeout(d, 1800))
+    expect(existsSync(mark)).toBe(false)
+  })
+  it('says so when it cannot start, and cleans up', async () => {
+    const bad = join(root, 'bad')
+    writeFileSync(bad, 'not a program')
+    const r = await runWithKeys({
+      path: bad, argv: ['bad', '{key}'], uses: [{ use: { key: 'k', as: 'file' }, value: TOKEN }],
+      cwd: join(root, 'nowhere'), env, timeoutMs: 5000, tempRoot: root
+    })
+    expect(r.err).toContain('could not be started')
+    expect(left()).toEqual([])
+  })
+  it('sweeps files a crash left', () => {
+    writeFileSync(join(root, 'key-run-abc'), 'x')
+    writeFileSync(join(root, 'keys.vault'), 'x')
+    sweepKeyRuns(root)
+    expect(readdirSync(root)).toEqual(['keys.vault'])
+  })
+})
+
+it('"Always" holds for the same command, folder, way and program only', () => {
+  const p = join(root, 'tool')
+  writeFileSync(p, 'one')
+  chmodSync(p, 0o755)
+  expect(findProgram('tool', `relative:${root}`, '/')).toBe(p)
+  expect(findProgram('tool', '/usr/bin', '/')).toBeNull()
+  const u: KeyUse[] = [{ key: 'k', as: 'pipe' }]
+  const h = commandHash([{ argv: ['tool', 'a'], path: p }], u, root)
+  expect(commandHash([{ argv: ['tool', 'a'], path: p }], u, root)).toBe(h)
+  expect(commandHash([{ argv: ['tool', 'b'], path: p }], u, root)).not.toBe(h)
+  expect(commandHash([{ argv: ['tool', 'a'], path: p }], u, '/')).not.toBe(h)
+  expect(commandHash([{ argv: ['tool', 'a'], path: p }], [{ key: 'k', as: 'pipe', template: 'x{{key}}' }], root)).not.toBe(h)
+  writeFileSync(p, 'two')
+  expect(commandHash([{ argv: ['tool', 'a'], path: p }], u, root)).not.toBe(h)
+})

@@ -3608,6 +3608,7 @@ export function watchConductor(
     approvals.open(requestId, sessionId, String(preview ?? ''), Date.now(), {
       ...(held ? { held } : {}),
       ...(kind === 'guardrail' && !macOnly ? { turnTrust: true } : {}),
+      ...(/__(ask_for_key|run_with_key)$/.test(String(toolName ?? '')) ? { openOnly: true } : {}),
       ...(workspaceId ? { workspaceId } : {})
     })
     touch(sessionId)
@@ -3749,7 +3750,8 @@ function openApproval(chatId: string, root?: string): ConductorSession['approval
     ...(open.held && open.workspaceId && autoAllow?.isOn(open.workspaceId)
       ? { held: open.held }
       : {}),
-    ...(open.turnTrust ? { turnTrust: true } : {})
+    ...(open.turnTrust ? { turnTrust: true } : {}),
+    ...(open.openOnly ? { openOnly: true } : {})
   }
 }
 
@@ -8049,7 +8051,7 @@ export function registerConductorIpc(): void {
     async (_e, ws: string, requestId: string, approve: unknown, trustRest?: unknown) => {
       // Only an approval that belongs to a session of this project's Conductor.
       const a = approvals.get(String(requestId))
-      if (!a || !conductorOfWorker(getDb(), a.chatId)) return false
+      if (!a || a.openOnly || !conductorOfWorker(getDb(), a.chatId)) return false
       const { resolveGate } = await import('./hooks')
       const ok = resolveGate(
         String(requestId),

@@ -17,6 +17,7 @@ import { COMPUTER_TOOL_NAMES, registerComputerTools } from './computer-tools'
 import { registerMailTools } from './mail-tools'
 import { registerCloudTools } from './cloud-tools'
 import { registerLoginTools, scrubForAgent } from './logins'
+import { KEY_TOOL_NAMES, registerKeyTools } from './keys'
 import { peerPid } from './peer-pid'
 import { createServer, IncomingMessage, ServerResponse } from 'http'
 import { randomBytes } from 'crypto'
@@ -242,6 +243,10 @@ function buildServer(
       chatId,
       callerPid
     })
+  // Keys the person pastes and agents never see (keys.ts). Every chat has them, a Conductor's Main and
+  // its agents and the Computer chat too; not a routine, where nobody is there to paste or to say yes.
+  if (proven && chatId && !PANE_ID.endsWith('::routine'))
+    registerKeyTools(server, { workspaceId: workspaceIdFromPane(PANE_ID), chatId, callerPid })
   /** Said after a browser action when the user is looking at another tab, so
    *  the agent knows its page is not the one on screen. */
   const tabNote = (): string => {
@@ -2514,6 +2519,7 @@ export function isMacOnlyTool(name: string): boolean {
   return (
     name.startsWith('sim_') ||
     name.startsWith('mail_') ||
+    (KEY_TOOL_NAMES as readonly string[]).includes(name) ||
     (COMPUTER_TOOL_NAMES as readonly string[]).includes(name)
   )
 }

@@ -1171,6 +1171,18 @@ export const useStore = create<CoveState>((set, get) => ({
           : { guardrailAsks: [...s.guardrailAsks, a] }
       )
     )
+    // Key boxes stay open over a reload and a restart (main/keys.ts).
+    void window.cove
+      .keysPending?.()
+      .then((open) =>
+        set((s) => ({
+          guardrailAsks: [
+            ...s.guardrailAsks,
+            ...open.filter((a) => !s.guardrailAsks.some((x) => x.requestId === a.requestId))
+          ]
+        }))
+      )
+      .catch(() => undefined)
     // Someone/something else settled it (e.g. the main-side timeout) — drop it.
     // Answered on the Conductor's strip or the agent's card: the chat's own card goes at once.
     onAnswered(({ requestId }) =>

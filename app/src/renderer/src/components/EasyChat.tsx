@@ -200,6 +200,7 @@ import {
 import { AgentRef } from './AgentRef'
 import { MiniBrowser } from './MiniBrowser'
 import { LoginOfferCard } from './LoginOfferCard'
+import { KeyCard, KeyUseCard } from './KeyCard'
 import type { LoginOffer } from '../../../preload'
 import { inWorktree, worktreeProject } from '../../../shared/worktree-path'
 
@@ -3080,7 +3081,9 @@ export const EasyChat = memo(function EasyChat({
   // inline, prominently, right above the composer (see the return below).
   const guardrailAsks = useStore((s) => s.guardrailAsks)
   const resolveGuardrailAsk = useStore((s) => s.resolveGuardrailAsk)
-  const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId)
+  // A key box can stay open for hours: it has its own place, so a permission asked meanwhile still shows.
+  const myGuardrailAsk = guardrailAsks.find((a) => a.sessionId === chatId && a.kind !== 'key')
+  const myKeyAsks = guardrailAsks.filter((a) => a.sessionId === chatId && a.kind === 'key')
   // "Save this login?" after the person signed in by hand in this chat's browser (main/logins.ts).
   const [loginOffer, setLoginOffer] = useState<LoginOffer | null>(null)
   useEffect(() => {
@@ -3103,6 +3106,7 @@ export const EasyChat = memo(function EasyChat({
   // ("The agent needs you": a login, a captcha). Lock only when the card is
   // actually under a browser pane.
   const guardRef = useRef<HTMLDivElement>(null)
+  const keyRef = useRef<HTMLDivElement>(null)
   // Its keys, the same as the Conductor's strip (⌘↩ Allow, ⌘⌫ Deny, Esc on the card), while this
   // chat has the keyboard.
   const guardId =
@@ -3124,10 +3128,10 @@ export const EasyChat = memo(function EasyChat({
   })
   const [guardCovered, setGuardCovered] = useState(false)
   useLayoutEffect(() => {
-    if (!myGuardrailAsk || !visible) return
+    if ((!myGuardrailAsk && !myKeyAsks.length) || !visible) return
     const measure = (): void => {
-      const card = guardRef.current?.getBoundingClientRect()
-      if (!card) return
+      const card = (guardRef.current ?? keyRef.current)?.getBoundingClientRect()
+      if (!card) return setGuardCovered(false)
       const under = [...document.querySelectorAll('[data-pane-id]')].some((el) => {
         const r = el.getBoundingClientRect()
         if (!r.width || !r.height) return false
@@ -3143,8 +3147,8 @@ export const EasyChat = memo(function EasyChat({
     measure()
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
-  }, [myGuardrailAsk, visible])
-  useOverlayLock(!!myGuardrailAsk && visible && guardCovered)
+  }, [myGuardrailAsk, myKeyAsks.length, visible])
+  useOverlayLock((!!myGuardrailAsk || myKeyAsks.length > 0) && visible && guardCovered)
   // WhatsApp-style quote-reply: the message the next send will reply to.
   const [replyTarget, setReplyTarget] = useState<{
     role: 'user' | 'assistant'
@@ -5945,7 +5949,7 @@ export const EasyChat = memo(function EasyChat({
   }, [workspaceId, chatId])
   const localStatus = agentStatus({
     closed: false,
-    approval: !!myGuardrailAsk,
+    approval: !!myGuardrailAsk || myKeyAsks.length > 0,
     ask: false,
     generating,
     background: bgTasks.length + bgAgents,
@@ -6577,7 +6581,7 @@ export const EasyChat = memo(function EasyChat({
   // Browser first: what the floating chat shows (the last messages, whether it
   // works and on what), sent up a few times a second at most; and what is typed
   // there comes back here, to be sent like anything typed in this composer.
-  const floatNeedsYou = !!myGuardrailAsk || !!connectAsk || !!authWait
+  const floatNeedsYou = !!myGuardrailAsk || myKeyAsks.length > 0 || !!connectAsk || !!authWait
   useEffect(() => {
     if (!floating) return
     const t = setTimeout(() => {
@@ -8565,7 +8569,26 @@ export const EasyChat = memo(function EasyChat({
           </div>
         </div>
       )}
-      {myGuardrailAsk?.kind === 'login' && (
+      {/* The agent needs a key: pasted here, never seen by it (main/keys.ts). */}
+      {myKeyAsks.length > 0 && (
+        <KeyCard
+          key={myKeyAsks[0].requestId}
+          ask={myKeyAsks[0]}
+          agentName={agentName}
+          more={myKeyAsks.length - 1}
+          boxRef={keyRef}
+        />
+      )}
+      {myGuardrailAsk?.kind === 'login' && myGuardrailAsk.card && (
+        <KeyUseCard
+          key={myGuardrailAsk.requestId}
+          ask={myGuardrailAsk}
+          agentName={agentName}
+          boxRef={guardRef}
+          onAnswer={(yes, always) => resolveGuardrailAsk(myGuardrailAsk.requestId, yes, always)}
+        />
+      )}
+      {myGuardrailAsk?.kind === 'login' && !myGuardrailAsk.card && (
         // May the agent sign in with a saved login? It never sees the password:
         // Superagent fills it. Allow once · Always for this project · Deny.
         <div

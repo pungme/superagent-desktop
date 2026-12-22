@@ -384,6 +384,15 @@ export function describeApproval(preview: string, root?: string): ApprovalWords 
       ...(r ? { risk: r } : {})
     }
   }
+  // A kept key (main/keys.ts): asked for, or about to be used by a command.
+  if (/^Paste a key: /.test(p)) return { line: `Needs a key from you: ${clip(p.slice(13), 80)}` }
+  const key = /^Use the keys? (“.+”) in:\n([^\n]+)/.exec(p)
+  if (key)
+    return {
+      line: `Wants to use the key ${clip(key[1], 40)}: ${clip(key[2].replace(/^\/\S*\/(?=[^/\s]+(\s|$))/, ''), 60)}`,
+      command: p,
+      risk: 'uses a key'
+    }
   const mail = /^Send email\b.*?\bto ([^\n]+)/.exec(p)
   if (mail)
     return {

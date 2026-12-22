@@ -1,0 +1,322 @@
+/**
+ * Keys an agent needs but must not see (2026-12-22, "have a feature where the agent pops up a text
+ * file and then I can safely paste the key there, and the agent cannot see it"). The rules, with
+ * nothing of Electron in them; main/keys.ts has the tools and the wiring.
+ *
+ * Two places a key can go, and they promise different things:
+ *  - KEPT (the default): sealed in <userData>/keys.vault. An agent uses it by name with
+ *    run_with_key; Superagent hands it to that one command and hides it from what comes back.
+ *  - A FILE (a kubeconfig, a line in .env): for a program that reads its key from there by itself.
+ *    Any agent with a shell can read that file afterwards; the card says so in those words.
+ */
+
+// --- What is asked --------------------------------------------------------------------------------
+
+export type KeyDest =
+  | { kind: 'kept' }
+  /** The whole pasted text is the file, or (with `variable`) one NAME=value line in it. */
+  | { kind: 'file'; path: string; variable?: string }
+
+export interface KeyAskItem {
+  id: string
+  name: string
+  dest: KeyDest
+}
+
+/** An open request, as kept (sealed) until it is answered: never a value in it. */
+export interface KeyAsk {
+  id: string
+  chatId: string
+  workspaceId: string
+  reason: string
+  items: KeyAskItem[]
+  createdAt: number
+  /** Names already saved from it, when only some could be. */
+  saved?: string[]
+}
+
+/** Something the person has to tick before the key goes there. */
+export type KeyCheck = 'replace-key' | 'replace-file' | 'replace-variable' | 'git-tracked'
+
+export interface KeyItemView {
+  id: string
+  name: string
+  kind: 'kept' | 'file' | 'variable'
+  /** Full path of the file, links resolved. */
+  path?: string
+  variable?: string
+  checks: { code: KeyCheck; text: string }[]
+  notes: string[]
+  /** It cannot be written there at all, and why. */
+  blocked?: string
+}
+
+/** What the card draws. */
+export interface KeyAskView {
+  id: string
+  chatId: string
+  workspaceId: string
+  /** The conversation that asks, by its title. */
+  chatTitle: string
+  project: string
+  reason: string
+  items: KeyItemView[]
+}
+
+/** What the card sends back. A value left empty is a key the person does not give. */
+export interface KeyAnswer {
+  values: { id: string; text: string }[]
+  confirmed: { id: string; code: KeyCheck }[]
+  /** Files the text was read from that the person wants in the Trash afterwards. */
+  trash?: string[]
+}
+
+export type KeyAnswerResult =
+  { ok: true } | { ok: false; error?: string; errors?: Record<string, string>; view?: KeyAskView }
+
+/** What Settings and agents may know about a kept key. */
+export interface KeyMeta {
+  id: string
+  name: string
+  workspaceId: string
+  shape: KeyShape
+  createdAt: number
+  updatedAt: number
+  lastUsedAt?: number
+  useCount: number
+  /** Commands the person allowed for good. */
+  allowed: { id: string; label: string }[]
+}
+
+export const KEY_MAX = 256 * 1024
+export const KEYS_PER_ASK = 6
+export const ASKS_PER_CHAT = 5
+
+// Letters of any script: a person's language, not only ASCII.
+const NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,59}$/u
+
+export function cleanKeyName(raw: string): string | null {
+  const n = raw.trim()
+  return NAME.test(n) ? n : null
+}
+
+export const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
+
+// Every control character, and the marks that reorder or hide text, spelled out: on a card a person
+// decides from, nothing may look like something else.
+const INVISIBLE =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
+
+export function visible(s: string): string {
+  return s.replace(INVISIBLE, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+}
+
+/** The agent's reason: one plain line. */
+export function cleanReason(raw: string): string {
+  const s = visible(raw.replace(/\s+/g, ' ').trim())
+  return s.length > 300 ? s.slice(0, 299).trimEnd() + '…' : s
+}
+
+// --- What was pasted ------------------------------------------------------------------------------
+
+export type KeyShape = 'one line' | 'kubeconfig' | 'PEM key' | 'JSON file' | 'text file'
+
+export function shapeOf(text: string): KeyShape {
+  const t = text.trim()
+  if (/^-----BEGIN [A-Z0-9 ]+-----/m.test(t)) return 'PEM key'
+  if (/^\s*["']?clusters["']?\s*:/m.test(t) && /["']?users["']?\s*:/.test(t)) return 'kubeconfig'
+  if (t.startsWith('{')) {
+    try {
+      JSON.parse(t)
+      return 'JSON file'
+    } catch {
+      // not JSON
+    }
+  }
+  return t.includes('\n') ? 'text file' : 'one line'
+}
+
+/** What is stored: a single line without the spaces and line end a copy brings along; a file as it is. */
+export function tidyValue(text: string): string {
+  const t = text.replace(/^\uFEFF/, '')
+  return t.trim().includes('\n') ? t : t.trim()
+}
+
+export function valueProblem(text: string): string | null {
+  if (!text.trim()) return 'Nothing was pasted'
+  if (text.length > KEY_MAX) return 'That is too long for a key (256 KB at most)'
+  if (text.includes('\u0000') || text.includes('\ufffd')) return 'That is not a text file'
+  return null
+}
+
+// --- A line in a .env file ------------------------------------------------------------------------
+
+/** NAME=value as dotenv, a shell and Docker's reader agree on it, or null when none can hold it. */
+export function envLine(name: string, value: string): string | null {
+  if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return `${name}=${value}`
+  if (!value.includes("'")) return `${name}='${value}'`
+  if (!/["\\$`]/.test(value)) return `${name}="${value}"`
+  return null
+}
+
+/** Where NAME is set in a .env text: [start, end) of each assignment, a quoted value over several lines included. */
+function assignments(text: string, name: string): [number, number][] {
+  const out: [number, number][] = []
+  // Read from the top, so a line inside another variable's quoted value is not taken for one.
+  const re = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=[ \t]*/gm
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    let end = re.lastIndex
+    const q = text[end]
+    if (q === '"' || q === "'" || q === '`') {
+      let i = end + 1
+      while (i < text.length && text[i] !== q) i += q === '"' && text[i] === '\\' ? 2 : 1
+      if (i < text.length) end = i
+    }
+    const nl = text.indexOf('\n', end)
+    end = nl < 0 ? text.length : nl + 1
+    if (m[1] === name) out.push([m.index, end])
+    re.lastIndex = Math.max(end, m.index + 1)
+  }
+  return out
+}
+
+export function hasEnv(text: string, name: string): boolean {
+  return assignments(text, name).length > 0
+}
+
+/** The text with NAME set to this line: in place of the first one there, later ones taken out, else at the end. */
+export function setEnv(text: string, name: string, line: string): string {
+  const at = assignments(text, name)
+  if (!at.length) return text + (text && !text.endsWith('\n') ? '\n' : '') + line + '\n'
+  let out = text
+  for (const [s, e] of at.slice(1).reverse()) out = out.slice(0, s) + out.slice(e)
+  return out.slice(0, at[0][0]) + line + '\n' + out.slice(at[0][1])
+}
+
+// --- A command that uses a kept key ---------------------------------------------------------------
+
+/**
+ * How a command gets the key, safest first.
+ *  pipe  – read once from /dev/fd/N, a pipe only that command holds: never on disk, not in `ps`.
+ *  stdin – the same, on its standard input.
+ *  file  – a private temporary file, removed when the command ends.
+ *  env   – an environment variable.
+ * With file and env, any program running as the person could look while the command runs.
+ */
+export type KeyGiveAs = 'pipe' | 'stdin' | 'file' | 'env'
+
+export interface KeyUse {
+  key: string
+  as: KeyGiveAs
+  /** For env: the variable that holds the key. For pipe and file: a variable that holds the path. */
+  env?: string
+  /** Text around the key, `{{key}}` where it goes (a kubeconfig around a token, an .npmrc line). */
+  template?: string
+}
+
+const baseOf = (program: string): string => (program.split('/').pop() ?? program).toLowerCase()
+
+/** Programs that print, copy, re-code or pass on whatever they are given, and those that start others. */
+const REFUSED = new Set(
+  (
+    'sh bash zsh dash fish ksh csh tcsh env xargs sudo doas su nohup nice time timeout gtimeout watch script expect ' +
+    'parallel find command exec eval cat tac head tail less more bat nl rev cut paste tr sed gsed awk gawk mawk grep egrep ' +
+    'fgrep rg ag sort uniq tee dd cp mv ln install ditto rsync tar gtar zip gzip bzip2 xz zstd base64 base32 basenc xxd od ' +
+    'hexdump strings fold fmt diff cmp comm split wc shasum md5 openssl gpg age nc ncat netcat socat telnet printenv plutil ' +
+    'pbcopy open osascript say screen tmux launchctl at crontab vi vim nvim nano emacs ed ex jq yq'
+  ).split(' ')
+)
+const INTERPRETER =
+  /^(python|python\d[\d.]*|pypy\d*|node|nodejs|deno|bun|ruby|perl|php|lua|swift|tclsh|rscript|java|go)$/
+const RUNNER =
+  /^(git|npm|npx|pnpm|yarn|bunx|make|gmake|just|rake|gradle|gradlew|mvn|cargo|uv|uvx|poetry|pipx|pip\d*|tsx|ts-node|task|docker|docker-compose|podman)$/
+const INLINE =
+  /^(-c|-e|-p|-r|-E|-pe|-ne|-i|--eval|--print|--interactive|eval|repl)$|^-[a-zA-Z]*[ce]$/
+
+/** An interpreter's own arguments: what comes before the script it runs. */
+function beforeScript(argv: string[]): string[] {
+  const at = argv.findIndex((a, i) => i > 0 && !a.startsWith('-') && /[/.]/.test(a))
+  return argv.slice(1, at < 0 ? undefined : at)
+}
+
+/** Why this command never gets a key, or null. */
+export function refusedCommand(argv: string[]): string | null {
+  const base = baseOf(argv[0] ?? '')
+  if (!base) return 'the command is empty'
+  // Homebrew's GNU tools carry a g in front (gcat, gbase64).
+  if (REFUSED.has(base) || (base.startsWith('g') && REFUSED.has(base.slice(1))))
+    return `${base} only prints, copies or passes on what it is given, so it never gets a key. Give the key to the program that needs it, directly (no shell, no pipes)`
+  if (
+    INTERPRETER.test(base) &&
+    (argv.length === 1 || beforeScript(argv).some((a) => INLINE.test(a)))
+  )
+    return `${base} with code in the command itself never gets a key. Put the code in a file in the project and run that file`
+  return null
+}
+
+/** The command runs code a conversation could have written: said on the card, never allowed for good. */
+export function runsScript(argv: string[], programPath: string, agentDirs: string[]): boolean {
+  const base = baseOf(argv[0] ?? '')
+  if (INTERPRETER.test(base) || RUNNER.test(base)) return true
+  return agentDirs.some(
+    (d) => d && (programPath === d || programPath.startsWith(d.replace(/\/+$/, '') + '/'))
+  )
+}
+
+function quoted(a: string): string {
+  const v = visible(a)
+  return /^[A-Za-z0-9_./:@%+=,{}-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`
+}
+
+/** The command as the card shows it. */
+export function commandLine(argv: string[]): string {
+  return argv.map(quoted).join(' ')
+}
+
+const GIVEN: Record<KeyGiveAs, string> = {
+  pipe: 'through a pipe only this command can read',
+  stdin: 'on its input, which only this command can read',
+  file: 'in a temporary file, deleted when it ends',
+  env: 'as an environment variable'
+}
+
+/** The card's text for a use of keys: what runs, how each key gets there, and any text put around it. */
+export function usePreview(uses: KeyUse[], commands: { argv: string[]; path: string }[]): string {
+  const names = uses.map((u) => `“${u.key}”`).join(', ')
+  const lines = [`Use the key${uses.length > 1 ? 's' : ''} ${names} in:`]
+  for (const c of commands) lines.push(commandLine([c.path, ...c.argv.slice(1)]))
+  for (const u of uses) {
+    lines.push('', `${u.key}: ${GIVEN[u.as]}${u.env ? ` (${u.env})` : ''}`)
+    if (u.template)
+      lines.push(
+        'with this text around it:',
+        ...u.template.split(/\r?\n/).map((l) => '  ' + visible(l))
+      )
+  }
+  return lines.join('\n')
+}
+
+/** The sentence under the title of the use card: true for this way of giving the key. */
+export function useNote(uses: KeyUse[], script: boolean): string {
+  const weak = uses.some((u) => u.as === 'file' || u.as === 'env')
+  return (
+    'The key goes to this command, not to the agent. Superagent hides it in what the agent reads back.' +
+    (weak
+      ? ' While the command runs, other programs on this Mac, an agent’s included, could look at the key.'
+      : '') +
+    (script
+      ? ' This runs a script or project code, which an agent may have written: it can do anything with the key, so allow it only if you trust it.'
+      : ' The command itself can use the key fully, so check what it does and where it sends.')
+  )
+}
+
+/** The mark in the args where a pipe's or a file's path goes: {key} or {key1} for the first, {key2}… */
+export function putPaths(arg: string, paths: (string | null)[]): string {
+  return arg.replace(/\{key(\d?)\}/g, (all, n: string) => paths[(n ? Number(n) : 1) - 1] ?? all)
+}
+
+/** What the phone shows for a key request: nothing to press, the box is on the Mac. */
+export const KEY_PHONE_LINE = 'A key is needed: paste it on your Mac'
+export const KEY_USE_PHONE_LINE = 'Use of a key: answer on your Mac'

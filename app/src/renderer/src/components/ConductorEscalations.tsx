@@ -113,7 +113,9 @@ export function ConductorEscalations({
     box,
     act: (a: ApprovalAction) => {
       if (!cur) return
-      if (a === 'approve') answer(cur, true)
+      if (cur.approval.openOnly && (a === 'approve' || a === 'deny')) {
+        if (a === 'approve') inspect(cur)
+      } else if (a === 'approve') answer(cur, true)
       else if (a === 'deny') answer(cur, false)
       else if (a === 'inspect') inspect(cur)
       else step(a === 'next' ? 1 : -1)
@@ -160,7 +162,8 @@ export function ConductorEscalations({
         onOpen={(v) => setOpenFor(v ? cur.approval.requestId : null)}
         more={
           <>
-            <AutoAllowStripButton workspaceId={workspaceId} />
+            {/* Auto-allow never answers for a key. */}
+            {!cur.approval.openOnly && <AutoAllowStripButton workspaceId={workspaceId} />}
             {several ? (
               <button
                 className={`aps-more${list ? ' on' : ''}`}
@@ -182,6 +185,7 @@ export function ConductorEscalations({
             onAllow={() => answer(cur, true)}
             onDeny={() => answer(cur, false)}
             onInspect={() => inspect(cur)}
+            openOnly={cur.approval.openOnly}
             extra={cur.approval.turnTrust ? <TurnTrust onClick={() => answer(cur, true, true)} /> : undefined}
           />
         }

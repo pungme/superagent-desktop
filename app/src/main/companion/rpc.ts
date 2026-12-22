@@ -135,6 +135,7 @@ import { pdfInfo } from '../pdf-info'
 import { listRoutines, runRoutine, setRoutineEnabled } from '../routines'
 import { gateIsLogin, gateIsMacOnly, hasPendingGate, resolveGate } from '../hooks'
 import { LOGIN_PHONE_LINE } from '../../shared/logins'
+import { KEY_PHONE_LINE } from '../../shared/keys'
 // A permission prompt the person has not answered: no automatic nudge goes to that agent.
 addPersonWaitApprovalProbe((chatId) => hasPendingGate(chatId))
 import { workspaceStatuses } from './status'
@@ -605,6 +606,7 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = approvalAnswer.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const a: ApprovalAnswerParams = p.data
+        if (a.id.startsWith('key-')) return fail('unavailable', `${KEY_PHONE_LINE}.`)
         if (gateIsLogin(a.id)) return fail('unavailable', `${LOGIN_PHONE_LINE}.`)
         if (a.approve && gateIsMacOnly(a.id) && !a.faceId)
           return fail(

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { LoginVault, sealedGenStore, type Cipher } from './login-vault'
+import { LoginVault, sealedGenStore, type Cipher, type GenStore } from './login-vault'
 import { fillLogin, type FillOutcome } from './login-fill'
 import { totpCode, totpSecondsLeft } from './totp'
 import {
@@ -47,7 +47,7 @@ import {
  * Superagent. A test instance (unpackaged, COVE_USER_DATA) never touches the
  * Keychain: it seals with a key of its own in its throwaway data folder.
  */
-function cipher(): Cipher | null {
+export function cipher(): Cipher | null {
   if (!app.isReady()) return null
   if (!app.isPackaged && process.env.COVE_USER_DATA) return testCipher()
   if (!safeStorage.isEncryptionAvailable()) return null
@@ -118,9 +118,12 @@ function keychain(): KeychainModule | null {
   return keychainMod
 }
 
-function genRaw(): { get(): string | null | 'unavailable'; set(value: string): boolean } {
+function genRaw(
+  account = GEN_ACCOUNT,
+  testFile = 'logins.test-gen'
+): { get(): string | null | 'unavailable'; set(value: string): boolean } {
   if (!app.isPackaged && process.env.COVE_USER_DATA) {
-    const file = join(app.getPath('userData'), 'logins.test-gen')
+    const file = join(app.getPath('userData'), testFile)
     return {
       get: () => (existsSync(file) ? readFileSync(file, 'utf8') : null),
       set: (v) => (writeFileSync(file, v, { mode: 0o600 }), true)
@@ -129,10 +132,15 @@ function genRaw(): { get(): string | null | 'unavailable'; set(value: string): b
   return {
     get: () => {
       const k = keychain()
-      return k ? k.get(GEN_SERVICE, GEN_ACCOUNT) : 'unavailable'
+      return k ? k.get(GEN_SERVICE, account) : 'unavailable'
     },
-    set: (v) => !!keychain()?.set(GEN_SERVICE, GEN_ACCOUNT, v)
+    set: (v) => !!keychain()?.set(GEN_SERVICE, account, v)
   }
+}
+
+/** The same guard for the kept keys (keys.ts), under a count of its own. */
+export function keyGens(): GenStore {
+  return sealedGenStore(genRaw('keys-generation', 'keys.test-gen'), cipher)
 }
 
 let theVault: LoginVault | null = null
@@ -161,6 +169,16 @@ function rememberCode(code: string): void {
 }
 
 export function scrubForAgent(text: string): string {
+  return hideKeys(scrubLogins(text))
+}
+
+/** The kept keys' part of the scrub (handed in by keys.ts, which imports this file). */
+let hideKeys: (text: string) => string = (t) => t
+export function setKeyScrub(fn: (text: string) => string): void {
+  hideKeys = fn
+}
+
+function scrubLogins(text: string): string {
   const now = Date.now()
   for (const [c, until] of recentCodes) if (until < now) recentCodes.delete(c)
   const codes = [...recentCodes.keys()]
@@ -181,7 +199,7 @@ export function setAgentPidsProbe(fn: (chatId: string) => number[]): void {
 }
 /** A test run (unpackaged, own userData) names its stand-in caller per chat. */
 const testCallers = new Map<string, number[]>()
-function agentPidsFor(chatId: string): number[] {
+export function agentPidsFor(chatId: string): number[] {
   return [...agentPidsProbe(chatId), ...(testCallers.get(chatId) ?? [])]
 }
 
@@ -199,7 +217,7 @@ function findLogin(list: LoginMeta[], key: string): LoginMeta | undefined {
 /** Which agents are signing in right now, so one chat cannot start two at once. */
 const busy = new Set<string>()
 
-function audit(chatId: string | null, text: string): void {
+export function audit(chatId: string | null, text: string): void {
   if (!chatId) return
   broadcastToWindows('chat:notice', { chatId, text })
   void import('./companion/log')
@@ -519,7 +537,7 @@ function answerOffer(
 let isDotWindow: (w: BrowserWindow) => boolean = () => true
 
 /** Only the app's own window, its top frame: never a page in a pane, a sub-frame or the dot. */
-function trusted(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>): boolean {
+export function trusted(e: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>): boolean {
   const win = BrowserWindow.fromWebContents(e.sender)
   return (
     !!win &&

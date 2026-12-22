@@ -129,7 +129,8 @@ const pendingGates = new Map<string, PendingGate>()
 const MAC_ONLY_TOOLS = new Set([
   'mcp__cove-browser__computer_use',
   // Filling a saved password: said yes to at the Mac, or on the phone after its Face ID.
-  'mcp__cove-browser__sign_in'
+  'mcp__cove-browser__sign_in',
+  'mcp__cove-browser__run_with_key'
 ])
 
 /** Told whenever a paired phone (after its Face ID) lets an agent use this Mac. */
@@ -207,6 +208,39 @@ const GATE_TIMEOUT_MS = 120_000
  *  browser (browser_use, browser-ask.ts); no is "Stay here". */
 export type ApprovalKind = 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
 
+/** What a card says beside the preview (a key's use, keys.ts): its sentence, and whether "Always" is offered. */
+export interface ApprovalCard {
+  note: string
+  always: boolean
+}
+
+/**
+ * May this command have a kept key (keys.ts)? The login card's rules: answered at the Mac only,
+ * never by Auto-allow, three answers. `signal` ends the card when the agent's call is gone.
+ */
+export function requestKeyUseApproval(
+  workspaceId: string,
+  sessionId: string,
+  preview: string,
+  card: ApprovalCard,
+  signal: AbortSignal
+): Promise<'once' | 'always' | 'deny' | 'expired'> {
+  let rest = false
+  return requestApprovalOutcome(
+    workspaceId,
+    sessionId,
+    'mcp__cove-browser__run_with_key',
+    preview,
+    'login',
+    (r) => {
+      rest = r
+    },
+    false,
+    signal,
+    card
+  ).then((o) => (o === 'expired' ? 'expired' : o === 'no' ? 'deny' : rest && card.always ? 'always' : 'once'))
+}
+
 /**
  * `login`: may the agent sign in with a saved login (logins.ts). Three answers:
  * Allow once, Always for this project (the gate's second yes), Deny.
@@ -268,7 +302,8 @@ export function requestApprovalOutcome(
   kind: ApprovalKind = 'guardrail',
   onLoginRest?: (rest: boolean) => void,
   cli = false,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  card?: ApprovalCard
 ): Promise<'yes' | 'no' | 'expired'> {
   if (signal?.aborted) return Promise.resolve('expired')
   // Claude Code's own permission prompt (the hook or the permission_prompt tool) and its Conductor
@@ -343,7 +378,8 @@ export function requestApprovalOutcome(
       sessionId: displaySessionId,
       toolName,
       preview,
-      kind
+      kind,
+      ...(card ? { card } : {})
     })
     hookBus.emit('approval', {
       requestId,

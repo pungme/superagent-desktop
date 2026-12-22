@@ -56,6 +56,9 @@ function useNow(everyMs = 30_000): Date {
   return now
 }
 
+const keyAsk = (a: { kind?: string; toolName: string }): boolean =>
+  a.kind === 'key' || a.toolName.endsWith('__run_with_key')
+
 export function TodayView({ visible }: { visible: boolean }): React.JSX.Element {
   const now = useNow()
   const today = ymd(now)
@@ -317,21 +320,27 @@ export function TodayView({ visible }: { visible: boolean }): React.JSX.Element 
                   </div>
                   <p className="tr-line">{a.preview.split('\n')[0].slice(0, 200)}</p>
                   <div className="tr-acts">
+                    {/* About a key: only its own card in the chat takes the answer (KeyCard.tsx). */}
+                    {!keyAsk(a) && (
+                      <>
+                        <button
+                          className="today-pill strong"
+                          onClick={() => resolveAsk(a.requestId, true, false)}
+                        >
+                          Allow
+                        </button>
+                        <button
+                          className="today-pill"
+                          onClick={() => resolveAsk(a.requestId, false, false)}
+                        >
+                          Deny
+                        </button>
+                      </>
+                    )}
                     <button
-                      className="today-pill strong"
-                      onClick={() => resolveAsk(a.requestId, true, false)}
-                    >
-                      Allow
-                    </button>
-                    <button
-                      className="today-pill"
-                      onClick={() => resolveAsk(a.requestId, false, false)}
-                    >
-                      Deny
-                    </button>
-                    <button
-                      className="today-pill"
+                      className={`today-pill${keyAsk(a) ? ' strong' : ''}`}
                       onClick={() => {
+                        if (keyAsk(a)) return open(a.workspaceId, a.sessionId)
                         setOverlay(null)
                         setActive(a.workspaceId)
                       }}

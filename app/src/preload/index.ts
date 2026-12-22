@@ -1,4 +1,5 @@
 import type { LoginMeta, LoginInput } from '../shared/logins'
+import type { KeyAnswer, KeyAnswerResult, KeyAskView, KeyMeta } from '../shared/keys'
 import type { RemoteEnv, ProbeResult as RemoteProbe } from '../shared/remote-env'
 const transcriptFlushers = new Set<() => Promise<void>>()
 import type { TermTab } from '../shared/terminal'
@@ -403,7 +404,9 @@ export interface GuardrailAsk {
   preview: string
   /** 'permission' = a real Ask-mode prompt; 'guardrail' = the prompt-injection gate;
    *  'browser' = may the agent move to the user's own browser (toolName is its name). */
-  kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
+  kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
+  /** A command that uses a kept key: its sentence, and whether "Always" is offered. */
+  card?: { note: string; always: boolean }
 }
 
 export interface BoardCard {
@@ -799,6 +802,15 @@ export interface CoveApi {
   cloudEnvBindChat: (chatId: string, envId: string | null) => Promise<void>
   onCloudEnvsChanged: (cb: () => void) => () => void
   onLoginsChanged: (cb: () => void) => () => void
+  /** Keys agents use and never see (main/keys.ts). A key goes in with keysAnswer, and never comes out. */
+  keysPending: () => Promise<GuardrailAsk[]>
+  keysView: (id: string) => Promise<KeyAskView | null>
+  keysAnswer: (id: string, answer: KeyAnswer) => Promise<KeyAnswerResult>
+  keysCancel: (id: string) => Promise<boolean>
+  keysList: () => Promise<KeyMeta[]>
+  keysRemove: (id: string) => Promise<boolean>
+  keysDisallow: (id: string, allowedId: string) => Promise<void>
+  onKeysChanged: (cb: () => void) => () => void
   /** "Save this login?" after the person signed in by hand in a chat's browser. */
   onLoginOffer: (cb: (o: LoginOffer) => void) => () => void
   onLoginOfferGone: (cb: (offerId: string) => void) => () => void
@@ -2559,6 +2571,14 @@ const cove: CoveApi = {
   cloudEnvTest: (id) => ipcRenderer.invoke('cloudenv:test', id),
   cloudEnvBindChat: (chatId, envId) => ipcRenderer.invoke('cloudenv:bind-chat', chatId, envId),
   onCloudEnvsChanged: (cb) => subscribe('cloudenv:changed', () => cb()),
+  keysPending: () => ipcRenderer.invoke('keys:pending'),
+  keysView: (id) => ipcRenderer.invoke('keys:view', id),
+  keysAnswer: (id, answer) => ipcRenderer.invoke('keys:answer', id, answer),
+  keysCancel: (id) => ipcRenderer.invoke('keys:cancel', id),
+  keysList: () => ipcRenderer.invoke('keys:list'),
+  keysRemove: (id) => ipcRenderer.invoke('keys:remove', id),
+  keysDisallow: (id, allowedId) => ipcRenderer.invoke('keys:disallow', id, allowedId),
+  onKeysChanged: (cb) => subscribe('keys:changed', () => cb()),
   onLoginsChanged: (cb) => subscribe('logins:changed', () => cb()),
   onLoginOffer: (cb) => subscribe('logins:offer', (o) => cb(o as LoginOffer)),
   onLoginOfferGone: (cb) => subscribe('logins:offer-gone', (id) => cb(id as string)),

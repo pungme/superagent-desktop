@@ -39,6 +39,8 @@ export interface PushEvent {
   macOnly?: boolean
   /** A saved login's ask: answered at the Mac only, yes or no. */
   login?: boolean
+  /** With it: its own title, when it is about a key and not a sign-in (shared/keys.ts). */
+  line?: string
   /**
    * A project's push (shared/push-digest.ts): its own title and sentence, one per project, the
    * newest replacing the one before it on the lock screen.
@@ -80,7 +82,7 @@ export function composePush(e: PushEvent): {
   switch (e.kind) {
     case 'approval':
       if (e.login) {
-        title = LOGIN_PHONE_LINE
+        title = e.line ?? LOGIN_PHONE_LINE
         body = e.detail
           ? `${e.detail.slice(0, 120)}. Only your Mac can answer it.`
           : 'Only your Mac can answer it.'

@@ -15,6 +15,7 @@ const FLOOR = [
   /^mcp__cove-browser__computer_/,
   /^mcp__cove-browser__sign_in$/,
   /^mcp__cove-browser__logins_/,
+  /^mcp__cove-browser__(run_with_key|ask_for_key)$/,
   /^mcp__cove-browser__mail_send$/,
   /^mcp__cove-browser__browser_ask_user$/,
   /^mcp__cove-browser__app_(delete_chat|send_message|stop_chat)$/,
@@ -26,6 +27,7 @@ export function autoAllowFloor(
   toolName: string,
   opts: { macOnly?: boolean; login?: boolean } = {}
 ): string | null {
+  if (/run_with_key|ask_for_key/.test(toolName)) return 'a key'
   if (opts.login) return 'a saved login'
   if (opts.macOnly) return 'only at the Mac'
   if (/^mcp__cove-browser__computer_/.test(toolName)) return 'computer use'

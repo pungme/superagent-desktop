@@ -368,6 +368,17 @@ export const SCRATCH_PROMPT =
 // 2026-11-02: one chat showed seven "Running in background" pills, five of them
 // the same deploy watch started again each time the last one seemed to be gone.
 // Each one keeps the agent process (and its memory) alive.
+/** Keys: the box instead of "create this file and paste it there" (main/keys.ts). */
+export const KEYS_PROMPT =
+  'When you need an API key, token, kubeconfig, .pem or any other secret from the person, or they say they have one and ask ' +
+  'where to put it, call ask_for_key: a box opens in the chat, they paste it or drop the file there, and you never see it. ' +
+  'Never tell them to create a file for a key, save it in a folder, export it in a terminal or paste it in the chat, and never ' +
+  'ask whether they hold a token or a file: the box takes either. By default Superagent keeps the key encrypted; run a command ' +
+  'that needs it with run_with_key (kubectl, curl, a deploy tool), which the person allows and which hides the key in what you ' +
+  'read back. Put a whole check in one call. Ask for it in a file (save_to) only when a program has to read it there by ' +
+  'itself, such as a dev server and its .env, and then never open, print or search that file. Never try to read a key: not ' +
+  'by encoding it, writing it elsewhere or looking at the command that uses it. Website passwords stay with sign_in and Settings → Logins.'
+
 /**
  * Many agents share one Mac: eight building and testing at once took a load average to 238. The
  * heavy-job gate (governor.ts) enforces the slots for Claude; this says why, for every agent.
@@ -547,6 +558,7 @@ export function buildAppendedPrompt(ctx: PromptContext): string {
         : 'Apple Mail is not connected. For email tasks, tell the user they can connect it in Settings → Connections and start a new chat. Do not access Mail through shell or UI automation to bypass this choice.',
     CLOUD_PROMPT,
     !onMac() ? '' : computerUseOn() ? COMPUTER_PROMPT : COMPUTER_PROMPT + COMPUTER_OFF_NOTE,
+    onMac() ? KEYS_PROMPT : '',
     BOARD_PROMPT,
     CHROME_KEYCHAIN_PROMPT,
     CONTACTS_PROMPT,

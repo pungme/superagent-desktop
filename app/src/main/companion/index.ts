@@ -57,6 +57,7 @@ import { bindRemoteTransport } from '../remote-control'
 import type { WireEvent, WireBrowser } from '../../shared/companion-protocol'
 import { describeApproval } from '../../shared/approval-words'
 import { loginPhoneNotice } from '../../shared/logins'
+import { KEY_PHONE_LINE, KEY_USE_PHONE_LINE } from '../../shared/keys'
 import { isWakeNotice, quietReply } from '../../shared/quiet-turns'
 import { isSystemNotice } from '../../shared/system-notice'
 import { turnMoment, type ChatRole, type PushAsk } from '../../shared/push-digest'
@@ -293,20 +294,34 @@ export function startCompanion(): void {
       sessionId: string
       toolName: string
       preview: string
-      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login'
+      kind?: 'guardrail' | 'permission' | 'handoff' | 'browser' | 'login' | 'key'
+      again?: boolean
       macOnly?: boolean
       expiresAt: number
     }) => {
       const chatId = chatForSession(a.sessionId)
+      // A key box (keys.ts): the phone hears that one is open, and nothing else. No key is ever typed there.
+      if (a.kind === 'key') {
+        if (a.again) return
+        if (chatId) record(chatId, { kind: 'notice', text: `${KEY_PHONE_LINE}. ${a.preview}.` })
+        notifyPhones('approval', { workspaceId: a.workspaceId, chatId, detail: a.preview, login: true, line: KEY_PHONE_LINE })
+        return
+      }
       // A saved login's ask is the Mac's alone: the phone hears of it as a line with
       // nothing to press (its approval card would offer an Allow it cannot give).
       if (a.kind === 'login') {
-        if (chatId) record(chatId, { kind: 'notice', text: loginPhoneNotice(a.preview) })
+        const line = a.toolName.endsWith('__run_with_key') ? KEY_USE_PHONE_LINE : undefined
+        if (chatId)
+          record(chatId, {
+            kind: 'notice',
+            text: line ? `${line}. ${describeApproval(a.preview).line}` : loginPhoneNotice(a.preview)
+          })
         notifyPhones('approval', {
           workspaceId: a.workspaceId,
           chatId,
-          detail: a.preview,
-          login: true
+          detail: line ? describeApproval(a.preview).line : a.preview,
+          login: true,
+          ...(line ? { line } : {})
         })
         return
       }
@@ -671,6 +686,7 @@ function notifyPhones(
     detail?: string
     macOnly?: boolean
     login?: boolean
+    line?: string
     digest?: { title: string; body: string; ask?: PushAsk }
   }
 ): boolean {

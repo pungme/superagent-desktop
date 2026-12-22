@@ -1491,6 +1491,8 @@ export function ConductorPanel({
               testid="conductor"
               onAllow={() => answerApproval(s, true)}
               onDeny={() => answerApproval(s, false)}
+              openOnly={s.approval.openOnly}
+              onInspect={s.approval.openOnly ? () => switchTo(s.chatId) : undefined}
               extra={
                 s.approval.turnTrust ? (
                   <TurnTrust onClick={() => answerApproval(s, true, true)} />
@@ -2004,6 +2006,7 @@ export function ConductorPanel({
                     <TurnTrust onClick={() => answerApproval(s, true, true)} />
                   ) : undefined
                 }
+                openOnly={s.approval.openOnly}
                 onInspect={() => switchTo(s.chatId)}
               />
             </span>

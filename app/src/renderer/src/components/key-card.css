@@ -1,0 +1,163 @@
+/* The key box and the "use a key?" card (KeyCard.tsx). On .easy-guard, whose ink follows
+   prefers-color-scheme and not the theme's variables, so these colours do the same. */
+.key-card {
+  --k-line: #e4e4e7;
+  --k-soft: #52525b;
+  --k-field: #fff;
+  --k-warn: #9a5b00;
+  --k-bad: #b42318;
+  max-height: min(70vh, 640px);
+  overflow-y: auto;
+}
+@media (prefers-color-scheme: dark) {
+  .key-card {
+    --k-line: #3a3a3e;
+    --k-soft: #a1a1aa;
+    --k-field: #101012;
+    --k-warn: #f0b35a;
+    --k-bad: #ff8a7d;
+  }
+}
+.key-glyph {
+  flex: none;
+}
+.key-card .easy-guard-head strong {
+  flex: none;
+  max-width: 100%;
+}
+.key-use .easy-guard-head strong {
+  flex: 1 1 auto;
+}
+.key-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--k-soft);
+}
+.key-items {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.key-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.key-card code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.key-field {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 36px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid var(--k-line);
+  border-radius: 8px;
+  background: var(--k-field);
+}
+.key-field:focus-within,
+.key-field.over {
+  outline: 2px solid #2563eb;
+  outline-offset: -1px;
+}
+.key-field input[type='password'] {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.key-field input::placeholder {
+  color: var(--k-soft);
+  opacity: 1;
+}
+.key-held {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.key-held span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.key-field button {
+  flex: none;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--k-soft);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.key-field button:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.14);
+}
+.key-where,
+.key-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--k-soft);
+}
+.key-where code {
+  color: #18181b;
+}
+@media (prefers-color-scheme: dark) {
+  .key-where code {
+    color: #e4e4e7;
+  }
+}
+.key-where.key-warn {
+  margin-top: 2px;
+  color: var(--k-warn);
+}
+.key-error {
+  color: var(--k-bad);
+}
+.key-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 7px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.key-check input {
+  margin: 2px 0 0;
+}
+.key-more {
+  font-size: 12px;
+  color: var(--k-soft);
+}
+.key-card .easy-guard-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.key-use .easy-guard-preview {
+  margin-top: 10px;
+  max-height: 260px;
+}
+.key-use .easy-guard-why {
+  margin: 10px 0 12px;
+}

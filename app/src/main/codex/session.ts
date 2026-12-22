@@ -68,6 +68,9 @@ const PLAN_MODE_PROMPT =
   ' You are in plan mode: the workspace is read-only. Work out what you would do and present ' +
   'the plan for approval. Do not edit files or run commands that change anything.'
 
+/** Codex gives a tool a minute by default; a card the person answers waits up to four (hooks.ts TOOL_WAIT_MS). */
+const CODEX_TOOL_TIMEOUT_S = 300
+
 /** Everything the thread is configured with, for a fresh start and for a resume alike. */
 export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions {
   const { sandbox, approvalPolicy } = codexPermissions(opts.permissionMode)
@@ -100,7 +103,7 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
     // stop, so it is turned off: using the Mac goes through Superagent's tools.
     config: {
       features: { computer_use: false },
-      ...(mcpUrl ? { mcp_servers: { 'cove-browser': { url: mcpUrl } } } : {})
+      ...(mcpUrl ? { mcp_servers: { 'cove-browser': { url: mcpUrl, tool_timeout_sec: CODEX_TOOL_TIMEOUT_S } } } : {})
     }
   }
 }

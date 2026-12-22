@@ -1,0 +1,715 @@
+import { app, clipboard, ipcMain, shell } from 'electron'
+import { randomUUID } from 'crypto'
+import { readFileSync, realpathSync, statSync } from 'fs'
+import { tmpdir } from 'os'
+import { basename, isAbsolute, join } from 'path'
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { userShellPath } from './claude-cli'
+import { hiddenForms, hideForms, secretParts } from './key-hide'
+import { lookAt, PlaceTaken, writeKeyFile, writeKeyVariable, type Place } from './key-files'
+import { commandHash, findProgram, runWithKeys, sweepKeyRuns } from './key-run'
+import { KeyVault } from './key-vault'
+import { hookBus, requestKeyUseApproval, TOOL_WAIT_MS } from './hooks'
+import { agentPidsFor, audit, cipher, keyGens, setKeyScrub, trusted } from './logins'
+import { callerAllowed } from './peer-pid'
+import { joinPath } from './platform-shell'
+import { chatCwd, getChat, getWorkspaceName, getWorkspacePath } from './store'
+import { onDeskGone } from './terminal-gone'
+import { broadcastToWindows } from './util'
+import { termEnv } from '../shared/terminal'
+import {
+  ASKS_PER_CHAT,
+  cleanKeyName,
+  cleanReason,
+  commandLine,
+  ENV_NAME,
+  envLine,
+  KEYS_PER_ASK,
+  refusedCommand,
+  runsScript,
+  tidyValue,
+  useNote,
+  usePreview,
+  valueProblem,
+  visible,
+  type KeyAnswer,
+  type KeyAnswerResult,
+  type KeyAsk,
+  type KeyAskItem,
+  type KeyAskView,
+  type KeyCheck,
+  type KeyItemView,
+  type KeyUse
+} from '../shared/keys'
+
+/**
+ * Keys an agent needs and never sees. ask_for_key puts a box in the chat; the person pastes there;
+ * the agent hears "saved" or "declined". A kept key is used by name with run_with_key, which asks the
+ * person and runs one command with it. Rules and words: shared/keys.ts.
+ *
+ * A value is in this process from the moment the person presses Save. It goes to the sealed vault or
+ * to the file named on the card, and to a command they said yes to. It is never logged, never part
+ * of an event, a notice or an error, and never sent to a window or a phone.
+ */
+
+export const KEY_TOOL_NAMES = ['ask_for_key', 'keys_list', 'run_with_key'] as const
+
+let theVault: KeyVault | null = null
+function vault(): KeyVault {
+  return (theVault ??= new KeyVault(join(app.getPath('userData'), 'keys.vault'), cipher, keyGens()))
+}
+
+/** Keys written to files since the app started: hidden from tool answers too, never kept. */
+let fileForms: string[] = []
+
+const changed = (): void => broadcastToWindows('keys:changed', null)
+
+// --- The box ----------------------------------------------------------------
+
+type Outcome = { saved: string[]; declined: string[] }
+/** Tool calls still waiting for their box; a box without one tells its agent by message. */
+const waiting = new Map<string, (o: Outcome) => void>()
+const answering = new Set<string>()
+
+/** A message from Superagent into a chat (index.ts hands in the phone's own way of sending). */
+let tellAgent: (chatId: string, text: string) => Promise<unknown> = async () => undefined
+export function setKeyMessenger(fn: (chatId: string, text: string) => Promise<unknown>): void {
+  tellAgent = fn
+}
+
+const cwdOf = (a: { chatId: string; workspaceId: string }): string =>
+  chatCwd(a.chatId) ?? getWorkspacePath(a.workspaceId) ?? app.getPath('home')
+
+const CHECK_TEXT: Record<KeyCheck, (i: KeyAskItem, p?: Place) => string> = {
+  'replace-key': (i) => `Replace the key “${i.name}” that is already kept`,
+  'replace-file': () => 'Replace the file that is already there',
+  'replace-variable': (i) =>
+    `Replace the ${i.dest.kind === 'file' ? i.dest.variable : ''} that is already in this file`,
+  'git-tracked': () => 'Save it anyway: git tracks this file, so the key can end up in a commit'
+}
+
+async function itemView(ask: KeyAsk, i: KeyAskItem): Promise<KeyItemView> {
+  if (i.dest.kind === 'kept') {
+    const there = !!vault().find(ask.workspaceId, i.name)
+    return {
+      id: i.id,
+      name: i.name,
+      kind: 'kept',
+      checks: there ? [{ code: 'replace-key', text: CHECK_TEXT['replace-key'](i) }] : [],
+      notes: []
+    }
+  }
+  const { path, variable } = i.dest
+  const base = {
+    id: i.id,
+    name: i.name,
+    kind: variable ? ('variable' as const) : ('file' as const),
+    ...(variable ? { variable } : {})
+  }
+  try {
+    const p = await lookAt(path, variable, {
+      cwd: cwdOf(ask),
+      forbidden: [app.getPath('userData')]
+    })
+    const notes: string[] = []
+    if (p.outside) notes.push('Outside the project folder.')
+    if (p.gitUnknown) notes.push('Superagent could not check whether git tracks this file.')
+    if (p.notIgnored) notes.push('Git does not ignore this file, so it could be committed later.')
+    return {
+      ...base,
+      path: visible(p.path),
+      checks: p.checks.map((code) => ({ code, text: CHECK_TEXT[code](i, p) })),
+      notes,
+      ...(p.blocked ? { blocked: p.blocked } : {})
+    }
+  } catch {
+    return {
+      ...base,
+      path: visible(path),
+      checks: [],
+      notes: [],
+      blocked: 'That place cannot be read.'
+    }
+  }
+}
+
+async function viewOf(ask: KeyAsk): Promise<KeyAskView> {
+  return {
+    id: ask.id,
+    chatId: ask.chatId,
+    workspaceId: ask.workspaceId,
+    chatTitle: getChat(ask.chatId)?.title ?? '',
+    project: getWorkspaceName(ask.workspaceId) ?? '',
+    reason: ask.reason,
+    items: await Promise.all(ask.items.map((i) => itemView(ask, i)))
+  }
+}
+
+const cardOf = (a: KeyAsk): Record<string, unknown> => ({
+  requestId: a.id,
+  workspaceId: a.workspaceId,
+  sessionId: a.chatId,
+  toolName: 'mcp__cove-browser__ask_for_key',
+  preview: `Paste a key: ${a.items.map((i) => i.name).join(', ')}`,
+  kind: 'key'
+})
+
+function announce(a: KeyAsk, again = false): void {
+  broadcastToWindows('guardrail:ask', cardOf(a))
+  hookBus.emit('approval', {
+    ...cardOf(a),
+    macOnly: true,
+    again,
+    expiresAt: Date.now() + 86_400_000
+  })
+}
+
+function close(a: KeyAsk, outcome: Outcome | null): void {
+  broadcastToWindows('guardrail:resolved', { requestId: a.id })
+  hookBus.emit('approval-end', {
+    requestId: a.id,
+    outcome: outcome?.saved.length ? 'approved' : 'denied',
+    by: 'desktop'
+  })
+  const w = waiting.get(a.id)
+  waiting.delete(a.id)
+  if (!outcome) return
+  if (w) w(outcome)
+  else
+    void tellAgent(
+      a.chatId,
+      `[Superagent] The key box was answered. ${outcomeText(a, outcome)}`
+    ).catch(() => undefined)
+}
+
+function outcomeText(a: Pick<KeyAsk, 'items'>, o: Outcome, all = a.items): string {
+  const lines: string[] = []
+  const kept = o.saved.filter((n) => all.find((i) => i.name === n)?.dest.kind !== 'file')
+  const files = o.saved.filter((n) => !kept.includes(n))
+  if (kept.length) lines.push(`Saved: ${kept.join(', ')}. Use it by name with run_with_key.`)
+  if (files.length)
+    lines.push(
+      `Saved to the file you named: ${files.join(', ')}. Do not open, print or search that file: the key is in it. Let the program that needs it read it.`
+    )
+  if (o.declined.length)
+    lines.push(
+      `Declined: ${o.declined.join(', ')}. Do not ask for it again unless the person brings it up.`
+    )
+  return lines.join(' ')
+}
+
+const askById = (id: unknown): KeyAsk | undefined =>
+  vault()
+    .asks()
+    .find((a) => a.id === id)
+
+/** The person pressed Save. Everything about each place is looked at again now, not as it was drawn. */
+export async function answerKeyAsk(id: string, raw: KeyAnswer): Promise<KeyAnswerResult> {
+  const ask = askById(id)
+  if (!ask) return { ok: false, error: 'This request is no longer open.' }
+  if (answering.has(id)) return { ok: false, error: 'It is being saved.' }
+  answering.add(id)
+  try {
+    const texts = new Map(
+      (raw.values ?? [])
+        .filter((v) => typeof v?.text === 'string' && v.text.trim())
+        .map((v) => [v.id, v.text])
+    )
+    const given = ask.items.filter((i) => texts.has(i.id))
+    if (!given.length) return { ok: false, error: 'Paste a key first.' }
+    const view = await viewOf(ask)
+    const errors: Record<string, string> = {}
+    const ok = (i: KeyAskItem, c: KeyCheck): boolean =>
+      (raw.confirmed ?? []).some((x) => x.id === i.id && x.code === c)
+    for (const i of given) {
+      const v = view.items.find((x) => x.id === i.id)!
+      const text = texts.get(i.id)!
+      const problem = valueProblem(text)
+      if (problem) errors[i.id] = `${problem}.`
+      else if (v.blocked) errors[i.id] = v.blocked
+      else if (v.checks.some((c) => !ok(i, c.code))) errors[i.id] = 'Tick the box above to go on.'
+      else if (
+        i.dest.kind === 'file' &&
+        i.dest.variable &&
+        !envLine(i.dest.variable, tidyValue(text))
+      )
+        errors[i.id] = 'This file cannot hold a key with both kinds of quotes in it.'
+    }
+    if (Object.keys(errors).length) return { ok: false, errors, view }
+    const saved: string[] = [...(ask.saved ?? [])]
+    const left: KeyAskItem[] = []
+    const values: string[] = []
+    for (const i of given) {
+      const value = tidyValue(texts.get(i.id)!)
+      try {
+        if (i.dest.kind === 'kept') {
+          vault().put(ask.workspaceId, i.name, value)
+          audit(
+            ask.chatId,
+            `🔑 You saved the key “${i.name}”. Superagent keeps it encrypted, and agents use it only in commands you allow`
+          )
+        } else {
+          // The place as it is now, not the words the agent used: what was on the card is what is written.
+          const p = await lookAt(i.dest.path, i.dest.variable, {
+            cwd: cwdOf(ask),
+            forbidden: [app.getPath('userData')]
+          })
+          const shown = view.items.find((x) => x.id === i.id)!
+          if (p.blocked || visible(p.path) !== shown.path || p.checks.some((c) => !ok(i, c)))
+            throw new PlaceTaken()
+          if (i.dest.variable) writeKeyVariable(p.path, i.dest.variable, value)
+          else
+            writeKeyFile(
+              p.path,
+              value.endsWith('\n') || !value.includes('\n') ? value : value + '\n',
+              {
+                replace: ok(i, 'replace-file')
+              }
+            )
+          fileForms = [...new Set([...fileForms, ...hiddenForms(secretParts(value))])].sort(
+            (a, b) => b.length - a.length
+          )
+          audit(
+            ask.chatId,
+            `🔑 You saved the key “${i.name}” to ${shown.path}. Agents on this Mac can read that file`
+          )
+        }
+        saved.push(i.name)
+        values.push(value)
+      } catch (e) {
+        // Never the error's own words: they could carry the text.
+        const code = (e as NodeJS.ErrnoException)?.code
+        errors[i.id] =
+          e instanceof PlaceTaken
+            ? 'Something changed at that place meanwhile. Look at it again.'
+            : code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+              ? 'This account may not write there.'
+              : 'It could not be saved.'
+        left.push(i)
+      }
+    }
+    if (values.length) {
+      clearPasted(values)
+      await toTrash(raw.trash ?? [], values)
+      changed()
+    }
+    if (left.length) {
+      const items = ask.items.filter(
+        (i) => !values.length || !given.includes(i) || left.includes(i)
+      )
+      vault().setAsk(id, items, saved)
+      return { ok: false, errors, view: await viewOf({ ...ask, items }) }
+    }
+    vault().setAsk(id, [])
+    close(ask, { saved, declined: ask.items.filter((i) => !given.includes(i)).map((i) => i.name) })
+    return { ok: true }
+  } finally {
+    answering.delete(id)
+  }
+}
+
+export function cancelKeyAsk(id: string): boolean {
+  const ask = askById(id)
+  if (!ask || answering.has(id)) return false
+  vault().setAsk(id, [])
+  close(ask, { saved: ask.saved ?? [], declined: ask.items.map((i) => i.name) })
+  return true
+}
+
+/** The key is still on the clipboard, where any program can read it: taken off, if it is still that. */
+function clearPasted(values: string[]): void {
+  try {
+    const t = clipboard.readText().trim()
+    if (t && values.some((v) => v.trim() === t)) clipboard.clear()
+  } catch {
+    // no clipboard
+  }
+}
+
+/** The file it was chosen from, when the person asked and it still holds exactly this key. */
+async function toTrash(paths: string[], values: string[]): Promise<void> {
+  for (const p of paths.slice(0, KEYS_PER_ASK)) {
+    try {
+      if (typeof p !== 'string' || !isAbsolute(p) || statSync(p).size > 1024 * 1024) continue
+      if (values.includes(tidyValue(readFileSync(p, 'utf8')))) await shell.trashItem(p)
+    } catch {
+      // still where it was; the card said it stays readable there
+    }
+  }
+}
+
+// --- The agent's tools ------------------------------------------------------
+
+/** How long a use card waits: what is left of the call's five minutes is the command's. */
+const USE_WAIT_MS = 150_000
+
+export function registerKeyTools(
+  server: McpServer,
+  ctx: { workspaceId: string; chatId: string; callerPid: () => Promise<number | null> }
+): void {
+  const text = (t: string): { content: { type: 'text'; text: string }[] } => ({
+    content: [{ type: 'text', text: t }]
+  })
+  const notReady = 'Keys are not available yet (the Keychain key is not ready).'
+
+  server.registerTool(
+    'ask_for_key',
+    {
+      description:
+        'Ask the person for an API key, token, password for a program, kubeconfig, .pem or any other secret: a box opens in this chat, they paste it or drop the file there, and you only hear "saved" or "declined", never the key. Use it whenever you would otherwise tell them to create a file for a key, paste one somewhere, export one in a terminal or send one in the chat. They need not know whether they hold a token or a whole file: the box takes either. Leave save_to out: Superagent then keeps the key encrypted and you use it by name with run_with_key without ever being able to read it. Give save_to only when a program must read the key from a file by itself (a dev server and its .env); any agent can read such a file, and the box tells the person so.',
+      inputSchema: {
+        reason: z.string().min(1).max(600).describe('One short sentence: what the key is for'),
+        keys: z
+          .array(
+            z.object({
+              name: z
+                .string()
+                .describe(
+                  'A short name the person recognises and you use later, e.g. "ingenia-prod" or "Stripe test key"'
+                ),
+              save_to: z
+                .string()
+                .max(1000)
+                .optional()
+                .describe(
+                  'Only if a program must read it from a file: the path (absolute, ~/… or relative to your folder)'
+                ),
+              variable: z
+                .string()
+                .optional()
+                .describe(
+                  'With save_to: write NAME=key into that .env file, this being NAME, instead of making the key the whole file'
+                )
+            })
+          )
+          .min(1)
+          .max(KEYS_PER_ASK)
+      }
+    },
+    async ({ reason, keys }, extra) => {
+      if (!vault().ready()) return text(notReady)
+      const items: KeyAskItem[] = []
+      for (const k of keys) {
+        const name = cleanKeyName(k.name)
+        if (!name)
+          return text(
+            'Not asked: a name is letters, digits, spaces and . _ ( ) - only, 60 at most.'
+          )
+        if (items.some((i) => i.name.toLowerCase() === name.toLowerCase()))
+          return text(`Not asked: “${name}” is there twice.`)
+        if (k.variable !== undefined && (!k.save_to || !ENV_NAME.test(k.variable)))
+          return text('Not asked: variable needs save_to, and is a name like STRIPE_KEY.')
+        const path = k.save_to?.trim()
+        if (path !== undefined && (!path || visible(path) !== path))
+          return text('Not asked: that path has characters a path on a card cannot have.')
+        items.push({
+          id: randomUUID(),
+          name,
+          dest: path
+            ? { kind: 'file', path, ...(k.variable ? { variable: k.variable } : {}) }
+            : { kind: 'kept' }
+        })
+      }
+      const same = (a: KeyAskItem[]): string => JSON.stringify(a.map((i) => [i.name, i.dest]))
+      const mine = vault()
+        .asks()
+        .filter((a) => a.chatId === ctx.chatId)
+      let ask = mine.find((a) => same(a.items) === same(items))
+      if (!ask) {
+        if (mine.length >= ASKS_PER_CHAT)
+          return text('Not asked: this chat already has several key boxes open. Wait for those.')
+        ask = {
+          id: `key-${randomUUID()}`,
+          chatId: ctx.chatId,
+          workspaceId: ctx.workspaceId,
+          reason: cleanReason(reason),
+          items,
+          createdAt: Date.now()
+        }
+        const v = await viewOf(ask)
+        const no = v.items.find((i) => i.blocked)
+        if (no) return text(`Not asked: “${no.name}” cannot be saved to ${no.path}. ${no.blocked}`)
+        vault().addAsk(ask)
+        announce(ask)
+      }
+      const open = ask
+      const o = await new Promise<Outcome | null>((done) => {
+        const end = (r: Outcome | null): void => {
+          clearTimeout(timer)
+          if (waiting.get(open.id) === answered) waiting.delete(open.id)
+          done(r)
+        }
+        const answered = (r: Outcome): void => end(r)
+        const timer = setTimeout(() => end(null), TOOL_WAIT_MS)
+        // A second call for the same box takes over the waiting.
+        waiting.set(open.id, answered)
+        extra.signal.addEventListener('abort', () => end(null), { once: true })
+      })
+      return text(
+        o
+          ? outcomeText(open, o)
+          : 'The box is still open in this chat; nobody has answered it yet. Carry on with what does not need the key, or end your turn: Superagent sends you a message when it is answered. Do not ask again.'
+      )
+    }
+  )
+
+  server.registerTool(
+    'keys_list',
+    {
+      description:
+        'The keys Superagent keeps for this project, by name and kind (one line, kubeconfig, PEM key…). You never see a key: name one to run_with_key.',
+      inputSchema: {}
+    },
+    async () => {
+      if (!vault().ready()) return text(notReady)
+      const mine = vault().list(ctx.workspaceId)
+      return text(
+        mine.length
+          ? JSON.stringify(
+              mine.map((k) => ({ key: k.name, kind: k.shape })),
+              null,
+              1
+            )
+          : 'No keys kept for this project. Ask for one with ask_for_key.'
+      )
+    }
+  )
+
+  server.registerTool(
+    'run_with_key',
+    {
+      description:
+        'Run a command that needs a kept key (keys_list, ask_for_key) without seeing the key. The person sees the exact command and says yes; Superagent runs it in your folder without a shell (no pipes, no $VARIABLES) and gives you its output with the key hidden. Several commands in one call are one question, so put a whole check together. ' +
+        'give_as: "pipe" (best: the key is a path only this command can read; write {key} where the path goes, or name the variable that holds the path in env_name. kubectl: ["kubectl","--kubeconfig={key}","auth","can-i","--list"]); "stdin" (docker login --password-stdin); "file" (as pipe but a temporary file, for programs that cannot read a pipe: helm, ssh -i); "env" (the variable env_name holds the key; curl can use it: ["curl","--variable","%API_KEY","--expand-header","Authorization: Bearer {{API_KEY}}","https://…"]). Prefer pipe or stdin. ' +
+        'If the key is a bare token and the program wants a file around it (a kubeconfig, .npmrc), give that file as template with {{key}} where the token goes. Several keys: {key1}, {key2}.',
+      inputSchema: {
+        keys: z
+          .array(
+            z.object({
+              key: z.string().describe('Its name'),
+              give_as: z.enum(['pipe', 'stdin', 'file', 'env']).default('pipe'),
+              env_name: z.string().optional(),
+              template: z.string().max(20_000).optional()
+            })
+          )
+          .min(1)
+          .max(5),
+        commands: z
+          .array(z.array(z.string().max(4000)).min(1).max(100))
+          .min(1)
+          .max(8)
+          .describe('Each command as a list: the program, then its arguments'),
+        timeout_seconds: z
+          .number()
+          .min(1)
+          .max(120)
+          .optional()
+          .describe('For all of them together; 60 if left out')
+      }
+    },
+    async ({ keys, commands, timeout_seconds }, extra) => {
+      // As sign_in: only this chat's own agent process, not a shell with this address.
+      if (!callerAllowed(await ctx.callerPid(), agentPidsFor(ctx.chatId)))
+        return text(
+          "Not run: run_with_key answers only this chat's own agent through its tools, not a shell command or another conversation."
+        )
+      if (!vault().ready()) return text(notReady)
+      const uses: KeyUse[] = []
+      const ids: string[] = []
+      for (const k of keys) {
+        const rec = vault().find(ctx.workspaceId, k.key)
+        if (!rec)
+          return text(
+            `Not run: no key “${visible(k.key)}” is kept for this project. Ask for it with ask_for_key.`
+          )
+        if (k.give_as === 'env' && !k.env_name)
+          return text('Not run: give_as "env" needs env_name.')
+        if (
+          k.env_name &&
+          (!ENV_NAME.test(k.env_name) ||
+            /^(PATH|HOME|SHELL|NODE_OPTIONS|DYLD_|LD_|BASH_ENV|ENV$|GIT_|PYTHON|PERL|RUBY)/.test(
+              k.env_name
+            ))
+        )
+          return text(`Not run: ${visible(k.env_name)} cannot hold a key.`)
+        if (k.template && !k.template.includes('{{key}}'))
+          return text('Not run: the template needs {{key}} where the key goes.')
+        ids.push(rec.id)
+        uses.push({
+          key: rec.name,
+          as: k.give_as,
+          ...(k.env_name ? { env: k.env_name } : {}),
+          ...(k.template ? { template: k.template } : {})
+        })
+      }
+      if (uses.filter((u) => u.as === 'stdin').length > 1)
+        return text('Not run: only one key can go to the standard input.')
+      const cwd = cwdOf(ctx)
+      const path = joinPath([
+        userShellPath() ?? '',
+        process.env.PATH ?? '',
+        '/opt/homebrew/bin',
+        '/usr/local/bin'
+      ])
+      const found: { argv: string[]; path: string }[] = []
+      for (const argv of commands) {
+        const no = refusedCommand(argv)
+        if (no) return text(`Not run: ${no}.`)
+        const p = findProgram(argv[0], path, cwd)
+        if (!p) return text(`Not run: there is no program “${visible(argv[0])}” here.`)
+        // The name it is called by can hide what it is (a link in the project named kubectl to a shell).
+        const real = refusedCommand([realName(p), ...argv.slice(1)])
+        if (real) return text(`Not run: ${real}.`)
+        found.push({ argv, path: p })
+      }
+      const script = found.some((c) =>
+        runsScript(c.argv, c.path, [
+          cwd,
+          getWorkspacePath(ctx.workspaceId) ?? '',
+          '/tmp',
+          '/private/tmp',
+          tmpdir()
+        ])
+      )
+      const always = !script && vault().guarded()
+      let hash = commandHash(found, uses, cwd)
+      const label = found
+        .map((c) => commandLine([basename(c.path), ...c.argv.slice(1)]))
+        .join(' ; ')
+      const names = uses.map((u) => `“${u.key}”`).join(', ')
+      const short = label.length > 160 ? label.slice(0, 159) + '…' : label
+      let how = 'always allowed'
+      if (!always || !vault().isAllowed(ids, hash)) {
+        const answer = await requestKeyUseApproval(
+          ctx.workspaceId,
+          ctx.chatId,
+          usePreview(uses, found),
+          { note: useNote(uses, script), always },
+          AbortSignal.any([extra.signal, AbortSignal.timeout(USE_WAIT_MS)])
+        )
+        if (answer === 'expired')
+          return text(
+            'Not run: nobody answered in time. Tell the person in one line what waits for their yes, and call again when they are there.'
+          )
+        if (answer === 'deny') {
+          audit(ctx.chatId, `🔑 Did not use the key ${names}: you said no to ${short}`)
+          return text(
+            `Not run: the person said no. Do not ask again for this; carry on without it or ask them what to do.`
+          )
+        }
+        how = answer === 'always' ? 'allowed from now on' : 'allowed once'
+        // What they said yes to is what runs: a program swapped while the card was open is another program.
+        const now = commandHash(found, uses, cwd)
+        if (now !== hash)
+          return text('Not run: the program changed while the question was open. Call again.')
+        hash = now
+        if (answer === 'always') vault().allow(ids, hash, short)
+      }
+      if (extra.signal.aborted) return text('Not run: the call was cancelled.')
+      const values = ids.map((id, i) => {
+        const r = vault().find(ctx.workspaceId, uses[i].key)
+        return r?.id === id ? r.value : null
+      })
+      if (values.some((v) => v === null)) return text('Not run: that key was just removed.')
+      const env: Record<string, string> = {
+        ...termEnv(process.env, process.platform),
+        PATH: path,
+        TERM: 'dumb',
+        NO_COLOR: '1'
+      }
+      const until = Date.now() + (timeout_seconds ?? 60) * 1000
+      const out: string[] = []
+      for (const c of found) {
+        const left = until - Date.now()
+        out.push(`$ ${commandLine(c.argv)}`)
+        if (left < 500 || extra.signal.aborted) {
+          out.push('(not run: the time was up)')
+          continue
+        }
+        const r = await runWithKeys({
+          path: c.path,
+          argv: c.argv,
+          uses: uses.map((use, i) => ({ use, value: values[i]! })),
+          cwd,
+          env,
+          timeoutMs: left,
+          tempRoot: app.getPath('userData')
+        })
+        if (r.out.trim()) out.push(r.out.trimEnd())
+        if (r.err.trim()) out.push(`[errors]\n${r.err.trimEnd()}`)
+        out.push(r.stopped ? '(stopped: it took too long)' : `(ended with ${r.code ?? 'a signal'})`)
+      }
+      vault().used(ids)
+      changed()
+      audit(ctx.chatId, `🔑 Used the key ${names} in ${short} (${how})`)
+      return text(out.join('\n'))
+    }
+  )
+}
+
+function realName(p: string): string {
+  try {
+    return basename(realpathSync(p))
+  } catch {
+    return basename(p)
+  }
+}
+
+// --- Wiring -----------------------------------------------------------------
+
+export function registerKeyIpc(): void {
+  setKeyScrub((t) => {
+    const f = theVault?.hidden() ?? []
+    const a = f.length ? hideForms(t, f) : t
+    return fileForms.length ? hideForms(a, fileForms) : a
+  })
+  const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R): void =>
+    ipcMain.handle(channel, (e, ...args) => {
+      // The app's own window and nothing else: not a page in a pane, not the dot.
+      if (!trusted(e)) throw new Error('not allowed')
+      return fn(...(args as A))
+    })
+  handle('keys:pending', () => (vault().ready() ? openAsks().map(cardOf) : []))
+  handle('keys:view', async (id: string) => {
+    const a = askById(id)
+    return a ? viewOf(a) : null
+  })
+  handle('keys:answer', (id: string, a: KeyAnswer) => answerKeyAsk(id, a))
+  handle('keys:cancel', (id: string) => cancelKeyAsk(id))
+  handle('keys:list', () => (vault().ready() ? vault().list() : []))
+  handle('keys:remove', (id: string) => {
+    const ok = vault().remove(id)
+    changed()
+    return ok
+  })
+  handle('keys:disallow', (id: string, allowedId: string) => {
+    vault().disallow(id, allowedId)
+    changed()
+  })
+  onDeskGone((chatId) => {
+    for (const a of theVault
+      ?.asks()
+      .filter((x) => x.chatId === chatId || x.workspaceId === chatId) ?? []) {
+      vault().setAsk(a.id, [])
+      close(a, null)
+    }
+  })
+  void app.whenReady().then(() => {
+    sweepKeyRuns(app.getPath('userData'))
+    vault().ready()
+  })
+}
+
+/** Open requests whose chat is still there; the others go. */
+function openAsks(): KeyAsk[] {
+  const all = vault().asks()
+  const live = all.filter((a) => getChat(a.chatId))
+  for (const a of all) if (!live.includes(a)) vault().setAsk(a.id, [])
+  return live
+}
+
+/** After a start: boxes left open are open again (what was typed in them is not: it was never kept). */
+export function restoreKeyAsks(): void {
+  if (vault().ready()) for (const a of openAsks()) announce(a, true)
+}
