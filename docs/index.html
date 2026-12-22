@@ -129,7 +129,7 @@
           "name": "What’s the catch?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "There isn't one. You already pay your AI provider directly, so there are no tokens for us to bill and no cloud servers to run. Everything runs locally on your Mac, and the encrypted relay for mobile sync is open source and easy to host yourself. All you need is an Apple Silicon Mac and a plan for at least one supported agent."
+            "text": "There isn't one. You already pay your AI provider directly, so there are no tokens for us to bill. The app and your agents run on your Mac, the AI itself runs at your provider, and the encrypted relay for mobile sync is open source and easy to host yourself. All you need is an Apple Silicon Mac and a plan for at least one supported agent."
           }
         },
         {
@@ -1469,7 +1469,7 @@
               </tr>
               <tr>
                 <th scope="row">Runs locally</th>
-                <td class="us" data-col="Superagent"><i class="y">&#10003;</i><span>No Superagent servers</span></td><td data-col="T3 Code"><i class="y">&#10003;</i><span>Any machine you choose</span></td><td data-col="Agent IDEs"><i class="p">&#9680;</i><span>Until you use cloud features</span></td><td data-col="App builders"><i class="n">&mdash;</i><span>Cloud servers</span></td><td data-col="Cloud agents"><i class="n">&mdash;</i><span>Cloud servers</span></td>
+                <td class="us" data-col="Superagent"><i class="y">&#10003;</i><span>No work kept on our servers</span></td><td data-col="T3 Code"><i class="y">&#10003;</i><span>Any machine you choose</span></td><td data-col="Agent IDEs"><i class="p">&#9680;</i><span>Until you use cloud features</span></td><td data-col="App builders"><i class="n">&mdash;</i><span>Cloud servers</span></td><td data-col="Cloud agents"><i class="n">&mdash;</i><span>Cloud servers</span></td>
               </tr>
               <tr>
                 <th scope="row">Auto-switches at limits</th>
@@ -1498,7 +1498,7 @@
         </div>
         <div class="facts">
           <div class="fact"><p class="fact-big">Open source.</p><p>The Mac app, iPhone app, and relay. All MIT licensed.</p></div>
-          <div class="fact"><p class="fact-big">No servers of ours.</p><p>Your chats, files, email and logins stay on your computer.</p></div>
+          <div class="fact"><p class="fact-big">No copy with us.</p><p>Your chats, files, email and logins are kept on your computer, not on ours.</p></div>
           <div class="fact"><p class="fact-big">No account.</p><p>No sign-up, no tracking, no second bill.</p></div>
         </div>
         <p class="note">Signed and notarized by Apple, with issues and plans out in the open. Claude Code talks directly to Anthropic, Codex to OpenAI, and Antigravity to Google on your own plan. Browser sessions stay on your Mac. Pairing a phone uses an encrypted relay that can&rsquo;t read your messages, or you can run your own with one command.</p>
@@ -1523,7 +1523,7 @@
           <details class="faq-item"><summary>Is Superagent a GUI for Claude Code?</summary><p>Yes. It runs the official Claude Code CLI on your Mac and gives it a workspace with per-project chats, a built-in browser, an iOS Simulator, and an iPhone app. It does the same for OpenAI Codex and Google Antigravity, and you can choose the agent per chat.</p></details>
           <details class="faq-item"><summary>Do I need an API key?</summary><p>No. Superagent uses the agents you&rsquo;re already signed in to, on your existing Claude Pro or Max, ChatGPT Plus or Pro, or Google AI plan.</p></details>
           <details class="faq-item"><summary>Is Superagent free?</summary><p>Yes, free forever. No paid tier, no trial, no credit card, and no account required. Superagent is open source under the MIT license.</p></details>
-          <details class="faq-item"><summary>What&rsquo;s the catch?</summary><p>There isn&rsquo;t one. You already pay your AI provider directly, so there are no tokens for us to bill and no cloud servers to run. Everything runs locally on your Mac, and the encrypted relay for mobile sync is open source and easy to host yourself. All you need is an Apple Silicon Mac and a plan for at least one supported agent.</p></details>
+          <details class="faq-item"><summary>What&rsquo;s the catch?</summary><p>There isn&rsquo;t one. You already pay your AI provider directly, so there are no tokens for us to bill. The app and your agents run on your Mac, the AI itself runs at your provider, and the encrypted relay for mobile sync is open source and easy to host yourself. All you need is an Apple Silicon Mac and a plan for at least one supported agent.</p></details>
           <details class="faq-item"><summary>What happens when I hit my Claude limit?</summary><p>Superagent moves the conversation to the next account in your priority order, whether that&rsquo;s another Claude account or another agent like Codex or Antigravity, carrying the context along. Turn on Automatic in Settings &rarr; Agents to switch on its own, or leave it off to confirm with a click. If only one model hits its quota, Superagent steps to the next available model and returns when it resets.</p></details>
           <details class="faq-item"><summary>Can I run several Claude Code or Codex sessions at once?</summary><p>Yes. Each chat can run in its own git worktree on an isolated branch so parallel agents don&rsquo;t step on each other, and split view shows up to eight chats side by side in one window.</p></details>
           <details class="faq-item"><summary>Can the agent test my website in a browser?</summary><p>Yes. It drives a real built-in browser beside the chat, opening pages, clicking buttons, filling forms, taking screenshots, and checking mobile layouts on sites you&rsquo;re already signed in to.</p></details>
