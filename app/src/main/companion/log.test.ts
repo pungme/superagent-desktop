@@ -308,6 +308,21 @@ describe('clipForPhone', () => {
     }
     expect(clipForPhone(small)).toBe(small)
   })
+  it('sends an old cleanup line as a housekeeping event the phone skips, keeping its number', async () => {
+    const { clipForPhone } = await import('./log')
+    const out = clipForPhone({
+      chatId: 'main',
+      seq: 28833,
+      ts: 1,
+      data: {
+        kind: 'assistant',
+        id: 'cleanup-1797923045856-ie8s3l',
+        text: 'Freed the folder of 1 finished agent. Its chat stays; a new message gives it a fresh folder from main.'
+      } as never
+    })
+    expect(out.seq).toBe(28833)
+    expect(out.data).toEqual({ kind: 'housekeeping' })
+  })
   it('keeps nothing of an incognito chat and tells nobody', () => {
     mem.incognito.add('secret')
     const seen: unknown[] = []

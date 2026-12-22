@@ -5,16 +5,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { hookChildExit, killCleanupChildren, measureSize, trackChild } from './cleanup-children'
 import { gateJobs, loadSample } from './conductor-load'
-import {
-  appendChatEvent,
-  deleteChat,
-  getChat,
-  getDb,
-  getWorkspace,
-  kvGet,
-  kvSet,
-  markPendingBranch
-} from './store'
+import { deleteChat, getChat, getDb, getWorkspace, kvGet, kvSet, markPendingBranch } from './store'
 import { forgetGit, freshGit } from './session-git'
 import {
   createBulkFlow,
@@ -474,31 +465,13 @@ function noteKept(s: State, r: RunResult): void {
   for (const gone of r.removed) delete s.kept[gone.chatId]
 }
 
-/**
- * Every assistant event carries an id (WireEventData). These lines had none, and the iPhone
- * could not read the event: the Conductor's chat froze there on the phone, and nothing said
- * after it showed (2026-11-30).
- */
-function cleanupLineId(): string {
-  return `cleanup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function postLines(s: State, r: RunResult): string[] {
+function postLines(r: RunResult): string[] {
   const touched = new Set<string>()
   for (const w of new Set([...r.removed, ...r.kept].map((x) => x.workspaceId))) {
     const text = lineFor(r, w)
     if (!text) continue
-    s.lines[w] = { text, at: Date.now() }
-    const main = getDb()
-      .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
-      .get(w) as { id: string | null } | undefined
-    if (main?.id) {
-      try {
-        appendChatEvent(main.id, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
-      } catch {
-        // the line is also shown in the chat by the view
-      }
-    }
+    // Housekeeping: the record only, never a line in the Conductor's chat.
+    logLine(`run line for ${w}: ${text}`)
     touched.add(w)
   }
   return [...touched]
@@ -518,7 +491,7 @@ export async function runCleanup(days: number, only: string[] | null): Promise<R
     const s = read()
     noteKept(s, r)
     s.proposal = null
-    const workspaces = postLines(s, r)
+    const workspaces = postLines(r)
     write(s)
     changedAll([
       ...workspaces,
@@ -668,25 +641,16 @@ export function dismissLine(workspaceId: string): void {
 
 let folderBusy = false
 
-function mainOf(workspaceId: string): string | null {
-  const r = getDb()
-    .prepare('SELECT conductorChatId AS id FROM workspaces WHERE id = ?')
-    .get(workspaceId) as { id: string | null } | undefined
-  return r?.id ?? null
-}
-
 /** A line in the project's Conductor chat (Main), where the person reads what the Conductor did. */
+/**
+ * What a cleanup did, for the record only. 2026-12-22, "This message is so confusing man": these
+ * lines ("Freed the folder of 1 finished agent…", "… got a fresh folder…", "Cleaned up N old
+ * worktrees…") went into the Conductor's chat, one per run, hundreds of them, on the Mac and the
+ * phone. Housekeeping the person does not need to see: it goes to conductor-cleanup.log, never to
+ * the chat. (Lines already in a chat are hidden: `isHousekeepingEvent`.)
+ */
 function sayInMain(workspaceId: string, text: string): void {
-  const main = mainOf(workspaceId)
-  if (!main) return
-  try {
-    appendChatEvent(main, 'assistant', { kind: 'assistant', id: cleanupLineId(), text })
-  } catch {
-    // the card still says it
-  }
-  const s = read()
-  s.lines[workspaceId] = { text, at: Date.now() }
-  write(s)
+  logLine(`said nothing in ${workspaceId}'s Conductor (housekeeping): ${text}`)
 }
 
 /** Cleanups that happen close together are ONE line in the chat, not one each. */

@@ -1,6 +1,7 @@
 import { EventEmitter } from 'events'
 import { fallbackNotice } from '../../shared/model-fallback'
 import { withoutProtocol } from '../../shared/agent-status'
+import { isHousekeepingEvent } from '../../shared/housekeeping-event'
 import { basename, extname, isAbsolute, relative } from 'path'
 import { statSync } from 'fs'
 import { agentBus, listSessions, getSessionOpts } from '../agent'
@@ -133,6 +134,9 @@ const WIRE_TEXT_LIMIT = 60_000
  * app was killed opening the conversation. The window still shows all of it.
  */
 export function clipForPhone(e: WireEvent): WireEvent {
+  // An old cleanup line: kept in the numbering, drawn as nothing (the phone skips unknown kinds).
+  if (isHousekeepingEvent(e.data))
+    return { ...e, data: { kind: 'housekeeping' } as unknown as WireEventData }
   let d = e.data as { kind?: string; text?: unknown }
   // Superagent's protocol for the agent is never drawn as the person's words (older rows held it).
   if (d.kind === 'user' && typeof d.text === 'string') {

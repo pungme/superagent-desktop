@@ -18,3 +18,13 @@ The disk filled up: ~150 orphan worktrees in opencrew (77 GB) and open Done agen
   516 of them (2.4 GB RAM) sat in real worktrees and made every folder look "in use".
 - Tests: shared/conductor-cleanup.test.ts, main/conductor-cleanup-core.test.ts, main/folder-sweep-core.test.ts,
   main/stub-reaper.test.ts; real data e2e/worktree-kept-real.spec.ts (COVE_PERF_DATA, WT_SHOTS).
+
+## Cleanup says nothing in the Conductor chat (2026-12-22, "This message is so confusing man")
+
+Every cleanup pass posted "Freed the folder of 1 finished agent…", "#N … got a fresh folder…", "Cleaned up N old
+worktrees…" / "Kept N folders…" into the Conductor's chat (898 lines across projects; two passes two minutes apart
+read as one line twice on the phone). Now `sayInMain` and `postLines` only write conductor-cleanup.log. Lines already
+stored (assistant events with id `cleanup-…`, `shared/housekeeping-event.ts`) go to the phone as `{kind:'housekeeping'}`
+(`clipForPhone`; the iPhone skips unknown kinds, numbering stays gap-free) and are left out of `tailChatEvents` /
+`tailChatTexts`. Tests: shared/housekeeping-event.test.ts, companion/log.test.ts, e2e/conductor-cleanup.spec.ts;
+real data e2e/conductor-housekeeping-real.spec.ts (COVE_PERF_DATA, HK_PROJECT, HK_SHOTS).

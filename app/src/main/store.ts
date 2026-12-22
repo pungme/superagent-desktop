@@ -942,7 +942,8 @@ export function tailChatEvents(chatId: string, n: number): ChatEventRow[] {
 function readTailEvents(chatId: string, n: number): ChatEventRow[] {
   const rows = db
     .prepare(
-      'SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? ORDER BY seq DESC LIMIT ?'
+      // Old cleanup lines (shared/housekeeping-event.ts) are not what anybody said: left out.
+      `SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND NOT (kind = 'assistant' AND instr(data, '"id":"cleanup-') > 0) ORDER BY seq DESC LIMIT ?`
     )
     .all(chatId, n) as ChatEventRow[]
   // A worker's agent_status call is read as its turn's last reply (shared/agent-status.ts).
@@ -960,7 +961,7 @@ export function tailChatTexts(chatId: string, n: number): ChatEventRow[] {
 function readTailTexts(chatId: string, n: number): ChatEventRow[] {
   const rows = db
     .prepare(
-      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) ORDER BY seq DESC LIMIT ?"
+      "SELECT chatId, seq, ts, kind, data FROM chat_events WHERE chatId = ? AND (kind IN ('assistant', 'user') OR (kind = 'tool' AND instr(data, '\"agentStatus\"') > 0)) AND NOT (kind = 'assistant' AND instr(data, '\"id\":\"cleanup-') > 0) ORDER BY seq DESC LIMIT ?"
     )
     .all(chatId, n) as ChatEventRow[]
   // A worker's agent_status call is folded into its turn's last reply (shared/agent-status.ts):
