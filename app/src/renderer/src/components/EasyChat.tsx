@@ -9058,9 +9058,6 @@ export const EasyChat = memo(function EasyChat({
                 : 'Starting…'
             }
             rows={1}
-            data-keytip="Earlier messages"
-            data-keytip-keys="↑|↓"
-            data-keytip-hint="Walk through what you sent before · Esc brings your draft back"
             disabled={composerDisabled({ ready, suspended, restarting, wasReady })}
             onChange={(e) => {
               const el = e.target

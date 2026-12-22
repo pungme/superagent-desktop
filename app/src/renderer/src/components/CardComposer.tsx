@@ -152,9 +152,6 @@ export const CardComposer = memo(function CardComposer({
           placeholder={`Message ${label}…`}
           aria-label={`Message ${label}`}
           data-testid="card-composer-input"
-          data-keytip="Earlier messages"
-          data-keytip-keys="↑|↓"
-          data-keytip-hint="Walk through what you sent before · Esc brings your draft back"
           onChange={(e) => {
             history.edited()
             setDraft(e.target.value)
