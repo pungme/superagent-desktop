@@ -112,6 +112,10 @@ with nothing running on the device releases it at once (`releaseAtTurnEnd`); `ro
 state block lists each simulator with its holder and who waits (`simHoldLines`, FREE TO TAKE for a finished/idle holder);
 `conductor_free_simulator` frees one now. Tests: `shared/sim-handoff.test.ts`, `main/sim-handoff-flow.test.ts` (3 agents, 1 iPhone;
 SIM_HANDOFF_NAMES / SIM_HANDOFF_OUT for real names from a data_copy clone).
+2026-12-22: "running a test" is read from the command (`shared/sim-commands.ts`), not from any `ps` line with the UDID: our own
+`siminput` / `simfb`, greps and waiting loops do not count; an unknown program given the UDID counts only while the device is on.
+A device that is off and unused goes even from an agent mid-turn, and so does one whose agent waits for the asker's device.
+`siminput` exits by itself when its device shuts down. Tests: `shared/sim-commands.test.ts`, `main/sim-handoff-holder.test.ts`.
 
 ## Pictures in replies are kept (2026-12-03)
 

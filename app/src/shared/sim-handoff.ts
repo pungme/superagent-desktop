@@ -7,6 +7,8 @@
  *
  *  - an agent running a turn, or a command (xcodebuild test, simctl launch) that names the device = busy:
  *    the device is never taken from it, the next agent waits in a visible queue;
+ *  - except (2026-12-22) an agent mid-turn whose device no command uses and that is switched off, or that itself
+ *    waits for the asker's device (each would wait for the other for good): that device is idle and goes;
  *  - anything else (its turn ended, it finished, its conversation closed or is gone) = free to hand over at
  *    once. A pane that still shows the device does not hold it: the pane follows the new holder.
  */
@@ -16,8 +18,12 @@ export type HolderKind = 'working' | 'testing' | 'idle' | 'finished' | 'gone'
 export interface HolderFacts {
   /** The holder's agent is in the middle of a turn. */
   generating: boolean
-  /** A running command names the device (an xcodebuild test the agent left in the background). */
+  /** A running command really uses the device (an xcodebuild test the agent left in the background). */
   named: boolean
+  /** The device is switched off. */
+  off?: boolean
+  /** The holder itself waits for a device the asker holds. */
+  waitsForAsker?: boolean
   /** Its conversation is closed or no longer exists. */
   gone: boolean
   /** Its agent finished (the Conductor's Done). */
@@ -26,7 +32,7 @@ export interface HolderFacts {
 
 export function holderKind(f: HolderFacts): HolderKind {
   if (f.gone) return 'gone'
-  if (f.generating) return 'working'
+  if (f.generating && (f.named || !(f.off || f.waitsForAsker))) return 'working'
   if (f.named) return 'testing'
   return f.done ? 'finished' : 'idle'
 }

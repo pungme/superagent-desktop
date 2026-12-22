@@ -85,21 +85,8 @@ export function simulatorsOfChat(
   return booted.filter((u) => ownerOf(u) === chatId && !mirroring(u))
 }
 
-/**
- * The simulators a running command names, from `ps -Ao args` lines. A simulator's own
- * processes carry its UDID in their path (…/CoreSimulator/Devices/<UDID>/…) and do not count;
- * a test run (`xcodebuild … -destination id=<UDID>`, `simctl launch <UDID> …`) does.
- */
-export function simulatorsNamedByCommands(lines: string[], udids: string[]): Set<string> {
-  const out = new Set<string>()
-  const want = udids.map((u) => u.toUpperCase())
-  for (const raw of lines) {
-    const line = raw.toUpperCase()
-    if (line.includes('/CORESIMULATOR/DEVICES/') || line.includes('LAUNCHD_SIM')) continue
-    for (const u of want) if (line.includes(u)) out.add(u)
-  }
-  return out
-}
+/** The simulators running commands really use (shared/sim-commands.ts). */
+export { simulatorsNamedByCommands } from '../shared/sim-commands'
 
 /**
  * In use by someone: any conversation on it (its owner, or another sharing it) is mid-turn. Being the

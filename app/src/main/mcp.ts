@@ -386,6 +386,9 @@ function buildServer(
       )
     })
 
+  const TOOK_MEANWHILE =
+    'Another agent took this simulator while this one waited for room to boot it. Call the tool again to queue for it.'
+
   /**
    * The simulator this conversation drives, getting it one of its own when it
    * has none or when the one it is on belongs to a conversation that was there
@@ -456,6 +459,8 @@ function buildServer(
     if (!('use' in choice) || choice.use.state !== 'Booted') {
       // At most two booted across all agents: this waits for room like an iOS build does.
       await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+      // Switched off, it was free to take while this agent waited for room.
+      if (chatAheadOnSimulator(udid, CHAT_ID)) return { error: TOOK_MEANWHILE }
     }
     if (!('use' in choice) || choice.use.state !== 'Booted')
       await simctl(['boot', udid]).catch((e) => {
@@ -588,6 +593,8 @@ function buildServer(
       }
       // At most two booted (sim-idle.ts): an idle agent's simulator makes room first.
       const crowded = await makeRoomForBoot(udid, CHAT_ID ?? undefined)
+      if (!share && chatAheadOnSimulator(udid, CHAT_ID))
+        return { isError: true, content: [{ type: 'text', text: TOOK_MEANWHILE }] }
       await simctl(['boot', udid]).catch((e) => {
         if (!String(e).includes('current state: Booted')) throw e
       })

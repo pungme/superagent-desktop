@@ -262,12 +262,18 @@ async function simulatorAppOpen(): Promise<boolean> {
   }
 }
 
-/** Simulators that a running command (an xcodebuild test left in the background) names. */
-export async function namedByCommands(udids: string[]): Promise<Set<string>> {
+/**
+ * Simulators that a running command (an xcodebuild test left in the background) really uses. `off`: the
+ * ones switched off, where only a certain use counts (shared/sim-commands.ts).
+ */
+export async function namedByCommands(
+  udids: string[],
+  off?: ReadonlySet<string>
+): Promise<Set<string>> {
   if (!udids.length) return new Set()
   try {
     const { stdout } = await run('ps', ['-Ao', 'args'], { maxBuffer: 16 * 1024 * 1024 })
-    return simulatorsNamedByCommands(stdout.split('\n'), udids)
+    return simulatorsNamedByCommands(stdout.split('\n'), udids, off)
   } catch {
     // Cannot tell: count them all as in use rather than shut one down under a test.
     return new Set(udids.map((u) => u.toUpperCase()))

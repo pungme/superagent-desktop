@@ -455,11 +455,13 @@ int main(int argc, const char **argv) {
       }
       exit(0);  // stdin closed: the app is done with us
     });
-    // Orphaned (the app crashed): go.
+    // Orphaned (the app crashed), or the device was shut down by whatever route (an agent's own
+    // `simctl shutdown` too): go. The connection alone does not say so; one stayed for 25 minutes.
     dispatch_source_t tick = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(tick, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, 0);
     dispatch_source_set_event_handler(tick, ^{
       if (getppid() == 1) exit(0);
+      if ([[device valueForKey:@"state"] unsignedLongValue] != 3) exit(0);  // 3 == Booted
     });
     dispatch_resume(tick);
     dispatch_main();

@@ -32,6 +32,7 @@ import {
   shutDown
 } from './sim-cleanup'
 import { healthLog } from './health'
+import type { SimInfo } from '../shared/sim-cleanup'
 import { LOAD_POLICY } from '../shared/load-policy'
 import {
   deviceWord,
@@ -66,11 +67,29 @@ const waiters = new Map<
 >()
 export const simHandoffBus = new EventEmitter()
 
+/** Switched off for certain. A failed look says nothing is off, so nothing is taken on a guess. */
+const offDevices = (devices: SimInfo[]): Set<string> =>
+  new Set(devices.filter((d) => d.state === 'Shutdown').map((d) => d.udid.toUpperCase()))
+
+/** `chatId` is waiting in the queue for a device that `asker` holds. */
+function waitsFor(chatId: string, asker: string | null): boolean {
+  const w = waiters.get(chatId)
+  return !!w && !!asker && simOwners.ownerOf(w.udid) === asker
+}
+
 /** The holder of `udid` that matters: the busiest of everyone on it (owner and sharers), not the asker. */
-export async function holderOf(udid: string, askerChatId: string | null): Promise<Holder | null> {
-  const chats = chatsOnSimulator(udid).filter((c) => c !== askerChatId)
+export async function holderOf(
+  udid: string,
+  askerChatId: string | null,
+  known?: SimInfo[]
+): Promise<Holder | null> {
+  const others = (): string[] => chatsOnSimulator(udid).filter((c) => c !== askerChatId)
+  if (!others().length) return null
+  const off = offDevices(known ?? (await scanSimulators().catch(() => [])))
+  const named = (await namedByCommands([udid], off)).has(udid.toUpperCase())
+  // Read after the looks above: the device may have changed hands meanwhile.
+  const chats = others()
   if (!chats.length) return null
-  const named = (await namedByCommands([udid])).has(udid.toUpperCase())
   const holders = chats.map((chatId): Holder => {
     const f = chatFacts(chatId)
     return {
@@ -79,6 +98,8 @@ export async function holderOf(udid: string, askerChatId: string | null): Promis
       kind: holderKind({
         generating: isAgentBusy(chatId),
         named,
+        off: off.has(udid.toUpperCase()),
+        waitsForAsker: waitsFor(chatId, askerChatId),
         gone: !getChat(chatId) || f.closed,
         done: f.done
       })
@@ -147,7 +168,7 @@ export async function simHolds(): Promise<SimHold[]> {
   for (const udid of udids) {
     const d = byUdid.get(udid)
     if (!d) continue
-    const h = await holderOf(udid, null)
+    const h = await holderOf(udid, null, devices)
     out.push({
       device: d.name,
       holder: h?.name ?? null,
@@ -169,7 +190,7 @@ export async function freeSimulatorOf(
   for (const [udid, o] of simOwners.entries()) {
     if (o.chatId !== chatId) continue
     const d = devices.find((x) => x.udid.toUpperCase() === udid.toUpperCase())
-    const h = await holderOf(udid, null)
+    const h = await holderOf(udid, null, devices)
     if (h && h.kind !== 'idle' && h.kind !== 'finished' && h.kind !== 'gone') {
       kept.push(
         `${deviceWord(d?.name ?? 'simulator')} (${h.kind === 'testing' ? 'running a test' : 'its agent is working'})`
@@ -196,7 +217,7 @@ export async function releaseAtTurnEnd(chatId: string): Promise<string[]> {
     .map(([u]) => u)
   if (!mine.length) return []
   const devices = await scanSimulators().catch(() => [])
-  const named = await namedByCommands(mine)
+  const named = await namedByCommands(mine, offDevices(devices))
   const out: string[] = []
   for (const udid of mine) {
     if (named.has(udid.toUpperCase())) continue
