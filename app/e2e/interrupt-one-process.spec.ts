@@ -170,12 +170,20 @@ test('interrupt with quick messages: one process, each message once, no error li
       await say(`EARLIER-${round} the invite should be seamless`)
       await expect.poll(() => got(`EARLIER-${round}`).length).toBe(1)
       await say(`TAKEOVER-${round} suggest people they work with`, 'Meta+Enter')
+      await say(`TAKEOVER-${round} suggest people they work with`, 'Meta+Enter')
       await say(`QUICK-${round} and an email invite`)
       await page.waitForTimeout(6000)
+      /** How often the new run was given it. */
+      const toNew = (text: string): number =>
+        lines()
+          .filter((l) => l.pid !== old.pid)
+          .reduce((n, l) => n + (l.text ?? '').split(text).length - 1, 0)
       const seen = {
         processes: alive(old.sid),
-        takeover: got(`TAKEOVER-${round}`).length,
-        quick: got(`QUICK-${round}`).length,
+        earlier: toNew(`EARLIER-${round}`),
+        // The same words sent twice are two messages.
+        takeover: toNew(`TAKEOVER-${round}`),
+        quick: toNew(`QUICK-${round}`),
         toOld: lines().filter((l) => l.pid === old.pid && new RegExp(`(TAKEOVER|QUICK)-${round}`).test(l.text ?? '')).length,
         continues: lines().filter((l) => /(^|\n)continue$/.test(l.text ?? '')).length,
         errors: await page
@@ -192,9 +200,20 @@ test('interrupt with quick messages: one process, each message once, no error li
           await page.screenshot({ path: join(SHOTS, `interrupt-${DATA ? 'real' : 'plain'}-${theme}.png`) })
         }
       }
-      expect.soft(seen).toEqual({ processes: 1, takeover: 1, quick: 1, toOld: 0, continues: 0, errors: 0 })
+      expect.soft(seen).toEqual({ processes: 1, earlier: 1, takeover: 2, quick: 1, toOld: 0, continues: 0, errors: 0 })
       await expect(page.locator('.easy-msg:visible', { hasText: 'Interrupted — picking up' }).last()).toBeVisible()
     }
+    // "Stop and answer" beside the step: the waiting messages, once, and nothing else.
+    await say('BUSY-3 watch the build')
+    await expect.poll(() => got('BUSY-3').length, { timeout: 30_000 }).toBe(1)
+    await say('WAITING-3 how far is it?')
+    await page.getByRole('button', { name: 'Stop and answer' }).last().click()
+    await page.waitForTimeout(6000)
+    const runs = got('WAITING-3').map((l) => l.pid)
+    expect(runs).toHaveLength(2) // the cut run had it, the new one answers it
+    expect(runs[0]).toBe(got('BUSY-3')[0].pid)
+    expect(runs[1]).not.toBe(runs[0])
+    expect(alive(got('BUSY-3')[0].sid)).toBe(1)
     // Quitting ends what runs.
     const pids = [...new Set(lines().map((l) => l.pid))]
     await app.close()
@@ -203,5 +222,61 @@ test('interrupt with quick messages: one process, each message once, no error li
       .toBe(0)
   } finally {
     await app.close().catch(() => undefined)
+  }
+})
+
+test('live: a real Claude answers what was sent before the takeover, the takeover and what follows', async () => {
+  test.skip(process.env.CLAUDE_LIVE !== '1', 'set CLAUDE_LIVE=1 (spends a few tokens)')
+  test.setTimeout(180_000)
+  const tmp = mkdtempSync(join(tmpdir(), 'cove-int-live-'))
+  const proj = join(tmp, 'proj')
+  mkdirSync(proj)
+  const entry = join(APP_OUT, 'main', 'quiet-launch.cjs')
+  copyFileSync(join(__dirname, 'quiet-launch.cjs'), entry)
+  const app = await electron.launch({
+    args: ['--use-mock-keychain', '--password-store=basic', entry],
+    env: {
+      ...process.env,
+      COVE_E2E_QUIET: '1',
+      COVE_NO_GIT_FETCH: '1',
+      COVE_USER_DATA: join(tmp, 'data'),
+      COVE_E2E_PROJECT: proj,
+      NODE_ENV: 'production'
+    }
+  })
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.evaluate(async () => {
+      localStorage.setItem('cove.onboarded', '1')
+      localStorage.setItem('cove.sidebarCollapsed', '0')
+      localStorage.setItem('cove.connectionsOffered', '1')
+      const tree = await window.cove.storeTree()
+      await window.cove.chatCreate(tree.flatMap((g) => g.workspaces).find((w) => w.path.endsWith('/proj'))!.id)
+    })
+    await page.reload()
+    await page.locator('.sidebar-item').filter({ hasText: 'e2e-project' }).first().click()
+    const input = page.locator('textarea.easy-input:visible').first()
+    const say = async (text: string, key = 'Enter'): Promise<void> => {
+      await input.fill(text)
+      await input.press(key)
+    }
+    await say('Run exactly this one Bash command in the foreground and wait for it: sleep 45. Then reply "slept".')
+    await expect(page.locator('.easy-step-now:visible').first()).toContainText('sleep', { timeout: 60_000 })
+    await say('EARLIER: reply with the word apple')
+    await page.waitForTimeout(1500)
+    await say('Forget the sleep. Reply with the word banana', 'Meta+Enter')
+    await say('Also reply with the word cherry')
+    // Claude's own bubbles only: the words that asked for it hold the same three.
+    const replies = async (): Promise<string> =>
+      (await page.locator('.easy-msg.easy-assistant:not(.easy-system):visible').allInnerTexts()).join('\n').toLowerCase()
+    await expect
+      .poll(replies, { timeout: 90_000 })
+      .toMatch(/(?=[\s\S]*apple)(?=[\s\S]*banana)(?=[\s\S]*cherry)/)
+    console.log('LIVE', JSON.stringify(await replies()))
+    expect((await page.locator('.easy-scroll:visible').first().innerText()).toLowerCase()).not.toMatch(/hit an error partway|reconnecting automatically/)
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, 'live-claude.png') })
+  } finally {
+    await app.close()
   }
 })

@@ -15,7 +15,9 @@ interface Proc {
 const state = vi.hoisted(() => ({
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   procs: [] as Proc[],
-  log: [] as string[]
+  log: [] as string[],
+  notices: [] as string[],
+  chats: new Set(['c1'])
 }))
 vi.mock('electron', () => ({
   ipcMain: {
@@ -24,7 +26,10 @@ vi.mock('electron', () => ({
   },
   app: { getPath: () => '/tmp' }
 }))
-vi.mock('./util', () => ({ broadcastToWindows: () => undefined }))
+vi.mock('./util', () => ({
+  broadcastToWindows: (ch: string, p: { text?: string }) =>
+    ch === 'chat:notice' && state.notices.push(p.text ?? '')
+}))
 vi.mock('./attachment-log', () => ({ noteAttachments: () => undefined }))
 vi.mock('./agent-log', () => ({ agentLog: (k: string) => state.log.push(k) }))
 vi.mock('./stuck-step-watch', () => ({
@@ -38,7 +43,7 @@ vi.mock('./conductor-store', () => ({ conductorOfMain: () => null }))
 vi.mock('./store', () => ({
   clearChatSession: () => undefined,
   getDb: () => ({}),
-  getChat: () => undefined,
+  getChat: (id: string) => (state.chats.has(id) ? { id } : undefined),
   getChatModel: () => null,
   swapAgentSession: () => null,
   takeCatchUp: () => null,
@@ -130,6 +135,7 @@ const {
   stopAgent,
   sendToAgent,
   hardInterruptAgent,
+  takeBackSends,
   findSessionByChat,
   killAllAgents,
   setResendWithoutWindow,
@@ -156,6 +162,8 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     killAllAgents()
     state.procs.length = 0
     state.log.length = 0
+    state.notices.length = 0
+    state.chats.add('c1')
     sent.length = 0
     said.length = 0
     agentBus.on('user', onUser)
@@ -284,6 +292,126 @@ describe.each(['claude', 'codex', 'antigravity'] as const)('%s: an interrupt of 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(alive()).toHaveLength(1)
     expect(state.procs).toHaveLength(2)
+  })
+
+  it('a second interrupt with a delivery still due does not spin', async () => {
+    const id = await working(null)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    sendToAgent(id, 'WAITS', [], { from: 'ios' })
+    let tries = 0
+    setResendWithoutWindow(async (chatId, text, images, source, silent) => {
+      tries++
+      const at = findSessionByChat(chatId)?.id ?? startAgent(null, { chatId, provider })
+      return sendToAgent(at, text, images, { from: 'ios', source, silent })
+    })
+    await vi.advanceTimersByTimeAsync(960)
+    await cut
+    const next = startAgent(window_, opts) // its delivery is due in 300 ms
+    void hardInterruptAgent(next, { window: true, takingOver: true })
+    sendToAgent(next, 'WAITS-TOO', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(700)
+    expect(tries).toBe(0)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(alive()).toHaveLength(1)
+    expect([count('WAITS-TOO'), count('WAITS')]).toEqual([1, 2])
+  })
+
+  it('a refused run keeps the message, says so once, and the next run gets it', async () => {
+    const id = await working(null)
+    let refuse = true
+    setResendWithoutWindow(async (chatId, text, images, source, silent) =>
+      refuse
+        ? false
+        : sendToAgent(startAgent(null, { chatId, provider }), text, images, { from: 'ios', source, silent })
+    )
+    void hardInterruptAgent(id)
+    sendToAgent(id, 'KEEP-ME', [], { from: 'ios' })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(alive()).toHaveLength(0)
+    expect(state.notices).toHaveLength(1)
+    refuse = false
+    startAgent(null, opts)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(count('KEEP-ME')).toBe(1)
+    expect(state.notices).toHaveLength(1)
+  })
+
+  it('a chat deleted meanwhile gets nothing and says nothing', async () => {
+    const id = await working(null)
+    setResendWithoutWindow(async () => false)
+    void hardInterruptAgent(id)
+    sendToAgent(id, 'GONE', [], { from: 'ios' })
+    state.chats.delete('c1')
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(state.notices).toEqual([])
+    startAgent(null, opts)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(count('GONE')).toBe(0)
+  })
+
+  it('a Stop from the phone during a takeover takes the waiting messages back', async () => {
+    const id = await working(window_)
+    sendToAgent(id, 'EARLIER')
+    const cut = state.handlers.get('agent:hard-interrupt')!({}, id, true)
+    sendToAgent(id, 'WAITS')
+    sendToAgent(id, 'NOTICE', [], { from: 'ios', source: 'superagent' })
+    void hardInterruptAgent(id) // the phone's
+    sendToAgent(id, 'AFTER-STOP')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(await cut).toBe('stopped')
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(['EARLIER', 'WAITS', 'NOTICE', 'AFTER-STOP'].map(count)).toEqual([0, 0, 1, 1])
+  })
+
+  it('a Stop between two runs takes them back too', async () => {
+    const id = await working(window_)
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    sendToAgent(id, 'WAITS')
+    await vi.advanceTimersByTimeAsync(1000)
+    await cut
+    expect(takeBackSends('c1')).toBe(true)
+    expect(takeBackSends('c1')).toBe(false)
+    startAgent(window_, opts)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(count('WAITS')).toBe(0)
+  })
+
+  it('what was sent before the takeover and never answered goes along with it, in one message', async () => {
+    const id = await working(window_)
+    const host = state.procs[0].host
+    host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+    sendToAgent(id, 'EARLIER')
+    const cut = hardInterruptAgent(id, { window: true, takingOver: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    await cut
+    const next = startAgent(window_, opts)
+    sendToAgent(next, 'TAKEOVER')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(state.procs[1].got).toHaveLength(1)
+    expect([count('EARLIER'), count('TAKEOVER'), count('Long work')]).toEqual([1, 1, 0])
+    expect(state.procs[1].got[0]).toContain('interrupted before you answered')
+    expect(said).toEqual(['Long work', 'EARLIER', 'TAKEOVER'])
+  })
+
+  it('an answered one does not go again, and a plain Stop sends nothing', async () => {
+    for (const takingOver of [true, false]) {
+      state.procs.length = 0
+      const id = await working(window_)
+      const { host } = state.procs[0]
+      host.event({ type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use' }] } })
+      sendToAgent(id, 'EARLIER')
+      if (takingOver) {
+        host.event({ type: 'user', message: { content: [{ type: 'tool_result' }] } })
+        host.event({ type: 'assistant', message: { id: 'm2', content: [{ type: 'text', text: 'Yes.' }] } })
+      }
+      const cut = hardInterruptAgent(id, { window: true, takingOver })
+      await vi.advanceTimersByTimeAsync(1000)
+      await cut
+      startAgent(window_, opts)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(state.procs[1].got).toEqual([])
+    }
   })
 
   it('a real crash still recovers, once', async () => {

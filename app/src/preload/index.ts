@@ -1008,9 +1008,10 @@ export interface CoveApi {
   simAttachShow: () => Promise<boolean>
   /**
    * Interrupt even mid-tool-call (signal, not stdin). Resolves when it's stopped.
-   * `takingOver`: a new message follows, so one typed just before it goes along instead of being taken back.
+   * `takingOver`: a new message follows, so what was sent before it and never answered goes along.
+   * 'stopped': somebody pressed Stop meanwhile (the phone, the dot): send nothing.
    */
-  agentHardInterrupt: (id: string, takingOver?: boolean) => Promise<boolean>
+  agentHardInterrupt: (id: string, takingOver?: boolean) => Promise<boolean | 'stopped'>
   onBrowserActivity: (cb: (workspaceId: string) => void) => () => void
   onBrowserRequestOpen: (cb: (workspaceId: string) => void) => () => void
   // Show the themed "new tab" empty state in a blank pane (no URL yet).

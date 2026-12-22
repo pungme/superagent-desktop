@@ -115,6 +115,7 @@ import {
   stopAgent,
   sendToAgent,
   hardInterruptAgent,
+  takeBackSends,
   agentBus,
   findSessionByChat,
   getSessionOpts,
@@ -486,7 +487,11 @@ export async function handleRpc(method: RpcMethod, params: unknown): Promise<Rpc
         const p = chatId.safeParse(params)
         if (!p.success) return fail('bad-params', p.error.message)
         const s = findSessionByChat(p.data.chatId)
-        if (!s) return fail('not-found', 'no running agent for this chat')
+        if (!s) {
+          // Between two runs: what waited for the next one is taken back.
+          if (takeBackSends(p.data.chatId)) return { ok: true }
+          return fail('not-found', 'no running agent for this chat')
+        }
         // Taking over is not "keep going": a message queued for after this
         // turn stays queued for the NEXT one, the same as the desktop's own
         // hold-to-send does, rather than firing straight into the interrupt.
@@ -2218,7 +2223,7 @@ export async function sendFromCard(
 /** The dot's Stop: the same interrupt the phone's is. */
 export async function stopFromDot(chatId: string): Promise<boolean> {
   const s = findSessionByChat(chatId)
-  if (!s) return false
+  if (!s) return takeBackSends(chatId)
   interruptedChats.add(chatId)
   stoppedAt.set(chatId, Date.now())
   await hardInterruptAgent(s.id)

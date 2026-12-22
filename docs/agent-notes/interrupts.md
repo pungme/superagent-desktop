@@ -11,9 +11,17 @@ interrupt for a lost provider and start the process again, beside the window's n
   is quiet too and what was sent since stays pending.
 - `main/agent.ts`: a send to a run in `cutRuns` (being cut, or cut in the last 10 s) is announced once and kept in
   `forNextRun` for the chat's next run (`passOn`): the window's restart, or one main starts when no window does. The window's
-  own silent retry is dropped. A message still folding goes along when a new one takes over; a plain Stop takes it back.
+  own silent retry is dropped. Refused runs (3 tries): it stays queued and the chat says so once. A deleted chat drops it.
+- **A takeover carries what was never answered** (`main/unanswered.ts`, `leaveForNextRun`; 2026-12-23): a message sent inside
+  a step was taken up by the CLI on its way out, cut, and never answered, unless the takeover came from "Stop and answer",
+  which repeated it. Main now keeps what the agent has not spoken or acted on since it could read it, and sends it once with
+  the takeover, marked as unanswered. A message the agent had begun to work on is not sent again: it is in the conversation.
+- **A plain Stop takes back** what the person sent and is still waiting (`takeBackSends`), also from the phone or the dot during
+  a takeover (`'stopped'` tells the window to drop its own) and between two runs. Superagent's notices always go on.
   A stop from the phone or the dot tells the window showing the chat (reason `stopped`).
+- Codex: `turn/interrupt` waits 3 s at most (`INTERRUPT_WAIT_MS`).
 - `EasyChat.tsx`: `cutIdRef` + `fromCutRun`: nothing the cut run still says is an error or worth a retry.
 
-Tests: `main/model-recovery.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
-`e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS).
+Tests: `main/model-recovery.test.ts`, `main/unanswered.test.ts`, `main/agent-interrupt.test.ts` (counts processes and deliveries, three backends),
+`e2e/interrupt-one-process.spec.ts` (built app, stand-in claude; COVE_PERF_DATA for a real Conductor, INT_SHOTS; CLAUDE_LIVE=1 for a
+real Claude).

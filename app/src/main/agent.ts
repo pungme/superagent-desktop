@@ -1,4 +1,5 @@
 import { startWithModelRecovery, type SessionStarter } from './model-recovery'
+import { Unanswered } from './unanswered'
 import { ipcMain, WebContents } from 'electron'
 import { noteAttachments } from './attachment-log'
 import { broadcastToWindows } from './util'
@@ -179,6 +180,8 @@ interface AgentSession {
   runningModel?: string
   /** Held on the model the CLI fell back to, until `until` (shared/model-fallback.ts). */
   fallbackPin?: FallbackPin
+  /** Sent to it and not answered yet: a message that takes over carries it along. */
+  unanswered: Unanswered<NextSend>
   /** Started from Auto (shared/auto-model.ts): its pick is looked at again before each message. */
   auto?: boolean
 }
@@ -605,6 +608,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
         opts,
         accountId: account.id,
         provider,
+        unanswered: new Unanswered(provider === 'claude'),
         ...(auto && provider === 'claude' ? { auto } : {}),
         ...(runningModel ? { runningModel } : {})
       })
@@ -617,6 +621,7 @@ export function startAgent(owner: WebContents | null, opts: AgentStartOptions): 
     },
     event(event) {
       const session = sessions.get(id)
+      session?.unanswered.event(event)
       if (event?.type === 'system' && event?.subtype === 'init') {
         if (session) session.lastInit = event
         // Not "the credentials work": init comes before the first request, and an expired
@@ -1722,7 +1727,7 @@ export function sendToAgent(
       : { text, images, midTurn: turnRunning }
   // The fallback pin ran out: back to the first choice before this message, between turns only.
   if (!skipWrite && !turnRunning) unpinIfOver(session)
-  if (session.auto && !blocked) autoBeforeSend(session, text, turnRunning, origin)
+  if (session.auto && !blocked && !origin.announced) autoBeforeSend(session, text, turnRunning, origin)
   if (!skipWrite) session.inTurn = true
   const origText = text
   announceSend(session, text, images, origin)
@@ -1828,27 +1833,38 @@ export function sendToAgent(
       text = `${text}${text ? '\n\n' : ''}${imageNote(paths, !!origin.glance)}`
     }
   }
+  // The window's own retry is not a message of anybody's, and a command is never sent again.
+  const sent: NextSend | null =
+    bareCompact || (origin.silent && origin.from === 'desktop') ? null : { text: origText, images, origin }
   if (action === 'write-now') {
     flushHeld(id)
-    return session.backend.send(text, images, paths)
+    const took = session.backend.send(text, images, paths)
+    if (took && sent) session.unanswered.add(sent, { opens: !turnRunning && !held })
+    return took
   }
   if (action === 'flush-then-hold') flushHeld(id)
-  const part: FoldPart = { text, images, paths }
+  holdPart(session, { text, images, paths }, foldNotice, sent)
+  return true
+}
+
+/** Hold a message for the burst to finish (fold-sends.ts), joining what is held already. */
+function holdPart(session: AgentSession, part: FoldPart, notice: boolean, sent: NextSend | null): void {
+  const { id } = session
+  if (sent) session.unanswered.add({ ...sent, part }, { held: true })
   const cur = heldSends.get(id)
   if (cur) {
     cur.parts.push(part)
-    cur.notices = cur.notices && foldNotice
+    cur.notices = cur.notices && notice
     clearTimeout(cur.timer)
     cur.timer = setTimeout(() => flushHeld(id), windowsFor(cur.notices).windowMs)
   } else {
     heldSends.set(id, {
       parts: [part],
-      notices: foldNotice,
+      notices: notice,
       firstAt: Date.now(),
-      timer: setTimeout(() => flushHeld(id), windowsFor(foldNotice).windowMs)
+      timer: setTimeout(() => flushHeld(id), windowsFor(notice).windowMs)
     })
   }
-  return true
 }
 
 type SendOrigin = NonNullable<Parameters<typeof sendToAgent>[3]>
@@ -1895,7 +1911,14 @@ function announceSend(session: AgentSession, text: string, images: AgentImage[],
  * id still counts). Nothing may reach them: a message sent to a dying run was taken for a lost
  * provider, which started a second process beside the chat's new one (2026-12-22).
  */
-const cutRuns = new Map<string, { session: AgentSession; done?: Promise<boolean>; over: boolean }>()
+interface CutRun {
+  session: AgentSession
+  done?: Promise<boolean>
+  over: boolean
+  /** Stopped while a message was taking over: that message is taken back (the window asks). */
+  stopped?: boolean
+}
+const cutRuns = new Map<string, CutRun>()
 const CUT_KEEP_MS = 10_000
 /** How long a window gets to start its chat again before main delivers what waits by itself. */
 const WINDOW_RESTART_MS = 3000
@@ -1907,6 +1930,8 @@ interface NextSend {
   origin: SendOrigin
   /** Already dressed for the agent (a fold cut off before it was written): goes in as it is. */
   part?: FoldPart
+  /** How often a run refused it. */
+  refused?: number
 }
 const forNextRun = new Map<string, NextSend[]>()
 
@@ -1926,31 +1951,71 @@ function holdForNextRun(
   return true
 }
 
+/** Said in front of a message the cut run had been given: the conversation holds it, unanswered. */
+const STILL_OPEN = '[You were interrupted before you answered this message. Answer it too.]\n\n'
+
+/** What an interrupted run leaves for the next one, ahead of anything sent since. */
+function leaveForNextRun(session: AgentSession, takingOver: boolean): void {
+  const { chatId } = session
+  if (!chatId) return
+  const left = session.unanswered
+    .take()
+    // A plain Stop takes the person's words back; Superagent's own notices always go on.
+    .filter(({ item, held }) => takingOver || (held && item.origin.source === 'superagent'))
+    .map(({ item, held }) => {
+      if (held || item.origin.source === 'superagent') return item
+      const text = stripInterjection(item.text)
+      return { ...item, part: undefined, text: text.startsWith(STILL_OPEN) ? text : STILL_OPEN + text }
+    })
+  if (left.length) forNextRun.set(chatId, [...(forNextRun.get(chatId) ?? []), ...left])
+}
+
+/** Stopped: what the person sent for the next run is taken back. True when something was. */
+export function takeBackSends(chatId: string): boolean {
+  const waiting = forNextRun.get(chatId) ?? []
+  const keep = waiting.filter((w) => w.origin.source === 'superagent')
+  if (keep.length) forNextRun.set(chatId, keep)
+  else forNextRun.delete(chatId)
+  return keep.length < waiting.length
+}
+
+/** Refused this often, the chat says so and the message waits for the next run, however it starts. */
+const REFUSED_MAX = 3
+
+/** These did not get in: they stay, first in line, and are tried again a few times. */
+function keepForNextRun(chatId: string, items: NextSend[]): void {
+  // The chat was deleted: nobody to deliver to, nobody to tell.
+  if (!getChat(chatId)) {
+    forNextRun.delete(chatId)
+    return
+  }
+  const refused = (items[0].refused ?? 0) + 1
+  forNextRun.set(chatId, [{ ...items[0], refused }, ...items.slice(1), ...(forNextRun.get(chatId) ?? [])])
+  if (refused < REFUSED_MAX) return passOn(chatId, WINDOW_RESTART_MS * refused)
+  if (refused > REFUSED_MAX) return
+  const text = 'Your message has not reached the agent yet. It goes in as soon as the agent runs again.'
+  agentBus.emit('carry-on', { chatId, text })
+  agentBus.emit('held', { chatId })
+  broadcastToWindows('chat:notice', { chatId, text })
+}
+
 /** Hand what waits to the chat's live run after `wait` ms; with none by then, start one. */
 function passOn(chatId: string, wait: number): void {
   if (!forNextRun.has(chatId)) return
   setTimeout(() => {
     const waiting = forNextRun.get(chatId)
     if (!waiting?.length) return
-    const next = sessionOfChat(chatId)
     // Being interrupted again: the end of that one passes it on.
-    if (next && cutRuns.has(next.id)) return
+    for (const c of cutRuns.values()) if (!c.over && c.session.chatId === chatId) return
+    const next = sessionOfChat(chatId)
     if (next) {
       forNextRun.delete(chatId)
-      waiting.forEach((w, i) => {
-        if (forNextRun.has(chatId)) return
-        let took: boolean
-        if (w.part) {
-          next.inTurn = true
-          announceSend(next, w.text, w.images, { ...w.origin, announced: true })
-          took = next.backend.send(w.part.text, w.part.images, w.part.paths)
-        } else took = sendToAgent(next.id, w.text, w.images, { ...w.origin, announced: true })
+      for (const [i, w] of waiting.entries()) {
+        if (deliver(next, w)) continue
         // It ended in this very moment: the rest waits for the run after it.
-        if (!took) {
-          forNextRun.set(chatId, waiting.slice(i))
-          passOn(chatId, WINDOW_RESTART_MS)
-        }
-      })
+        keepForNextRun(chatId, waiting.slice(i))
+        return
+      }
       return
     }
     if (!resendWithoutWindow) return
@@ -1962,10 +2027,27 @@ function passOn(chatId: string, wait: number): void {
     void resendWithoutWindow(chatId, said, first.images, first.origin.source, true)
       .catch(() => false)
       .then((ok) => {
-        if (!ok) agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
-        passOn(chatId, 0)
+        if (ok) return passOn(chatId, 0)
+        agentLog('held-not-sent', chatId.slice(0, 8), `chat=${chatId}`)
+        // A notice of Superagent's is refused on purpose (the agent waits on the person).
+        if (first.origin.source === 'superagent') passOn(chatId, 0)
+        else keepForNextRun(chatId, [first])
       })
   }, wait)
+}
+
+/** Give a waiting message to the run, without showing it a second time. False: it did not take it. */
+function deliver(next: AgentSession, w: NextSend): boolean {
+  const origin = { ...w.origin, announced: true }
+  if (!w.part) return sendToAgent(next.id, w.text, w.images, origin)
+  if (!next.backend.writable) return false
+  if (next.inTurn && !heldSends.has(next.id)) {
+    if (!next.backend.send(w.part.text, w.part.images, w.part.paths)) return false
+    next.unanswered.add({ ...w, part: undefined }, {})
+  } else holdPart(next, w.part, false, w)
+  next.inTurn = true
+  announceSend(next, w.text, w.images, origin)
+  return true
 }
 
 /** Whether this chat is a project's Conductor (Main). A store that cannot be read says no. */
@@ -1992,7 +2074,9 @@ function flushHeld(id: string): void {
   heldSends.delete(id)
   const merged = mergeParts(h.parts)
   if (h.notices && h.parts.length > 1) merged.text = `${merged.text}\n\n${FOLDED_NOTICES_NOTE}`
-  sessions.get(id)?.backend.send(merged.text, merged.images, merged.paths)
+  const session = sessions.get(id)
+  session?.backend.send(merged.text, merged.images, merged.paths)
+  session?.unanswered.written()
 }
 
 /**
@@ -2049,10 +2133,14 @@ export function hardInterruptAgent(
   by: { window?: boolean; takingOver?: boolean } = {}
 ): Promise<boolean> {
   const running = cutRuns.get(id)
-  if (running?.done) return running.done
-  const session = sessions.get(id)
+  const session = running?.session ?? sessions.get(id)
   if (!session) return Promise.resolve(true)
-  const cut: { session: AgentSession; done?: Promise<boolean>; over: boolean } = { session, over: false }
+  if (!by.takingOver && session.chatId) takeBackSends(session.chatId)
+  if (running?.done) {
+    running.stopped = !by.takingOver
+    return running.done
+  }
+  const cut: CutRun = { session, over: false }
   cutRuns.set(id, cut)
   cut.done = cutRun(session, cut, by)
   return cut.done
@@ -2064,21 +2152,7 @@ async function cutRun(
   by: { window?: boolean; takingOver?: boolean }
 ): Promise<boolean> {
   const { id, chatId } = session
-  // Typed a second ago and not written yet: it goes on with the message that takes over. A plain
-  // Stop takes it back. Superagent's own notices always go on.
-  const folding = heldSends.get(id)
-  if (folding && chatId && (by.takingOver || folding.notices)) {
-    const part = mergeParts(folding.parts)
-    forNextRun.set(chatId, [
-      ...(forNextRun.get(chatId) ?? []),
-      {
-        text: part.text,
-        images: part.images,
-        origin: { from: 'desktop', ...(folding.notices ? { source: 'superagent' as const } : {}) },
-        part
-      }
-    ])
-  }
+  leaveForNextRun(session, !!by.takingOver)
   dropHeld(id)
   session.killed = true // a deliberate interrupt is not a crash
   agentLog('interrupt', id, `chat=${chatId ?? '-'}`)
@@ -2254,7 +2328,8 @@ export function registerAgentIpc(): void {
   ipcMain.on('agent:release', (_e, id: string, why?: string) =>
     releaseAgent(id, `window: ${why ?? 'unspecified'}`)
   )
-  ipcMain.handle('agent:hard-interrupt', (_e, id: string, takingOver?: boolean) =>
-    hardInterruptAgent(id, { window: true, takingOver: !!takingOver })
-  )
+  ipcMain.handle('agent:hard-interrupt', async (_e, id: string, takingOver?: boolean) => {
+    const ended = await hardInterruptAgent(id, { window: true, takingOver: !!takingOver })
+    return cutRuns.get(id)?.stopped ? 'stopped' : ended
+  })
 }

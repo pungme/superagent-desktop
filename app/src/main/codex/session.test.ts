@@ -36,6 +36,7 @@ vi.mock('./client', () => ({
     request = vi.fn(async () => ({ data: [] }))
     turnStart = vi.fn(async () => 'turn-1')
     turnSteer = vi.fn(async () => {})
+    turnInterrupt = vi.fn(async () => {})
     stop = vi.fn()
     constructor() {
       super()
@@ -193,4 +194,22 @@ describe('Codex recovery after a provider/model switch', () => {
     client.emit('notification', 'turn/completed', { turn: { id: 'turn-2', status: 'completed' } })
     expect(events.at(-1)).toMatchObject({ type: 'result', is_error: false })
   })
+})
+
+it('an interrupt does not wait for a server that never answers', async () => {
+  const { client, backend } = run()
+  await settle()
+  await settle()
+  client.turnInterrupt = vi.fn(() => new Promise(() => {}))
+  vi.useFakeTimers()
+  try {
+    let ended = false
+    void backend.hardInterrupt().then((e) => (ended = e))
+    expect(client.turnInterrupt).toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(ended).toBe(true)
+    expect(client.stop).toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

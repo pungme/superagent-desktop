@@ -4,7 +4,7 @@ import {
   NO_INTERNET_NOTE,
   OFFLINE_PREFIX
 } from '../../../shared/network-failure'
-import { fromCutRun, mayCutStep, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
+import { fromCutRun, mayCutStep, queueOnce, shouldAutoInterrupt } from '../../../shared/queued-interrupt'
 import { isAutoAllowLine } from '../../../shared/auto-allow'
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { plainToolWords } from '../../../shared/claim-check'
@@ -3368,6 +3368,8 @@ export const EasyChat = memo(function EasyChat({
       images: { mediaType: string; data: string }[]
       replyTo?: { role: 'user' | 'assistant'; text: string }
       silent?: boolean
+      /** The bubble it belongs to. */
+      id?: string
     }[]
   >([])
   // True once a resume-based retry has already failed, so the next retry drops the
@@ -6498,22 +6500,22 @@ export const EasyChat = memo(function EasyChat({
    * nothing about the conversation is lost.
    */
   const interruptNow = useCallback(
-    async (thenSend?: {
-      text: string
-      images: { mediaType: string; data: string }[]
-    }): Promise<void> => {
+    async (
+      thenSend?: { id: string; text: string; images: { mediaType: string; data: string }[] },
+      // Also without a message of its own: main carries along what was sent and never answered.
+      takingOver = !!thenSend
+    ): Promise<void> => {
       const id = agentIdRef.current
       // Queued before the wait: a second interrupt while this one ends adds its message, no more.
-      const queue = (): boolean => {
-        if (!thenSend || pendingSendsRef.current.some((p) => p.text === thenSend.text)) return false
-        pendingSendsRef.current.push(thenSend)
-        return true
-      }
-      if (cutIdRef.current !== null && fromCutRun(cutIdRef.current, id)) {
-        if (queue()) {
-          setThinking(true)
-          setGenerating(true)
-        }
+      const queue = (): boolean => !!thenSend && queueOnce(pendingSendsRef.current, thenSend)
+      const cutId = cutIdRef.current
+      if (cutId !== null && fromCutRun(cutId, id)) {
+        if (takingOver) {
+          if (!queue()) return
+        } else pendingSendsRef.current = [] // Stop: the message that was taking over is taken back
+        setThinking(takingOver)
+        setGenerating(takingOver)
+        void window.cove.agentHardInterrupt?.(cutId, takingOver)
         return
       }
       if (!id) return
@@ -6524,7 +6526,9 @@ export const EasyChat = memo(function EasyChat({
       setGenerating(false)
       setRunningAgents([])
       setBgTasks([])
-      await window.cove.agentHardInterrupt?.(id, !!thenSend)
+      const how = await window.cove.agentHardInterrupt?.(id, takingOver)
+      if (how === 'stopped') pendingSendsRef.current = []
+      const goesOn = takingOver && how !== 'stopped'
       agentIdRef.current = null
       setReady(false)
       setRestarting(true)
@@ -6537,7 +6541,7 @@ export const EasyChat = memo(function EasyChat({
             id: `sys-${Date.now()}`,
             at: Date.now(),
             role: 'assistant',
-            text: thenSend ? '⏹ Interrupted — picking up your message.' : '⏹ Interrupted.',
+            text: goesOn ? '⏹ Interrupted — picking up your message.' : '⏹ Interrupted.',
             system: true
           }
         }
@@ -6546,9 +6550,12 @@ export const EasyChat = memo(function EasyChat({
       suspendedRef.current = true
       setSuspended(true)
       wake()
-      if (pendingSendsRef.current.length) {
+      if (goesOn || pendingSendsRef.current.length) {
         setThinking(true)
         setGenerating(true)
+      } else if (how === 'stopped') {
+        setThinking(false)
+        setGenerating(false)
       }
     },
     [wake]
@@ -8481,15 +8488,7 @@ export const EasyChat = memo(function EasyChat({
                   count={waiting.length}
                   waitingSince={Math.min(...waiting.map((it) => (it.kind === 'msg' ? it.msg.at ?? Date.now() : Date.now())))}
                   autoCut={conductorMain}
-                  onStop={() =>
-                    void interruptNow({
-                      text: waiting
-                        .map((it) => (it.kind === 'msg' ? it.msg.text : ''))
-                        .filter(Boolean)
-                        .join('\n\n'),
-                      images: []
-                    })
-                  }
+                  onStop={() => void interruptNow(undefined, true)}
                 />
               )
             })()}
@@ -9270,16 +9269,17 @@ export const EasyChat = memo(function EasyChat({
                   const text = composed(input.trim())
                   if (text) {
                     history.record(text)
+                    const msgId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
                     setItems((prev) => [
                       ...prev,
                       {
                         kind: 'msg',
-                        msg: { id: `u-${Date.now()}`, at: Date.now(), role: 'user', text }
+                        msg: { id: msgId, at: Date.now(), role: 'user', text }
                       }
                     ])
                     setInput('')
                     setPendingAgents([])
-                    void interruptNow({ text, images: [] })
+                    void interruptNow({ id: msgId, text, images: [] })
                     return
                   }
                 }

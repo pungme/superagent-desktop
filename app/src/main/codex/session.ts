@@ -109,6 +109,9 @@ export function codexThreadOptions(opts: AgentStartOptions): CodexThreadOptions 
   }
 }
 
+/** How long an interrupt waits for Codex to say the turn has ended before it stops the process. */
+const INTERRUPT_WAIT_MS = 3000
+
 export function startCodexSession(
   opts: AgentStartOptions,
   ctx: SessionContext,
@@ -263,7 +266,11 @@ export function startCodexSession(
     },
     async hardInterrupt() {
       if (activeTurn) {
-        await client.turnInterrupt(threadId, activeTurn).catch(() => {})
+        // A server that hangs answers nothing: what waits for this interrupt must not wait on it.
+        await Promise.race([
+          client.turnInterrupt(threadId, activeTurn).catch(() => {}),
+          new Promise((r) => setTimeout(r, INTERRUPT_WAIT_MS))
+        ])
         // Give the server a beat to wind the turn down cleanly before the socket
         // goes; an abrupt kill can leave the last item unrecorded on the thread.
         await new Promise((r) => setTimeout(r, 250))
