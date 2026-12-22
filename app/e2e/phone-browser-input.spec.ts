@@ -170,6 +170,8 @@ test.beforeAll(async () => {
       ...process.env,
       COVE_USER_DATA: userDataDir,
       COVE_E2E_PROJECT: projectDir,
+      // Its own data folder, so its own identity: a quiet build may dial this test's relay.
+      COVE_E2E_RELAY: '1',
       COVE_RELAY_URL: `ws://127.0.0.1:${relayPort}`,
       NODE_ENV: 'production'
     }
