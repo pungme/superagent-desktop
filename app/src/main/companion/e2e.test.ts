@@ -248,8 +248,6 @@ vi.mock('./devices', async () => {
     touchDevice: () => undefined,
     setPushToken: () => undefined,
     tokenMatches: (id: string, token: string) => h.devices.get(id)?.token === token,
-    getDevice: (id: string) => h.devices.get(id),
-    deviceExpired: () => false,
     beginRekey: () => null,
     commitRekey: () => undefined,
     devicesWithPush: () => [],

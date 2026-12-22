@@ -11,9 +11,6 @@ import {
   allDeviceKeys,
   beginRekey,
   commitRekey,
-  deviceExpired,
-  getDevice,
-  removeDevice,
   tokenMatches,
   touchDevice,
   setPushToken
@@ -368,15 +365,6 @@ export class ClientConn {
         connLog(
           `conn ${this.id}: hello from ${frame.device} (${frame.app ?? '?'}) refused: unauthorized`
         )
-        this.send({ t: 'bye', reason: 'unauthorized' })
-        this.close()
-        return
-      }
-      // Unused for 90 days: forget it, so it has to pair again.
-      const known = getDevice(this.deviceId)
-      if (known && deviceExpired(known)) {
-        connLog(`conn ${this.id}: ${this.deviceId} unused for 90 days: pair again`)
-        removeDevice(this.deviceId)
         this.send({ t: 'bye', reason: 'unauthorized' })
         this.close()
         return

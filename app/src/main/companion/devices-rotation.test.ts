@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 /**
  * A paired phone's secret travelled in a QR code / link: it is replaced after pairing and every
- * 30 days (beginRekey / commitRekey), and a phone unused for 90 days has to pair again.
+ * 30 days (beginRekey / commitRekey).
  */
 interface Row {
   id: string
@@ -43,8 +43,6 @@ import {
   allDeviceKeys,
   beginRekey,
   commitRekey,
-  deviceExpired,
-  DEVICE_IDLE_MS,
   ROTATE_EVERY_MS
 } from './devices'
 
@@ -76,15 +74,5 @@ describe('secret rotation', () => {
 
   it('an unknown device is not rotated', () => {
     expect(beginRekey('nobody')).toBeNull()
-  })
-})
-
-describe('idle phones', () => {
-  it('has to pair again after 90 days without a hello, counted from pairing when it never said hello', () => {
-    const now = 10 * DEVICE_IDLE_MS
-    expect(deviceExpired({ lastSeenAt: now - DEVICE_IDLE_MS + 1000, createdAt: 0 }, now)).toBe(false)
-    expect(deviceExpired({ lastSeenAt: now - DEVICE_IDLE_MS - 1000, createdAt: 0 }, now)).toBe(true)
-    expect(deviceExpired({ lastSeenAt: null, createdAt: now - 1000 }, now)).toBe(false)
-    expect(deviceExpired({ lastSeenAt: null, createdAt: 0 }, now)).toBe(true)
   })
 })

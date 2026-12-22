@@ -25,18 +25,8 @@ interface Row extends Device {
   tokenHash: string
 }
 
-/** A phone not heard from for this long has to pair again. */
-export const DEVICE_IDLE_MS = 90 * 24 * 3600_000
 /** A paired phone's secret is replaced after this long (and at its first hello after pairing). */
 export const ROTATE_EVERY_MS = 30 * 24 * 3600_000
-
-/** Whether a phone has sat unused past DEVICE_IDLE_MS (counted from its last hello, else from pairing). */
-export function deviceExpired(
-  d: { lastSeenAt: number | null; createdAt: number; rotatedAt?: number | null },
-  now = Date.now()
-): boolean {
-  return now - (d.lastSeenAt ?? d.rotatedAt ?? d.createdAt) > DEVICE_IDLE_MS
-}
 
 const keyCache = new Map<string, DeviceKeys>()
 const pushKeyCache = new Map<string, Buffer>()
@@ -184,14 +174,6 @@ export function tokenMatches(id: string, token: string): boolean {
   const b = Buffer.from(hashToken(token), 'hex')
   // timingSafeEqual throws on unequal lengths (a damaged row): that is simply no match.
   return a.length === b.length && timingSafeEqual(a, b)
-}
-
-export function getDevice(id: string): Device | undefined {
-  return getDb()
-    .prepare(
-      'SELECT id, name, model, pushToken, pushEnv, createdAt, lastSeenAt FROM devices WHERE id = ?'
-    )
-    .get(id) as Device | undefined
 }
 
 export function devicesWithPush(): Row[] {

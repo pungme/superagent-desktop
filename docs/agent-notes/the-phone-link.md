@@ -30,7 +30,8 @@
   answer shows the right code; the name and your own phone not pairing are the only signs.
 - The token check is `timingSafeEqual` on the hashes; a damaged hash is no match, never a throw (`devices-token.test.ts`).
 - **Rotation is half built**: the Mac side (`beginRekey` / `commitRekey`) runs only for a phone whose hello has the
-  `rekey` cap, and no iOS build sends it. The 90-day unused expiry (`deviceExpired`) IS live. Before iOS sends `rekey`:
+  `rekey` cap, and no iOS build sends it. An unused phone stays paired until removed: the 90-day sign-out (`9b5b2938`, in stable 2.1.25 on) was switched
+  off on 2026-12-22 (the person: "Switch it off for now"); do not bring it back before iOS has rotation. Before iOS sends `rekey`:
   `beginRekey` must drop `nextKeyCache` (a second offer is stored but the first one's keys stay cached, which would
   lock the phone out), and pushes are sealed with the current secret only.
 - Settings → Phone on real stores: `e2e/phone-pairing-real.spec.ts` (COVE_PERF_DATA, PAIR_SHOTS).
