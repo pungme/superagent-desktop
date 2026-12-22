@@ -25,5 +25,5 @@
   would throw them out of Superagent while an agent browses.
 - Page side: after an `await`, use `refocus(el)` (lib/composer-autofocus.ts), never a bare `focus()`.
 
-Tests: `pane-key-guard.test.ts`, `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, e2e `pane-key-guard.spec.ts`, `keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
+Tests: `pane-key-guard.test.ts`, `external-browser.test.ts` (opens behind, asks first), `phone-browser-input.spec.ts`, `e2e/pane-key-guard.spec.ts`, `e2e/keyboard-owner-real.spec.ts` (COVE_PERF_DATA, KEYS_SHOTS).
 `COVE_E2E_OUT=<folder>` runs them against another build.

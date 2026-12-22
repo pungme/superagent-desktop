@@ -3,7 +3,7 @@
 The person: "can agent use file upload properly?" (an agent asked them three times to pick a key file on the
 Firebase console; the input there exists only after Upload opens a dialog).
 
-- `browser_upload_file(paths, …)` tries in order: the file window the last press asked for; a file input on the page
+- `browser_upload_file(paths, …)` (`uploadFiles` in `automation.ts`, page side in `page-scripts.ts`) tries in order: the file window the last press asked for; a file input on the page
   (`input` = its number when there are several); with `index` / `text` / `x,y` of a button or drop area, a press on it
   (answering the file window, or using the input it brings up), then a real drop (CDP `Input.dispatchDragEvent`), only
   if the page takes the dragover, so the file never opens in place of the page.
