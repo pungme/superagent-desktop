@@ -1,5 +1,6 @@
 import { useStore } from '../state'
 import { revealWorkspace } from './reveal-workspace'
+import { afterPaint } from './after-paint'
 
 /** An agent to open once the project's Conductor list is on screen (set by openConductor). */
 let pending: { workspaceId: string; chatId: string; at: number } | null = null
@@ -37,7 +38,13 @@ export async function openConductor(workspaceId: string, chatId?: string): Promi
     // Main's desk shows as the Conductor view by itself: Main on the left, the sessions on the right.
     st.selectChat(workspaceId, id)
   }
-  if (known) show(known)
+  if (known) {
+    show(known)
+    // The read below blocks main; the page of the Conductor being left must come down before it.
+    await afterPaint()
+    // Clicked on to another project meanwhile: nothing to confirm here any more.
+    if (useStore.getState().activeWorkspaceId !== workspaceId) return
+  }
   const state = await window.cove.conductorGet(workspaceId)
   if (state) {
     rememberMain(workspaceId, state.chatId)

@@ -161,7 +161,9 @@ export function cleanupDays(): number {
  * when it never deletes by itself) and whether its first deletion still waits for the person's OK.
  */
 export function cleanupRule(): { days: number; asks: boolean } {
-  const first = read().first
+  // Asked once per agent of every list a window reads: copying the whole state each time was half of
+  // what reading a Conductor cost main (2026-12-22, 235 of 468 ms over 13 switches).
+  const first = peek().first
   return first === 'keep'
     ? { days: 0, asks: false }
     : { days: cleanupDays(), asks: first === 'ask' }

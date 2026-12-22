@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 const order: string[] = []
 const selectChat = vi.fn()
 const setActive = vi.fn()
+let active: string | null = 'ws-1'
 // The tree holds only the active workspace's projects ('ws-1' here, never 'ws-other').
 const refresh = vi.fn(async () => undefined)
 const refreshChats = vi.fn(async () => undefined)
@@ -10,6 +11,7 @@ vi.mock('../state', () => ({
   useStore: {
     getState: () => ({
       warmChat: {},
+      activeWorkspaceId: active,
       selectChat,
       setActive,
       refresh,
@@ -30,18 +32,23 @@ describe('openConductor', () => {
     refresh.mockClear()
     refreshChats.mockClear()
     order.length = 0
+    active = 'ws-1'
     setActive.mockReset()
     refresh.mockReset()
     const w = globalThis as unknown as Record<string, unknown>
     w.window = {
       cove: {
-        conductorGet: async () => ({ chatId: 'main-1' }),
+        conductorGet: async () => {
+          order.push('read')
+          return { chatId: 'main-1' }
+        },
         spacesReveal: async (id: string) => {
           order.push(`reveal ${id}`)
           return id === 'ws-other'
         }
       },
-      dispatchEvent: (e: { type: string; detail: unknown }) => events.push({ type: e.type, detail: e.detail }),
+      dispatchEvent: (e: { type: string; detail: unknown }) =>
+        events.push({ type: e.type, detail: e.detail }),
       addEventListener: () => {},
       removeEventListener: () => {}
     }
@@ -71,9 +78,41 @@ describe('openConductor', () => {
     refresh.mockImplementation(async () => void order.push('refresh'))
     setActive.mockImplementation((id: string) => void order.push(`active ${id}`))
     await openConductor('ws-other')
-    expect(order.slice(0, 3)).toEqual(['reveal ws-other', 'refresh', 'active ws-other'])
+    expect(order.filter((o) => o !== 'read').slice(0, 3)).toEqual([
+      'reveal ws-other',
+      'refresh',
+      'active ws-other'
+    ])
     expect(refreshChats).toHaveBeenCalled()
     expect(selectChat).toHaveBeenCalledWith('ws-other', 'main-1')
+  })
+
+  it('a Conductor already known is drawn before main is asked for its state', async () => {
+    // The read blocks main, and the page of the Conductor being left comes down by a message behind it.
+    const frames: (() => void)[] = []
+    vi.stubGlobal('requestAnimationFrame', (f: () => void) => frames.push(f))
+    try {
+      const done = openConductor('ws-1')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(selectChat).toHaveBeenCalledWith('ws-1', 'main-1')
+      expect(order).toEqual([])
+      frames.shift()!()
+      expect(order).toEqual([])
+      frames.shift()!()
+      await done
+      expect(order).toEqual(['read'])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('clicked on to another project before it was drawn: nothing more is asked or sent', async () => {
+    const done = openConductor('ws-1')
+    active = 'ws-2'
+    await done
+    expect(order).toEqual([])
+    expect(events).toEqual([])
   })
 
   it('an agent of another workspace opens in full after the switch', async () => {

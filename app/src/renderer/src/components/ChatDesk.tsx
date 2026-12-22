@@ -1,7 +1,7 @@
 import { cmdKey, ctrlKey } from '../lib/platform'
 import { ArchivedChip } from './ArchivedChip'
 import { AutoAllowChip } from './AutoAllow'
-import { Activity, memo, useRef, useState, useCallback, useEffect, useMemo } from 'react'
+import { Activity, memo, useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from 'react'
 import { useStore } from '../state'
 import { EasyChat } from './EasyChat'
 import { StartAsk } from './StartScreen'
@@ -528,7 +528,7 @@ export const ChatDesk = memo(function ChatDesk({
   // open, make sure the pane's native WebContentsView is detached from the window.
   // Otherwise a pane opened transiently (e.g. the agent browsing) can linger,
   // floating over the chat instead of sitting closed.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!paneOpen || hidden) window.cove.browserHide(browserPaneId)
   }, [paneOpen, hidden, browserPaneId])
 
@@ -544,7 +544,7 @@ export const ChatDesk = memo(function ChatDesk({
    * Switching between two chats moves the same way and had the same hole; it
    * only showed up rarely because both panes usually sat in the same rectangle.
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stale = browserPaneId
     return () => window.cove.browserHide(stale)
   }, [browserPaneId])
@@ -1094,8 +1094,9 @@ export const ChatDesk = memo(function ChatDesk({
   }, [floating])
   // Where the page is, for the floating chat to sit in its corner; taken away
   // while something of the app is drawn over the desk (a menu, a dialog), which
-  // the floating chat would otherwise cover.
-  useEffect(() => {
+  // the floating chat would otherwise cover. A native view like the page, so it leaves in a layout
+  // effect too: before the next view's own effects ask main for anything (see BrowserPane).
+  useLayoutEffect(() => {
     const id = activeChat?.id
     if (!floating || !id || overlayCount > 0) {
       window.cove.floatPlace(null)

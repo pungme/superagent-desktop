@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { BrowserSourceMenu } from './BrowserSourceMenu'
 import { browsingHere, coverKind } from '../lib/pane-cover'
 import type { BrowserState } from '../../../preload'
@@ -583,15 +583,17 @@ export function BrowserPane({
   const focusedRef = useRef(false)
   const suggestSeqRef = useRef(0)
   const pendingNavRef = useRef<string | null>(null)
+  // The refs syncBounds reads are set in layout effects: the show/hide below runs in one, and must
+  // see this render's values.
   const visibleRef = useRef(visible)
-  useEffect(() => {
+  useLayoutEffect(() => {
     visibleRef.current = visible
   }, [visible])
 
   // An open slide-over/modal must not be covered by the native browser view.
   const overlayOpen = useStore((s) => s.overlayCount > 0)
   const overlayRef = useRef(overlayOpen)
-  useEffect(() => {
+  useLayoutEffect(() => {
     overlayRef.current = overlayOpen
   }, [overlayOpen])
 
@@ -629,7 +631,16 @@ export function BrowserPane({
     const H = Math.round(r.height)
     const emit = (b: { x: number; y: number; width: number; height: number }): void => {
       // Host-relative copy for the freeze-frame still (see the overlay effect).
-      setViewRect({ left: b.x - x0, top: b.y - y0, width: b.width, height: b.height })
+      const next = { left: b.x - x0, top: b.y - y0, width: b.width, height: b.height }
+      setViewRect((v) =>
+        v &&
+        v.left === next.left &&
+        v.top === next.top &&
+        v.width === next.width &&
+        v.height === next.height
+          ? v
+          : next
+      )
       // What the pane is actually pinned to, for the reconciler below.
       sentRectRef.current = { x: x0, y: y0, width: W, height: H }
       window.cove.browserSetBounds(paneId, b)
@@ -821,7 +832,7 @@ export function BrowserPane({
     menu: suggestOpen || menuOpen
   })
   const paneCovered = cover !== 'none'
-  useEffect(() => {
+  useLayoutEffect(() => {
     coveredRef.current = paneCovered
   }, [paneCovered])
 
@@ -856,11 +867,19 @@ export function BrowserPane({
   // Show/hide the native view as this workspace becomes active/inactive or as an
   // HTML overlay opens/closes over it; re-sync when the dropdown opens/closes so
   // its top-clip is applied or removed.
-  useEffect(() => {
+  //
+  // In a layout effect, not a plain one: the page is a native view above all HTML and comes down by
+  // a message to main, which answers in order. Sent before anything the new view's own effects ask
+  // main for, it is not queued behind their reads (it was, and the last Conductor's page stood over
+  // the next one for as long as main took: "it show as ghost for a second"). The pane being left and
+  // the one being shown are in the same commit, so one page replaces the other.
+  useLayoutEffect(() => {
     if (visible && !paneCovered) syncBoundsSettled()
     else if (!visible) window.cove.browserHide(paneId)
     // The covered case is handled below, so the page can be frozen before it goes.
   }, [visible, paneCovered, paneId, syncBoundsSettled, positionKey])
+  // Closed, or another pane in its place: the same, before the next frame.
+  useLayoutEffect(() => () => window.cove.browserHide(paneId), [paneId])
 
   // Overlay opening: one IPC — main photographs the page and detaches the view
   // in the same handler, then the still stands in (~20 ms later). Detaching must
@@ -1001,7 +1020,6 @@ export function BrowserPane({
       offState()
       offCrash()
       offZoom()
-      window.cove.browserHide(paneId)
     }
   }, [paneId, partition, initialUrl, closable, syncBounds, syncBoundsSettled])
 
