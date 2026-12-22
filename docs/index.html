@@ -169,7 +169,7 @@
           "name": "Does my code leave my Mac?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "No. Everything runs locally on your Mac. The only network traffic is your agent talking directly to its provider, update checks, and end-to-end encrypted sync if you pair a phone."
+            "text": "Not to us. No Superagent server holds your code. What your agent reads goes to the AI provider you chose, on your own plan. Superagent itself checks for updates, and syncs end-to-end encrypted with your phone if you pair one."
           }
         },
         {
@@ -417,6 +417,8 @@
     .fact p:not(.fact-big) { margin-top: 12px; font-family: var(--display); font-size: 21px; line-height: 1.38095; letter-spacing: 0.011em; color: var(--ink-2); }
     #open .note { margin-top: 48px; }
     #open .open-foot { margin-top: 16px; }
+    #open .open-code { margin-top: 16px; }
+    #open .open-code b { display: block; color: var(--ink); font-weight: 600; }
 
     /* Who it's for: Apple's "compare models": column heads with an icon, centred ✓ and — marks,
        hairlines, small grey words under each mark */
@@ -1126,7 +1128,20 @@
     .wc-team .wc-t { flex: 0 0 34%; padding: 48px 0 48px 48px; }
     .wc-team h3 { font-size: 40px; line-height: 1.1; }
     .wc-team p { font-family: var(--display); font-size: 21px; line-height: 1.38; }
-    .wc-team > img { flex: 1; min-width: 0; margin: 40px -4% 40px 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
+    .wc-team > img, .wc-app > .apps { flex: 1; min-width: 0; margin: 40px; border-radius: 12px; box-shadow: 0 30px 60px -30px rgba(30, 30, 60, 0.45); }
+    /* An app just for you: three small apps in the tabs of one chat. The pictures take turns, three rounds, then rest on
+       the first; hovering holds them, and reduced motion shows only the first. */
+    .wc-app { background: linear-gradient(135deg, #ecfeff, #f0fdf4 55%, #fff7ed); }
+    .apps { position: relative; }
+    .apps img { display: block; width: 100%; height: auto; }
+    .apps img + img { position: absolute; inset: 0; opacity: 0; }
+    @media (prefers-reduced-motion: no-preference) {
+      .apps.on img + img { animation: app-2 13.5s linear 3; }
+      .apps.on img + img + img { animation-name: app-3; }
+      .apps:hover img { animation-play-state: paused; }
+    }
+    @keyframes app-2 { 0%, 31% { opacity: 0; } 34%, 67% { opacity: 1; } 67.1%, 100% { opacity: 0; } }
+    @keyframes app-3 { 0%, 64% { opacity: 0; } 67%, 97% { opacity: 1; } 100% { opacity: 0; } }
     .wc-auto { grid-column: span 2; }
     .wc-auto > img { width: calc(100% - 36px); margin: 32px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 20px 40px -24px rgba(0, 0, 0, 0.25); }
     .wc-states > img { width: calc(100% - 36px); margin: 28px 0 0 36px; border-radius: 14px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
@@ -1158,7 +1173,7 @@
       .wc-mini:last-child { grid-column: span 2; }
       .wc-team { flex-direction: column; align-items: stretch; }
       .wc-team .wc-t { padding: 40px 40px 0; }
-      .wc-team > img { margin: 32px 0 0 40px; width: calc(100% - 40px); border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
+      .wc-team > img, .wc-app > .apps { margin: 32px 0 0 40px; width: calc(100% - 40px); border-radius: 12px 0 0 0; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06); }
       .why h2 { font-size: 48px; }
     }
     @media (max-width: 734px) {
@@ -1174,7 +1189,7 @@
       .wc-t, .wc-team .wc-t { padding: 28px 26px 0; }
       .wc h3, .wc-team h3 { font-size: 24px; }
       .wc-team p { font-size: 17px; }
-      .wc-team > img, .wc-auto > img, .wc-states > img { margin: 24px 0 0 26px; width: calc(100% - 26px); }
+      .wc-team > img, .wc-app > .apps, .wc-auto > img, .wc-states > img { margin: 24px 0 0 26px; width: calc(100% - 26px); }
       .wc-phone { min-height: 360px; }
       .wc-phone > img { width: 42%; margin-bottom: -30%; }
       .acc { margin: 22px 18px 22px; }
@@ -1264,7 +1279,7 @@
       <div class="why-grid">
         <article class="wc wc-team">
           <div class="wc-t"><h3>Just say what you need.</h3><p>&ldquo;Make six slides for Thursday.&rdquo; &ldquo;Turn these receipts into one PDF.&rdquo; Plain words in, finished work out. Big jobs get split up and done side by side.</p></div>
-          <img src="shots/deck-light-900.webp" srcset="shots/deck-light-900.webp 900w, shots/deck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked for six slides for Thursday&rsquo;s board meeting, Superagent made Q4 board update: the deck is open beside the chat, the title slide reads Q4 2026: our best quarter yet, with the key numbers and a revenue chart below." />
+          <img src="shots/deck-light-900.webp" srcset="shots/deck-light-900.webp 900w, shots/deck-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="Asked for six slides for Thursday&rsquo;s board meeting, Superagent made Q4 board update: the deck is open beside the chat, the title slide reads Q4 2026: our best quarter yet, with the key numbers below." />
         </article>
         <article class="wc wc-auto">
           <div class="wc-t"><h3>Fills in the forms.</h3><p>Bookings, applications, orders, portals: it types and clicks on the sites you&rsquo;re signed in to, then shows you what it did.</p></div>
@@ -1286,6 +1301,17 @@
             <div class="acc-row"><svg><use href="#mk-codex"/></svg><b>Codex &middot; ChatGPT</b><em>Next in line</em></div>
             <div class="acc-row"><svg><use href="#mk-antigravity"/></svg><b>Antigravity &middot; Gemini</b><em>Next in line</em></div>
           </div>
+        </article>
+        <article class="wc wc-team wc-app" id="apps">
+          <div class="wc-t"><h3>Makes an app just for you.</h3><p>&ldquo;Make me a habit tracker and open it here.&rdquo; It builds a small app that works right beside the chat. A spending dashboard, a trip planner, whatever you need. To change it, just ask.</p></div>
+          <div class="apps">
+            <img src="shots/app-spending-light-900.webp" srcset="shots/app-spending-light-900.webp 900w, shots/app-spending-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="A spending dashboard Superagent made from a bank export, open beside the chat: €7,812 spent since September, a chart by month and the biggest categories. A habit tracker and a Lisbon trip planner are open in the next tabs." />
+            <img src="shots/app-habits-light-900.webp" srcset="shots/app-habits-light-900.webp 900w, shots/app-habits-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+            <img src="shots/app-lisbon-light-900.webp" srcset="shots/app-lisbon-light-900.webp 900w, shots/app-lisbon-light-1800.webp 1800w" sizes="(max-width: 1068px) 90vw, 760px" width="1800" height="1125" loading="lazy" decoding="async" alt="" />
+          </div>
+          <script>
+            (function (a) { if (!window.IntersectionObserver) return; var o = new IntersectionObserver(function (e) { if (e[0].isIntersecting) { a.classList.add('on'); o.disconnect() } }, { threshold: 0.5 }); o.observe(a) })(document.querySelector('.apps'))
+          </script>
         </article>
         <article class="wc wc-mini" id="email">
           <div class="wc-t"><h3>Sorts your email.</h3><p>Reads the inbox, drafts the replies, and sends only what you approve.</p></div>
@@ -1465,8 +1491,9 @@
       <div class="content">
         <div class="head">
           <p class="eyebrow">Open &amp; local<span class="jp" lang="ja">オープン・ローカル</span></p>
-          <h2>Don&rsquo;t trust us. Read the code.</h2>
-          <p class="intro">An agent with your logins should have nothing to hide. Every line of Superagent is public.</p>
+          <h2>What&rsquo;s happening on your computer, stays on your computer.</h2>
+          <p class="intro">We keep no copy: no Superagent server holds your chats or files. What your AI reads to do the job goes to Claude, OpenAI or Google, on your own plan.</p>
+          <p class="intro open-code"><b>Don&rsquo;t trust us. Read the code.</b> An agent with your logins should have nothing to hide. Every line of Superagent is public.</p>
           <p class="more"><a class="link" href="docs/#privacy">Learn more</a></p>
         </div>
         <div class="facts">
@@ -1501,7 +1528,7 @@
           <details class="faq-item"><summary>Can I run several Claude Code or Codex sessions at once?</summary><p>Yes. Each chat can run in its own git worktree on an isolated branch so parallel agents don&rsquo;t step on each other, and split view shows up to eight chats side by side in one window.</p></details>
           <details class="faq-item"><summary>Can the agent test my website in a browser?</summary><p>Yes. It drives a real built-in browser beside the chat, opening pages, clicking buttons, filling forms, taking screenshots, and checking mobile layouts on sites you&rsquo;re already signed in to.</p></details>
           <details class="faq-item"><summary>Can I use it from my iPhone or iPad?</summary><p>Yes. The free iPhone and iPad app mirrors your chats end-to-end encrypted, so you can read progress, reply, and approve actions from anywhere.</p></details>
-          <details class="faq-item"><summary>Does my code leave my Mac?</summary><p>No. Everything runs locally on your Mac. The only network traffic is your agent talking directly to its provider, update checks, and end-to-end encrypted sync if you pair a phone.</p></details>
+          <details class="faq-item"><summary>Does my code leave my Mac?</summary><p>Not to us. No Superagent server holds your code. What your agent reads goes to the AI provider you chose, on your own plan. Superagent itself checks for updates, and syncs end-to-end encrypted with your phone if you pair one.</p></details>
           <details class="faq-item"><summary>Does Superagent support Claude Code skills?</summary><p>Yes. Open View &rarr; Skills or ⌘K to browse every project and global skill your agent can run. Click &ldquo;Save last session as a skill&rdquo; and the agent writes the file for you, supporting Claude Code skills, Codex prompts, and Antigravity skills, plus starter templates.</p></details>
           <details class="faq-item"><summary>Can I send part of the screen to the agent?</summary><p>Yes. Press ⌘⇧S, or click the scissors on the browser or Simulator, and drag over any region. The crop attaches to your message at full resolution.</p></details>
           <details class="faq-item"><summary>Can the agent read and send my email?</summary><p>Yes, once you enable Apple Mail in Settings &rarr; Connections. Your agent can search, read, and write drafts, but never sends anything on its own. You review recipients, subject, and attachments and approve before it sends.</p></details>
