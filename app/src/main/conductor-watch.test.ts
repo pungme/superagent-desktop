@@ -67,7 +67,12 @@ describe('conductor: what the workers say without being asked', () => {
   })
 
   it('shows Needs you, and what it asks, until the approval is answered', () => {
-    hookBus.emit('approval', { requestId: 'r1', sessionId: 'wk', preview: 'Run: rm -rf build' })
+    hookBus.emit('approval', {
+      requestId: 'r1',
+      sessionId: 'wk',
+      toolName: 'Run',
+      preview: 'Run: rm -rf build'
+    })
     expect(sessions()[0].status).toBe('needs-you')
     expect(sessions()[0].approval).toMatchObject({ requestId: 'r1', preview: 'Run: rm -rf build' })
     expect(sessions()[0].approval).toMatchObject({
