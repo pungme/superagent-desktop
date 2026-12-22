@@ -236,6 +236,31 @@ export function tmpCopyCandidates(tmp: string, uid: number | null): Candidate[] 
   return out
 }
 
+/** A log this big is runaway output, not a record anyone reads: a Firestore emulator in an error loop wrote 61 GB in an hour (2026-12-22). */
+export const RUNAWAY_LOG_BYTES = 1024 ** 3
+
+/**
+ * `.log` files of at least RUNAWAY_LOG_BYTES in a folder and its subfolders (to `depth`), never
+ * inside node_modules, .git or .superagent, never through a link. The caller asks git whether each is
+ * ignored and then empties it (truncate, not delete: the writer keeps its handle and carries on).
+ */
+export function runawayLogs(dir: string, depth = 2, min = RUNAWAY_LOG_BYTES): string[] {
+  const out: string[] = []
+  const walk = (d: string, left: number): void => {
+    for (const name of safeList(d)) {
+      if (name === 'node_modules' || name === '.git' || name === '.superagent') continue
+      const path = join(d, name)
+      const st = safeLstat(path)
+      if (!st || st.isSymbolicLink()) continue
+      // Real bytes, not the apparent size: an emptied file still being written is sparse.
+      if (st.isFile() && /\.log$/i.test(name) && st.blocks * 512 >= min) out.push(path)
+      else if (st.isDirectory() && left > 0) walk(path, left - 1)
+    }
+  }
+  walk(dir, depth)
+  return out
+}
+
 /** A running process names this path (as an argument or inside one). */
 export function namedByProcess(path: string, processes: string): boolean {
   const bare = path.replace(/^\/private\/tmp\//, '/tmp/')

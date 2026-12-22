@@ -1,9 +1,9 @@
 import { execFile } from 'child_process'
 import { Notification, ipcMain } from 'electron'
 import { existsSync, lstatSync, readdirSync, statSync, statfsSync } from 'fs'
-import { rm, statfs } from 'fs/promises'
+import { rm, statfs, truncate } from 'fs/promises'
 import os from 'os'
-import { join } from 'path'
+import { basename, dirname, join } from 'path'
 import { listSessions } from './agent'
 import { kvGet, kvSet, getFullTree, listAllChats, agentFolderOwners } from './store'
 import { isRepoSet, setMembers } from './repo-set'
@@ -27,6 +27,7 @@ import {
   diskRoomy,
   ddInUse,
   namedByProcess,
+  runawayLogs,
   tmpCopyCandidates,
   dataCopyCandidates,
   pkgCacheCandidates,
@@ -518,8 +519,46 @@ async function keptList(): Promise<import('./conductor-cleanup').KeptWorktree[]>
   }
 }
 
+/**
+ * Empties git-ignored `.log` files of 1 GB or more in every project and agent folder (two levels
+ * down, so a repo set's members too). Every tick, busy Mac or not: a looping emulator writes GBs a
+ * minute. Truncated, never deleted, so a process still writing keeps working.
+ */
+async function emptyRunawayLogs(): Promise<number> {
+  let freed = 0
+  const dirs: string[] = []
+  for (const ws of getFullTree().flatMap((g) => g.workspaces)) {
+    dirs.push(ws.path)
+    const base = join(ws.path, '.worktrees')
+    try {
+      for (const n of readdirSync(base)) dirs.push(join(base, n))
+    } catch {
+      // no worktrees
+    }
+  }
+  for (const dir of new Set(dirs)) {
+    for (const log of runawayLogs(dir)) {
+      // Only what git ignores: never a tracked file, never a folder outside git.
+      if (
+        (await sh('/usr/bin/git', ['check-ignore', '-q', basename(log)], dirname(log))).code !== 0
+      )
+        continue
+      try {
+        const size = statSync(log).blocks * 512
+        await truncate(log, 0)
+        freed += size
+        console.log(`[disk-sweep] emptied runaway log ${log} (${(size / 1024 ** 3).toFixed(1)} GB)`)
+      } catch {
+        // gone or not ours
+      }
+    }
+  }
+  return freed
+}
+
 async function tick(): Promise<void> {
   if (!autoCleanEnabled()) return
+  await emptyRunawayLogs().catch(() => 0)
   const d = await diskNow()
   if (diskLow(d.free, d.total)) {
     if (await sweep('low-disk', true)) return

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   buildRunning,
   cleanerMayRun,
+  runawayLogs,
   ddInUse,
   namedByProcess,
   tmpCopyCandidates,
@@ -149,6 +150,28 @@ describe('a busy Mac does not stop a cleaner when the disk is low', () => {
     // 926 GB disk with 97 GB free and load 30 on 18 cores (2026-12-21): runs anyway.
     expect(cleanerMayRun(true, 97 * G, 926 * G)).toBe(true)
     expect(cleanerMayRun(true, 30 * G, 0)).toBe(true)
+  })
+})
+
+describe('runaway logs (Firestore emulator, 61 GB in an hour, 2026-12-22)', () => {
+  it('finds big .log files two levels down, never in node_modules, .git, .superagent or by size alone', () => {
+    const big = (p: string): void => {
+      mkdirSync(join(p, '..'), { recursive: true })
+      writeFileSync(p, Buffer.alloc(65536, 1))
+    }
+    big(join(dir, 'firebase-debug.log'))
+    big(join(dir, 'repo', 'firestore-debug.log'))
+    big(join(dir, 'repo', 'deep', 'deeper', 'x.log'))
+    big(join(dir, 'node_modules', 'a.log'))
+    big(join(dir, '.superagent', 'keep.log'))
+    big(join(dir, 'data.db'))
+    writeFileSync(join(dir, 'small.log'), 'x')
+    const got = runawayLogs(dir, 2, 32768)
+      .map((p) => p.slice(dir.length + 1))
+      .sort()
+    expect(got).toEqual(['firebase-debug.log', 'repo/firestore-debug.log'])
+    // The real threshold is 1 GB: nothing here is that big.
+    expect(runawayLogs(dir)).toEqual([])
   })
 })
 
